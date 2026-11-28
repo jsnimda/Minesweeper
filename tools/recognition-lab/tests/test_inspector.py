@@ -97,9 +97,9 @@ def test_validation_reasons_measurements_and_report():
     identity = state.snapshot.roots[0].children[0].children[1].id
     sections = inspector_sections(state.snapshot, identity)
     v = values(sections)
-    assert v['Board validation'] == {'Status': 'Rejected', 'Reasons': 'termination unobservable'}
+    assert v['Board validation'] == {'Status': 'Rejected', 'Strategy': 'd7.5', 'Reasons': 'termination unobservable'}
     assert v['Validation measurements'] == {'coverage': '0.0', 'valid': 'No'}
-    assert 'Board validation\nStatus: Rejected\nReasons: termination unobservable' in property_report(sections)
+    assert 'Board validation\nStatus: Rejected\nStrategy: d7.5\nReasons: termination unobservable' in property_report(sections)
     state.replace(sample(True))
     v = values(inspector_sections(state.snapshot, state.snapshot.roots[0].children[0].children[1].id))
     assert v['Board validation']['Status'] == 'Accepted'
@@ -118,3 +118,25 @@ def test_invalid_and_obsolete_identity_and_unassociated_geometry():
     state.replace(sample())
     assert inspector_sections(state.snapshot, old) == ()
     assert property_report(()) == ''
+
+
+def test_experimental_boundary_diagnostics_use_recorded_result():
+    from types import SimpleNamespace
+    from recognition_lab.inspector import _experimental_sections
+    alt = SimpleNamespace(normalized_margin=.75)
+    rectangle = SimpleNamespace(rectangle=SimpleNamespace(score=12.), interior_coverage=.9,
+                                mean_interior_occupancy=.8, explained_occupancy_fraction=.95)
+    boundary = {'continuity': {'segments': [{'interior_coverage': .9, 'exterior_coverage': .8}],
+                               'observable_fraction': 1., 'mean_transition': .6,
+                               'exterior_supported_count': 1, 'exterior_supported_fraction': .1,
+                               'longest_possible_conflict_run': 1},
+                'termination': {'count': 3, 'median_residual_cells': .02, 'outlier_count': 0},
+                'alternatives': {'inward': alt, 'outward': alt}}
+    result = SimpleNamespace(strategy='d7.6', experimental={'rectangle': rectangle}, boundaries={'bottom': boundary})
+    sections = values(_experimental_sections(result))
+    assert sections['Experimental rectangle']['Rectangle score'] == '12.0'
+    assert sections['Experimental bottom boundary']['Minimum exterior strip coverage'] == '0.8'
+    assert sections['Experimental bottom boundary']['Outward margin'] == '0.75'
+    assert sections['Experimental bottom boundary']['Termination samples'] == '3'
+    result.strategy = 'd7.5'
+    assert _experimental_sections(result) == ()

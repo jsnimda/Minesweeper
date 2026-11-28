@@ -23,6 +23,7 @@ class Settings:
     mode: str = 'whole'
     tile: int = 384
     overlap: int = 96
+    strategy: str = 'd7.5'
 
 
 def device_for(name):
@@ -107,7 +108,8 @@ class Pipeline:
             tile=settings.tile if tiled else None, overlap=settings.overlap if tiled else None,
             whole_input_size=(384, 384) if not tiled and any(d.name == 'grid' for d in result.detections) else None,
             checkpoint_sha256=self.phase_identity.sha256 if self.phase_identity else None,
-            fingerprint_status=self.phase_identity.fingerprint_status if self.phase_identity else 'unavailable')
+            fingerprint_status=self.phase_identity.fingerprint_status if self.phase_identity else 'unavailable',
+            strategy=settings.strategy)
         return RecognitionResult(list(result.detections), [], dict(result.timings),
                                  result.detection_provenance, provenance)
 
@@ -116,7 +118,7 @@ class Pipeline:
         import torch
         from grid_geometry.phase.decoder import DecoderSettings, decode_phase
         from grid_geometry.phase.model import phase_predictions
-        from grid_geometry.phase.global_geometry import recognize_global
+        from grid_geometry.phase.global_geometry import GlobalSettings, recognize_global
         from grid_geometry.phase.tiles import TileObservation
         from grid_geometry.phase.validation import validate_phase
         from grid_geometry.preprocessing import ImageTransform, preprocess_image
@@ -162,14 +164,14 @@ class Pipeline:
                                           input_array=data, input_transform=tr, full_fields=values,
                                           decoding=decoded, local_validation=local,
                                           input_representation='RGB CHW float32 divided by 255', resize_method='bilinear')
-            validation = recognize_global([observation], (rh, rw))
+            validation = recognize_global([observation], (rh, rw), GlobalSettings(strategy=settings.strategy))
             processing_ms = (perf_counter() - t) * 1000
             hypotheses = []
             if validation.geometry is not None:
                 xs = validation.geometry.x_edges / tr.scale_x + crop.box[0]
                 ys = validation.geometry.y_edges / tr.scale_y + crop.box[1]
                 hypotheses.append((xs, ys, decoded.hypotheses[0].score))
-            diagnostics = {'mode': settings.mode, 'image dimensions': image.size,
+            diagnostics = {'mode': settings.mode, 'global strategy': validation.strategy, 'image dimensions': image.size,
                            'crop dimensions': patch.size, 'model input dimensions': canvas.size,
                            'valid resized region': (left, top, left+rw, top+rh),
                            'local valid': bool(local and local.local_accepted),
@@ -190,7 +192,7 @@ class Pipeline:
         import torch
         from grid_geometry.phase.model import phase_predictions
         from grid_geometry.phase.tiles import observe_tiles
-        from grid_geometry.phase.global_geometry import recognize_global
+        from grid_geometry.phase.global_geometry import GlobalSettings, recognize_global
         from grid_geometry.preprocessing import ImageTransform
         if self.phase is None:
             raise RuntimeError('Load a PhaseGridUNet model first')
@@ -225,12 +227,12 @@ class Pipeline:
             t = perf_counter()
             observations, layout = observe_tiles(rgb, settings.tile, settings.overlap, predict, retain_artifacts=True,
                                                  input_representation='RGB CHW float32 divided by 255')
-            validation = recognize_global(observations, (height, width))
+            validation = recognize_global(observations, (height, width), GlobalSettings(strategy=settings.strategy))
             processing_ms = (perf_counter() - t) * 1000 - forward_ms[0]
             hypotheses = []
             if validation.geometry is not None:
                 hypotheses.append((validation.geometry.x_edges + crop.box[0], validation.geometry.y_edges + crop.box[1], 0.0))
-            diagnostics = {'mode': 'tiled', 'image dimensions': image.size,
+            diagnostics = {'mode': 'tiled', 'global strategy': validation.strategy, 'image dimensions': image.size,
                            'crop dimensions': (width, height), 'tile layout (columns, rows)': layout,
                            'tile count': len(observations), 'local valid tiles': sum(o.local_valid for o in observations),
                            'consensus': validation.lattice, 'terminations (crop coordinates)': validation.boundaries,

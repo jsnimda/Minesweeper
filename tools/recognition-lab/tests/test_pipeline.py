@@ -53,9 +53,10 @@ def test_phase_overlay_accepts_validated_edges(decoder_status):
 
 
 @pytest.mark.parametrize('mode', ['whole', 'tiled'])
+@pytest.mark.parametrize('strategy', ['d7.5', 'd7.6'])
 @pytest.mark.parametrize('status,has_hypothesis', [('ambiguous', True), ('fitted', True),
                                                     ('insufficient_evidence', False)])
-def test_geometry_retains_original_observation_artifacts(monkeypatch, mode, status, has_hypothesis):
+def test_geometry_retains_original_observation_artifacts(monkeypatch, mode, strategy, status, has_hypothesis):
     from types import SimpleNamespace
     import numpy as np
     import torch
@@ -81,13 +82,14 @@ def test_geometry_retains_original_observation_artifacts(monkeypatch, mode, stat
         assert fields is seen['decoded_fields'] and hypothesis is first and decoder_status == status
         return local
 
-    def recognize(observations, shape):
+    def recognize(observations, shape, settings):
         seen['global_observations'] = observations
+        seen['strategy'] = settings.strategy
         seen['shape'] = shape
         geometry = (SimpleNamespace(x_edges=np.array([-1., 20.]), y_edges=np.array([-2., 10.]))
                     if has_hypothesis else None)
         return SimpleNamespace(lattice=None, geometry=geometry, accepted=False, status='rejected',
-                               boundaries={}, measurements={}, reasons=('global rejection',))
+                               boundaries={}, measurements={}, reasons=('global rejection',), strategy=settings.strategy)
 
     monkeypatch.setattr(decoder, 'decode_phase', decode)
     monkeypatch.setattr(validation, 'validate_phase', validate)
@@ -106,10 +108,12 @@ def test_geometry_retains_original_observation_artifacts(monkeypatch, mode, stat
     image = Image.new('RGB', (60, 40), (32, 128, 255))
     pipeline = Pipeline(); pipeline.phase = FakeModel()
     result = pipeline.geometry(image, RecognitionResult([Detection('grid', .9, (10, 5, 50, 25))]),
-                               Settings(device='cpu', padding=0, mode=mode))
+                               Settings(device='cpu', padding=0, mode=mode, strategy=strategy))
     grid = result.grids[0]
     observation = grid.phase_data['observations'][0]
     assert seen['global_observations'][0] is observation
+    assert seen['strategy'] == strategy and result.geometry_provenance.strategy == strategy
+    assert grid.diagnostics['global strategy'] == strategy and grid.accepted_geometry is None
     assert observation.decoding is decoded
     assert observation.hypothesis is (first if has_hypothesis else None)
     assert observation.local_validation is (local if has_hypothesis else None)

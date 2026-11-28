@@ -152,3 +152,16 @@ def test_failed_or_invalid_inference_preserves_previous_result(monkeypatch):
         pipeline.detect(None, Settings(imgsz=0))
     assert previous.detections[0] is original
     assert previous.detection_provenance == detection_provenance()
+
+
+def test_global_strategy_is_validated_and_compared_with_recorded_run():
+    from dataclasses import replace
+    assert Settings().strategy == 'd7.5'
+    assert not validation_errors(Settings(strategy='d7.6'), 'geometry')
+    assert validation_errors(Settings(strategy='invalid'), 'geometry')
+    recorded = GeometryProvenance('auto', 'cpu', '/models/phase.pt', 2, 20, 'whole', strategy='d7.6')
+    differences = stage_mismatches(Settings(), recorded, recorded.checkpoint_path, 2, recorded.checkpoint_path)
+    assert 'global strategy' in differences
+    text = stage_summary('Geometry', Settings(), recorded, recorded.checkpoint_path, 2, recorded.checkpoint_path)
+    assert 'global strategy d7.6' in text
+    assert 'global strategy' not in stage_mismatches(replace(Settings(), strategy='d7.6'), recorded, recorded.checkpoint_path, 2, recorded.checkpoint_path)

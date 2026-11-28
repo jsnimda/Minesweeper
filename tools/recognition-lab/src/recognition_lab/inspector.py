@@ -52,7 +52,7 @@ def _status(validation):
     if accepted is True:
         return 'Accepted'
     if accepted is False:
-        return 'Rejected'
+        return 'Incomplete' if getattr(validation, 'status', None) == 'incomplete' else 'Rejected'
     return 'Unavailable'
 
 
@@ -80,6 +80,42 @@ def _measurements(validation):
     if len(values) > 40:
         return values[:40] + [('Additional scalar measurements', len(values) - 40)]
     return values if values else [('Measurements', '(no scalar measurements recorded)')]
+
+
+def _experimental_sections(validation):
+    if getattr(validation, 'strategy', None) != 'd7.6':
+        return ()
+    experimental = getattr(validation, 'experimental', {})
+    rectangle = experimental.get('rectangle')
+    summary = [('Interpretation', 'Candidate evidence; acceptance is determined by validation'),
+               ('Rectangle score', getattr(getattr(rectangle, 'rectangle', None), 'score', None)),
+               ('Interior coverage', getattr(rectangle, 'interior_coverage', None)),
+               ('Mean interior occupancy', getattr(rectangle, 'mean_interior_occupancy', None)),
+               ('Explained occupancy fraction', getattr(rectangle, 'explained_occupancy_fraction', None))]
+    sections = [_section('Experimental rectangle', summary)]
+    for side, data in getattr(validation, 'boundaries', {}).items():
+        continuity = data.get('continuity', {})
+        term = data.get('termination', {})
+        alternatives = data.get('alternatives', {})
+        segments = continuity.get('segments', [])
+        def minimum(key):
+            values = [s[key] for s in segments if s.get(key) is not None]
+            return min(values) if values else None
+        sections.append(_section(f'Experimental {side} boundary', [
+            ('Inward margin', getattr(alternatives.get('inward'), 'normalized_margin', None)),
+            ('Outward margin', getattr(alternatives.get('outward'), 'normalized_margin', None)),
+            ('Minimum interior strip coverage', minimum('interior_coverage')),
+            ('Minimum exterior strip coverage', minimum('exterior_coverage')),
+            ('Observable fraction', continuity.get('observable_fraction')),
+            ('Mean transition', continuity.get('mean_transition')),
+            ('Exterior supported segments', continuity.get('exterior_supported_count')),
+            ('Exterior supported fraction', continuity.get('exterior_supported_fraction')),
+            ('Longest exterior support run', continuity.get('longest_supported_run')),
+            ('Longest possible conflict run', continuity.get('longest_possible_conflict_run')),
+            ('Termination samples', term.get('count')),
+            ('Median termination residual (cells)', term.get('median_residual_cells')),
+            ('Termination outliers', term.get('outlier_count'))]))
+    return tuple(sections)
 
 
 def _reasons(reasons):
@@ -250,9 +286,9 @@ def _inspector_sections(snapshot, identity):
     if identity.kind == 'validation':
         reasons = getattr(data, 'reasons', None)
         reason_text = None if reasons is None else ('; '.join(reasons) if reasons else '(none recorded)')
-        return (_section('Board validation', [('Status', _status(data)), ('Reasons', reason_text)]),
+        return (_section('Board validation', [('Status', _status(data)), ('Strategy', getattr(data, 'strategy', None)), ('Reasons', reason_text)]),
                 _section('Validation-derived board extent', [('Coordinate space', _space(grid))] + _extent(data)),
-                _section('Validation measurements', _measurements(data)))
+                _section('Validation measurements', _measurements(data))) + _experimental_sections(data)
     return ()
 
 

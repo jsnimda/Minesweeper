@@ -30,6 +30,7 @@ class GeometryProvenance:
     whole_input_size: tuple[int, int] | None = None
     checkpoint_sha256: str | None = None
     fingerprint_status: str = 'unavailable'
+    strategy: str = 'd7.5'
 
 
 def validation_errors(settings, stage, available_devices=None):
@@ -47,6 +48,8 @@ def validation_errors(settings, stage, available_devices=None):
         if not isinstance(settings.confidence, (int, float)) or isinstance(settings.confidence, bool) or not math.isfinite(settings.confidence) or not 0 <= settings.confidence <= 1:
             errors.append('Confidence must be between 0 and 1')
     if stage in ('geometry', 'all'):
+        if settings.strategy not in ('d7.5', 'd7.6'):
+            errors.append('Choose a supported global geometry strategy')
         if type(settings.padding) is not int or not 0 <= settings.padding <= 2000:
             errors.append('Crop padding must be an integer from 0 to 2000 pixels')
         if settings.mode not in ('whole', 'tiled'):
@@ -94,7 +97,8 @@ def stage_mismatches(settings, provenance, loaded_path, model_id, editable_path)
         pairs = [('YOLO image size', settings.imgsz, provenance.requested_image_size),
                  ('confidence', settings.confidence, provenance.confidence)]
     else:
-        pairs = [('crop padding', settings.padding, provenance.padding), ('geometry mode', settings.mode, provenance.mode)]
+        pairs = [('crop padding', settings.padding, provenance.padding), ('geometry mode', settings.mode, provenance.mode),
+                 ('global strategy', settings.strategy, provenance.strategy)]
         if settings.mode == provenance.mode == 'tiled':
             pairs += [('tile size', settings.tile, provenance.tile), ('tile overlap', settings.overlap, provenance.overlap)]
     differences.extend(label for label, current, old in pairs if current != old)
@@ -127,7 +131,7 @@ def stage_summary(label, settings, provenance, loaded_path, model_id, editable_p
     if isinstance(provenance, DetectionProvenance):
         detail = f'requested size {provenance.requested_image_size}; confidence {provenance.confidence}'
     else:
-        detail = f'mode {provenance.mode}; padding {provenance.padding}'
+        detail = f'mode {provenance.mode}; padding {provenance.padding}; global strategy {provenance.strategy}'
         if provenance.mode == 'tiled':
             detail += f'; tile {provenance.tile}; overlap {provenance.overlap}'
         else:

@@ -367,6 +367,8 @@ class MainWindow(QMainWindow):
         self.conf = QDoubleSpinBox(); self.conf.setRange(0,1); self.conf.setSingleStep(.05); self.conf.setValue(.25); form.addRow('Confidence', self.conf)
         self.padding = self.spin(20,0,2000); form.addRow('Crop padding (px)', self.padding)
         self.mode = QComboBox(); self.mode.addItems(['whole','tiled']); form.addRow('Geometry mode', self.mode)
+        self.strategy = QComboBox(); self.strategy.addItem('D7.5 — Baseline', 'd7.5'); self.strategy.addItem('D7.6 — Experimental', 'd7.6')
+        form.addRow('Global geometry strategy', self.strategy)
         self.tile = self.spin(384,384,384); self.overlap = self.spin(96,0,383)
         form.addRow('Tile size', self.tile); form.addRow('Tile overlap', self.overlap)
         self.settings_status = QLabel(); self.settings_status.setWordWrap(True)
@@ -444,7 +446,7 @@ class MainWindow(QMainWindow):
         self.refresh_monitors()
         self.apply_preferences()
         self.restore_workspace()
-        for widget in (self.device, self.mode):
+        for widget in (self.device, self.mode, self.strategy):
             widget.currentIndexChanged.connect(self.pending_settings_changed)
         for widget in (self.imgsz, self.conf, self.padding, self.tile, self.overlap):
             widget.valueChanged.connect(self.pending_settings_changed)
@@ -1100,7 +1102,7 @@ class MainWindow(QMainWindow):
                 self.update_action_states()
         QTimer.singleShot(250, finish)
     def settings(self):
-        return Settings(self.device.currentText(), self.imgsz.value(), self.conf.value(), self.padding.value(), self.mode.currentText(), self.tile.value(), self.overlap.value())
+        return Settings(self.device.currentText(), self.imgsz.value(), self.conf.value(), self.padding.value(), self.mode.currentText(), self.tile.value(), self.overlap.value(), self.strategy.currentData())
     def start_worker(self, fn, done, guard_generation=True, operation='recognition'):
         if self.worker is not None: return
         self.next_job += 1
