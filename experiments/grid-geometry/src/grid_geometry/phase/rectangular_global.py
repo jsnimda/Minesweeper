@@ -189,7 +189,8 @@ def recognize_rectangular(observations, baseline, settings, fusion_diagnostics):
     phase_coverage = np.zeros(baseline.occupancy.shape, dtype=bool)
     for i in lattice.inliers:
         x0, y0, x1, y1 = observations[i].box
-        phase_coverage[y0:y1, x0:x1] = True
+        mask = observations[i].known_mask
+        phase_coverage[y0:y1, x0:x1] |= True if mask is None else mask
     phase_integral = _integrals(phase_coverage.astype(float), phase_coverage)
     phase_known = np.zeros((geom.rows, geom.columns), dtype=bool)
     for row in range(geom.rows):

@@ -124,10 +124,12 @@ def fuse_occupancy(observations, shape, *, retain_diagnostics=False):
             d = np.minimum(np.arange(n) + 1, np.arange(n, 0, -1))
             return np.minimum(1., d / 32.)
         weight = taper(h)[:, None] * taper(w)[None, :]
+        if observation.known_mask is not None:
+            weight = weight * observation.known_mask
         total[y0:y1, x0:x1] += occ * weight
         weights[y0:y1, x0:x1] += weight
         if retain_diagnostics:
-            count[y0:y1, x0:x1] += 1
+            count[y0:y1, x0:x1] += (weight > 0)
             second[y0:y1, x0:x1] += occ.astype(np.float64)**2 * weight
     occupancy = np.full(shape, np.nan, dtype=np.float32)
     np.divide(total, weights, out=occupancy, where=weights > 0)
@@ -230,7 +232,8 @@ def _recognize_baseline(observations, shape, settings, occupancy, weights):
     phase_coverage = np.zeros(shape, dtype=bool)
     for i in lattice.inliers:
         x0, y0, x1, y1 = observations[i].box
-        phase_coverage[y0:y1, x0:x1] = True
+        mask = observations[i].known_mask
+        phase_coverage[y0:y1, x0:x1] |= True if mask is None else mask
     phase_integral = _integrals(phase_coverage.astype(float), phase_coverage.astype(float))
     cell = np.full((b-t, r-l), np.nan)
     coverage = np.zeros_like(cell)

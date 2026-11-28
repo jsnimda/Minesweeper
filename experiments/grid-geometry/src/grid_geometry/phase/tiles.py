@@ -4,6 +4,7 @@ This module does not infer physical board terminations from tile edges.
 The agreement tolerances are provisional and have not been calibrated.
 """
 from dataclasses import dataclass
+from numbers import Integral
 import numpy as np
 
 from .decoder import decode_phase
@@ -29,11 +30,30 @@ class TileObservation:
     local_validation: object | None = None
     input_representation: str | None = None
     resize_method: str | None = None
+    # In box coordinates; None means the entire box is observed, as before.
+    known_mask: np.ndarray | None = None
+
+    def __post_init__(self):
+        if self.known_mask is not None:
+            mask = np.asarray(self.known_mask)
+            x0, y0, x1, y1 = self.box
+            if mask.dtype != np.bool_ or mask.shape != (y1-y0, x1-x0):
+                raise ValueError('known mask must be boolean and match the tile box')
+            # Existing local decoding and termination validation do not accept a
+            # mask. Never let a partially unknown input cast a lattice vote.
+            if self.local_valid and not mask.all():
+                raise ValueError('local validity requires a fully observed tile')
+            mask = mask.copy()
+            mask.setflags(write=False)
+            object.__setattr__(self, 'known_mask', mask)
 
     @property
     def known_box(self):
-        """Real image rectangle in model-canvas coordinates, or unavailable."""
-        if self.input_transform is None:
+        """Fully known rectangle in canvas coordinates, or unavailable.
+
+        A partial known mask cannot be described by this legacy rectangle.
+        """
+        if self.input_transform is None or (self.known_mask is not None and not self.known_mask.all()):
             return None
         x, y = self.input_transform.offset
         width, height = self.input_transform.resized_size
@@ -75,6 +95,20 @@ def tile_starts(length, tile, overlap):
     if starts[-1] != length - tile:
         starts.append(length - tile)
     return starts
+
+
+def adaptive_tile_starts(length, tile, overlap):
+    """Minimum-count, evenly spaced tiles with at least ``overlap`` pixels."""
+    if any(not isinstance(v, Integral) or isinstance(v, bool) for v in (length, tile, overlap)):
+        raise ValueError('tile layout values must be integers')
+    if length <= 0 or tile <= 0 or not 0 <= overlap < tile:
+        raise ValueError('invalid tile layout')
+    if length <= tile:
+        return [0]
+    distance = length - tile
+    stride = tile - overlap
+    intervals = (distance + stride - 1) // stride
+    return [(i * distance + intervals // 2) // intervals for i in range(intervals + 1)]
 
 
 def observe_tiles(rgb, tile, overlap, predict, *, retain_artifacts=False, input_representation=None):
