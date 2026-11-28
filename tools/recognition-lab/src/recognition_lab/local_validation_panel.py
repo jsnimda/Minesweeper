@@ -154,7 +154,9 @@ class LocalValidationPanel(QWidget):
             f = evidence.frequency
             hypothesis_index = (self._identity.hypothesis_index if self._identity.kind == 'hypothesis' else 0) if evidence.local else None
             detection = 'unassociated geometry' if f.detection_index is None else f'detection index {f.detection_index}'
-            self.summary.setText(f'{detection} · {f.mode or "Unavailable"} · observation {f.observation_index+1} (one-based) · '
+            label = (f'preliminary trial {-f.observation_index-1}' if f.observation_index < 0
+                     else f'observation {f.observation_index+1} (one-based)')
+            self.summary.setText(f'{detection} · {f.mode or "Unavailable"} · {label} · '
                                  f'hypothesis {hypothesis_index+1 if hypothesis_index is not None else "Unavailable"} (one-based) · '
                                  f'{"selected tile fallback · " if f.fallback else ""}'
                                  f'decoder: {getattr(f.decoder, "status", None) or "Unavailable"} · local: {evidence.status}\n'

@@ -21,7 +21,7 @@ def resolve_observation(selection, tile_index):
     grid = selection.grid()
     phase = grid.phase_data if grid is not None and isinstance(grid.phase_data, dict) else {}
     observations = phase.get('observations') or ()
-    index = tile_index if grid is not None and grid.diagnostics.get('mode') == 'tiled' else 0
+    index = tile_index if grid is not None and grid.diagnostics.get('mode') in ('tiled', 'adaptive') else 0
     return observations[index] if 0 <= index < len(observations) else None
 
 

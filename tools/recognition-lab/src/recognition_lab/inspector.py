@@ -1,6 +1,7 @@
 """Read-only property presentation over the authoritative recognition snapshot."""
 from dataclasses import dataclass
 from numbers import Number
+import re
 
 from .recognition_state import hypothesis_validation
 from .viewer_selection import observation_source_bounds
@@ -38,12 +39,95 @@ def _section(title, pairs):
     return Section(title, tuple(Property(name, _value(value)) for name, value in pairs))
 
 
+def _adaptive_value(value):
+    """Format adaptive measurements for display without changing stored data."""
+    if isinstance(value, Number) and not isinstance(value, bool):
+        if isinstance(value, int) or getattr(value, 'dtype', None) and value.dtype.kind in 'iu':
+            return str(value)
+        return format(float(value), '.6g')
+    if isinstance(value, (tuple, list)):
+        return ', '.join(_adaptive_value(v) for v in value) if value else 'Not applicable'
+    return _value(value)
+
+
+def _adaptive_section(title, pairs):
+    return Section(title, tuple(Property(name, _adaptive_value(value)) for name, value in pairs))
+
+
+def _adaptive_sections(grid, detection=None):
+    adaptive = grid.phase_data['adaptive']
+    search = adaptive.search
+    plan = adaptive.plan
+    preliminary_success = search.termination == 'accepted'
+    validation = adaptive.global_result
+    status = {'search_unresolved': 'Preliminary search unresolved',
+              'no_final_lattice': 'Final lattice unavailable',
+              'rejected': 'Final candidate rejected', 'accepted': 'Complete board accepted'}.get(adaptive.status, adaptive.status)
+    lattice = search.lattice
+    sections = [
+        _adaptive_section('Recognition summary', [
+            ('Geometry mode', 'Adaptive'), ('Global strategy', grid.diagnostics.get('global strategy')),
+            ('Preliminary local search', 'Succeeded' if preliminary_success else 'Unresolved'),
+            ('Final recognition status', status),
+            ('Complete-board acceptance', _status(validation) if validation is not None else 'Not performed'),
+            ('Final rejection reasons', _reasons(getattr(validation, 'reasons', None)) if validation is not None else 'Not performed')]),
+        _adaptive_section('Preliminary scale search', [
+            ('Detector box (screenshot px)', getattr(detection, 'box', None)),
+            ('Termination reason', search.termination), ('Search domain (screenshot px)', search.domain),
+            ('Trial count', len(search.trials)), ('Selected nominal scale', adaptive.selected_scale),
+            ('Preliminary pitch X / Y (source px)', (lattice.pitch_x, lattice.pitch_y) if lattice else None),
+            ('Preliminary periodic origin X / Y (screenshot px)', (lattice.origin_x, lattice.origin_y) if lattice else None)])]
+    for trial in search.trials:
+        box = trial.known_box
+        dimensions = (box[2]-box[0], box[3]-box[1]) if box is not None else (0, 0)
+        selected = preliminary_success and trial is search.trials[-1]
+        sections.append(_adaptive_section(f'Trial {trial.index}' + (' — selected' if selected else ''), [
+            ('Nominal scale', trial.scale), ('Actual X / Y resize factors', trial.actual_scale),
+            ('Source observation rectangle (screenshot px)', trial.source_box),
+            ('Scaled observation dimensions (model px)', trial.scaled_size),
+            ('Known rectangle (model canvas px)', box), ('Known dimensions (model px)', dimensions),
+            ('Covers search domain', trial.covers_domain), ('Decoder status', trial.decoder_status),
+            ('Candidate pitch (model px)', trial.candidate_pitch), ('Candidate pitch (source px)', trial.source_pitch),
+            ('Locally accepted', trial.local_accepted), ('Local rejection reasons', _reasons(trial.reasons)),
+            ('Inference time (ms)', trial.inference_ms), ('Recognition time (ms)', trial.recognition_ms)]))
+    crop = adaptive.final_crop
+    xs = sorted({tile.box[0] for tile in plan.tiles}) if plan else []
+    ys = sorted({tile.box[1] for tile in plan.tiles}) if plan else []
+    canvas = plan.tiles[0].image.size if plan and plan.tiles else None
+    dx = tuple(b-a for a, b in zip(xs, xs[1:]))
+    dy = tuple(b-a for a, b in zip(ys, ys[1:]))
+    sections.append(_adaptive_section('Final observation planning', [
+        ('Requested crop (screenshot px)', crop),
+        ('Source crop dimensions (px)', (crop[2]-crop[0], crop[3]-crop[1]) if crop else None),
+        ('Requested crop extends beyond screenshot', grid.crop.clipped if crop else None),
+        ('Pitch-relative padding X / Y (source px)', adaptive.pitch_padding),
+        ('Actual X / Y resize factors', adaptive.actual_scale),
+        ('Scaled crop dimensions (model px)', plan.transform.resized_size if plan else None),
+        ('Model input dimensions (px)', canvas), ('Tile arrangement (columns, rows)', plan.layout if plan else None),
+        ('Final observation count', len(adaptive.observations)),
+        ('Horizontal strides (model px)', dx if plan else None), ('Vertical strides (model px)', dy if plan else None),
+        ('Horizontal overlaps (model px)', tuple(canvas[0]-d for d in dx) if plan else None),
+        ('Vertical overlaps (model px)', tuple(canvas[1]-d for d in dy) if plan else None)]))
+    if plan:
+        sections.append(_adaptive_section('Final tile positions', [
+            (f'Tile {i+1} rectangle (scaled crop px)', tile.box) for i, tile in enumerate(plan.tiles)]))
+    sections.append(_adaptive_section('Inference counts and timings', [
+        ('Preliminary model calls', len(search.trials)), ('Final model calls', adaptive.final_model_calls),
+        ('Reused predictions', adaptive.reused_predictions), ('Search wall time (ms)', adaptive.search_ms),
+        ('Final preparation time (ms)', adaptive.final_preparation_ms),
+        ('Final observation time (ms)', adaptive.final_observation_ms), ('Global recognition time (ms)', adaptive.global_ms),
+        ('Model forward time (ms)', grid.timings.get('phase forward ms'))]))
+    return tuple(sections)
+
+
 def _space(grid):
     mode = grid.diagnostics.get('mode')
     if mode == 'whole':
         return 'Resized crop pixels (valid region, padding removed)'
     if mode == 'tiled':
         return 'Crop pixels (native resolution)'
+    if mode == 'adaptive':
+        return 'Scaled final crop pixels'
     return 'Unavailable (inference mode not recorded)'
 
 
@@ -128,6 +212,8 @@ def _observation_space(grid):
         return 'Resized crop pixels (valid region, padding removed)'
     if mode == 'tiled':
         return 'Tile-local pixels (native resolution)'
+    if mode == 'adaptive':
+        return 'Known observation rectangle pixels at selected scale'
     return 'Unavailable (inference mode not recorded)'
 
 
@@ -226,14 +312,26 @@ def _inspector_sections(snapshot, identity):
     grid = snapshot.grid(identity)
     if grid is None:
         return ()
+    detection_index = snapshot.detection_index(identity)
+    detection = snapshot.result.detections[detection_index] if detection_index is not None else None
     validation = grid.validation
+    if identity.kind == 'preliminary':
+        if isinstance(grid.phase_data, dict) and grid.phase_data.get('adaptive') is not None:
+            return tuple(s for s in _adaptive_sections(grid, detection) if s.title == 'Preliminary scale search' or s.title.startswith('Trial '))
+        return (_section('Preliminary search', [('Trial count', len(data))]),)
     if identity.kind == 'observations':
         return (_section('Observations', [('Count', len(data)), ('Inference mode', grid.diagnostics.get('mode'))]),)
     if identity.kind == 'observation':
-        return _observation_sections(grid, data, identity)
+        sections = _observation_sections(grid, data, identity)
+        if identity.observation_index < 0 and isinstance(grid.phase_data, dict) and grid.phase_data.get('adaptive') is not None:
+            trial = grid.phase_data['adaptive'].search.trials[-identity.observation_index-1]
+            sections += tuple(s for s in _adaptive_sections(grid, detection) if s.title.startswith(f'Trial {trial.index} —') or s.title == f'Trial {trial.index}')
+        return sections
     if identity.kind == 'hypothesis':
         return _hypothesis_sections(grid, snapshot.observation(identity), data, identity)
     if identity.kind == 'geometry':
+        if isinstance(grid.phase_data, dict) and grid.phase_data.get('adaptive') is not None:
+            return _adaptive_sections(grid, detection)
         crop = grid.crop
         x1, y1, x2, y2 = crop.box
         mode = grid.diagnostics.get('mode')
@@ -256,7 +354,14 @@ def _inspector_sections(snapshot, identity):
         diagnostics = [(key, grid.diagnostics[key]) for key in
                        ('image dimensions', 'crop dimensions', 'model input dimensions',
                         'valid resized region', 'tile layout (columns, rows)', 'tile count',
-                        'local valid tiles', 'local valid', 'complete-board validity')
+                        'local valid tiles', 'local valid', 'complete-board validity',
+                        'adaptive status', 'search termination', 'attempted scales',
+                        'search domain (screenshot px)', 'preliminary lattice (screenshot px)',
+                        'selected scale', 'final crop (screenshot px)', 'pitch padding (source px)',
+                        'actual final scale (x, y)', 'final tile boxes (scaled crop px)',
+                        'preliminary trials', 'tile strides (x, y) model px',
+                        'tile overlaps (x, y) model px', 'final scaled crop dimensions',
+                        'preliminary model calls', 'final model calls', 'reused predictions')
                        if key in grid.diagnostics]
         return (
             _section('Geometry result', [
@@ -299,20 +404,38 @@ def inspector_sections(snapshot, identity):
     provenance = (snapshot.result.detection_provenance if identity.kind == 'detection'
                   else snapshot.result.geometry_provenance)
     if provenance is None:
-        return sections + (_section('Inference provenance', [('Recorded provenance', None)]),)
-    pairs = [('Requested device', provenance.requested_device),
+        extra = _section('Inference provenance', [('Recorded provenance', None)])
+    else:
+        pairs = [('Requested device', provenance.requested_device),
              ('Resolved execution device', provenance.resolved_device),
              ('Loaded checkpoint', provenance.checkpoint_path), ('Model load ID', provenance.model_id),
              ('Checkpoint SHA-256', provenance.checkpoint_sha256 or provenance.fingerprint_status)]
-    if identity.kind == 'detection':
-        pairs += [('Requested YOLO image size', provenance.requested_image_size),
+        if identity.kind == 'detection':
+            pairs += [('Requested YOLO image size', provenance.requested_image_size),
                   ('Effective YOLO image size', provenance.effective_image_size),
                   ('Confidence threshold', provenance.confidence)]
-    else:
-        pairs += [('Crop padding (px)', provenance.padding), ('Geometry mode', provenance.mode),
+        else:
+            pairs += [('Crop padding (px)', provenance.padding), ('Geometry mode', provenance.mode),
                   ('Tile size (px)', provenance.tile), ('Tile overlap (px)', provenance.overlap),
-                  ('Whole-mode input size (px)', provenance.whole_input_size)]
-    return sections + (_section('Inference provenance', pairs),)
+                  ('Whole-mode input size (px)', provenance.whole_input_size),
+                  ('Adaptive search settings', provenance.adaptive_search_settings)]
+            search_settings = provenance.adaptive_search_settings
+            if provenance.mode == 'adaptive' and search_settings is not None:
+                pairs += [('Search model input size (px)', search_settings.input_size),
+                          ('Search initial scale', search_settings.initial_scale),
+                          ('Search scale multiplier', search_settings.scale_multiplier),
+                          ('Maximum search trials', search_settings.max_trials),
+                          ('Post-coverage trials', search_settings.post_coverage_trials)]
+        extra = _section('Inference provenance', pairs)
+    sections += (extra,)
+    grid = snapshot.grid(identity)
+    if identity.kind != 'detection' and grid is not None and grid.diagnostics.get('mode') == 'adaptive':
+        def readable(text):
+            parts = text.split(', ')
+            pattern = r'[+-]?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?\d+[eE][+-]?\d+'
+            return ', '.join(format(float(p), '.6g') if re.fullmatch(pattern, p) else p for p in parts)
+        sections = tuple(Section(s.title, tuple(Property(p.name, readable(p.value)) for p in s.properties)) for s in sections)
+    return sections
 
 
 def property_report(sections):

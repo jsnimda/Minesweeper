@@ -47,18 +47,29 @@ def explorer_items(snapshot):
             decoder_status = getattr(data.decoding, 'status', None)
             if decoder_status:
                 summary += f' · Decoder: {decoder_status}'
+        elif identity.kind == 'preliminary':
+            label = 'Preliminary lattice search'
+            summary = f'{len(data)} trials'
         elif identity.kind == 'observations':
-            label = 'Observations'
+            label = 'Final observations' if snapshot.grid(identity).diagnostics.get('mode') == 'adaptive' else 'Observations'
             summary = f'{len(data)} observations'
         elif identity.kind == 'observation':
             grid = snapshot.grid(identity)
-            label = f'{"Tile" if grid.diagnostics.get("mode") == "tiled" else "Observation"} {identity.observation_index + 1} (1-based)'
+            if identity.observation_index < 0:
+                trial = grid.phase_data['adaptive'].search.trials[-identity.observation_index-1]
+                label = f'Trial {trial.index} — {trial.scale:g}x'
+            else:
+                label = f'{"Tile" if grid.diagnostics.get("mode") in ("tiled", "adaptive") else "Observation"} {identity.observation_index + 1} (1-based)'
             decoded = getattr(data, 'decoding', None)
             local = getattr(data, 'local_validation', None)
             status = getattr(decoded, 'status', None) or 'Unavailable'
             accepted = getattr(local, 'local_accepted', None)
             local_status = 'Accepted' if accepted is True else 'Rejected' if accepted is False else 'Unavailable'
+            if grid.diagnostics.get('mode') == 'adaptive' and accepted is not None:
+                label += ' — ' + ('Locally accepted' if accepted else 'Locally rejected')
             summary = f'Dec: {status} · Local: {local_status}'
+            if grid.diagnostics.get('mode') == 'adaptive' and getattr(data, 'reasons', ()):
+                summary += ' · ' + ', '.join(data.reasons)
         elif identity.kind == 'hypothesis':
             label = f'Hypothesis {identity.hypothesis_index + 1}'
             summary = hypothesis_validation(snapshot.observation(identity), identity.hypothesis_index)

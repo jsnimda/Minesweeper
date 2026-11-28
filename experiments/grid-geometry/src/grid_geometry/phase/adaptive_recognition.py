@@ -75,7 +75,7 @@ def _screen_lattice(lattice, transform, crop):
 
 
 def recognize_adaptive(image, detection_box, initial_padding, predict, *,
-                       settings=AdaptiveSettings(), global_settings=GlobalSettings()):
+                       settings=AdaptiveSettings(), global_settings=GlobalSettings(), input_representation=None):
     """Run search then final tiled recognition; predictor contract matches search.
 
     Reuse assumes the same callable and deterministic preprocessing/model state
@@ -86,7 +86,8 @@ def recognize_adaptive(image, detection_box, initial_padding, predict, *,
     if not isinstance(settings, AdaptiveSettings) or not isinstance(global_settings, GlobalSettings):
         raise ValueError('invalid adaptive or global settings')
     start = perf_counter()
-    search = search_lattice(image, detection_box, initial_padding, predict, settings.search)
+    search_kwargs = {} if input_representation is None else {'input_representation': input_representation}
+    search = search_lattice(image, detection_box, initial_padding, predict, settings.search, **search_kwargs)
     search_ms = (perf_counter()-start)*1000
     if search.termination != 'accepted' or search.lattice is None or search.selected_scale is None:
         return AdaptiveResult('search_unresolved', search, reasons=(search.termination,), search_ms=search_ms)
@@ -119,7 +120,7 @@ def recognize_adaptive(image, detection_box, initial_padding, predict, *,
         else:
             prediction = predict(canvas)
             fields, input_array = prediction if isinstance(prediction, tuple) else (prediction, None)
-            representation = None
+            representation = input_representation
             model_calls += 1
             sources.append('inferred')
         observations.append(observation_from_prepared(tile, fields, input_array=input_array,

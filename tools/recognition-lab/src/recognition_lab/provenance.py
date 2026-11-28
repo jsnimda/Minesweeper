@@ -4,6 +4,13 @@ import math
 from pathlib import Path
 
 
+def geometry_setting_labels(mode):
+    """Visible setting labels reflect the mode being configured."""
+    if mode == 'adaptive':
+        return 'Initial search padding (px)', 'Minimum tile overlap (px)'
+    return 'Crop padding (px)', 'Tile overlap'
+
+
 @dataclass(frozen=True)
 class DetectionProvenance:
     requested_device: str
@@ -31,6 +38,7 @@ class GeometryProvenance:
     checkpoint_sha256: str | None = None
     fingerprint_status: str = 'unavailable'
     strategy: str = 'd7.5'
+    adaptive_search_settings: object | None = None
 
 
 def validation_errors(settings, stage, available_devices=None):
@@ -52,9 +60,9 @@ def validation_errors(settings, stage, available_devices=None):
             errors.append('Choose a supported global geometry strategy')
         if type(settings.padding) is not int or not 0 <= settings.padding <= 2000:
             errors.append('Crop padding must be an integer from 0 to 2000 pixels')
-        if settings.mode not in ('whole', 'tiled'):
-            errors.append('Choose whole or tiled geometry mode')
-        if settings.mode == 'tiled':
+        if settings.mode not in ('whole', 'tiled', 'adaptive'):
+            errors.append('Choose whole, tiled or adaptive geometry mode')
+        if settings.mode in ('tiled', 'adaptive'):
             if type(settings.tile) is not int or settings.tile != 384:
                 errors.append('Tiled geometry requires 384-pixel tiles')
             if type(settings.overlap) is not int or not 0 <= settings.overlap < 384:
@@ -99,7 +107,7 @@ def stage_mismatches(settings, provenance, loaded_path, model_id, editable_path)
     else:
         pairs = [('crop padding', settings.padding, provenance.padding), ('geometry mode', settings.mode, provenance.mode),
                  ('global strategy', settings.strategy, provenance.strategy)]
-        if settings.mode == provenance.mode == 'tiled':
+        if settings.mode == provenance.mode and settings.mode in ('tiled', 'adaptive'):
             pairs += [('tile size', settings.tile, provenance.tile), ('tile overlap', settings.overlap, provenance.overlap)]
     differences.extend(label for label, current, old in pairs if current != old)
     return tuple(differences)
@@ -132,7 +140,7 @@ def stage_summary(label, settings, provenance, loaded_path, model_id, editable_p
         detail = f'requested size {provenance.requested_image_size}; confidence {provenance.confidence}'
     else:
         detail = f'mode {provenance.mode}; padding {provenance.padding}; global strategy {provenance.strategy}'
-        if provenance.mode == 'tiled':
+        if provenance.mode in ('tiled', 'adaptive'):
             detail += f'; tile {provenance.tile}; overlap {provenance.overlap}'
         else:
             detail += f'; input size {provenance.whole_input_size}'

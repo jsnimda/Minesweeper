@@ -103,7 +103,7 @@ def _axis_window(lo, hi, center, limit):
     return start, start+length
 
 
-def search_lattice(image, detection_box, padding, predict, settings=SearchSettings()):
+def search_lattice(image, detection_box, padding, predict, settings=SearchSettings(), *, input_representation=None):
     """Search one fixed-canvas observation per scale.
 
     ``predict`` receives an RGB uint8 HWC array and returns activated five-channel
@@ -147,7 +147,7 @@ def search_lattice(image, detection_box, padding, predict, settings=SearchSettin
         inference_ms = (perf_counter()-start)*1000
         fields, input_array = prediction if isinstance(prediction, tuple) else (prediction, None)
         start = perf_counter()
-        observation = observation_from_prepared(tile, fields, input_array=input_array)
+        observation = observation_from_prepared(tile, fields, input_array=input_array, input_representation=input_representation)
         recognition_ms = (perf_counter()-start)*1000
         trial = SearchTrial(index, scale, box, covered, tile, observation, inference_ms, recognition_ms)
         trials.append(trial)

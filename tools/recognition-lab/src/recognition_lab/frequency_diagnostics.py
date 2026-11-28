@@ -30,6 +30,8 @@ def resolve_frequency(selection, tile):
         return None
     observations = grid.phase_data.get('observations', ()) if isinstance(grid.phase_data, dict) else ()
     index = next((i for i, value in enumerate(observations) if value is observation), None)
+    if index is None and selection.selected.kind in ('observation', 'hypothesis'):
+        index = selection.selected.observation_index
     if index is None: return None
     local = resolve_local(selection, tile)
     return FrequencyEvidence(observation, index, snapshot.detection_index(selection.selected), grid.diagnostics.get('mode'),

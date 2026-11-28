@@ -9,7 +9,8 @@ from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPalette,
 from PySide6.QtWidgets import (QApplication, QDialog, QPushButton, QStackedWidget, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QDockWidget, QTabWidget, QToolButton, QFileDialog, QComboBox, QLabel, QSpinBox, QDoubleSpinBox, QCheckBox, QLineEdit, QTextEdit, QListWidget, QTreeWidget, QTreeWidgetItem, QHeaderView, QMessageBox, QInputDialog, QScrollArea, QToolBar, QSizePolicy, QMenu)
 from .capture import Frame, capture_frame, monitors
 from .pipeline import Pipeline, Settings, ROOT, GEOMETRY_ROOT, device_for
-from .provenance import validation_errors, stage_summary, tile_selection
+from .results import RecognitionResult
+from .provenance import validation_errors, stage_summary, tile_selection, geometry_setting_labels
 from .session_log import SessionLog
 from .recognition_state import RecognitionSelection
 from .explorer import explorer_items
@@ -365,12 +366,12 @@ class MainWindow(QMainWindow):
         self.device = QComboBox(); self.device.addItems(['auto','cpu','mps','cuda']); form.addRow('Device', self.device)
         self.imgsz = self.spin(1280, 32, 8192); form.addRow('YOLO image size', self.imgsz)
         self.conf = QDoubleSpinBox(); self.conf.setRange(0,1); self.conf.setSingleStep(.05); self.conf.setValue(.25); form.addRow('Confidence', self.conf)
-        self.padding = self.spin(20,0,2000); form.addRow('Crop padding (px)', self.padding)
-        self.mode = QComboBox(); self.mode.addItems(['whole','tiled']); form.addRow('Geometry mode', self.mode)
+        self.padding = self.spin(20,0,2000); self.padding_label = QLabel('Crop padding (px)'); form.addRow(self.padding_label, self.padding)
+        self.mode = QComboBox(); self.mode.addItems(['whole','tiled','adaptive']); form.addRow('Geometry mode', self.mode)
         self.strategy = QComboBox(); self.strategy.addItem('D7.5 — Baseline', 'd7.5'); self.strategy.addItem('D7.6 — Experimental', 'd7.6')
         form.addRow('Global geometry strategy', self.strategy)
         self.tile = self.spin(384,384,384); self.overlap = self.spin(96,0,383)
-        form.addRow('Tile size', self.tile); form.addRow('Tile overlap', self.overlap)
+        form.addRow('Tile size', self.tile); self.overlap_label = QLabel('Tile overlap'); form.addRow(self.overlap_label, self.overlap)
         self.settings_status = QLabel(); self.settings_status.setWordWrap(True)
         self.settings_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         form.addRow('Completed runs', self.settings_status)
@@ -788,7 +789,11 @@ class MainWindow(QMainWindow):
                           self.pipeline.phase_id, self.phase_path.text()))
 
     def update_tile_controls(self, mode):
-        for widget in (self.tile, self.overlap): widget.setEnabled(mode == 'tiled')
+        for widget in (self.tile, self.overlap): widget.setEnabled(mode in ('tiled', 'adaptive'))
+        padding_label, overlap_label = geometry_setting_labels(mode)
+        self.padding_label.setText(padding_label); self.overlap_label.setText(overlap_label)
+        self.padding.setToolTip('Initial search padding in source pixels; final padding is one cell pitch per axis.' if mode == 'adaptive' else 'Crop padding in source pixels.')
+        self.overlap.setToolTip('Minimum overlap in model-space pixels.' if mode == 'adaptive' else 'Tile overlap in pixels.')
 
     def spin(self, value, low, high):
         widget = QSpinBox(); widget.setRange(low,high); widget.setValue(value); return widget
@@ -811,8 +816,9 @@ class MainWindow(QMainWindow):
         self.heatmap.setEnabled(bool(phase))
         limits, index = tile_selection(grid, self._tile_grid, self.tile_inspect.value())
         identity = self.recognition.selected
-        if (limits is not None and grid is not None and grid.diagnostics.get('mode') == 'tiled'
+        if (limits is not None and grid is not None and grid.diagnostics.get('mode') in ('tiled', 'adaptive')
                 and identity is not None and identity.kind in ('observation', 'hypothesis')
+                and identity.observation_index >= 0
                 and self.recognition.snapshot.node(identity) is not None):
             index = identity.observation_index
         self.tile_inspect.blockSignals(True)
@@ -823,7 +829,7 @@ class MainWindow(QMainWindow):
             self._tile_grid = grid
         finally:
             self.tile_inspect.blockSignals(False)
-        self.tile_inspect.setEnabled(limits is not None and grid.diagnostics.get('mode') == 'tiled'
+        self.tile_inspect.setEnabled(limits is not None and grid.diagnostics.get('mode') in ('tiled', 'adaptive')
                                      and (self.heatmap.currentText().startswith('Tile ') or self.content_mode.currentText() != 'Source image'))
         mode = self.heatmap.currentText()
         tile = self.tile_inspect.value()
@@ -840,6 +846,10 @@ class MainWindow(QMainWindow):
         global_heat = self._global_heat_image
         participation = (participation_rectangles(self._global_evidence)
                          if layers.get('tiles') and layers.get('participation') else None)
+        selected_observation = (self.recognition.snapshot.observation(identity)
+                                if self.recognition.snapshot is not None and identity is not None else None)
+        if identity is not None and identity.kind in ('observation', 'hypothesis') and identity.observation_index < 0:
+            participation = None
         global_metric = self.global_cell_metric.currentText() if layers.get('cell_support') else None
         global_cells_rgb = self._global_cell_cache.get(self.recognition.snapshot, self._global_evidence, global_metric)
         global_cell_artifact = self._global_cell_cache.artifact
@@ -925,7 +935,7 @@ class MainWindow(QMainWindow):
             def visualize(canvas, magnification, dpr):
                 draw_viewer_visualization(canvas, result, layers, None, grid, 'None' if mode in global_modes else mode,
                                           tile, style, magnification, dpr, prepared_heat=global_heat,
-                                          participation_rects=participation)
+                                          participation_rects=participation, selected_observation=selected_observation)
                 if global_cells_rgb is not None:
                     tr = self.canvas.transform
                     viewport = (*tr.to_image(0, 0), *tr.to_image(self.canvas.width(), self.canvas.height()))
@@ -1182,6 +1192,9 @@ class MainWindow(QMainWindow):
         except (RuntimeError, ValueError) as exc: errors.append(str(exc))
         if errors:
             QMessageBox.warning(self, 'Invalid settings', '\n'.join(errors)); return
+        if settings.mode == 'adaptive' and mode in ('geometry', 'all') and previous is not None:
+            self.accept_result(RecognitionResult(list(previous.detections), [], dict(previous.timings),
+                                                  previous.detection_provenance, None), geometry_update=True)
         def action():
             start = perf_counter()
             result = self.pipeline.detect(image, settings) if mode in ('all','yolo') else previous

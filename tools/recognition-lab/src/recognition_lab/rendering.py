@@ -56,9 +56,28 @@ def label_typeface():
     raise RuntimeError('No usable system font is available for recognition labels')
 
 
-def draw(canvas, result, layers, selected=None, style=DESKTOP_STYLE, magnification=1.0, dpr=None, selected_geometry=None, participation_grid=None):
+def adaptive_overlay_rectangles(adaptive, selected_observation=None):
+    """Return selected preliminary source bounds or the final tile layout."""
+    for trial in adaptive.search.trials:
+        if trial.observation is selected_observation:
+            return 'preliminary', (trial.source_box,)
+    if adaptive.plan is None:
+        return 'final', ()
+    transform = adaptive.plan.transform
+    left, top = adaptive.final_crop[:2]
+    boxes = tuple((left + tile.box[0]/transform.scale_x, top + tile.box[1]/transform.scale_y,
+                   left + tile.box[2]/transform.scale_x, top + tile.box[3]/transform.scale_y)
+                  for tile in adaptive.plan.tiles)
+    return 'final', boxes
+
+
+def draw(canvas, result, layers, selected=None, style=DESKTOP_STYLE, magnification=1.0, dpr=None, selected_geometry=None, participation_grid=None, selected_observation=None):
     if result is None:
         return
+    selected_preliminary = selected_observation is not None and any(
+        trial.observation is selected_observation
+        for g in result.grids if isinstance(g.phase_data, dict) and g.phase_data.get('adaptive') is not None
+        for trial in g.phase_data['adaptive'].search.trials)
     dim = lambda size: style.dimension(size, magnification)
     color_with_opacity = style.color
     stroke = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style, StrokeWidth=dim(style.width))
@@ -109,14 +128,23 @@ def draw(canvas, result, layers, selected=None, style=DESKTOP_STYLE, magnificati
             left, top = grid.crop.box[:2]
             def point(x, y):
                 return (left + (x-tr.offset[0])/tr.scale_x, top + (y-tr.offset[1])/tr.scale_y)
+            adaptive = grid.phase_data.get('adaptive')
+            overlay_kind = None
+            if adaptive is not None and layers.get('tiles'):
+                overlay_kind, boxes = adaptive_overlay_rectangles(adaptive, selected_observation)
+                if selected_preliminary and overlay_kind != 'preliminary':
+                    boxes = ()
+                stroke.setColor(color_with_opacity(0xffb77cff if overlay_kind == 'preliminary' else 0xff72aaff))
+                for box in boxes:
+                    canvas.drawRect(skia.Rect.MakeLTRB(*box), stroke)
             for observation in grid.phase_data['observations']:
                 x0, y0, x1, y1 = observation.box
-                if layers.get('tiles') and grid is not participation_grid:
+                if layers.get('tiles') and grid is not participation_grid and not selected_preliminary:
                     stroke.setColor(color_with_opacity(0xff36cfff if observation.local_valid else 0xffffc34d))
                     a, b = point(x0, y0), point(x1, y1)
                     canvas.drawRect(skia.Rect.MakeLTRB(*a, *b), stroke)
             stroke.setColor(color_with_opacity(color))
-        if not grid.hypotheses and grid.phase_data and layers.get('boundaries'):
+        if not grid.hypotheses and grid.phase_data and grid.phase_data.get('global') is not None and layers.get('boundaries'):
             lattice = grid.phase_data['global'].lattice
             if lattice is not None:
                 tr = grid.heatmap_transform
@@ -251,7 +279,7 @@ def draw_participation(canvas, rectangles, style, magnification, dpr=1.):
         diagnostic_label(canvas, text, box[0], box[1], color, style, magnification, dpr, occupied)
 
 
-def draw_viewer_visualization(canvas, result, layers, selected, grid, mode, tile_index, style, magnification, dpr, selected_geometry=None, prepared_heat=None, participation_rects=None):
+def draw_viewer_visualization(canvas, result, layers, selected, grid, mode, tile_index, style, magnification, dpr, selected_geometry=None, prepared_heat=None, participation_rects=None, selected_observation=None):
     """Draw viewer content; legacy selection filters are intentionally ignored.
 
     ``selected`` and ``selected_geometry`` remain accepted for compatibility.
@@ -291,7 +319,8 @@ def draw_viewer_visualization(canvas, result, layers, selected, grid, mode, tile
         canvas.restore()
     # General annotations remain visible regardless of the current selection.
     draw(canvas, result, layers, None, style, magnification, dpr,
-         participation_grid=grid if participation_rects is not None else None)
+         participation_grid=grid if participation_rects is not None else None,
+         selected_observation=selected_observation)
     if participation_rects is not None:
         draw_participation(canvas, participation_rects, style, magnification, dpr)
 

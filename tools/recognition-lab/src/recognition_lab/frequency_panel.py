@@ -200,8 +200,11 @@ class FrequencyPanel(QWidget):
             fallback = ' · selected tile fallback' if evidence.fallback else ''
             detection = 'unassociated geometry' if evidence.detection_index is None else f'detection index {evidence.detection_index}'
             box_space = ('resized crop pixels' if evidence.mode == 'whole' else
-                         'native crop pixels' if evidence.mode == 'tiled' else 'coordinate space unavailable')
-            self.summary.setText(f'{detection} · {evidence.mode or "Unavailable"} · observation {evidence.observation_index+1} (one-based){fallback} · '
+                         'native crop pixels' if evidence.mode == 'tiled' else
+                         'scaled observation crop pixels' if evidence.mode == 'adaptive' else 'coordinate space unavailable')
+            label = (f'preliminary trial {-evidence.observation_index-1}' if evidence.observation_index < 0
+                     else f'observation {evidence.observation_index+1} (one-based)')
+            self.summary.setText(f'{detection} · {evidence.mode or "Unavailable"} · {label}{fallback} · '
                                  f'observation box {getattr(evidence.observation, "box", None)!r} ({box_space}) · '
                                  f'decoder: {getattr(decoded, "status", None) or "Unavailable"} · reasons: {reason_text}')
         h = evidence.hypothesis if evidence else None

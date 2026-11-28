@@ -5,7 +5,7 @@ from itertools import count
 from time import perf_counter
 import numpy as np
 from PIL import Image
-from .results import Detection, GeometryResult, RecognitionResult, crop_box
+from .results import Crop, Detection, GeometryResult, RecognitionResult, crop_box
 from .provenance import DetectionProvenance, GeometryProvenance, require_settings
 from .model_identity import fingerprint_before_load, identity_after_load
 
@@ -101,7 +101,11 @@ class Pipeline:
 
     def _geometry_output(self, result, settings, device):
         """Create stage metadata without copying detection objects or old geometry."""
-        tiled = settings.mode == 'tiled'
+        tiled = settings.mode in ('tiled', 'adaptive')
+        search_settings = None
+        if settings.mode == 'adaptive':
+            from grid_geometry.phase.adaptive_search import SearchSettings
+            search_settings = SearchSettings()
         provenance = GeometryProvenance(
             settings.device, device, str(self.phase_path) if self.phase_path is not None else None,
             self.phase_id, settings.padding, settings.mode,
@@ -109,7 +113,7 @@ class Pipeline:
             whole_input_size=(384, 384) if not tiled and any(d.name == 'grid' for d in result.detections) else None,
             checkpoint_sha256=self.phase_identity.sha256 if self.phase_identity else None,
             fingerprint_status=self.phase_identity.fingerprint_status if self.phase_identity else 'unavailable',
-            strategy=settings.strategy)
+            strategy=settings.strategy, adaptive_search_settings=search_settings)
         return RecognitionResult(list(result.detections), [], dict(result.timings),
                                  result.detection_provenance, provenance)
 
@@ -127,6 +131,8 @@ class Pipeline:
         require_settings(settings, 'geometry')
         if settings.mode == 'tiled':
             return self.phase_tiles(image, result, settings)
+        if settings.mode == 'adaptive':
+            return self.phase_adaptive(image, result, settings)
         if settings.mode != 'whole':
             raise ValueError('PhaseGridUNet supports whole or tiled mode')
         device = device_for(settings.device)
@@ -185,6 +191,79 @@ class Pipeline:
             output.grids.append(GeometryResult(index, crop, fields, transform, decoded, validation, hypotheses, times, diagnostics,
                                                {'global': validation, 'observations': [observation]}))
         output.timings['geometry wall ms'] = (perf_counter()-started)*1000
+        return output
+
+    def phase_adaptive(self, image, result, settings):
+        """Run the shared adaptive search and reconstruction for each grid."""
+        import torch
+        from grid_geometry.phase.model import phase_predictions
+        from grid_geometry.phase.adaptive_recognition import AdaptiveSettings, recognize_adaptive
+        from grid_geometry.phase.global_geometry import GlobalSettings
+        from grid_geometry.preprocessing import ImageTransform
+        if self.phase is None:
+            raise RuntimeError('Load a PhaseGridUNet model first')
+        require_settings(settings, 'geometry')
+        if settings.mode != 'adaptive':
+            raise ValueError('Adaptive inference requires adaptive mode')
+        device = device_for(settings.device)
+        model = self.phase.to(device).eval()
+        output = self._geometry_output(result, settings, device)
+        start = perf_counter()
+        source = image.convert('RGB')
+        for index, detection in enumerate(result.detections):
+            if detection.name != 'grid':
+                continue
+            forward_ms = [0.]
+            def predict(canvas):
+                data = torch.from_numpy(canvas.transpose(2, 0, 1).copy()).float().div_(255)
+                tensor = data.unsqueeze(0).to(device)
+                if device == 'cuda': torch.cuda.synchronize()
+                if device == 'mps': torch.mps.synchronize()
+                before = perf_counter()
+                with torch.inference_mode():
+                    fields = phase_predictions(model(tensor)).cpu().numpy()[0]
+                if device == 'cuda': torch.cuda.synchronize()
+                if device == 'mps': torch.mps.synchronize()
+                forward_ms[0] += (perf_counter()-before)*1000
+                return fields, data.numpy()
+            adaptive = recognize_adaptive(source, detection.box, settings.padding, predict,
+                settings=AdaptiveSettings(tile_size=(settings.tile, settings.tile), overlap=settings.overlap),
+                global_settings=GlobalSettings(strategy=settings.strategy),
+                input_representation='RGB CHW float32 divided by 255')
+            box = adaptive.final_crop or adaptive.search.domain
+            crop = Crop(box, box[0] < 0 or box[1] < 0 or box[2] > source.width or box[3] > source.height)
+            size = (box[2]-box[0], box[3]-box[1])
+            transform = adaptive.plan.transform if adaptive.plan is not None else ImageTransform(size, size, size, (0, 0))
+            candidate = adaptive.candidate_geometry
+            hypotheses = [] if candidate is None else [(candidate.x_edges, candidate.y_edges, 0.)]
+            diagnostics = {'mode': 'adaptive', 'global strategy': settings.strategy,
+                           'adaptive status': adaptive.status, 'search termination': adaptive.search.termination,
+                           'attempted scales': tuple(t.scale for t in adaptive.search.trials),
+                           'search domain (screenshot px)': adaptive.search.domain,
+                           'preliminary lattice (screenshot px)': adaptive.search.lattice,
+                           'selected scale': adaptive.selected_scale, 'final crop (screenshot px)': adaptive.final_crop,
+                           'pitch padding (source px)': adaptive.pitch_padding,
+                           'actual final scale (x, y)': adaptive.actual_scale,
+                           'tile layout (columns, rows)': adaptive.plan.layout if adaptive.plan else None,
+                           'final tile boxes (scaled crop px)': tuple(t.box for t in adaptive.plan.tiles) if adaptive.plan else (),
+                           'preliminary model calls': len(adaptive.search.trials),
+                           'final model calls': adaptive.final_model_calls, 'reused predictions': adaptive.reused_predictions}
+            diagnostics['preliminary trials'] = tuple(
+                (t.index, t.scale, t.actual_scale, t.source_box, t.known_box, t.local_accepted, t.reasons)
+                for t in adaptive.search.trials)
+            if adaptive.plan:
+                xs = sorted({t.box[0] for t in adaptive.plan.tiles})
+                ys = sorted({t.box[1] for t in adaptive.plan.tiles})
+                diagnostics['tile strides (x, y) model px'] = (tuple(np.diff(xs)), tuple(np.diff(ys)))
+                diagnostics['tile overlaps (x, y) model px'] = (tuple(settings.tile-d for d in np.diff(xs)), tuple(settings.tile-d for d in np.diff(ys)))
+                diagnostics['final scaled crop dimensions'] = adaptive.plan.transform.resized_size
+            times = {'phase forward ms': forward_ms[0], 'search wall ms': adaptive.search_ms,
+                     'final preparation ms': adaptive.final_preparation_ms,
+                     'final observation ms': adaptive.final_observation_ms, 'global recognition ms': adaptive.global_ms}
+            output.grids.append(GeometryResult(index, crop, None, transform, None, adaptive.global_result,
+                hypotheses, times, diagnostics, {'global': adaptive.global_result,
+                    'observations': adaptive.observations, 'adaptive': adaptive}))
+        output.timings['geometry wall ms'] = (perf_counter()-start)*1000
         return output
 
     def phase_tiles(self, image, result, settings):

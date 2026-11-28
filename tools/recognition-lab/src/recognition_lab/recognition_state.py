@@ -39,6 +39,21 @@ class ResultSnapshot:
         for index, grid in enumerate(result.grids):
             children = []
             phase = grid.phase_data if isinstance(grid.phase_data, dict) else {}
+            adaptive = phase.get('adaptive')
+            trials = adaptive.search.trials if adaptive is not None else ()
+            if trials:
+                trial_nodes = []
+                for trial_index, trial in enumerate(trials):
+                    observation_index = -trial_index-1
+                    observation = trial.observation
+                    decoded = getattr(observation, 'decoding', None)
+                    hypotheses = getattr(decoded, 'hypotheses', ()) if decoded is not None else ()
+                    nodes = [self._node('hypothesis', index, h, grid.detection_index,
+                                        observation_index=observation_index, hypothesis_index=j)
+                             for j, h in enumerate(hypotheses)]
+                    trial_nodes.append(self._node('observation', index, observation, grid.detection_index,
+                                                  nodes, observation_index=observation_index))
+                children.append(self._node('preliminary', index, trials, grid.detection_index, trial_nodes))
             observations = phase.get('observations')
             if observations:
                 observation_nodes = []
@@ -154,7 +169,7 @@ class RecognitionSelection:
         if self.snapshot is None or self.snapshot.node(self.selected) is None:
             return False
         grid = self.grid()
-        if grid is None or grid.diagnostics.get('mode') != 'tiled':
+        if grid is None or grid.diagnostics.get('mode') not in ('tiled', 'adaptive'):
             return False
         geometry_index = next((i for i, candidate in enumerate(self.snapshot.result.grids) if candidate is grid), None)
         identity = self.snapshot.observation_id(geometry_index, index)

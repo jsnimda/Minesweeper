@@ -136,7 +136,8 @@ class GlobalPanel(QWidget):
             root.setExpanded(title in ('Global lattice (not board extent)', 'Complete-board summary', 'Candidate and accepted geometry'))
         lattice = getattr(result, 'lattice', None)
         space = ('Resized crop pixels (padding removed)' if evidence.mode == 'whole' else
-                 'Native crop pixels' if evidence.mode == 'tiled' else 'Unavailable')
+                 'Native crop pixels' if evidence.mode == 'tiled' else
+                 'Scaled final crop pixels' if evidence.mode == 'adaptive' else 'Unavailable')
         section('Global lattice (not board extent)', [('Coordinate space', space), ('Available', lattice is not None),
                 ('Pitch X (px)', getattr(lattice, 'pitch_x', None)), ('Pitch Y (px)', getattr(lattice, 'pitch_y', None)),
                 ('Periodic origin X (px)', getattr(lattice, 'origin_x', None)), ('Periodic origin Y (px)', getattr(lattice, 'origin_y', None)),

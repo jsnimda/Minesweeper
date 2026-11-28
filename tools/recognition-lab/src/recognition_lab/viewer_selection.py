@@ -61,11 +61,20 @@ def observation_source_bounds(grid, observation):
 
 def observation_to_source(grid, observation, x, y):
     """Map decoder-local coordinates through the actual crop transform."""
-    tr = grid.heatmap_transform
-    left, top = grid.crop.box[:2]
+    tr, (left, top) = observation_transform(grid, observation)
     ox, oy = observation.box[:2]
     return (left + (ox + x - tr.offset[0])/tr.scale_x,
             top + (oy + y - tr.offset[1])/tr.scale_y)
+
+
+def observation_transform(grid, observation):
+    phase = grid.phase_data if isinstance(grid.phase_data, dict) else {}
+    adaptive = phase.get('adaptive')
+    if adaptive is not None:
+        for trial in adaptive.search.trials:
+            if trial.observation is observation:
+                return trial.prepared.crop_transform, trial.prepared.requested_box[:2]
+    return grid.heatmap_transform, grid.crop.box[:2]
 
 
 def selection_region(snapshot, identity, layers=None):

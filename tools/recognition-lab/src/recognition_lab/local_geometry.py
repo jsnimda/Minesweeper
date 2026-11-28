@@ -4,7 +4,7 @@ import math
 
 from .model_visualization import resolve_observation
 from .recognition_state import hypothesis_validation
-from .viewer_selection import observation_to_source
+from .viewer_selection import observation_to_source, observation_transform
 
 
 @dataclass(frozen=True)
@@ -43,7 +43,7 @@ def mapping(local, mode, region):
     try:
         if mode == 'Source image':
             x0, y0 = observation_to_source(local.grid, local.observation, 0, 0)
-            tr = local.grid.heatmap_transform
+            tr, _ = observation_transform(local.grid, local.observation)
             result = (1/tr.scale_x, 1/tr.scale_y, x0, y0)
         elif region == 'Full canvas':
             box = getattr(local.observation, 'known_box', None)
