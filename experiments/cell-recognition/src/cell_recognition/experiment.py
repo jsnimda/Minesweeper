@@ -130,7 +130,7 @@ def _check_resume(state: dict, config: TrainingConfig, dataset: dict) -> None:
     saved = state["config"]
     requested = config.to_dict()
     for key in sorted(requested.keys() - {"epochs", "device", "workers"}):
-        if key not in saved or requested[key] != saved[key]:
+        if (key != "patience" and key not in saved) or requested[key] != saved.get(key):
             raise ValueError(f"Resume configuration differs: {key}")
     completed = state.get("epoch")
     if type(completed) is not int or not 1 <= completed <= saved["epochs"]:
@@ -162,6 +162,19 @@ def _check_resume(state: dict, config: TrainingConfig, dataset: dict) -> None:
     if (state.get("best_metric") != best or state.get("best_epoch") != losses.index(best) + 1
             or state.get("optimizer_updates") != sum(updates)):
         raise ValueError("Checkpoint history disagrees with the best epoch or optimizer update count")
+    counter = completed - state["best_epoch"]
+    if "epochs_without_improvement" in state and (
+        type(state["epochs_without_improvement"]) is not int
+        or state["epochs_without_improvement"] != counter
+    ):
+        raise ValueError("Checkpoint early-stopping counter disagrees with history")
+    reason = state.get("stopping_reason")
+    if reason not in (None, "epoch_limit", "early_stopping"):
+        raise ValueError("Invalid checkpoint stopping reason")
+    if reason == "early_stopping" and (config.patience is None or counter < config.patience):
+        raise ValueError("Checkpoint early-stopping reason disagrees with patience")
+    if reason == "epoch_limit" and completed != saved["epochs"]:
+        raise ValueError("Checkpoint epoch-limit reason disagrees with configuration")
     best_config = TrainingConfig.from_dict(state["best_config"])
     best_weights = state["best_model_state"]
     current_weights = state["model_state"]
@@ -184,6 +197,10 @@ def _best_checkpoint(last: dict) -> dict:
         model_state=last["best_model_state"],
         optimizer_updates=sum(row["train"]["optimizer_updates"] for row in history),
     )
+    if "epochs_without_improvement" in last:
+        best["epochs_without_improvement"] = 0
+    if "stopping_reason" in last:
+        best["stopping_reason"] = history[-1].get("stopping_reason")
     if "best_resolved_device" in last:
         best["resolved_device"] = last["best_resolved_device"]
     return best
@@ -231,6 +248,12 @@ class RunResult:
     optimizer_updates: int
     best_epoch: int
     best_metric: float
+    epochs_without_improvement: int = 0
+    stopping_reason: str | None = None
+
+    @property
+    def completed_epochs(self) -> int:
+        return len(self.history)
 
 
 def run_experiment(
@@ -239,11 +262,11 @@ def run_experiment(
     resume: bool = False,
     progress: Callable[[str], None] | None = print,
 ) -> RunResult:
-    """Train or explicitly resume from last.pt to the total requested epoch count."""
+    """Train up to the epoch limit; an already early-stopped run remains stopped."""
     if progress is not None:
         progress(f"Initializing {'resume' if resume else 'fresh training'}: "
                  f"{config.architecture}, target {config.epochs} epochs, "
-                 f"cell budget {config.cell_budget}, workers {config.workers}")
+                 f"cell budget {config.cell_budget}, workers {config.workers}, patience {config.patience}")
     device = select_device(config.device)
     if progress is not None:
         progress(f"Device: {device}; opening dataset {config.dataset_root}")
@@ -284,6 +307,7 @@ def run_experiment(
         optimizer = make_optimizer(model, learning_rate=config.learning_rate, weight_decay=config.weight_decay)
         history, completed, updates = [], 0, 0
         best_epoch, best_metric = 0, math.inf
+        counter, stopping_reason = 0, None
         best_weights, best_config, best_device = None, None, None
         run_id = uuid4().hex
         if state is not None:
@@ -291,6 +315,8 @@ def run_experiment(
             optimizer.load_state_dict(state["optimizer_state"])
             history, completed, updates = list(state["history"]), state["epoch"], state["optimizer_updates"]
             best_epoch, best_metric = state["best_epoch"], state["best_metric"]
+            counter = completed - best_epoch
+            stopping_reason = state.get("stopping_reason")
             best_weights, best_config = state["best_model_state"], state["best_config"]
             best_device = state.get("best_resolved_device")
             run_id = state["run_id"]
@@ -300,6 +326,16 @@ def run_experiment(
             _write_sidecars(path, state)
             _restore_rng(state["rng_state"], device, train, validation)
             del best, state
+
+        if (stopping_reason == "early_stopping"
+                or (config.patience is not None and counter >= config.patience)):
+            if progress is not None:
+                progress(f"Already stopped early at epoch {completed}; best epoch {best_epoch}, "
+                         f"validation {best_metric:.6f}; patience {counter}/{config.patience}; "
+                         "termination: early_stopping")
+            model.eval()
+            return RunResult(model, optimizer, tuple(history), completed, updates, best_epoch,
+                             best_metric, counter, "early_stopping")
 
         resolved = config.to_dict()
         model_config = asdict(config.model_spec)
@@ -322,6 +358,14 @@ def run_experiment(
                 best_epoch, best_metric = record.epoch, metric
                 best_weights, best_config = weights, resolved
                 best_device = str(device)
+                counter = 0
+            else:
+                counter += 1
+            stopped = config.patience is not None and counter >= config.patience
+            stopping_reason = "early_stopping" if stopped else (
+                "epoch_limit" if record.epoch == config.epochs else None)
+            row["epochs_without_improvement"] = counter
+            row["stopping_reason"] = stopping_reason
             updates += record.train.optimizer_updates
             history.append(row)
             state = {
@@ -332,6 +376,7 @@ def run_experiment(
                 "history": history, "config": resolved, "labels": label_contract(),
                 "preprocessing": config.preprocessing, "dataset": dataset,
                 "extraction_implementation": implementation,
+                "epochs_without_improvement": counter, "stopping_reason": stopping_reason,
                 "best_model_state": best_weights, "best_config": best_config,
                 "rng_state": _rng_snapshot(device, train, validation),
                 "resolved_device": str(device), "best_resolved_device": best_device,
@@ -340,5 +385,16 @@ def run_experiment(
             if improved:
                 _save_checkpoint(path / "best.pt", _best_checkpoint(state))
             _write_sidecars(path, state)
+            if progress is not None:
+                progress(f"  best epoch {best_epoch} {config.selection_metric}={best_metric:.6f}; "
+                         f"patience {counter}/{config.patience if config.patience is not None else 'none'}")
+            if stopped:
+                break
         model.eval()
-        return RunResult(model, optimizer, tuple(history), completed, updates, best_epoch, best_metric)
+        if stopping_reason is None and len(history) >= config.epochs:
+            stopping_reason = "epoch_limit"
+        if progress is not None:
+            progress(f"Completed {len(history)} epochs; stopped early: {stopping_reason == 'early_stopping'}; "
+                     f"termination: {stopping_reason}")
+        return RunResult(model, optimizer, tuple(history), completed, updates, best_epoch, best_metric,
+                         counter, stopping_reason)

@@ -163,3 +163,14 @@ def test_comparison_marks_distinct_extraction_implementations(compatibility_inpu
     result = check_compatibility(checkpoints, architectures, manifest, identity)
     assert not result['controlled']
     assert 'extraction_implementation' in result['differences']['b']
+
+
+def test_comparison_reports_patience_and_completed_training_budget(compatibility_inputs):
+    checkpoints, architectures, manifest, identity = compatibility_inputs
+    checkpoints['a']['config'].update(epochs=20, patience=3)
+    checkpoints['b']['config'].update(epochs=20, patience=5)
+    checkpoints['a']['completed_epochs'] = 7
+    checkpoints['b']['completed_epochs'] = 9
+    result = check_compatibility(checkpoints, architectures, manifest, identity)
+    assert not result['controlled']
+    assert {'patience', 'completed_epochs'} <= set(result['differences']['b'])

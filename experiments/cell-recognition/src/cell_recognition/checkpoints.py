@@ -40,7 +40,7 @@ def read_checkpoint(path: str | Path) -> dict:
         raise ValueError("Checkpoint label taxonomy differs from the canonical class ordering")
     saved = checkpoint.get("config")
     config = TrainingConfig.from_dict(saved)
-    if saved.keys() != config.to_dict().keys():
+    if saved.keys() | {"patience"} != config.to_dict().keys():
         raise ValueError("Checkpoint requires a complete resolved training configuration")
     if config.model_spec != spec:
         raise ValueError("Checkpoint architecture differs from its resolved configuration")

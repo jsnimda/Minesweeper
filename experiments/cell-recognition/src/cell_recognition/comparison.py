@@ -86,7 +86,7 @@ def check_compatibility(checkpoints: dict[str, dict], architectures: dict[str, s
             raise ValueError(f"Evaluation dataset identity differs: {field}")
     first = next(iter(checkpoints.values()))
     fields = ("optimizer", "learning_rate", "weight_decay", "precision", "seed", "cell_budget",
-              "train_shuffle", "validation_shuffle", "train_split", "validation_split", "epochs", "device", "workers")
+              "train_shuffle", "validation_shuffle", "train_split", "validation_split", "epochs", "patience", "device", "workers")
     differences = {}
     for name, state in checkpoints.items():
         if name not in architectures or state.get("architecture") != architectures[name]:

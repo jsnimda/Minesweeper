@@ -515,3 +515,132 @@ def test_extraction_provenance_fresh_and_legacy_resume(experiment_config, monkey
     run_experiment(replace(config, epochs=2), resume=True, progress=None)
     assert len(chosen) == 2
     assert read_checkpoint(path)['extraction_implementation'] == REFERENCE_EXTRACTOR
+
+
+def _controlled_validation(monkeypatch, values):
+    evaluate = training.evaluate_epoch
+    calls = []
+    def controlled(model, batches, *, device, epoch, **kwargs):
+        calls.append(epoch)
+        result = evaluate(model, batches, device=device, epoch=epoch, **kwargs)
+        value = values[epoch - 1]
+        if result.dual is None:
+            return replace(result, loss_sum=value * result.supervised_cells)
+        return replace(result, dual=replace(result.dual, visible_nll=value))
+    monkeypatch.setattr(training, 'evaluate_epoch', controlled)
+    return calls
+
+
+@pytest.mark.parametrize('architecture', [
+    'independent-cell-cnn-v1', 'dual-head-cell-cnn-v1', 'board-context-net-v1',
+])
+def test_early_stopping_shared_across_architectures(experiment_config, monkeypatch, architecture):
+    calls = _controlled_validation(monkeypatch, [2., 2., 2., 1.])
+    config = replace(experiment_config, architecture=architecture, selection_metric=None,
+                     epochs=4, patience=2)
+    result = run_experiment(config, progress=None)
+    last = read_checkpoint(Path(config.run_dir) / 'last.pt')
+    best = read_checkpoint(Path(config.run_dir) / 'best.pt')
+    assert calls == [1, 2, 3]
+    assert result.completed_epochs == last['epoch'] == 3
+    assert result.stopping_reason == last['stopping_reason'] == 'early_stopping'
+    assert last['epochs_without_improvement'] == 2
+    assert best['epoch'] == last['best_epoch'] == 1
+    assert best['epochs_without_improvement'] == 0
+    assert last['history'][-1]['stopping_reason'] == 'early_stopping'
+
+
+@pytest.mark.parametrize('values,patience,completed,best,counter,reason', [
+    ([4., 4., 4., 4.], None, 4, 1, 3, 'epoch_limit'),
+    ([4., 3., 2., 1.], 1, 4, 4, 0, 'epoch_limit'),
+    ([3., 3., 2., 2., 2.], 2, 5, 3, 2, 'early_stopping'),
+    ([3., 3., 2.], 1, 2, 1, 1, 'early_stopping'),
+])
+def test_early_stopping_sequences(experiment_config, monkeypatch, values, patience, completed, best, counter, reason):
+    _controlled_validation(monkeypatch, values)
+    config = replace(experiment_config, epochs=len(values), patience=patience)
+    result = run_experiment(config, progress=None)
+    last = read_checkpoint(Path(config.run_dir) / 'last.pt')
+    saved_best = read_checkpoint(Path(config.run_dir) / 'best.pt')
+    assert (result.completed_epochs, result.best_epoch, result.epochs_without_improvement, result.stopping_reason) == (completed, best, counter, reason)
+    assert (last['epoch'], last['best_epoch'], last['epochs_without_improvement'], last['stopping_reason']) == (completed, best, counter, reason)
+    assert saved_best['epoch'] == best
+
+
+def test_patience_resume_before_and_after_stop(experiment_config, monkeypatch):
+    calls = _controlled_validation(monkeypatch, [2., 2., 2., 1.])
+    config = replace(experiment_config, epochs=2, patience=2)
+    first = run_experiment(config, progress=None)
+    assert first.completed_epochs == 2 and first.epochs_without_improvement == 1
+    path = Path(config.run_dir) / 'last.pt'
+    best_bytes = (path.parent / 'best.pt').read_bytes()
+    resumed = run_experiment(replace(config, epochs=4), resume=True, progress=None)
+    assert resumed.resumed_from_epoch == 2 and resumed.completed_epochs == 3
+    assert resumed.stopping_reason == 'early_stopping' and calls == [1, 2, 3]
+    assert (path.parent / 'best.pt').read_bytes() == best_bytes
+    last_bytes = path.read_bytes()
+    again = run_experiment(replace(config, epochs=5), resume=True, progress=None)
+    assert again.completed_epochs == 3 and again.stopping_reason == 'early_stopping'
+    assert calls == [1, 2, 3] and path.read_bytes() == last_bytes
+    with pytest.raises(ValueError, match='Resume configuration differs: patience'):
+        run_experiment(replace(config, epochs=5, patience=None), resume=True, progress=None)
+
+
+def test_legacy_checkpoint_recovers_counter_and_reference_extractor(experiment_config, monkeypatch):
+    from cell_recognition import experiment
+    from cell_recognition.checkpoints import REFERENCE_EXTRACTOR
+    _controlled_validation(monkeypatch, [2., 2., 2.])
+    config = replace(experiment_config, epochs=2, patience=None)
+    run_experiment(config, progress=None)
+    path = Path(config.run_dir) / 'last.pt'
+    state = read_checkpoint(path)
+    # The saved current and best configs may share one dictionary: both are
+    # assigned from the same resolved config when the best epoch is selected.
+    assert state['config']['patience'] is None
+    assert state['best_config']['patience'] is None
+    state['best_config'] = dict(state['best_config'])
+    state['config'].pop('patience')
+    state['best_config'].pop('patience')
+    for key in ('stopping_reason', 'epochs_without_improvement', 'extraction_implementation'):
+        state.pop(key, None)
+    for row in state['history']:
+        row.pop('stopping_reason', None)
+        row.pop('epochs_without_improvement', None)
+    torch.save(state, path)
+    called = []
+    original = experiment.TorchBoardDataset
+    class ReferenceDataset(original):
+        def __init__(self, *args, **kwargs):
+            called.append(True)
+            super().__init__(*args, **kwargs)
+    monkeypatch.setattr(experiment, 'TorchBoardDataset', ReferenceDataset)
+    result = run_experiment(replace(config, epochs=3), resume=True, progress=None)
+    last = read_checkpoint(path)
+    assert called == [True, True]
+    assert result.epochs_without_improvement == last['epochs_without_improvement'] == 2
+    assert last['extraction_implementation'] == REFERENCE_EXTRACTOR
+    assert last['config']['patience'] is None
+    assert 'patience' not in last['best_config']
+    best = read_checkpoint(path.parent / 'best.pt')
+    assert best['epoch'] == 1 and 'patience' not in best['config']
+    assert 'extraction_implementation' not in best
+    assert load_model_from_checkpoint(path.parent / 'best.pt', device='cpu').metadata[
+        'extraction_implementation'] == REFERENCE_EXTRACTOR
+
+
+@pytest.mark.parametrize('patience', [0, -1, True, 1.5, '2'])
+def test_invalid_patience(experiment_config, patience):
+    with pytest.raises(ValueError, match='patience'):
+        replace(experiment_config, patience=patience)
+
+
+def test_resume_rejects_stopping_counter_inconsistent_with_history(experiment_config, monkeypatch):
+    _controlled_validation(monkeypatch, [2., 2.])
+    config = replace(experiment_config, epochs=2, patience=3)
+    run_experiment(config, progress=None)
+    path = Path(config.run_dir) / 'last.pt'
+    state = read_checkpoint(path)
+    state['epochs_without_improvement'] = 0
+    torch.save(state, path)
+    with pytest.raises(ValueError, match='counter disagrees'):
+        run_experiment(replace(config, epochs=3), resume=True, progress=None)

@@ -425,7 +425,6 @@ def iter_fit_epochs(
         train = train_epoch(model, train_loader, optimizer, device=device, epoch=epoch, **bar_options)
         validation = evaluate_epoch(model, validation_loader, device=device, epoch=epoch, **bar_options)
         duration = perf_counter() - started
-        yield EpochRecord(epoch, train, validation)
         if progress is not None:
             progress(
                 f"Epoch {epoch}/{epochs}  train loss {train.mean_loss:.4f}, "
@@ -433,3 +432,4 @@ def iter_fit_epochs(
                 f"validation loss {validation.mean_loss:.4f}, accuracy {validation.classification.accuracy:.2%}  "
                 f"duration {duration:.1f}s"
             )
+        yield EpochRecord(epoch, train, validation)

@@ -31,6 +31,7 @@ class TrainingConfig:
     extraction_width: int = 32
     cell_budget: int = DEFAULT_CELL_BUDGET
     epochs: int = 50
+    patience: int | None = None
     optimizer: str = "adamw"
     learning_rate: float = 0.001
     weight_decay: float = 0.0001
@@ -57,6 +58,8 @@ class TrainingConfig:
                 raise ValueError(f"{name} must be an integer >= {minimum}")
         if self.seed >= 2**32:
             raise ValueError("seed must be less than 2**32")
+        if self.patience is not None and (type(self.patience) is not int or self.patience < 1):
+            raise ValueError("patience must be None or a positive integer")
         if (self.extraction_height, self.extraction_width) != (spec.input_height, spec.input_width):
             raise ValueError("Extraction resolution must match the 32×32 model input")
         if (self.train_split, self.validation_split) != ("train", "val"):
