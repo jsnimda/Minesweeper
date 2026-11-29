@@ -13,7 +13,13 @@ requires = ["uv_build>=0.13.6,<0.14.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
-dev = ["pytest>=9.2.0"]
+dev = [
+    "pytest>=9.2.0",
+    "synthetic-scenes",
+]
+
+[tool.uv.sources]
+synthetic-scenes = { path = "../synthetic-scenes", editable = true }
 
 [tool.uv]
 environments = [

@@ -5,9 +5,10 @@ annotation.json under <split>/<sample_id>/. IDs are zero-based decimal
 indices padded to at least six digits. The split and ID together identify
 an observation within a dataset. Every observation of a minefield board_id
 must belong to one split. Retain repeated board and game-state IDs so the
-future exporter can report duplicates and reject cross-split leakage.
+exporter can report duplicates and reject cross-split leakage.
 Keep attempt and acceptance diagnostics in a separate report so observed
 distributions do not change the fingerprint of the requested configuration.
+Published exports have dataset.json and no _INCOMPLETE marker.
 
 Source geometry indexes the original stored PNG, in continuous pixel-edge
 coordinates. Image and native sizes are [width, height]. Native size refers
@@ -58,9 +59,11 @@ def config_fingerprint(config: SamplingConfig) -> str:
     return sha256(payload.encode("utf-8")).hexdigest()
 
 
-def _fields(record, names, context):
-    if type(record) is not dict or set(record) != set(names.split()):
-        raise ValueError(f"{context} must contain exactly: {names}")
+def _fields(record, names, context, *, optional=()):
+    required = set(names.split())
+    if type(record) is not dict or not required <= record.keys() <= required.union(optional):
+        suffix = f" (optional: {', '.join(optional)})" if optional else ""
+        raise ValueError(f"{context} fields must match: {names}{suffix}")
 
 
 def _integer(value, name, minimum=0):
@@ -225,7 +228,8 @@ def _sampling(provenance, source, states, final_pitch, config):
     _fields(provenance, "sample_seed game_seed scene_seed appearance_seed board_category pitch_bin "
             "requested_pitch appearance_policy progress_category requested_progress realized_progress "
             "mine_count elapsed_seconds generation_mode target_category target_position target_observed "
-            "requested_question_marks visible_question_marks", "sample provenance")
+            "requested_question_marks visible_question_marks", "sample provenance",
+            optional=("flag_count", "revealed_count"))
     for name in ("sample_seed", "game_seed", "scene_seed", "appearance_seed", "pitch_bin",
                  "mine_count", "elapsed_seconds", "requested_question_marks", "visible_question_marks"):
         _integer(provenance[name], name)
@@ -259,6 +263,13 @@ def _sampling(provenance, source, states, final_pitch, config):
             or not 0 <= realized <= 1
             or not math.isclose(realized, safe_revealed / safe, rel_tol=0, abs_tol=1e-12)):
         raise ValueError("mine_count or realized_progress disagrees with visible cells")
+    flags = np.count_nonzero(np.isin(states, [VISIBLE_CLASSES.index("flag"),
+                                            VISIBLE_CLASSES.index("wrong_flag")]))
+    for name, expected in (("flag_count", flags), ("revealed_count", safe_revealed)):
+        if name in provenance:
+            _integer(provenance[name], name)
+            if provenance[name] != expected:
+                raise ValueError(f"{name} disagrees with visible cells")
 
     target = provenance["target_category"]
     position = provenance["target_position"]
