@@ -14,13 +14,42 @@ from cell_recognition.labels import SURFACE_IGNORE_INDEX, VISIBLE_CLASSES
 from cell_recognition.metrics import VisibleMetricsAccumulator
 from cell_recognition.models import IndependentCellCNN
 from cell_recognition.training import (
-    evaluate_epoch, fit, make_optimizer, seed_training, train_epoch, visible_cross_entropy,
+    evaluate_epoch, fit, make_optimizer, seed_training, select_device, train_epoch, visible_cross_entropy,
 )
 
 HIDDEN = VISIBLE_CLASSES.index("hidden")
 EMPTY = VISIBLE_CLASSES.index("revealed_empty")
 ONE = VISIBLE_CLASSES.index("one")
 CLASSES = len(VISIBLE_CLASSES)
+
+
+@pytest.mark.parametrize(("cuda", "mps", "expected"), [
+    (True, True, "cuda:1"),
+    (False, True, "mps"),
+    (False, False, "cpu"),
+])
+def test_auto_device_selection(monkeypatch, cuda, mps, expected):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: cuda)
+    monkeypatch.setattr(torch.cuda, "current_device", lambda: 1)
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: mps)
+    assert select_device("auto") == torch.device(expected)
+
+
+def test_explicit_device_requests_and_availability(monkeypatch):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
+    assert select_device("cpu") == torch.device("cpu")
+    assert select_device("cuda:1") == torch.device("cuda:1")
+    with pytest.raises(ValueError, match="CUDA device 2 is unavailable"):
+        select_device("cuda:2")
+    with pytest.raises(ValueError, match="MPS.*unavailable"):
+        select_device("mps")
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: True)
+    assert select_device("mps") == torch.device("mps")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    with pytest.raises(ValueError, match="CUDA.*unavailable"):
+        select_device("cuda")
 
 
 def _board(sample_id, targets, *, valid=None, split="val", style="microsoft",

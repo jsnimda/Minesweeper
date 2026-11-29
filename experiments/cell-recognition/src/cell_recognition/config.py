@@ -67,8 +67,8 @@ class TrainingConfig:
                 raise ValueError(f"Invalid {name}: {value!r}")
         if any(type(value) is not bool for value in (self.train_shuffle, self.validation_shuffle)):
             raise ValueError("Shuffle settings must be booleans")
-        if type(self.device) is not str or not re.fullmatch(r"cpu|mps|cuda(?::[0-9]+)?", self.device):
-            raise ValueError("device must be cpu, mps, cuda, or cuda:<index>")
+        if type(self.device) is not str or not re.fullmatch(r"auto|cpu|mps|cuda(?::[0-9]+)?", self.device):
+            raise ValueError("device must be auto, cpu, mps, cuda, or cuda:<index>")
         for name in ("dataset_root", "run_dir"):
             value = getattr(self, name)
             if not isinstance(value, (str, Path)) or not str(value).strip():

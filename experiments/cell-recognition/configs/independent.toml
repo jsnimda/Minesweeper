@@ -1,4 +1,4 @@
-# Paths are relative to this file. Select CUDA explicitly for WSL training.
+# Paths are relative to this file.
 dataset_root = "../datasets/development"
 run_dir = "../runs/development_independent"
 architecture = "independent-cell-cnn-v1"
@@ -22,4 +22,4 @@ workers = 0
 train_shuffle = true
 validation_shuffle = false
 selection_metric = "validation_mean_loss"
-device = "cpu"
+device = "auto"

@@ -64,6 +64,7 @@ def test_toml_defaults_and_resolved_serialization(tmp_path):
     assert (config.optimizer, config.precision, config.learning_rate, config.weight_decay) == (
         "adamw", "fp32", 0.001, 0.0001,
     )
+    assert config.device == "auto"
     assert config.train_shuffle and not config.validation_shuffle
     assert config.model_spec.input_height == config.model_spec.input_width == 32
     assert config.preprocessing["divisor"] == 255
@@ -99,6 +100,8 @@ def test_run_artifacts_and_dataset_independent_inference(experiment_config):
     state = read_checkpoint(run / "last.pt")
     best = read_checkpoint(run / "best.pt")
     assert state["epoch"] == state["best_epoch"] == best["epoch"] == 1
+    assert state["config"]["device"] == "cpu"
+    assert state["resolved_device"] == best["resolved_device"] == "cpu"
     assert state["optimizer_state"]["state"] and "optimizer_state" not in best
     assert state["optimizer_updates"] == result.optimizer_updates == 2
     assert best["best_metric"] == result.history[0]["validation"]["mean_loss"]
@@ -156,6 +159,25 @@ def test_resume_rejects_config_dataset_and_inventory_changes(experiment_config):
     with pytest.raises(ValueError, match="split file inventory"):
         run_experiment(config, resume=True, progress=None)
     assert (run / "last.pt").read_bytes() == original
+
+
+def test_auto_device_is_recorded_and_explicit_device_resume_is_allowed(experiment_config, monkeypatch):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
+    config = replace(experiment_config, device="auto")
+    run_experiment(config, progress=None)
+    path = Path(config.run_dir)
+    last = read_checkpoint(path / "last.pt")
+    assert last["config"]["device"] == "auto"
+    assert last["resolved_device"] == "cpu"
+    assert read_checkpoint(path / "best.pt")["resolved_device"] == "cpu"
+    loaded = load_model_from_checkpoint(path / "best.pt", device="auto")
+    assert loaded.metadata["config"]["device"] == "auto"
+    assert loaded.metadata["resolved_device"] == "cpu"
+    result = run_experiment(replace(config, device="cpu", epochs=2), resume=True, progress=None)
+    assert result.resumed_from_epoch == 1
+    resumed = read_checkpoint(path / "last.pt")
+    assert resumed["config"]["device"] == "cpu" and resumed["resolved_device"] == "cpu"
 
 
 def test_resume_matches_continuous_run_and_restores_rng(experiment_config, monkeypatch):

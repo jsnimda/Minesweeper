@@ -85,6 +85,7 @@ def load_model_from_checkpoint(
         "best_epoch", "best_metric", "selection_metric", "preprocessing", "labels", "dataset", "config",
     )}
     metadata["validation"] = checkpoint["history"][-1]["validation"]
+    metadata["resolved_device"] = checkpoint.get("resolved_device")
     return LoadedModel(model, spec, metadata)
 
 

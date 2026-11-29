@@ -18,7 +18,13 @@ from .metrics import BoardMetrics, BoardResult, ClassificationMetrics, VisibleMe
 
 
 def select_device(requested: str | torch.device) -> torch.device:
-    """Resolve an explicit CPU, MPS, or CUDA request without fallback."""
+    """Resolve auto as CUDA, MPS, then CPU; validate explicit device requests."""
+    if requested == "auto":
+        if torch.cuda.is_available():
+            return torch.device("cuda", torch.cuda.current_device())
+        if torch.backends.mps.is_available():
+            return torch.device("mps")
+        return torch.device("cpu")
     device = torch.device(requested)
     if device.type not in ("cpu", "mps", "cuda"):
         raise ValueError(f"Expected an explicit CPU, MPS, or CUDA device, got {device}")

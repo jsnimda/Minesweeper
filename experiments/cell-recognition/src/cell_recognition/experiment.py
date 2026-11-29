@@ -172,12 +172,15 @@ def _best_checkpoint(last: dict) -> dict:
     epoch = last["best_epoch"]
     history = last["history"][:epoch]
     best = {key: value for key, value in last.items()
-            if key not in ("optimizer_state", "best_model_state", "best_config", "rng_state")}
+            if key not in ("optimizer_state", "best_model_state", "best_config", "rng_state",
+                           "best_resolved_device")}
     best.update(
         kind="best", epoch=epoch, history=history, config=last["best_config"],
         model_state=last["best_model_state"],
         optimizer_updates=sum(row["train"]["optimizer_updates"] for row in history),
     )
+    if "best_resolved_device" in last:
+        best["resolved_device"] = last["best_resolved_device"]
     return best
 
 
@@ -263,7 +266,7 @@ def run_experiment(
         optimizer = make_optimizer(model, learning_rate=config.learning_rate, weight_decay=config.weight_decay)
         history, completed, updates = [], 0, 0
         best_epoch, best_metric = 0, math.inf
-        best_weights, best_config = None, None
+        best_weights, best_config, best_device = None, None, None
         run_id = uuid4().hex
         if state is not None:
             model.load_state_dict(state["model_state"], strict=True)
@@ -271,6 +274,7 @@ def run_experiment(
             history, completed, updates = list(state["history"]), state["epoch"], state["optimizer_updates"]
             best_epoch, best_metric = state["best_epoch"], state["best_metric"]
             best_weights, best_config = state["best_model_state"], state["best_config"]
+            best_device = state.get("best_resolved_device")
             run_id = state["run_id"]
             best = _best_checkpoint(state)
             if not _best_matches(path / "best.pt", best):
@@ -299,6 +303,7 @@ def run_experiment(
             if improved:
                 best_epoch, best_metric = record.epoch, metric
                 best_weights, best_config = weights, resolved
+                best_device = str(device)
             updates += record.train.optimizer_updates
             history.append(row)
             state = {
@@ -310,6 +315,7 @@ def run_experiment(
                 "preprocessing": config.preprocessing, "dataset": dataset,
                 "best_model_state": best_weights, "best_config": best_config,
                 "rng_state": _rng_snapshot(device, train, validation),
+                "resolved_device": str(device), "best_resolved_device": best_device,
             }
             _save_checkpoint(last_path, state)
             if improved:
