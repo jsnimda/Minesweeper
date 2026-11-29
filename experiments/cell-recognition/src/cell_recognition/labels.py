@@ -27,6 +27,19 @@ _SURFACE_BY_VISIBLE = np.array(
 )
 
 
+def valid_surface_content_pairs() -> tuple[tuple[tuple[int, int], ...], ...]:
+    """Valid (surface, content) pairs per visible class, in canonical order.
+
+    An ignored surface denotes an appearance valid on either surface.
+    """
+    return tuple(
+        tuple((s, int(content)) for s in (
+            range(len(SURFACE_CLASSES)) if surface == SURFACE_IGNORE_INDEX else (int(surface),)
+        ))
+        for surface, content in zip(_SURFACE_BY_VISIBLE, _CONTENT_BY_VISIBLE, strict=True)
+    )
+
+
 @dataclass(frozen=True)
 class CellTargets:
     """Row-major target arrays, each shaped (rows, columns)."""
