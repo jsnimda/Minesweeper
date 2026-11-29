@@ -7,7 +7,7 @@ from pathlib import Path
 import torch
 
 from ..dataset.validation import validate_saved_dataset, validate_training_dataset
-from .model import MODEL_ID, REPRESENTATION_ID
+from .architectures import checkpoint_spec
 from .train import Config, dataset_identity
 
 
@@ -83,9 +83,8 @@ def load_saved_run(runs_dir, run_name):
     best_state = torch.load(best_path, map_location="cpu", weights_only=False)
     if best_state.get("dataset_identity") != state["dataset_identity"]:
         raise ValueError("Best and last checkpoints have different dataset identities")
-    for checkpoint in (state, best_state):
-        if checkpoint.get("model_id") != MODEL_ID or checkpoint.get("representation_id") != REPRESENTATION_ID:
-            raise ValueError("checkpoint is not a PhaseGridUNet phase-occupancy checkpoint")
+    if checkpoint_spec(state) != checkpoint_spec(best_state):
+        raise ValueError("Best and last checkpoints have different architectures")
     history = state["history"]
     if not history:
         raise ValueError("Saved checkpoint has no training history")

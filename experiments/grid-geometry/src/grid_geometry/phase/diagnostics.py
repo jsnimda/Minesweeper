@@ -2,7 +2,7 @@
 import random
 import matplotlib.pyplot as plt
 from grid_geometry.dataset.loader import PhaseDataset
-from grid_geometry.phase.model import PhaseGridUNet, load_phase_weights
+from grid_geometry.phase.architectures import load_checkpoint_model
 from grid_geometry.phase.visualize import plot_sample
 from grid_geometry.training import select_device
 
@@ -38,9 +38,7 @@ def visualize_predictions(reports, metadata_by_split, saved_root, best_state, DE
     dataset = PhaseDataset(saved_root, DIAGNOSTIC_SPLIT, require_nonempty=True)
     indices = {name: i for i, name in enumerate(dataset.names)}
     device = select_device(DEVICE)
-    model = PhaseGridUNet()
-    load_phase_weights(model, best_state)
-    model.to(device).eval()
+    model = load_checkpoint_model(best_state).to(device).eval()
     for sample_id, reasons in selected.items():
         print(f"{sample_id}: {', '.join(reasons)}")
         plot_sample(model, dataset.load_sample(indices[sample_id]), device=device)

@@ -1,0 +1,21 @@
+# Paths are relative to this config file.
+dataset_root = "../datasets/development_pixel_coverage"
+output_dir = "../runs/phase-v2"
+architecture = "PhaseGridUNetV2"
+batch_size = 8
+workers = 0
+epochs = 50
+optimizer = "adamw"
+learning_rate = 0.001
+weight_decay = 0.0001
+scheduler = "cosine"
+step_size = 10
+gamma = 0.5
+seed = 42
+device = "auto"
+amp = false
+occupancy_weight = 1.0
+selection_metric = "loss"
+
+[architecture_parameters]
+max_relative_distance = 47

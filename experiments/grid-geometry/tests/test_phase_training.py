@@ -452,3 +452,97 @@ def test_summary_resume_recovery_and_legacy_performance(tmp_path, monkeypatch):
     summary = json.loads((out / 'summary.json').read_text())
     assert summary['total_training_seconds'] is None
     assert summary['aggregate_samples_per_second']['train'] is None
+
+
+def test_architecture_selection_and_checkpoint_reconstruction():
+    from grid_geometry.phase.architectures import create_model, load_checkpoint_model
+    from grid_geometry.phase.model import MODEL_ID, REPRESENTATION_ID, PhaseGridUNet
+    from grid_geometry.phase.model_v2 import PhaseGridUNetV2
+
+    assert type(create_model()) is PhaseGridUNet
+    assert type(create_model('PhaseGridUNetV2')) is PhaseGridUNetV2
+    assert Config('data', 'run').architecture == MODEL_ID
+    for name, params in [('unknown', {}), (MODEL_ID, {'max_relative_distance': 1}),
+                         ('PhaseGridUNetV2', {'unknown': 1}), ('PhaseGridUNetV2', {'max_relative_distance': -1}),
+                         ('PhaseGridUNetV2', {'max_relative_distance': True})]:
+        with pytest.raises(ValueError): Config('data', 'run', architecture=name, architecture_parameters=params)
+    legacy = {'model_id': MODEL_ID, 'representation_id': REPRESENTATION_ID, 'model': create_model().state_dict()}
+    assert type(load_checkpoint_model(legacy)) is PhaseGridUNet
+    model = create_model('PhaseGridUNetV2', {'max_relative_distance': 3})
+    state = {'model_id': 'PhaseGridUNetV2', 'representation_id': REPRESENTATION_ID,
+             'architecture_parameters': {'max_relative_distance': 3}, 'model': model.state_dict(),
+             'config': {'architecture': 'PhaseGridUNetV2', 'architecture_parameters': {'max_relative_distance': 3}}}
+    loaded = load_checkpoint_model(state)
+    assert loaded.context.horizontal.max_relative_distance == 3
+    for key, value in model.state_dict().items():
+        assert torch.equal(value, loaded.state_dict()[key])
+    with pytest.raises(ValueError): load_checkpoint_model(state, expected_spec=(MODEL_ID, {}))
+    with pytest.raises(ValueError): load_checkpoint_model({**state, 'architecture_parameters': {}})
+    with pytest.raises(ValueError): load_checkpoint_model({**state, 'model_id': 'unknown'})
+    with pytest.raises(ValueError): load_checkpoint_model({**state, 'config': {'architecture': MODEL_ID}})
+    with pytest.raises(RuntimeError): load_checkpoint_model({**legacy, 'model': model.state_dict()})
+
+
+def test_resume_legacy_v1_without_architecture_fields(tmp_path, monkeypatch):
+    root = tmp_path / 'data'; root.mkdir(); dataset(root)
+    out = tmp_path / 'run'
+    config = Config(str(root), str(out), epochs=1, device='cpu')
+    fake_epochs(monkeypatch, [1.]); train(config)
+    for name in ('last.pt', 'best.pt'):
+        path = out / name
+        state = torch.load(path, map_location='cpu', weights_only=False)
+        state.pop('architecture_parameters')
+        state['config'].pop('architecture'); state['config'].pop('architecture_parameters')
+        torch.save(state, path)
+    assert len(train(config, resume=True)) == 1
+
+
+@pytest.mark.parametrize('target_mode', ['smooth', 'pixel_coverage'])
+def test_v2_training_resume_and_dataset_fingerprint(tmp_path, monkeypatch, target_mode):
+    from dataclasses import replace
+    from grid_geometry.phase.architectures import load_checkpoint_model
+    root = tmp_path / 'data'; root.mkdir(); dataset(root)
+    path = root / 'config.json'
+    data = json.loads(path.read_text()); data['occupancy_target_mode'] = target_mode
+    path.write_text(json.dumps(data))
+    config = Config(str(root), str(tmp_path / 'v2'), epochs=1, device='cpu',
+                    architecture='PhaseGridUNetV2', architecture_parameters={'max_relative_distance': 3})
+    fake_epochs(monkeypatch, [1.])
+    train(config)
+    state = torch.load(tmp_path / 'v2' / 'last.pt', map_location='cpu', weights_only=False)
+    assert state['model_id'] == 'PhaseGridUNetV2' and state['architecture_parameters'] == {'max_relative_distance': 3}
+    assert state['dataset_identity'] == trainer.dataset_identity(root)
+    assert load_checkpoint_model(state).context.vertical.max_relative_distance == 3
+    with pytest.raises(FileExistsError): train(config)
+    with pytest.raises(ValueError, match='resume configuration differs'):
+        train(replace(config, architecture_parameters={'max_relative_distance': 4}), resume=True)
+    with pytest.raises(ValueError, match='resume configuration differs'):
+        train(replace(config, architecture='PhaseGridUNet', architecture_parameters={}), resume=True)
+    assert len(train(config, resume=True)) == 1
+    data['occupancy_target_mode'] = 'pixel_coverage' if target_mode == 'smooth' else 'smooth'
+    path.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match='dataset inventory changed'):
+        train(config, resume=True)
+
+
+def test_v2_evaluation_uses_saved_architecture(tmp_path, monkeypatch):
+    import importlib
+    from grid_geometry.phase.architectures import create_model
+    from grid_geometry.phase.model import REPRESENTATION_ID
+    evaluator = importlib.import_module('grid_geometry.phase.evaluate')
+    root = tmp_path / 'data'; root.mkdir(); dataset(root)
+    config_path = root / 'config.json'
+    config = json.loads(config_path.read_text()); config['occupancy_target_mode'] = 'pixel_coverage'
+    config_path.write_text(json.dumps(config))
+    model = create_model('PhaseGridUNetV2', {'max_relative_distance': 2})
+    state = {'model_id': 'PhaseGridUNetV2', 'representation_id': REPRESENTATION_ID,
+             'architecture_parameters': {'max_relative_distance': 2}, 'model': model.state_dict(),
+             'config': {'architecture': 'PhaseGridUNetV2', 'architecture_parameters': {'max_relative_distance': 2},
+                        'occupancy_weight': 1.}}
+    path = tmp_path / 'best.pt'; torch.save(state, path)
+    monkeypatch.setattr(evaluator, 'local_recognition', lambda metadata, fields: (None, None))
+    monkeypatch.setattr(evaluator, 'geometry_record', lambda metadata, decoded, validation: {'sample_id': metadata['sample_id']})
+    monkeypatch.setattr(evaluator, 'summarize', lambda records: {'samples': len(records)})
+    report = evaluator.evaluate(path, root, split='val', device='cpu', limit=1)
+    assert len(report['records']) == 1 and report['geometry']['samples'] == 1
+    assert report['target_metrics']['all']['occupancy_pixels'] > 0

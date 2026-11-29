@@ -10,7 +10,7 @@ Accelerator operations are not synchronized for timing. CUDA memory counters
 are allocator snapshots and process-lifetime peaks, not total device usage.
 """
 import argparse
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 import hashlib
 import json
 import math
@@ -31,6 +31,7 @@ from ..dataset.loader import PhaseDataset
 from .loss import phase_loss
 from .metrics import TargetMetrics
 from .model import MODEL_ID, REPRESENTATION_ID, PhaseGridUNet, load_phase_weights
+from .architectures import architecture_spec, checkpoint_spec, create_model, load_checkpoint_model
 from ..training import select_device
 
 CHECKPOINT_VERSION = 1
@@ -57,8 +58,12 @@ class Config:
     occupancy_weight: float = 1.0
     selection_metric: str = 'loss'
     patience: int | None = None
+    architecture: str = MODEL_ID
+    architecture_parameters: dict = field(default_factory=dict)
 
     def __post_init__(self):
+        _, parameters = architecture_spec(self.architecture, self.architecture_parameters)
+        object.__setattr__(self, 'architecture_parameters', parameters)
         if any(type(v) is not int or v < low for v, low in ((self.batch_size, 1), (self.workers, 0), (self.epochs, 1), (self.step_size, 1), (self.cosine_t_max, 1), (self.seed, 0))) or self.seed >= 2**32:
             raise ValueError('invalid integer training setting')
         if self.optimizer not in ('adam', 'adamw') or self.scheduler not in ('none', 'step', 'cosine') or self.device not in ('auto', 'cpu', 'cuda', 'mps'):
@@ -266,11 +271,11 @@ def _recover_sidecars(out, state, best_epoch):
             best_state = torch.load(best_path, map_location='cpu', weights_only=False)
         except Exception as exc:
             raise ValueError('best.pt is missing or inconsistent; last.pt does not contain the best weights') from exc
-        if (not isinstance(best_state, dict) or best_state.get('model_id') != MODEL_ID or
-                best_state.get('representation_id') != REPRESENTATION_ID or
-                best_state.get('epoch') != best_epoch or
+        if (not isinstance(best_state, dict) or best_state.get('epoch') != best_epoch or
                 best_state.get('best') != state['best'] or 'model' not in best_state):
             raise ValueError('best.pt is missing or inconsistent; last.pt does not contain the best weights')
+        if checkpoint_spec(best_state) != checkpoint_spec(state):
+            raise ValueError('best.pt architecture differs from last.pt')
         weights = best_state['model']
         if (not isinstance(weights, dict) or weights.keys() != state['model'].keys() or
                 any(not isinstance(weights[k], torch.Tensor) or weights[k].shape != v.shape
@@ -306,7 +311,7 @@ def train(config, resume=False):
     if resume and not last.is_file():
         raise FileNotFoundError(f'no checkpoint to resume: {last}')
     random.seed(config.seed); np.random.seed(config.seed); torch.manual_seed(config.seed)
-    model = PhaseGridUNet().to(device)
+    model = create_model(config.architecture, config.architecture_parameters).to(device)
     opt = (torch.optim.Adam if config.optimizer == 'adam' else torch.optim.AdamW)(model.parameters(), lr=config.learning_rate, weight_decay=config.weight_decay)
     if config.scheduler == 'step':
         scheduler = torch.optim.lr_scheduler.StepLR(opt, config.step_size, gamma=config.gamma)
@@ -315,7 +320,8 @@ def train(config, resume=False):
     else:
         scheduler = None
     scaler = torch.amp.GradScaler('cuda', enabled=effective_amp)
-    print(f'Dataset: {root}\nOutput: {out}', flush=True)
+    print(f'Dataset: {root}\nOutput: {out}\nArchitecture: {config.architecture} {config.architecture_parameters}; '
+          f'occupancy target: {datasets[0].dataset.occupancy_mode}', flush=True)
     print(f'Samples: train {len(datasets[0])}, validation {len(datasets[1])}; input {datasets[0].dataset.size}; parameters {sum(p.numel() for p in model.parameters()):,}\n'
           f'Device: requested {config.device}, resolved {device}; AMP: requested {config.amp}, effective {effective_amp}\n'
           f'Batch size {config.batch_size}, workers {config.workers}, epochs {config.epochs}; optimizer {config.optimizer}, lr {config.learning_rate:g}, weight decay {config.weight_decay:g}, scheduler {config.scheduler}'
@@ -329,6 +335,8 @@ def train(config, resume=False):
         if type(version) is not int or version != CHECKPOINT_VERSION:
             raise ValueError(f'unsupported phase checkpoint version: {version}')
         old = dict(ckpt['config']); new = asdict(config)
+        old.setdefault('architecture', MODEL_ID)
+        old.setdefault('architecture_parameters', {})
         if old.get('scheduler') in ('none', 'step'):
             old.setdefault('cosine_t_max', 50)
             old.setdefault('cosine_eta_min', 1e-5)
@@ -337,7 +345,8 @@ def train(config, resume=False):
                 raise ValueError(f'resume configuration differs: {key}')
         if ckpt['dataset_identity'] != identity:
             raise ValueError('dataset inventory changed since checkpoint')
-        load_phase_weights(model, ckpt); opt.load_state_dict(ckpt['optimizer'])
+        restored = load_checkpoint_model(ckpt, expected_spec=(config.architecture, config.architecture_parameters))
+        model.load_state_dict(restored.state_dict()); opt.load_state_dict(ckpt['optimizer'])
         if scheduler: scheduler.load_state_dict(ckpt['scheduler'])
         history, best, start_epoch = ckpt['history'], ckpt['best'], ckpt['epoch']
         recovered_best, recovered_epoch, recovered_counter = _history_stopping_state(history, config.selection_metric)
@@ -385,7 +394,7 @@ def train(config, resume=False):
                         'stopping_reason': reason, 'amp_requested': config.amp, 'amp_effective': effective_amp,
                         'performance': {'epoch_seconds': epoch_seconds, 'elapsed_seconds': elapsed,
                                         'estimated_remaining_seconds': remaining}})
-        state = {'checkpoint_version': CHECKPOINT_VERSION, 'model_id': MODEL_ID, 'representation_id': REPRESENTATION_ID, 'model': {k:v.detach().cpu() for k,v in model.state_dict().items()}, 'optimizer': opt.state_dict(), 'scheduler': scheduler.state_dict() if scheduler else None, 'scaler': scaler.state_dict(), 'epoch': epoch+1, 'best': best, 'best_epoch': best_epoch, 'epochs_without_improvement': counter, 'stopping_reason': reason, 'amp_requested': config.amp, 'amp_effective': effective_amp, 'history': history, 'config': asdict(config), 'dataset_identity': identity, 'python_rng': random.getstate(), 'numpy_rng': np.random.get_state(), 'torch_rng': torch.get_rng_state(), 'cuda_rng': torch.cuda.get_rng_state_all() if device.type == 'cuda' else None, 'environment': {'python': platform.python_version(), 'torch': torch.__version__, 'platform': platform.platform(), 'device': str(device)}}
+        state = {'checkpoint_version': CHECKPOINT_VERSION, 'model_id': config.architecture, 'architecture_parameters': dict(config.architecture_parameters), 'representation_id': REPRESENTATION_ID, 'model': {k:v.detach().cpu() for k,v in model.state_dict().items()}, 'optimizer': opt.state_dict(), 'scheduler': scheduler.state_dict() if scheduler else None, 'scaler': scaler.state_dict(), 'epoch': epoch+1, 'best': best, 'best_epoch': best_epoch, 'epochs_without_improvement': counter, 'stopping_reason': reason, 'amp_requested': config.amp, 'amp_effective': effective_amp, 'history': history, 'config': asdict(config), 'dataset_identity': identity, 'python_rng': random.getstate(), 'numpy_rng': np.random.get_state(), 'torch_rng': torch.get_rng_state(), 'cuda_rng': torch.cuda.get_rng_state_all() if device.type == 'cuda' else None, 'environment': {'python': platform.python_version(), 'torch': torch.__version__, 'platform': platform.platform(), 'device': str(device)}}
         state['device_memory'] = _device_memory(device)
         _save_checkpoint(state, last)
         if improved:

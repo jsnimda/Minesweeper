@@ -14,7 +14,8 @@ from ..dataset.targets import PhaseGeometry
 from ..dataset.equivalent_boundaries import equivalent_boundaries
 from .decoder import DecodeResult, decode_phase
 from .metrics import TargetMetrics
-from .model import PhaseGridUNet, load_phase_weights, phase_predictions
+from .model import phase_predictions
+from .architectures import load_checkpoint_model
 from .validation import validate_phase
 from .global_geometry import recognize_global
 from .tiles import TileObservation
@@ -288,7 +289,7 @@ def evaluate(checkpoint, dataset_root, split='val', device='auto', limit=None, s
     indices = np.sort(np.random.default_rng(seed).choice(len(dataset), min(limit or len(dataset), len(dataset)), replace=False))
     device = select_device(device)
     state = torch.load(checkpoint, map_location='cpu', weights_only=False)
-    model = PhaseGridUNet(); load_phase_weights(model, state); model.to(device).eval()
+    model = load_checkpoint_model(state).to(device).eval()
     metrics = TargetMetrics(state['config']['occupancy_weight']); records = []
     with torch.inference_mode():
         for index in indices:
