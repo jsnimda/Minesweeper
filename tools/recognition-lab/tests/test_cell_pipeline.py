@@ -142,7 +142,7 @@ def test_async_result_ignored_if_grid_changes_and_failure_clears(monkeypatch):
     pending = []
     window = SimpleNamespace(worker=None, frame=SimpleNamespace(image=image), pipeline=pipeline,
                              recognition=selection, result=result, selected_grid=selection.grid,
-                             show_diagnostics=lambda: None,
+                             show_diagnostics=lambda: None, redraw=lambda: None,
                              start_worker=lambda action, done, **kwargs: pending.append((action, done)),
                              cell_prerequisites=lambda: MainWindow.cell_prerequisites(window))
     MainWindow.run_cells(window)
@@ -164,14 +164,16 @@ def test_success_status_retains_board_and_upstream_results():
     image, result, grid = fixture()
     pipeline = pipeline_for(DUAL_HEAD_ARCHITECTURE)
     selection = RecognitionSelection(); selection.replace(result); selection.select(selection.snapshot.roots[0].id)
+    redraws = []
     window = SimpleNamespace(worker=None, frame=SimpleNamespace(image=image), pipeline=pipeline,
                              recognition=selection, result=result, selected_grid=selection.grid,
-                             show_diagnostics=lambda: None,
+                             show_diagnostics=lambda: None, redraw=lambda: redraws.append(selection.cell_result),
                              start_worker=lambda action, done, **kwargs: done(action()),
                              cell_prerequisites=lambda: MainWindow.cell_prerequisites(window))
     MainWindow.run_cells(window)
     assert selection.cell_result.board.rows == 2 and selection.cell_result.board.columns == 3
     assert '4 valid, 2 invalid' in selection.cell_status and 'ms' in selection.cell_status
+    assert redraws == [None, selection.cell_result]
     assert selection.snapshot.result is result and result.grids[0] is grid
 
 

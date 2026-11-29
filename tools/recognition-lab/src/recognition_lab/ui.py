@@ -33,6 +33,7 @@ from .zoom_text import parse_percent, format_percent
 from .viewport import WHEEL_STEP_FACTOR
 from .viewport import reanchor_viewport
 from .model_visualization import CHANNELS, DiagnosticCache, colors, resolve_observation
+from .cell_visualization import (CellVisualizationCache, draw_cells, overlay_available, STATE_LEGEND, CONFIDENCE_LEGEND)
 import numpy as np
 
 
@@ -149,6 +150,7 @@ class MainWindow(QMainWindow):
         self.overlay = Overlay(self)
         self._tile_grid = None
         self._diagnostic_cache = DiagnosticCache()
+        self._cell_cache = CellVisualizationCache()
         self._support_cache = SupportCache()
         self._global_heat_cache = GlobalHeatCache()
         self._global_cell_cache = GlobalCellCache()
@@ -316,6 +318,13 @@ class MainWindow(QMainWindow):
         self.vector_opacity = QSpinBox()
         self.vector_opacity.setRange(0, 100); self.vector_opacity.setValue(100); self.vector_opacity.setSuffix('%')
         layers_form.addRow('Recognition vector opacity', self.vector_opacity)
+        self.cell_overlay = QComboBox(); self.cell_overlay.addItems(['None', 'Predicted states', 'Confidence'])
+        self.cell_overlay.currentIndexChanged.connect(self.redraw); layers_form.addRow('Cell visualization', self.cell_overlay)
+        self.cell_opacity = QSpinBox(); self.cell_opacity.setRange(0, 100); self.cell_opacity.setValue(65)
+        self.cell_opacity.setSuffix('%'); self.cell_opacity.valueChanged.connect(self.redraw)
+        layers_form.addRow('Cell visualization opacity', self.cell_opacity)
+        self.cell_legend = QLabel('Cell visualization off'); self.cell_legend.setWordWrap(True)
+        layers_form.addRow('Cell visualization legend', self.cell_legend)
         self.stroke_mode.currentIndexChanged.connect(self.stroke_mode_changed)
         self.stroke_width.valueChanged.connect(self.redraw)
         self.vector_opacity.valueChanged.connect(self.redraw)
@@ -494,6 +503,12 @@ class MainWindow(QMainWindow):
         return scroll
 
     def update_cursor_status(self, inspection):
+        if self._view_kind == 'board':
+            pixel = inspection.pixel
+            self.cursor_status.setText(f'Board pixels: {inspection.x:.3f}, {inspection.y:.3f}' +
+                                       (f' | Pixel: {pixel[0]}, {pixel[1]}' if pixel is not None else ' | Pixel: —'))
+            self.cursor_status.setToolTip('Coordinates refer to the reconstructed prediction board.')
+            return
         if self._view_kind == 'diagnostic':
             sampled = self._diagnostic_view.inspect(inspection.x, inspection.y) if self._diagnostic_view is not None else None
             if sampled is None:
@@ -547,7 +562,7 @@ class MainWindow(QMainWindow):
     def setup_viewer_toolbar(self):
         bar = self.viewer_toolbar
         bar.setIconSize(QSize(16, 16))
-        self.content_mode = QComboBox(); self.content_mode.addItems(['Source image', 'Model input', 'Model output'])
+        self.content_mode = QComboBox(); self.content_mode.addItems(['Source image', 'Model input', 'Model output', 'Recognized board'])
         self.content_region = QComboBox(); self.content_region.addItems(['Full canvas', 'Known region'])
         self.output_channel = QComboBox(); self.output_channel.addItems(CHANNELS)
         self.known_outline = QCheckBox('Known outline')
@@ -845,7 +860,8 @@ class MainWindow(QMainWindow):
         finally:
             self.tile_inspect.blockSignals(False)
         self.tile_inspect.setEnabled(limits is not None and grid.diagnostics.get('mode') in ('tiled', 'adaptive')
-                                     and (self.heatmap.currentText().startswith('Tile ') or self.content_mode.currentText() != 'Source image'))
+                                     and (self.heatmap.currentText().startswith('Tile ') or self.content_mode.currentText() in ('Model input', 'Model output'))
+                                     and self.content_mode.currentText() != 'Recognized board')
         mode = self.heatmap.currentText()
         tile = self.tile_inspect.value()
         self.frequency_panel.set_selection(self.recognition, tile)
@@ -880,6 +896,15 @@ class MainWindow(QMainWindow):
         terminations = termination_lines(self._global_evidence) if layers.get('global_terminations') else ()
         style = RecognitionStyle(self.stroke_mode.currentData(), self.stroke_width.value(), self.vector_opacity.value() / 100)
         self.update_viewer_content(tile)
+        cell_result = self.recognition.cell_result
+        cell_mode = self.cell_overlay.currentText()
+        cell_available = overlay_available(self.content_mode.currentText(), cell_result)
+        self.cell_overlay.setEnabled(cell_available)
+        self.cell_opacity.setEnabled(cell_available and cell_mode != 'None')
+        self.cell_legend.setText(('Cell visualization unavailable for this content or selection' if not cell_available else
+                                  STATE_LEGEND if cell_mode == 'Predicted states' else
+                                  CONFIDENCE_LEGEND if cell_mode == 'Confidence' else 'Cell visualization off'))
+        cell_opacity = self.cell_opacity.value() / 100
         local = resolve_local(self.recognition, tile)
         self._support_evidence = resolve_validation(self.recognition, tile)
         metric = self.local_support.currentText()
@@ -948,6 +973,10 @@ class MainWindow(QMainWindow):
                 return
         if self._view_kind == 'source':
             def visualize(canvas, magnification, dpr):
+                if cell_result is not None:
+                    tr = self.canvas.transform
+                    viewport = (*tr.to_image(0, 0), *tr.to_image(self.canvas.width(), self.canvas.height()))
+                    draw_cells(canvas, cell_result.board, cell_mode, cell_opacity, magnification, viewport)
                 draw_viewer_visualization(canvas, result, layers, None, grid, 'None' if mode in global_modes else mode,
                                           tile, style, magnification, dpr, prepared_heat=global_heat,
                                           participation_rects=participation, selected_observation=selected_observation)
@@ -972,33 +1001,40 @@ class MainWindow(QMainWindow):
                 support_overlay(canvas)
                 local_overlay(canvas, magnification)
             self.canvas.set_visualization(visualize)
+        else:
+            self.canvas.set_visualization(None)
         self.canvas._refresh_cursor()
         self.overlay.update()
 
     def update_viewer_content(self, tile):
         mode = self.content_mode.currentText()
         source = mode == 'Source image'
-        self.content_region.setEnabled(not source)
+        board_mode = mode == 'Recognized board'
+        diagnostic = mode in ('Model input', 'Model output')
+        self.content_region.setEnabled(diagnostic)
         self.output_channel.setEnabled(mode == 'Model output')
-        self.known_outline.setEnabled(not source and self.content_region.currentText() == 'Full canvas')
-        observation = None if source else resolve_observation(self.recognition, tile)
+        self.known_outline.setEnabled(diagnostic and self.content_region.currentText() == 'Full canvas')
+        observation = resolve_observation(self.recognition, tile) if diagnostic else None
         if source:
             current = resolve_observation(self.recognition, tile)
             if self._diagnostic_cache.snapshot is not self.recognition.snapshot or self._diagnostic_cache.observation is not current:
                 self._diagnostic_cache.clear()
-        self._diagnostic_view = None if source else self._diagnostic_cache.get(
+        self._diagnostic_view = (self._diagnostic_cache.get(
             self.recognition.snapshot, observation, mode, self.content_region.currentText(), self.output_channel.currentText())
+            if diagnostic else None)
         view = self._diagnostic_view
+        board_result = self.recognition.cell_result
+        board_image = self._cell_cache.get(board_result, build=board_mode)
         if self.frame is not None:
-            dimensions = self.frame.image.size if source else (view.image.size if view is not None else None)
-            space = 'Screenshot' if source else (view.coordinate_label if view is not None else 'Unavailable')
+            dimensions = self.frame.image.size if source else (board_image.size if board_mode and board_image else view.image.size if view is not None else None)
+            space = 'Screenshot' if source else ('Board' if board_mode else view.coordinate_label if view is not None else 'Unavailable')
             self.image_status.setText(f'{space}: {dimensions[0]} × {dimensions[1]}' if dimensions else f'{space}: —')
             self.image_status.setToolTip(f'Source image: {self.frame.image.width} × {self.frame.image.height}')
-        key = (('source', id(self.frame)) if source else
+        key = (('source', id(self.frame)) if source else ('board', id(board_result)) if board_mode else
                ('diagnostic', id(self.recognition.snapshot), id(observation), mode,
                 self.content_region.currentText(), self.output_channel.currentText() if mode == 'Model output' else None))
-        kind = 'source' if source else 'diagnostic'
-        image = self.frame.image if source and self.frame is not None else (view.image if view is not None else None)
+        kind = 'source' if source else 'board' if board_mode else 'diagnostic'
+        image = self.frame.image if source and self.frame is not None else (board_image if board_mode else view.image if view is not None else None)
         if key != self._view_key:
             if self._view_kind is not None and self.canvas.image_size is not None:
                 self._view_states[self._view_kind] = (self.canvas.image_size, self.canvas.transform, self.canvas.mode,
@@ -1014,6 +1050,15 @@ class MainWindow(QMainWindow):
                     self.canvas.set_transform(reanchor_viewport(transform, size, (self.canvas.width(), self.canvas.height()), dpr, self.canvas._dpr))
         if source:
             self.content_label.setText('Source image · Screenshot pixels')
+            self.legend_label.clear(); self.legend_label.hide()
+        elif board_mode:
+            if board_result is None:
+                self.content_label.setText('Recognized board · Cell recognition unavailable')
+            else:
+                board = board_result.board
+                valid = int(board.extraction_valid.sum())
+                self.content_label.setText(f'Recognized board · Model predictions, not verified game state · '
+                                           f'{board.rows} × {board.columns} · {valid} valid, {board.rows * board.columns - valid} invalid')
             self.legend_label.clear(); self.legend_label.hide()
         elif view is None:
             self.content_label.setText(f'{mode} · Artifact unavailable for selected observation')
@@ -1063,7 +1108,7 @@ class MainWindow(QMainWindow):
 
     def invalidate_cells(self):
         self.recognition.clear_cells()
-        self.show_diagnostics()
+        self.show_diagnostics(); self.redraw()
     def actual_size(self): self.canvas.actual_size()
     def choose_path(self, field):
         path, _ = QFileDialog.getOpenFileName(self, 'Choose file', field.text())
@@ -1184,7 +1229,7 @@ class MainWindow(QMainWindow):
         self.log_event('error', label, details, job)
         if label == 'cell recognition' and self.recognition.cell_revision == self._cell_job_revision:
             self.recognition.cell_status = f'Cell recognition failed: {error}'
-            self.show_diagnostics()
+            self.show_diagnostics(); self.redraw()
         QMessageBox.warning(self, f'{label} failed', error)
     @Slot()
     def worker_finished(self):
@@ -1256,7 +1301,7 @@ class MainWindow(QMainWindow):
         errors = self.cell_prerequisites()
         if errors:
             self.recognition.clear_cells('Cell recognition unavailable: ' + ', '.join(errors))
-            self.show_diagnostics()
+            self.show_diagnostics(); self.redraw()
             QMessageBox.warning(self, 'Cell recognition', 'Requires: ' + ', '.join(errors))
             return
         image, result, grid = self.frame.image, self.result, self.selected_grid()
@@ -1264,7 +1309,7 @@ class MainWindow(QMainWindow):
         self.recognition.clear_cells('Recognizing cells…')
         revision = self.recognition.cell_revision
         self._cell_job_revision = revision
-        self.show_diagnostics()
+        self.show_diagnostics(); self.redraw()
         def completed(value):
             if (self.recognition.cell_revision != revision or self.frame is None
                     or self.frame.image is not image or self.result is not result
@@ -1277,7 +1322,7 @@ class MainWindow(QMainWindow):
             invalid = board.rows * board.columns - valid
             self.recognition.cell_status = (f'Recognized {board.rows} × {board.columns}: {valid} valid, '
                                             f'{invalid} invalid; {value.duration_ms:.1f} ms')
-            self.show_diagnostics()
+            self.show_diagnostics(); self.redraw()
         self.start_worker(lambda: self.pipeline.recognize_cells(image, result, grid), completed,
                           operation='cell recognition')
     def accept_result(self, result, geometry_update=False):

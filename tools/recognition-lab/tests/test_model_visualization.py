@@ -123,6 +123,7 @@ def test_source_and_diagnostic_viewport_states_and_no_replacement_for_same_obser
     from dataclasses import replace
     from grid_geometry.phase.decoder import DecodeResult
     from recognition_lab.ui import MainWindow
+    from recognition_lab.cell_visualization import CellVisualizationCache
     state, obs, _ = selection('whole')
     result = state.snapshot.result
     result.grids[0].phase_data['observations'][0] = replace(obs, decoding=DecodeResult('ambiguous', (object(), object())))
@@ -132,7 +133,7 @@ def test_source_and_diagnostic_viewport_states_and_no_replacement_for_same_obser
     class Choice:
         def __init__(self, text): self.text = text
         def currentText(self): return self.text
-        def setEnabled(self, value): pass
+        def setEnabled(self, value): self.enabled = value
     class Label:
         def setText(self, value): self.text = value
         def setToolTip(self, value): self.tooltip = value
@@ -154,6 +155,7 @@ def test_source_and_diagnostic_viewport_states_and_no_replacement_for_same_obser
     window = SimpleNamespace(content_mode=Choice('Model input'), content_region=Choice('Full canvas'),
                              output_channel=Choice('X sine'), known_outline=Choice(''), recognition=state,
                              _diagnostic_cache=DiagnosticCache(), _diagnostic_view=None,
+                             _cell_cache=CellVisualizationCache(),
                              _view_key=('source', 1), _view_kind='source', _view_states={},
                              frame=SimpleNamespace(image=Image.new('RGB', (100, 100))), canvas=canvas,
                              content_label=Label(), legend_label=Label(), image_status=Label())
@@ -176,3 +178,22 @@ def test_source_and_diagnostic_viewport_states_and_no_replacement_for_same_obser
     MainWindow.update_viewer_content(window, 0)
     assert window._diagnostic_cache.snapshot is None and window._diagnostic_cache.observation is None
     assert window.image_status.text == 'Screenshot: 100 × 100'
+    board = SimpleNamespace(rows=1, columns=2, extraction_valid=np.array([[True, False]]))
+    state.cell_result = SimpleNamespace(board=board)
+    reconstructed = Image.new('RGB', (64, 32))
+    window._cell_cache = SimpleNamespace(get=lambda result, build: reconstructed if result is not None and build else None)
+    window.content_mode.text = 'Recognized board'
+    MainWindow.update_viewer_content(window, 0)
+    assert window._view_kind == 'board' and canvas.image_size == (64, 32)
+    assert not window.content_region.enabled and not window.output_channel.enabled and not window.known_outline.enabled
+    assert '1 valid, 1 invalid' in window.content_label.text
+    canvas.set_transform(ViewportTransform(3, 13, 17))
+    window.content_mode.text = 'Source image'
+    MainWindow.update_viewer_content(window, 0)
+    assert canvas.transform == ViewportTransform(2, 7, 9)
+    window.content_mode.text = 'Recognized board'
+    MainWindow.update_viewer_content(window, 0)
+    assert canvas.transform == ViewportTransform(3, 13, 17)
+    state.clear_cells()
+    MainWindow.update_viewer_content(window, 0)
+    assert canvas.image_size is None and 'unavailable' in window.content_label.text
