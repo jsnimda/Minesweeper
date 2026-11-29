@@ -1,0 +1,1 @@
+"""Minesweeper cell state recognition."""
