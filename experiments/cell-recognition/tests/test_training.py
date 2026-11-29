@@ -12,6 +12,7 @@ from cell_recognition.dataset import BoardDataset
 from cell_recognition.dataset.loader import BoardMetadata
 from cell_recognition.labels import SURFACE_IGNORE_INDEX, VISIBLE_CLASSES
 from cell_recognition.metrics import VisibleMetricsAccumulator
+from cell_recognition.comparison import ComparisonCollector, compare_predictions
 from cell_recognition.models import IndependentCellCNN
 from cell_recognition.training import (
     evaluate_epoch, fit, make_optimizer, seed_training, select_device, train_epoch, visible_cross_entropy,
@@ -128,6 +129,40 @@ def test_eval_uses_cell_weighted_loss_independent_of_surface_valid():
     for parameter, original in zip(model.parameters(), before, strict=True):
         assert parameter.grad is None
         torch.testing.assert_close(parameter, original)
+
+
+def test_optional_comparison_callback_preserves_evaluation_metrics():
+    batch = collate_boards([_board("a", [[HIDDEN, EMPTY]], valid=[True, False])])
+    model = _model()
+    baseline = evaluate_epoch(model, [batch], device="cpu")
+    collector = ComparisonCollector()
+    captured = evaluate_epoch(model, [batch], device="cpu", predictions_callback=collector)
+    assert captured == baseline
+    assert len(collector.boards) == 1
+    result = compare_predictions(collector.boards, collector.boards)
+    assert result.both_correct + result.both_incorrect == captured.supervised_cells == 1
+    groups = collector.strata()
+    assert groups["surface_presence", "unknown"][0].supervised_cells == 1
+    assert collector.surface_support()["surface_presence", "unknown"] == (0, 1)
+    assert groups["palette_relationship", "unavailable"][1].confusion == captured.classification.confusion
+
+
+def test_comparison_collector_uses_saved_palette_and_supervised_surfaces():
+    sample = _board("palette", [[HIDDEN, EMPTY, HIDDEN]])
+    sample.metadata.annotation["provenance"]["strong_palette"] = {
+        "realized_relationship": "covered_brighter", "digit_mode": "multicolor",
+    }
+    sample = replace(sample, surface=torch.tensor([0, 1, -1]),
+                     surface_valid=torch.tensor([True, True, False]),
+                     extraction_valid=torch.tensor([True, True, True]))
+    collector = ComparisonCollector()
+    result = evaluate_epoch(_model(), [collate_boards([sample])], device="cpu", predictions_callback=collector)
+    groups = collector.strata()
+    for key in (("surface_presence", "both"), ("palette_relationship", "covered_brighter"),
+                ("digit_mode", "multicolor")):
+        assert groups[key][0].supervised_cells == 3
+        assert groups[key][1] == result.classification
+        assert collector.surface_support()[key] == (2, 1)
 
 
 def test_classification_board_and_stratified_metrics():

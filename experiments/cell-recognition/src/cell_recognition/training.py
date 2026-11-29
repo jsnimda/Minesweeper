@@ -184,6 +184,7 @@ def _run_epoch(
     device: torch.device,
     optimizer: Optimizer | None,
     epoch: int,
+    predictions_callback: Callable[[PackedBoardBatch, Tensor], None] | None = None,
 ) -> EpochMetrics:
     training = optimizer is not None
     mode = "training" if training else "evaluation"
@@ -262,6 +263,8 @@ def _run_epoch(
                 updates += 1
                 last_step_loss = objective.detach().item() if dual else batch_sum / loss.supervised_cells
             metrics.update(batch, predictions)
+            if predictions_callback is not None:
+                predictions_callback(batch, predictions)
         except (ValueError, FloatingPointError) as exc:
             samples = ", ".join(f"{m.split}/{m.sample_id}" for m in batch.metadata)
             raise type(exc)(f"{exc} in {mode} epoch {epoch}, batch {count} ({samples})") from exc
@@ -313,10 +316,11 @@ def evaluate_epoch(
     *,
     device: str | torch.device,
     epoch: int = 1,
+    predictions_callback: Callable[[PackedBoardBatch, Tensor], None] | None = None,
 ) -> EpochMetrics:
     """Evaluate batches in loader order. Retain board identities and scalar counts."""
     with torch.inference_mode():
-        return _run_epoch(model, batches, select_device(device), None, epoch)
+        return _run_epoch(model, batches, select_device(device), None, epoch, predictions_callback)
 
 
 @dataclass(frozen=True)
