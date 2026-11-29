@@ -239,7 +239,13 @@ def run_experiment(
     progress: Callable[[str], None] | None = print,
 ) -> RunResult:
     """Train or explicitly resume from last.pt to the total requested epoch count."""
+    if progress is not None:
+        progress(f"Initializing {'resume' if resume else 'fresh training'}: "
+                 f"{config.architecture}, target {config.epochs} epochs, "
+                 f"cell budget {config.cell_budget}, workers {config.workers}")
     device = select_device(config.device)
+    if progress is not None:
+        progress(f"Device: {device}; opening dataset {config.dataset_root}")
     path = Path(config.run_dir)
     last_path = path / "last.pt"
     if resume and not last_path.is_file():
@@ -249,6 +255,9 @@ def run_experiment(
 
     train_source = BoardDataset(config.dataset_root, config.train_split)
     validation_source = BoardDataset(config.dataset_root, config.validation_split)
+    if progress is not None:
+        progress(f"Boards: {config.train_split} {len(train_source)}, "
+                 f"{config.validation_split} {len(validation_source)}")
     if not len(train_source) or not len(validation_source):
         raise ValueError("Configured training and validation splits must both contain boards")
     dataset = _dataset_identity(train_source, validation_source)

@@ -222,6 +222,61 @@ def test_resume_matches_continuous_run_and_restores_rng(experiment_config, monke
         run_experiment(config, resume=True, progress=None)
 
 
+@pytest.mark.parametrize("dual", [False, True])
+def test_progress_preserves_training_and_resume(experiment_config, monkeypatch, dual):
+    from cell_recognition.config import DUAL_SELECTION_METRIC
+    from cell_recognition.models.architecture import DUAL_HEAD_ARCHITECTURE
+
+    bars = []
+
+    class Bar:
+        def __init__(self, *, total, desc, unit):
+            self.total, self.desc, self.unit = total, desc, unit
+            self.count, self.postfixes = 0, []
+            bars.append(self)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def set_postfix(self, **values):
+            self.postfixes.append(values)
+
+        def update(self, count):
+            self.count += count
+
+    monkeypatch.setattr(training, "tqdm", Bar)
+    config = experiment_config
+    if dual:
+        config = replace(config, architecture=DUAL_HEAD_ARCHITECTURE, selection_metric=DUAL_SELECTION_METRIC)
+    quiet = replace(config, run_dir=Path(config.run_dir).with_name("quiet"))
+    messages = []
+    run_experiment(config, progress=messages.append)
+    run_experiment(quiet, progress=None)
+    shown = run_experiment(replace(config, epochs=2), resume=True, progress=messages.append)
+    silent = run_experiment(replace(quiet, epochs=2), resume=True, progress=None)
+
+    assert shown.history == silent.history
+    assert (shown.best_epoch, shown.best_metric, shown.optimizer_updates, shown.resumed_from_epoch) == (
+        silent.best_epoch, silent.best_metric, silent.optimizer_updates, silent.resumed_from_epoch)
+    for key, value in shown.model.state_dict().items():
+        torch.testing.assert_close(value, silent.model.state_dict()[key], rtol=0, atol=0)
+    for name in ("last.pt", "best.pt"):
+        a, b = (read_checkpoint(Path(c.run_dir) / name) for c in (config, quiet))
+        assert (a["epoch"], a["best_epoch"], a["best_metric"], a["history"]) == (
+            b["epoch"], b["best_epoch"], b["best_metric"], b["history"])
+    assert len(bars) == 4
+    assert all(bar.count == bar.total and bar.unit == "batch" for bar in bars)
+    assert all({"objective", "accuracy", "cells_per_s"} <= bar.postfixes[-1].keys() for bar in bars)
+    assert [bar.desc for bar in bars] == ["train epoch 1/1", "validation epoch 1/1",
+                                         "train epoch 2/2", "validation epoch 2/2"]
+    assert any("fresh training" in message for message in messages)
+    assert any("resume" in message for message in messages)
+    assert any("duration" in message for message in messages)
+
+
 def test_best_ties_sidecar_recovery_and_failed_epoch(experiment_config, monkeypatch):
     evaluate_epoch = training.evaluate_epoch
     losses = {1: 2.0, 2: 2.0, 3: float("nan")}

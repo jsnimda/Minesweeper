@@ -4,12 +4,14 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 import math
 import random
+from time import perf_counter
 
 import numpy as np
 import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
 from torch.optim import AdamW, Optimizer
+from tqdm.auto import tqdm
 
 from .data import PackedBoardBatch, TorchBoardDataset
 from .data.sampler import DEFAULT_SEED
@@ -178,6 +180,13 @@ def _check_gradients(model: nn.Module) -> None:
         raise FloatingPointError("Nonfinite gradients before optimizer step")
 
 
+def _batch_total(batches: Iterable[PackedBoardBatch]) -> int | None:
+    try:
+        return len(batches)
+    except TypeError:
+        return None
+
+
 def _run_epoch(
     model: nn.Module,
     batches: Iterable[PackedBoardBatch],
@@ -185,6 +194,7 @@ def _run_epoch(
     optimizer: Optimizer | None,
     epoch: int,
     predictions_callback: Callable[[PackedBoardBatch, Tensor], None] | None = None,
+    progress_bar=None,
 ) -> EpochMetrics:
     training = optimizer is not None
     mode = "training" if training else "evaluation"
@@ -201,6 +211,8 @@ def _run_epoch(
             compatible[surface_id, content_id] = True
     is_dual = None
     last_step_loss = None
+    started = perf_counter() if progress_bar is not None else 0.0
+    processed_cells = 0
 
     for count, batch in enumerate(batches, start=1):
         if optimizer is not None:
@@ -263,6 +275,18 @@ def _run_epoch(
                 updates += 1
                 last_step_loss = objective.detach().item() if dual else batch_sum / loss.supervised_cells
             metrics.update(batch, predictions)
+            if progress_bar is not None:
+                processed_cells += batch.num_cells
+                elapsed = perf_counter() - started
+                board_totals = metrics.board_metrics()
+                running_loss = ((surface_sum / surface_count if surface_count else 0.0)
+                                + content_sum / content_count if dual else loss_sum / supervised_cells)
+                progress_bar.set_postfix(
+                    objective=f"{running_loss:.4f}", accuracy=f"{board_totals.cell_accuracy:.2%}",
+                    cells_per_s=f"{processed_cells / elapsed:.1f}" if elapsed > 0 else "n/a",
+                    refresh=False,
+                )
+                progress_bar.update(1)
             if predictions_callback is not None:
                 predictions_callback(batch, predictions)
         except (ValueError, FloatingPointError) as exc:
@@ -300,6 +324,7 @@ def train_epoch(
     *,
     device: str | torch.device,
     epoch: int = 1,
+    total_epochs: int | None = None,
 ) -> EpochMetrics:
     """Update a model already on device, using mean valid-cell loss per batch.
 
@@ -307,6 +332,9 @@ def train_epoch(
     need not weight every cell equally across updates.
     """
     with torch.enable_grad():
+        if total_epochs is not None:
+            with tqdm(total=_batch_total(batches), desc=f"train epoch {epoch}/{total_epochs}", unit="batch") as bar:
+                return _run_epoch(model, batches, select_device(device), optimizer, epoch, progress_bar=bar)
         return _run_epoch(model, batches, select_device(device), optimizer, epoch)
 
 
@@ -317,9 +345,13 @@ def evaluate_epoch(
     device: str | torch.device,
     epoch: int = 1,
     predictions_callback: Callable[[PackedBoardBatch, Tensor], None] | None = None,
+    total_epochs: int | None = None,
 ) -> EpochMetrics:
     """Evaluate batches in loader order. Retain board identities and scalar counts."""
     with torch.inference_mode():
+        if total_epochs is not None:
+            with tqdm(total=_batch_total(batches), desc=f"validation epoch {epoch}/{total_epochs}", unit="batch") as bar:
+                return _run_epoch(model, batches, select_device(device), None, epoch, predictions_callback, bar)
         return _run_epoch(model, batches, select_device(device), None, epoch, predictions_callback)
 
 
@@ -384,12 +416,16 @@ def iter_fit_epochs(
     for epoch in range(completed_epochs + 1, epochs + 1):
         if set_epoch is not None:
             set_epoch(epoch - 1)
-        train = train_epoch(model, train_loader, optimizer, device=device, epoch=epoch)
-        validation = evaluate_epoch(model, validation_loader, device=device, epoch=epoch)
+        started = perf_counter()
+        bar_options = {"total_epochs": epochs} if progress is not None else {}
+        train = train_epoch(model, train_loader, optimizer, device=device, epoch=epoch, **bar_options)
+        validation = evaluate_epoch(model, validation_loader, device=device, epoch=epoch, **bar_options)
+        duration = perf_counter() - started
         yield EpochRecord(epoch, train, validation)
         if progress is not None:
             progress(
                 f"Epoch {epoch}/{epochs}  train loss {train.mean_loss:.4f}, "
                 f"accuracy {train.classification.accuracy:.2%}, updates {train.optimizer_updates}  "
-                f"validation loss {validation.mean_loss:.4f}, accuracy {validation.classification.accuracy:.2%}"
+                f"validation loss {validation.mean_loss:.4f}, accuracy {validation.classification.accuracy:.2%}  "
+                f"duration {duration:.1f}s"
             )
