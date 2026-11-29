@@ -33,7 +33,9 @@ from .zoom_text import parse_percent, format_percent
 from .viewport import WHEEL_STEP_FACTOR
 from .viewport import reanchor_viewport
 from .model_visualization import CHANNELS, DiagnosticCache, colors, resolve_observation
-from .cell_visualization import (CellVisualizationCache, draw_cells, overlay_available, STATE_LEGEND, CONFIDENCE_LEGEND)
+from .cell_visualization import (CellVisualizationCache, draw_cells, draw_cell_outline, overlay_available, STATE_LEGEND, CONFIDENCE_LEGEND)
+from .cell_inspection import hit_cell, selected_bounds
+from .cell_inspector import CellInspector
 import numpy as np
 
 
@@ -268,7 +270,7 @@ class MainWindow(QMainWindow):
         self.explorer_layout = explorer_layout
         self.explorer_dock = self.make_dock('Explorer', explorer, Qt.DockWidgetArea.LeftDockWidgetArea)
 
-        tabs = QTabWidget()
+        tabs = QTabWidget(); self.inspector_tabs = tabs
         inspect_panel = QWidget(); inspect_layout = QVBoxLayout(inspect_panel)
         self.inspect_empty = QLabel('Select a recognition result to inspect it.'); self.inspect_empty.setWordWrap(True)
         self.inspect = QTreeWidget(); self.inspect.setColumnCount(2)
@@ -289,6 +291,8 @@ class MainWindow(QMainWindow):
         inspect_layout.addWidget(self.inspect_empty); inspect_layout.addWidget(self.inspect, 1)
         inspect_layout.addWidget(self.copy_report_button)
         tabs.addTab(inspect_panel, 'Inspect')
+        self.cell_inspector = CellInspector()
+        tabs.addTab(self.cell_inspector, 'Cell Inspector')
         layers_panel = QWidget(); layers_form = QFormLayout(layers_panel)
         layers_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.image_sampling = QComboBox()
@@ -505,8 +509,11 @@ class MainWindow(QMainWindow):
     def update_cursor_status(self, inspection):
         if self._view_kind == 'board':
             pixel = inspection.pixel
-            self.cursor_status.setText(f'Board pixels: {inspection.x:.3f}, {inspection.y:.3f}' +
-                                       (f' | Pixel: {pixel[0]}, {pixel[1]}' if pixel is not None else ' | Pixel: —'))
+            text = f'Board pixels: {inspection.x:.3f}, {inspection.y:.3f}' + (f' | Pixel: {pixel[0]}, {pixel[1]}' if pixel is not None else ' | Pixel: —')
+            result = self.recognition.cell_result
+            hit = hit_cell(result.board, 'Recognized board', inspection.x, inspection.y) if result is not None and pixel is not None else None
+            if hit is not None: text += f' | Recognition cell row {hit[0]}, column {hit[1]}'
+            self.cursor_status.setText(text)
             self.cursor_status.setToolTip('Coordinates refer to the reconstructed prediction board.')
             return
         if self._view_kind == 'diagnostic':
@@ -530,6 +537,11 @@ class MainWindow(QMainWindow):
         self.set_cursor_with_cell(f'Cursor: {inspection.x:.3f}, {inspection.y:.3f} | {detail}', inspection)
 
     def set_cursor_with_cell(self, text, inspection):
+        result = self.recognition.cell_result
+        if inspection.pixel is not None and self._view_kind == 'source' and result is not None:
+            hit = hit_cell(result.board, 'Source image', inspection.x, inspection.y)
+            if hit is not None:
+                text += f' | Recognition cell row {hit[0]}, column {hit[1]}'
         if (inspection.pixel is not None and self._view_kind == 'source'
                 and self.heatmap.currentText() in ('Phase occupancy', 'Phase coverage', 'Phase fusion weights')):
             sample = inspect_global(self._global_evidence, inspection.x, inspection.y)
@@ -897,6 +909,7 @@ class MainWindow(QMainWindow):
         style = RecognitionStyle(self.stroke_mode.currentData(), self.stroke_width.value(), self.vector_opacity.value() / 100)
         self.update_viewer_content(tile)
         cell_result = self.recognition.cell_result
+        cell_selection = self.recognition.selected_cell
         cell_mode = self.cell_overlay.currentText()
         cell_available = overlay_available(self.content_mode.currentText(), cell_result)
         self.cell_overlay.setEnabled(cell_available)
@@ -989,6 +1002,7 @@ class MainWindow(QMainWindow):
                 support_overlay(canvas)
                 local_overlay(canvas, magnification)
                 draw_selection(canvas, bounds, magnification, dpr, style.opacity)
+                draw_cell_outline(canvas, selected_bounds(cell_result.board if cell_result else None, cell_selection, 'Source image'), magnification, dpr)
             self.canvas.set_visualization(visualize)
         elif self._diagnostic_view is not None:
             observation = resolve_observation(self.recognition, tile)
@@ -1000,6 +1014,10 @@ class MainWindow(QMainWindow):
                     canvas.drawRect(skia.Rect.MakeLTRB(*box), paint)
                 support_overlay(canvas)
                 local_overlay(canvas, magnification)
+            self.canvas.set_visualization(visualize)
+        elif self._view_kind == 'board':
+            def visualize(canvas, magnification, dpr):
+                draw_cell_outline(canvas, selected_bounds(cell_result.board if cell_result else None, cell_selection, 'Recognized board'), magnification, dpr)
             self.canvas.set_visualization(visualize)
         else:
             self.canvas.set_visualization(None)
@@ -1365,10 +1383,21 @@ class MainWindow(QMainWindow):
         self.show_diagnostics(); self.redraw(); self.update_empty_states(); self.update_action_states()
 
     def viewer_clicked(self, point):
-        if self.content_mode.currentText() != 'Source image':
+        mode = self.content_mode.currentText()
+        if mode not in ('Source image', 'Recognized board'):
             return
         # Resolve on release against the current snapshot, never an ID saved at press.
-        if image_point(self.canvas.transform, point, self.canvas.image_size) is None:
+        position = image_point(self.canvas.transform, point, self.canvas.image_size)
+        result = self.recognition.cell_result
+        cell = hit_cell(result.board, mode, *position) if result is not None and position is not None else None
+        if cell is not None:
+            self.recognition.select_cell(*cell)
+            self.inspector_tabs.setCurrentWidget(self.cell_inspector)
+            self.show_diagnostics(); self.redraw()
+            return
+        self.recognition.clear_selected_cell()
+        if mode == 'Recognized board' or position is None:
+            self.show_diagnostics(); self.redraw()
             return
         identity = hit_detection(self.recognition.snapshot, self.canvas.transform, point,
                                  self.canvas.image_size, self.layers().get('detections') and self.vector_opacity.value() > 0)
@@ -1445,6 +1474,7 @@ class MainWindow(QMainWindow):
 
     def show_diagnostics(self):
         self.update_inspector()
+        self.cell_inspector.set_selection(self.recognition.cell_result, self.recognition.selected_cell)
         self.cell_status.setText(self.recognition.cell_status)
         if not self.frame: return
         details = self.frame.diagnostics

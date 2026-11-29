@@ -129,12 +129,43 @@ class RecognitionSelection:
     def __init__(self):
         self.snapshot = None
         self.selected = None
-        self.cell_result = None
+        self._cell_result = None
+        self._selected_cell = None
+        self._cell_selection_owner = None
         self.cell_revision = 0
         self.cell_status = 'No cell recognition result.'
 
+    @property
+    def cell_result(self):
+        return self._cell_result
+
+    @cell_result.setter
+    def cell_result(self, result):
+        if result is not self._cell_result:
+            self._selected_cell = None
+            self._cell_selection_owner = None
+        self._cell_result = result
+
+    @property
+    def selected_cell(self):
+        return self._selected_cell if self._cell_selection_owner is self.cell_result else None
+
+    def select_cell(self, row, column):
+        result = self.cell_result
+        if (result is None or type(row) is not int or type(column) is not int
+                or not 0 <= row < result.board.rows or not 0 <= column < result.board.columns):
+            self.clear_selected_cell()
+            return False
+        self._selected_cell = (row, column)
+        self._cell_selection_owner = result
+        return True
+
+    def clear_selected_cell(self):
+        self._selected_cell = self._cell_selection_owner = None
+
     def clear_cells(self, status='No cell recognition result.'):
         self.cell_result = None
+        self.clear_selected_cell()
         self.cell_revision += 1
         self.cell_status = status
 

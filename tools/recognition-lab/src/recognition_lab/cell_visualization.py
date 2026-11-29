@@ -6,6 +6,7 @@ import skia
 from cell_recognition.labels import VISIBLE_CLASSES
 from .rendering import label_typeface
 
+CELL_SIZE = 32
 
 # Keys are canonical names, not a second mapping of class IDs.
 STATE_LABELS = {'revealed_empty': 'E', 'one': '1', 'two': '2', 'three': '3',
@@ -71,12 +72,12 @@ def _symbol(canvas, name, rect):
 
 def render_board(board):
     """Create an opaque RGB diagnostic board at exactly 32 pixels per cell."""
-    surface = skia.Surface(board.columns * 32, board.rows * 32)
+    surface = skia.Surface(board.columns * CELL_SIZE, board.rows * CELL_SIZE)
     canvas = surface.getCanvas()
     canvas.clear(0xffbdbdbd)
     for row in range(board.rows):
         for column in range(board.columns):
-            rect = skia.Rect.MakeXYWH(column * 32, row * 32, 32, 32)
+            rect = skia.Rect.MakeXYWH(column * CELL_SIZE, row * CELL_SIZE, CELL_SIZE, CELL_SIZE)
             canvas.save(); canvas.clipRect(rect)
             if not board.extraction_valid[row, column]:
                 _invalid(canvas, rect, 1)
@@ -134,6 +135,17 @@ def draw_cells(canvas, board, mode, opacity, magnification, viewport):
                 size = min(rect.height() * .62, rect.width() * (.42 if len(label) > 1 else .65), 20 / magnification)
                 _text(canvas, label, rect, 0xffffffff, opacity, size)
         canvas.restore()
+
+
+def draw_cell_outline(canvas, bounds, magnification, dpr):
+    """Contrasting screen-consistent full outline, independent of overlay opacity."""
+    if bounds is None:
+        return
+    rect = skia.Rect.MakeLTRB(*bounds)
+    scale = dpr / magnification
+    for color, width in ((0xff000000, 4 * scale), (0xffffffff, 2 * scale)):
+        canvas.drawRect(rect, skia.Paint(Color=color, Style=skia.Paint.kStroke_Style,
+                                         StrokeWidth=width, AntiAlias=True))
 
 
 class CellVisualizationCache:
