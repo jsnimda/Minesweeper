@@ -1,0 +1,250 @@
+from dataclasses import replace
+import json
+from pathlib import Path
+import random
+from shutil import copyfile
+
+import numpy as np
+import pytest
+import torch
+
+from cell_recognition import training
+from cell_recognition.checkpoints import load_model_from_checkpoint, read_checkpoint
+from cell_recognition.config import TrainingConfig, load_config
+from cell_recognition.data import TorchBoardDataset
+from cell_recognition.dataset import BoardDataset
+from cell_recognition.dataset.sampling_config import SamplingConfig, preset
+from cell_recognition.dataset.schema import config_fingerprint
+from cell_recognition.experiment import run_experiment
+from cell_recognition.models import IndependentCellCNN
+
+TEMPLATE = Path(__file__).resolve().parents[1] / "configs" / "independent.toml"
+
+
+def _read(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _write(path, data):
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+@pytest.fixture
+def experiment_config(completed_dataset):
+    # Reuse validated fixture boards and give this test run a separate validation split.
+    root, manifest, _, _ = completed_dataset
+    source = root / "source"
+    source.mkdir()
+    for name in ("train", "val", "test"):
+        (root / name).rename(source / name)
+    config = preset("smoke", train=2, val=1, test=0)
+    fingerprint = config_fingerprint(config)
+    manifest.update(sampling_config=config.to_dict(), config_sha256=fingerprint)
+    _write(source / "dataset.json", manifest)
+    for annotation in (source / "train").glob("*/annotation.json"):
+        data = _read(annotation)
+        data["config_sha256"] = fingerprint
+        _write(annotation, data)
+    example = source / "train" / "000001"
+    validation = source / "val" / "000000"
+    validation.mkdir()
+    data = _read(example / "annotation.json")
+    data.update(split="val", sample_id="000000")
+    data["source"].update(board_id="board-" + "e" * 64, game_state_id="state-" + "f" * 64)
+    _write(validation / "annotation.json", data)
+    copyfile(example / "image.png", validation / "image.png")
+    return TrainingConfig(source, root / "run", epochs=1, cell_budget=90)
+
+
+def test_toml_defaults_and_resolved_serialization(tmp_path):
+    config = load_config(TEMPLATE)
+    assert Path(config.dataset_root) == TEMPLATE.parents[1] / "datasets" / "development"
+    assert Path(config.run_dir) == TEMPLATE.parents[1] / "runs" / "development_independent"
+    assert (config.epochs, config.cell_budget, config.seed, config.workers) == (50, 2048, 42, 0)
+    assert (config.optimizer, config.precision, config.learning_rate, config.weight_decay) == (
+        "adamw", "fp32", 0.001, 0.0001,
+    )
+    assert config.train_shuffle and not config.validation_shuffle
+    assert config.model_spec.input_height == config.model_spec.input_width == 32
+    assert config.preprocessing["divisor"] == 255
+    assert TrainingConfig.from_dict(json.loads(json.dumps(config.to_dict()))) == config
+
+    bad = tmp_path / "bad.toml"
+    bad.write_text('dataset_root = "source"\nrun_dir = "run"\namp = true\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="Unknown training settings: amp"):
+        load_config(bad)
+
+
+@pytest.mark.parametrize("overrides, diagnostic", [
+    ({"architecture": "other"}, "Unknown cell-recognition architecture"),
+    ({"input_width": 48}, "RGB 32×32"),
+    ({"extraction_height": 48}, "Extraction resolution"),
+    ({"output_taxonomy": "other"}, "output taxonomy"),
+    ({"validation_split": "test"}, "train and val"),
+    ({"precision": "amp"}, "precision"),
+    ({"optimizer": "sgd"}, "optimizer"),
+    ({"learning_rate": float("nan")}, "learning_rate"),
+    ({"workers": -1}, "workers"),
+    ({"cell_budget": True}, "cell_budget"),
+])
+def test_invalid_configuration(experiment_config, overrides, diagnostic):
+    with pytest.raises(ValueError, match=diagnostic):
+        replace(experiment_config, **overrides)
+
+
+def test_run_artifacts_and_dataset_independent_inference(experiment_config):
+    config = experiment_config
+    result = run_experiment(config, progress=None)
+    run = Path(config.run_dir)
+    state = read_checkpoint(run / "last.pt")
+    best = read_checkpoint(run / "best.pt")
+    assert state["epoch"] == state["best_epoch"] == best["epoch"] == 1
+    assert state["optimizer_state"]["state"] and "optimizer_state" not in best
+    assert state["optimizer_updates"] == result.optimizer_updates == 2
+    assert best["best_metric"] == result.history[0]["validation"]["mean_loss"]
+    assert _read(run / "resolved_config.json") == config.to_dict()
+    assert _read(run / "history.json") == list(result.history) == state["history"]
+    assert "board_results" not in state["history"][0]["validation"]
+    assert state["dataset"]["config_sha256"] == _read(Path(config.dataset_root) / "dataset.json")["config_sha256"]
+
+    with pytest.raises(FileExistsError, match="already exists"):
+        run_experiment(config, progress=None)
+    cells = TorchBoardDataset(BoardDataset(config.dataset_root, "val"))[0].images[:2]
+    Path(config.dataset_root).rename(Path(config.dataset_root).with_name("moved"))
+    for name in ("last.pt", "best.pt"):
+        loaded = load_model_from_checkpoint(run / name, device="cpu", expected_spec=config.model_spec)
+        assert isinstance(loaded.model, IndependentCellCNN) and not loaded.model.training
+        assert loaded.metadata["preprocessing"] == config.preprocessing
+        assert loaded.metadata["validation"] == result.history[0]["validation"]
+        with torch.inference_mode():
+            torch.testing.assert_close(loaded.model(cells), result.model(cells))
+
+    for mutation, error_type, diagnostic in (
+        ({"checkpoint_version": 30}, ValueError, "Unsupported.*version"),
+        ({"architecture": "other"}, ValueError, "Unknown.*architecture"),
+        ({"labels": {**state["labels"], "visible": state["labels"]["visible"][::-1]}}, ValueError, "taxonomy"),
+        ({"model_config": {**state["model_config"], "embedding_dim": 128}}, ValueError, "64-dimensional"),
+        ({"model_state": {k: v for k, v in state["model_state"].items() if k != "head.bias"}},
+         RuntimeError, "head.bias"),
+    ):
+        invalid = run / "invalid.pt"
+        torch.save({**state, **mutation}, invalid)
+        with pytest.raises(error_type, match=diagnostic):
+            load_model_from_checkpoint(invalid, device="cpu")
+
+
+def test_resume_rejects_config_dataset_and_inventory_changes(experiment_config):
+    config = experiment_config
+    run_experiment(config, progress=None)
+    run = Path(config.run_dir)
+    original = (run / "last.pt").read_bytes()
+    for change in ({"learning_rate": 0.01}, {"seed": 43}, {"train_shuffle": False}, {"cell_budget": 80}):
+        with pytest.raises(ValueError, match="Resume configuration differs"):
+            run_experiment(replace(config, **change), resume=True, progress=None)
+
+    manifest = Path(config.dataset_root) / "dataset.json"
+    data = _read(manifest)
+    sampling = SamplingConfig.from_dict(data["sampling_config"])
+    modified = replace(sampling, seed=sampling.seed + 1)
+    _write(manifest, {**data, "sampling_config": modified.to_dict(), "config_sha256": config_fingerprint(modified)})
+    with pytest.raises(ValueError, match="Dataset configuration fingerprint differs"):
+        run_experiment(config, resume=True, progress=None)
+
+    _write(manifest, data)
+    annotation = Path(config.dataset_root) / "train" / "000000" / "annotation.json"
+    annotation.write_text(annotation.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="split file inventory"):
+        run_experiment(config, resume=True, progress=None)
+    assert (run / "last.pt").read_bytes() == original
+
+
+def test_resume_matches_continuous_run_and_restores_rng(experiment_config, monkeypatch):
+    config = experiment_config
+    continuous_config = replace(config, run_dir=Path(config.run_dir).with_name("continuous"), epochs=2)
+    traces = []
+    train_epoch = training.train_epoch
+
+    def trace(model, batches, optimizer, *, device, epoch):
+        traces.append((epoch, batches.batch_sampler.epoch, list(batches.batch_sampler),
+                       random.random(), np.random.random(), torch.rand(()).item()))
+        return train_epoch(model, batches, optimizer, device=device, epoch=epoch)
+
+    monkeypatch.setattr(training, "train_epoch", trace)
+    continuous = run_experiment(continuous_config, progress=None)
+    continuous_trace = traces.copy()
+    traces.clear()
+    first = run_experiment(config, progress=None)
+    first_state = read_checkpoint(Path(config.run_dir) / "last.pt")
+    resumed = run_experiment(replace(config, epochs=2), resume=True, progress=None)
+    assert traces == continuous_trace
+    assert [trace[1] for trace in traces] == [0, 1]
+    assert resumed.resumed_from_epoch == 1
+    assert [row["epoch"] for row in resumed.history] == [1, 2]
+    assert resumed.history[:1] == first.history
+    assert resumed.optimizer_updates == continuous.optimizer_updates == first.optimizer_updates + 2
+    assert resumed.best_epoch == continuous.best_epoch
+    assert resumed.best_metric == pytest.approx(continuous.best_metric, rel=1e-6)
+    for key, expected in continuous.model.state_dict().items():
+        torch.testing.assert_close(resumed.model.state_dict()[key], expected)
+    optimizer = resumed.optimizer.state_dict()
+    expected_optimizer = continuous.optimizer.state_dict()
+    assert optimizer["param_groups"] == expected_optimizer["param_groups"]
+    for key, saved in first_state["optimizer_state"]["state"].items():
+        assert optimizer["state"][key]["step"].item() == saved["step"].item() + 2
+        for field, expected in expected_optimizer["state"][key].items():
+            torch.testing.assert_close(optimizer["state"][key][field], expected)
+    for run in (Path(config.run_dir), Path(continuous_config.run_dir)):
+        state = read_checkpoint(run / "last.pt")
+        assert len(state["history"]) == state["epoch"] == 2
+    with pytest.raises(ValueError, match="keep or increase"):
+        run_experiment(config, resume=True, progress=None)
+
+
+def test_best_ties_sidecar_recovery_and_failed_epoch(experiment_config, monkeypatch):
+    evaluate_epoch = training.evaluate_epoch
+    losses = {1: 2.0, 2: 2.0, 3: float("nan")}
+
+    def controlled(model, batches, *, device, epoch):
+        result = evaluate_epoch(model, batches, device=device, epoch=epoch)
+        return replace(result, loss_sum=losses[epoch] * result.supervised_cells)
+
+    monkeypatch.setattr(training, "evaluate_epoch", controlled)
+    config = experiment_config
+    run_experiment(config, progress=None)
+    directory = Path(config.run_dir)
+    best_path = directory / "best.pt"
+    best_bytes = best_path.read_bytes()
+    config = replace(config, epochs=2)
+    run_experiment(config, resume=True, progress=None)
+    assert best_path.read_bytes() == best_bytes
+    assert read_checkpoint(directory / "last.pt")["best_epoch"] == 1
+
+    best_path.unlink()
+    _write(directory / "history.json", [{"epoch": 999}])
+    _write(directory / "resolved_config.json", {"epochs": 999})
+    recovered = run_experiment(config, resume=True, progress=None)
+    assert recovered.resumed_from_epoch == 2 and recovered.best_epoch == 1
+    assert read_checkpoint(best_path)["epoch"] == 1
+    assert _read(directory / "history.json") == list(recovered.history)
+    assert _read(directory / "resolved_config.json") == config.to_dict()
+
+    tracked = {name: (directory / name).read_bytes()
+               for name in ("last.pt", "best.pt", "history.json", "resolved_config.json")}
+    with pytest.raises(ValueError, match="nonfinite metrics for epoch 3"):
+        run_experiment(replace(config, epochs=3), resume=True, progress=None)
+    assert {name: (directory / name).read_bytes() for name in tracked} == tracked
+
+    losses[3] = 1.0
+    upgraded = run_experiment(replace(config, epochs=3), resume=True, progress=None)
+    assert upgraded.best_epoch == read_checkpoint(best_path)["epoch"] == 3
+    assert read_checkpoint(directory / "last.pt")["best_metric"] == 1.0
+
+    def fail_validation(*args, **kwargs):
+        raise FloatingPointError("validation failed")
+
+    last_bytes, best_bytes = (directory / "last.pt").read_bytes(), best_path.read_bytes()
+    monkeypatch.setattr(training, "evaluate_epoch", fail_validation)
+    with pytest.raises(FloatingPointError, match="validation failed"):
+        run_experiment(replace(config, epochs=4), resume=True, progress=None)
+    assert (directory / "last.pt").read_bytes() == last_bytes
+    assert best_path.read_bytes() == best_bytes

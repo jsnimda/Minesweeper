@@ -1,0 +1,112 @@
+"""Versioned state-dict checkpoints and dataset-independent inference loading."""
+
+from collections.abc import Callable
+from dataclasses import dataclass, fields
+import json
+import os
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from typing import BinaryIO
+
+import torch
+from torch import nn
+
+from .config import TrainingConfig
+from .dataset.schema import label_contract
+from .models import ModelSpec, create_model
+from .training import select_device
+
+CHECKPOINT_VERSION = 1
+
+
+def _checkpoint_spec(checkpoint: dict) -> ModelSpec:
+    parameters = checkpoint.get("model_config")
+    expected_fields = {field.name for field in fields(ModelSpec)} - {"architecture"}
+    if not isinstance(parameters, dict) or parameters.keys() != expected_fields:
+        raise ValueError("Checkpoint requires explicit model constructor settings")
+    return ModelSpec(architecture=checkpoint.get("architecture"), **parameters)
+
+
+def read_checkpoint(path: str | Path) -> dict:
+    """Read a trusted experiment checkpoint on CPU using PyTorch's restricted loader."""
+    checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+    version = checkpoint.get("checkpoint_version") if isinstance(checkpoint, dict) else None
+    if type(version) is not int or version != CHECKPOINT_VERSION:
+        raise ValueError(f"Unsupported cell-recognition checkpoint version: {version!r}")
+    spec = _checkpoint_spec(checkpoint)
+    if checkpoint.get("labels") != label_contract():
+        raise ValueError("Checkpoint label taxonomy differs from the canonical class ordering")
+    saved = checkpoint.get("config")
+    config = TrainingConfig.from_dict(saved)
+    if saved.keys() != config.to_dict().keys():
+        raise ValueError("Checkpoint requires a complete resolved training configuration")
+    if config.model_spec != spec:
+        raise ValueError("Checkpoint architecture differs from its resolved configuration")
+    if checkpoint.get("preprocessing") != config.preprocessing:
+        raise ValueError("Checkpoint extraction or preprocessing contract differs from its resolved configuration")
+    if checkpoint.get("selection_metric") != config.selection_metric:
+        raise ValueError("Checkpoint selection metric differs from its resolved configuration")
+    if checkpoint.get("kind") not in ("last", "best"):
+        raise ValueError("Unknown cell-recognition checkpoint kind")
+    if not isinstance(checkpoint.get("model_state"), dict):
+        raise ValueError("Checkpoint requires a model state_dict")
+    epoch, history = checkpoint.get("epoch"), checkpoint.get("history")
+    if (type(epoch) is not int or epoch <= 0 or not isinstance(history, list) or len(history) != epoch
+            or not isinstance(history[-1], dict) or history[-1].get("epoch") != epoch
+            or not isinstance(history[-1].get("validation"), dict)):
+        raise ValueError("Checkpoint requires validation history through its completed epoch")
+    return checkpoint
+
+
+@dataclass(frozen=True)
+class LoadedModel:
+    model: nn.Module
+    spec: ModelSpec
+    metadata: dict
+
+
+def load_model_from_checkpoint(
+    path: str | Path,
+    *,
+    device: str | torch.device,
+    expected_spec: ModelSpec | None = None,
+) -> LoadedModel:
+    """Reconstruct a model for inference without opening a dataset or optimizer."""
+    checkpoint = read_checkpoint(path)
+    spec = _checkpoint_spec(checkpoint)
+    if expected_spec is not None and spec != expected_spec:
+        raise ValueError("Checkpoint architecture differs from the requested model")
+    device = select_device(device)
+    model = create_model(spec)
+    model.load_state_dict(checkpoint["model_state"], strict=True)
+    model.to(device).eval()
+    metadata = {key: checkpoint[key] for key in (
+        "checkpoint_version", "kind", "run_id", "architecture", "epoch", "optimizer_updates",
+        "best_epoch", "best_metric", "selection_metric", "preprocessing", "labels", "dataset", "config",
+    )}
+    metadata["validation"] = checkpoint["history"][-1]["validation"]
+    return LoadedModel(model, spec, metadata)
+
+
+def _atomic_write(path: Path, write: Callable[[BinaryIO], None]) -> None:
+    """Publish one fully written file by atomic replacement in its own directory."""
+    temporary = None
+    try:
+        with NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False) as stream:
+            temporary = Path(stream.name)
+            write(stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        temporary.replace(path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
+def _save_checkpoint(path: Path, state: dict) -> None:
+    _atomic_write(path, lambda stream: torch.save(state, stream))
+
+
+def _write_json(path: Path, value: dict | list) -> None:
+    raw = (json.dumps(value, indent=2, allow_nan=False) + "\n").encode("utf-8")
+    _atomic_write(path, lambda stream: stream.write(raw))

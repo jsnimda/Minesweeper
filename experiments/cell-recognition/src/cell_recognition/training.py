@@ -1,6 +1,6 @@
 """FP32 training and evaluation for the independent visible-state classifier."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 import math
 import random
@@ -219,8 +219,33 @@ def fit(
     Pass re-iterable loaders. A supplied optimizer owns its settings. A batch
     sampler with set_epoch receives zero-based epochs before each training pass.
     """
+    return tuple(iter_fit_epochs(
+        model, train_loader, validation_loader, device=device, epochs=epochs,
+        optimizer=optimizer, learning_rate=learning_rate, weight_decay=weight_decay,
+        progress=progress,
+    ))
+
+
+def iter_fit_epochs(
+    model: nn.Module,
+    train_loader: Iterable[PackedBoardBatch],
+    validation_loader: Iterable[PackedBoardBatch],
+    *,
+    device: str | torch.device,
+    epochs: int = 50,
+    completed_epochs: int = 0,
+    optimizer: Optimizer | None = None,
+    learning_rate: float = 0.001,
+    weight_decay: float = 0.0001,
+    progress: Callable[[str], None] | None = print,
+) -> Iterator[EpochRecord]:
+    """Yield completed train/validation pairs with absolute epoch numbering."""
     if type(epochs) is not int or epochs <= 0:
         raise ValueError("epochs must be a positive integer")
+    if type(completed_epochs) is not int or not 0 <= completed_epochs <= epochs:
+        raise ValueError("completed_epochs must be between zero and the epoch target")
+    if completed_epochs and optimizer is None:
+        raise ValueError("Continuing an epoch sequence requires the existing optimizer")
     validation_dataset = getattr(validation_loader, "dataset", None)
     if isinstance(validation_dataset, TorchBoardDataset) and validation_dataset.dataset.split == "test":
         raise ValueError("Use evaluate_epoch separately for the test split")
@@ -228,17 +253,15 @@ def fit(
     if optimizer is None:
         optimizer = make_optimizer(model, learning_rate=learning_rate, weight_decay=weight_decay)
     set_epoch = getattr(getattr(train_loader, "batch_sampler", None), "set_epoch", None)
-    history = []
-    for epoch in range(1, epochs + 1):
+    for epoch in range(completed_epochs + 1, epochs + 1):
         if set_epoch is not None:
             set_epoch(epoch - 1)
         train = train_epoch(model, train_loader, optimizer, device=device, epoch=epoch)
         validation = evaluate_epoch(model, validation_loader, device=device, epoch=epoch)
-        history.append(EpochRecord(epoch, train, validation))
+        yield EpochRecord(epoch, train, validation)
         if progress is not None:
             progress(
                 f"Epoch {epoch}/{epochs}  train loss {train.mean_loss:.4f}, "
                 f"accuracy {train.classification.accuracy:.2%}, updates {train.optimizer_updates}  "
                 f"validation loss {validation.mean_loss:.4f}, accuracy {validation.classification.accuracy:.2%}"
             )
-    return tuple(history)
