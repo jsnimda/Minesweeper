@@ -50,14 +50,13 @@ class Pipeline:
 
     def load_phase(self, path):
         import torch
-        from grid_geometry.phase.model import PhaseGridUNet, load_phase_weights
+        from grid_geometry.phase.architectures import load_checkpoint_model
         path = Path(path).expanduser().resolve()
         if not path.is_file():
             raise FileNotFoundError(f'PhaseGridUNet model not found: {path}')
         fingerprint, signature, status = fingerprint_before_load(path)
         state = torch.load(path, map_location='cpu', weights_only=False)
-        model = PhaseGridUNet()
-        load_phase_weights(model, state)
+        model = load_checkpoint_model(state).eval()
         identity = identity_after_load(path, fingerprint, signature, status, model)
         self.phase, self.phase_path, self.phase_id, self.phase_identity = model, path, next(_MODEL_IDS), identity
 
