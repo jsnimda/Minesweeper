@@ -1,8 +1,13 @@
 """Export reproducible complete-board observations and their diagnostics."""
 
+from collections import deque
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import nullcontext
 from dataclasses import asdict
 import json
+import multiprocessing
 from pathlib import Path
+import tempfile
 
 import numpy as np
 from PIL import Image
@@ -24,6 +29,8 @@ from .schema import (
 
 GENERATOR_REVISION = "cell-recognition-board-export-v2"
 REPORT_NAME = "generation_report.json"
+_exclusion_path = None
+_excluded_boards = {}
 
 
 class GenerationExhaustedError(RuntimeError):
@@ -175,18 +182,125 @@ def _write_observation(directory, image, annotation):
     pending.rename(directory)
 
 
-def generate_dataset(destination: str | Path, config: SamplingConfig | str = "smoke") -> dict:
-    """Export into a fresh or empty directory and return the generation report.
+def _excluded_for_split(path):
+    global _exclusion_path, _excluded_boards
+    if path != _exclusion_path:
+        _excluded_boards = json.loads(Path(path).read_text(encoding="utf-8"))
+        _exclusion_path = path
+    return _excluded_boards
 
-    An export is complete only if dataset.json exists and _INCOMPLETE does
-    not. Failure keeps the marker, partial samples, and a diagnostic report
-    if writable. Use a new empty directory for another attempt.
+
+def _generate_one(task):
+    """Generate and publish one board, returning ordered accounting events."""
+    root, config, split, index, fingerprint, manifest, exclusion_path = task
+    sample_id = f"{index:06d}"
+    excluded = _excluded_for_split(exclusion_path)
+    events = []
+    reasons = {}
+    request = None
+    attempt = None
+    try:
+        for attempt in range(config.max_attempts_per_sample):
+            request = sample_request(config, split, index, attempt)
+            events.append(("attempt", request))
+            try:
+                plan = plan_render(request, config)
+                palette = None
+                if request.appearance_policy == "strong":
+                    try:
+                        palette = sample_palette(request.style, request.appearance_seed,
+                                                 request.palette_relationship, config.strong_palette)
+                    except PaletteSamplingError as exc:
+                        events.append(("palette", exc.candidates))
+                        raise RejectedAttempt("palette_infeasible", str(exc)) from exc
+                    events.append(("palette", palette.candidates))
+                    image, board = _render_board(request, plan, palette=palette)
+                else:
+                    image, board = _render_board(request, plan)
+                owner = excluded.get(board["board_id"])
+                if owner is not None:
+                    raise RejectedAttempt("cross_split_board", f"Minefield already belongs to {owner}")
+                annotation = _annotation(request, board, plan, split, sample_id, fingerprint, palette=palette)
+            except RejectedAttempt as exc:
+                events.append(("reject", request, exc.reason))
+                reasons[exc.reason] = reasons.get(exc.reason, 0) + 1
+                last_detail = str(exc)
+                continue
+            validate_annotation(annotation, manifest=manifest)
+            image = scale_board_image(image, plan)
+            _write_observation(Path(root) / split / sample_id, image, annotation)
+            return {"split": split, "sample_id": sample_id, "attempt": attempt,
+                    "request": request, "events": events, "annotation": annotation, "error": None}
+        raise GenerationExhaustedError(
+            f"{split}/{sample_id} exhausted {config.max_attempts_per_sample} attempts "
+            f"({reasons}); last rejection: {last_detail}. See {Path(root) / REPORT_NAME}."
+        )
+    except Exception as exc:
+        return {"split": split, "sample_id": sample_id, "attempt": attempt,
+                "request": request, "events": events, "annotation": None, "error": exc}
+
+
+def _ordered_results(tasks, executor, workers):
+    """Yield indexed results in order with at most two tasks per worker in flight."""
+    if executor is None:
+        for task in tasks:
+            yield _generate_one(task)
+        return
+    pending = deque()
+    iterator = iter(tasks)
+    try:
+        for _ in range(workers * 2):
+            task = next(iterator, None)
+            if task is None:
+                break
+            pending.append((task, executor.submit(_generate_one, task)))
+        while pending:
+            task, future = pending.popleft()
+            try:
+                result = future.result()
+            except Exception as exc:
+                exc.add_note(f"Worker failed for {task[2]}/{task[3]:06d}")
+                exc.generation_sample_id = f"{task[3]:06d}"
+                raise
+            yield result
+            task = next(iterator, None)
+            if task is not None:
+                pending.append((task, executor.submit(_generate_one, task)))
+    finally:
+        for _, future in pending:
+            future.cancel()
+
+
+def _apply_events(report, split, events):
+    for event in events:
+        if event[0] == "attempt":
+            report.attempt(split, event[1])
+        elif event[0] == "palette":
+            report.observe_palette_candidates(split, event[1])
+        elif event[0] == "reject":
+            report.reject(split, event[1], event[2])
+
+
+def generate_dataset(
+    destination: str | Path, config: SamplingConfig | str = "smoke", *, workers: int = 1,
+    progress: bool = True,
+) -> dict:
+    """Export complete boards using bounded, ordered, split-safe worker tasks.
+
+    One worker runs in the caller. Multiple workers use spawned processes.
+    Concurrent raster memory grows with active workers. An export is complete
+    only if dataset.json exists and _INCOMPLETE does not. On failure the report
+    accounts for collected results; other workers may have published additional
+    sample files before shutdown. Use a new empty directory for another attempt.
     """
+    if type(workers) is not int or workers < 1:
+        raise ValueError("workers must be a positive integer")
+    if type(progress) is not bool:
+        raise ValueError("progress must be a boolean")
     if isinstance(config, str):
         config = preset(config)
     if not isinstance(config, SamplingConfig):
         raise TypeError("config must be a SamplingConfig or preset name")
-    # Revalidate and detach nested settings, which are mutable on the input.
     config = SamplingConfig.from_dict(config.to_dict())
     root = Path(destination).resolve()
     if root.exists() and (not root.is_dir() or any(root.iterdir())):
@@ -204,64 +318,63 @@ def generate_dataset(destination: str | Path, config: SamplingConfig | str = "sm
 
     split = sample_id = attempt = request = None
     try:
+        if progress and any(getattr(config, name) for name in SPLITS):
+            from tqdm import tqdm
         for split_name in SPLITS:
             (root / split_name).mkdir()
-        for split in SPLITS:
-            for index in range(getattr(config, split)):
-                sample_id = f"{index:06d}"
-                reasons = {}
-                request = None
-                for attempt in range(config.max_attempts_per_sample):
-                    request = sample_request(config, split, index, attempt)
-                    report.attempt(split, request)
-                    try:
-                        plan = plan_render(request, config)
-                        palette = None
-                        if request.appearance_policy == "strong":
-                            try:
-                                palette = sample_palette(request.style, request.appearance_seed,
-                                                         request.palette_relationship, config.strong_palette)
-                            except PaletteSamplingError as exc:
-                                report.observe_palette_candidates(split, exc.candidates)
-                                raise RejectedAttempt("palette_infeasible", str(exc)) from exc
-                            report.observe_palette_candidates(split, palette.candidates)
-                            image, board = _render_board(request, plan, palette=palette)
-                        else:
-                            image, board = _render_board(request, plan)
-                        owner = report.board_splits.get(board["board_id"])
-                        if owner is not None and owner != split:
-                            raise RejectedAttempt("cross_split_board", f"Minefield already belongs to {owner}")
-                        annotation = _annotation(request, board, plan, split, sample_id, fingerprint, palette=palette)
-                    except RejectedAttempt as exc:
-                        report.reject(split, request, exc.reason)
-                        reasons[exc.reason] = reasons.get(exc.reason, 0) + 1
-                        last_detail = str(exc)
-                        continue
-                    validate_annotation(annotation, manifest=manifest)
-                    image = scale_board_image(image, plan)
-                    _write_observation(root / split / sample_id, image, annotation)
-                    report.accept(split, request, annotation)
-                    break
-                else:
-                    raise GenerationExhaustedError(
-                        f"{split}/{sample_id} exhausted {config.max_attempts_per_sample} attempts "
-                        f"({reasons}); last rejection: {last_detail}. See {root / REPORT_NAME}."
-                    )
-            if report.splits[split]["exported_boards"] != getattr(config, split):
-                raise RuntimeError(f"Exported board count does not match the requested {split} split")
+        pool = (ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn"))
+                if workers > 1 and any(getattr(config, name) for name in SPLITS) else None)
+        with tempfile.TemporaryDirectory(prefix="cell-identities-") as temporary:
+            try:
+                for split in SPLITS:
+                    sample_id = attempt = request = None
+                    count = getattr(config, split)
+                    exclusion_path = Path(temporary) / f"{split}.json"
+                    _write_json(exclusion_path, report.board_splits)
+                    tasks = ((str(root), config, split, index, fingerprint, manifest, str(exclusion_path))
+                             for index in range(count))
+                    bar_context = tqdm(total=count, desc=split, unit="board") if progress and count else nullcontext(None)
+                    with bar_context as bar:
+                        results = _ordered_results(tasks, pool, workers)
+                        try:
+                            for result in results:
+                                sample_id, attempt, request = result["sample_id"], result["attempt"], result["request"]
+                                _apply_events(report, split, result["events"])
+                                if result["error"] is not None:
+                                    raise result["error"]
+                                annotation = result["annotation"]
+                                owner = report.board_splits.get(annotation["source"]["board_id"])
+                                if owner is not None and owner != split:
+                                    raise RuntimeError(f"Worker accepted a board belonging to {owner}")
+                                report.accept(split, request, annotation)
+                                if bar is not None:
+                                    bar.update(1)
+                        finally:
+                            results.close()
+                    if report.splits[split]["exported_boards"] != count:
+                        raise RuntimeError(f"Exported board count does not match the requested {split} split")
+            finally:
+                if pool is not None:
+                    pool.shutdown(wait=True, cancel_futures=True)
         summary = report.summary("complete", fingerprint)
+        summary["execution"] = {"workers": workers, "progress": progress}
         _write_json(root / REPORT_NAME, summary)
         _write_json(root / "dataset.json", manifest)
         marker.unlink()
         return summary
     except (Exception, KeyboardInterrupt) as exc:
+        if hasattr(exc, "generation_sample_id"):
+            sample_id, attempt, request = exc.generation_sample_id, None, None
         failure = {
             "type": type(exc).__name__, "message": str(exc), "split": split,
             "sample_id": sample_id, "attempt": attempt,
             "last_request": asdict(request) if isinstance(request, BoardRequest) else None,
+            "accounting": "collected results only; additional worker-published files may exist",
         }
         try:
-            _write_json(root / REPORT_NAME, report.summary("failed", fingerprint, failure))
+            summary = report.summary("failed", fingerprint, failure)
+            summary["execution"] = {"workers": workers, "progress": progress}
+            _write_json(root / REPORT_NAME, summary)
         except OSError as report_error:
             exc.add_note(f"Could not write {REPORT_NAME}: {report_error}")
         raise
