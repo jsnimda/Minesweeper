@@ -93,6 +93,17 @@ class CellRecognition:
     checkpoint_sha256: str | None
     fingerprint_status: str
     duration_ms: float
+    execution_device: str | None = None
+
+
+@dataclass(frozen=True)
+class CompleteRecognition:
+    """A complete job's upstream result and optional cell-stage outcome."""
+    result: RecognitionResult
+    cell: CellRecognition | None
+    cell_status: str
+    error: str | None = None
+    error_details: str | None = None
 
 
 def validate_region(region, width, height):

@@ -52,7 +52,7 @@ def test_native_frame_accepted_geometry_and_row_major_cells(architecture):
         assert calls == [((6, 3, 32, 32), [0, 6], [False, True, True, False, True, True])]
     board = output.board
     assert output.source_image is image and output.source_result is result and output.grid is grid
-    assert output.model_id == 3 and output.duration_ms >= 0
+    assert output.model_id == 3 and output.duration_ms >= 0 and output.execution_device == 'cpu'
     np.testing.assert_array_equal(board.x_edges, grid.hypotheses[0][0])
     np.testing.assert_array_equal(board.y_edges, grid.hypotheses[0][1])
     np.testing.assert_array_equal(board.extraction_valid, [[False, True, True], [False, True, True]])

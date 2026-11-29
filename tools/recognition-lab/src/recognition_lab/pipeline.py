@@ -3,9 +3,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from itertools import count
 from time import perf_counter
+import traceback
 import numpy as np
 from PIL import Image
-from .results import CellRecognition, Crop, Detection, GeometryResult, RecognitionResult, crop_box
+from .results import CellRecognition, CompleteRecognition, Crop, Detection, GeometryResult, RecognitionResult, crop_box
 from .provenance import DetectionProvenance, GeometryProvenance, require_settings
 from .model_identity import fingerprint_before_load, identity_after_load
 
@@ -74,6 +75,43 @@ class Pipeline:
                 and detection.model_id is not None and geometry.model_id is not None
                 and detection.model_id == self.yolo_id and geometry.model_id == self.phase_id)
 
+    def model_ids(self):
+        return self.yolo_id, self.phase_id, self.cell_id
+
+    def run_all(self, image, settings, model_ids):
+        """Run detection, geometry and an optional cell stage in one worker."""
+        def require_models():
+            if self.model_ids() != model_ids:
+                raise RuntimeError('Loaded models changed during recognition')
+        require_models()
+        started = perf_counter()
+        detected = self.detect(image, settings)
+        require_models()
+        result = self.geometry(image, detected, settings)
+        require_models()
+        cell, error, details = None, None, None
+        if model_ids[2] is None:
+            status = 'no_model'
+        else:
+            grids = (grid for grid in result.grids
+                     if 0 <= grid.detection_index < len(result.detections)
+                     and result.detections[grid.detection_index].name == 'grid'
+                     and grid.accepted_geometry is not None)
+            grid = min(grids, key=lambda candidate: candidate.detection_index, default=None)
+            if grid is None:
+                status = 'no_geometry'
+            else:
+                try:
+                    cell = self.recognize_cells(image, result, grid)
+                    status = 'completed'
+                except Exception as exc:
+                    status = 'failed'
+                    error = f'{type(exc).__name__}: {exc}'
+                    details = traceback.format_exc()[-12000:]
+        require_models()
+        result.timings['job wall ms'] = (perf_counter() - started) * 1000
+        return CompleteRecognition(result, cell, status, error, details)
+
     def recognize_cells(self, image, result, grid):
         """Recognize the selected accepted grid in native screenshot coordinates."""
         if image is None:
@@ -93,13 +131,14 @@ class Pipeline:
         from cell_recognition.inference import recognize_board
         start = perf_counter()
         rgb = np.asarray(image.convert('RGB'))
+        execution_device = str(next(self.cell.model.parameters()).device)
         board = recognize_board(self.cell, rgb, *edges)
         duration = (perf_counter() - start) * 1000
         identity = self.cell_identity
         return CellRecognition(board, image, result, grid, self.cell_id,
                                str(self.cell_path) if self.cell_path is not None else None,
                                identity.sha256 if identity else None,
-                               identity.fingerprint_status if identity else 'unavailable', duration)
+                               identity.fingerprint_status if identity else 'unavailable', duration, execution_device)
 
     def load_phase(self, path):
         import torch

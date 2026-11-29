@@ -105,6 +105,10 @@ class ResultSnapshot:
         identity = ResultId(self._token, 'observation', geometry_index, observation_index)
         return identity if identity in self._nodes else None
 
+    def geometry_id(self, geometry_index):
+        identity = ResultId(self._token, 'geometry', geometry_index)
+        return identity if identity in self._nodes else None
+
     def observation(self, identity):
         if self.node(identity) is None or identity.kind not in ('observation', 'hypothesis'):
             return None

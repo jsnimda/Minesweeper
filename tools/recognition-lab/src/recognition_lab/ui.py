@@ -9,7 +9,7 @@ from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPalette,
 from PySide6.QtWidgets import (QApplication, QDialog, QPushButton, QStackedWidget, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QDockWidget, QTabWidget, QToolButton, QFileDialog, QComboBox, QLabel, QSpinBox, QDoubleSpinBox, QCheckBox, QLineEdit, QTextEdit, QListWidget, QTreeWidget, QTreeWidgetItem, QHeaderView, QMessageBox, QInputDialog, QScrollArea, QToolBar, QSizePolicy, QMenu)
 from .capture import Frame, capture_frame, monitors
 from .pipeline import Pipeline, Settings, ROOT, GEOMETRY_ROOT, device_for
-from .results import RecognitionResult
+from .results import CompleteRecognition, RecognitionResult
 from .provenance import validation_errors, stage_summary, tile_selection, geometry_setting_labels
 from .session_log import SessionLog
 from .recognition_state import RecognitionSelection
@@ -683,7 +683,8 @@ class MainWindow(QMainWindow):
         descriptions = {'open_image': 'Open an image file', 'open_folder': 'Browse images in a folder',
                         'capture_screen': 'Capture the selected screen', 'capture_region': 'Capture a region of the selected screen',
                         'yolo': 'Run grid detection', 'geometry': 'Run geometry on detected grids',
-                        'all': 'Run detection and geometry', 'cells': 'Recognize cells in the selected accepted grid',
+                        'all': 'Run detection and geometry; recognize the first accepted grid when a cell model is loaded',
+                        'cells': 'Recognize cells in the selected accepted grid',
                         'fit': 'Fit the image to the workspace',
                         'actual': 'View the image at actual size', 'focus': 'Show or hide the workspace panels',
                         'preferences': 'Change application preferences', 'save': 'Save the original image'}
@@ -1230,9 +1231,12 @@ class MainWindow(QMainWindow):
         if guard and generation != self.generation:
             self.log_event('info', label, 'Obsolete completion ignored', job); return
         done(result)
-        self.log_event('info', label, 'Completed', job)
-        if guard and isinstance(result, RecognitionResult):
-            for index, grid in enumerate(result.grids, 1):
+        failed_cell = isinstance(result, CompleteRecognition) and result.cell_status == 'failed'
+        self.log_event('warning' if failed_cell else 'info', label,
+                       'Completed with cell recognition failure' if failed_cell else 'Completed', job)
+        upstream = result.result if isinstance(result, CompleteRecognition) else result
+        if guard and isinstance(upstream, RecognitionResult):
+            for index, grid in enumerate(upstream.grids, 1):
                 validation = grid.validation
                 if validation is not None:
                     self.log_event('info', label, f'Grid {index}: global {getattr(validation, "status", "unavailable")}; accepted={getattr(validation, "accepted", "unavailable")}; reasons={getattr(validation, "reasons", "unavailable")}', job)
@@ -1307,6 +1311,13 @@ class MainWindow(QMainWindow):
         if settings.mode == 'adaptive' and mode in ('geometry', 'all') and previous is not None:
             self.accept_result(RecognitionResult(list(previous.detections), [], dict(previous.timings),
                                                   previous.detection_provenance, None), geometry_update=True)
+        if mode == 'all':
+            pipeline = self.pipeline
+            model_ids = pipeline.model_ids()
+            self.start_worker(lambda: pipeline.run_all(image, settings, model_ids),
+                              lambda outcome: self.publish_complete(outcome, image, model_ids),
+                              operation='all recognition')
+            return
         def action():
             start = perf_counter()
             result = self.pipeline.detect(image, settings) if mode in ('all','yolo') else previous
@@ -1334,16 +1345,48 @@ class MainWindow(QMainWindow):
                     or self.selected_grid() is not grid or self.pipeline.cell_id != model_id
                     or self.cell_prerequisites()):
                 return
-            self.recognition.cell_result = value
-            board = value.board
-            valid = int(board.extraction_valid.sum())
-            invalid = board.rows * board.columns - valid
-            self.recognition.cell_status = (f'Recognized {board.rows} × {board.columns}: {valid} valid, '
-                                            f'{invalid} invalid; {value.duration_ms:.1f} ms')
-            self.show_diagnostics(); self.redraw()
+            MainWindow.publish_cell_result(self, value)
         self.start_worker(lambda: self.pipeline.recognize_cells(image, result, grid), completed,
                           operation='cell recognition')
-    def accept_result(self, result, geometry_update=False):
+    def publish_cell_result(self, value):
+        self.recognition.cell_result = value
+        board = value.board
+        valid = int(board.extraction_valid.sum())
+        invalid = board.rows * board.columns - valid
+        self.recognition.cell_status = (f'Recognized {board.rows} × {board.columns}: {valid} valid, '
+                                        f'{invalid} invalid; {value.duration_ms:.1f} ms; '
+                                        f'device: {value.execution_device or "unavailable"}')
+        self.show_diagnostics(); self.redraw()
+
+    def publish_complete(self, outcome, image, model_ids):
+        if (self.frame is None or self.frame.image is not image or self.pipeline.model_ids() != model_ids
+                or not self.pipeline.geometry_is_current(outcome.result)):
+            self.log_event('warning', 'all recognition', 'Obsolete model or frame identity; completion ignored', self.next_job)
+            return
+        cell = outcome.cell
+        if cell is not None and (cell.source_image is not image or cell.source_result is not outcome.result
+                                 or cell.model_id != model_ids[2]
+                                 or not any(grid is cell.grid for grid in outcome.result.grids)):
+            self.log_event('error', 'all recognition', 'Cell result identity mismatch; completion ignored', self.next_job)
+            return
+        self.accept_result(outcome.result, selected_grid=cell.grid if cell is not None else None)
+        if cell is not None:
+            if self.selected_grid() is cell.grid:
+                self.publish_cell_result(cell)
+            else:
+                self.recognition.cell_status = 'Cell recognition failed: selected grid is unavailable.'
+                self.log_event('error', 'cell recognition', 'Recognized grid could not be selected', self.next_job)
+                self.show_diagnostics(); self.redraw()
+            return
+        messages = {'no_model': 'Cell recognition skipped: no cell model loaded.',
+                    'no_geometry': 'Cell recognition skipped: no accepted grid geometry.',
+                    'failed': f'Cell recognition failed: {outcome.error}'}
+        self.recognition.cell_status = messages[outcome.cell_status]
+        self.log_event('error' if outcome.cell_status == 'failed' else 'info', 'cell recognition',
+                       outcome.error_details or self.recognition.cell_status, self.next_job)
+        self.show_diagnostics(); self.redraw()
+
+    def accept_result(self, result, geometry_update=False, selected_grid=None):
         self.canvas.cancel_pointer()
         self._diagnostic_cache.clear(); self._diagnostic_view = None
         self._support_cache.clear(); self._support_evidence = None
@@ -1351,6 +1394,11 @@ class MainWindow(QMainWindow):
         self._global_heat_cache.clear(); self._global_heat_rgba = self._global_heat_image = None; self._global_evidence = None
         self._global_cell_cache.clear()
         self.recognition.replace(result, geometry_update=geometry_update, fallback_to_first_grid=True)
+        if selected_grid is not None:
+            index = next((i for i, grid in enumerate(result.grids) if grid is selected_grid), None)
+            identity = self.recognition.snapshot.geometry_id(index) if index is not None else None
+            if identity is not None:
+                self.recognition.select(identity)
         self.rebuild_result_tree()
         self.show_diagnostics(); self.redraw(); self.update_empty_states(); self.update_action_states()
 
@@ -1480,14 +1528,14 @@ class MainWindow(QMainWindow):
         details = self.frame.diagnostics
         timing = ''
         if self.result:
-            timing = '\n'.join(f'{k}: {v:.1f}' for k,v in self.result.timings.items())
+            timing = '\n'.join(f'{k}{" (inclusive)" if k == "job wall ms" else ""}: {v:.1f}' for k,v in self.result.timings.items())
             grid = self.selected_grid()
             if grid:
                 details += '\n\nSelected grid:\n' + '\n'.join(f'{k}: {v}' for k,v in grid.diagnostics.items())
                 timing += '\n\nSelected grid:\n' + '\n'.join(f'{k}: {v:.1f}' for k,v in grid.timings.items())
         cell = self.recognition.cell_result
         if cell is not None:
-            timing += f'\n\nCell recognition total ms: {cell.duration_ms:.1f}'
+            timing += f'\n\nCell recognition total ms (inclusive): {cell.duration_ms:.1f}'
             timing += '\n' + '\n'.join(f'Cell {key.replace("_", " ")} ms: {value * 1000:.1f}'
                                        for key, value in vars(cell.board.timing).items())
         self.diagnostics.setPlainText(details)
