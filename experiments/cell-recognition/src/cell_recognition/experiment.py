@@ -19,7 +19,7 @@ from torch.optim import Optimizer
 from torch.utils.data import DataLoader
 
 from .checkpoints import CHECKPOINT_VERSION, _save_checkpoint, _write_json, read_checkpoint
-from .config import TrainingConfig
+from .config import DUAL_SELECTION_METRIC, TrainingConfig
 from .data import TorchBoardDataset, make_board_loader
 from .dataset import BoardDataset
 from .dataset.schema import label_contract
@@ -69,8 +69,8 @@ def _epoch_summary(metrics: EpochMetrics) -> dict:
     classification = asdict(metrics.classification)
     classification["hidden_as_empty"]["rate"] = metrics.classification.hidden_as_empty.rate
     classification["empty_as_hidden"]["rate"] = metrics.classification.empty_as_hidden.rate
-    return {
-        "loss_sum": metrics.loss_sum, "mean_loss": metrics.mean_loss,
+    summary = {
+        "loss_sum": metrics.loss_sum, "mean_loss": metrics.mean_loss, "visible_nll": metrics.visible_nll,
         "supervised_cells": metrics.supervised_cells, "num_boards": metrics.num_boards,
         "num_batches": metrics.num_batches, "optimizer_updates": metrics.optimizer_updates,
         "last_step_loss": metrics.last_step_loss, "classification": classification,
@@ -78,6 +78,9 @@ def _epoch_summary(metrics: EpochMetrics) -> dict:
         "strata": {name: {key: _board_summary(group) for key, group in groups.items()}
                    for name, groups in metrics.strata.items()},
     }
+    if metrics.dual is not None:
+        summary["dual"] = asdict(metrics.dual)
+    return summary
 
 
 def _rng_snapshot(device: torch.device, train: DataLoader, validation: DataLoader) -> dict:
@@ -145,7 +148,8 @@ def _check_resume(state: dict, config: TrainingConfig, dataset: dict) -> None:
     try:
         _json_bytes(history)
         epochs = [row["epoch"] for row in history]
-        losses = [row["validation"]["mean_loss"] for row in history]
+        metric_key = "visible_nll" if config.selection_metric == DUAL_SELECTION_METRIC else "mean_loss"
+        losses = [row["validation"][metric_key] for row in history]
         updates = [row["train"]["optimizer_updates"] for row in history]
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError("Invalid checkpoint history") from exc
@@ -297,7 +301,7 @@ def run_experiment(
                 }))
             except ValueError as exc:
                 raise ValueError(f"Cannot publish nonfinite metrics for epoch {record.epoch}") from exc
-            metric = row["validation"]["mean_loss"]
+            metric = row["validation"]["visible_nll" if config.selection_metric == DUAL_SELECTION_METRIC else "mean_loss"]
             weights = _cpu_weights(model)
             improved = metric < best_metric
             if improved:

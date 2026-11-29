@@ -13,7 +13,10 @@ from torch.optim import AdamW, Optimizer
 
 from .data import PackedBoardBatch, TorchBoardDataset
 from .data.sampler import DEFAULT_SEED
-from .labels import VISIBLE_CLASSES
+from .labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES, valid_surface_content_pairs
+from .decoding import decode_visible
+from .losses import dual_head_cross_entropy
+from .models.dual_head import DualHeadOutput
 from .metrics import BoardMetrics, BoardResult, ClassificationMetrics, VisibleMetricsAccumulator
 
 
@@ -98,7 +101,7 @@ def visible_cross_entropy(logits: Tensor, targets: Tensor, extraction_valid: Ten
 
 @dataclass(frozen=True)
 class EpochMetrics:
-    loss_sum: float
+    loss_sum: float | None
     supervised_cells: int
     num_boards: int
     num_batches: int
@@ -108,11 +111,54 @@ class EpochMetrics:
     board_metrics: BoardMetrics
     board_results: tuple[BoardResult, ...]
     strata: dict[str, dict[str, BoardMetrics]]
+    dual: "DualHeadMetrics | None" = None
+
+    @property
+    def visible_nll(self) -> float:
+        return self.dual.visible_nll if self.dual is not None else self.loss_sum / self.supervised_cells
 
     @property
     def mean_loss(self) -> float:
         """Epoch mean over supervised cells, weighted by valid-cell count."""
-        return self.loss_sum / self.supervised_cells
+        return self.dual.combined_objective if self.dual is not None else self.loss_sum / self.supervised_cells
+
+
+@dataclass(frozen=True)
+class DualHeadMetrics:
+    surface_loss_sum: float
+    surface_count: int
+    surface_loss: float | None
+    surface_accuracy: float | None
+    surface_confusion: tuple[tuple[int, ...], ...]
+    content_loss_sum: float
+    content_count: int
+    content_loss: float
+    content_accuracy: float
+    content_confusion: tuple[tuple[int, ...], ...]
+    combined_objective: float
+    visible_nll: float
+    mean_invalid_mass: float
+    incompatible_argmax_fraction: float
+
+
+@dataclass(frozen=True)
+class DetailedPredictions:
+    """Packed cell predictions; use batch.reconstruct_board for board axes and masks."""
+    visible: Tensor
+    surface: Tensor | None = None
+    content: Tensor | None = None
+    invalid_mass: Tensor | None = None
+
+
+def detailed_predictions(model: nn.Module, batch: PackedBoardBatch, *, device: str | torch.device) -> DetailedPredictions:
+    """Run one explicit packed batch without retaining full-dataset predictions."""
+    with torch.inference_mode():
+        output = model(batch.images.to(select_device(device)))
+        if isinstance(output, DualHeadOutput):
+            decoded = decode_visible(output)
+            return DetailedPredictions(decoded.visible_predictions.cpu(), output.surface_logits.argmax(-1).cpu(),
+                                       output.content_logits.argmax(-1).cpu(), decoded.invalid_mass.cpu())
+        return DetailedPredictions(output.argmax(-1).cpu())
 
 
 def _check_gradients(model: nn.Module) -> None:
@@ -135,40 +181,103 @@ def _run_epoch(
     model.train(training)
     metrics = VisibleMetricsAccumulator(record_boards=not training)
     count = supervised_cells = updates = 0
-    loss_sum = 0.0
+    loss_sum = surface_sum = content_sum = nll_sum = invalid_sum = 0.0
+    surface_count = content_count = incompatible_count = 0
+    surface_confusion = np.zeros((len(SURFACE_CLASSES), len(SURFACE_CLASSES)), dtype=np.int64)
+    content_confusion = np.zeros((len(CONTENT_CLASSES), len(CONTENT_CLASSES)), dtype=np.int64)
+    compatible = np.zeros((len(SURFACE_CLASSES), len(CONTENT_CLASSES)), dtype=bool)
+    for pairs in valid_surface_content_pairs():
+        for surface_id, content_id in pairs:
+            compatible[surface_id, content_id] = True
+    is_dual = None
     last_step_loss = None
 
     for count, batch in enumerate(batches, start=1):
         if optimizer is not None:
             optimizer.zero_grad(set_to_none=True)
-        logits = model(batch.images.to(device))
         try:
-            loss = visible_cross_entropy(logits, batch.visible, batch.extraction_valid)
-            batch_sum, finite_logits = torch.stack((
-                loss.loss_sum.detach(), torch.isfinite(logits.detach()).all().to(logits.dtype),
-            )).tolist()
-            if not finite_logits or not math.isfinite(batch_sum):
+            output = model(batch.images.to(device))
+            dual = isinstance(output, DualHeadOutput)
+            if is_dual is not None and dual != is_dual:
+                raise ValueError("Model changed output type within an epoch")
+            is_dual = dual
+            logits = tuple(output) if dual else (output,)
+            if not all(torch.isfinite(x.detach()).all().item() for x in logits):
                 raise FloatingPointError("Nonfinite logits or visible loss")
+            if dual:
+                loss = dual_head_cross_entropy(output, batch.surface, batch.content,
+                                               batch.surface_valid, batch.extraction_valid)
+                values = (loss.loss, loss.surface_loss_sum, loss.content_loss_sum)
+                if not all(torch.isfinite(x.detach()).all().item() for x in values):
+                    raise FloatingPointError("Nonfinite dual-head loss")
+                objective = loss.loss
+                with torch.no_grad():
+                    decoded = decode_visible(DualHeadOutput(*(x.detach() for x in output)))
+                    valid = batch.extraction_valid.to(device)
+                    targets = batch.visible.to(device)[valid]
+                    if ((targets < 0) | (targets >= len(VISIBLE_CLASSES))).any().item():
+                        raise ValueError("Extraction-valid visible targets must be canonical class IDs")
+                    nll = -decoded.conditional_visible_log_probabilities[valid].gather(1, targets[:, None]).sum()
+                    invalid = decoded.invalid_mass[valid].sum()
+                    if not torch.isfinite(nll).item() or not torch.isfinite(invalid).item():
+                        raise FloatingPointError("Nonfinite visible NLL or invalid mass")
+                    nll_sum += nll.item()
+                    invalid_sum += invalid.item()
+                    predictions = decoded.visible_predictions.cpu()
+                    sp = output.surface_logits.detach().argmax(-1).cpu().numpy()
+                    cp = output.content_logits.detach().argmax(-1).cpu().numpy()
+                    cv = batch.extraction_valid.cpu().numpy()
+                    sv = cv & batch.surface_valid.cpu().numpy()
+                    st, ct = batch.surface.cpu().numpy(), batch.content.cpu().numpy()
+                    np.add.at(surface_confusion, (st[sv], sp[sv]), 1)
+                    np.add.at(content_confusion, (ct[cv], cp[cv]), 1)
+                    incompatible_count += int((~compatible[sp[cv], cp[cv]]).sum())
+                surface_sum += loss.surface_loss_sum.detach().item()
+                content_sum += loss.content_loss_sum.detach().item()
+                surface_count += loss.surface_count
+                content_count += loss.content_count
+                supervised_cells += loss.content_count
+            else:
+                loss = visible_cross_entropy(output, batch.visible, batch.extraction_valid)
+                batch_sum = loss.loss_sum.detach().item()
+                if not math.isfinite(batch_sum):
+                    raise FloatingPointError("Nonfinite logits or visible loss")
+                objective = loss.mean
+                predictions = output.detach().argmax(dim=1).cpu()
+                loss_sum += batch_sum
+                supervised_cells += loss.supervised_cells
             if optimizer is not None:
-                loss.mean.backward()
+                objective.backward()
                 _check_gradients(model)
                 optimizer.step()
                 updates += 1
-                last_step_loss = batch_sum / loss.supervised_cells
+                last_step_loss = objective.detach().item() if dual else batch_sum / loss.supervised_cells
+            metrics.update(batch, predictions)
         except (ValueError, FloatingPointError) as exc:
             samples = ", ".join(f"{m.split}/{m.sample_id}" for m in batch.metadata)
             raise type(exc)(f"{exc} in {mode} epoch {epoch}, batch {count} ({samples})") from exc
 
-        metrics.update(batch, logits.detach().argmax(dim=1).cpu())
-        loss_sum += batch_sum
-        supervised_cells += loss.supervised_cells
-
     if not count:
         raise ValueError(f"No batches in {mode} epoch {epoch}")
+    diagnostic = None
+    if is_dual:
+        surface_mean = surface_sum / surface_count if surface_count else None
+        content_mean = content_sum / content_count
+        diagnostic = DualHeadMetrics(
+            surface_sum, surface_count, surface_mean,
+            float(surface_confusion.trace() / surface_count) if surface_count else None,
+            tuple(tuple(int(x) for x in row) for row in surface_confusion),
+            content_sum, content_count, content_mean, float(content_confusion.trace() / content_count),
+            tuple(tuple(int(x) for x in row) for row in content_confusion),
+            (surface_mean if surface_mean is not None else 0.0) + content_mean,
+            nll_sum / content_count, invalid_sum / content_count, incompatible_count / content_count,
+        )
+        # A combined sum has no single denominator; component sums are in diagnostics.
+        loss_sum = None
     boards = metrics.board_metrics()
     return EpochMetrics(
         loss_sum, supervised_cells, boards.boards, count, updates, last_step_loss,
-        metrics.classification(), boards, metrics.board_results(), metrics.stratified(),
+        metrics.classification(), boards, metrics.board_results(), metrics.stratified(), diagnostic,
     )
 
 

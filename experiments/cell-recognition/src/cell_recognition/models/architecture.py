@@ -3,8 +3,10 @@
 from dataclasses import dataclass
 
 from .independent import IndependentCellCNN
+from .dual_head import DualHeadCellCNN
 
 INDEPENDENT_ARCHITECTURE = "independent-cell-cnn-v1"
+DUAL_HEAD_ARCHITECTURE = "dual-head-cell-cnn-v1"
 VISIBLE_TAXONOMY = "canonical-visible-v1"
 
 
@@ -18,7 +20,7 @@ class ModelSpec:
     output_taxonomy: str = VISIBLE_TAXONOMY
 
     def __post_init__(self) -> None:
-        if self.architecture != INDEPENDENT_ARCHITECTURE:
+        if self.architecture not in (INDEPENDENT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE):
             raise ValueError(f"Unknown cell-recognition architecture: {self.architecture!r}")
         dimensions = (self.input_channels, self.input_height, self.input_width, self.embedding_dim)
         if any(type(value) is not int for value in dimensions) or dimensions != (3, 32, 32, 64):
@@ -27,8 +29,8 @@ class ModelSpec:
             raise ValueError(f"{self.architecture} requires the {VISIBLE_TAXONOMY} output taxonomy")
 
 
-def create_model(spec: ModelSpec) -> IndependentCellCNN:
+def create_model(spec: ModelSpec) -> IndependentCellCNN | DualHeadCellCNN:
     """Construct the registered architecture from validated settings."""
     if not isinstance(spec, ModelSpec):
         raise TypeError("Expected a validated ModelSpec")
-    return IndependentCellCNN()
+    return DualHeadCellCNN() if spec.architecture == DUAL_HEAD_ARCHITECTURE else IndependentCellCNN()

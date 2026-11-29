@@ -270,3 +270,64 @@ def test_best_ties_sidecar_recovery_and_failed_epoch(experiment_config, monkeypa
         run_experiment(replace(config, epochs=4), resume=True, progress=None)
     assert (directory / "last.pt").read_bytes() == last_bytes
     assert best_path.read_bytes() == best_bytes
+
+
+def test_dual_config_checkpoint_and_resume(experiment_config):
+    from cell_recognition.config import DUAL_SELECTION_METRIC
+    from cell_recognition.models import DualHeadCellCNN, ModelSpec, create_model
+    from cell_recognition.models.architecture import DUAL_HEAD_ARCHITECTURE
+    config = replace(experiment_config, architecture=DUAL_HEAD_ARCHITECTURE, selection_metric=DUAL_SELECTION_METRIC)
+    assert isinstance(create_model(config.model_spec), DualHeadCellCNN)
+    assert sum(p.numel() for p in create_model(config.model_spec).parameters()) == 138720
+    with pytest.raises(ValueError, match="selection_metric"):
+        replace(config, selection_metric="validation_mean_loss")
+    with pytest.raises(ValueError, match="RGB 32"):
+        replace(config, embedding_dim=128)
+    first = run_experiment(config, progress=None)
+    path = Path(config.run_dir)
+    last = read_checkpoint(path / "last.pt")
+    best = read_checkpoint(path / "best.pt")
+    assert last["architecture"] == DUAL_HEAD_ARCHITECTURE
+    assert last["selection_metric"] == DUAL_SELECTION_METRIC
+    assert last["best_metric"] == first.history[0]["validation"]["visible_nll"]
+    loaded = load_model_from_checkpoint(path / "best.pt", device="cpu", expected_spec=config.model_spec)
+    assert isinstance(loaded.model, DualHeadCellCNN)
+    with pytest.raises(ValueError, match="architecture"):
+        load_model_from_checkpoint(path / "best.pt", device="cpu", expected_spec=ModelSpec())
+    damaged = {**best, "model_state": {k: v for k, v in best["model_state"].items() if k != "content_head.bias"}}
+    torch.save(damaged, path / "invalid.pt")
+    with pytest.raises(RuntimeError, match="content_head.bias"):
+        load_model_from_checkpoint(path / "invalid.pt", device="cpu")
+    with pytest.raises(ValueError, match="Resume configuration differs"):
+        run_experiment(replace(config, architecture=ModelSpec().architecture,
+                               selection_metric="validation_mean_loss", epochs=2), resume=True, progress=None)
+    resumed = run_experiment(replace(config, epochs=2), resume=True, progress=None)
+    assert resumed.resumed_from_epoch == 1 and resumed.history[:1] == first.history
+    assert resumed.optimizer_updates > first.optimizer_updates
+    assert resumed.best_epoch == min(range(1, 3), key=lambda i: resumed.history[i-1]["validation"]["visible_nll"])
+    assert read_checkpoint(path / "last.pt")["optimizer_state"]["state"]
+
+
+def test_dual_checkpoint_selection_uses_visible_nll_and_failure_preserves_files(experiment_config, monkeypatch):
+    from cell_recognition.config import DUAL_SELECTION_METRIC
+    from cell_recognition.models.architecture import DUAL_HEAD_ARCHITECTURE
+    evaluate = training.evaluate_epoch
+    def controlled(model, batches, *, device, epoch):
+        result = evaluate(model, batches, device=device, epoch=epoch)
+        # Opposite ranking from the factorized objective.
+        diagnostic = replace(result.dual, visible_nll={1: 2., 2: 1.}[epoch],
+                             combined_objective={1: 1., 2: 2.}[epoch])
+        return replace(result, dual=diagnostic)
+    monkeypatch.setattr(training, "evaluate_epoch", controlled)
+    config = replace(experiment_config, architecture=DUAL_HEAD_ARCHITECTURE,
+                     selection_metric=DUAL_SELECTION_METRIC, epochs=2)
+    result = run_experiment(config, progress=None)
+    path = Path(config.run_dir)
+    assert result.best_epoch == read_checkpoint(path / "best.pt")["epoch"] == 2
+    original = {name: (path / name).read_bytes() for name in ("last.pt", "best.pt", "history.json")}
+    def fail(*args, **kwargs):
+        raise FloatingPointError("validation failed")
+    monkeypatch.setattr(training, "evaluate_epoch", fail)
+    with pytest.raises(FloatingPointError, match="validation failed"):
+        run_experiment(replace(config, epochs=3), resume=True, progress=None)
+    assert original == {name: (path / name).read_bytes() for name in original}

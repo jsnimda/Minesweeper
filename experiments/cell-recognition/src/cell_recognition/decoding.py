@@ -25,6 +25,7 @@ class VisibleDecoding:
     valid_mass: Tensor
     invalid_mass: Tensor
     conditional_visible_probabilities: Tensor
+    conditional_visible_log_probabilities: Tensor
 
 
 def decode_visible(output: DualHeadOutput) -> VisibleDecoding:
@@ -58,5 +59,6 @@ def decode_visible(output: DualHeadOutput) -> VisibleDecoding:
     scores = logs.exp()
     valid = total.exp().clamp(max=1)
     invalid = (-torch.expm1(total)).clamp(min=0, max=1)
+    conditional_logs = logs - total.unsqueeze(-1)
     return VisibleDecoding(s.exp(), c.exp(), scores, logs.argmax(dim=-1), valid, invalid,
-                           (logs - total.unsqueeze(-1)).exp())
+                           conditional_logs.exp(), conditional_logs)

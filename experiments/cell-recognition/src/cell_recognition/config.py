@@ -8,9 +8,11 @@ import tomllib
 
 from .data.sampler import DEFAULT_CELL_BUDGET, DEFAULT_SEED
 from .models import ModelSpec
+from .models.architecture import DUAL_HEAD_ARCHITECTURE
 
 _MODEL_DEFAULTS = ModelSpec()
 SELECTION_METRIC = "validation_mean_loss"
+DUAL_SELECTION_METRIC = "validation_visible_nll"
 
 
 @dataclass(frozen=True)
@@ -37,11 +39,16 @@ class TrainingConfig:
     workers: int = 0
     train_shuffle: bool = True
     validation_shuffle: bool = False
-    selection_metric: str = SELECTION_METRIC
-    device: str = "cpu"
+    selection_metric: str | None = None
+    device: str | None = None
 
     def __post_init__(self) -> None:
         spec = self.model_spec
+        selection = DUAL_SELECTION_METRIC if self.architecture == DUAL_HEAD_ARCHITECTURE else SELECTION_METRIC
+        if self.selection_metric is None:
+            object.__setattr__(self, "selection_metric", selection)
+        if self.device is None:
+            object.__setattr__(self, "device", "auto" if self.architecture == DUAL_HEAD_ARCHITECTURE else "cpu")
         for name, minimum in (("epochs", 1), ("workers", 0), ("cell_budget", 1), ("seed", 0),
                               ("extraction_height", 1), ("extraction_width", 1)):
             value = getattr(self, name)
@@ -54,7 +61,7 @@ class TrainingConfig:
         if (self.train_split, self.validation_split) != ("train", "val"):
             raise ValueError("Training and checkpoint selection require the train and val splits")
         for name, expected in (("optimizer", "adamw"), ("precision", "fp32"),
-                               ("selection_metric", SELECTION_METRIC)):
+                               ("selection_metric", selection)):
             if getattr(self, name) != expected:
                 raise ValueError(f"{name} must be {expected!r}")
         for name in ("learning_rate", "weight_decay"):

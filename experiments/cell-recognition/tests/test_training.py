@@ -268,3 +268,93 @@ def test_fit_requires_separate_test_evaluation(completed_dataset):
     test_loader = make_board_loader(dataset)
     with pytest.raises(ValueError, match="evaluate_epoch separately"):
         fit(_model(), [], test_loader, device="cpu", epochs=1)
+
+
+def test_dual_head_epoch_aggregation_and_diagnostics():
+    from cell_recognition.models import DualHeadOutput
+    from cell_recognition.decoding import decode_visible
+
+    class ConstantDual(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.s = nn.Parameter(torch.tensor([2., 0.]))
+            self.c = nn.Parameter(torch.tensor([0., 2.] + [0.] * 12))
+        def forward(self, x):
+            return DualHeadOutput(self.s.expand(len(x), -1), self.c.expand(len(x), -1))
+
+    first = _board("a", [[HIDDEN]], split="val")
+    second = _board("b", [[EMPTY, ONE, HIDDEN, HIDDEN]], split="val")
+    first = replace(first, surface=torch.tensor([0]), surface_valid=torch.tensor([True]), content=torch.tensor([0]))
+    second = replace(second, surface=torch.tensor([1, 0, -1, -1]), surface_valid=torch.tensor([True, True, False, False]),
+                     content=torch.tensor([0, 1, 0, 1]))
+    batches = [collate_boards([first]), collate_boards([second])]
+    model = ConstantDual()
+    result = evaluate_epoch(model, batches, device="cpu")
+    d = result.dual
+    assert d.surface_count == 3 and d.content_count == 5
+    expected_s = F.cross_entropy(model.s.expand(3, -1), torch.tensor([0, 1, 0])).item()
+    expected_c = F.cross_entropy(model.c.expand(5, -1), torch.tensor([0, 0, 1, 0, 1])).item()
+    assert d.surface_loss == pytest.approx(expected_s)
+    assert d.content_loss == pytest.approx(expected_c)
+    assert d.surface_loss_sum == pytest.approx(expected_s * 3)
+    assert d.content_loss_sum == pytest.approx(expected_c * 5)
+    assert result.mean_loss == pytest.approx(expected_s + expected_c)
+    assert d.surface_accuracy == pytest.approx(2 / 3) and d.content_accuracy == pytest.approx(2 / 5)
+    assert d.surface_confusion == ((2, 0), (1, 0))
+    assert d.content_confusion[0][1] == 3 and d.content_confusion[1][1] == 2
+    decoded = decode_visible(model(batches[0].images))
+    expected_nll = -sum(decoded.conditional_visible_log_probabilities[0, target].item()
+                        for target in (HIDDEN, EMPTY, ONE, HIDDEN, HIDDEN)) / 5
+    assert d.visible_nll == pytest.approx(expected_nll)
+    assert d.mean_invalid_mass == pytest.approx(decoded.invalid_mass.item())
+    assert d.incompatible_argmax_fraction == 1
+    assert result.classification.confusion[HIDDEN][decoded.visible_predictions.item()] == 3
+
+    no_surface = replace(first, surface=torch.tensor([-1]), surface_valid=torch.tensor([False]))
+    none = evaluate_epoch(model, [collate_boards([no_surface])], device="cpu")
+    assert none.dual.surface_loss is None and none.dual.surface_accuracy is None
+    assert none.mean_loss == pytest.approx(none.dual.content_loss)
+
+
+def test_dual_head_training_and_detailed_reconstruction():
+    from cell_recognition.models import DualHeadCellCNN
+    from cell_recognition.training import detailed_predictions
+    a = _board("a", [[HIDDEN, EMPTY]], split="train")
+    b = _board("b", [[HIDDEN], [EMPTY]], split="train")
+    boards = [replace(board, images=board.images.expand(-1, -1, 32, 32).contiguous(),
+                      surface=torch.tensor([0, 1]), surface_valid=torch.tensor([True, True])) for board in (a, b)]
+    batch = collate_boards(boards)
+    model = DualHeadCellCNN()
+    before = [p.detach().clone() for p in model.parameters()]
+    result = train_epoch(model, [batch], make_optimizer(model), device="cpu")
+    assert result.optimizer_updates == 1
+    assert any(not torch.equal(p, old) for p, old in zip(model.parameters(), before, strict=True))
+    for module in (model.encoder, model.surface_head, model.content_head):
+        assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in module.parameters())
+    details = detailed_predictions(model.eval(), batch, device="cpu")
+    assert batch.reconstruct_board(details.visible, 0).shape == (1, 2)
+    assert batch.reconstruct_board(details.surface, 1).shape == (2, 1)
+    assert batch.reconstruct_board(details.invalid_mass, 1).shape == (2, 1)
+
+
+def test_dual_visible_nll_extreme_logits():
+    from cell_recognition.decoding import decode_visible
+    from cell_recognition.models import DualHeadOutput
+    output = DualHeadOutput(torch.tensor([[1000., -1000.]]),
+                            torch.tensor([[-1000., 1000.] + [-1000.] * 12]))
+    decoded = decode_visible(output)
+    assert torch.isfinite(decoded.conditional_visible_log_probabilities).all()
+    assert -decoded.conditional_visible_log_probabilities[0, VISIBLE_CLASSES.index("mine")] > 1000
+
+
+def test_dual_nonfinite_logits_fail_before_update():
+    from cell_recognition.models import DualHeadCellCNN
+    board = _board("bad", [[HIDDEN]], split="train")
+    board = replace(board, images=board.images.expand(-1, -1, 32, 32).contiguous())
+    batch = collate_boards([board])
+    model = DualHeadCellCNN()
+    model.content_head.register_forward_hook(lambda _m, _args, out: torch.full_like(out, float("nan")))
+    optimizer = make_optimizer(model)
+    with pytest.raises(FloatingPointError, match=r"Nonfinite logits.*epoch 7, batch 1 \(train/bad\)"):
+        train_epoch(model, [batch], optimizer, device="cpu", epoch=7)
+    assert not optimizer.state
