@@ -81,6 +81,20 @@ class RecognitionResult:
     geometry_provenance: GeometryProvenance | None = None
 
 
+@dataclass(frozen=True)
+class CellRecognition:
+    """One inference result linked to its original frame, grid and model load."""
+    board: object
+    source_image: object
+    source_result: RecognitionResult
+    grid: GeometryResult
+    model_id: int
+    checkpoint_path: str | None
+    checkpoint_sha256: str | None
+    fingerprint_status: str
+    duration_ms: float
+
+
 def validate_region(region, width, height):
     if width <= 0 or height <= 0:
         raise ValueError("Monitor dimensions must be positive")

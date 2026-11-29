@@ -189,6 +189,7 @@ class MainWindow(QMainWindow):
             ('yolo', 'Run detection', lambda: self.run('yolo')),
             ('geometry', 'Run geometry', lambda: self.run('geometry')),
             ('all', 'Run all', lambda: self.run('all')),
+            ('cells', 'Recognize cells', self.run_cells),
             ('overlay', 'Toggle desktop overlay', self.toggle_overlay),
             ('fit', 'Fit to window', self.canvas.fit),
             ('actual', 'Actual size', self.actual_size),
@@ -382,6 +383,8 @@ class MainWindow(QMainWindow):
         self.settings_status = QLabel(); self.settings_status.setWordWrap(True)
         self.settings_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         form.addRow('Completed runs', self.settings_status)
+        self.cell_status = QLabel('No cell recognition result.'); self.cell_status.setWordWrap(True)
+        form.addRow('Cell recognition', self.cell_status)
         self.mode.currentTextChanged.connect(self.update_tile_controls)
         self.update_tile_controls(self.mode.currentText())
         self.backend = QComboBox(); self.backend.addItems(['MSS', 'Qt']); self.backend.currentTextChanged.connect(self.refresh_monitors)
@@ -426,7 +429,7 @@ class MainWindow(QMainWindow):
         view_menu.addSeparator()
         for dock in (self.explorer_dock, self.inspector_dock, self.diagnostics_dock): view_menu.addAction(dock.toggleViewAction())
         recognition_menu = menu_bar.addMenu('Recognition')
-        for key in ('yolo', 'geometry', 'all'): recognition_menu.addAction(self.actions[key])
+        for key in ('yolo', 'geometry', 'all', 'cells'): recognition_menu.addAction(self.actions[key])
         models_menu = menu_bar.addMenu('Models')
         for key in ('load_yolo', 'unload_yolo', 'load_phase', 'unload_phase', 'load_cell', 'unload_cell'): models_menu.addAction(self.actions[key])
         tools_menu = menu_bar.addMenu('Tools'); tools_menu.addAction(self.actions['mouse'])
@@ -653,7 +656,8 @@ class MainWindow(QMainWindow):
         descriptions = {'open_image': 'Open an image file', 'open_folder': 'Browse images in a folder',
                         'capture_screen': 'Capture the selected screen', 'capture_region': 'Capture a region of the selected screen',
                         'yolo': 'Run grid detection', 'geometry': 'Run geometry on detected grids',
-                        'all': 'Run detection and geometry', 'fit': 'Fit the image to the workspace',
+                        'all': 'Run detection and geometry', 'cells': 'Recognize cells in the selected accepted grid',
+                        'fit': 'Fit the image to the workspace',
                         'actual': 'View the image at actual size', 'focus': 'Show or hide the workspace panels',
                         'preferences': 'Change application preferences', 'save': 'Save the original image'}
         for key, description in descriptions.items():
@@ -765,11 +769,14 @@ class MainWindow(QMainWindow):
         self.actions['yolo'].setEnabled(image and yolo_loaded and idle and not errors['yolo'])
         self.actions['geometry'].setEnabled(image and bool(grids) and phase_loaded and idle and not errors['geometry'])
         self.actions['all'].setEnabled(image and yolo_loaded and phase_loaded and idle and not errors['all'])
+        cell_errors = self.cell_prerequisites()
+        self.actions['cells'].setEnabled(idle and not cell_errors)
         common = ([] if image else ['an image']) + ([] if idle else ['the current operation to finish'])
         self.update_command_tips({
             'yolo': common + ([] if yolo_loaded else ['the YOLO model']) + errors['yolo'],
             'geometry': common + ([] if grids else ['detected grids']) + ([] if phase_loaded else ['the PhaseGridUNet model']) + errors['geometry'],
             'all': common + ([] if yolo_loaded else ['the YOLO model']) + ([] if phase_loaded else ['the PhaseGridUNet model']) + errors['all'],
+            'cells': ([] if idle else ['the current operation to finish']) + cell_errors,
         })
         self.update_settings_status(settings)
         self.actions['overlay'].setEnabled(not capturing and ((result and mapped) or self.overlay.isVisible()))
@@ -1037,6 +1044,26 @@ class MainWindow(QMainWindow):
         return self.recognition.detection_index()
     def selected_grid(self):
         return self.recognition.grid()
+    def cell_prerequisites(self):
+        errors = []
+        if self.frame is None: errors.append('an image')
+        if self.pipeline.cell is None: errors.append('a loaded cell model')
+        grid = self.selected_grid()
+        result = self.result
+        if (grid is None or result is None or not any(candidate is grid for candidate in result.grids)
+                or not 0 <= grid.detection_index < len(result.detections)
+                or result.detections[grid.detection_index].name != 'grid'):
+            errors.append('a selected grid with geometry')
+        elif grid.accepted_geometry is None:
+            errors.append('accepted grid geometry')
+        if grid is not None and result is not None:
+            if not self.pipeline.geometry_is_current(result):
+                errors.append('current detection and geometry models')
+        return errors
+
+    def invalidate_cells(self):
+        self.recognition.clear_cells()
+        self.show_diagnostics()
     def actual_size(self): self.canvas.actual_size()
     def choose_path(self, field):
         path, _ = QFileDialog.getOpenFileName(self, 'Choose file', field.text())
@@ -1141,7 +1168,7 @@ class MainWindow(QMainWindow):
             self.log_event('info', label, 'Obsolete completion ignored', job); return
         done(result)
         self.log_event('info', label, 'Completed', job)
-        if guard:
+        if guard and isinstance(result, RecognitionResult):
             for index, grid in enumerate(result.grids, 1):
                 validation = grid.validation
                 if validation is not None:
@@ -1155,6 +1182,9 @@ class MainWindow(QMainWindow):
         if guard and generation != self.generation:
             self.log_event('warning', label, f'Obsolete failure ignored: {details}', job); return
         self.log_event('error', label, details, job)
+        if label == 'cell recognition' and self.recognition.cell_revision == self._cell_job_revision:
+            self.recognition.cell_status = f'Cell recognition failed: {error}'
+            self.show_diagnostics()
         QMessageBox.warning(self, f'{label} failed', error)
     @Slot()
     def worker_finished(self):
@@ -1166,7 +1196,7 @@ class MainWindow(QMainWindow):
     def model_action(self, key, load):
         if self.worker is not None: return
         if not load:
-            getattr(self.pipeline, 'unload_'+key)(); self.log_event('info', f'{key} model', 'Unloaded'); self.update_loaded(); return
+            getattr(self.pipeline, 'unload_'+key)(); self.invalidate_cells(); self.log_event('info', f'{key} model', 'Unloaded'); self.update_loaded(); return
         path = {'yolo': self.yolo_path, 'phase': self.phase_path, 'cell': self.cell_path}[key].text()
         device = self.device.currentText()
         def action():
@@ -1175,6 +1205,7 @@ class MainWindow(QMainWindow):
             else: self.pipeline.load_cell(path, device)
         verb = 'replacement' if getattr(self.pipeline, key) is not None else 'load'
         def loaded(_):
+            self.invalidate_cells()
             self.update_loaded()
             identity = getattr(self.pipeline, key + '_identity')
             self.log_event('info', f'{key} model {verb}', f'Checkpoint {path}; SHA-256 {identity.sha256 or identity.fingerprint_status}', self.next_job)
@@ -1209,6 +1240,7 @@ class MainWindow(QMainWindow):
         except (RuntimeError, ValueError) as exc: errors.append(str(exc))
         if errors:
             QMessageBox.warning(self, 'Invalid settings', '\n'.join(errors)); return
+        self.invalidate_cells()
         if settings.mode == 'adaptive' and mode in ('geometry', 'all') and previous is not None:
             self.accept_result(RecognitionResult(list(previous.detections), [], dict(previous.timings),
                                                   previous.detection_provenance, None), geometry_update=True)
@@ -1219,6 +1251,35 @@ class MainWindow(QMainWindow):
             result.timings['job wall ms'] = (perf_counter()-start)*1000
             return result
         self.start_worker(action, lambda result: self.accept_result(result, geometry_update=mode == 'geometry'), operation=f'{mode} recognition')
+    def run_cells(self):
+        if self.worker is not None: return
+        errors = self.cell_prerequisites()
+        if errors:
+            self.recognition.clear_cells('Cell recognition unavailable: ' + ', '.join(errors))
+            self.show_diagnostics()
+            QMessageBox.warning(self, 'Cell recognition', 'Requires: ' + ', '.join(errors))
+            return
+        image, result, grid = self.frame.image, self.result, self.selected_grid()
+        model_id = self.pipeline.cell_id
+        self.recognition.clear_cells('Recognizing cells…')
+        revision = self.recognition.cell_revision
+        self._cell_job_revision = revision
+        self.show_diagnostics()
+        def completed(value):
+            if (self.recognition.cell_revision != revision or self.frame is None
+                    or self.frame.image is not image or self.result is not result
+                    or self.selected_grid() is not grid or self.pipeline.cell_id != model_id
+                    or self.cell_prerequisites()):
+                return
+            self.recognition.cell_result = value
+            board = value.board
+            valid = int(board.extraction_valid.sum())
+            invalid = board.rows * board.columns - valid
+            self.recognition.cell_status = (f'Recognized {board.rows} × {board.columns}: {valid} valid, '
+                                            f'{invalid} invalid; {value.duration_ms:.1f} ms')
+            self.show_diagnostics()
+        self.start_worker(lambda: self.pipeline.recognize_cells(image, result, grid), completed,
+                          operation='cell recognition')
     def accept_result(self, result, geometry_update=False):
         self.canvas.cancel_pointer()
         self._diagnostic_cache.clear(); self._diagnostic_view = None
@@ -1256,7 +1317,7 @@ class MainWindow(QMainWindow):
     def selection_changed(self, current, previous):
         identity = current.data(0, Qt.ItemDataRole.UserRole) if current is not None else None
         self.recognition.select(identity)
-        self.show_diagnostics(); self.redraw(); self.update_empty_states()
+        self.show_diagnostics(); self.redraw(); self.update_empty_states(); self.update_action_states()
 
     def viewer_clicked(self, point):
         if self.content_mode.currentText() != 'Source image':
@@ -1268,7 +1329,7 @@ class MainWindow(QMainWindow):
                                  self.canvas.image_size, self.layers().get('detections') and self.vector_opacity.value() > 0)
         self.recognition.select(identity)
         self.sync_result_tree_selection()
-        self.show_diagnostics(); self.redraw(); self.update_empty_states()
+        self.show_diagnostics(); self.redraw(); self.update_empty_states(); self.update_action_states()
 
     def sync_result_tree_selection(self):
         def find(parent):
@@ -1339,6 +1400,7 @@ class MainWindow(QMainWindow):
 
     def show_diagnostics(self):
         self.update_inspector()
+        self.cell_status.setText(self.recognition.cell_status)
         if not self.frame: return
         details = self.frame.diagnostics
         timing = ''
@@ -1348,6 +1410,11 @@ class MainWindow(QMainWindow):
             if grid:
                 details += '\n\nSelected grid:\n' + '\n'.join(f'{k}: {v}' for k,v in grid.diagnostics.items())
                 timing += '\n\nSelected grid:\n' + '\n'.join(f'{k}: {v:.1f}' for k,v in grid.timings.items())
+        cell = self.recognition.cell_result
+        if cell is not None:
+            timing += f'\n\nCell recognition total ms: {cell.duration_ms:.1f}'
+            timing += '\n' + '\n'.join(f'Cell {key.replace("_", " ")} ms: {value * 1000:.1f}'
+                                       for key, value in vars(cell.board.timing).items())
         self.diagnostics.setPlainText(details)
         self.performance.setPlainText(timing)
     def toggle_overlay(self):

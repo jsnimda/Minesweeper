@@ -129,12 +129,24 @@ class RecognitionSelection:
     def __init__(self):
         self.snapshot = None
         self.selected = None
+        self.cell_result = None
+        self.cell_revision = 0
+        self.cell_status = 'No cell recognition result.'
+
+    def clear_cells(self, status='No cell recognition result.'):
+        self.cell_result = None
+        self.cell_revision += 1
+        self.cell_status = status
 
     def select(self, identity):
+        old_grid = self.grid()
         self.selected = identity if self.snapshot is not None and self.snapshot.node(identity) is not None else None
+        if self.grid() is not old_grid:
+            self.clear_cells()
         return self.selected is not None
 
     def replace(self, result, *, geometry_update=False, fallback_to_first_grid=False):
+        self.clear_cells()
         old = self.snapshot
         old_index = old.detection_index(self.selected) if old is not None else None
         old_detection = old.result.detections[old_index] if old_index is not None else None

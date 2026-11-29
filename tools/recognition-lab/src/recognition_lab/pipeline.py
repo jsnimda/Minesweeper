@@ -5,7 +5,7 @@ from itertools import count
 from time import perf_counter
 import numpy as np
 from PIL import Image
-from .results import Crop, Detection, GeometryResult, RecognitionResult, crop_box
+from .results import CellRecognition, Crop, Detection, GeometryResult, RecognitionResult, crop_box
 from .provenance import DetectionProvenance, GeometryProvenance, require_settings
 from .model_identity import fingerprint_before_load, identity_after_load
 
@@ -65,6 +65,41 @@ class Pipeline:
 
     def unload_cell(self):
         self.cell = self.cell_path = self.cell_id = self.cell_identity = None
+
+    def geometry_is_current(self, result):
+        if result is None or self.yolo is None or self.phase is None:
+            return False
+        detection, geometry = result.detection_provenance, result.geometry_provenance
+        return (detection is not None and geometry is not None
+                and detection.model_id is not None and geometry.model_id is not None
+                and detection.model_id == self.yolo_id and geometry.model_id == self.phase_id)
+
+    def recognize_cells(self, image, result, grid):
+        """Recognize the selected accepted grid in native screenshot coordinates."""
+        if image is None:
+            raise ValueError('Open or capture an image first')
+        if self.cell is None:
+            raise RuntimeError('Load a cell recognition model first')
+        if result is None or grid is None or not any(candidate is grid for candidate in result.grids):
+            raise ValueError('Select a grid with current geometry')
+        if not self.geometry_is_current(result):
+            raise ValueError('Detection or geometry model has changed; rerun the affected stage')
+        if (not 0 <= grid.detection_index < len(result.detections)
+                or result.detections[grid.detection_index].name != 'grid'):
+            raise ValueError('Selected geometry does not belong to a grid detection')
+        edges = grid.accepted_geometry
+        if edges is None:
+            raise ValueError('Selected grid has no accepted geometry')
+        from cell_recognition.inference import recognize_board
+        start = perf_counter()
+        rgb = np.asarray(image.convert('RGB'))
+        board = recognize_board(self.cell, rgb, *edges)
+        duration = (perf_counter() - start) * 1000
+        identity = self.cell_identity
+        return CellRecognition(board, image, result, grid, self.cell_id,
+                               str(self.cell_path) if self.cell_path is not None else None,
+                               identity.sha256 if identity else None,
+                               identity.fingerprint_status if identity else 'unavailable', duration)
 
     def load_phase(self, path):
         import torch
