@@ -186,10 +186,14 @@ class BoardDataset:
             yield self[index]
 
     def __getitem__(self, index: int) -> BoardSample:
+        metadata = self.load_metadata(index)
+        return _load_board(self._directory / metadata.sample_id, metadata)
+
+    def load_metadata(self, index: int) -> BoardMetadata:
+        """Read and validate one indexed annotation without decoding its PNG."""
         sample_id = self.sample_ids[index]
         directory = self._directory / sample_id
-        metadata = _load_metadata(directory, sample_id, self.split, self.manifest)
-        return _load_board(directory, metadata)
+        return _load_metadata(directory, sample_id, self.split, self.manifest)
 
 
 def _open_dataset(root):
