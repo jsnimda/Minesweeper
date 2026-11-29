@@ -139,6 +139,7 @@ class GameContent(SceneModel):
     elapsed_seconds: Annotated[StrictInt, Field(ge=0)] = 0
     generation_mode: Literal['normal', 'targeted'] = 'normal'
     target_number: Annotated[StrictInt, Field(ge=1, le=8)] | None = None
+    question_mark_count: Annotated[StrictInt, Field(ge=0)] = 0
 
     @model_validator(mode='after')
     def check_game(self):
@@ -155,6 +156,8 @@ class GameContent(SceneModel):
             raise ValueError('a lost game requires at least one mine')
         if self.status == 'new' and self.elapsed_seconds != 0:
             raise ValueError('new games must have zero elapsed seconds')
+        if self.question_mark_count and self.status not in {'active', 'lost'}:
+            raise ValueError('question marks require an active or lost game')
         return self
 
 
@@ -248,7 +251,10 @@ class BoardAnnotation(TypedDict):
     y_edges: NotRequired[list[float]]
     cell_boxes: NotRequired[list[list[Box]]]
     cell_states: NotRequired[list[list[int]]]
+    # Base surface selection, including Windows 7's lost-game opened flags.
+    # Microsoft flag overlays do not change the covered surface category.
     opened_surfaces: NotRequired[list[list[bool]]]
+    question_mark_count: NotRequired[int]
     mine_positions: NotRequired[list[tuple[int, int]]]
 
 

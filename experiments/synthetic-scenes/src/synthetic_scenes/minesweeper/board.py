@@ -164,9 +164,23 @@ def generate_game(
     elapsed_seconds: int = 0,
     *, mode: str = "normal",
     target_number: int | None = None,
+    question_mark_count: int = 0,
 ) -> dict:
+    """Generate a game with an optional exact number of visible question marks.
+
+    Active and lost games can place markers on cells that remain covered and
+    unflagged. In lost games this excludes all mines. New games are untouched
+    and won games have no eligible cells. An infeasible count raises ValueError.
+    """
     if status not in {"new", "active", "won", "lost"}:
         raise ValueError(f"Unsupported status: {status}")
+
+    if (isinstance(question_mark_count, (bool, np.bool_))
+            or not isinstance(question_mark_count, (int, np.integer))
+            or question_mark_count < 0):
+        raise ValueError("question_mark_count must be a nonnegative integer")
+    if question_mark_count and status not in {"active", "lost"}:
+        raise ValueError("Question marks require an active or lost game")
 
     if not 0.0 <= progress <= 1.0:
         raise ValueError("Progress must be between 0 and 1")
@@ -271,7 +285,7 @@ def generate_game(
                 wrong_flag = rng.choice(safe_hidden)
                 flags[wrong_flag] = True
 
-    return {
+    game = {
         "generation_mode": mode,
         "target_number": target_number,
         "target_position": target,
@@ -283,6 +297,19 @@ def generate_game(
         "triggered_mine": triggered_mine,
         "elapsed_seconds": int(elapsed_seconds),
     }
+    if question_mark_count:
+        eligible = ~revealed & ~flags
+        if status == "lost":
+            eligible &= board != -1
+        positions = np.argwhere(eligible)
+        if question_mark_count > len(positions):
+            raise ValueError("Not enough covered, unflagged cells for question_mark_count")
+        indices = rng.sample(range(len(positions)), int(question_mark_count))
+        markers = np.zeros(board.shape, dtype=bool)
+        rows_marked, columns_marked = positions[indices].T
+        markers[rows_marked, columns_marked] = True
+        game["question_marks"] = markers
+    return game
 
 
 class CellState(IntEnum):
@@ -300,12 +327,28 @@ class CellState(IntEnum):
     MINE = 11
     EXPLODED_MINE = 12
     WRONG_FLAG = 13
+    QUESTION_MARK = 14
 
 
 def get_visible_cells(game: dict) -> np.ndarray:
+    """Derive displayed states, with lost-game mine reveals overriding markers.
+
+    The optional question_marks mask is for active or lost games and cannot
+    overlap revealed cells or flags. A marker on an underlying mine stays
+    covered during play but is replaced by the mine appearance on loss.
+    """
     board = game["board"]
     cells = np.full(board.shape, CellState.HIDDEN, dtype=np.int8)
     cells[game["revealed"]] = board[game["revealed"]]
+    if "question_marks" in game:
+        markers = np.asarray(game["question_marks"])
+        if markers.dtype != np.bool_ or markers.shape != board.shape:
+            raise ValueError("question_marks must be a boolean mask matching the board shape")
+        if markers.any() and game["status"] not in {"active", "lost"}:
+            raise ValueError("Question marks require an active or lost game")
+        if np.any(markers & (game["revealed"] | game["flags"])):
+            raise ValueError("Question marks cannot overlap revealed cells or flags")
+        cells[markers] = CellState.QUESTION_MARK
     if game["status"] == "lost":
         cells[board == -1] = CellState.MINE
     cells[game["flags"]] = CellState.FLAG

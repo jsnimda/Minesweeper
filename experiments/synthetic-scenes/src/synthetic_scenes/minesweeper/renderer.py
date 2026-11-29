@@ -42,7 +42,8 @@ STYLE_PALETTES = {
 
 def _opened_surfaces(game, cells, style):
     """Resolve style-dependent visual surfaces without changing cell labels."""
-    opened = (cells != CellState.HIDDEN) & (cells != CellState.FLAG)
+    opened = ((cells != CellState.HIDDEN) & (cells != CellState.FLAG)
+              & (cells != CellState.QUESTION_MARK))
     if style == 'windows7' and game['status'] == 'lost':
         opened |= game['board'] == -1
     return opened
@@ -69,6 +70,9 @@ def _draw_content(canvas, x, y, size, state, font, palette, mine_under_flag,
 
     if 1 <= state <= 8:
         text(canvas, str(state), x + size/2, y + size/2, font, palette[state - 1])
+    elif state == CellState.QUESTION_MARK:
+        # Center the marker like a digit, using the style's dark digit ink.
+        text(canvas, '?', x + size/2, y + size/2, font, palette[6])
     elif state == CellState.FLAG:
         if mine_under_flag:
             draw_mine(canvas, x, y, size, style, mine_variant)
@@ -119,6 +123,8 @@ def render_board(
 
     boundary_ratio controls Google's covered/revealed boundary as a fraction
     of tile size. Zero disables it. Other styles ignore this parameter.
+    Question marks use a covered surface and the style's digit typography.
+    They are a procedural extension wherever the reference game lacks them.
     """
     size = effective_cell_size(cell_size, zoom)
     if not .3 <= font_scale <= .9:

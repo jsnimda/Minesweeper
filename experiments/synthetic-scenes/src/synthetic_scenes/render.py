@@ -152,6 +152,8 @@ def render_scene(specification: dict, *, details=(), wallpaper_assets=None) -> t
     preserved. Invalid fields raise ValidationError; infeasible target boards
     raise ValueError. Board annotations include generation_mode, target_number,
     and the board-relative target_position.
+    Set question_mark_count on active or lost games to request an exact number
+    of covered question marks. Infeasible counts raise ValueError.
     """
     if isinstance(details, (str, bytes)) or not isinstance(details, Collection):
         raise ValueError('details must be a collection of detail names')
@@ -226,7 +228,8 @@ def render_scene(specification: dict, *, details=(), wallpaper_assets=None) -> t
         game = generate_game(rows=game_spec['rows'], columns=game_spec['columns'],
             mine_count=game_spec['mine_count'], status=game_spec['status'], progress=game_spec['progress'],
             seed=game_spec['seed'], elapsed_seconds=game_spec.get('elapsed_seconds', 0),
-            mode=game_spec.get('generation_mode', 'normal'), target_number=game_spec.get('target_number'))
+            mode=game_spec.get('generation_mode', 'normal'), target_number=game_spec.get('target_number'),
+            question_mark_count=game_spec.get('question_mark_count', 0))
         options = dict(game_spec['appearance'])
         options['cell_size'] = plan[index]['cell_size']
         options['zoom'] = _drawing_scale(game_spec['appearance'].get('zoom', 1.0), display_scale)
@@ -239,6 +242,8 @@ def render_scene(specification: dict, *, details=(), wallpaper_assets=None) -> t
         metadata['requested_zoom'] = game_spec['appearance'].get('zoom', 1.0)
         metadata['requested_display_scale'] = display_scale
         metadata['requested_effective_scale'] = metadata['requested_zoom'] * display_scale
+        if game_spec.get('question_mark_count', 0):
+            metadata['question_mark_count'] = game_spec['question_mark_count']
         board = game['board']
         metadata['board_id'] = 'board-' + sha256(json.dumps(board.shape).encode('ascii') + board.tobytes()).hexdigest()
         metadata['game_state_id'] = 'state-' + sha256(metadata['board_id'].encode() + game['status'].encode() + str(game['elapsed_seconds']).encode() + visible.tobytes()).hexdigest()
