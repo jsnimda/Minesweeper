@@ -1,0 +1,165 @@
+from dataclasses import FrozenInstanceError
+
+import numpy as np
+import pytest
+import torch
+
+from cell_recognition.checkpoints import (LoadedModel, REFERENCE_EXTRACTOR, TORCH_EXTRACTOR,
+                                          load_model_from_checkpoint)
+from cell_recognition.data.board import rgb_cells_to_tensor
+from cell_recognition.decoding import decode_visible
+from cell_recognition.extraction import extract_cells
+from cell_recognition.inference import recognize_board
+from cell_recognition.models import ModelSpec, create_model
+from cell_recognition.models.architecture import (BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
+                                                  INDEPENDENT_ARCHITECTURE)
+from cell_recognition.models.dual_head import DualHeadOutput
+from cell_recognition.torch_extraction import extract_cells_torch
+
+
+ARCHITECTURES = (INDEPENDENT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE, BOARD_CONTEXT_ARCHITECTURE)
+
+
+def loaded_model(architecture, extractor, device="cpu"):
+    torch.manual_seed(11)
+    spec = ModelSpec(architecture=architecture)
+    return LoadedModel(create_model(spec).to(device), spec,
+                       {"extraction_implementation": extractor, "resolved_device": "historical"})
+
+
+@pytest.fixture
+def board():
+    image = ((np.arange(24 * 29 * 3, dtype=np.uint32) * 17) % 256).astype(np.uint8).reshape(24, 29, 3)
+    return image, np.array([-2., 0.5, 12.25, 29.]), np.array([0.25, 10.5, 24.])
+
+
+@pytest.mark.parametrize("architecture", ARCHITECTURES)
+@pytest.mark.parametrize("extractor", [REFERENCE_EXTRACTOR, TORCH_EXTRACTOR])
+def test_direct_extraction_and_model_agreement(board, architecture, extractor):
+    image, x, y = board
+    loaded = loaded_model(architecture, extractor)
+    loaded.model.train()
+    result = recognize_board(loaded, image, x, y)
+    assert not loaded.model.training
+    assert (result.rows, result.columns) == (2, 3)
+    assert result.x_edges.dtype == result.y_edges.dtype == np.float64
+    assert result.source_rectangles.shape == (2, 3, 4) and result.source_rectangles.dtype == np.float64
+    assert result.cell_images.shape == (2, 3, 32, 32, 3) and result.cell_images.dtype == np.uint8
+    assert result.extraction_valid.shape == (2, 3) and result.extraction_valid.dtype == np.bool_
+    assert result.visible_predictions.shape == (2, 3) and result.visible_predictions.dtype == np.int64
+    assert result.visible_probabilities.shape == (2, 3, 15)
+    assert np.issubdtype(result.visible_probabilities.dtype, np.floating)
+    np.testing.assert_allclose(result.visible_probabilities.sum(axis=-1), 1, atol=1e-6)
+    np.testing.assert_array_equal(result.confidence, result.visible_probabilities.max(axis=-1))
+    np.testing.assert_array_equal(result.extraction_valid, [[False, True, True], [False, True, True]])
+    assert all(value >= 0 for value in vars(result.timing).values())
+    with pytest.raises(FrozenInstanceError):
+        result.x_edges = x
+
+    if extractor == REFERENCE_EXTRACTOR:
+        direct = extract_cells(image, x, y)
+        cells, mask = torch.from_numpy(direct.images), torch.from_numpy(direct.valid)
+    else:
+        direct = extract_cells_torch(torch.from_numpy(image), x, y)
+        cells, mask = direct.images, direct.valid
+    np.testing.assert_array_equal(result.cell_images, cells.numpy())
+    np.testing.assert_array_equal(result.source_rectangles, direct.source_rectangles)
+    inputs = rgb_cells_to_tensor(cells.numpy().reshape(-1, 32, 32, 3))
+    with torch.inference_mode():
+        if architecture == BOARD_CONTEXT_ARCHITECTURE:
+            output = loaded.model(inputs, torch.tensor([0, 6]), mask.reshape(-1))
+        else:
+            output = loaded.model(inputs)
+        if architecture == INDEPENDENT_ARCHITECTURE:
+            probabilities = output.softmax(-1)
+            predictions = probabilities.argmax(-1)
+            assert result.surface_probabilities is result.content_probabilities is result.invalid_mass is None
+        else:
+            decoded = decode_visible(output)
+            probabilities, predictions = decoded.conditional_visible_probabilities, decoded.visible_predictions
+            for actual, expected, shape in ((result.surface_probabilities, decoded.surface_probabilities, (2, 3, 2)),
+                                            (result.content_probabilities, decoded.content_probabilities, (2, 3, 14)),
+                                            (result.invalid_mass, decoded.invalid_mass, (2, 3))):
+                assert actual.shape == shape
+                np.testing.assert_allclose(actual, expected.numpy().reshape(shape), atol=1e-7)
+    np.testing.assert_allclose(result.visible_probabilities, probabilities.numpy().reshape(2, 3, 15), atol=1e-7)
+    np.testing.assert_array_equal(result.visible_predictions, predictions.numpy().reshape(2, 3))
+
+
+def test_context_receives_complete_board_and_mask(board):
+    image, x, y = board
+    loaded = loaded_model(BOARD_CONTEXT_ARCHITECTURE, TORCH_EXTRACTOR)
+    calls = []
+    def inspect(module, args):
+        images, offsets, mask = args
+        calls.append((images.shape, offsets.cpu().tolist(), mask.cpu().tolist(), torch.is_grad_enabled()))
+    handle = loaded.model.register_forward_pre_hook(inspect)
+    recognize_board(loaded, image, x, y)
+    handle.remove()
+    assert calls == [((6, 3, 32, 32), [0, 6], [False, True, True, False, True, True], False)]
+
+
+@pytest.mark.parametrize("architecture", ARCHITECTURES)
+@pytest.mark.parametrize("extractor", [REFERENCE_EXTRACTOR, TORCH_EXTRACTOR])
+def test_zero_valid_cells_rejected(architecture, extractor):
+    with pytest.raises(ValueError, match="no extraction-valid cells"):
+        recognize_board(loaded_model(architecture, extractor), np.zeros((4, 4, 3), np.uint8), [5, 6], [0, 1])
+
+
+@pytest.mark.parametrize("image,x,y", [
+    (np.zeros((2, 2), np.uint8), [0, 1], [0, 1]),
+    (np.zeros((2, 2, 3), np.float32), [0, 1], [0, 1]),
+    (np.zeros((0, 2, 3), np.uint8), [0, 1], [0, 1]),
+    (np.zeros((2, 2, 3), np.uint8), [0, 0], [0, 1]),
+    (np.zeros((2, 2, 3), np.uint8), [0, 1], [0, float("nan")]),
+])
+def test_invalid_input(image, x, y):
+    with pytest.raises(ValueError):
+        recognize_board(loaded_model(INDEPENDENT_ARCHITECTURE, TORCH_EXTRACTOR), image, x, y)
+
+
+@pytest.mark.parametrize("architecture", ARCHITECTURES)
+def test_nonfinite_outputs_rejected(board, architecture, monkeypatch):
+    loaded = loaded_model(architecture, REFERENCE_EXTRACTOR)
+    def bad(*args):
+        if architecture == INDEPENDENT_ARCHITECTURE:
+            return torch.full((6, 15), float("nan"))
+        return DualHeadOutput(torch.full((6, 2), float("inf")), torch.zeros(6, 14))
+    monkeypatch.setattr(loaded.model, "forward", bad)
+    with pytest.raises(ValueError, match="finite"):
+        recognize_board(loaded, *board)
+
+
+def test_legacy_checkpoint_defaults_to_reference_without_dataset(board, monkeypatch):
+    spec = ModelSpec()
+    model = create_model(spec)
+    state = {"architecture": spec.architecture, "model_config": {
+        "input_channels": 3, "input_height": 32, "input_width": 32,
+        "embedding_dim": 64, "output_taxonomy": spec.output_taxonomy},
+        "model_state": model.state_dict(), "history": [{"validation": {}}]}
+    for key in ("checkpoint_version", "kind", "run_id", "epoch", "optimizer_updates", "best_epoch",
+                "best_metric", "selection_metric", "preprocessing", "labels", "dataset", "config"):
+        state[key] = None
+    monkeypatch.setattr("cell_recognition.checkpoints.read_checkpoint", lambda path: state)
+    loaded = load_model_from_checkpoint("unused", device="cpu")
+    assert loaded.metadata["extraction_implementation"] == REFERENCE_EXTRACTOR
+    result = recognize_board(loaded, *board)
+    np.testing.assert_array_equal(result.cell_images, extract_cells(*board).images)
+
+
+@pytest.mark.parametrize("device", ["cuda", "mps"])
+@pytest.mark.parametrize("extractor", [REFERENCE_EXTRACTOR, TORCH_EXTRACTOR])
+def test_accelerator_device_and_cpu_outputs(board, device, extractor):
+    available = torch.cuda.is_available() if device == "cuda" else torch.backends.mps.is_available()
+    if not available:
+        pytest.skip(f"{device} unavailable")
+    loaded = loaded_model(BOARD_CONTEXT_ARCHITECTURE, extractor, device)
+    seen = []
+    def inspect(module, args):
+        seen.append((args[0].device.type, args[1].device.type, args[2].device.type))
+    handle = loaded.model.register_forward_pre_hook(inspect)
+    result = recognize_board(loaded, *board)
+    handle.remove()
+    assert seen == [(device, device, device)]
+    assert next(loaded.model.parameters()).device.type == device
+    assert isinstance(result.cell_images, np.ndarray) and isinstance(result.visible_probabilities, np.ndarray)
