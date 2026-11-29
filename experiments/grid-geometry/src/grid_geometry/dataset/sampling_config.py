@@ -4,6 +4,8 @@ from collections.abc import Mapping
 from copy import deepcopy
 import math
 
+from .targets import OCCUPANCY_MODES
+
 PITCH_BINS = ((6., 11., .10), (12., 19., .25), (20., 31., .35), (32., 47., .20), (48., 64., .10))
 CONTEXT_WEIGHTS = {'procedural': 70, 'desktop': 30}
 CATEGORIES = {'complete': .35, 'interior': .25, 'side': .20, 'corner': .20}
@@ -134,8 +136,11 @@ class GenerationConfig:
     display_scale: dict = field(default_factory=lambda: dict(DISPLAY_SCALE))
     desktop_appearance: dict = field(default_factory=lambda: deepcopy(DESKTOP_APPEARANCE))
     standalone_source_budget: dict | None = field(default_factory=lambda: {'max_dimension': 4096, 'max_pixels': 12_000_000})
+    occupancy_target_mode: str = 'smooth'
 
     def __post_init__(self):
+        if self.occupancy_target_mode not in OCCUPANCY_MODES:
+            raise ValueError('invalid occupancy target mode')
         scale_choices(self.game_zoom)
         scale_choices(self.display_scale)
         validate_desktop_appearance(self.desktop_appearance)

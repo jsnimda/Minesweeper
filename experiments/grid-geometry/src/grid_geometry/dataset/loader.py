@@ -8,7 +8,7 @@ from PIL import Image
 import torch
 from torch.utils.data import Dataset
 
-from .targets import PhaseGeometry, phase_targets
+from .targets import OCCUPANCY_MODES, PhaseGeometry, phase_targets
 
 
 @dataclass(frozen=True)
@@ -40,6 +40,9 @@ class PhaseDataset(Dataset):
         if len(self.size) != 2 or any(type(v) is not int or v <= 0 for v in self.size):
             raise ValueError('invalid dataset input_size')
         self.transition_ratio = config['transition_ratio'] if transition_ratio is None else transition_ratio
+        self.occupancy_mode = config.get('occupancy_target_mode', 'smooth')
+        if self.occupancy_mode not in OCCUPANCY_MODES:
+            raise ValueError(f'invalid occupancy target mode: {self.occupancy_mode!r}')
         directory = self.root / split
         images = {p.stem for p in directory.glob('*.png')}
         annotations = {p.stem for p in directory.glob('*.json')}
@@ -79,7 +82,7 @@ class PhaseDataset(Dataset):
             raise ValueError(f'inconsistent geometry and board identity in {name}.json')
         geometry = PhaseGeometry(**data) if data is not None else None
         targets, phase_mask, occupancy_mask = phase_targets(self.size, geometry,
-            transition_ratio=self.transition_ratio, known_mask=known)
+            transition_ratio=self.transition_ratio, known_mask=known, occupancy_mode=self.occupancy_mode)
         return PhaseSample(torch.from_numpy(rgb), torch.from_numpy(targets),
                            torch.from_numpy(phase_mask), torch.from_numpy(occupancy_mask), metadata)
 

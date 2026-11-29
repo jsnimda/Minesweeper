@@ -19,7 +19,7 @@ from time import perf_counter
 import numpy as np
 from PIL import Image
 
-from .targets import PhaseGeometry
+from .targets import OCCUPANCY_MODES, PhaseGeometry
 
 
 from .sampling_config import CATEGORIES, GenerationConfig, SOURCE_CELL_SIZE, STYLES, THEMES
@@ -119,12 +119,14 @@ def _pitch_bin(pitch, bins):
     return 'outside'
 
 
-def sample_fractions(size, known_box, geometry, transition_ratio):
-    """Exact pixel-center coverage and soft-occupancy sums using 1-D arrays.
+def sample_fractions(size, known_box, geometry, transition_ratio, occupancy_target_mode='smooth'):
+    """Pixel-center supervision and selected occupancy sums using 1-D arrays.
 
     Fractions use all image pixels as denominator; occupancy outside known
     pixels contributes zero to the reported sum.
     """
+    if occupancy_target_mode not in OCCUPANCY_MODES:
+        raise ValueError('invalid occupancy target mode')
     width, height = size
     x = np.arange(width, dtype=np.float32) + .5
     y = np.arange(height, dtype=np.float32) + .5
@@ -139,13 +141,20 @@ def sample_fractions(size, known_box, geometry, transition_ratio):
     dx = np.minimum(x - left, right - x) / geometry.pitch_x
     dy = np.minimum(y - top, bottom - y) / geometry.pitch_y
     inside = int(np.count_nonzero(dx >= 0)) * int(np.count_nonzero(dy >= 0))
-    # clip(min(dx,dy)) = min(clip(dx),clip(dy)); sorted prefix sums
-    # evaluate the full 2-D occupancy sum without allocating a dense field.
-    fx = np.sort(np.clip(.5 + dx / transition_ratio, 0., 1.).astype(np.float64))
-    fy = np.clip(.5 + dy / transition_ratio, 0., 1.).astype(np.float64)
-    prefix = np.concatenate(([0.], np.cumsum(fx)))
-    positions = np.searchsorted(fx, fy, side='right')
-    occupancy_sum = np.sum(prefix[positions] + (fx.size - positions) * fy)
+    if occupancy_target_mode == 'smooth':
+        # clip(min(dx,dy)) = min(clip(dx),clip(dy)); sorted prefix sums
+        # evaluate the full 2-D occupancy sum without allocating a dense field.
+        fx = np.sort(np.clip(.5 + dx / transition_ratio, 0., 1.).astype(np.float64))
+        fy = np.clip(.5 + dy / transition_ratio, 0., 1.).astype(np.float64)
+        prefix = np.concatenate(([0.], np.cumsum(fx)))
+        positions = np.searchsorted(fx, fy, side='right')
+        occupancy_sum = np.sum(prefix[positions] + (fx.size - positions) * fy)
+    else:
+        px = x.astype(np.float64) - .5
+        py = y.astype(np.float64) - .5
+        fx = np.maximum(0., np.minimum(px + 1., right) - np.maximum(px, left))
+        fy = np.maximum(0., np.minimum(py + 1., bottom) - np.maximum(py, top))
+        occupancy_sum = fx.sum() * fy.sum()
     coverage = inside / total
     return {'phase_supervision_fraction': coverage, 'grid_coverage_fraction': coverage,
             'grid_occupancy_fraction': float(occupancy_sum / total)}
@@ -422,7 +431,8 @@ def _generate_one(task):
                                  target_geometry.origin_y + board['rows'] * target_geometry.pitch_y]
     else:
         truncated_sides = original_ideal_end = transformed_ideal_end = None
-    fractions = sample_fractions((width, height), known_box, target_geometry, config['transition_ratio'])
+    fractions = sample_fractions((width, height), known_box, target_geometry, config['transition_ratio'],
+                                 config['occupancy_target_mode'])
     metadata = {**fractions, 'sample_id': sample_id, 'index': index, 'split': split, 'seed': seed, 'attempt': attempt,
                 'scene_seed': request['seed'], 'board_id': board['board_id'] if board else None,
                 'game_state_id': board['game_state_id'] if board else None,
@@ -574,6 +584,7 @@ def generate_dataset(destination, config=GenerationConfig()):
     final_started = perf_counter()
     overlap = {f'{a}:{b}': len(ids_by_split[a] & ids_by_split[b]) for a, b in (('train', 'val'), ('train', 'test'), ('val', 'test'))}
     result = {'splits': statistics, 'board_identity_overlap': overlap, 'duration_seconds': perf_counter() - started,
+              'occupancy_target_mode': config.occupancy_target_mode,
               'accepted': accepted.result({'train': config.train, 'val': config.val, 'test': config.test}),
               'attempts': summaries(attempt_overall, attempt_splits, ('train', 'val', 'test'),
                                     unit='one geometry source attempt for a fixed objective')}

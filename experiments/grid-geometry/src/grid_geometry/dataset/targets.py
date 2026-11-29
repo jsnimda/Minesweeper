@@ -4,6 +4,7 @@ import math
 
 import numpy as np
 
+OCCUPANCY_MODES = ('smooth', 'pixel_coverage')
 
 @dataclass(frozen=True)
 class PhaseGeometry:
@@ -37,7 +38,8 @@ class PhaseGeometry:
 
 
 def phase_targets(size: tuple[int, int], geometry: PhaseGeometry | None, *,
-                  transition_ratio: float = .25, known_mask=None, visible_mask=None):
+                  transition_ratio: float = .25, known_mask=None, visible_mask=None,
+                  occupancy_mode: str = 'smooth'):
     """Return (5,H,W) targets, phase mask and occupancy mask.
 
     known_mask excludes padding and unknown/occluded pixels from both losses.
@@ -50,6 +52,8 @@ def phase_targets(size: tuple[int, int], geometry: PhaseGeometry | None, *,
         raise ValueError("size must contain positive integers")
     if not math.isfinite(transition_ratio) or transition_ratio <= 0:
         raise ValueError("transition_ratio must be finite and positive")
+    if occupancy_mode not in OCCUPANCY_MODES:
+        raise ValueError(f"unknown occupancy mode: {occupancy_mode!r}")
     shape = (height, width)
     def mask(value, name):
         result = np.ones(shape, dtype=bool) if value is None else np.asarray(value, dtype=bool)
@@ -72,6 +76,14 @@ def phase_targets(size: tuple[int, int], geometry: PhaseGeometry | None, *,
     left, top, right, bottom = geometry.visible_box
     dx = np.minimum(x - left, right - x) / geometry.pitch_x
     dy = np.minimum(y - top, bottom - y) / geometry.pitch_y
-    targets[4] = np.clip(.5 + np.minimum(dx[None, :], dy[:, None]) / transition_ratio, 0, 1)
+    if occupancy_mode == 'smooth':
+        targets[4] = np.clip(.5 + np.minimum(dx[None, :], dy[:, None]) / transition_ratio, 0, 1)
+    else:
+        # Coordinates denote pixel edges; centers used for phase are i + 0.5.
+        px = np.arange(width, dtype=np.float64)
+        py = np.arange(height, dtype=np.float64)
+        coverage_x = np.maximum(0., np.minimum(px + 1., right) - np.maximum(px, left))
+        coverage_y = np.maximum(0., np.minimum(py + 1., bottom) - np.maximum(py, top))
+        targets[4] = coverage_y[:, None] * coverage_x[None, :]
     inside = (dx[None, :] >= 0) & (dy[:, None] >= 0)
     return targets, known & visible & inside, known
