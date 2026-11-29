@@ -9,6 +9,7 @@ from random import Random
 from synthetic_scenes.minesweeper.geometry import cell_gap, measure_grid
 from synthetic_scenes.minesweeper.renderer import DIGIT_COLORS, STYLE_PALETTES
 
+from .palette_sampler import StrongPalette, choose_relationship
 from .sampling_config import (
     BOARD_RANGES, PROGRESS_RANGES, SPLITS, STATUSES, STYLES,
     SUPPORTED_APPEARANCE, TARGET_NUMBERS, THEMES, SamplingConfig,
@@ -43,6 +44,7 @@ class BoardRequest:
     appearance_policy: str
     target_category: str | None
     requested_question_marks: int
+    palette_relationship: str | None = None
 
 
 @dataclass(frozen=True)
@@ -97,6 +99,7 @@ def sample_request(config: SamplingConfig, split: str, index: int, attempt: int)
     elapsed = 0 if status == "new" else rng.randint(1, 999)
     style = _choice(rng, STYLES, config.style_weights)
     appearance = _choice(rng, SUPPORTED_APPEARANCE, config.appearance_weights)
+    relationship = choose_relationship(appearance_seed, config.strong_palette) if appearance == "strong" else None
     target = None
     if status != "new" and rng.random() < config.targeted_fraction / (1 - config.status_weights["new"]):
         target = _choice(rng, TARGET_NUMBERS, config.target_weights)
@@ -109,6 +112,7 @@ def sample_request(config: SamplingConfig, split: str, index: int, attempt: int)
         pitch_bin=pitch_bin, requested_pitch=pitch, status=status, progress_category=progress_category,
         requested_progress=progress, mine_count=mine_count, elapsed_seconds=elapsed, style=style,
         appearance_policy=appearance, target_category=target, requested_question_marks=marker_count,
+        palette_relationship=relationship,
     )
 
 
@@ -151,25 +155,29 @@ def plan_render(request: BoardRequest, config: SamplingConfig) -> RenderPlan:
     return RenderPlan(cell_size, native_size, final_size, final_pitch)
 
 
-def render_appearance(request: BoardRequest, plan: RenderPlan) -> dict:
+def render_appearance(request: BoardRequest, plan: RenderPlan, *, palette: StrongPalette | None = None) -> dict:
     """Resolve supported board-wide appearance parameters from their own seed."""
     rng = Random(request.appearance_seed)
     appearance = {
         "style": request.style, "theme": rng.choice(THEMES[request.style]),
         "cell_size": plan.cell_size, "zoom": 1.0,
     }
-    if request.appearance_policy == "moderate":
+    if request.appearance_policy in ("moderate", "strong"):
         appearance.update(font_family=rng.choice(("Arial", "Tahoma", "Verdana")),
                           font_scale=rng.uniform(.64, .80), bold=rng.random() < .85)
         if request.style == "google":
             appearance["boundary_ratio"] = rng.choice((0., .06, .08, .10))
         if request.style == "windows7":
             appearance["mine_variant"] = rng.choice(("classic", "flower"))
-        if rng.random() < .5:
-            palette = STYLE_PALETTES.get(request.style, DIGIT_COLORS)
+        if request.appearance_policy == "moderate" and rng.random() < .5:
+            base_digits = STYLE_PALETTES.get(request.style, DIGIT_COLORS)
             shade = rng.uniform(.85, .98)
             appearance["digit_palette"] = [
                 "#" + bytes(round(channel * shade) for channel in bytes.fromhex(color[1:])).hex()
-                for color in palette
+                for color in base_digits
             ]
+    if request.appearance_policy == "strong":
+        if palette is None or palette.provenance["requested_relationship"] != request.palette_relationship:
+            raise ValueError("strong render requires a sampled palette for the requested relationship")
+        appearance.update(palette_override=palette.override, digit_palette=list(palette.digit_palette))
     return appearance

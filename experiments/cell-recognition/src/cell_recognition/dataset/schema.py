@@ -29,6 +29,8 @@ import re
 
 import numpy as np
 
+from .palette_policy import validate_palette_record
+
 from ..labels import (
     CONTENT_CLASSES, SURFACE_CLASSES, SURFACE_IGNORE_INDEX, VISIBLE_CLASSES,
     encode_cell_targets,
@@ -238,7 +240,7 @@ def _sampling(provenance, source, states, final_pitch, config):
             "requested_pitch appearance_policy progress_category requested_progress realized_progress "
             "mine_count elapsed_seconds generation_mode target_category target_position target_observed "
             "requested_question_marks visible_question_marks", "sample provenance",
-            optional=("flag_count", "revealed_count"))
+            optional=("flag_count", "revealed_count", "strong_palette"))
     for name in ("sample_seed", "game_seed", "scene_seed", "appearance_seed", "pitch_bin",
                  "mine_count", "elapsed_seconds", "requested_question_marks", "visible_question_marks"):
         _integer(provenance[name], name)
@@ -247,8 +249,13 @@ def _sampling(provenance, source, states, final_pitch, config):
     appearance = provenance["appearance_policy"]
     if type(category) is not str or category not in BOARD_RANGES:
         raise ValueError("unsupported board category")
-    if appearance not in ("faithful", "moderate"):
+    if appearance not in ("faithful", "moderate", "strong"):
         raise ValueError("unsupported appearance policy")
+    if appearance == "strong":
+        rendering = source["rendering"]
+        validate_palette_record(provenance.get("strong_palette"), rendering["style"], rendering["style_parameters"])
+    elif "strong_palette" in provenance:
+        raise ValueError("strong palette provenance requires the strong appearance policy")
     status = source["status"]
     requested = provenance["requested_progress"]
     realized = provenance["realized_progress"]
@@ -329,6 +336,13 @@ def _matches_sampling_config(provenance, source, final_pitch, config):
     if not all((config.status_weights[status], config.style_weights[rendering["style"]],
                 config.appearance_weights[provenance["appearance_policy"]])):
         raise ValueError("observation uses a disabled status, style or appearance policy")
+    if "strong_palette" in provenance:
+        palette = provenance["strong_palette"]
+        policy = config.strong_palette
+        if (not policy.relationship_weights[palette["requested_relationship"]]
+                or not policy.digit_mode_weights[palette["digit_mode"]]
+                or palette["candidates"] > policy.max_candidates):
+            raise ValueError("strong palette provenance disagrees with the sampling policy")
     if status == "active":
         progress = provenance["progress_category"]
         lo, hi = config.active_progress_ranges[progress]

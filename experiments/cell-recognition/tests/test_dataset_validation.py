@@ -269,3 +269,24 @@ def test_generation_report_mismatch_is_error_and_partial_scan_skips_missing_coun
     report = validate_dataset(root, level="metadata")
     assert not report["valid"] and report["generation_report"]["status"] == "partial"
     assert report["generation_report"]["skipped_splits"] == ["train"]
+
+
+def test_pre_strong_schema_v1_manifest_and_report_keep_original_fingerprint(completed_dataset):
+    root, manifest, _, _ = completed_dataset
+    snapshot = manifest["sampling_config"]
+    del snapshot["strong_palette"]
+    snapshot["appearance_weights"] = dict(faithful=.50, moderate=.50, strong=0.0)
+    payload = json.dumps(snapshot, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    manifest["config_sha256"] = digest
+    _write(root / "dataset.json", manifest)
+    for path in (root / "train").glob("*/annotation.json"):
+        _write(path, _read(path) | {"config_sha256": digest})
+    sidecar = _recorded_report(root, manifest)
+    for split in sidecar["splits"].values():
+        del split["palette_candidates"]
+    _write(root / "generation_report.json", sidecar)
+    report = validate_dataset(root)
+    assert report["valid"] and report["schema_version"] == 1 and report["config_sha256"] == digest
+    assert report["generation_report"]["status"] == "matched"
+    assert report["statistics"]["strata"]["palette_relationship"] == {}

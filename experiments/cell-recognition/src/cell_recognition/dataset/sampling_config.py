@@ -30,8 +30,9 @@ THEMES = {
 }
 STATUSES = ("new", "active", "won", "lost")
 TARGET_NUMBERS = {"number_5": 5, "number_6": 6, "number_7": 7, "number_8": 8}
-APPEARANCE_GOAL = {"faithful": .50, "moderate": .30, "strong": .20}
-SUPPORTED_APPEARANCE = {"faithful": .50, "moderate": .50, "strong": 0.0}
+SUPPORTED_APPEARANCE = {"faithful": .50, "moderate": .30, "strong": .20}
+PALETTE_RELATIONSHIPS = {"covered_darker": .40, "covered_brighter": .40, "similar_chromatic": .20}
+DIGIT_PALETTE_MODES = {"monochrome": .50, "multicolor": .50}
 BOARD_RANGES = {
     "beginner": ((9, 9), (9, 9)),
     "intermediate": ((16, 16), (16, 16)),
@@ -96,6 +97,19 @@ class SourceLimits:
 
 
 @dataclass(frozen=True)
+class StrongPaletteConfig:
+    relationship_weights: dict = field(default_factory=lambda: dict(PALETTE_RELATIONSHIPS))
+    digit_mode_weights: dict = field(default_factory=lambda: dict(DIGIT_PALETTE_MODES))
+    max_candidates: int = 48
+
+    def __post_init__(self):
+        _distribution(self.relationship_weights, PALETTE_RELATIONSHIPS, "relationship_weights")
+        _distribution(self.digit_mode_weights, DIGIT_PALETTE_MODES, "digit_mode_weights")
+        if type(self.max_candidates) is not int or self.max_candidates < 1:
+            raise ValueError("max_candidates must be a positive integer")
+
+
+@dataclass(frozen=True)
 class SamplingConfig:
     """Board sampling settings shared by all presets.
 
@@ -109,8 +123,8 @@ class SamplingConfig:
 
     Faithful uses named built-in themes and their bundled appearance defaults.
     Moderate varies supported board-wide typography, Google boundary width,
-    Windows 7 mine variant, and optionally digit ink. Strong surface palette
-    randomization is reserved and must have zero weight in an executable config.
+    Windows 7 mine variant, and optionally digit ink. Strong samples a
+    board-wide surface and foreground palette from its own seed stream.
     Request markers only on configured active/lost boards. Reject and record
     infeasible counts instead of silently dropping or reducing a request.
     """
@@ -139,6 +153,7 @@ class SamplingConfig:
     target_weights: dict = field(default_factory=lambda: dict.fromkeys(TARGET_NUMBERS, .25))
     question_mark_probability: dict = field(default_factory=lambda: {"active": .15, "lost": .10})
     question_mark_count_range: tuple = (1, 3)
+    strong_palette: StrongPaletteConfig | None = field(default_factory=StrongPaletteConfig)
 
     def __post_init__(self):
         if (any(type(n) is not int or n < 0 for n in (self.train, self.val, self.test))
@@ -193,8 +208,9 @@ class SamplingConfig:
 
         _distribution(self.style_weights, STYLES, "style_weights")
         _distribution(self.appearance_weights, SUPPORTED_APPEARANCE, "appearance_weights")
-        if self.appearance_weights["strong"] > 0:
-            raise ValueError("strong appearance randomization requires renderer palette support")
+        if ((self.strong_palette is not None and not isinstance(self.strong_palette, StrongPaletteConfig))
+                or (self.strong_palette is None and self.appearance_weights["strong"])):
+            raise ValueError("strong appearance requires StrongPaletteConfig")
         if (not _probability(self.targeted_fraction)
                 or self.targeted_fraction + self.status_weights["new"] > 1):
             raise ValueError("targeted_fraction must fit within non-new status probability")
@@ -208,17 +224,27 @@ class SamplingConfig:
 
     @classmethod
     def from_dict(cls, values: dict) -> "SamplingConfig":
-        """Read a complete serialized policy, without filling missing fields."""
-        if type(values) is not dict or set(values) != {item.name for item in fields(cls)}:
+        """Read current policies and legacy schema-v1 zero-strong snapshots."""
+        names = {item.name for item in fields(cls)}
+        if type(values) is not dict or (set(values) != names and set(values) != names - {"strong_palette"}):
             raise ValueError("sampling config fields must match the complete schema")
         limits = values["limits"]
         if type(limits) is not dict or set(limits) != {item.name for item in fields(SourceLimits)}:
             raise ValueError("limits fields must match SourceLimits")
-        return cls(**{**values, "limits": SourceLimits(**limits)})
+        palette = None
+        if "strong_palette" in values:
+            options = values["strong_palette"]
+            if type(options) is not dict or set(options) != {item.name for item in fields(StrongPaletteConfig)}:
+                raise ValueError("strong_palette fields must match StrongPaletteConfig")
+            palette = StrongPaletteConfig(**options)
+        return cls(**{**values, "limits": SourceLimits(**limits), "strong_palette": palette})
 
     def to_dict(self) -> dict:
         """Return a detached snapshot suitable for JSON serialization."""
-        return asdict(self)
+        snapshot = asdict(self)
+        if self.strong_palette is None:
+            del snapshot["strong_palette"]
+        return snapshot
 
 
 def preset(name: str, **overrides) -> SamplingConfig:

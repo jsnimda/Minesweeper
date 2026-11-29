@@ -13,6 +13,7 @@ from synthetic_scenes.render import render_scene
 
 from ..labels import encode_cell_targets
 from .generation_report import GenerationReport
+from .palette_sampler import PaletteSamplingError, sample_palette
 from .sampler import BoardRequest, RejectedAttempt, plan_render, render_appearance, sample_request
 from .sampling_config import SPLITS, TARGET_NUMBERS, SamplingConfig, preset
 from .schema import (
@@ -21,7 +22,7 @@ from .schema import (
 )
 
 
-GENERATOR_REVISION = "cell-recognition-board-export-v1"
+GENERATOR_REVISION = "cell-recognition-board-export-v2"
 REPORT_NAME = "generation_report.json"
 
 
@@ -52,7 +53,7 @@ def _manifest(destination, config):
     }
 
 
-def _render_board(request, plan):
+def _render_board(request, plan, *, palette=None):
     target_number = TARGET_NUMBERS.get(request.target_category)
     specification = {
         "mode": "grid", "seed": request.scene_seed,
@@ -64,7 +65,7 @@ def _render_board(request, plan):
                 "seed": request.game_seed, "elapsed_seconds": request.elapsed_seconds,
                 "generation_mode": "targeted" if target_number is not None else "normal",
                 "target_number": target_number, "question_mark_count": request.requested_question_marks,
-                "appearance": render_appearance(request, plan),
+                "appearance": render_appearance(request, plan, palette=palette),
             },
         }],
     }
@@ -97,7 +98,7 @@ def _render_board(request, plan):
     return image, board
 
 
-def _annotation(request, board, plan, split, sample_id, fingerprint):
+def _annotation(request, board, plan, split, sample_id, fingerprint, *, palette=None):
     native_width, native_height = plan.native_size
     final_width, final_height = plan.final_size
     geometry = transform_board(board, sx=final_width / native_width, sy=final_height / native_height)
@@ -146,8 +147,16 @@ def _annotation(request, board, plan, split, sample_id, fingerprint):
             "target_position": position, "target_observed": observed,
             "requested_question_marks": request.requested_question_marks,
             "visible_question_marks": visible_marks,
+            **({"strong_palette": palette.provenance} if palette is not None else {}),
         },
     }
+
+
+def scale_board_image(image, plan):
+    """Apply the exporter's single native-to-source raster resize."""
+    if image.size != plan.native_size:
+        raise ValueError("source image does not match the native render plan")
+    return image if image.size == plan.final_size else image.resize(plan.final_size, Image.Resampling.LANCZOS)
 
 
 def _write_json(path, value):
@@ -207,19 +216,29 @@ def generate_dataset(destination: str | Path, config: SamplingConfig | str = "sm
                     report.attempt(split, request)
                     try:
                         plan = plan_render(request, config)
-                        image, board = _render_board(request, plan)
+                        palette = None
+                        if request.appearance_policy == "strong":
+                            try:
+                                palette = sample_palette(request.style, request.appearance_seed,
+                                                         request.palette_relationship, config.strong_palette)
+                            except PaletteSamplingError as exc:
+                                report.observe_palette_candidates(split, exc.candidates)
+                                raise RejectedAttempt("palette_infeasible", str(exc)) from exc
+                            report.observe_palette_candidates(split, palette.candidates)
+                            image, board = _render_board(request, plan, palette=palette)
+                        else:
+                            image, board = _render_board(request, plan)
                         owner = report.board_splits.get(board["board_id"])
                         if owner is not None and owner != split:
                             raise RejectedAttempt("cross_split_board", f"Minefield already belongs to {owner}")
-                        annotation = _annotation(request, board, plan, split, sample_id, fingerprint)
+                        annotation = _annotation(request, board, plan, split, sample_id, fingerprint, palette=palette)
                     except RejectedAttempt as exc:
                         report.reject(split, request, exc.reason)
                         reasons[exc.reason] = reasons.get(exc.reason, 0) + 1
                         last_detail = str(exc)
                         continue
                     validate_annotation(annotation, manifest=manifest)
-                    if image.size != plan.final_size:
-                        image = image.resize(plan.final_size, Image.Resampling.LANCZOS)
+                    image = scale_board_image(image, plan)
                     _write_observation(root / split / sample_id, image, annotation)
                     report.accept(split, request, annotation)
                     break

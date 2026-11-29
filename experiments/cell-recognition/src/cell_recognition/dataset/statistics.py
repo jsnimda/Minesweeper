@@ -67,6 +67,14 @@ def _accepted_fields(metadata):
     }
     if provenance["target_observed"]:
         fields["observed_target"] = provenance["target_category"]
+    if "strong_palette" in provenance:
+        palette = provenance["strong_palette"]
+        fields.update(
+            requested_palette_relationship=palette["requested_relationship"],
+            realized_palette_relationship=palette["realized_relationship"],
+            digit_palette_mode=palette["digit_mode"],
+            accepted_palette_candidates=str(palette["candidates"]),
+        )
     return fields
 
 
@@ -85,7 +93,8 @@ class DatasetStatistics:
             ("no_numbered_cells", "both", "only_revealed", "only_unrevealed", "no_valid_surface"), 0,
         ))
         self.context_distributions = defaultdict(Counter)
-        self.strata = {name: defaultdict(_VisibleCoverage) for name in ("style", "pitch_bin", "status")}
+        self.strata = {name: defaultdict(_VisibleCoverage)
+                       for name in ("style", "pitch_bin", "status", "appearance_policy", "palette_relationship")}
         self.extraction_masks = 0
         self.extraction_valid = self.extraction_invalid = 0
 
@@ -105,8 +114,11 @@ class DatasetStatistics:
             self.accepted[name][value] += 1
         pitch_x, pitch_y = source_pitch(metadata.annotation["source"])
         self.pitch[f"{pitch_x:.6f}x{pitch_y:.6f}"] += 1
-        for name, value in (("style", fields["style"]), ("pitch_bin", fields["realized_pitch_bin"]),
-                            ("status", fields["status"])):
+        strata = [("style", fields["style"]), ("pitch_bin", fields["realized_pitch_bin"]),
+                  ("status", fields["status"]), ("appearance_policy", fields["appearance_policy"])]
+        if "realized_palette_relationship" in fields:
+            strata.append(("palette_relationship", fields["realized_palette_relationship"]))
+        for name, value in strata:
             self.strata[name][value].observe(visible, cell_count)
 
         numbered = sum(visible[name] for name in VISIBLE_CLASSES[1:9])

@@ -18,6 +18,7 @@ _LEVELS = ("metadata", "images", "extraction")
 _UNRECONSTRUCTIBLE = [
     "attempts", "rejected draws and distributions", "retry history",
     "rejection reasons", "rejected cross-split identities",
+    "palette candidate totals across all attempted requests",
 ]
 
 

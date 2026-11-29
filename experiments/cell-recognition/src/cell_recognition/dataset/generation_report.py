@@ -18,7 +18,7 @@ def _progress_bin(value):
 
 
 def _request_fields(request):
-    return {
+    fields = {
         "board_category": request.board_category,
         "dimensions": f"{request.rows}x{request.columns}",
         "requested_pitch_bin": str(request.pitch_bin),
@@ -31,6 +31,10 @@ def _request_fields(request):
         "target_category": request.target_category or "ordinary",
         "requested_question_marks": str(request.requested_question_marks),
     }
+    relationship = getattr(request, "palette_relationship", None)
+    if relationship is not None:
+        fields["requested_palette_relationship"] = relationship
+    return fields
 
 
 def _class_counts(counter, values, names):
@@ -47,6 +51,7 @@ class GenerationReport:
                 "attempts": 0,
                 "rejections": 0,
                 "rejection_reasons": Counter(),
+                "palette_candidates": {"requests": 0, "total": 0, "per_request": Counter()},
                 "board_distributions": {stage: defaultdict(Counter)
                                         for stage in ("requested", "rejected", "accepted")},
                 "cell_counts": {
@@ -82,6 +87,12 @@ class GenerationReport:
             self.cross_split_rejections += 1
         self._observe(split, "rejected", request)
 
+    def observe_palette_candidates(self, split, count):
+        counts = self.splits[split]["palette_candidates"]
+        counts["requests"] += 1
+        counts["total"] += count
+        counts["per_request"][str(count)] += 1
+
     def accept(self, split, request, annotation):
         source = annotation["source"]
         board_id, game_state_id = source["board_id"], source["game_state_id"]
@@ -100,6 +111,12 @@ class GenerationReport:
         if provenance["target_observed"] is True:
             accepted = self.splits[split]["board_distributions"]["accepted"]
             accepted["observed_target"][provenance["target_category"]] += 1
+        if "strong_palette" in provenance:
+            accepted = self.splits[split]["board_distributions"]["accepted"]
+            palette = provenance["strong_palette"]
+            accepted["realized_palette_relationship"][palette["realized_relationship"]] += 1
+            accepted["digit_palette_mode"][palette["digit_mode"]] += 1
+            accepted["accepted_palette_candidates"][str(palette["candidates"])] += 1
         counts = self.splits[split]
         counts["exported_boards"] += 1
         targets, cells = annotation["targets"], counts["cell_counts"]
