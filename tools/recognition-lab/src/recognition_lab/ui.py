@@ -197,6 +197,8 @@ class MainWindow(QMainWindow):
             ('unload_yolo', 'Unload YOLO', lambda: self.model_action('yolo', False)),
             ('load_phase', 'Load PhaseGridUNet', lambda: self.model_action('phase', True)),
             ('unload_phase', 'Unload PhaseGridUNet', lambda: self.model_action('phase', False)),
+            ('load_cell', 'Load cell model', lambda: self.model_action('cell', True)),
+            ('unload_cell', 'Unload cell model', lambda: self.model_action('cell', False)),
             ('preferences', 'Preferences…', self.edit_preferences),
             ('quit', 'Quit', self.close),
             ('reset_layout', 'Reset layout', self.reset_layout),
@@ -353,8 +355,13 @@ class MainWindow(QMainWindow):
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.yolo_path = QLineEdit(str(ROOT/'models/yolo.pt'))
         self.phase_path = QLineEdit(str(ROOT / 'models/phase_grid_unet.pt'))
-        self.yolo_path.setMinimumWidth(0); self.phase_path.setMinimumWidth(0)
-        for name, field, key in [('YOLO model', self.yolo_path, 'yolo'), ('PhaseGridUNet model', self.phase_path, 'phase')]:
+        self.cell_path = QLineEdit(str(ROOT / 'models'))
+        self.cell_path.setToolTip('Choose a cell checkpoint in the models directory, such as '
+                                 'cell_independent_v1.pt, cell_dual_head_v1.pt, or cell_board_context_v1.pt. '
+                                 'Smoke checkpoints use the _smoke suffix before .pt.')
+        self.yolo_path.setMinimumWidth(0); self.phase_path.setMinimumWidth(0); self.cell_path.setMinimumWidth(0)
+        for name, field, key in [('YOLO model', self.yolo_path, 'yolo'), ('PhaseGridUNet model', self.phase_path, 'phase'),
+                                 ('Cell model', self.cell_path, 'cell')]:
             row = QWidget(); layout = QHBoxLayout(row); layout.setContentsMargins(0,0,0,0); layout.addWidget(field)
             browse = QToolButton(); browse.setText('…'); browse.clicked.connect(lambda checked=False, f=field: self.choose_path(f)); layout.addWidget(browse)
             for verb in ('load', 'unload'):
@@ -421,7 +428,7 @@ class MainWindow(QMainWindow):
         recognition_menu = menu_bar.addMenu('Recognition')
         for key in ('yolo', 'geometry', 'all'): recognition_menu.addAction(self.actions[key])
         models_menu = menu_bar.addMenu('Models')
-        for key in ('load_yolo', 'unload_yolo', 'load_phase', 'unload_phase'): models_menu.addAction(self.actions[key])
+        for key in ('load_yolo', 'unload_yolo', 'load_phase', 'unload_phase', 'load_cell', 'unload_cell'): models_menu.addAction(self.actions[key])
         tools_menu = menu_bar.addMenu('Tools'); tools_menu.addAction(self.actions['mouse'])
         self.bar = QToolBar('Main', self); self.bar.setObjectName('mainToolbar'); self.addToolBar(self.bar)
         self.bar.setIconSize(QSize(18, 18))
@@ -770,9 +777,10 @@ class MainWindow(QMainWindow):
         for key in ('fit', 'actual', 'grid'): self.actions[key].setEnabled(image)
         for widget in (self.zoom_out, self.zoom_in, self.zoom_selector): widget.setEnabled(image)
         self.sampling_action.setEnabled(image); self.toolbar_pixel_grid.setEnabled(image)
-        for key in ('load_yolo', 'load_phase'): self.actions[key].setEnabled(not busy and not capturing)
+        for key in ('load_yolo', 'load_phase', 'load_cell'): self.actions[key].setEnabled(not busy and not capturing)
         self.actions['unload_yolo'].setEnabled(not busy and not capturing and self.pipeline.yolo is not None)
         self.actions['unload_phase'].setEnabled(not busy and not capturing and self.pipeline.phase is not None)
+        self.actions['unload_cell'].setEnabled(not busy and not capturing and self.pipeline.cell is not None)
         self.actions['exit_focus'].setEnabled(self.focus_state is not None)
 
     def pending_settings_changed(self, *args):
@@ -1159,10 +1167,12 @@ class MainWindow(QMainWindow):
         if self.worker is not None: return
         if not load:
             getattr(self.pipeline, 'unload_'+key)(); self.log_event('info', f'{key} model', 'Unloaded'); self.update_loaded(); return
-        path = {'yolo': self.yolo_path, 'phase': self.phase_path}[key].text()
+        path = {'yolo': self.yolo_path, 'phase': self.phase_path, 'cell': self.cell_path}[key].text()
+        device = self.device.currentText()
         def action():
             if key == 'yolo': self.pipeline.load_yolo(path)
-            else: self.pipeline.load_phase(path)
+            elif key == 'phase': self.pipeline.load_phase(path)
+            else: self.pipeline.load_cell(path, device)
         verb = 'replacement' if getattr(self.pipeline, key) is not None else 'load'
         def loaded(_):
             self.update_loaded()
@@ -1178,7 +1188,14 @@ class MainWindow(QMainWindow):
             return (f'{label}: {path}\nLoad ID: {getattr(self.pipeline, key + "_id")}\n'
                     f'SHA-256: {identity.sha256 or identity.fingerprint_status}\n'
                     f'Architecture: {identity.architecture or "unavailable"}; parameters: {identity.parameters if identity.parameters is not None else "unavailable"}')
-        self.loaded.setText(describe('YOLO', 'yolo') + '\n\n' + describe('PhaseGridUNet', 'phase'))
+        cell = describe('Cell recognition', 'cell')
+        if self.pipeline.cell is not None:
+            loaded = self.pipeline.cell
+            cell += (f'\nCheckpoint architecture: {loaded.spec.architecture}; '
+                     f'device: {next(loaded.model.parameters()).device}; '
+                     f'epoch: {loaded.metadata.get("epoch", "unavailable")}; '
+                     f'extraction: {loaded.metadata.get("extraction_implementation", "unavailable")}')
+        self.loaded.setText(describe('YOLO', 'yolo') + '\n\n' + describe('PhaseGridUNet', 'phase') + '\n\n' + cell)
         self.update_action_states()
     def run(self, mode):
         if self.worker is not None: return

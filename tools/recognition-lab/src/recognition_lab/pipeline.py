@@ -47,6 +47,24 @@ class Pipeline:
         self.phase_path = None
         self.phase_id = None
         self.phase_identity = None
+        self.cell = None
+        self.cell_path = None
+        self.cell_id = None
+        self.cell_identity = None
+
+    def load_cell(self, path, device='auto'):
+        from cell_recognition.checkpoints import load_model_from_checkpoint
+        path = Path(path).expanduser().resolve()
+        if not path.is_file():
+            raise FileNotFoundError(f'Cell recognition model not found: {path}')
+        resolved = device_for(device)
+        fingerprint, signature, status = fingerprint_before_load(path)
+        loaded = load_model_from_checkpoint(path, device=resolved)
+        identity = identity_after_load(path, fingerprint, signature, status, loaded.model)
+        self.cell, self.cell_path, self.cell_id, self.cell_identity = loaded, path, next(_MODEL_IDS), identity
+
+    def unload_cell(self):
+        self.cell = self.cell_path = self.cell_id = self.cell_identity = None
 
     def load_phase(self, path):
         import torch

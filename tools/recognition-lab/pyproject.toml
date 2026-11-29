@@ -5,6 +5,7 @@ description = "Desktop application for inspecting Minesweeper recognition"
 readme = "README.md"
 requires-python = "==3.13.18"
 dependencies = [
+  "cell-recognition",
   "grid-geometry",
   "numpy>=2.5.5",
   "pillow>=13.0.0",
@@ -27,6 +28,7 @@ build-backend = "uv_build"
 dev = ["pytest>=9.2.0"]
 
 [tool.uv.sources]
+cell-recognition = { path = "../../experiments/cell-recognition", editable = true }
 grid-geometry = { path = "../../experiments/grid-geometry", editable = true }
 torch = [{ index = "pytorch-cu134", marker = "sys_platform == 'linux' and platform_machine == 'x86_64'" }]
 torchvision = [{ index = "pytorch-cu134", marker = "sys_platform == 'linux' and platform_machine == 'x86_64'" }]
