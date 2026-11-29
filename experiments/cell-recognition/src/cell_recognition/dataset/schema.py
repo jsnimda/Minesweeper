@@ -162,7 +162,7 @@ def _source(source):
     if rendering["mode"] not in ("grid", "game", "desktop"):
         raise ValueError("unsupported render mode")
     _text(rendering["renderer"], "renderer")
-    native_width, native_height = _size(rendering["native_size"], "native_size")
+    _size(rendering["native_size"], "native_size")
     params = rendering["style_parameters"]
     required = {"cell_size", "base_cell_size", "cell_width", "cell_height", "pitch_x",
                 "pitch_y", "pitch", "gap", "zoom", "font_family", "font_scale",
@@ -193,9 +193,17 @@ def _source(source):
             or any(type(color) is not str or not re.fullmatch(r"#?(?:[a-fA-F0-9]{6}|[a-fA-F0-9]{8})", color)
                    for color in palette)):
         raise ValueError("digit_palette must contain eight hexadecimal colors")
-    final_pitch = (params["pitch_x"] * (width / native_width),
-                   params["pitch_y"] * (height / native_height))
-    return (rows, columns), final_pitch
+    return (rows, columns), source_pitch(source)
+
+
+def source_pitch(source: dict) -> tuple[float, float]:
+    """Final repeat pitch along x and y from validated source annotations."""
+    width, height = source["image_size"]
+    rendering = source["rendering"]
+    native_width, native_height = rendering["native_size"]
+    params = rendering["style_parameters"]
+    return (params["pitch_x"] * (width / native_width),
+            params["pitch_y"] * (height / native_height))
 
 
 def _matrix(values, element_type, name):

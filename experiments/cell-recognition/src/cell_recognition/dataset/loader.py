@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import islice
 import json
 from pathlib import Path
 
@@ -75,10 +76,19 @@ class BoardSample:
         )
         if not extraction.valid.all():
             invalid = int(extraction.valid.size - np.count_nonzero(extraction.valid))
-            raise ValueError(
-                f"{metadata.split}/{metadata.sample_id}: complete board has {invalid} invalid extraction slots"
-            )
+            raise InvalidBoardExtraction(metadata, extraction.valid.size, invalid)
         return ExtractedBoard(extraction, metadata)
+
+
+class InvalidBoardExtraction(ValueError):
+    """A complete board has unexpected missing image evidence."""
+
+    def __init__(self, metadata: BoardMetadata, cell_count: int, invalid_count: int):
+        self.valid_count = cell_count - invalid_count
+        self.invalid_count = invalid_count
+        super().__init__(
+            f"{metadata.split}/{metadata.sample_id}: complete board has {invalid_count} invalid extraction slots"
+        )
 
 
 @dataclass(frozen=True)
@@ -161,38 +171,12 @@ class BoardDataset:
     def __init__(self, root: str | Path, split: str):
         if split not in SPLITS:
             raise ValueError(f"Unsupported split {split!r}. Expected train, val or test.")
-        self.root = Path(root).resolve()
+        self.root, self.manifest, self.config = _open_dataset(root)
         self.split = split
-        if (self.root / INCOMPLETE_MARKER).exists():
-            raise ValueError(f"Dataset is incomplete: {self.root / INCOMPLETE_MARKER}")
-        manifest_path = self.root / "dataset.json"
-        if not manifest_path.is_file():
-            raise FileNotFoundError(f"Missing dataset manifest: {manifest_path}")
-        self.manifest = _read_json(manifest_path)
-        try:
-            self.config = validate_manifest(self.manifest)
-        except ValueError as exc:
-            raise ValueError(f"Invalid dataset manifest {manifest_path}: {exc}") from exc
-
         self._directory = self.root / split
-        if not self._directory.is_dir():
-            raise FileNotFoundError(f"Missing dataset split directory: {self._directory}")
-        count = getattr(self.config, split)
-        self.sample_ids = tuple(f"{index:06d}" for index in range(count))
-        actual = {path.name for path in self._directory.iterdir() if path.is_dir()}
-        expected = set(self.sample_ids)
-        if actual != expected:
-            missing = sorted(expected - actual)
-            extra = sorted(actual - expected)
-            raise ValueError(
-                f"{self._directory}: expected {count} sample directories, found {len(actual)} "
-                f"(missing {missing[:3]}, unexpected {extra[:3]})"
-            )
-        for sample_id in self.sample_ids:
-            for filename in ("annotation.json", "image.png"):
-                path = self._directory / sample_id / filename
-                if not path.is_file():
-                    raise FileNotFoundError(f"Missing required sample file: {path}")
+        self.sample_ids, issues = _split_inventory(self._directory, getattr(self.config, split))
+        if issues:
+            raise issues[0][2]
 
     def __len__(self) -> int:
         return len(self.sample_ids)
@@ -204,25 +188,79 @@ class BoardDataset:
     def __getitem__(self, index: int) -> BoardSample:
         sample_id = self.sample_ids[index]
         directory = self._directory / sample_id
-        annotation_path = directory / "annotation.json"
-        annotation = _read_json(annotation_path)
-        try:
-            validate_annotation(annotation, manifest=self.manifest)
-        except ValueError as exc:
-            raise ValueError(f"Invalid sample annotation {annotation_path}: {exc}") from exc
-        if annotation["sample_id"] != sample_id or annotation["split"] != self.split:
-            raise ValueError(f"{annotation_path}: annotation identity does not match its directory")
+        metadata = _load_metadata(directory, sample_id, self.split, self.manifest)
+        return _load_board(directory, metadata)
 
-        source, targets = annotation["source"], annotation["targets"]
-        width, height = source["image_size"]
-        image = _read_rgb_png(directory / "image.png", (width, height))
-        metadata = BoardMetadata(
-            annotation=annotation,
-            x_edges=np.asarray(source["x_edges"], dtype=np.float64),
-            y_edges=np.asarray(source["y_edges"], dtype=np.float64),
-            visible=np.asarray(source["cell_states"], dtype=np.int8),
-            surface=np.asarray(targets["surface"], dtype=np.int8),
-            content=np.asarray(targets["content"], dtype=np.int8),
-            surface_valid=np.asarray(targets["surface_valid"], dtype=bool),
+
+def _open_dataset(root):
+    root = Path(root).resolve()
+    if not root.is_dir():
+        raise FileNotFoundError(f"Missing dataset root directory: {root}")
+    if (root / INCOMPLETE_MARKER).exists():
+        raise ValueError(f"Dataset is incomplete: {root / INCOMPLETE_MARKER}")
+    manifest_path = root / "dataset.json"
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f"Missing dataset manifest: {manifest_path}")
+    manifest = _read_json(manifest_path)
+    try:
+        config = validate_manifest(manifest)
+    except ValueError as exc:
+        raise ValueError(f"Invalid dataset manifest {manifest_path}: {exc}") from exc
+    return root, manifest, config
+
+
+def _split_inventory(directory, count):
+    if not directory.is_dir():
+        return (), [(None, None, FileNotFoundError(f"Missing dataset split directory: {directory}"))]
+    actual = {path.name for path in directory.iterdir() if path.is_dir()}
+    indices = set()
+    extra = []
+    for name in actual:
+        if name.isascii() and name.isdecimal():
+            index = int(name)
+            if index < count and f"{index:06d}" == name:
+                indices.add(index)
+                continue
+        extra.append(name)
+    issues = []
+    if len(indices) != count or extra:
+        missing = list(islice((f"{index:06d}" for index in range(count) if index not in indices), 3))
+        issue = ValueError(
+            f"{directory}: expected {count} sample directories, found {len(actual)} "
+            f"(missing {missing}, unexpected {sorted(extra)[:3]})"
         )
-        return BoardSample(image, metadata)
+        issues.append((None, None, issue))
+    present = tuple(f"{index:06d}" for index in sorted(indices))
+    for sample_id in present:
+        for filename in ("annotation.json", "image.png"):
+            path = directory / sample_id / filename
+            if not path.is_file():
+                issues.append((sample_id, filename, FileNotFoundError(f"Missing required sample file: {path}")))
+    return present, issues
+
+
+def _load_metadata(directory, sample_id, split, manifest):
+    annotation_path = directory / "annotation.json"
+    annotation = _read_json(annotation_path)
+    try:
+        validate_annotation(annotation, manifest=manifest)
+    except ValueError as exc:
+        raise ValueError(f"Invalid sample annotation {annotation_path}: {exc}") from exc
+    if annotation["sample_id"] != sample_id or annotation["split"] != split:
+        raise ValueError(f"{annotation_path}: annotation identity does not match its directory")
+
+    source, targets = annotation["source"], annotation["targets"]
+    return BoardMetadata(
+        annotation=annotation,
+        x_edges=np.asarray(source["x_edges"], dtype=np.float64),
+        y_edges=np.asarray(source["y_edges"], dtype=np.float64),
+        visible=np.asarray(source["cell_states"], dtype=np.int8),
+        surface=np.asarray(targets["surface"], dtype=np.int8),
+        content=np.asarray(targets["content"], dtype=np.int8),
+        surface_valid=np.asarray(targets["surface_valid"], dtype=bool),
+    )
+
+
+def _load_board(directory, metadata):
+    expected_size = tuple(metadata.annotation["source"]["image_size"])
+    return BoardSample(_read_rgb_png(directory / "image.png", expected_size), metadata)

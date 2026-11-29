@@ -1,3 +1,8 @@
+from copy import deepcopy
+import json
+
+import numpy as np
+from PIL import Image
 import pytest
 
 from cell_recognition.dataset.sampling_config import preset
@@ -69,3 +74,48 @@ def set_targets():
         annotation["targets"] = {name: getattr(labels, name).tolist()
                                  for name in ("surface", "content", "surface_valid")}
     return encode
+
+
+@pytest.fixture
+def completed_dataset(tmp_path, records, set_targets):
+    manifest, first = records
+    config = preset("smoke", train=2, val=0, test=0)
+    digest = config_fingerprint(config)
+    manifest.update(sampling_config=config.to_dict(), config_sha256=digest)
+    first["config_sha256"] = digest
+    first["source"]["opened_surfaces"] = None
+    set_targets(first)
+
+    second = deepcopy(first)
+    second["sample_id"] = "000001"
+    second["source"].update(
+        board_id="board-" + "c" * 64, game_state_id="state-" + "d" * 64,
+        status="new", rows=5, columns=6, image_size=[118, 98],
+        x_edges=[0, 19, 39, 59, 79, 99, 118], y_edges=[0, 19, 39, 59, 79, 98],
+        cell_states=[[9] * 6 for _ in range(5)], opened_surfaces=[[False] * 6 for _ in range(5)],
+    )
+    second["source"]["rendering"]["native_size"] = [118, 98]
+    second["provenance"].update(
+        board_category="random_small", requested_pitch=20, progress_category=None,
+        requested_progress=0, realized_progress=0, mine_count=4, elapsed_seconds=0,
+        generation_mode="normal", target_category=None, target_position=None, target_observed=None,
+        requested_question_marks=0, visible_question_marks=0,
+    )
+    set_targets(second)
+
+    for split in ("train", "val", "test"):
+        (tmp_path / split).mkdir()
+    (tmp_path / "dataset.json").write_text(json.dumps(manifest), encoding="utf-8")
+    images = {}
+    # Use reverse creation order to exercise deterministic discovery.
+    for annotation in (second, first):
+        sample_id = annotation["sample_id"]
+        sample = tmp_path / "train" / sample_id
+        sample.mkdir()
+        width, height = annotation["source"]["image_size"]
+        samples = np.arange(width * height * 3, dtype=np.uint32)
+        rgb = ((samples * 7 + int(sample_id)) % 256).astype(np.uint8).reshape(height, width, 3)
+        Image.fromarray(rgb).save(sample / "image.png", format="PNG")
+        (sample / "annotation.json").write_text(json.dumps(annotation), encoding="utf-8")
+        images[sample_id] = rgb
+    return tmp_path, manifest, first, images
