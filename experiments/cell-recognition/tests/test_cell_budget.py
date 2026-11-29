@@ -78,3 +78,19 @@ def test_cell_budget_loader_packs_complete_boards(completed_dataset):
     assert len(loader) == 1
     assert packed.board_offsets.tolist() == [0, 81, 111]
     assert [metadata.sample_id for metadata in packed.metadata] == ["000000", "000001"]
+
+
+def test_context_evaluation_keeps_oversized_boards_complete(completed_dataset):
+    from cell_recognition.models import BoardContextNet
+    from cell_recognition.training import evaluate_epoch
+    dataset = TorchBoardDataset(BoardDataset(completed_dataset[0], "train"))
+    loader = make_board_loader(dataset, cell_budget=20, shuffle=False)
+    batches = list(loader)
+    assert [batch.board_offsets.tolist() for batch in batches] == [[0, 81], [0, 30]]
+    model = BoardContextNet()
+    observed = []
+    hook = model.register_forward_pre_hook(lambda _model, args: observed.append(args[1].tolist()))
+    result = evaluate_epoch(model, batches, device="cpu")
+    hook.remove()
+    assert observed == [[0, 81], [0, 30]]
+    assert result.supervised_cells == 111 and result.num_boards == 2

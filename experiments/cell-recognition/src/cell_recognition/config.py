@@ -8,7 +8,7 @@ import tomllib
 
 from .data.sampler import DEFAULT_CELL_BUDGET, DEFAULT_SEED
 from .models import ModelSpec
-from .models.architecture import DUAL_HEAD_ARCHITECTURE
+from .models.architecture import BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE
 
 _MODEL_DEFAULTS = ModelSpec()
 SELECTION_METRIC = "validation_mean_loss"
@@ -44,11 +44,12 @@ class TrainingConfig:
 
     def __post_init__(self) -> None:
         spec = self.model_spec
-        selection = DUAL_SELECTION_METRIC if self.architecture == DUAL_HEAD_ARCHITECTURE else SELECTION_METRIC
+        dual_architecture = self.architecture in (DUAL_HEAD_ARCHITECTURE, BOARD_CONTEXT_ARCHITECTURE)
+        selection = DUAL_SELECTION_METRIC if dual_architecture else SELECTION_METRIC
         if self.selection_metric is None:
             object.__setattr__(self, "selection_metric", selection)
         if self.device is None:
-            object.__setattr__(self, "device", "auto" if self.architecture == DUAL_HEAD_ARCHITECTURE else "cpu")
+            object.__setattr__(self, "device", "auto" if dual_architecture else "cpu")
         for name, minimum in (("epochs", 1), ("workers", 0), ("cell_budget", 1), ("seed", 0),
                               ("extraction_height", 1), ("extraction_width", 1)):
             value = getattr(self, name)

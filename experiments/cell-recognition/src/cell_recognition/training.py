@@ -17,6 +17,7 @@ from .labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES, valid_sur
 from .decoding import decode_visible
 from .losses import dual_head_cross_entropy
 from .models.dual_head import DualHeadOutput
+from .models.board_context import BoardContextNet
 from .metrics import BoardMetrics, BoardResult, ClassificationMetrics, VisibleMetricsAccumulator
 
 
@@ -150,10 +151,18 @@ class DetailedPredictions:
     invalid_mass: Tensor | None = None
 
 
+def _forward_batch(model: nn.Module, batch: PackedBoardBatch, device: torch.device) -> Tensor | DualHeadOutput:
+    """Use complete packed boards for context models; pass no supervision to the model."""
+    images = batch.images.to(device)
+    if isinstance(model, BoardContextNet):
+        return model(images, batch.board_offsets, batch.extraction_valid)
+    return model(images)
+
+
 def detailed_predictions(model: nn.Module, batch: PackedBoardBatch, *, device: str | torch.device) -> DetailedPredictions:
     """Run one explicit packed batch without retaining full-dataset predictions."""
     with torch.inference_mode():
-        output = model(batch.images.to(select_device(device)))
+        output = _forward_batch(model, batch, select_device(device))
         if isinstance(output, DualHeadOutput):
             decoded = decode_visible(output)
             return DetailedPredictions(decoded.visible_predictions.cpu(), output.surface_logits.argmax(-1).cpu(),
@@ -196,7 +205,7 @@ def _run_epoch(
         if optimizer is not None:
             optimizer.zero_grad(set_to_none=True)
         try:
-            output = model(batch.images.to(device))
+            output = _forward_batch(model, batch, device)
             dual = isinstance(output, DualHeadOutput)
             if is_dual is not None and dual != is_dual:
                 raise ValueError("Model changed output type within an epoch")

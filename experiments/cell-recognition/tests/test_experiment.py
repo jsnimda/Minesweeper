@@ -331,3 +331,106 @@ def test_dual_checkpoint_selection_uses_visible_nll_and_failure_preserves_files(
     with pytest.raises(FloatingPointError, match="validation failed"):
         run_experiment(replace(config, epochs=3), resume=True, progress=None)
     assert original == {name: (path / name).read_bytes() for name in original}
+
+
+def test_board_context_config_registry_and_template(tmp_path):
+    from cell_recognition.config import DUAL_SELECTION_METRIC
+    from cell_recognition.models import BoardContextNet, create_model
+    from cell_recognition.models.architecture import BOARD_CONTEXT_ARCHITECTURE
+    template = TEMPLATE.with_name("board_context.toml")
+    config = load_config(template)
+    assert BOARD_CONTEXT_ARCHITECTURE == "board-context-net-v1" == config.architecture
+    assert Path(config.dataset_root) == template.parents[1] / "datasets" / "development"
+    assert Path(config.run_dir) == template.parents[1] / "runs" / "development_board_context"
+    assert (config.epochs, config.cell_budget, config.seed, config.workers, config.device) == (50, 2048, 42, 0, "auto")
+    assert (config.optimizer, config.learning_rate, config.weight_decay, config.precision) == ("adamw", 0.001, 0.0001, "fp32")
+    assert config.selection_metric == DUAL_SELECTION_METRIC
+    direct = TrainingConfig(tmp_path / "dataset", tmp_path / "run", architecture=BOARD_CONTEXT_ARCHITECTURE)
+    assert direct.selection_metric == DUAL_SELECTION_METRIC and direct.device == "auto"
+    model = create_model(config.model_spec)
+    assert isinstance(model, BoardContextNet)
+    assert sum(p.numel() for p in model.parameters()) == 148000
+    for change in ({"input_width": 16}, {"embedding_dim": 32}, {"output_taxonomy": "other"},
+                   {"selection_metric": "validation_mean_loss"}):
+        with pytest.raises(ValueError):
+            replace(config, **change)
+
+
+def test_board_context_checkpoint_load_resume_and_compatibility(experiment_config):
+    from cell_recognition.config import DUAL_SELECTION_METRIC
+    from cell_recognition.data import collate_boards
+    from cell_recognition.models import BoardContextNet, ModelSpec
+    from cell_recognition.models.architecture import BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE
+    config = replace(experiment_config, architecture=BOARD_CONTEXT_ARCHITECTURE, selection_metric=DUAL_SELECTION_METRIC)
+    first = run_experiment(config, progress=None)
+    directory = Path(config.run_dir)
+    last, best = (read_checkpoint(directory / name) for name in ("last.pt", "best.pt"))
+    assert last["architecture"] == BOARD_CONTEXT_ARCHITECTURE and last["selection_metric"] == DUAL_SELECTION_METRIC
+    assert best["best_metric"] == first.history[0]["validation"]["visible_nll"]
+    assert last["optimizer_state"]["state"] and last["rng_state"]
+    batch = collate_boards([TorchBoardDataset(BoardDataset(config.dataset_root, "val"))[0]])
+    source = Path(config.dataset_root)
+    moved = source.with_name("moved_context_dataset")
+    source.rename(moved)
+    try:
+        loaded = load_model_from_checkpoint(directory / "best.pt", device="cpu", expected_spec=config.model_spec)
+        assert isinstance(loaded.model, BoardContextNet)
+        assert loaded.metadata["labels"] == last["labels"]
+        with torch.inference_mode():
+            expected = first.model(batch.images, batch.board_offsets, batch.extraction_valid)
+            actual = loaded.model(batch.images, batch.board_offsets, batch.extraction_valid)
+        for x, y in zip(expected, actual, strict=True):
+            torch.testing.assert_close(x, y)
+        with pytest.raises(ValueError, match="architecture"):
+            load_model_from_checkpoint(directory / "best.pt", device="cpu", expected_spec=ModelSpec())
+        with pytest.raises(ValueError, match="architecture"):
+            load_model_from_checkpoint(directory / "best.pt", device="cpu",
+                                       expected_spec=ModelSpec(architecture=DUAL_HEAD_ARCHITECTURE))
+        damaged = {**best, "model_state": {k: v for k, v in best["model_state"].items() if k != "context_projection.0.bias"}}
+        torch.save(damaged, directory / "invalid.pt")
+        with pytest.raises(RuntimeError, match="context_projection"):
+            load_model_from_checkpoint(directory / "invalid.pt", device="cpu")
+    finally:
+        moved.rename(source)
+    for architecture, criterion in ((ModelSpec().architecture, "validation_mean_loss"),
+                                    (DUAL_HEAD_ARCHITECTURE, DUAL_SELECTION_METRIC)):
+        with pytest.raises(ValueError, match="Resume configuration differs"):
+            run_experiment(replace(config, architecture=architecture, selection_metric=criterion, epochs=2),
+                           resume=True, progress=None)
+    resumed = run_experiment(replace(config, epochs=2), resume=True, progress=None)
+    assert resumed.resumed_from_epoch == 1 and resumed.history[:1] == first.history
+    assert resumed.optimizer_updates > first.optimizer_updates
+    assert resumed.best_epoch == min(range(1, 3), key=lambda i: resumed.history[i-1]["validation"]["visible_nll"])
+    state = read_checkpoint(directory / "last.pt")
+    assert state["epoch"] == 2 and state["optimizer_updates"] == resumed.optimizer_updates
+    assert state["optimizer_state"]["state"]
+    for key, saved in last["optimizer_state"]["state"].items():
+        assert state["optimizer_state"]["state"][key]["step"].item() > saved["step"].item()
+
+
+def test_board_context_selection_and_failed_epoch_protects_checkpoints(experiment_config, monkeypatch):
+    from cell_recognition.config import DUAL_SELECTION_METRIC
+    from cell_recognition.models import BoardContextNet
+    from cell_recognition.models.architecture import BOARD_CONTEXT_ARCHITECTURE
+    evaluate = training.evaluate_epoch
+    def controlled(model, batches, *, device, epoch):
+        result = evaluate(model, batches, device=device, epoch=epoch)
+        diagnostic = replace(result.dual, visible_nll={1: 2., 2: 1.}[epoch],
+                             combined_objective={1: 1., 2: 2.}[epoch])
+        return replace(result, dual=diagnostic)
+    monkeypatch.setattr(training, "evaluate_epoch", controlled)
+    config = replace(experiment_config, architecture=BOARD_CONTEXT_ARCHITECTURE,
+                     selection_metric=DUAL_SELECTION_METRIC, epochs=2)
+    result = run_experiment(config, progress=None)
+    path = Path(config.run_dir)
+    assert result.best_epoch == read_checkpoint(path / "best.pt")["epoch"] == 2
+    names = ("last.pt", "best.pt", "history.json", "resolved_config.json")
+    before = {name: (path / name).read_bytes() for name in names}
+    original_forward = BoardContextNet.forward
+    def bad_logits(self, images, offsets, valid):
+        output = original_forward(self, images, offsets, valid)
+        return type(output)(output.surface_logits * float("nan"), output.content_logits)
+    monkeypatch.setattr(BoardContextNet, "forward", bad_logits)
+    with pytest.raises(FloatingPointError, match=r"Nonfinite logits.*epoch 3, batch 1"):
+        run_experiment(replace(config, epochs=3), resume=True, progress=None)
+    assert before == {name: (path / name).read_bytes() for name in names}

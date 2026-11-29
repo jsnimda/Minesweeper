@@ -358,3 +358,88 @@ def test_dual_nonfinite_logits_fail_before_update():
     with pytest.raises(FloatingPointError, match=r"Nonfinite logits.*epoch 7, batch 1 \(train/bad\)"):
         train_epoch(model, [batch], optimizer, device="cpu", epoch=7)
     assert not optimizer.state
+
+
+def test_shared_forward_dispatch_uses_complete_boards_without_labels():
+    from cell_recognition.models import BoardContextNet, DualHeadCellCNN
+    from cell_recognition.training import detailed_predictions
+
+    first = _board("a", [[HIDDEN, EMPTY]], split="val")
+    second = _board("b", [[EMPTY], [HIDDEN], [ONE]], split="val")
+    boards = [replace(board, images=board.images.expand(-1, -1, 32, 32).contiguous())
+              for board in (first, second)]
+    batch = collate_boards(boards)
+    for model in (IndependentCellCNN(), DualHeadCellCNN(), BoardContextNet()):
+        model.eval()
+        captured = []
+        hook = model.register_forward_pre_hook(lambda _model, args: captured.append(args))
+        evaluate_epoch(model, [batch], device="cpu")
+        detailed_predictions(model, batch, device="cpu")
+        hook.remove()
+        assert len(captured) == 2
+        for args in captured:
+            assert len(args) == (3 if isinstance(model, BoardContextNet) else 1)
+            torch.testing.assert_close(args[0], batch.images)
+            if isinstance(model, BoardContextNet):
+                torch.testing.assert_close(args[1], batch.board_offsets)
+                torch.testing.assert_close(args[2], batch.extraction_valid)
+
+
+def test_board_context_training_evaluation_and_detailed_reconstruction():
+    from cell_recognition.models import BoardContextNet
+    from cell_recognition.training import detailed_predictions
+    first = _board("a", [[HIDDEN, EMPTY]], split="val")
+    second = _board("b", [[EMPTY], [HIDDEN], [ONE]], split="val")
+    boards = []
+    for board in (first, second):
+        n = board.images.shape[0]
+        boards.append(replace(board, images=board.images.expand(-1, -1, 32, 32).contiguous(),
+                              surface=torch.ones(n, dtype=torch.long), surface_valid=torch.ones(n, dtype=torch.bool)))
+    batch = collate_boards(boards)
+    model = BoardContextNet()
+    with torch.no_grad():
+        model.context_projection[0].bias.fill_(0.1)
+    before = {name: p.detach().clone() for name, p in model.named_parameters()}
+    result = train_epoch(model, [batch], make_optimizer(model), device="cpu")
+    assert result.optimizer_updates == 1 and result.dual.content_count == 5
+    for module in (model.encoder, model.context_projection, model.surface_head, model.content_head):
+        assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in module.parameters())
+    assert any(not torch.equal(p, before[name]) for name, p in model.named_parameters()
+               if name.startswith("context_projection."))
+    assert any(not torch.equal(p, before[name]) for name, p in model.named_parameters()
+               if name.startswith("encoder."))
+    model.eval()
+    evaluation = evaluate_epoch(model, [batch], device="cpu")
+    assert evaluation.dual.surface_count == evaluation.dual.content_count == 5
+    assert evaluation.visible_nll >= 0 and 0 <= evaluation.dual.mean_invalid_mass <= 1
+    assert sum(sum(row) for row in evaluation.classification.confusion) == 5
+    details = detailed_predictions(model, batch, device="cpu")
+    assert batch.reconstruct_board(details.visible, 0).shape == (1, 2)
+    assert batch.reconstruct_board(details.surface, 1).shape == (3, 1)
+    assert batch.reconstruct_board(details.invalid_mass, 1).shape == (3, 1)
+    alone = detailed_predictions(model, collate_boards([boards[0]]), device="cpu")
+    torch.testing.assert_close(details.visible[:2], alone.visible)
+    torch.testing.assert_close(details.invalid_mass[:2], alone.invalid_mass, rtol=1e-5, atol=1e-6)
+
+
+def test_board_context_empty_board_failure_has_batch_context():
+    from cell_recognition.models import BoardContextNet
+    board = _board("empty", [[HIDDEN]], valid=[False], split="train")
+    board = replace(board, images=board.images.expand(-1, -1, 32, 32).contiguous())
+    model = BoardContextNet()
+    optimizer = make_optimizer(model)
+    with pytest.raises(ValueError, match=r"Board 0.*no extraction-valid.*epoch 7, batch 1 \(train/empty\)"):
+        train_epoch(model, [collate_boards([board])], optimizer, device="cpu", epoch=7)
+    assert not optimizer.state
+
+
+def test_board_context_nonfinite_gradients_fail_before_update():
+    from cell_recognition.models import BoardContextNet
+    board = _board("bad-gradient", [[HIDDEN, EMPTY]], split="train")
+    board = replace(board, images=board.images.expand(-1, -1, 32, 32).contiguous())
+    model = BoardContextNet()
+    model.context_projection[0].weight.register_hook(lambda grad: torch.full_like(grad, float("inf")))
+    optimizer = make_optimizer(model)
+    with pytest.raises(FloatingPointError, match=r"Nonfinite gradients.*epoch 7, batch 1 \(train/bad-gradient\)"):
+        train_epoch(model, [collate_boards([board])], optimizer, device="cpu", epoch=7)
+    assert not optimizer.state
