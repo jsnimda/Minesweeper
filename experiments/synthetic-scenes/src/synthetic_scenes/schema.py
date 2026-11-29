@@ -8,6 +8,7 @@ from typing import Annotated, Literal, NotRequired, TypedDict
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, ValidationInfo, field_validator, model_validator
 
 from .minesweeper.geometry import validate_zoom
+from .minesweeper.palette import BoardPalette
 
 
 Seed = StrictInt | StrictFloat | StrictStr | bytes | bytearray | None
@@ -96,6 +97,7 @@ class GameAppearance(SceneModel):
     font_scale: Annotated[StrictFloat, Field(ge=.3, le=.9)] = .72
     bold: StrictBool = True
     digit_palette: tuple[StrictStr, StrictStr, StrictStr, StrictStr, StrictStr, StrictStr, StrictStr, StrictStr] | None = None
+    palette_override: BoardPalette | None = None
     # The renderer ignores boundary_ratio for non-Google styles.
     boundary_ratio: Annotated[StrictFloat, Field(ge=0, le=.25)] = .08
     mine_variant: Literal['classic', 'flower'] = 'classic'
@@ -125,6 +127,8 @@ class GameAppearance(SceneModel):
             raise ValueError(f'Unknown theme {self.theme!r} for {self.style}')
         if self.mine_variant == 'flower' and self.style != 'windows7':
             raise ValueError('Flower variant is only supported by windows7')
+        if self.palette_override is not None:
+            self.palette_override.validate_style(self.style)
         return self
 
 

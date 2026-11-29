@@ -10,7 +10,7 @@ def color(value: str):
 
 
 def mix(a: str, b: str, t: float) -> str:
-    """Interpolate two RGB colors in channel space."""
+    """Blend encoded RGB channels directly, rounding half to even."""
     first = bytes.fromhex(a.lstrip('#'))
     second = bytes.fromhex(b.lstrip('#'))
     channels = [round(x + (y - x) * t) for x, y in zip(first, second)]

@@ -1,4 +1,4 @@
-from ..drawing import rect, polygon
+from ..drawing import mix, rect, polygon
 
 BEVEL_RATIO = .125
 THEMES = {
@@ -9,8 +9,24 @@ THEMES = {
 }
 
 
-def draw_surface(canvas,x,y,s,opened,row,col,theme,neighbors):
-    face, highlight, shadow = THEMES[theme]
+def resolve_palette(override):
+    return {
+        'covered_face': override.covered,
+        'covered_highlight': mix(override.covered, '#ffffff', .40),
+        'covered_edge': override.covered_edge or mix(override.covered, '#000000', .35),
+        'revealed_face': override.revealed,
+        'revealed_edge': override.revealed_edge or mix(override.revealed, '#000000', .27),
+    }
+
+
+def draw_surface(canvas, x, y, s, opened, row, col, theme, neighbors, *, palette=None):
+    if palette is None:
+        face, highlight, shadow = THEMES[theme]
+    elif opened:
+        face, shadow = palette['revealed_face'], palette['revealed_edge']
+    else:
+        face = palette['covered_face']
+        highlight, shadow = palette['covered_highlight'], palette['covered_edge']
     if opened:
         rect(canvas,x,y,s,s,shadow)
         t=s/16

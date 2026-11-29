@@ -10,18 +10,39 @@ THEMES = {
 }
 
 
-def draw_surface(canvas, x, y, s, opened, row, col, theme, neighbors):
-    hidden, revealed = THEMES[theme]
-    palette = revealed if opened else hidden
-    rect(canvas, x, y, s, s, palette[(row + col) % 2])
+def _alternate(base):
+    darker = mix(base, '#000000', .12)
+    return darker if darker != base else mix(base, '#ffffff', .12)
 
 
-def draw_boundary(canvas, x, y, s, theme, neighbors, ratio):
+def resolve_palette(override):
+    covered_alt = override.covered_alt or _alternate(override.covered)
+    revealed_alt = override.revealed_alt or _alternate(override.revealed)
+    return {
+        'covered': [override.covered, covered_alt],
+        'revealed': [override.revealed, revealed_alt],
+        'boundary': override.boundary or mix(covered_alt, '#000000', .17),
+    }
+
+
+def draw_surface(canvas, x, y, s, opened, row, col, theme, neighbors, *, palette=None):
+    if palette is None:
+        hidden, revealed = THEMES[theme]
+        colors = revealed if opened else hidden
+    else:
+        colors = palette['revealed' if opened else 'covered']
+    rect(canvas, x, y, s, s, colors[(row + col) % 2])
+
+
+def draw_boundary(canvas, x, y, s, theme, neighbors, ratio, *, palette=None):
     """Draw a thin strip inside a covered cell beside each opened neighbor."""
     if ratio == 0:
         return
-    hidden, _ = THEMES[theme]
-    shade = mix(hidden[1], '#000000', .17)
+    if palette is None:
+        hidden, _ = THEMES[theme]
+        shade = mix(hidden[1], '#000000', .17)
+    else:
+        shade = palette['boundary']
     t = s * ratio
     if neighbors['top']:
         rect(canvas, x, y, s, t, shade)

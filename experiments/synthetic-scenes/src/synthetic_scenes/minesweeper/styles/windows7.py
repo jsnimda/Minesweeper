@@ -37,14 +37,26 @@ def lighting(row, col):
     return min(1., .15 + .65 * band * falloff + .18 * falloff)
 
 
-def _glass_body(canvas, x, y, s, tone):
+def resolve_palette(override):
+    return {
+        'dark': mix(override.covered, '#000000', .24),
+        'light': mix(override.covered, '#ffffff', .16),
+        'edge': override.covered_edge or mix(override.covered, '#000000', .40),
+        'opened_dark': mix(override.revealed, '#000000', .15),
+        'opened_light': mix(override.revealed, '#ffffff', .13),
+        'opened_edge': override.revealed_edge or mix(override.revealed, '#000000', .25),
+        'glass_shadow': '#000000',
+    }
+
+
+def _glass_body(canvas, x, y, s, tone, shadow='#141c37'):
     inset = .10 * s
     bounds = skia.Rect.MakeXYWH(x + inset, y + inset, s - 2*inset, s - 2*inset)
     radius = .075 * s
     shader = skia.GradientShader.MakeLinear(
         [skia.Point(x, y), skia.Point(x + s, y + s)],
         [color(mix(tone, '#ffffff', .33)), color(tone),
-         color(mix(tone, '#141c37', .23))],
+         color(mix(tone, shadow, .23))],
         [0., .43, 1.],
     )
     paint = skia.Paint(AntiAlias=True)
@@ -70,26 +82,29 @@ def _hidden(canvas, x, y, s, palette, light):
                  mix(tone, '#ffffff', .35))
     rounded_rect(canvas, x+.055*s, y+.055*s, .89*s, .89*s, .08*s,
                  mix(tone, palette['edge'], .36))
-    _glass_body(canvas, x, y, s, tone)
+    _glass_body(canvas, x, y, s, tone, palette.get('glass_shadow', '#141c37'))
     rounded_rect(canvas, x+.14*s, y+.13*s, .68*s, .027*s, .013*s,
                  mix(tone, '#ffffff', .55))
 
 
 def _opened(canvas, x, y, s, palette, light, neighbors):
     tone = mix(palette['opened_dark'], palette['opened_light'], light)
-    rect(canvas, x, y, s, s, mix(palette['edge'], tone, .62))
+    opened_edge = palette.get('opened_edge')
+    edge = palette['edge'] if opened_edge is None else opened_edge
+    rect(canvas, x, y, s, s, mix(edge, tone, .62) if opened_edge is None else opened_edge)
     rect(canvas, x+.026*s, y+.026*s, .948*s, .948*s, mix(tone, '#ffffff', .65))
     gradient(canvas, x+.075*s, y+.075*s, .85*s, .85*s,
              mix(tone, '#ffffff', .23), tone)
     # Only covered neighbors cast a shadow; not the outer board edge.
     if neighbors.get('top_covered', False):
-        gradient(canvas, x, y, s, .14*s, mix(tone, palette['edge'], .38), tone)
+        gradient(canvas, x, y, s, .14*s, mix(tone, edge, .38), tone)
     if neighbors.get('left_covered', False):
-        rect(canvas, x, y, .055*s, s, mix(tone, palette['edge'], .30))
+        rect(canvas, x, y, .055*s, s, mix(tone, edge, .30))
 
 
-def draw_surface(canvas, x, y, s, opened, row, col, theme, neighbors):
-    palette = THEMES[theme]
+def draw_surface(canvas, x, y, s, opened, row, col, theme, neighbors, *, palette=None):
+    if palette is None:
+        palette = THEMES[theme]
     light = lighting(row, col)
     if opened:
         _opened(canvas, x, y, s, palette, light, neighbors)

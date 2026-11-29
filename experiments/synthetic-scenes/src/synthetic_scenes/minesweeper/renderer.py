@@ -6,6 +6,7 @@ from ..image_conversion import image_to_pillow
 from .board import CellState, get_visible_cells
 from .geometry import cell_gap, effective_cell_size, measure_grid
 from .drawing import font_for, line, rect, text
+from .palette import BoardPalette
 from .symbols import draw_flag, draw_mine
 from .styles import classic, google, microsoft, windows7
 
@@ -62,32 +63,32 @@ def _neighbors(opened, row, col):
 
 
 def _draw_content(canvas, x, y, size, state, font, palette, mine_under_flag,
-                  style, mine_variant):
+                  style, mine_variant, symbols):
     """Draw symbols independently of the cell surface."""
     if state == CellState.EXPLODED_MINE:
         inset = size * .04
-        rect(canvas, x + inset, y + inset, size - 2*inset, size - 2*inset, '#e45b50')
+        rect(canvas, x + inset, y + inset, size - 2*inset, size - 2*inset,
+             symbols.get('exploded_fill', '#e45b50'))
 
     if 1 <= state <= 8:
         text(canvas, str(state), x + size/2, y + size/2, font, palette[state - 1])
     elif state == CellState.QUESTION_MARK:
-        # Center the marker like a digit, using the style's dark digit ink.
-        text(canvas, '?', x + size/2, y + size/2, font, palette[6])
+        text(canvas, '?', x + size/2, y + size/2, font, symbols.get('question_mark', palette[6]))
     elif state == CellState.FLAG:
         if mine_under_flag:
-            draw_mine(canvas, x, y, size, style, mine_variant)
-        draw_flag(canvas, x, y, size, style)
+            draw_mine(canvas, x, y, size, style, mine_variant, body=symbols.get('mine_body'))
+        draw_flag(canvas, x, y, size, style, fill=symbols.get('flag_fill'), ink=symbols.get('flag_ink'))
     elif state in (CellState.MINE, CellState.EXPLODED_MINE, CellState.WRONG_FLAG):
-        draw_mine(canvas, x, y, size, style, mine_variant)
+        draw_mine(canvas, x, y, size, style, mine_variant, body=symbols.get('mine_body'))
         if state == CellState.WRONG_FLAG:
-            _draw_wrong_flag(canvas, x, y, size)
+            _draw_wrong_flag(canvas, x, y, size, symbols.get('wrong_flag_cross', '#ee2222'))
 
 
-def _draw_wrong_flag(canvas, x, y, size):
+def _draw_wrong_flag(canvas, x, y, size, ink):
     left, right = x + .2*size, x + .8*size
     top, bottom = y + .2*size, y + .8*size
-    line(canvas, (left, top), (right, bottom), '#ee2222', size*.065)
-    line(canvas, (right, top), (left, bottom), '#ee2222', size*.065)
+    line(canvas, (left, top), (right, bottom), ink, size*.065)
+    line(canvas, (right, top), (left, bottom), ink, size*.065)
 
 
 def _axis_edges(count, pitch, gap):
@@ -113,6 +114,7 @@ def render_board(
     font_scale=.72,
     bold=True,
     digit_palette=None,
+    palette_override=None,
     boundary_ratio=.08,
     mine_variant='classic',
     cell_details=True,
@@ -125,6 +127,11 @@ def render_board(
     of tile size. Zero disables it. Other styles ignore this parameter.
     Question marks use a covered surface and the style's digit typography.
     They are a procedural extension wherever the reference game lacks them.
+
+    palette_override replaces the grid's covered and revealed base colors
+    and optionally selected paint roles. The style still controls drawing
+    geometry and lighting. Digit overrides retain their existing precedence.
+    The question mark follows digit 7 ink unless explicitly overridden.
     """
     size = effective_cell_size(cell_size, zoom)
     if not .3 <= font_scale <= .9:
@@ -146,6 +153,15 @@ def render_board(
     if len(palette) != 8:
         raise ValueError('Expected eight digit colors')
 
+    override = None
+    surfaces = None
+    symbols = {}
+    if palette_override is not None:
+        override = BoardPalette.model_validate(palette_override)
+        override.validate_style(style)
+        surfaces = module.resolve_palette(override)
+        symbols = override.symbol_overrides()
+
     # Resolve the board's visible state and geometry before drawing.
     cells = get_visible_cells(game) if visible_cells is None else visible_cells
     opened = _opened_surfaces(game, cells, style)
@@ -156,7 +172,7 @@ def render_board(
 
     surface = skia.Surface(width, height)
     canvas = surface.getCanvas()
-    background = module.background_color() if style == 'microsoft' else skia.ColorWHITE
+    background = module.background_color(palette=surfaces) if style == 'microsoft' else skia.ColorWHITE
     canvas.clear(background)
     font = font_for(font_family, size*font_scale, bold)
 
@@ -169,11 +185,11 @@ def render_board(
             is_open = bool(opened[row, col])
             neighbors = _neighbors(opened, row, col)
 
-            module.draw_surface(canvas, x, y, size, is_open, row, col, theme, neighbors)
+            module.draw_surface(canvas, x, y, size, is_open, row, col, theme, neighbors, palette=surfaces)
             if style == 'google' and not is_open:
-                google.draw_boundary(canvas, x, y, size, theme, neighbors, boundary_ratio)
+                google.draw_boundary(canvas, x, y, size, theme, neighbors, boundary_ratio, palette=surfaces)
             if style == 'microsoft' and state == CellState.FLAG:
-                microsoft.draw_flag_surface(canvas, x, y, size)
+                microsoft.draw_flag_surface(canvas, x, y, size, palette=surfaces)
 
             mine_under_flag = (
                 style == 'windows7'
@@ -181,7 +197,7 @@ def render_board(
                 and game['board'][row, col] == -1
             )
             _draw_content(canvas, x, y, size, state, font, palette, mine_under_flag,
-                          style, mine_variant)
+                          style, mine_variant, symbols)
 
     # Keep annotations independent of the CNN's eventual label scheme.
     parameters = {
@@ -202,6 +218,13 @@ def render_board(
     }
     if style == 'google':
         parameters['boundary_ratio'] = boundary_ratio
+    if override is not None:
+        parameters['palette_override'] = override.model_dump(exclude_none=True)
+        parameters['effective_palette'] = {
+            'surfaces': surfaces,
+            'symbol_overrides': symbols,
+            'question_mark': symbols.get('question_mark', palette[6]),
+        }
 
     metadata = {
         'boxes': {'grid': (0, 0, width, height)},

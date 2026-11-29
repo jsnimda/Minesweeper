@@ -1,6 +1,6 @@
 """Procedural approximation of Microsoft Minesweeper Modern theme."""
 import skia
-from ..drawing import color
+from ..drawing import color, mix
 
 THEMES = {
     'default': ('#8ce4ff', '#379ee7'),
@@ -9,8 +9,25 @@ THEMES = {
 }
 
 
-def background_color():
-    return color('#30363c')
+def resolve_palette(override):
+    flag = override.flag_surface or mix(override.covered, '#ffe78b', .35)
+    midpoint = mix(override.covered, override.revealed, .5)
+    return {
+        'covered_center': override.covered,
+        'covered_rim': mix(override.covered, '#000000', .22),
+        'covered_outline': override.covered_edge or mix(override.covered, '#000000', .40),
+        'revealed_center': override.revealed,
+        'revealed_rim': mix(override.revealed, '#000000', .20),
+        'revealed_outline': override.revealed_edge or mix(override.revealed, '#000000', .35),
+        'flag_center': flag,
+        'flag_rim': mix(flag, '#000000', .22),
+        'flag_outline': mix(flag, '#000000', .40),
+        'gap_background': override.gap_background or mix(midpoint, '#000000', .65),
+    }
+
+
+def background_color(*, palette=None):
+    return color('#30363c' if palette is None else palette['gap_background'])
 
 
 def _tile(canvas, x, y, s, center, edge, outline):
@@ -27,10 +44,18 @@ def _tile(canvas, x, y, s, center, edge, outline):
     canvas.drawRoundRect(inner, max(0.,radius-inset), max(0.,radius-inset), paint)
 
 
-def draw_surface(canvas,x,y,s,opened,row,col,theme,neighbors):
-    center, edge = ('#ffffff','#aeb4b9') if opened else THEMES[theme]
-    _tile(canvas,x,y,s,center,edge,'#171b20')
+def draw_surface(canvas, x, y, s, opened, row, col, theme, neighbors, *, palette=None):
+    if palette is None:
+        center, edge = ('#ffffff','#aeb4b9') if opened else THEMES[theme]
+        outline = '#171b20'
+    else:
+        role = 'revealed' if opened else 'covered'
+        center, edge, outline = (palette[f'{role}_{part}'] for part in ('center', 'rim', 'outline'))
+    _tile(canvas,x,y,s,center,edge,outline)
 
 
-def draw_flag_surface(canvas,x,y,s):
-    _tile(canvas,x,y,s,'#ffe78b','#dca82c','#59461b')
+def draw_flag_surface(canvas, x, y, s, *, palette=None):
+    if palette is None:
+        _tile(canvas,x,y,s,'#ffe78b','#dca82c','#59461b')
+    else:
+        _tile(canvas,x,y,s,palette['flag_center'],palette['flag_rim'],palette['flag_outline'])
