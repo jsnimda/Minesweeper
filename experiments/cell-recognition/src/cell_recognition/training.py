@@ -13,7 +13,7 @@ from torch.nn import functional as F
 from torch.optim import AdamW, Optimizer
 from tqdm.auto import tqdm
 
-from .data import PackedBoardBatch, TorchBoardDataset
+from .data import NativeBoardBatch, PackedBoardBatch, TorchBoardDataset, prepare_native_batch
 from .data.sampler import DEFAULT_SEED
 from .labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES, valid_surface_content_pairs
 from .decoding import decode_visible
@@ -164,6 +164,8 @@ def _forward_batch(model: nn.Module, batch: PackedBoardBatch, device: torch.devi
 def detailed_predictions(model: nn.Module, batch: PackedBoardBatch, *, device: str | torch.device) -> DetailedPredictions:
     """Run one explicit packed batch without retaining full-dataset predictions."""
     with torch.inference_mode():
+        if isinstance(batch, NativeBoardBatch):
+            batch = prepare_native_batch(batch, select_device(device))
         output = _forward_batch(model, batch, select_device(device))
         if isinstance(output, DualHeadOutput):
             decoded = decode_visible(output)
@@ -218,6 +220,8 @@ def _run_epoch(
         if optimizer is not None:
             optimizer.zero_grad(set_to_none=True)
         try:
+            if isinstance(batch, NativeBoardBatch):
+                batch = prepare_native_batch(batch, device)
             output = _forward_batch(model, batch, device)
             dual = isinstance(output, DualHeadOutput)
             if is_dual is not None and dual != is_dual:

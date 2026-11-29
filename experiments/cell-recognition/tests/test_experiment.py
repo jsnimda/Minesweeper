@@ -489,3 +489,29 @@ def test_board_context_selection_and_failed_epoch_protects_checkpoints(experimen
     with pytest.raises(FloatingPointError, match=r"Nonfinite logits.*epoch 3, batch 1"):
         run_experiment(replace(config, epochs=3), resume=True, progress=None)
     assert before == {name: (path / name).read_bytes() for name in names}
+
+
+def test_extraction_provenance_fresh_and_legacy_resume(experiment_config, monkeypatch):
+    from cell_recognition import experiment
+    from cell_recognition.checkpoints import REFERENCE_EXTRACTOR, TORCH_EXTRACTOR
+
+    config = experiment_config
+    run_experiment(config, progress=None)
+    path = Path(config.run_dir) / 'last.pt'
+    state = read_checkpoint(path)
+    assert state['extraction_implementation'] == TORCH_EXTRACTOR
+    assert load_model_from_checkpoint(path, device='cpu').metadata['extraction_implementation'] == TORCH_EXTRACTOR
+    # A checkpoint without the optional marker predates device extraction.
+    del state['extraction_implementation']
+    torch.save(state, path)
+    assert load_model_from_checkpoint(path, device='cpu').metadata['extraction_implementation'] == REFERENCE_EXTRACTOR
+    chosen = []
+    original = experiment.TorchBoardDataset
+    class RecordingReferenceDataset(original):
+        def __init__(self, *args, **kwargs):
+            chosen.append(True)
+            super().__init__(*args, **kwargs)
+    monkeypatch.setattr(experiment, 'TorchBoardDataset', RecordingReferenceDataset)
+    run_experiment(replace(config, epochs=2), resume=True, progress=None)
+    assert len(chosen) == 2
+    assert read_checkpoint(path)['extraction_implementation'] == REFERENCE_EXTRACTOR

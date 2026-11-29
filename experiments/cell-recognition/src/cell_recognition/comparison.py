@@ -12,6 +12,7 @@ from numpy.typing import NDArray
 from .labels import SURFACE_CLASSES, VISIBLE_CLASSES
 from .metrics import ClassificationMetrics, _BoardTotals, _classification_metrics
 from .dataset.schema import label_contract
+from .checkpoints import REFERENCE_EXTRACTOR
 
 
 @dataclass(frozen=True)
@@ -106,6 +107,8 @@ def check_compatibility(checkpoints: dict[str, dict], architectures: dict[str, s
         config = state.get("training_config", state["config"])
         baseline_config = first.get("training_config", first["config"])
         changed = [field for field in fields if config.get(field) != baseline_config.get(field)]
+        if state.get("extraction_implementation", REFERENCE_EXTRACTOR) != first.get("extraction_implementation", REFERENCE_EXTRACTOR):
+            changed.append("extraction_implementation")
         if state["dataset"] != first["dataset"]:
             changed.append("training_dataset_identity")
         if state.get("completed_epochs", state["epoch"]) != first.get("completed_epochs", first["epoch"]):

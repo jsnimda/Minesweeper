@@ -17,6 +17,8 @@ from .models import ModelSpec, create_model
 from .training import select_device
 
 CHECKPOINT_VERSION = 1
+REFERENCE_EXTRACTOR = "numpy-reference-v1"
+TORCH_EXTRACTOR = "torch-separable-v1"
 
 
 def _checkpoint_spec(checkpoint: dict) -> ModelSpec:
@@ -44,6 +46,8 @@ def read_checkpoint(path: str | Path) -> dict:
         raise ValueError("Checkpoint architecture differs from its resolved configuration")
     if checkpoint.get("preprocessing") != config.preprocessing:
         raise ValueError("Checkpoint extraction or preprocessing contract differs from its resolved configuration")
+    if checkpoint.get("extraction_implementation", REFERENCE_EXTRACTOR) not in (REFERENCE_EXTRACTOR, TORCH_EXTRACTOR):
+        raise ValueError("Unknown checkpoint extraction implementation")
     if checkpoint.get("selection_metric") != config.selection_metric:
         raise ValueError("Checkpoint selection metric differs from its resolved configuration")
     if checkpoint.get("kind") not in ("last", "best"):
@@ -86,6 +90,7 @@ def load_model_from_checkpoint(
     )}
     metadata["validation"] = checkpoint["history"][-1]["validation"]
     metadata["resolved_device"] = checkpoint.get("resolved_device")
+    metadata["extraction_implementation"] = checkpoint.get("extraction_implementation", REFERENCE_EXTRACTOR)
     return LoadedModel(model, spec, metadata)
 
 

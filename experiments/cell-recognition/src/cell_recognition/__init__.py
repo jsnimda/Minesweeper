@@ -1,6 +1,7 @@
 """Minesweeper cell state recognition."""
 
 from .extraction import CellExtraction, extract_cells
+from .torch_extraction import TensorCellExtraction, extract_cells_torch
 from .labels import (
     CONTENT_CLASSES,
     SURFACE_CLASSES,
@@ -16,7 +17,9 @@ __all__ = [
     "SURFACE_IGNORE_INDEX",
     "VISIBLE_CLASSES",
     "CellExtraction",
+    "TensorCellExtraction",
     "CellTargets",
     "encode_cell_targets",
     "extract_cells",
+    "extract_cells_torch",
 ]

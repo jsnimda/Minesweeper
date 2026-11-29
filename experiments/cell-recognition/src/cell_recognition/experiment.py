@@ -18,9 +18,10 @@ from torch import nn
 from torch.optim import Optimizer
 from torch.utils.data import DataLoader
 
-from .checkpoints import CHECKPOINT_VERSION, _save_checkpoint, _write_json, read_checkpoint
+from .checkpoints import (CHECKPOINT_VERSION, REFERENCE_EXTRACTOR, TORCH_EXTRACTOR,
+                          _save_checkpoint, _write_json, read_checkpoint)
 from .config import DUAL_SELECTION_METRIC, TrainingConfig
-from .data import TorchBoardDataset, make_board_loader
+from .data import NativeBoardDataset, TorchBoardDataset, make_board_loader
 from .dataset import BoardDataset
 from .dataset.schema import label_contract
 from .metrics import BoardMetrics
@@ -268,11 +269,15 @@ def run_experiment(
         state = read_checkpoint(last_path) if resume else None
         if state is not None:
             _check_resume(state, config, dataset)
+        implementation = state.get("extraction_implementation", REFERENCE_EXTRACTOR) if state else TORCH_EXTRACTOR
+        dataset_type = NativeBoardDataset if implementation == TORCH_EXTRACTOR else TorchBoardDataset
+        if progress is not None:
+            progress(f"Extraction implementation: {implementation}")
         extraction = {"output_height": config.extraction_height, "output_width": config.extraction_width}
         loader = {"cell_budget": config.cell_budget, "seed": config.seed, "workers": config.workers}
-        train = make_board_loader(TorchBoardDataset(train_source, **extraction), shuffle=config.train_shuffle, **loader)
+        train = make_board_loader(dataset_type(train_source, **extraction), shuffle=config.train_shuffle, **loader)
         validation = make_board_loader(
-            TorchBoardDataset(validation_source, **extraction), shuffle=config.validation_shuffle, **loader,
+            dataset_type(validation_source, **extraction), shuffle=config.validation_shuffle, **loader,
         )
         seed_training(config.seed)
         model = create_model(config.model_spec).to(device)
@@ -326,6 +331,7 @@ def run_experiment(
                 "best_epoch": best_epoch, "best_metric": best_metric, "selection_metric": config.selection_metric,
                 "history": history, "config": resolved, "labels": label_contract(),
                 "preprocessing": config.preprocessing, "dataset": dataset,
+                "extraction_implementation": implementation,
                 "best_model_state": best_weights, "best_config": best_config,
                 "rng_state": _rng_snapshot(device, train, validation),
                 "resolved_device": str(device), "best_resolved_device": best_device,

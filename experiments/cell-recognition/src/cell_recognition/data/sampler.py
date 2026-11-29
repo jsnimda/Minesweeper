@@ -9,6 +9,7 @@ from torch.utils.data import DataLoader, Sampler
 from ..dataset.loader import BoardDataset
 from .batch import collate_boards
 from .board import TorchBoardDataset
+from .native import NativeBoardDataset, collate_native_boards
 
 DEFAULT_CELL_BUDGET = 2048
 DEFAULT_SEED = 42
@@ -86,6 +87,7 @@ def make_board_loader(
         seed=seed,
     )
     return DataLoader(
-        dataset, batch_sampler=sampler, collate_fn=collate_boards,
+        dataset, batch_sampler=sampler,
+        collate_fn=collate_native_boards if isinstance(dataset, NativeBoardDataset) else collate_boards,
         num_workers=workers, generator=torch.Generator(device="cpu").manual_seed(seed),
     )

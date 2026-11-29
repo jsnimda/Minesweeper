@@ -155,3 +155,11 @@ def test_evaluation_identity_must_match_manifest(compatibility_inputs):
     identity = {**identity, "dataset_name": "other"}
     with pytest.raises(ValueError, match="Evaluation dataset identity"):
         check_compatibility(states, architectures, manifest, identity)
+
+
+def test_comparison_marks_distinct_extraction_implementations(compatibility_inputs):
+    checkpoints, architectures, manifest, identity = compatibility_inputs
+    checkpoints['b']['extraction_implementation'] = 'torch-separable-v1'
+    result = check_compatibility(checkpoints, architectures, manifest, identity)
+    assert not result['controlled']
+    assert 'extraction_implementation' in result['differences']['b']
