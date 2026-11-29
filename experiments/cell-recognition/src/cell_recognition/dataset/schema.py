@@ -41,6 +41,7 @@ from .sampling_config import (
 
 SCHEMA_VERSION = 1
 EVALUATION_POLICY = "synthetic_board_identity"
+INCOMPLETE_MARKER = "_INCOMPLETE"
 
 
 def label_contract() -> dict:

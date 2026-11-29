@@ -16,14 +16,13 @@ from .generation_report import GenerationReport
 from .sampler import BoardRequest, RejectedAttempt, plan_render, render_appearance, sample_request
 from .sampling_config import SPLITS, TARGET_NUMBERS, SamplingConfig, preset
 from .schema import (
-    EVALUATION_POLICY, SCHEMA_VERSION, config_fingerprint, label_contract,
+    EVALUATION_POLICY, INCOMPLETE_MARKER, SCHEMA_VERSION, config_fingerprint, label_contract,
     validate_annotation, validate_manifest,
 )
 
 
 GENERATOR_REVISION = "cell-recognition-board-export-v1"
 REPORT_NAME = "generation_report.json"
-INCOMPLETE_MARKER = "_INCOMPLETE"
 
 
 class GenerationExhaustedError(RuntimeError):
