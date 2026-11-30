@@ -30,21 +30,24 @@ def effective_cell_size(cell_size, zoom=1.0):
     return scaled_measurement(cell_size, zoom, minimum=8)
 
 
-def cell_gap(style: str, cell_size: int, *, microsoft_gap_ratio: float = .09) -> int:
+def cell_gap(style: str, cell_size: int, *, microsoft_gap_ratio: float = .09,
+             rounded_gap_ratio: float = ROUNDED_GAP_RATIO) -> int:
     if style == 'microsoft':
         return max(1, round(cell_size * microsoft_gap_ratio))
     if style == 'rounded':
-        return max(1, round(cell_size * ROUNDED_GAP_RATIO))
+        return max(1, round(cell_size * rounded_gap_ratio))
     return 0
 
 
-def measure_grid(rows, columns, style='classic', cell_size=32, zoom=1.0, *, microsoft_gap_ratio=.09):
+def measure_grid(rows, columns, style='classic', cell_size=32, zoom=1.0, *,
+                 microsoft_gap_ratio=.09, rounded_gap_ratio=ROUNDED_GAP_RATIO):
     cell_size = effective_cell_size(cell_size, zoom)
     if rows < 1 or columns < 1 or cell_size < 8:
         raise ValueError('Invalid grid dimensions or tile size')
     if style not in ('classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'):
         raise ValueError(f'Unknown style: {style}')
-    gap = cell_gap(style, cell_size, microsoft_gap_ratio=microsoft_gap_ratio)
+    gap = cell_gap(style, cell_size, microsoft_gap_ratio=microsoft_gap_ratio,
+                   rounded_gap_ratio=rounded_gap_ratio)
     pitch = cell_size + gap
     return columns * pitch - gap, rows * pitch - gap
 
@@ -57,13 +60,16 @@ def region_layout(grid_size, style, cell_size, zoom=1.0, *, tile_gap=None):
     validate_zoom(zoom)
     # Tiny zooms retain usable controls and avoid zero-sized drawing primitives.
     effective_zoom = max(0.25, zoom)
-    if style == 'microsoft' and tile_gap is not None:
+    if style in ('microsoft', 'rounded') and tile_gap is not None:
         return STYLES[style].layout(grid_size, cell_size, effective_zoom, tile_gap=tile_gap)
     return STYLES[style].layout(grid_size, cell_size, effective_zoom)
 
 
-def measure_game_region(rows, columns, style='classic', cell_size=32, zoom=1.0, *, microsoft_gap_ratio=.09):
+def measure_game_region(rows, columns, style='classic', cell_size=32, zoom=1.0, *,
+                        microsoft_gap_ratio=.09, rounded_gap_ratio=ROUNDED_GAP_RATIO):
     effective = effective_cell_size(cell_size, zoom)
-    grid_size = measure_grid(rows, columns, style, effective, microsoft_gap_ratio=microsoft_gap_ratio)
-    gap = cell_gap(style, effective, microsoft_gap_ratio=microsoft_gap_ratio)
+    grid_size = measure_grid(rows, columns, style, effective, microsoft_gap_ratio=microsoft_gap_ratio,
+                             rounded_gap_ratio=rounded_gap_ratio)
+    gap = cell_gap(style, effective, microsoft_gap_ratio=microsoft_gap_ratio,
+                   rounded_gap_ratio=rounded_gap_ratio)
     return region_layout(grid_size, style, effective, zoom, tile_gap=gap)['size']

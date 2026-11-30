@@ -116,6 +116,10 @@ class GameAppearance(SceneModel):
     microsoft_gap_ratio: Annotated[StrictFloat, Field(ge=0, le=1, allow_inf_nan=False)] = .09
     microsoft_elevation: StrictBool = False
     microsoft_elevation_ratio: Annotated[StrictFloat, Field(ge=0, lt=.5, allow_inf_nan=False)] = .05
+    # Flat and Rounded surface options are ignored by other styles.
+    flat_border_ratio: Annotated[StrictFloat, Field(gt=0, lt=1, allow_inf_nan=False)] = .025
+    rounded_gap_ratio: Annotated[StrictFloat, Field(gt=0, le=1, allow_inf_nan=False)] = .08
+    rounded_radius_ratio: Annotated[StrictFloat, Field(gt=0, le=.5, allow_inf_nan=False)] = .12
     mine_variant: Literal['classic', 'flower'] = 'classic'
 
     flag_design: Literal["classic", "triangular", "rectangular", "swallowtail", "waving", "outline"] | None = None

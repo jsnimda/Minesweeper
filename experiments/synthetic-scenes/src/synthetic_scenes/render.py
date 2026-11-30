@@ -104,6 +104,7 @@ def plan_game_windows(games, size, desktop, seed, scale=1.0):
                     spec['appearance'].get('style', 'classic'), cell,
                     _drawing_scale(spec['appearance'].get('zoom', 1.0), scale),
                     microsoft_gap_ratio=spec['appearance'].get('microsoft_gap_ratio', .09),
+                    rounded_gap_ratio=spec['appearance'].get('rounded_gap_ratio', .08),
                 )
                 w, h = window_size(content_size, style=desktop['style'], scale=scale)
             except OverflowError:

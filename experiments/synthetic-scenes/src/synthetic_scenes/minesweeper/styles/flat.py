@@ -15,7 +15,8 @@ def resolve_palette(override):
     }
 
 
-def draw_surface(canvas, x, y, s, opened, row, col, theme, neighbors, *, palette=None):
+def draw_surface(canvas, x, y, s, opened, row, col, theme, neighbors, *, palette=None,
+                 border_ratio=BORDER_RATIO):
     if palette is None:
         covered, revealed, edge = THEMES[theme]
         face = revealed if opened else covered
@@ -24,7 +25,7 @@ def draw_surface(canvas, x, y, s, opened, row, col, theme, neighbors, *, palette
         face = palette[role]
         edge = palette[f"{role}_edge"]
     # Each tile contributes half a line at each edge, including outer edges.
-    half_border = s * BORDER_RATIO / 2
+    half_border = s * border_ratio / 2
     rect(canvas, x, y, s, s, edge)
     rect(canvas, x + half_border, y + half_border,
          s - 2 * half_border, s - 2 * half_border, face)

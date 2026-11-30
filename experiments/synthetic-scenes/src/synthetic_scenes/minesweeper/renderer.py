@@ -154,6 +154,9 @@ def render_board(
     microsoft_gap_ratio=.09,
     microsoft_elevation=False,
     microsoft_elevation_ratio=.05,
+    flat_border_ratio=.025,
+    rounded_gap_ratio=.08,
+    rounded_radius_ratio=.12,
     mine_variant='classic',
     flag_design=None,
     flag_base="trapezium",
@@ -221,6 +224,12 @@ def render_board(
         raise ValueError('microsoft_elevation must be a boolean')
     if not 0 <= microsoft_elevation_ratio < .5:
         raise ValueError('microsoft_elevation_ratio must be at least 0 and less than .5')
+    if type(flat_border_ratio) not in (int, float) or not 0 < flat_border_ratio < 1:
+        raise ValueError('flat_border_ratio must be positive and less than 1')
+    if type(rounded_gap_ratio) not in (int, float) or not 0 < rounded_gap_ratio <= 1:
+        raise ValueError('rounded_gap_ratio must be positive and at most 1')
+    if type(rounded_radius_ratio) not in (int, float) or not 0 < rounded_radius_ratio <= .5:
+        raise ValueError('rounded_radius_ratio must be positive and at most .5')
 
     if mine_variant not in ('classic', 'flower'):
         raise ValueError('Unknown mine variant')
@@ -249,9 +258,11 @@ def render_board(
     cells = get_visible_cells(game) if visible_cells is None else visible_cells
     opened = _opened_surfaces(game, cells, style)
     rows, columns = cells.shape
-    gap = cell_gap(style, size, microsoft_gap_ratio=microsoft_gap_ratio)
+    gap = cell_gap(style, size, microsoft_gap_ratio=microsoft_gap_ratio,
+                   rounded_gap_ratio=rounded_gap_ratio)
     pitch = size + gap
-    width, height = measure_grid(rows, columns, style, size, microsoft_gap_ratio=microsoft_gap_ratio)
+    width, height = measure_grid(rows, columns, style, size, microsoft_gap_ratio=microsoft_gap_ratio,
+                                 rounded_gap_ratio=rounded_gap_ratio)
     flag_options = {}
     if flag_design is not None:
         flag_options = dict(
@@ -325,6 +336,12 @@ def render_board(
                 elif style == 'microsoft':
                     microsoft.draw_surface(canvas, x, y, size, is_open, row, col, theme, neighbors,
                                            palette=surfaces, draw_outline=not elevate)
+                elif style == 'flat':
+                    flat.draw_surface(canvas, x, y, size, is_open, row, col, theme, neighbors,
+                                      palette=surfaces, border_ratio=flat_border_ratio)
+                elif style == 'rounded':
+                    rounded.draw_surface(canvas, x, y, size, is_open, row, col, theme, neighbors,
+                                         palette=surfaces, radius_ratio=rounded_radius_ratio)
                 else:
                     module.draw_surface(canvas, x, y, size, is_open, row, col, theme, neighbors, palette=surfaces)
                 if (style == 'google' and google_boundary_mode != 'none' and
