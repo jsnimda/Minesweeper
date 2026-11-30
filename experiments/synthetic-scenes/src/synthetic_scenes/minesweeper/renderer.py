@@ -63,7 +63,8 @@ def _neighbors(opened, row, col):
 
 
 def _draw_content(canvas, x, y, size, state, font, palette, mine_under_flag,
-                  style, mine_variant, symbols, font_sx, font_sy, font_dx, font_dy):
+                  style, mine_variant, symbols, font_sx, font_sy, font_dx, font_dy,
+                  flag_options, mine_options):
     """Draw symbols independently of the cell surface."""
     if state == CellState.EXPLODED_MINE:
         inset = size * .04
@@ -78,10 +79,13 @@ def _draw_content(canvas, x, y, size, state, font, palette, mine_under_flag,
                   size, font_sx, font_sy, font_dx, font_dy)
     elif state == CellState.FLAG:
         if mine_under_flag:
-            draw_mine(canvas, x, y, size, style, mine_variant, body=symbols.get('mine_body'))
-        draw_flag(canvas, x, y, size, style, fill=symbols.get('flag_fill'), ink=symbols.get('flag_ink'))
+            draw_mine(
+                canvas, x, y, size, style, mine_variant, body=symbols.get("mine_body"), **mine_options,
+            )
+        draw_flag(canvas, x, y, size, style, fill=symbols.get("flag_fill"),
+                  ink=symbols.get("flag_ink"), **flag_options)
     elif state in (CellState.MINE, CellState.EXPLODED_MINE, CellState.WRONG_FLAG):
-        draw_mine(canvas, x, y, size, style, mine_variant, body=symbols.get('mine_body'))
+        draw_mine(canvas, x, y, size, style, mine_variant, body=symbols.get("mine_body"), **mine_options)
         if state == CellState.WRONG_FLAG:
             _draw_wrong_flag(canvas, x, y, size, symbols.get('wrong_flag_cross', '#ee2222'))
 
@@ -123,6 +127,25 @@ def render_board(
     palette_override=None,
     boundary_ratio=.08,
     mine_variant='classic',
+    flag_design=None,
+    flag_base="trapezium",
+    flag_stroke_width=5 / 96,
+    flag_scale=.62,
+    flag_sx=1.0,
+    flag_sy=1.0,
+    flag_flip=False,
+    flag_rotation=0.0,
+    flag_dx=0.0,
+    flag_dy=0.0,
+    mine_design=None,
+    mine_stroke_width=4 / 96,
+    mine_scale=.72,
+    mine_sx=1.0,
+    mine_sy=1.0,
+    mine_flip=False,
+    mine_rotation=0.0,
+    mine_dx=0.0,
+    mine_dy=0.0,
     cell_details=True,
     native=False,
     visible_cells=None,
@@ -138,6 +161,11 @@ def render_board(
     and optionally selected paint roles. The style still controls drawing
     geometry and lighting. Digit overrides retain their existing precedence.
     The question mark follows digit 7 ink unless explicitly overridden.
+
+    Selecting an independent flag or mine design enables its appearance options.
+    Scale is the longest ink dimension as a fraction of cell pitch before distortion.
+    Rotation is clockwise in degrees after flip and distortion.
+    Displacement uses cell pitch and positive values move right or down.
     """
     size = effective_cell_size(cell_size, zoom)
     if not .3 <= font_scale <= .9:
@@ -175,6 +203,28 @@ def render_board(
     gap = cell_gap(style, size)
     pitch = size + gap
     width, height = measure_grid(rows, columns, style, size)
+    flag_options = {}
+    if flag_design is not None:
+        flag_options = dict(
+            design=flag_design, base=flag_base, stroke_width=flag_stroke_width,
+            scale=flag_scale, sx=flag_sx, sy=flag_sy, flip=flag_flip,
+            dx=flag_dx, dy=flag_dy, rotation=flag_rotation,
+        )
+    mine_options = {}
+    if mine_design is not None:
+        mine_options = dict(
+            design=mine_design, stroke_width=mine_stroke_width,
+            scale=mine_scale, sx=mine_sx, sy=mine_sy, flip=mine_flip,
+            dx=mine_dx, dy=mine_dy, rotation=mine_rotation,
+        )
+    symbol_parameters = {
+        **{f"flag_{name}": value for name, value in flag_options.items()},
+        **{f"mine_{name}": value for name, value in mine_options.items()},
+    }
+    if flag_options:
+        flag_options["pitch"] = pitch
+    if mine_options:
+        mine_options["pitch"] = pitch
 
     surface = skia.Surface(width, height)
     canvas = surface.getCanvas()
@@ -182,7 +232,18 @@ def render_board(
     canvas.clear(background)
     font = font_for(font_family, size*font_scale, bold)
 
-    # Each tile is drawn in its own lattice slot.
+    def draw_content(row, col, state):
+        mine_under_flag = (
+            style == "windows7" and game["status"] == "lost" and game["board"][row, col] == -1
+        )
+        _draw_content(
+            canvas, col * pitch, row * pitch, size, state, font, palette, mine_under_flag,
+            style, mine_variant, symbols, font_sx, font_sy, font_dx, font_dy,
+            flag_options, mine_options,
+        )
+
+    # Finish all tile surfaces first when independent symbols can overhang a tile.
+    independent_symbols = bool(flag_options or mine_options)
     for row in range(rows):
         for col in range(columns):
             x = col*pitch
@@ -196,14 +257,13 @@ def render_board(
                 google.draw_boundary(canvas, x, y, size, theme, neighbors, boundary_ratio, palette=surfaces)
             if style == 'microsoft' and state == CellState.FLAG:
                 microsoft.draw_flag_surface(canvas, x, y, size, palette=surfaces)
+            if not independent_symbols:
+                draw_content(row, col, state)
 
-            mine_under_flag = (
-                style == 'windows7'
-                and game['status'] == 'lost'
-                and game['board'][row, col] == -1
-            )
-            _draw_content(canvas, x, y, size, state, font, palette, mine_under_flag,
-                          style, mine_variant, symbols, font_sx, font_sy, font_dx, font_dy)
+    if independent_symbols:
+        for row in range(rows):
+            for col in range(columns):
+                draw_content(row, col, int(cells[row, col]))
 
     # Keep annotations independent of the CNN's eventual label scheme.
     parameters = {
@@ -225,6 +285,7 @@ def render_board(
         "font_dy": font_dy,
         'digit_palette': list(palette),
         'mine_variant': mine_variant,
+        **symbol_parameters,
     }
     if style == 'google':
         parameters['boundary_ratio'] = boundary_ratio

@@ -5,9 +5,20 @@ import math
 import skia
 
 from .drawing import circle, color, flag, line, mine, mix, polygon, rounded_rect
+from .independent_symbols import draw_flower, draw_independent_flag, draw_independent_mine
 
 
-def draw_flag(canvas, x, y, size, style, *, fill=None, ink=None):
+def draw_flag(canvas, x, y, size, style, *, fill=None, ink=None, design=None,
+              base="trapezium", stroke_width=5 / 96, scale=.62, sx=1.0, sy=1.0,
+              flip=False, dx=0.0, dy=0.0, rotation=0.0, pitch=None):
+    if design is not None:
+        draw_independent_flag(
+            canvas, x, y, size, size if pitch is None else pitch, design,
+            base=base, stroke_width=stroke_width, fill=fill, ink=ink,
+            scale=scale, sx=sx, sy=sy, flip=flip, dx=dx, dy=dy, rotation=rotation,
+        )
+        return
+
     if style == 'classic':
         flag(canvas, x, y, size, fill=fill or '#e02020', ink=ink or '#202020')
         return
@@ -55,35 +66,30 @@ def _metal_mine(canvas, x, y, size, body):
     circle(canvas, cx-.09*size, cy-.10*size, .045*size, '#ffffff')
 
 
-def _flower(canvas, x, y, size, body):
-    cx, cy = x + size/2, y + size/2
-    petal = skia.ColorWHITE if body is None else color(body)
-    edge = '#c8d3db' if body is None else mix(body, '#000000', .22)
-    for index in range(8):
-        angle = index * math.tau / 8
-        canvas.save()
-        canvas.translate(cx, cy)
-        canvas.rotate(math.degrees(angle))
-        bounds = skia.Rect.MakeXYWH(-.10*size, -.39*size, .20*size, .31*size)
-        paint = skia.Paint(Color=color(edge), AntiAlias=True)
-        canvas.drawOval(bounds, paint)
-        bounds = skia.Rect.MakeXYWH(-.085*size, -.38*size, .17*size, .28*size)
-        canvas.drawOval(bounds, skia.Paint(Color=petal, AntiAlias=True))
-        canvas.restore()
-    circle(canvas, cx, cy, .15*size, '#ce9417')
-    circle(canvas, cx-.015*size, cy-.025*size, .12*size, '#f6c832')
+def _google_mine(canvas, x, y, size, body):
+    circle(canvas, x + size/2, y + size/2, .25*size, body or '#414141')
+    glint = '#777777' if body is None else mix(body, '#ffffff', .25)
+    circle(canvas, x + .43*size, y + .42*size, .07*size, glint)
 
 
-def draw_mine(canvas, x, y, size, style, variant='classic', *, body=None):
+def draw_mine(canvas, x, y, size, style, variant="classic", *, body=None, design=None,
+              stroke_width=4 / 96, scale=.72, sx=1.0, sy=1.0, flip=False,
+              dx=0.0, dy=0.0, rotation=0.0, pitch=None):
+    if design is not None:
+        draw_independent_mine(
+            canvas, x, y, size, size if pitch is None else pitch, design,
+            stroke_width=stroke_width, body=body, scale=scale, sx=sx, sy=sy,
+            flip=flip, dx=dx, dy=dy, rotation=rotation,
+        )
+        return
+
     if style == 'windows7':
         if variant == 'flower':
-            _flower(canvas, x, y, size, body)
+            draw_flower(canvas, x, y, size, body)
         else:
             _metal_mine(canvas, x, y, size, body)
     elif style == 'google':
-        circle(canvas, x+size/2, y+size/2, .25*size, body or '#414141')
-        glint = '#777777' if body is None else mix(body, '#ffffff', .25)
-        circle(canvas, x+.43*size, y+.42*size, .07*size, glint)
+        _google_mine(canvas, x, y, size, body)
     elif style == 'microsoft':
         mine(canvas, x, y, size, fill=body or '#49515b')
     else:

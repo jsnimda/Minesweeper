@@ -106,6 +106,27 @@ class GameAppearance(SceneModel):
     boundary_ratio: Annotated[StrictFloat, Field(ge=0, le=.25)] = .08
     mine_variant: Literal['classic', 'flower'] = 'classic'
 
+    flag_design: Literal["classic", "triangular", "rectangular", "swallowtail", "waving", "outline"] | None = None
+    flag_base: Literal["trapezium", "stepped"] = "trapezium"
+    flag_stroke_width: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = 5 / 96
+    flag_scale: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = .62
+    flag_sx: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = 1.0
+    flag_sy: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = 1.0
+    flag_flip: StrictBool = False
+    flag_rotation: Annotated[StrictFloat, Field(allow_inf_nan=False)] = 0.0
+    flag_dx: Annotated[StrictFloat, Field(allow_inf_nan=False)] = 0.0
+    flag_dy: Annotated[StrictFloat, Field(allow_inf_nan=False)] = 0.0
+
+    mine_design: Literal["naval", "rounded_spikes", "cartoon_bomb", "circle", "outline", "gear", "shaded", "flower"] | None = None
+    mine_stroke_width: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = 4 / 96
+    mine_scale: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = .72
+    mine_sx: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = 1.0
+    mine_sy: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = 1.0
+    mine_flip: StrictBool = False
+    mine_rotation: Annotated[StrictFloat, Field(allow_inf_nan=False)] = 0.0
+    mine_dx: Annotated[StrictFloat, Field(allow_inf_nan=False)] = 0.0
+    mine_dy: Annotated[StrictFloat, Field(allow_inf_nan=False)] = 0.0
+
     @field_validator('digit_palette')
     @classmethod
     def check_digit_palette(cls, value):
