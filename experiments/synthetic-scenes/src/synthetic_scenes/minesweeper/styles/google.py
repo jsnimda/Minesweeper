@@ -1,6 +1,8 @@
-"""Flat checkerboard with an optional covered-side boundary."""
+"""Flat checkerboard with joined covered/revealed boundaries."""
 
-from ..drawing import rect, mix
+import skia
+
+from ..drawing import color, rect, mix
 
 
 THEMES = {
@@ -34,21 +36,50 @@ def draw_surface(canvas, x, y, s, opened, row, col, theme, neighbors, *, palette
     rect(canvas, x, y, s, s, colors[(row + col) % 2])
 
 
-def draw_boundary(canvas, x, y, s, theme, neighbors, ratio, *, palette=None):
-    """Draw a thin strip inside a covered cell beside each opened neighbor."""
-    if ratio == 0:
+def boundary_rectangles(opened, row, col, size, ratio):
+    """Return local strips and concave join squares inside the selected cell."""
+    rows, columns = opened.shape
+    selected = bool(opened[row, col])
+    width = size * ratio
+    if width == 0:
+        return []
+    def opposite(r, c):
+        return 0 <= r < rows and 0 <= c < columns and bool(opened[r, c]) != selected
+    pieces = []
+    if opposite(row-1, col):
+        pieces.append((0, 0, size, width))
+    if opposite(row+1, col):
+        pieces.append((0, size-width, size, width))
+    if opposite(row, col-1):
+        pieces.append((0, 0, width, size))
+    if opposite(row, col+1):
+        pieces.append((size-width, 0, width, size))
+    for dr, dc in ((-1, -1), (-1, 1), (1, -1), (1, 1)):
+        if (opposite(row+dr, col+dc) and
+                0 <= row+dr < rows and 0 <= col+dc < columns and
+                not opposite(row+dr, col) and not opposite(row, col+dc)):
+            x = 0 if dc < 0 else size-width
+            y = 0 if dr < 0 else size-width
+            pieces.append((x, y, width, width))
+    return pieces
+
+
+def draw_boundary(canvas, x, y, s, theme, opened, row, col, ratio, *, palette=None):
+    """Fill the union of boundary pieces, clipped to this cell."""
+    pieces = boundary_rectangles(opened, row, col, s, ratio)
+    if not pieces:
         return
     if palette is None:
         hidden, _ = THEMES[theme]
         shade = mix(hidden[1], '#000000', .17)
     else:
         shade = palette['boundary']
-    t = s * ratio
-    if neighbors['top']:
-        rect(canvas, x, y, s, t, shade)
-    if neighbors['bottom']:
-        rect(canvas, x, y+s-t, s, t, shade)
-    if neighbors['left']:
-        rect(canvas, x, y, t, s, shade)
-    if neighbors['right']:
-        rect(canvas, x+s-t, y, t, s, shade)
+    path = skia.Path()
+    for px, py, width, height in pieces:
+        path.addRect(skia.Rect.MakeXYWH(x+px, y+py, width, height))
+    canvas.save()
+    try:
+        canvas.clipRect(skia.Rect.MakeXYWH(x, y, s, s))
+        canvas.drawPath(path, skia.Paint(Color=color(shade), AntiAlias=True))
+    finally:
+        canvas.restore()

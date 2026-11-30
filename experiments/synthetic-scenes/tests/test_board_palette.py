@@ -122,6 +122,7 @@ def test_google_explicit_checkerboard_parity_and_covered_side_boundary():
                'revealed': '#202020', 'revealed_alt': '#303030', 'boundary': '#bb4477'}
     image, annotation = render_board(
         game, style='google', visible_cells=cells, palette_override=palette, boundary_ratio=.125,
+        google_boundary_mode='covered',
     )
     pixels = np.asarray(image)
     boxes = annotation['cell_boxes']

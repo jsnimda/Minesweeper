@@ -145,6 +145,7 @@ def render_board(
     digit_palette=None,
     palette_override=None,
     boundary_ratio=.08,
+    google_boundary_mode='revealed',
     classic_bevel_ratio=.125,
     classic_border_ratio=.0625,
     classic_border_orientation='top_left',
@@ -180,7 +181,8 @@ def render_board(
     """Render a board and its annotations.
 
     boundary_ratio controls Google's covered/revealed boundary as a fraction
-    of tile size. Zero disables it. Other styles ignore this parameter.
+    of tile size. google_boundary_mode selects its side or disables it.
+    Other styles ignore these parameters.
     Classic geometry ratios control its bevel and revealed border thickness;
     the border orientation selects the two revealed edges. Other styles ignore them.
     Question marks use a covered surface and the style's digit typography.
@@ -201,6 +203,8 @@ def render_board(
         raise ValueError('font_scale must be between .3 and .9')
     if not 0 <= boundary_ratio <= .25:
         raise ValueError('boundary_ratio must be between 0 and .25')
+    if google_boundary_mode not in ('none', 'revealed', 'covered'):
+        raise ValueError('Unknown Google boundary mode')
     if not 0 <= classic_bevel_ratio < .5:
         raise ValueError('classic_bevel_ratio must be at least 0 and less than .5')
     if not 0 <= classic_border_ratio <= 1:
@@ -323,8 +327,10 @@ def render_board(
                                            palette=surfaces, draw_outline=not elevate)
                 else:
                     module.draw_surface(canvas, x, y, size, is_open, row, col, theme, neighbors, palette=surfaces)
-                if style == 'google' and not is_open:
-                    google.draw_boundary(canvas, x, y, size, theme, neighbors, boundary_ratio, palette=surfaces)
+                if (style == 'google' and google_boundary_mode != 'none' and
+                        is_open == (google_boundary_mode == 'revealed')):
+                    google.draw_boundary(canvas, x, y, size, theme, opened, row, col,
+                                         boundary_ratio, palette=surfaces)
                 if style == 'microsoft' and state == CellState.FLAG:
                     microsoft.draw_flag_surface(canvas, x, y, size, palette=surfaces,
                                                 draw_outline=not elevate)
