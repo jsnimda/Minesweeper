@@ -4,6 +4,8 @@ import math
 
 import skia
 
+from .fonts import local_font_path, typeface_for
+
 
 def color(value: str):
     return skia.Color(*bytes.fromhex(value.lstrip('#')))
@@ -67,9 +69,11 @@ def gradient(canvas, x, y, w, h, top, bottom):
 
 
 def font_for(family, size, bold=True):
-    style = skia.FontStyle.Bold() if bold else skia.FontStyle.Normal()
-    face = skia.Typeface.MakeFromName(family, style)
-    return skia.Font(face, size)
+    face = typeface_for(family, bold)
+    font = skia.Font(face, size)
+    if local_font_path(family) is not None:
+        font.setEdging(skia.Font.Edging.kAntiAlias)
+    return font
 
 
 def text(canvas, value, cx, cy, font, fill):
@@ -80,6 +84,20 @@ def text(canvas, value, cx, cy, font, fill):
     y = cy - (bounds.top() + bounds.bottom()) / 2
     paint = skia.Paint(Color=color(fill), AntiAlias=True)
     canvas.drawString(value, x, y, font, paint)
+
+
+def font_text(canvas, value, cx, cy, font, fill, cell_size,
+              font_sx=1.0, font_sy=1.0, font_dx=0.0, font_dy=0.0):
+    if font_sx == 1.0 and font_sy == 1.0 and font_dx == 0.0 and font_dy == 0.0:
+        text(canvas, value, cx, cy, font, fill)
+        return
+    canvas.save()
+    try:
+        canvas.translate(cx + font_dx * cell_size, cy + font_dy * cell_size)
+        canvas.scale(font_sx, font_sy)
+        text(canvas, value, 0, 0, font, fill)
+    finally:
+        canvas.restore()
 
 
 def flag(canvas, x, y, s, fill='#e02020', ink='#202020'):

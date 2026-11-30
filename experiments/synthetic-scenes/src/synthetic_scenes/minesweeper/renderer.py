@@ -5,7 +5,7 @@ import skia
 from ..image_conversion import image_to_pillow
 from .board import CellState, get_visible_cells
 from .geometry import cell_gap, effective_cell_size, measure_grid
-from .drawing import font_for, line, rect, text
+from .drawing import font_for, font_text, line, rect
 from .palette import BoardPalette
 from .symbols import draw_flag, draw_mine
 from .styles import classic, google, microsoft, windows7
@@ -63,7 +63,7 @@ def _neighbors(opened, row, col):
 
 
 def _draw_content(canvas, x, y, size, state, font, palette, mine_under_flag,
-                  style, mine_variant, symbols):
+                  style, mine_variant, symbols, font_sx, font_sy, font_dx, font_dy):
     """Draw symbols independently of the cell surface."""
     if state == CellState.EXPLODED_MINE:
         inset = size * .04
@@ -71,9 +71,11 @@ def _draw_content(canvas, x, y, size, state, font, palette, mine_under_flag,
              symbols.get('exploded_fill', '#e45b50'))
 
     if 1 <= state <= 8:
-        text(canvas, str(state), x + size/2, y + size/2, font, palette[state - 1])
+        font_text(canvas, str(state), x + size/2, y + size/2, font, palette[state - 1],
+                  size, font_sx, font_sy, font_dx, font_dy)
     elif state == CellState.QUESTION_MARK:
-        text(canvas, '?', x + size/2, y + size/2, font, symbols.get('question_mark', palette[6]))
+        font_text(canvas, "?", x + size/2, y + size/2, font, symbols.get("question_mark", palette[6]),
+                  size, font_sx, font_sy, font_dx, font_dy)
     elif state == CellState.FLAG:
         if mine_under_flag:
             draw_mine(canvas, x, y, size, style, mine_variant, body=symbols.get('mine_body'))
@@ -113,6 +115,10 @@ def render_board(
     font_family='Arial',
     font_scale=.72,
     bold=True,
+    font_sx=1.0,
+    font_sy=1.0,
+    font_dx=0.0,
+    font_dy=0.0,
     digit_palette=None,
     palette_override=None,
     boundary_ratio=.08,
@@ -197,7 +203,7 @@ def render_board(
                 and game['board'][row, col] == -1
             )
             _draw_content(canvas, x, y, size, state, font, palette, mine_under_flag,
-                          style, mine_variant, symbols)
+                          style, mine_variant, symbols, font_sx, font_sy, font_dx, font_dy)
 
     # Keep annotations independent of the CNN's eventual label scheme.
     parameters = {
@@ -212,7 +218,11 @@ def render_board(
         'pitch': pitch,
         'font_family': font_family,
         'font_scale': font_scale,
-        'bold': bold,
+        "bold": bold,
+        "font_sx": font_sx,
+        "font_sy": font_sy,
+        "font_dx": font_dx,
+        "font_dy": font_dy,
         'digit_palette': list(palette),
         'mine_variant': mine_variant,
     }

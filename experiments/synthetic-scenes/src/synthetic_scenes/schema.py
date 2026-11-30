@@ -96,6 +96,10 @@ class GameAppearance(SceneModel):
     font_family: StrictStr = 'Arial'
     font_scale: Annotated[StrictFloat, Field(ge=.3, le=.9)] = .72
     bold: StrictBool = True
+    font_sx: StrictFloat = 1.0
+    font_sy: StrictFloat = 1.0
+    font_dx: StrictFloat = 0.0
+    font_dy: StrictFloat = 0.0
     digit_palette: tuple[StrictStr, StrictStr, StrictStr, StrictStr, StrictStr, StrictStr, StrictStr, StrictStr] | None = None
     palette_override: BoardPalette | None = None
     # The renderer ignores boundary_ratio for non-Google styles.
