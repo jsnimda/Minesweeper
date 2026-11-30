@@ -1,5 +1,14 @@
 """Candidate surface sampling constants; not sampled yet."""
 
+BOARD_STYLE_WEIGHTS = {
+    "classic": 0.20,
+    "windows7": 0.20,
+    "microsoft": 0.20,
+    "google": 0.20,
+    "flat": 0.10,
+    "rounded": 0.10,
+}
+
 CLASSIC_BEVEL_VARIATION_PROBABILITY = 0.5
 CLASSIC_BEVEL_RATIO_RANGE = (0.06, 0.19)
 
