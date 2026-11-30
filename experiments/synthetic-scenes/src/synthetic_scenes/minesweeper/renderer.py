@@ -1,5 +1,7 @@
 """Render complete grids with grid-local, half-open xyxy annotations."""
 
+from contextlib import contextmanager, nullcontext
+
 import skia
 
 from ..image_conversion import image_to_pillow
@@ -113,6 +115,19 @@ def _cell_boxes(rows, columns, size, pitch):
     ]
 
 
+@contextmanager
+def _elevated_cell(canvas, x, y, size, ratio, opened):
+    """Apply a cell-local vertical transform to surface or content drawing."""
+    canvas.save()
+    try:
+        canvas.translate(x, y + (size * ratio if opened else 0))
+        canvas.scale(1.0, 1.0 - ratio)
+        canvas.translate(-x, -y)
+        yield
+    finally:
+        canvas.restore()
+
+
 def render_board(
     game,
     *,
@@ -135,6 +150,9 @@ def render_board(
     classic_border_orientation='top_left',
     windows7_covered_shadow=True,
     windows7_lighting_style='banded',
+    microsoft_gap_ratio=.09,
+    microsoft_elevation=False,
+    microsoft_elevation_ratio=.05,
     mine_variant='classic',
     flag_design=None,
     flag_base="trapezium",
@@ -193,6 +211,12 @@ def render_board(
         raise ValueError('windows7_covered_shadow must be a boolean')
     if windows7_lighting_style not in ('banded', 'linear', 'uniform', 'single_band', 'radial'):
         raise ValueError('Unknown Windows 7 lighting style')
+    if not 0 <= microsoft_gap_ratio <= 1:
+        raise ValueError('microsoft_gap_ratio must be between 0 and 1')
+    if type(microsoft_elevation) is not bool:
+        raise ValueError('microsoft_elevation must be a boolean')
+    if not 0 <= microsoft_elevation_ratio < .5:
+        raise ValueError('microsoft_elevation_ratio must be at least 0 and less than .5')
 
     if mine_variant not in ('classic', 'flower'):
         raise ValueError('Unknown mine variant')
@@ -221,9 +245,9 @@ def render_board(
     cells = get_visible_cells(game) if visible_cells is None else visible_cells
     opened = _opened_surfaces(game, cells, style)
     rows, columns = cells.shape
-    gap = cell_gap(style, size)
+    gap = cell_gap(style, size, microsoft_gap_ratio=microsoft_gap_ratio)
     pitch = size + gap
-    width, height = measure_grid(rows, columns, style, size)
+    width, height = measure_grid(rows, columns, style, size, microsoft_gap_ratio=microsoft_gap_ratio)
     flag_options = {}
     if flag_design is not None:
         flag_options = dict(
@@ -265,6 +289,7 @@ def render_board(
 
     # Finish all tile surfaces first when independent symbols can overhang a tile.
     independent_symbols = bool(flag_options or mine_options)
+    elevate = style == 'microsoft' and microsoft_elevation
     for row in range(rows):
         for col in range(columns):
             x = col*pitch
@@ -273,31 +298,56 @@ def render_board(
             is_open = bool(opened[row, col])
             neighbors = _neighbors(opened, row, col)
 
-            if style == 'classic':
-                classic.draw_surface(
-                    canvas, x, y, size, is_open, row, col, theme, neighbors,
-                    palette=surfaces, bevel_ratio=classic_bevel_ratio,
-                    border_ratio=classic_border_ratio, border_orientation=classic_border_orientation,
+            if elevate and not is_open:
+                microsoft.draw_elevation_sidewall(
+                    canvas, x, y, size, theme, state == CellState.FLAG,
+                    microsoft_elevation_ratio, palette=surfaces,
                 )
-            elif style == 'windows7':
-                windows7.draw_surface(
-                    canvas, x, y, size, is_open, row, col, theme, neighbors, palette=surfaces,
-                    rows=rows, columns=columns, covered_shadow=windows7_covered_shadow,
-                    lighting_style=windows7_lighting_style,
-                )
-            else:
-                module.draw_surface(canvas, x, y, size, is_open, row, col, theme, neighbors, palette=surfaces)
-            if style == 'google' and not is_open:
-                google.draw_boundary(canvas, x, y, size, theme, neighbors, boundary_ratio, palette=surfaces)
-            if style == 'microsoft' and state == CellState.FLAG:
-                microsoft.draw_flag_surface(canvas, x, y, size, palette=surfaces)
-            if not independent_symbols:
-                draw_content(row, col, state)
+            transform = (_elevated_cell(canvas, x, y, size, microsoft_elevation_ratio, is_open)
+                         if elevate else nullcontext())
+            with transform:
+                if style == 'classic':
+                    classic.draw_surface(
+                        canvas, x, y, size, is_open, row, col, theme, neighbors,
+                        palette=surfaces, bevel_ratio=classic_bevel_ratio,
+                        border_ratio=classic_border_ratio, border_orientation=classic_border_orientation,
+                    )
+                elif style == 'windows7':
+                    windows7.draw_surface(
+                        canvas, x, y, size, is_open, row, col, theme, neighbors, palette=surfaces,
+                        rows=rows, columns=columns, covered_shadow=windows7_covered_shadow,
+                        lighting_style=windows7_lighting_style,
+                    )
+                elif style == 'microsoft':
+                    microsoft.draw_surface(canvas, x, y, size, is_open, row, col, theme, neighbors,
+                                           palette=surfaces, draw_outline=not elevate)
+                else:
+                    module.draw_surface(canvas, x, y, size, is_open, row, col, theme, neighbors, palette=surfaces)
+                if style == 'google' and not is_open:
+                    google.draw_boundary(canvas, x, y, size, theme, neighbors, boundary_ratio, palette=surfaces)
+                if style == 'microsoft' and state == CellState.FLAG:
+                    microsoft.draw_flag_surface(canvas, x, y, size, palette=surfaces,
+                                                draw_outline=not elevate)
+                if not independent_symbols:
+                    draw_content(row, col, state)
 
     if independent_symbols:
         for row in range(rows):
             for col in range(columns):
-                draw_content(row, col, int(cells[row, col]))
+                transform = (_elevated_cell(canvas, col*pitch, row*pitch, size,
+                                            microsoft_elevation_ratio, bool(opened[row, col]))
+                             if elevate else nullcontext())
+                with transform:
+                    draw_content(row, col, int(cells[row, col]))
+
+    if elevate:
+        for row in range(rows):
+            for col in range(columns):
+                microsoft.draw_elevation_outline(
+                    canvas, col*pitch, row*pitch, size, bool(opened[row, col]),
+                    int(cells[row, col]) == CellState.FLAG, microsoft_elevation_ratio,
+                    palette=surfaces,
+                )
 
     # Keep annotations independent of the CNN's eventual label scheme.
     parameters = {
