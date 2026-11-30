@@ -37,6 +37,25 @@ def lighting(row, col):
     return min(1., .15 + .65 * band * falloff + .18 * falloff)
 
 
+def board_lighting(row, col, rows, columns, style):
+    """Sample a fixed board-relative lighting field at a cell position."""
+    if style == 'banded':
+        return lighting(row, col)
+    if style == 'uniform':
+        return .55
+    x = col / (columns - 1) if columns > 1 else .5
+    y = row / (rows - 1) if rows > 1 else .5
+    if style == 'linear':
+        intensity = 1 - (x + y) / 2
+    elif style == 'single_band':
+        intensity = math.exp(-((x + y - 1) / .45) ** 2)
+    elif style == 'radial':
+        intensity = max(0., 1 - math.hypot(x - .5, y - .5) / math.sqrt(.5))
+    else:
+        raise ValueError(f'Unknown Windows 7 lighting style: {style}')
+    return .15 + .83 * intensity
+
+
 def resolve_palette(override):
     return {
         'dark': mix(override.covered, '#000000', .24),
@@ -87,7 +106,7 @@ def _hidden(canvas, x, y, s, palette, light):
                  mix(tone, '#ffffff', .55))
 
 
-def _opened(canvas, x, y, s, palette, light, neighbors):
+def _opened(canvas, x, y, s, palette, light, neighbors, *, covered_shadow=True):
     tone = mix(palette['opened_dark'], palette['opened_light'], light)
     opened_edge = palette.get('opened_edge')
     edge = palette['edge'] if opened_edge is None else opened_edge
@@ -96,17 +115,20 @@ def _opened(canvas, x, y, s, palette, light, neighbors):
     gradient(canvas, x+.075*s, y+.075*s, .85*s, .85*s,
              mix(tone, '#ffffff', .23), tone)
     # Only covered neighbors cast a shadow; not the outer board edge.
-    if neighbors.get('top_covered', False):
-        gradient(canvas, x, y, s, .14*s, mix(tone, edge, .38), tone)
-    if neighbors.get('left_covered', False):
-        rect(canvas, x, y, .055*s, s, mix(tone, edge, .30))
+    if covered_shadow:
+        shadow = mix(tone, edge, .30)
+        if neighbors.get('top_covered', False):
+            rect(canvas, x, y, s, .07*s, shadow)
+        if neighbors.get('left_covered', False):
+            rect(canvas, x, y, .055*s, s, shadow)
 
 
-def draw_surface(canvas, x, y, s, opened, row, col, theme, neighbors, *, palette=None):
+def draw_surface(canvas, x, y, s, opened, row, col, theme, neighbors, *, palette=None,
+                 rows=1, columns=1, covered_shadow=True, lighting_style='banded'):
     if palette is None:
         palette = THEMES[theme]
-    light = lighting(row, col)
+    light = board_lighting(row, col, rows, columns, lighting_style)
     if opened:
-        _opened(canvas, x, y, s, palette, light, neighbors)
+        _opened(canvas, x, y, s, palette, light, neighbors, covered_shadow=covered_shadow)
     else:
         _hidden(canvas, x, y, s, palette, light)

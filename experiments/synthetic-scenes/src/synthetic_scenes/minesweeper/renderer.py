@@ -133,6 +133,8 @@ def render_board(
     classic_bevel_ratio=.125,
     classic_border_ratio=.0625,
     classic_border_orientation='top_left',
+    windows7_covered_shadow=True,
+    windows7_lighting_style='banded',
     mine_variant='classic',
     flag_design=None,
     flag_base="trapezium",
@@ -187,6 +189,10 @@ def render_board(
         raise ValueError('classic_border_ratio must be between 0 and 1')
     if classic_border_orientation not in ('top_left', 'bottom_right'):
         raise ValueError('Unknown classic border orientation')
+    if type(windows7_covered_shadow) is not bool:
+        raise ValueError('windows7_covered_shadow must be a boolean')
+    if windows7_lighting_style not in ('banded', 'linear', 'uniform', 'single_band', 'radial'):
+        raise ValueError('Unknown Windows 7 lighting style')
 
     if mine_variant not in ('classic', 'flower'):
         raise ValueError('Unknown mine variant')
@@ -272,6 +278,12 @@ def render_board(
                     canvas, x, y, size, is_open, row, col, theme, neighbors,
                     palette=surfaces, bevel_ratio=classic_bevel_ratio,
                     border_ratio=classic_border_ratio, border_orientation=classic_border_orientation,
+                )
+            elif style == 'windows7':
+                windows7.draw_surface(
+                    canvas, x, y, size, is_open, row, col, theme, neighbors, palette=surfaces,
+                    rows=rows, columns=columns, covered_shadow=windows7_covered_shadow,
+                    lighting_style=windows7_lighting_style,
                 )
             else:
                 module.draw_surface(canvas, x, y, size, is_open, row, col, theme, neighbors, palette=surfaces)

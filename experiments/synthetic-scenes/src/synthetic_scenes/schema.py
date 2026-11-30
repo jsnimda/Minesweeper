@@ -108,6 +108,9 @@ class GameAppearance(SceneModel):
     classic_bevel_ratio: Annotated[StrictFloat, Field(ge=0, lt=.5, allow_inf_nan=False)] = .125
     classic_border_ratio: Annotated[StrictFloat, Field(ge=0, le=1, allow_inf_nan=False)] = .0625
     classic_border_orientation: Literal['top_left', 'bottom_right'] = 'top_left'
+    # Windows 7 surface options are ignored by other styles.
+    windows7_covered_shadow: StrictBool = True
+    windows7_lighting_style: Literal['banded', 'linear', 'uniform', 'single_band', 'radial'] = 'banded'
     mine_variant: Literal['classic', 'flower'] = 'classic'
 
     flag_design: Literal["classic", "triangular", "rectangular", "swallowtail", "waving", "outline"] | None = None
