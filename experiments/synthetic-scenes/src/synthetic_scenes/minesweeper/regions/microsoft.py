@@ -7,14 +7,16 @@ from . import box, digit_slots
 UI_REFERENCE = 24
 
 
-def layout(grid_size, cell_size, zoom=1.0):
+def layout(grid_size, cell_size, zoom=1.0, *, tile_gap=None):
     gw,gh = grid_size
     s = UI_REFERENCE * zoom
     pad = max(scaled_measurement(5, zoom), round(.38*s))
     header = max(scaled_measurement(32, zoom), round(1.8*s))
     ch = max(scaled_measurement(17, zoom), round(header*.52))
     gap = max(scaled_measurement(5, zoom), round(.3*s))
-    slots = digit_slots(grid_size,cell_size,cell_gap('microsoft', cell_size))
+    if tile_gap is None:
+        tile_gap = cell_gap('microsoft', cell_size)
+    slots = digit_slots(grid_size,cell_size,tile_gap)
     cw = ch+round(ch*.4*slots)
     minimum_width = 2*cw+3*gap
     width = max(gw+2*pad,minimum_width)

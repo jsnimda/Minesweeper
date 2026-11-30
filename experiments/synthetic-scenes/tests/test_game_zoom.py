@@ -9,12 +9,9 @@ from synthetic_scenes.minesweeper.board import generate_game
 from synthetic_scenes.minesweeper.geometry import (
     cell_gap, effective_cell_size, measure_game_region, measure_grid, region_layout,
 )
-from synthetic_scenes.minesweeper.renderer import render_board, render_game_region
+from synthetic_scenes.minesweeper.renderer import STYLES, render_board, render_game_region
 from synthetic_scenes.render import PlacementError, render_scene
 from synthetic_scenes.schema import GameAppearance
-
-
-STYLES = ('classic', 'windows7', 'microsoft', 'google')
 
 
 def scene(mode, style='classic', zoom=1.0, cell=20):

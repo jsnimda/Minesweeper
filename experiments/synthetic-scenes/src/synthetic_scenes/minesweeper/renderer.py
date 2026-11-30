@@ -8,7 +8,7 @@ from .geometry import cell_gap, effective_cell_size, measure_grid
 from .drawing import font_for, font_text, line, rect
 from .palette import BoardPalette
 from .symbols import draw_flag, draw_mine
-from .styles import classic, google, microsoft, windows7
+from .styles import classic, flat, google, microsoft, rounded, windows7
 
 
 STYLES = {
@@ -16,12 +16,16 @@ STYLES = {
     'windows7': windows7,
     'microsoft': microsoft,
     'google': google,
+    'flat': flat,
+    'rounded': rounded,
 }
 RENDERER_IDS = {
     'classic': 'classic_hd',
     'windows7': 'windows7_hd',
     'microsoft': 'microsoft_hd',
     'google': 'google_hd',
+    'flat': 'flat_hd',
+    'rounded': 'rounded_hd',
 }
 DIGIT_COLORS = (
     '#0000ff', '#008000', '#ff0000', '#000080',
@@ -228,7 +232,7 @@ def render_board(
 
     surface = skia.Surface(width, height)
     canvas = surface.getCanvas()
-    background = module.background_color(palette=surfaces) if style == 'microsoft' else skia.ColorWHITE
+    background = module.background_color(palette=surfaces) if style in ('microsoft', 'rounded') else skia.ColorWHITE
     canvas.clear(background)
     font = font_for(font_family, size*font_scale, bold)
 

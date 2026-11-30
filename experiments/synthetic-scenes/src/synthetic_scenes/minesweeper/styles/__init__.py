@@ -5,4 +5,6 @@ THEMES = {
     "windows7": ("blue", "green"),
     "microsoft": ("default", "blue", "warm"),
     "google": ("default", "blue", "warm"),
+    "flat": ("default",),
+    "rounded": ("default",),
 }

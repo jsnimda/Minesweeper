@@ -2,6 +2,9 @@
 import math
 
 
+ROUNDED_GAP_RATIO = 0.08
+
+
 def validate_zoom(zoom):
     """Accept only ordinary finite positive numbers, without coercing strings."""
     if type(zoom) not in (int, float):
@@ -28,14 +31,18 @@ def effective_cell_size(cell_size, zoom=1.0):
 
 
 def cell_gap(style: str, cell_size: int) -> int:
-    return max(1, round(cell_size * .09)) if style == 'microsoft' else 0
+    if style == 'microsoft':
+        return max(1, round(cell_size * .09))
+    if style == 'rounded':
+        return max(1, round(cell_size * ROUNDED_GAP_RATIO))
+    return 0
 
 
 def measure_grid(rows, columns, style='classic', cell_size=32, zoom=1.0):
     cell_size = effective_cell_size(cell_size, zoom)
     if rows < 1 or columns < 1 or cell_size < 8:
         raise ValueError('Invalid grid dimensions or tile size')
-    if style not in ('classic', 'windows7', 'microsoft', 'google'):
+    if style not in ('classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'):
         raise ValueError(f'Unknown style: {style}')
     gap = cell_gap(style, cell_size)
     pitch = cell_size + gap

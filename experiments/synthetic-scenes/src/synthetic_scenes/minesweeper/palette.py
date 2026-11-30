@@ -43,7 +43,9 @@ class BoardPalette(BaseModel):
             unused = ('covered_edge', 'revealed_edge', 'gap_background', 'flag_surface')
         elif style == 'microsoft':
             unused = ('covered_alt', 'revealed_alt', 'boundary')
-        elif style in ('classic', 'windows7'):
+        elif style == 'rounded':
+            unused = ('covered_edge', 'revealed_edge', 'covered_alt', 'revealed_alt', 'boundary', 'flag_surface')
+        elif style in ('classic', 'windows7', 'flat'):
             unused = ('covered_alt', 'revealed_alt', 'boundary', 'gap_background', 'flag_surface')
         else:
             raise ValueError(f'Unknown style: {style}')

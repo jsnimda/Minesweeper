@@ -13,7 +13,8 @@ def box(x, y, width, height):
     return (x, y, x+width, y+height)
 
 
-from . import classic, google, microsoft, windows7
+from . import classic, google, microsoft, rounded, windows7
 
 STYLES = {'classic': classic, 'windows7': windows7,
-          'microsoft': microsoft, 'google': google}
+          'microsoft': microsoft, 'google': google,
+          'flat': google, 'rounded': rounded}

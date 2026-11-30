@@ -4,6 +4,7 @@ from copy import deepcopy
 import pytest
 from pydantic import ValidationError
 
+from synthetic_scenes.minesweeper.renderer import STYLES
 from synthetic_scenes.render import PlacementError, render_scene
 from synthetic_scenes.schema import SceneSpec
 
@@ -97,7 +98,8 @@ def test_display_scale_rejects_invalid_values(scale):
 
 @pytest.mark.parametrize('style,theme', [('classic', 'warm'), ('windows7', 'default'),
                                        ('windows7', 'green'), ('microsoft', 'blue'),
-                                       ('google', 'warm')])
+                                       ('google', 'warm'), ('flat', 'default'),
+                                       ('rounded', 'default')])
 def test_style_specific_options(style, theme):
     scene = game_scene()
     appearance = scene['windows'][0]['content']['appearance']
@@ -126,7 +128,7 @@ def test_requested_scene_is_not_changed_and_layout_is_separate():
     assert 0 <= top < bottom <= 269  # 317 pixels less the modern taskbar.
 
 
-@pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google'])
+@pytest.mark.parametrize('style', STYLES)
 def test_desktop_window_uses_complete_game_size(style):
     from synthetic_scenes.desktop_rendering.generic_window import window_geometry
     from synthetic_scenes.minesweeper.geometry import measure_game_region, measure_grid, region_layout

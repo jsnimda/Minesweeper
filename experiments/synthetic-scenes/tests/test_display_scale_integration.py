@@ -9,6 +9,7 @@ from synthetic_scenes.desktop_rendering.generic_window import window_geometry
 from synthetic_scenes.desktop_rendering.scaling import pixels
 from synthetic_scenes.desktop_rendering.screenshot import _work_area
 from synthetic_scenes.minesweeper.geometry import measure_game_region
+from synthetic_scenes.minesweeper.renderer import STYLES
 from synthetic_scenes.render import PlacementError, render_scene
 
 
@@ -42,7 +43,7 @@ def test_work_area_uses_component_boundaries(shell, style):
         assert area[1] == geometry['top_panel'][3]
 
 
-@pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google'])
+@pytest.mark.parametrize('style', STYLES)
 @pytest.mark.parametrize('scale,zoom', [(1., 1.25), (1.5, 1.), (1.5, 1.25), (1.4, 1.25), (.2, .2)])
 def test_combined_scale_and_physical_annotations(style, scale, zoom):
     request = scene(style, scale, zoom)

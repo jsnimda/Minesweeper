@@ -251,7 +251,8 @@ def test_default_google_grid_pixels_match_legacy_checkerboard():
 @pytest.mark.parametrize('style', STYLES)
 def test_explicit_none_preserves_legacy_configuration_pixels_and_annotations(style):
     game = generate_game(status='lost', progress=.85, seed=42)
-    baseline, reference = render_board(game, style=style, theme='blue')
-    unchanged, annotations = render_board(game, style=style, theme='blue', palette_override=None)
+    theme = 'blue' if 'blue' in STYLES[style].THEMES else 'default'
+    baseline, reference = render_board(game, style=style, theme=theme)
+    unchanged, annotations = render_board(game, style=style, theme=theme, palette_override=None)
     assert unchanged.tobytes() == baseline.tobytes()
     assert annotations == reference

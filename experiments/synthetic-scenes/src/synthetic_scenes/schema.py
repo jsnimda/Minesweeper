@@ -13,7 +13,7 @@ from .minesweeper.palette import BoardPalette
 
 Seed = StrictInt | StrictFloat | StrictStr | bytes | bytearray | None
 SceneMode = Literal['desktop', 'game', 'grid']
-GameStyle = Literal['classic', 'windows7', 'microsoft', 'google']
+GameStyle = Literal['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded']
 ApplicationType = Literal[
     'browser', 'file_manager', 'spreadsheet', 'document_editor', 'presentation',
     'code_editor', 'terminal', 'calculator', 'settings', 'sudoku', 'other_puzzle',
@@ -147,6 +147,8 @@ class GameAppearance(SceneModel):
             'windows7': {'default', 'blue', 'green'},
             'microsoft': {'default', 'blue', 'warm'},
             'google': {'default', 'blue', 'warm'},
+            'flat': {'default'},
+            'rounded': {'default'},
         }
         if self.theme not in themes[self.style]:
             raise ValueError(f'Unknown theme {self.theme!r} for {self.style}')
