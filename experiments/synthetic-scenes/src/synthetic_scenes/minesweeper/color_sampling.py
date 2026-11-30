@@ -23,6 +23,10 @@ DARK_COVERED_LUMINANCE_RANGE = (0.12, 0.32)
 DARK_REVEALED_LUMINANCE_RANGE = (0.025, 0.12)
 DARK_MIN_LUMINANCE_GAP = 0.05
 
+CLASSIC_HIGHLIGHT_MIX_RANGE = (0.15, 0.70)
+CLASSIC_SHADOW_MIX_RANGE = (0.15, 0.55)
+CLASSIC_REVEALED_EDGE_MIX_RANGE = (0.10, 0.45)
+
 GOOGLE_CHECKERBOARD_MIX_RANGE = (0.04, 0.18)
 GOOGLE_BOUNDARY_MIX_RANGE = (0.10, 0.30)
 
@@ -49,6 +53,11 @@ PREDEFINED_SURFACE_PALETTES = {
     "vibrant": (
         ("#448aca", "#d3e9fa"), ("#86b94b", "#e5f2ce"),
         ("#cd8053", "#f6e0ce"), ("#a273c6", "#e8dcf5"),
+    ),
+    "warm": (
+        ("#c49a50", "#f5e6bb"), ("#cf9875", "#f8e2d0"),
+        ("#b8a078", "#ece0c7"), ("#999b59", "#e5e8c3"),
+        ("#b97666", "#f0dcd3"), ("#77604b", "#382b23"),
     ),
     "dark": (
         ("#626262", "#2c2c2c"), ("#50637b", "#252e3a"),
@@ -197,6 +206,17 @@ def mix_rgb(source: str, target: str, strength: float) -> str:
     return '#' + bytes(channels).hex()
 
 
+def derive_classic_colors(
+    palette: BoardPalette, highlight_strength: float, shadow_strength: float, revealed_edge_strength: float,
+) -> BoardPalette:
+    """Derive the Classic covered bevel and revealed border colors."""
+    return palette.model_copy(update={
+        'covered_highlight': mix_rgb(palette.covered, '#ffffff', highlight_strength),
+        'covered_edge': mix_rgb(palette.covered, '#000000', shadow_strength),
+        'revealed_edge': mix_rgb(palette.revealed, '#000000', revealed_edge_strength),
+    })
+
+
 def derive_flat_edges(palette: BoardPalette, strength: float) -> BoardPalette:
     """Set both Flat edges to the darker primary color mixed toward black."""
     darker = min((palette.covered, palette.revealed), key=relative_luminance)
@@ -297,6 +317,11 @@ def sample_auxiliary_colors(style: str, palette: BoardPalette | None, rng: Rando
     """Derive style-specific auxiliary surfaces, leaving default themes alone."""
     if palette is None:
         return None
+    if style == 'classic':
+        highlight = rng.uniform(*CLASSIC_HIGHLIGHT_MIX_RANGE)
+        shadow = rng.uniform(*CLASSIC_SHADOW_MIX_RANGE)
+        revealed_edge = rng.uniform(*CLASSIC_REVEALED_EDGE_MIX_RANGE)
+        return derive_classic_colors(palette, highlight, shadow, revealed_edge)
     if style == 'flat':
         return derive_flat_edges(palette, rng.uniform(*FLAT_EDGE_MIX_RANGE))
     if style == 'rounded':
@@ -308,6 +333,6 @@ def sample_auxiliary_colors(style: str, palette: BoardPalette | None, rng: Rando
         checkerboard = _feasible_google_checkerboard(palette, checkerboard_strength)
         boundary_strength = rng.uniform(*GOOGLE_BOUNDARY_MIX_RANGE)
         return derive_google_boundary(checkerboard, boundary_strength)
-    if style in ('classic', 'windows7', 'microsoft'):
+    if style in ('windows7', 'microsoft'):
         return palette
     raise ValueError(f'Unknown style: {style}')

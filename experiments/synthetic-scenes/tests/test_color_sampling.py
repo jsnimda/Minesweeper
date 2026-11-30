@@ -6,13 +6,14 @@ import pytest
 
 from synthetic_scenes.minesweeper.color_sampling import (
     COLOR_MODE_WEIGHTS, COLOR_THEME_WEIGHTS, DARK_COVERED_LUMINANCE_RANGE,
+    CLASSIC_HIGHLIGHT_MIX_RANGE, CLASSIC_SHADOW_MIX_RANGE, CLASSIC_REVEALED_EDGE_MIX_RANGE,
     FLAT_EDGE_MIX_RANGE, ROUNDED_GAP_MIX_RANGE, ROUNDED_GAP_DIRECTION_WEIGHTS,
     GOOGLE_BOUNDARY_MIX_RANGE, GOOGLE_CHECKERBOARD_MIX_RANGE,
     DARK_MIN_LUMINANCE_GAP, DARK_REVEALED_LUMINANCE_RANGE,
     LIGHT_COVERED_LUMINANCE_RANGE, LIGHT_MIN_LUMINANCE_GAP,
     LIGHT_REVEALED_LUMINANCE_RANGE, PREDEFINED_SURFACE_PALETTES,
     SURFACE_SATURATION_RANGES, _valid_surface_palette, color_at_luminance,
-    contrast_ratio, derive_flat_edges, derive_rounded_gap, derive_google_checkerboard,
+    contrast_ratio, derive_classic_colors, derive_flat_edges, derive_rounded_gap, derive_google_checkerboard,
     derive_google_boundary, generate_surface_palette,
     linearize_srgb, mix_rgb, relative_luminance, sample_auxiliary_colors,
     sample_predefined_palette, sample_surface_palette,
@@ -43,14 +44,14 @@ def test_target_luminance(hue, saturation, target):
 
 def test_predefined_inventory():
     assert {name: len(pairs) for name, pairs in PREDEFINED_SURFACE_PALETTES.items()} == {
-        'neutral': 6, 'muted': 6, 'pastel': 4, 'vibrant': 4, 'dark': 4,
+        'neutral': 6, 'muted': 6, 'pastel': 4, 'vibrant': 4, 'warm': 6, 'dark': 4,
     }
     pairs = [pair for group in PREDEFINED_SURFACE_PALETTES.values() for pair in group]
-    assert len(set(pairs)) == 24
+    assert len(set(pairs)) == 30
     for category, group in PREDEFINED_SURFACE_PALETTES.items():
         for covered, revealed in group:
             assert _valid_surface_palette(BoardPalette(covered=covered, revealed=revealed),
-                                          'dark' if category == 'dark' else 'light')
+                                          'dark' if category == 'dark' or (category == 'warm' and covered == '#77604b') else 'light')
 
 
 @pytest.mark.parametrize('sampler', [sample_predefined_palette, generate_surface_palette, sample_surface_palette])
@@ -276,7 +277,7 @@ def test_auxiliary_default_does_not_consume_randomness(style):
     assert rng.getstate() == state
 
 
-@pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft'])
+@pytest.mark.parametrize('style', ['windows7', 'microsoft'])
 def test_other_styles_preserve_palette_and_random_state(style):
     palette = BoardPalette(covered='#123456', revealed='#abcdef', flag_fill='#010203')
     rng = Random(9)
@@ -426,3 +427,50 @@ def test_google_can_increase_strength_when_low_strength_quantizes_identically():
     result = sample_auxiliary_colors('google', palette, FixedUniformRandom([0.04, 0.2]))
     assert result.covered_alt != palette.covered
     assert_google_ordering(result)
+
+
+def test_original_inventory_and_new_warm_palettes():
+    original = {
+        'neutral': (('#969696', '#dedede'), ('#b0b0b0', '#eeeeee'), ('#777777', '#bcbcbc'),
+                    ('#999da3', '#dfe3e8'), ('#ada498', '#e8e0d5'), ('#92998f', '#dce1d9')),
+        'muted': (('#8098af', '#dce6ef'), ('#8da58b', '#dee8d9'), ('#b19ca6', '#e9dfe5'),
+                  ('#b9a589', '#ece1d2'), ('#8b9fa0', '#dbe8e8'), ('#9e94b2', '#e5e0ef')),
+        'pastel': (('#a9c7e6', '#edf4fc'), ('#b0cab8', '#e7f4e9'),
+                   ('#e5b6c8', '#f8e8ee'), ('#c6b5e0', '#f1e9fa')),
+        'vibrant': (('#448aca', '#d3e9fa'), ('#86b94b', '#e5f2ce'),
+                    ('#cd8053', '#f6e0ce'), ('#a273c6', '#e8dcf5')),
+        'dark': (('#626262', '#2c2c2c'), ('#50637b', '#252e3a'),
+                 ('#4e6759', '#24332a'), ('#6f5a77', '#33283a')),
+    }
+    assert all(PREDEFINED_SURFACE_PALETTES[name] == pairs for name, pairs in original.items())
+    warm = (('#c49a50', '#f5e6bb'), ('#cf9875', '#f8e2d0'), ('#b8a078', '#ece0c7'),
+            ('#999b59', '#e5e8c3'), ('#b97666', '#f0dcd3'), ('#77604b', '#382b23'))
+    assert PREDEFINED_SURFACE_PALETTES['warm'] == warm
+    for index, (covered, revealed) in enumerate(warm):
+        palette = BoardPalette(covered=covered, revealed=revealed)
+        assert _valid_surface_palette(palette, 'dark' if index == 5 else 'light')
+        assert_google_ordering(sample_auxiliary_colors('google', palette, Random(index)))
+
+
+def test_classic_explicit_independent_derivation():
+    palette = BoardPalette(covered='#808080', revealed='#c0c0c0', flag_fill='#123456')
+    result = derive_classic_colors(palette, 0.5, 0.25, 0.5)
+    assert result.covered_highlight == '#c0c0c0'
+    assert result.covered_edge == '#606060'
+    assert result.revealed_edge == '#606060'
+    assert (result.covered, result.revealed, result.flag_fill) == (
+        palette.covered, palette.revealed, palette.flag_fill,
+    )
+
+
+def test_classic_independent_sampling_and_determinism():
+    assert CLASSIC_HIGHLIGHT_MIX_RANGE == (0.15, 0.70)
+    assert CLASSIC_SHADOW_MIX_RANGE == (0.15, 0.55)
+    assert CLASSIC_REVEALED_EDGE_MIX_RANGE == (0.10, 0.45)
+    palette = BoardPalette(covered='#808080', revealed='#c0c0c0', flag_fill='#123456')
+    chosen = sample_auxiliary_colors('classic', palette, FixedUniformRandom([0.5, 0.25, 0.3]))
+    assert chosen == derive_classic_colors(palette, 0.5, 0.25, 0.3)
+    first_rng, second_rng = Random(31), Random(31)
+    assert [sample_auxiliary_colors('classic', palette, first_rng) for _ in range(20)] == [
+        sample_auxiliary_colors('classic', palette, second_rng) for _ in range(20)
+    ]

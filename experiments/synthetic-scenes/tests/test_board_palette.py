@@ -257,3 +257,37 @@ def test_explicit_none_preserves_legacy_configuration_pixels_and_annotations(sty
     unchanged, annotations = render_board(game, style=style, theme=theme, palette_override=None)
     assert unchanged.tobytes() == baseline.tobytes()
     assert annotations == reference
+
+
+def test_classic_highlight_override_validation_and_serialization():
+    palette = {'covered': '#777777', 'revealed': '#dddddd', 'covered_highlight': '#AB12EF'}
+    appearance = GameAppearance(style='classic', palette_override=palette)
+    assert appearance.palette_override.covered_highlight == '#ab12ef'
+    serialized = appearance.model_dump(exclude_none=True)['palette_override']
+    assert serialized['covered_highlight'] == '#ab12ef'
+    assert GameAppearance.model_validate(appearance.model_dump()).palette_override == appearance.palette_override
+    assert 'covered_highlight' not in GameAppearance(
+        style='classic', palette_override={'covered': '#777777', 'revealed': '#dddddd'},
+    ).model_dump(exclude_none=True)['palette_override']
+    with pytest.raises(ValidationError):
+        GameAppearance(style='classic', palette_override={**palette, 'covered_highlight': '#bad'})
+    for style in ('windows7', 'microsoft', 'google', 'flat', 'rounded'):
+        with pytest.raises(ValidationError):
+            GameAppearance(style=style, palette_override=palette)
+        with pytest.raises(ValueError):
+            render_board(generate_game(), style=style, palette_override=palette)
+
+
+def test_classic_highlight_override_renders_and_forwards_through_scene():
+    palette = {'covered': '#777777', 'revealed': '#dddddd', 'covered_highlight': '#00aaee'}
+    cells = np.array([[CellState.HIDDEN, CellState.REVEALED_EMPTY]])
+    game = generate_game(rows=1, columns=2, mine_count=0)
+    image, metadata = render_board(game, style='classic', visible_cells=cells, palette_override=palette)
+    assert tuple(np.asarray(image)[1, 1]) == _rgb(palette['covered_highlight'])
+    assert metadata['style_parameters']['effective_palette']['surfaces']['covered_highlight'] == '#00aaee'
+    _, resolved, annotations = render_scene(
+        _lost_scene('classic', 'grid', palette_override=palette), details=('scene',),
+    )
+    assert resolved['windows'][0]['content']['appearance']['palette_override'] == palette
+    assert annotations['boards'][0]['style_parameters']['palette_override'] == palette
+    assert annotations['boards'][0]['style_parameters']['effective_palette']['surfaces']['covered_highlight'] == '#00aaee'
