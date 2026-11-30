@@ -23,6 +23,9 @@ DARK_COVERED_LUMINANCE_RANGE = (0.12, 0.32)
 DARK_REVEALED_LUMINANCE_RANGE = (0.025, 0.12)
 DARK_MIN_LUMINANCE_GAP = 0.05
 
+GOOGLE_CHECKERBOARD_MIX_RANGE = (0.04, 0.18)
+GOOGLE_BOUNDARY_MIX_RANGE = (0.10, 0.30)
+
 FLAT_EDGE_MIX_RANGE = (0.15, 0.40)
 ROUNDED_GAP_MIX_RANGE = (0.15, 0.40)
 ROUNDED_GAP_DIRECTION_WEIGHTS = {"darker": 0.70, "brighter": 0.30}
@@ -215,6 +218,81 @@ def derive_rounded_gap(palette: BoardPalette, strength: float, direction: str) -
     return palette.model_copy(update={'gap_background': mix_rgb(source, target, strength)})
 
 
+def derive_google_checkerboard(palette: BoardPalette, strength: float) -> BoardPalette:
+    """Derive and validate both quantized checkerboard colors at one strength.
+
+    The two primary luminance ranges must remain strictly ordered. Arbitrary
+    explicit palettes, including black or equal-luminance surfaces, may be
+    incompatible with this policy.
+    """
+    covered_alt = mix_rgb(palette.covered, '#000000', strength)
+    revealed_alt = mix_rgb(palette.revealed, '#000000', strength)
+    covered = relative_luminance(palette.covered)
+    revealed = relative_luminance(palette.revealed)
+    covered_alt_y = relative_luminance(covered_alt)
+    revealed_alt_y = relative_luminance(revealed_alt)
+    if covered < revealed:
+        ordered = max(covered, covered_alt_y) < min(revealed, revealed_alt_y)
+    else:
+        ordered = covered > revealed and min(covered, covered_alt_y) > max(revealed, revealed_alt_y)
+    if (covered_alt == palette.covered or revealed_alt == palette.revealed or not ordered):
+        raise ValueError(f'Google checkerboard strength {strength:.6f} is incompatible with primary colors')
+    return palette.model_copy(update={'covered_alt': covered_alt, 'revealed_alt': revealed_alt})
+
+
+def derive_google_boundary(palette: BoardPalette, strength: float) -> BoardPalette:
+    """Derive the boundary from an already finalized covered alternate."""
+    if palette.covered_alt is None:
+        raise ValueError('Google boundary requires a covered alternate color')
+    boundary = mix_rgb(palette.covered_alt, '#000000', strength)
+    return palette.model_copy(update={'boundary': boundary})
+
+
+def _feasible_google_checkerboard(palette: BoardPalette, requested: float) -> BoardPalette:
+    """Try the requested strength, then lower and, if needed, higher intervals.
+
+    RGB mixing is piecewise constant. Checking each rounding transition and
+    each interval midpoint avoids skipping a narrow feasible quantized result.
+    """
+    minimum, maximum = GOOGLE_CHECKERBOARD_MIX_RANGE
+    if not minimum <= requested <= maximum:
+        raise ValueError('Google checkerboard strength is outside the sampling range')
+    try:
+        return derive_google_checkerboard(palette, requested)
+    except ValueError:
+        pass
+    transitions = {minimum, requested, maximum}
+    for color in (palette.covered, palette.revealed):
+        for channel in bytes.fromhex(color[1:]):
+            if channel:
+                for step in range(channel):
+                    strength = (step + 0.5) / channel
+                    if minimum < strength < maximum:
+                        transitions.add(strength)
+    points = sorted(transitions, reverse=True)
+    candidates = []
+    lower_candidates = []
+    higher_candidates = []
+    for upper, lower in zip(points, points[1:]):
+        for strength in ((upper + lower) / 2, lower, upper):
+            if strength < requested:
+                lower_candidates.append(strength)
+            elif strength > requested:
+                higher_candidates.append(strength)
+    candidates.extend(sorted(set(lower_candidates), reverse=True))
+    # Very dark explicit colors can quantize identically at low strengths.
+    candidates.extend(sorted(set(higher_candidates)))
+    for strength in candidates:
+        try:
+            return derive_google_checkerboard(palette, strength)
+        except ValueError:
+            continue
+    raise ValueError(
+        f'No feasible Google checkerboard strength in [{minimum}, {maximum}] '
+        f'for {palette.covered} and {palette.revealed}'
+    )
+
+
 def sample_auxiliary_colors(style: str, palette: BoardPalette | None, rng: Random) -> BoardPalette | None:
     """Derive style-specific auxiliary surfaces, leaving default themes alone."""
     if palette is None:
@@ -225,6 +303,11 @@ def sample_auxiliary_colors(style: str, palette: BoardPalette | None, rng: Rando
         direction = _weighted_choice(rng, ROUNDED_GAP_DIRECTION_WEIGHTS)
         strength = rng.uniform(*ROUNDED_GAP_MIX_RANGE)
         return derive_rounded_gap(palette, strength, direction)
-    if style in ('classic', 'windows7', 'microsoft', 'google'):
+    if style == 'google':
+        checkerboard_strength = rng.uniform(*GOOGLE_CHECKERBOARD_MIX_RANGE)
+        checkerboard = _feasible_google_checkerboard(palette, checkerboard_strength)
+        boundary_strength = rng.uniform(*GOOGLE_BOUNDARY_MIX_RANGE)
+        return derive_google_boundary(checkerboard, boundary_strength)
+    if style in ('classic', 'windows7', 'microsoft'):
         return palette
     raise ValueError(f'Unknown style: {style}')

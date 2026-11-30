@@ -7,11 +7,13 @@ import pytest
 from synthetic_scenes.minesweeper.color_sampling import (
     COLOR_MODE_WEIGHTS, COLOR_THEME_WEIGHTS, DARK_COVERED_LUMINANCE_RANGE,
     FLAT_EDGE_MIX_RANGE, ROUNDED_GAP_MIX_RANGE, ROUNDED_GAP_DIRECTION_WEIGHTS,
+    GOOGLE_BOUNDARY_MIX_RANGE, GOOGLE_CHECKERBOARD_MIX_RANGE,
     DARK_MIN_LUMINANCE_GAP, DARK_REVEALED_LUMINANCE_RANGE,
     LIGHT_COVERED_LUMINANCE_RANGE, LIGHT_MIN_LUMINANCE_GAP,
     LIGHT_REVEALED_LUMINANCE_RANGE, PREDEFINED_SURFACE_PALETTES,
     SURFACE_SATURATION_RANGES, _valid_surface_palette, color_at_luminance,
-    contrast_ratio, derive_flat_edges, derive_rounded_gap, generate_surface_palette,
+    contrast_ratio, derive_flat_edges, derive_rounded_gap, derive_google_checkerboard,
+    derive_google_boundary, generate_surface_palette,
     linearize_srgb, mix_rgb, relative_luminance, sample_auxiliary_colors,
     sample_predefined_palette, sample_surface_palette,
 )
@@ -274,7 +276,7 @@ def test_auxiliary_default_does_not_consume_randomness(style):
     assert rng.getstate() == state
 
 
-@pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google'])
+@pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft'])
 def test_other_styles_preserve_palette_and_random_state(style):
     palette = BoardPalette(covered='#123456', revealed='#abcdef', flag_fill='#010203')
     rng = Random(9)
@@ -306,3 +308,121 @@ def test_auxiliary_palette_resolves_through_production_renderer(style):
     else:
         assert surfaces['gap_background'] == palette.gap_background
     assert metadata['style_parameters']['palette_override']['flag_fill'] == primary.flag_fill
+
+
+def assert_google_ordering(palette):
+    covered = relative_luminance(palette.covered)
+    covered_alt = relative_luminance(palette.covered_alt)
+    revealed = relative_luminance(palette.revealed)
+    revealed_alt = relative_luminance(palette.revealed_alt)
+    assert covered_alt < covered
+    assert revealed_alt < revealed
+    if covered < revealed:
+        assert max(covered, covered_alt) < min(revealed, revealed_alt)
+    else:
+        assert min(covered, covered_alt) > max(revealed, revealed_alt)
+
+
+def test_google_explicit_derivation_uses_shared_strength_and_covered_boundary():
+    palette = BoardPalette(covered='#808080', revealed='#e0e0e0', flag_fill='#123456')
+    checkerboard = derive_google_checkerboard(palette, 0.10)
+    assert checkerboard.covered_alt == '#737373'
+    assert checkerboard.revealed_alt == '#cacaca'
+    result = derive_google_boundary(checkerboard, 0.20)
+    assert result.boundary == '#5c5c5c'
+    assert (result.covered, result.revealed, result.flag_fill) == (
+        palette.covered, palette.revealed, palette.flag_fill,
+    )
+    assert_google_ordering(result)
+    with pytest.raises(ValueError, match='requires a covered alternate'):
+        derive_google_boundary(palette, 0.2)
+
+
+@pytest.mark.parametrize('covered,revealed', [('#808080', '#e0e0e0'), ('#808080', '#303030')])
+def test_google_light_and_dark_cross_parity(covered, revealed):
+    palette = derive_google_checkerboard(BoardPalette(covered=covered, revealed=revealed), 0.1)
+    assert_google_ordering(palette)
+
+
+class FixedUniformRandom(Random):
+    def __init__(self, values):
+        super().__init__(42)
+        self.values = iter(values)
+
+    def uniform(self, a, b):
+        result = next(self.values)
+        assert a <= result <= b
+        return result
+
+
+def test_google_reduces_an_infeasible_sampled_strength():
+    palette = BoardPalette(covered='#b0b0b0', revealed='#c0c0c0')
+    with pytest.raises(ValueError, match='incompatible'):
+        derive_google_checkerboard(palette, 0.18)
+    result = sample_auxiliary_colors('google', palette, FixedUniformRandom([0.18, 0.2]))
+    assert_google_ordering(result)
+    assert result.covered_alt != mix_rgb(palette.covered, '#000000', 0.18)
+    assert result.boundary == mix_rgb(result.covered_alt, '#000000', 0.2)
+
+
+def test_google_incompatible_palette_fails_explicitly():
+    for palette in (BoardPalette(covered='#777777', revealed='#777777'),
+                    BoardPalette(covered='#000000', revealed='#ffffff')):
+        with pytest.raises(ValueError, match='No feasible Google checkerboard strength'):
+            sample_auxiliary_colors('google', palette, FixedUniformRandom([0.18]))
+
+
+def test_google_constants_and_all_predefined_palettes():
+    assert GOOGLE_CHECKERBOARD_MIX_RANGE == (0.04, 0.18)
+    assert GOOGLE_BOUNDARY_MIX_RANGE == (0.10, 0.30)
+    for group in PREDEFINED_SURFACE_PALETTES.values():
+        for covered, revealed in group:
+            primary = BoardPalette(covered=covered, revealed=revealed)
+            result = sample_auxiliary_colors('google', primary, FixedUniformRandom([0.18, 0.2]))
+            assert_google_ordering(result)
+            assert result.boundary == mix_rgb(result.covered_alt, '#000000', 0.2)
+            assert (result.covered, result.revealed) == (covered, revealed)
+
+
+@pytest.mark.parametrize('theme', ['light', 'dark'])
+def test_google_generated_palettes_and_seeded_sampling(theme):
+    primary_rng = Random(321)
+    first_rng, second_rng = Random(123), Random(123)
+    for _ in range(20):
+        primary = generate_surface_palette(primary_rng, theme=theme)
+        first = sample_auxiliary_colors('google', primary, first_rng)
+        second = sample_auxiliary_colors('google', primary, second_rng)
+        assert first == second
+        assert_google_ordering(first)
+        assert (first.covered, first.revealed) == (primary.covered, primary.revealed)
+
+
+def test_google_renderer_uses_sampled_auxiliary_colors():
+    pytest.importorskip('skia')
+    import numpy as np
+    from synthetic_scenes.minesweeper.board import CellState, generate_game
+    from synthetic_scenes.minesweeper.renderer import render_board
+
+    primary = BoardPalette(covered='#808080', revealed='#e0e0e0', flag_fill='#123456')
+    palette = sample_auxiliary_colors('google', primary, Random(42))
+    cells = np.array([[CellState.HIDDEN, CellState.HIDDEN, CellState.REVEALED_EMPTY],
+                      [CellState.HIDDEN, CellState.REVEALED_EMPTY, CellState.REVEALED_EMPTY]])
+    game = generate_game(rows=2, columns=3, mine_count=0, seed=42)
+    image, metadata = render_board(game, style='google', visible_cells=cells, palette_override=palette)
+    repeat, repeated_metadata = render_board(game, style='google', visible_cells=cells, palette_override=palette)
+    assert image.tobytes() == repeat.tobytes()
+    assert metadata == repeated_metadata
+    surfaces = metadata['style_parameters']['effective_palette']['surfaces']
+    assert surfaces['covered'] == [primary.covered, palette.covered_alt]
+    assert surfaces['revealed'] == [primary.revealed, palette.revealed_alt]
+    assert surfaces['boundary'] == palette.boundary
+    assert metadata['style_parameters']['palette_override']['flag_fill'] == primary.flag_fill
+
+
+def test_google_can_increase_strength_when_low_strength_quantizes_identically():
+    palette = BoardPalette(covered='#000003', revealed='#ffffff')
+    with pytest.raises(ValueError, match='incompatible'):
+        derive_google_checkerboard(palette, 0.04)
+    result = sample_auxiliary_colors('google', palette, FixedUniformRandom([0.04, 0.2]))
+    assert result.covered_alt != palette.covered
+    assert_google_ordering(result)
