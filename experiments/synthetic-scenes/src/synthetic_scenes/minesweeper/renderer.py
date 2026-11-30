@@ -130,6 +130,9 @@ def render_board(
     digit_palette=None,
     palette_override=None,
     boundary_ratio=.08,
+    classic_bevel_ratio=.125,
+    classic_border_ratio=.0625,
+    classic_border_orientation='top_left',
     mine_variant='classic',
     flag_design=None,
     flag_base="trapezium",
@@ -158,6 +161,8 @@ def render_board(
 
     boundary_ratio controls Google's covered/revealed boundary as a fraction
     of tile size. Zero disables it. Other styles ignore this parameter.
+    Classic geometry ratios control its bevel and revealed border thickness;
+    the border orientation selects the two revealed edges. Other styles ignore them.
     Question marks use a covered surface and the style's digit typography.
     They are a procedural extension wherever the reference game lacks them.
 
@@ -176,6 +181,12 @@ def render_board(
         raise ValueError('font_scale must be between .3 and .9')
     if not 0 <= boundary_ratio <= .25:
         raise ValueError('boundary_ratio must be between 0 and .25')
+    if not 0 <= classic_bevel_ratio < .5:
+        raise ValueError('classic_bevel_ratio must be at least 0 and less than .5')
+    if not 0 <= classic_border_ratio <= 1:
+        raise ValueError('classic_border_ratio must be between 0 and 1')
+    if classic_border_orientation not in ('top_left', 'bottom_right'):
+        raise ValueError('Unknown classic border orientation')
 
     if mine_variant not in ('classic', 'flower'):
         raise ValueError('Unknown mine variant')
@@ -256,7 +267,14 @@ def render_board(
             is_open = bool(opened[row, col])
             neighbors = _neighbors(opened, row, col)
 
-            module.draw_surface(canvas, x, y, size, is_open, row, col, theme, neighbors, palette=surfaces)
+            if style == 'classic':
+                classic.draw_surface(
+                    canvas, x, y, size, is_open, row, col, theme, neighbors,
+                    palette=surfaces, bevel_ratio=classic_bevel_ratio,
+                    border_ratio=classic_border_ratio, border_orientation=classic_border_orientation,
+                )
+            else:
+                module.draw_surface(canvas, x, y, size, is_open, row, col, theme, neighbors, palette=surfaces)
             if style == 'google' and not is_open:
                 google.draw_boundary(canvas, x, y, size, theme, neighbors, boundary_ratio, palette=surfaces)
             if style == 'microsoft' and state == CellState.FLAG:

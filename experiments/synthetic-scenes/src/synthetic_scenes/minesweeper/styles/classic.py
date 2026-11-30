@@ -1,6 +1,7 @@
 from ..drawing import mix, rect, polygon
 
 BEVEL_RATIO = .125
+BORDER_RATIO = .0625
 THEMES = {
     'default': ('#c6c6c6','#ffffff','#808080'),
     'blue': ('#b8c9dc','#eaf3ff','#6c829e'),
@@ -19,7 +20,9 @@ def resolve_palette(override):
     }
 
 
-def draw_surface(canvas, x, y, s, opened, row, col, theme, neighbors, *, palette=None):
+def draw_surface(canvas, x, y, s, opened, row, col, theme, neighbors, *, palette=None,
+                 bevel_ratio=BEVEL_RATIO, border_ratio=BORDER_RATIO,
+                 border_orientation='top_left'):
     if palette is None:
         face, highlight, shadow = THEMES[theme]
     elif opened:
@@ -29,10 +32,13 @@ def draw_surface(canvas, x, y, s, opened, row, col, theme, neighbors, *, palette
         highlight, shadow = palette['covered_highlight'], palette['covered_edge']
     if opened:
         rect(canvas,x,y,s,s,shadow)
-        t=s/16
-        rect(canvas,x+t,y+t,s-t,s-t,face)
+        t=s*border_ratio
+        if border_orientation == 'top_left':
+            rect(canvas,x+t,y+t,s-t,s-t,face)
+        else:
+            rect(canvas,x,y,s-t,s-t,face)
     else:
-        t=s*BEVEL_RATIO
+        t=s*bevel_ratio
         rect(canvas,x,y,s,s,shadow)
         polygon(canvas,[(x,y),(x+s,y),(x,y+s)],highlight)
         rect(canvas,x+t,y+t,s-2*t,s-2*t,face)

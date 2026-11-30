@@ -104,6 +104,10 @@ class GameAppearance(SceneModel):
     palette_override: BoardPalette | None = None
     # The renderer ignores boundary_ratio for non-Google styles.
     boundary_ratio: Annotated[StrictFloat, Field(ge=0, le=.25)] = .08
+    # Classic surface geometry is ignored by other styles.
+    classic_bevel_ratio: Annotated[StrictFloat, Field(ge=0, lt=.5, allow_inf_nan=False)] = .125
+    classic_border_ratio: Annotated[StrictFloat, Field(ge=0, le=1, allow_inf_nan=False)] = .0625
+    classic_border_orientation: Literal['top_left', 'bottom_right'] = 'top_left'
     mine_variant: Literal['classic', 'flower'] = 'classic'
 
     flag_design: Literal["classic", "triangular", "rectangular", "swallowtail", "waving", "outline"] | None = None
