@@ -127,11 +127,15 @@ def _check_resume(state: dict, config: TrainingConfig, dataset: dict) -> None:
         raise ValueError("Resume requires the full last.pt checkpoint")
     if not isinstance(state.get("run_id"), str) or not state["run_id"]:
         raise ValueError("Checkpoint is missing its run identity")
-    saved = state["config"]
+    saved = TrainingConfig.from_dict(state["config"]).to_dict()
     requested = config.to_dict()
     for key in sorted(requested.keys() - {"epochs", "device", "workers"}):
-        if (key != "patience" and key not in saved) or requested[key] != saved.get(key):
+        if requested[key] != saved.get(key):
             raise ValueError(f"Resume configuration differs: {key}")
+    if config.scheduler == "cosine" and not isinstance(state.get("scheduler_state"), dict):
+        raise ValueError("Resume requires cosine scheduler state")
+    if config.scheduler == "none" and state.get("scheduler_state") is not None:
+        raise ValueError("Unexpected scheduler state for constant learning rate")
     completed = state.get("epoch")
     if type(completed) is not int or not 1 <= completed <= saved["epochs"]:
         raise ValueError("Invalid completed epoch in last.pt")
@@ -191,7 +195,7 @@ def _best_checkpoint(last: dict) -> dict:
     history = last["history"][:epoch]
     best = {key: value for key, value in last.items()
             if key not in ("optimizer_state", "best_model_state", "best_config", "rng_state",
-                           "best_resolved_device")}
+                           "best_resolved_device", "scheduler_state")}
     best.update(
         kind="best", epoch=epoch, history=history, config=last["best_config"],
         model_state=last["best_model_state"],
@@ -266,7 +270,10 @@ def run_experiment(
     if progress is not None:
         progress(f"Initializing {'resume' if resume else 'fresh training'}: "
                  f"{config.architecture}, target {config.epochs} epochs, "
-                 f"cell budget {config.cell_budget}, workers {config.workers}, patience {config.patience}")
+                 f"cell budget {config.cell_budget}, workers {config.workers}, patience {config.patience}; "
+                 f"lr {config.learning_rate:g}, scheduler {config.scheduler}"
+                 + (f" (T_max {config.cosine_t_max}, eta_min {config.cosine_eta_min:g})"
+                    if config.scheduler == "cosine" else ""))
     device = select_device(config.device)
     if progress is not None:
         progress(f"Device: {device}; opening dataset {config.dataset_root}")
@@ -305,6 +312,9 @@ def run_experiment(
         seed_training(config.seed)
         model = create_model(config.model_spec).to(device)
         optimizer = make_optimizer(model, learning_rate=config.learning_rate, weight_decay=config.weight_decay)
+        scheduler = (torch.optim.lr_scheduler.CosineAnnealingLR(
+            optimizer, T_max=config.cosine_t_max, eta_min=config.cosine_eta_min
+        ) if config.scheduler == "cosine" else None)
         history, completed, updates = [], 0, 0
         best_epoch, best_metric = 0, math.inf
         counter, stopping_reason = 0, None
@@ -313,6 +323,8 @@ def run_experiment(
         if state is not None:
             model.load_state_dict(state["model_state"], strict=True)
             optimizer.load_state_dict(state["optimizer_state"])
+            if scheduler is not None:
+                scheduler.load_state_dict(state["scheduler_state"])
             history, completed, updates = list(state["history"]), state["epoch"], state["optimizer_updates"]
             best_epoch, best_metric = state["best_epoch"], state["best_metric"]
             counter = completed - best_epoch
@@ -342,11 +354,11 @@ def run_experiment(
         model_config.pop("architecture")
         for record in iter_fit_epochs(
             model, train, validation, device=device, optimizer=optimizer, epochs=config.epochs,
-            completed_epochs=completed, progress=progress,
+            completed_epochs=completed, scheduler=scheduler, progress=progress,
         ):
             try:
                 row = json.loads(_json_bytes({
-                    "epoch": record.epoch, "train": _epoch_summary(record.train),
+                    "epoch": record.epoch, "learning_rate": record.learning_rate, "train": _epoch_summary(record.train),
                     "validation": _epoch_summary(record.validation),
                 }))
             except ValueError as exc:
@@ -381,6 +393,8 @@ def run_experiment(
                 "rng_state": _rng_snapshot(device, train, validation),
                 "resolved_device": str(device), "best_resolved_device": best_device,
             }
+            if scheduler is not None:
+                state["scheduler_state"] = scheduler.state_dict()
             _save_checkpoint(last_path, state)
             if improved:
                 _save_checkpoint(path / "best.pt", _best_checkpoint(state))

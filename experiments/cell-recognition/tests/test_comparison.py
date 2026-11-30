@@ -174,3 +174,12 @@ def test_comparison_reports_patience_and_completed_training_budget(compatibility
     result = check_compatibility(checkpoints, architectures, manifest, identity)
     assert not result['controlled']
     assert {'patience', 'completed_epochs'} <= set(result['differences']['b'])
+
+
+def test_scheduler_policy_comparison_and_legacy_defaults(compatibility_inputs):
+    states, architectures, manifest, identity = compatibility_inputs
+    states["b"]["config"].update(scheduler="none", cosine_t_max=50, cosine_eta_min=1e-5)
+    assert check_compatibility(states, architectures, manifest, identity)["controlled"]
+    states["b"]["config"].update(scheduler="cosine", cosine_t_max=2)
+    result = check_compatibility(states, architectures, manifest, identity)
+    assert {"scheduler", "cosine_t_max"} <= set(result["differences"]["b"])

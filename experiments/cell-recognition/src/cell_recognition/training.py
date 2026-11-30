@@ -364,6 +364,7 @@ class EpochRecord:
     epoch: int
     train: EpochMetrics
     validation: EpochMetrics
+    learning_rate: float = 0.001
 
 
 def fit(
@@ -399,6 +400,7 @@ def iter_fit_epochs(
     epochs: int = 50,
     completed_epochs: int = 0,
     optimizer: Optimizer | None = None,
+    scheduler: torch.optim.lr_scheduler.CosineAnnealingLR | None = None,
     learning_rate: float = 0.001,
     weight_decay: float = 0.0001,
     progress: Callable[[str], None] | None = print,
@@ -420,16 +422,19 @@ def iter_fit_epochs(
     for epoch in range(completed_epochs + 1, epochs + 1):
         if set_epoch is not None:
             set_epoch(epoch - 1)
+        learning_rate_used = optimizer.param_groups[0]["lr"]
         started = perf_counter()
         bar_options = {"total_epochs": epochs} if progress is not None else {}
         train = train_epoch(model, train_loader, optimizer, device=device, epoch=epoch, **bar_options)
         validation = evaluate_epoch(model, validation_loader, device=device, epoch=epoch, **bar_options)
+        if scheduler is not None and scheduler.last_epoch < scheduler.T_max:
+            scheduler.step()
         duration = perf_counter() - started
         if progress is not None:
             progress(
                 f"Epoch {epoch}/{epochs}  train loss {train.mean_loss:.4f}, "
                 f"accuracy {train.classification.accuracy:.2%}, updates {train.optimizer_updates}  "
                 f"validation loss {validation.mean_loss:.4f}, accuracy {validation.classification.accuracy:.2%}  "
-                f"duration {duration:.1f}s"
+                f"lr {learning_rate_used:g}, duration {duration:.1f}s"
             )
-        yield EpochRecord(epoch, train, validation)
+        yield EpochRecord(epoch, train, validation, learning_rate_used)

@@ -644,3 +644,87 @@ def test_resume_rejects_stopping_counter_inconsistent_with_history(experiment_co
     torch.save(state, path)
     with pytest.raises(ValueError, match='counter disagrees'):
         run_experiment(replace(config, epochs=3), resume=True, progress=None)
+
+
+@pytest.mark.parametrize("changes", [
+    {"scheduler": "step"}, {"cosine_t_max": 0}, {"cosine_t_max": True},
+    {"cosine_eta_min": -1}, {"cosine_eta_min": float("nan")},
+    {"cosine_eta_min": float("inf")}, {"scheduler": "cosine", "cosine_eta_min": .002},
+])
+def test_scheduler_config_validation(experiment_config, changes):
+    with pytest.raises(ValueError):
+        replace(experiment_config, **changes)
+
+
+def test_cosine_resume_horizon_and_checkpoint(experiment_config):
+    config = replace(experiment_config, scheduler="cosine", cosine_t_max=2, epochs=1)
+    continuous_config = replace(config, run_dir=Path(config.run_dir).with_name("cosine_continuous"), epochs=4)
+    continuous = run_experiment(continuous_config, progress=None)
+    first = run_experiment(config, progress=None)
+    state = read_checkpoint(Path(config.run_dir) / "last.pt")
+    assert state["scheduler_state"]["last_epoch"] == 1
+    assert state["optimizer_state"]["param_groups"][0]["lr"] == pytest.approx(.000505)
+    assert "scheduler_state" not in read_checkpoint(Path(config.run_dir) / "best.pt")
+    for change in ({"scheduler": "none"}, {"cosine_t_max": 3}, {"cosine_eta_min": 0.0}):
+        with pytest.raises(ValueError, match="Resume configuration differs"):
+            run_experiment(replace(config, epochs=4, **change), resume=True, progress=None)
+    resumed = run_experiment(replace(config, epochs=4), resume=True, progress=None)
+    assert resumed.history[:1] == first.history
+    expected = [.001, .000505, .00001, .00001]
+    assert [row["learning_rate"] for row in resumed.history] == pytest.approx(expected)
+    assert [row["learning_rate"] for row in continuous.history] == pytest.approx(expected)
+    state = read_checkpoint(Path(config.run_dir) / "last.pt")
+    assert state["scheduler_state"]["last_epoch"] == 2
+    for key, value in continuous.model.state_dict().items():
+        torch.testing.assert_close(resumed.model.state_dict()[key], value)
+
+
+def test_legacy_constant_scheduler_checkpoint(experiment_config):
+    config = experiment_config
+    run_experiment(config, progress=None)
+    path = Path(config.run_dir) / "last.pt"
+    state = read_checkpoint(path)
+    scheduler_fields = ("scheduler", "cosine_t_max", "cosine_eta_min")
+    for settings in (state["config"], state["best_config"]):
+        assert all(key in settings for key in scheduler_fields)
+    for settings in (state["config"], state["best_config"]):
+        for key in scheduler_fields:
+            settings.pop(key, None)
+    for row in state["history"]:
+        row.pop("learning_rate")
+    torch.save(state, path)
+    assert read_checkpoint(path)["config"].get("scheduler") is None
+    load_model_from_checkpoint(path, device="cpu")
+    with pytest.raises(ValueError, match="Resume configuration differs"):
+        run_experiment(replace(config, epochs=2, scheduler="cosine"), resume=True, progress=None)
+    resumed = run_experiment(replace(config, epochs=2), resume=True, progress=None)
+    assert "learning_rate" not in resumed.history[0]
+    assert resumed.history[1]["learning_rate"] == pytest.approx(config.learning_rate)
+    assert "scheduler_state" not in read_checkpoint(path)
+
+
+@pytest.mark.parametrize("architecture", [
+    "independent-cell-cnn-v1", "dual-head-cell-cnn-v1", "board-context-net-v1",
+])
+def test_cosine_early_stopping_across_architectures(experiment_config, monkeypatch, architecture):
+    calls = _controlled_validation(monkeypatch, [2., 2., 2.])
+    config = replace(experiment_config, architecture=architecture, selection_metric=None,
+                     scheduler="cosine", cosine_t_max=2, epochs=3, patience=1)
+    result = run_experiment(config, progress=None)
+    assert calls == [1, 2]
+    assert result.stopping_reason == "early_stopping"
+    assert [row["learning_rate"] for row in result.history] == pytest.approx([.001, .000505])
+    state = read_checkpoint(Path(config.run_dir) / "last.pt")
+    assert state["scheduler_state"]["last_epoch"] == 2
+    assert state["optimizer_state"]["param_groups"][0]["lr"] == pytest.approx(.00001)
+    assert run_experiment(replace(config, epochs=4), resume=True, progress=None).completed_epochs == 2
+
+
+def test_training_notebook_cosine_presets():
+    notebook = _read(Path(__file__).resolve().parents[1] / "notebooks" / "02_train.ipynb")
+    source = "\n".join("".join(cell["source"]) for cell in notebook["cells"])
+    assert '"smoke": {"epochs": 2, "cosine_t_max": 2' in source
+    assert '"development": {"epochs": 50, "cosine_t_max": 50' in source
+    assert 'scheduler="cosine"' in source and 'cosine_eta_min=1e-5' in source
+    assert '{PRESET}_{MODEL}_cosine' in source
+    assert 'history_plot("Learning rate"' in source

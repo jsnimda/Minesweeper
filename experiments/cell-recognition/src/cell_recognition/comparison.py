@@ -85,7 +85,7 @@ def check_compatibility(checkpoints: dict[str, dict], architectures: dict[str, s
         if field not in manifest or evaluation_identity.get(field) != manifest[field]:
             raise ValueError(f"Evaluation dataset identity differs: {field}")
     first = next(iter(checkpoints.values()))
-    fields = ("optimizer", "learning_rate", "weight_decay", "precision", "seed", "cell_budget",
+    fields = ("optimizer", "learning_rate", "weight_decay", "scheduler", "cosine_t_max", "cosine_eta_min", "precision", "seed", "cell_budget",
               "train_shuffle", "validation_shuffle", "train_split", "validation_split", "epochs", "patience", "device", "workers")
     differences = {}
     for name, state in checkpoints.items():
@@ -106,7 +106,9 @@ def check_compatibility(checkpoints: dict[str, dict], architectures: dict[str, s
             raise ValueError(f"Dataset evaluation policy differs for {name}")
         config = state.get("training_config", state["config"])
         baseline_config = first.get("training_config", first["config"])
-        changed = [field for field in fields if config.get(field) != baseline_config.get(field)]
+        defaults = {"scheduler": "none", "cosine_t_max": 50, "cosine_eta_min": 1e-5}
+        changed = [field for field in fields
+                   if config.get(field, defaults.get(field)) != baseline_config.get(field, defaults.get(field))]
         if state.get("extraction_implementation", REFERENCE_EXTRACTOR) != first.get("extraction_implementation", REFERENCE_EXTRACTOR):
             changed.append("extraction_implementation")
         if state["dataset"] != first["dataset"]:

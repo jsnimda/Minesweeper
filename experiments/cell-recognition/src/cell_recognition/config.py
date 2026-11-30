@@ -35,6 +35,9 @@ class TrainingConfig:
     optimizer: str = "adamw"
     learning_rate: float = 0.001
     weight_decay: float = 0.0001
+    scheduler: str = "none"
+    cosine_t_max: int = 50
+    cosine_eta_min: float = 1e-5
     precision: str = "fp32"
     seed: int = DEFAULT_SEED
     workers: int = 0
@@ -52,7 +55,7 @@ class TrainingConfig:
         if self.device is None:
             object.__setattr__(self, "device", "auto" if dual_architecture else "cpu")
         for name, minimum in (("epochs", 1), ("workers", 0), ("cell_budget", 1), ("seed", 0),
-                              ("extraction_height", 1), ("extraction_width", 1)):
+                              ("extraction_height", 1), ("extraction_width", 1), ("cosine_t_max", 1)):
             value = getattr(self, name)
             if type(value) is not int or value < minimum:
                 raise ValueError(f"{name} must be an integer >= {minimum}")
@@ -76,6 +79,15 @@ class TrainingConfig:
                 valid = False
             if not valid or (name == "learning_rate" and value == 0):
                 raise ValueError(f"Invalid {name}: {value!r}")
+        if self.scheduler not in ("none", "cosine"):
+            raise ValueError("scheduler must be 'none' or 'cosine'")
+        try:
+            valid_eta = (type(self.cosine_eta_min) in (int, float)
+                         and math.isfinite(self.cosine_eta_min) and self.cosine_eta_min >= 0)
+        except OverflowError:
+            valid_eta = False
+        if not valid_eta or (self.scheduler == "cosine" and self.cosine_eta_min > self.learning_rate):
+            raise ValueError("Invalid cosine_eta_min")
         if any(type(value) is not bool for value in (self.train_shuffle, self.validation_shuffle)):
             raise ValueError("Shuffle settings must be booleans")
         if type(self.device) is not str or not re.fullmatch(r"auto|cpu|mps|cuda(?::[0-9]+)?", self.device):
