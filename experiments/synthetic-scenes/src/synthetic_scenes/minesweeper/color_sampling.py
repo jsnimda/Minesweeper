@@ -5,6 +5,9 @@ from random import Random
 import re
 
 from .palette import BoardPalette
+from .windows7_color import (
+    COVERED_DARK_MIX, COVERED_LIGHT_MIX, REVEALED_DARK_MIX, REVEALED_LIGHT_MIX,
+)
 
 
 COLOR_MODE_WEIGHTS = {"default": 0.20, "predefined": 0.40, "generated": 0.40}
@@ -26,6 +29,10 @@ DARK_MIN_LUMINANCE_GAP = 0.05
 CLASSIC_HIGHLIGHT_MIX_RANGE = (0.15, 0.70)
 CLASSIC_SHADOW_MIX_RANGE = (0.15, 0.55)
 CLASSIC_REVEALED_EDGE_MIX_RANGE = (0.10, 0.45)
+
+WINDOWS7_LIGHTING_MULTIPLIER_RANGE = (0.50, 1.50)
+WINDOWS7_COVERED_EDGE_MIX_RANGE = (0.20, 0.60)
+WINDOWS7_REVEALED_EDGE_MIX_RANGE = (0.10, 0.40)
 
 GOOGLE_CHECKERBOARD_MIX_RANGE = (0.04, 0.18)
 GOOGLE_BOUNDARY_MIX_RANGE = (0.10, 0.30)
@@ -217,6 +224,21 @@ def derive_classic_colors(
     })
 
 
+def derive_windows7_colors(
+    palette: BoardPalette, lighting_multiplier: float, covered_edge_strength: float,
+    revealed_edge_strength: float,
+) -> BoardPalette:
+    """Derive Windows 7 lighting endpoints and edges from primary colors."""
+    return palette.model_copy(update={
+        'covered_dark': mix_rgb(palette.covered, '#000000', COVERED_DARK_MIX * lighting_multiplier),
+        'covered_light': mix_rgb(palette.covered, '#ffffff', COVERED_LIGHT_MIX * lighting_multiplier),
+        'revealed_dark': mix_rgb(palette.revealed, '#000000', REVEALED_DARK_MIX * lighting_multiplier),
+        'revealed_light': mix_rgb(palette.revealed, '#ffffff', REVEALED_LIGHT_MIX * lighting_multiplier),
+        'covered_edge': mix_rgb(palette.covered, '#000000', covered_edge_strength),
+        'revealed_edge': mix_rgb(palette.revealed, '#000000', revealed_edge_strength),
+    })
+
+
 def derive_flat_edges(palette: BoardPalette, strength: float) -> BoardPalette:
     """Set both Flat edges to the darker primary color mixed toward black."""
     darker = min((palette.covered, palette.revealed), key=relative_luminance)
@@ -322,6 +344,11 @@ def sample_auxiliary_colors(style: str, palette: BoardPalette | None, rng: Rando
         shadow = rng.uniform(*CLASSIC_SHADOW_MIX_RANGE)
         revealed_edge = rng.uniform(*CLASSIC_REVEALED_EDGE_MIX_RANGE)
         return derive_classic_colors(palette, highlight, shadow, revealed_edge)
+    if style == 'windows7':
+        multiplier = rng.uniform(*WINDOWS7_LIGHTING_MULTIPLIER_RANGE)
+        covered_edge = rng.uniform(*WINDOWS7_COVERED_EDGE_MIX_RANGE)
+        revealed_edge = rng.uniform(*WINDOWS7_REVEALED_EDGE_MIX_RANGE)
+        return derive_windows7_colors(palette, multiplier, covered_edge, revealed_edge)
     if style == 'flat':
         return derive_flat_edges(palette, rng.uniform(*FLAT_EDGE_MIX_RANGE))
     if style == 'rounded':
@@ -333,6 +360,6 @@ def sample_auxiliary_colors(style: str, palette: BoardPalette | None, rng: Rando
         checkerboard = _feasible_google_checkerboard(palette, checkerboard_strength)
         boundary_strength = rng.uniform(*GOOGLE_BOUNDARY_MIX_RANGE)
         return derive_google_boundary(checkerboard, boundary_strength)
-    if style in ('windows7', 'microsoft'):
+    if style == 'microsoft':
         return palette
     raise ValueError(f'Unknown style: {style}')

@@ -291,3 +291,49 @@ def test_classic_highlight_override_renders_and_forwards_through_scene():
     assert resolved['windows'][0]['content']['appearance']['palette_override'] == palette
     assert annotations['boards'][0]['style_parameters']['palette_override'] == palette
     assert annotations['boards'][0]['style_parameters']['effective_palette']['surfaces']['covered_highlight'] == '#00aaee'
+
+
+@pytest.mark.parametrize('role,resolved_role', [
+    ('covered_dark', 'dark'), ('covered_light', 'light'),
+    ('revealed_dark', 'opened_dark'), ('revealed_light', 'opened_light'),
+])
+def test_windows7_endpoint_partial_overrides_and_schema(role, resolved_role):
+    from synthetic_scenes.minesweeper.styles import windows7
+
+    base = {'covered': '#808080', 'revealed': '#c0c0c0'}
+    override = {**base, role: '#Ab12Ef'}
+    appearance = GameAppearance(style='windows7', palette_override=override)
+    assert getattr(appearance.palette_override, role) == '#ab12ef'
+    serialized = appearance.model_dump(exclude_none=True)['palette_override']
+    assert serialized[role] == '#ab12ef'
+    assert GameAppearance.model_validate(appearance.model_dump()).palette_override == appearance.palette_override
+    default = windows7.resolve_palette(GameAppearance(style='windows7', palette_override=base).palette_override)
+    resolved = windows7.resolve_palette(appearance.palette_override)
+    assert resolved[resolved_role] == '#ab12ef'
+    for key in ('dark', 'light', 'opened_dark', 'opened_light', 'edge', 'opened_edge', 'glass_shadow'):
+        if key != resolved_role:
+            assert resolved[key] == default[key]
+    for style in ('classic', 'microsoft', 'google', 'flat', 'rounded'):
+        with pytest.raises(ValidationError):
+            GameAppearance(style=style, palette_override=override)
+        with pytest.raises(ValueError):
+            render_board(generate_game(), style=style, palette_override=override)
+    with pytest.raises(ValidationError):
+        GameAppearance(style='windows7', palette_override={**base, role: '#xyzxyz'})
+
+
+def test_windows7_all_endpoints_forward_through_scene():
+    palette = {
+        'covered': '#607080', 'revealed': '#c0d0e0',
+        'covered_dark': '#112233', 'covered_light': '#8899aa',
+        'revealed_dark': '#667788', 'revealed_light': '#eeddcc',
+    }
+    request = _lost_scene('windows7', 'grid', palette_override=palette)
+    _, resolved, annotations = render_scene(request, details=('scene', 'cell'))
+    assert resolved['windows'][0]['content']['appearance']['palette_override'] == palette
+    params = annotations['boards'][0]['style_parameters']
+    assert params['palette_override'] == palette
+    surfaces = params['effective_palette']['surfaces']
+    assert [surfaces[key] for key in ('dark', 'light', 'opened_dark', 'opened_light')] == [
+        palette[key] for key in ('covered_dark', 'covered_light', 'revealed_dark', 'revealed_light')
+    ]

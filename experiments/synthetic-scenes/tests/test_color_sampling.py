@@ -7,13 +7,15 @@ import pytest
 from synthetic_scenes.minesweeper.color_sampling import (
     COLOR_MODE_WEIGHTS, COLOR_THEME_WEIGHTS, DARK_COVERED_LUMINANCE_RANGE,
     CLASSIC_HIGHLIGHT_MIX_RANGE, CLASSIC_SHADOW_MIX_RANGE, CLASSIC_REVEALED_EDGE_MIX_RANGE,
+    WINDOWS7_LIGHTING_MULTIPLIER_RANGE, WINDOWS7_COVERED_EDGE_MIX_RANGE, WINDOWS7_REVEALED_EDGE_MIX_RANGE,
     FLAT_EDGE_MIX_RANGE, ROUNDED_GAP_MIX_RANGE, ROUNDED_GAP_DIRECTION_WEIGHTS,
     GOOGLE_BOUNDARY_MIX_RANGE, GOOGLE_CHECKERBOARD_MIX_RANGE,
     DARK_MIN_LUMINANCE_GAP, DARK_REVEALED_LUMINANCE_RANGE,
     LIGHT_COVERED_LUMINANCE_RANGE, LIGHT_MIN_LUMINANCE_GAP,
     LIGHT_REVEALED_LUMINANCE_RANGE, PREDEFINED_SURFACE_PALETTES,
     SURFACE_SATURATION_RANGES, _valid_surface_palette, color_at_luminance,
-    contrast_ratio, derive_classic_colors, derive_flat_edges, derive_rounded_gap, derive_google_checkerboard,
+    contrast_ratio, derive_classic_colors, derive_windows7_colors, derive_flat_edges, derive_rounded_gap,
+    derive_google_checkerboard,
     derive_google_boundary, generate_surface_palette,
     linearize_srgb, mix_rgb, relative_luminance, sample_auxiliary_colors,
     sample_predefined_palette, sample_surface_palette,
@@ -277,7 +279,7 @@ def test_auxiliary_default_does_not_consume_randomness(style):
     assert rng.getstate() == state
 
 
-@pytest.mark.parametrize('style', ['windows7', 'microsoft'])
+@pytest.mark.parametrize('style', ['microsoft'])
 def test_other_styles_preserve_palette_and_random_state(style):
     palette = BoardPalette(covered='#123456', revealed='#abcdef', flag_fill='#010203')
     rng = Random(9)
@@ -473,4 +475,48 @@ def test_classic_independent_sampling_and_determinism():
     first_rng, second_rng = Random(31), Random(31)
     assert [sample_auxiliary_colors('classic', palette, first_rng) for _ in range(20)] == [
         sample_auxiliary_colors('classic', palette, second_rng) for _ in range(20)
+    ]
+
+
+def test_windows7_endpoint_and_edge_derivation():
+    palette = BoardPalette(covered='#808080', revealed='#c0c0c0', flag_fill='#123456')
+    result = derive_windows7_colors(palette, 1.0, 0.3, 0.2)
+    assert result.covered_dark == '#616161'
+    assert result.covered_light == '#949494'
+    assert result.revealed_dark == '#a3a3a3'
+    assert result.revealed_light == '#c8c8c8'
+    assert result.covered_edge == '#5a5a5a'
+    assert result.revealed_edge == '#9a9a9a'
+    assert (result.covered, result.revealed, result.flag_fill) == (
+        palette.covered, palette.revealed, palette.flag_fill,
+    )
+
+
+@pytest.mark.parametrize('multiplier', WINDOWS7_LIGHTING_MULTIPLIER_RANGE)
+def test_windows7_shared_multiplier_and_endpoint_order(multiplier):
+    palette = BoardPalette(covered='#6080a0', revealed='#b0c0d0')
+    result = derive_windows7_colors(palette, multiplier, 0.3, 0.2)
+    for role, base, target, strength in (
+        ('covered_dark', palette.covered, '#000000', 0.24),
+        ('covered_light', palette.covered, '#ffffff', 0.16),
+        ('revealed_dark', palette.revealed, '#000000', 0.15),
+        ('revealed_light', palette.revealed, '#ffffff', 0.13),
+    ):
+        assert getattr(result, role) == mix_rgb(base, target, strength * multiplier)
+    assert relative_luminance(result.covered_dark) < relative_luminance(palette.covered)
+    assert relative_luminance(result.covered_light) > relative_luminance(palette.covered)
+    assert relative_luminance(result.revealed_dark) < relative_luminance(palette.revealed)
+    assert relative_luminance(result.revealed_light) > relative_luminance(palette.revealed)
+
+
+def test_windows7_independent_sampling_and_determinism():
+    assert WINDOWS7_LIGHTING_MULTIPLIER_RANGE == (0.5, 1.5)
+    assert WINDOWS7_COVERED_EDGE_MIX_RANGE == (0.2, 0.6)
+    assert WINDOWS7_REVEALED_EDGE_MIX_RANGE == (0.1, 0.4)
+    palette = BoardPalette(covered='#808080', revealed='#c0c0c0', question_mark='#123456')
+    result = sample_auxiliary_colors('windows7', palette, FixedUniformRandom([1.25, 0.3, 0.2]))
+    assert result == derive_windows7_colors(palette, 1.25, 0.3, 0.2)
+    first, second = Random(15), Random(15)
+    assert [sample_auxiliary_colors('windows7', palette, first) for _ in range(20)] == [
+        sample_auxiliary_colors('windows7', palette, second) for _ in range(20)
     ]

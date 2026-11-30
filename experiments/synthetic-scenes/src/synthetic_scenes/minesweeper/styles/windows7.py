@@ -8,7 +8,11 @@ import math
 
 import skia
 
+from ..color_sampling import relative_luminance
 from ..drawing import color, gradient, mix, rect, rounded_rect
+from ..windows7_color import (
+    COVERED_DARK_MIX, COVERED_LIGHT_MIX, REVEALED_DARK_MIX, REVEALED_LIGHT_MIX,
+)
 
 
 THEMES = {
@@ -58,23 +62,28 @@ def board_lighting(row, col, rows, columns, style):
 
 def resolve_palette(override):
     return {
-        'dark': mix(override.covered, '#000000', .24),
-        'light': mix(override.covered, '#ffffff', .16),
+        'dark': override.covered_dark or mix(override.covered, '#000000', COVERED_DARK_MIX),
+        'light': override.covered_light or mix(override.covered, '#ffffff', COVERED_LIGHT_MIX),
         'edge': override.covered_edge or mix(override.covered, '#000000', .40),
-        'opened_dark': mix(override.revealed, '#000000', .15),
-        'opened_light': mix(override.revealed, '#ffffff', .13),
+        'opened_dark': override.revealed_dark or mix(override.revealed, '#000000', REVEALED_DARK_MIX),
+        'opened_light': override.revealed_light or mix(override.revealed, '#ffffff', REVEALED_LIGHT_MIX),
         'opened_edge': override.revealed_edge or mix(override.revealed, '#000000', .25),
         'glass_shadow': '#000000',
     }
 
 
-def _glass_body(canvas, x, y, s, tone, shadow='#141c37'):
+def highlight_multiplier(primary: str) -> float:
+    """Attenuate white glass highlights according to primary luminance."""
+    return min(1.0, 0.25 + 2.5 * relative_luminance(primary))
+
+
+def _glass_body(canvas, x, y, s, tone, shadow='#141c37', highlight=1.0):
     inset = .10 * s
     bounds = skia.Rect.MakeXYWH(x + inset, y + inset, s - 2*inset, s - 2*inset)
     radius = .075 * s
     shader = skia.GradientShader.MakeLinear(
         [skia.Point(x, y), skia.Point(x + s, y + s)],
-        [color(mix(tone, '#ffffff', .33)), color(tone),
+        [color(mix(tone, '#ffffff', .33 * highlight)), color(tone),
          color(mix(tone, shadow, .23))],
         [0., .43, 1.],
     )
@@ -90,30 +99,30 @@ def _glass_body(canvas, x, y, s, tone, shadow='#141c37'):
     reflection.lineTo(x + s, y)
     reflection.cubicTo(x + .86*s, y + .50*s, x + .49*s, y + .67*s, x, y + .62*s)
     reflection.close()
-    canvas.drawPath(reflection, skia.Paint(Color=skia.ColorWHITE, Alpha=35, AntiAlias=True))
+    canvas.drawPath(reflection, skia.Paint(Color=skia.ColorWHITE, Alpha=round(35 * highlight), AntiAlias=True))
     canvas.restore()
 
 
-def _hidden(canvas, x, y, s, palette, light):
+def _hidden(canvas, x, y, s, palette, light, *, highlight=1.0):
     tone = mix(palette['dark'], palette['light'], light)
     rect(canvas, x, y, s, s, palette['edge'])
     rounded_rect(canvas, x+.025*s, y+.025*s, .95*s, .95*s, .085*s,
-                 mix(tone, '#ffffff', .35))
+                 mix(tone, '#ffffff', .35 * highlight))
     rounded_rect(canvas, x+.055*s, y+.055*s, .89*s, .89*s, .08*s,
                  mix(tone, palette['edge'], .36))
-    _glass_body(canvas, x, y, s, tone, palette.get('glass_shadow', '#141c37'))
+    _glass_body(canvas, x, y, s, tone, palette.get('glass_shadow', '#141c37'), highlight)
     rounded_rect(canvas, x+.14*s, y+.13*s, .68*s, .027*s, .013*s,
-                 mix(tone, '#ffffff', .55))
+                 mix(tone, '#ffffff', .55 * highlight))
 
 
-def _opened(canvas, x, y, s, palette, light, neighbors, *, covered_shadow=True):
+def _opened(canvas, x, y, s, palette, light, neighbors, *, covered_shadow=True, highlight=1.0):
     tone = mix(palette['opened_dark'], palette['opened_light'], light)
     opened_edge = palette.get('opened_edge')
     edge = palette['edge'] if opened_edge is None else opened_edge
     rect(canvas, x, y, s, s, mix(edge, tone, .62) if opened_edge is None else opened_edge)
-    rect(canvas, x+.026*s, y+.026*s, .948*s, .948*s, mix(tone, '#ffffff', .65))
+    rect(canvas, x+.026*s, y+.026*s, .948*s, .948*s, mix(tone, '#ffffff', .65 * highlight))
     gradient(canvas, x+.075*s, y+.075*s, .85*s, .85*s,
-             mix(tone, '#ffffff', .23), tone)
+             mix(tone, '#ffffff', .23 * highlight), tone)
     # Only covered neighbors cast a shadow; not the outer board edge.
     if covered_shadow:
         shadow = mix(tone, edge, .30)
@@ -124,11 +133,13 @@ def _opened(canvas, x, y, s, palette, light, neighbors, *, covered_shadow=True):
 
 
 def draw_surface(canvas, x, y, s, opened, row, col, theme, neighbors, *, palette=None,
-                 rows=1, columns=1, covered_shadow=True, lighting_style='banded'):
+                 rows=1, columns=1, covered_shadow=True, lighting_style='banded',
+                 highlight_multipliers=(1.0, 1.0)):
     if palette is None:
         palette = THEMES[theme]
     light = board_lighting(row, col, rows, columns, lighting_style)
     if opened:
-        _opened(canvas, x, y, s, palette, light, neighbors, covered_shadow=covered_shadow)
+        _opened(canvas, x, y, s, palette, light, neighbors,
+                covered_shadow=covered_shadow, highlight=highlight_multipliers[1])
     else:
-        _hidden(canvas, x, y, s, palette, light)
+        _hidden(canvas, x, y, s, palette, light, highlight=highlight_multipliers[0])

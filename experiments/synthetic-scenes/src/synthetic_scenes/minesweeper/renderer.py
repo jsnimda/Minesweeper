@@ -248,11 +248,17 @@ def render_board(
     override = None
     surfaces = None
     symbols = {}
+    windows7_highlights = (1.0, 1.0)
     if palette_override is not None:
         override = BoardPalette.model_validate(palette_override)
         override.validate_style(style)
         surfaces = module.resolve_palette(override)
         symbols = override.symbol_overrides()
+        if style == 'windows7':
+            windows7_highlights = (
+                windows7.highlight_multiplier(override.covered),
+                windows7.highlight_multiplier(override.revealed),
+            )
 
     # Resolve the board's visible state and geometry before drawing.
     cells = get_visible_cells(game) if visible_cells is None else visible_cells
@@ -331,7 +337,7 @@ def render_board(
                     windows7.draw_surface(
                         canvas, x, y, size, is_open, row, col, theme, neighbors, palette=surfaces,
                         rows=rows, columns=columns, covered_shadow=windows7_covered_shadow,
-                        lighting_style=windows7_lighting_style,
+                        lighting_style=windows7_lighting_style, highlight_multipliers=windows7_highlights,
                     )
                 elif style == 'microsoft':
                     microsoft.draw_surface(canvas, x, y, size, is_open, row, col, theme, neighbors,

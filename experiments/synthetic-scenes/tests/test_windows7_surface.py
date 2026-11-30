@@ -169,3 +169,144 @@ def test_other_styles_ignore_windows7_options(style):
                                           windows7_lighting_style='radial')
     assert image.tobytes() == baseline.tobytes()
     assert result == reference
+
+
+def test_primary_palette_multiplier_one_matches_existing_endpoint_resolution():
+    from synthetic_scenes.minesweeper.color_sampling import derive_windows7_colors
+    from synthetic_scenes.minesweeper.palette import BoardPalette
+
+    primary = BoardPalette(covered='#607080', revealed='#c0d0e0')
+    derived = derive_windows7_colors(primary, 1.0, 0.4, 0.25)
+    original = windows7.resolve_palette(primary)
+    resolved = windows7.resolve_palette(derived)
+    assert resolved == original
+
+
+@pytest.mark.parametrize('lighting_style', LIGHTS)
+@pytest.mark.parametrize('covered_shadow', [False, True])
+def test_sampled_palette_preserves_geometry_and_content(lighting_style, covered_shadow, monkeypatch):
+    from random import Random
+    from synthetic_scenes.minesweeper.color_sampling import sample_auxiliary_colors
+    from synthetic_scenes.minesweeper.palette import BoardPalette
+
+    game = generate_game(status='lost', progress=.85, seed=42)
+    primary = BoardPalette(covered='#607080', revealed='#c0d0e0', flag_fill='#123456')
+    palette = sample_auxiliary_colors('windows7', primary, Random(42))
+    options = {'windows7_lighting_style': lighting_style, 'windows7_covered_shadow': covered_shadow,
+               'flag_design': 'classic', 'mine_design': 'naval'}
+    baseline, old = renderer.render_board(game, style='windows7', palette_override=primary, **options)
+    states = []
+    original = renderer._draw_content
+    def record(*args, **kwargs):
+        states.append(args[4])
+        return original(*args, **kwargs)
+    monkeypatch.setattr(renderer, '_draw_content', record)
+    image, result = renderer.render_board(game, style='windows7', palette_override=palette, **options)
+    assert image.size == baseline.size
+    for key in ('boxes', 'x_edges', 'y_edges', 'cell_boxes', 'cell_states', 'opened_surfaces'):
+        assert result[key] == old[key]
+    assert np.array_equal(np.array(states).reshape(np.asarray(result['cell_states']).shape), result['cell_states'])
+    assert CellState.FLAG in states and CellState.MINE in states
+    assert any(1 <= state <= 8 for state in states)
+    surfaces = result['style_parameters']['effective_palette']['surfaces']
+    assert surfaces['dark'] == palette.covered_dark
+    assert surfaces['light'] == palette.covered_light
+    assert surfaces['opened_dark'] == palette.revealed_dark
+    assert surfaces['opened_light'] == palette.revealed_light
+    assert surfaces['edge'] == palette.covered_edge
+    assert surfaces['opened_edge'] == palette.revealed_edge
+
+
+def test_custom_highlight_multiplier_uses_relative_luminance():
+    from synthetic_scenes.minesweeper.color_sampling import relative_luminance
+
+    assert windows7.highlight_multiplier('#000000') == pytest.approx(0.25)
+    assert windows7.highlight_multiplier('#ffffff') == 1.0
+    assert windows7.highlight_multiplier('#808080') == pytest.approx(
+        0.25 + 2.5 * relative_luminance('#808080'),
+    )
+    assert windows7.highlight_multiplier('#eeeeee') == 1.0
+
+
+def test_revealed_frame_and_gradient_apply_custom_highlight(monkeypatch):
+    calls = []
+    for name in ('rect', 'gradient'):
+        monkeypatch.setattr(windows7, name, lambda *args, _name=name: calls.append((_name, args)))
+    palette = {'edge': '#444444', 'opened_edge': '#222222',
+               'opened_dark': '#303030', 'opened_light': '#505050'}
+    multiplier = windows7.highlight_multiplier('#242424')
+    windows7._opened(None, 0, 0, 32, palette, .5, {}, covered_shadow=False, highlight=multiplier)
+    tone = windows7.mix('#303030', '#505050', .5)
+    assert calls[1][1][5] == windows7.mix(tone, '#ffffff', .65 * multiplier)
+    assert calls[2][1][5] == windows7.mix(tone, '#ffffff', .23 * multiplier)
+    assert calls[1][1][5] != windows7.mix(tone, '#ffffff', .65)
+    assert calls[0][1][5] == palette['opened_edge']
+
+
+@pytest.mark.parametrize('lighting_style', LIGHTS)
+@pytest.mark.parametrize('covered_shadow', [False, True])
+def test_custom_highlights_are_board_level_and_preserve_geometry(monkeypatch, lighting_style, covered_shadow):
+    from synthetic_scenes.minesweeper.palette import BoardPalette
+
+    game = generate_game(rows=2, columns=3, mine_count=0, status='new', seed=42)
+    cells = np.array([[CellState.HIDDEN, CellState.HIDDEN, CellState.REVEALED_EMPTY],
+                      [CellState.HIDDEN, CellState.REVEALED_EMPTY, CellState.REVEALED_EMPTY]])
+    palette = BoardPalette(covered='#808080', revealed='#242424', covered_dark='#304050',
+                           covered_light='#90a0b0', revealed_dark='#181818', revealed_light='#404040',
+                           covered_edge='#223344', revealed_edge='#111111')
+    options = dict(style='windows7', palette_override=palette, visible_cells=cells,
+                   windows7_lighting_style=lighting_style, windows7_covered_shadow=covered_shadow)
+    original = windows7.highlight_multiplier
+    calls = []
+    def record(color):
+        calls.append(color)
+        return original(color)
+    monkeypatch.setattr(windows7, 'highlight_multiplier', record)
+    image, metadata = renderer.render_board(game, **options)
+    assert calls == [palette.covered, palette.revealed]
+    assert original(palette.covered) > original(palette.revealed)
+    assert metadata['style_parameters']['effective_palette']['surfaces']['edge'] == palette.covered_edge
+    assert metadata['style_parameters']['effective_palette']['surfaces']['opened_edge'] == palette.revealed_edge
+    monkeypatch.setattr(windows7, 'highlight_multiplier', lambda color: 1.0)
+    unattenuated, baseline = renderer.render_board(game, **options)
+    assert image.size == unattenuated.size
+    assert image.tobytes() != unattenuated.tobytes()
+    assert metadata == baseline
+
+
+def test_bright_custom_palette_keeps_full_highlights(monkeypatch):
+    game = generate_game(rows=1, columns=2, mine_count=0, status='new', seed=42)
+    cells = np.array([[CellState.HIDDEN, CellState.REVEALED_EMPTY]])
+    options = {'style': 'windows7', 'visible_cells': cells,
+               'palette_override': {'covered': '#eeeeee', 'revealed': '#ffffff'}}
+    image, metadata = renderer.render_board(game, **options)
+    monkeypatch.setattr(windows7, 'highlight_multiplier', lambda color: 1.0)
+    reference, reference_metadata = renderer.render_board(game, **options)
+    assert image.tobytes() == reference.tobytes()
+    assert metadata == reference_metadata
+
+
+@pytest.mark.parametrize('theme', ['default', 'blue', 'green'])
+def test_builtin_themes_do_not_compute_custom_highlight(monkeypatch, theme):
+    game = generate_game(rows=1, columns=2, mine_count=0, status='new', seed=42)
+    cells = np.array([[CellState.HIDDEN, CellState.REVEALED_EMPTY]])
+    baseline, old = renderer.render_board(game, style='windows7', theme=theme, visible_cells=cells)
+    def unexpected(color):
+        raise AssertionError('built-in themes must not compute custom highlight multipliers')
+    monkeypatch.setattr(windows7, 'highlight_multiplier', unexpected)
+    image, metadata = renderer.render_board(game, style='windows7', theme=theme, visible_cells=cells)
+    assert image.tobytes() == baseline.tobytes()
+    assert metadata == old
+
+
+def test_covered_glass_components_use_covered_highlight(monkeypatch):
+    calls = []
+    for name in ('rect', 'rounded_rect', '_glass_body'):
+        monkeypatch.setattr(windows7, name, lambda *args, _name=name: calls.append((_name, args)))
+    palette = {'dark': '#303030', 'light': '#505050', 'edge': '#202020', 'glass_shadow': '#000000'}
+    multiplier = windows7.highlight_multiplier('#303030')
+    windows7._hidden(None, 0, 0, 32, palette, .5, highlight=multiplier)
+    tone = windows7.mix(palette['dark'], palette['light'], .5)
+    assert calls[1][1][-1] == windows7.mix(tone, '#ffffff', .35 * multiplier)
+    assert calls[3][0] == '_glass_body' and calls[3][1][-1] == multiplier
+    assert calls[4][1][-1] == windows7.mix(tone, '#ffffff', .55 * multiplier)
