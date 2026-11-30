@@ -337,3 +337,43 @@ def test_windows7_all_endpoints_forward_through_scene():
     assert [surfaces[key] for key in ('dark', 'light', 'opened_dark', 'opened_light')] == [
         palette[key] for key in ('covered_dark', 'covered_light', 'revealed_dark', 'revealed_light')
     ]
+
+
+@pytest.mark.parametrize('role,resolved_role', [
+    ('covered_rim', 'covered_rim'), ('revealed_rim', 'revealed_rim'),
+    ('flag_rim', 'flag_rim'), ('flag_edge', 'flag_outline'),
+])
+def test_microsoft_rim_and_flag_edge_partial_overrides(role, resolved_role):
+    from synthetic_scenes.minesweeper.styles import microsoft
+
+    base = {'covered': '#808080', 'revealed': '#c0c0c0'}
+    appearance = GameAppearance(style='microsoft', palette_override={**base, role: '#Ab12Ef'})
+    assert getattr(appearance.palette_override, role) == '#ab12ef'
+    assert appearance.model_dump(exclude_none=True)['palette_override'][role] == '#ab12ef'
+    assert GameAppearance.model_validate(appearance.model_dump()).palette_override == appearance.palette_override
+    default = microsoft.resolve_palette(GameAppearance(style='microsoft', palette_override=base).palette_override)
+    resolved = microsoft.resolve_palette(appearance.palette_override)
+    assert resolved[resolved_role] == '#ab12ef'
+    assert all(resolved[key] == value for key, value in default.items() if key != resolved_role)
+    for style in ('classic', 'windows7', 'google', 'flat', 'rounded'):
+        with pytest.raises(ValidationError):
+            GameAppearance(style=style, palette_override={**base, role: '#123456'})
+        with pytest.raises(ValueError):
+            render_board(generate_game(), style=style, palette_override={**base, role: '#123456'})
+    with pytest.raises(ValidationError):
+        GameAppearance(style='microsoft', palette_override={**base, role: '#invalid'})
+
+
+def test_microsoft_auxiliary_roles_forward_through_scene():
+    palette = {'covered': '#607080', 'revealed': '#c0d0e0', 'covered_rim': '#223344',
+               'revealed_rim': '#667788', 'flag_rim': '#556677', 'flag_edge': '#334455'}
+    _, resolved, annotations = render_scene(
+        _lost_scene('microsoft', 'grid', palette_override=palette), details=('scene', 'cell'),
+    )
+    assert resolved['windows'][0]['content']['appearance']['palette_override'] == palette
+    params = annotations['boards'][0]['style_parameters']
+    assert params['palette_override'] == palette
+    surfaces = params['effective_palette']['surfaces']
+    assert [surfaces[key] for key in ('covered_rim', 'revealed_rim', 'flag_rim', 'flag_outline')] == [
+        palette[key] for key in ('covered_rim', 'revealed_rim', 'flag_rim', 'flag_edge')
+    ]

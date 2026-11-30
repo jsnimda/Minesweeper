@@ -5,6 +5,7 @@ from random import Random
 import re
 
 from .palette import BoardPalette
+from .microsoft_color import COVERED_RIM_MIX, REVEALED_RIM_MIX, FLAG_TINT_COLOR
 from .windows7_color import (
     COVERED_DARK_MIX, COVERED_LIGHT_MIX, REVEALED_DARK_MIX, REVEALED_LIGHT_MIX,
 )
@@ -33,6 +34,13 @@ CLASSIC_REVEALED_EDGE_MIX_RANGE = (0.10, 0.45)
 WINDOWS7_LIGHTING_MULTIPLIER_RANGE = (0.50, 1.50)
 WINDOWS7_COVERED_EDGE_MIX_RANGE = (0.20, 0.60)
 WINDOWS7_REVEALED_EDGE_MIX_RANGE = (0.10, 0.40)
+
+MICROSOFT_GRADIENT_MULTIPLIER_RANGE = (0.50, 1.75)
+MICROSOFT_COVERED_EDGE_MIX_RANGE = (0.20, 0.60)
+MICROSOFT_REVEALED_EDGE_MIX_RANGE = (0.15, 0.55)
+MICROSOFT_GAP_MIX_RANGE = (0.40, 0.80)
+MICROSOFT_FLAG_SURFACE_TINT_PROBABILITY = 0.50
+MICROSOFT_FLAG_SURFACE_MIX_RANGE = (0.20, 0.60)
 
 GOOGLE_CHECKERBOARD_MIX_RANGE = (0.04, 0.18)
 GOOGLE_BOUNDARY_MIX_RANGE = (0.10, 0.30)
@@ -239,6 +247,25 @@ def derive_windows7_colors(
     })
 
 
+def derive_microsoft_colors(
+    palette: BoardPalette, gradient_multiplier: float, covered_edge_strength: float,
+    revealed_edge_strength: float, gap_strength: float, flag_tint_strength: float,
+) -> BoardPalette:
+    """Derive Microsoft rims, outlines, gap and flag surface from primary colors."""
+    flag_surface = mix_rgb(palette.covered, FLAG_TINT_COLOR, flag_tint_strength)
+    midpoint = mix_rgb(palette.covered, palette.revealed, 0.5)
+    return palette.model_copy(update={
+        'covered_rim': mix_rgb(palette.covered, '#000000', COVERED_RIM_MIX * gradient_multiplier),
+        'revealed_rim': mix_rgb(palette.revealed, '#000000', REVEALED_RIM_MIX * gradient_multiplier),
+        'flag_surface': flag_surface,
+        'flag_rim': mix_rgb(flag_surface, '#000000', COVERED_RIM_MIX * gradient_multiplier),
+        'covered_edge': mix_rgb(palette.covered, '#000000', covered_edge_strength),
+        'revealed_edge': mix_rgb(palette.revealed, '#000000', revealed_edge_strength),
+        'flag_edge': mix_rgb(flag_surface, '#000000', covered_edge_strength),
+        'gap_background': mix_rgb(midpoint, '#000000', gap_strength),
+    })
+
+
 def derive_flat_edges(palette: BoardPalette, strength: float) -> BoardPalette:
     """Set both Flat edges to the darker primary color mixed toward black."""
     darker = min((palette.covered, palette.revealed), key=relative_luminance)
@@ -361,5 +388,11 @@ def sample_auxiliary_colors(style: str, palette: BoardPalette | None, rng: Rando
         boundary_strength = rng.uniform(*GOOGLE_BOUNDARY_MIX_RANGE)
         return derive_google_boundary(checkerboard, boundary_strength)
     if style == 'microsoft':
-        return palette
+        gradient = rng.uniform(*MICROSOFT_GRADIENT_MULTIPLIER_RANGE)
+        covered_edge = rng.uniform(*MICROSOFT_COVERED_EDGE_MIX_RANGE)
+        revealed_edge = rng.uniform(*MICROSOFT_REVEALED_EDGE_MIX_RANGE)
+        gap = rng.uniform(*MICROSOFT_GAP_MIX_RANGE)
+        tint = (rng.uniform(*MICROSOFT_FLAG_SURFACE_MIX_RANGE)
+                if rng.random() < MICROSOFT_FLAG_SURFACE_TINT_PROBABILITY else 0.0)
+        return derive_microsoft_colors(palette, gradient, covered_edge, revealed_edge, gap, tint)
     raise ValueError(f'Unknown style: {style}')

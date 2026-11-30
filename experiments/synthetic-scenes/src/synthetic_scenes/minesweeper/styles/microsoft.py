@@ -1,6 +1,10 @@
 """Procedural approximation of Microsoft Minesweeper Modern theme."""
 import skia
 from ..drawing import color, mix
+from ..microsoft_color import (
+    COVERED_RIM_MIX, REVEALED_RIM_MIX, COVERED_EDGE_MIX, REVEALED_EDGE_MIX,
+    GAP_MIX, FLAG_TINT_COLOR, FLAG_TINT_MIX, SIDEWALL_MIX,
+)
 
 THEMES = {
     'default': ('#8ce4ff', '#379ee7'),
@@ -10,19 +14,19 @@ THEMES = {
 
 
 def resolve_palette(override):
-    flag = override.flag_surface or mix(override.covered, '#ffe78b', .35)
+    flag = override.flag_surface or mix(override.covered, FLAG_TINT_COLOR, FLAG_TINT_MIX)
     midpoint = mix(override.covered, override.revealed, .5)
     return {
         'covered_center': override.covered,
-        'covered_rim': mix(override.covered, '#000000', .22),
-        'covered_outline': override.covered_edge or mix(override.covered, '#000000', .40),
+        'covered_rim': override.covered_rim or mix(override.covered, '#000000', COVERED_RIM_MIX),
+        'covered_outline': override.covered_edge or mix(override.covered, '#000000', COVERED_EDGE_MIX),
         'revealed_center': override.revealed,
-        'revealed_rim': mix(override.revealed, '#000000', .20),
-        'revealed_outline': override.revealed_edge or mix(override.revealed, '#000000', .35),
+        'revealed_rim': override.revealed_rim or mix(override.revealed, '#000000', REVEALED_RIM_MIX),
+        'revealed_outline': override.revealed_edge or mix(override.revealed, '#000000', REVEALED_EDGE_MIX),
         'flag_center': flag,
-        'flag_rim': mix(flag, '#000000', .22),
-        'flag_outline': mix(flag, '#000000', .40),
-        'gap_background': override.gap_background or mix(midpoint, '#000000', .65),
+        'flag_rim': override.flag_rim or mix(flag, '#000000', COVERED_RIM_MIX),
+        'flag_outline': override.flag_edge or mix(flag, '#000000', COVERED_EDGE_MIX),
+        'gap_background': override.gap_background or mix(midpoint, '#000000', GAP_MIX),
     }
 
 
@@ -79,7 +83,7 @@ def draw_elevation_sidewall(canvas, x, y, s, theme, flagged, elevation_ratio, *,
     try:
         canvas.clipRect(skia.Rect.MakeXYWH(x, sidewall_top, s, y+s-sidewall_top))
         canvas.drawRoundRect(skia.Rect.MakeXYWH(x, y, s, s), radius, radius,
-                             skia.Paint(Color=color(mix(edge, '#000000', .25)), AntiAlias=True))
+                             skia.Paint(Color=color(mix(edge, '#000000', SIDEWALL_MIX)), AntiAlias=True))
     finally:
         canvas.restore()
 

@@ -14,7 +14,8 @@ class BoardPalette(BaseModel):
     Colors are opaque sRGB #RRGGBB. Classic, Windows 7 and Microsoft accept
     per-surface edges; Classic also accepts a covered highlight, and Windows 7
     accepts lighting endpoints. Google accepts alternate parity colors and a
-    covered boundary color. Microsoft accepts a gap background and a flag tile base.
+    covered boundary color. Microsoft accepts gradient rims, outlines, a gap
+    background and a flag tile base.
     Unspecified paint roles use deterministic style derivations or unchanged
     symbol defaults. A mine body override colors Flower Garden petals while
     retaining the existing center. Explicit hues are never swapped or
@@ -30,6 +31,10 @@ class BoardPalette(BaseModel):
     covered_light: RGB | None = None
     revealed_dark: RGB | None = None
     revealed_light: RGB | None = None
+    covered_rim: RGB | None = None
+    revealed_rim: RGB | None = None
+    flag_rim: RGB | None = None
+    flag_edge: RGB | None = None
     covered_edge: RGB | None = None
     revealed_edge: RGB | None = None
     covered_alt: RGB | None = None
@@ -59,6 +64,8 @@ class BoardPalette(BaseModel):
             unused = (*unused, 'covered_highlight')
         if style != 'windows7':
             unused = (*unused, 'covered_dark', 'covered_light', 'revealed_dark', 'revealed_light')
+        if style != 'microsoft':
+            unused = (*unused, 'covered_rim', 'revealed_rim', 'flag_rim', 'flag_edge')
         unsupported = [name for name in unused if getattr(self, name) is not None]
         if unsupported:
             raise ValueError(f'Unsupported palette overrides for {style}: {", ".join(unsupported)}')

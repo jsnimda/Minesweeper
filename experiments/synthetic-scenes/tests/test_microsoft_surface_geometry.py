@@ -311,3 +311,47 @@ def test_other_styles_ignore_microsoft_settings(style):
                                    microsoft_elevation=True, microsoft_elevation_ratio=.08)
     assert changed.tobytes() == image.tobytes()
     assert result == reference
+
+
+def test_reference_derivation_reproduces_existing_palette_resolution():
+    from synthetic_scenes.minesweeper.color_sampling import derive_microsoft_colors
+    from synthetic_scenes.minesweeper.palette import BoardPalette
+
+    primary = BoardPalette(covered='#607080', revealed='#c0d0e0')
+    derived = derive_microsoft_colors(primary, 1.0, 0.4, 0.35, 0.65, 0.35)
+    assert microsoft.resolve_palette(derived) == microsoft.resolve_palette(primary)
+
+
+@pytest.mark.parametrize('elevated', [False, True])
+@pytest.mark.parametrize('covered,revealed', [('#707070', '#dedede'), ('#626262', '#2c2c2c')])
+def test_sampled_palette_preserves_geometry_and_content(elevated, covered, revealed, monkeypatch):
+    from random import Random
+    from synthetic_scenes.minesweeper import renderer
+    from synthetic_scenes.minesweeper.color_sampling import sample_auxiliary_colors
+    from synthetic_scenes.minesweeper.palette import BoardPalette
+
+    game, cells = fixture()
+    primary = BoardPalette(covered=covered, revealed=revealed, flag_fill='#123456')
+    palette = sample_auxiliary_colors('microsoft', primary, Random(42))
+    options = dict(style='microsoft', visible_cells=cells, microsoft_elevation=elevated,
+                   flag_design='classic', mine_design='naval')
+    baseline, old = render_board(game, palette_override=primary, **options)
+    original = renderer._draw_content
+    states = []
+    def record(*args, **kwargs):
+        states.append(args[4])
+        return original(*args, **kwargs)
+    monkeypatch.setattr(renderer, '_draw_content', record)
+    image, metadata = render_board(game, palette_override=palette, **options)
+    assert image.size == baseline.size
+    for key in ('boxes', 'x_edges', 'y_edges', 'cell_boxes', 'cell_states', 'opened_surfaces'):
+        assert metadata[key] == old[key]
+    assert metadata['style_parameters']['gap'] == old['style_parameters']['gap']
+    assert metadata['style_parameters']['pitch'] == old['style_parameters']['pitch']
+    assert set(states) >= {CellState.HIDDEN, CellState.REVEALED_EMPTY, CellState.FLAG, CellState.MINE}
+    surfaces = metadata['style_parameters']['effective_palette']['surfaces']
+    assert surfaces['covered_rim'] == palette.covered_rim
+    assert surfaces['revealed_rim'] == palette.revealed_rim
+    assert surfaces['flag_rim'] == palette.flag_rim
+    assert surfaces['flag_outline'] == palette.flag_edge
+    assert surfaces['gap_background'] == palette.gap_background

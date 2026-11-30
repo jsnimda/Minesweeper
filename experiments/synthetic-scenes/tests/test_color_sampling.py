@@ -8,13 +8,17 @@ from synthetic_scenes.minesweeper.color_sampling import (
     COLOR_MODE_WEIGHTS, COLOR_THEME_WEIGHTS, DARK_COVERED_LUMINANCE_RANGE,
     CLASSIC_HIGHLIGHT_MIX_RANGE, CLASSIC_SHADOW_MIX_RANGE, CLASSIC_REVEALED_EDGE_MIX_RANGE,
     WINDOWS7_LIGHTING_MULTIPLIER_RANGE, WINDOWS7_COVERED_EDGE_MIX_RANGE, WINDOWS7_REVEALED_EDGE_MIX_RANGE,
+    MICROSOFT_GRADIENT_MULTIPLIER_RANGE, MICROSOFT_COVERED_EDGE_MIX_RANGE,
+    MICROSOFT_REVEALED_EDGE_MIX_RANGE, MICROSOFT_GAP_MIX_RANGE,
+    MICROSOFT_FLAG_SURFACE_TINT_PROBABILITY, MICROSOFT_FLAG_SURFACE_MIX_RANGE,
     FLAT_EDGE_MIX_RANGE, ROUNDED_GAP_MIX_RANGE, ROUNDED_GAP_DIRECTION_WEIGHTS,
     GOOGLE_BOUNDARY_MIX_RANGE, GOOGLE_CHECKERBOARD_MIX_RANGE,
     DARK_MIN_LUMINANCE_GAP, DARK_REVEALED_LUMINANCE_RANGE,
     LIGHT_COVERED_LUMINANCE_RANGE, LIGHT_MIN_LUMINANCE_GAP,
     LIGHT_REVEALED_LUMINANCE_RANGE, PREDEFINED_SURFACE_PALETTES,
     SURFACE_SATURATION_RANGES, _valid_surface_palette, color_at_luminance,
-    contrast_ratio, derive_classic_colors, derive_windows7_colors, derive_flat_edges, derive_rounded_gap,
+    contrast_ratio, derive_classic_colors, derive_windows7_colors, derive_microsoft_colors,
+    derive_flat_edges, derive_rounded_gap,
     derive_google_checkerboard,
     derive_google_boundary, generate_surface_palette,
     linearize_srgb, mix_rgb, relative_luminance, sample_auxiliary_colors,
@@ -279,15 +283,6 @@ def test_auxiliary_default_does_not_consume_randomness(style):
     assert rng.getstate() == state
 
 
-@pytest.mark.parametrize('style', ['microsoft'])
-def test_other_styles_preserve_palette_and_random_state(style):
-    palette = BoardPalette(covered='#123456', revealed='#abcdef', flag_fill='#010203')
-    rng = Random(9)
-    state = rng.getstate()
-    assert sample_auxiliary_colors(style, palette, rng) is palette
-    assert rng.getstate() == state
-
-
 @pytest.mark.parametrize('style', ['flat', 'rounded'])
 def test_auxiliary_palette_resolves_through_production_renderer(style):
     pytest.importorskip('skia')
@@ -519,4 +514,52 @@ def test_windows7_independent_sampling_and_determinism():
     first, second = Random(15), Random(15)
     assert [sample_auxiliary_colors('windows7', palette, first) for _ in range(20)] == [
         sample_auxiliary_colors('windows7', palette, second) for _ in range(20)
+    ]
+
+
+def test_microsoft_reference_constants_and_untinted_derivation():
+    assert MICROSOFT_GRADIENT_MULTIPLIER_RANGE == (0.5, 1.75)
+    assert MICROSOFT_COVERED_EDGE_MIX_RANGE == (0.2, 0.6)
+    assert MICROSOFT_REVEALED_EDGE_MIX_RANGE == (0.15, 0.55)
+    assert MICROSOFT_GAP_MIX_RANGE == (0.4, 0.8)
+    assert MICROSOFT_FLAG_SURFACE_TINT_PROBABILITY == 0.5
+    assert MICROSOFT_FLAG_SURFACE_MIX_RANGE == (0.2, 0.6)
+    primary = BoardPalette(covered='#808080', revealed='#c0c0c0', flag_fill='#123456')
+    result = derive_microsoft_colors(primary, 1.0, 0.4, 0.35, 0.5, 0.0)
+    assert result.covered_rim == result.flag_rim == '#646464'
+    assert result.revealed_rim == '#9a9a9a'
+    assert result.covered_edge == result.flag_edge == '#4d4d4d'
+    assert result.revealed_edge == '#7d7d7d'
+    assert result.gap_background == '#505050'
+    assert result.flag_surface == result.covered == primary.covered
+    assert result.revealed == primary.revealed and result.flag_fill == primary.flag_fill
+
+
+@pytest.mark.parametrize('multiplier', [0.5, 1.0, 1.75])
+def test_microsoft_tinted_rims_and_outlines_share_controls(multiplier):
+    primary = BoardPalette(covered='#808080', revealed='#c0c0c0')
+    result = derive_microsoft_colors(primary, multiplier, 0.3, 0.2, 0.6, 0.5)
+    assert result.flag_surface == '#c0b486'
+    assert result.covered_rim == mix_rgb(primary.covered, '#000000', 0.22 * multiplier)
+    assert result.revealed_rim == mix_rgb(primary.revealed, '#000000', 0.20 * multiplier)
+    assert result.flag_rim == mix_rgb(result.flag_surface, '#000000', 0.22 * multiplier)
+    assert result.covered_edge == mix_rgb(primary.covered, '#000000', 0.3)
+    assert result.flag_edge == mix_rgb(result.flag_surface, '#000000', 0.3)
+    assert result.revealed_edge == mix_rgb(primary.revealed, '#000000', 0.2)
+    assert result.gap_background == mix_rgb('#a0a0a0', '#000000', 0.6)
+
+
+@pytest.mark.parametrize('draw,tint', [(0.1, 0.35), (0.9, 0.0)])
+def test_microsoft_sampling_controls_and_optional_tint(draw, tint):
+    class FixedRandom(FixedUniformRandom):
+        def random(self):
+            return draw
+
+    values = [1.25, 0.3, 0.2, 0.6] + ([tint] if tint else [])
+    primary = BoardPalette(covered='#808080', revealed='#c0c0c0', question_mark='#123456')
+    result = sample_auxiliary_colors('microsoft', primary, FixedRandom(values))
+    assert result == derive_microsoft_colors(primary, 1.25, 0.3, 0.2, 0.6, tint)
+    first, second = Random(15), Random(15)
+    assert [sample_auxiliary_colors('microsoft', primary, first) for _ in range(20)] == [
+        sample_auxiliary_colors('microsoft', primary, second) for _ in range(20)
     ]
