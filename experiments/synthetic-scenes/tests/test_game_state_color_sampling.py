@@ -558,3 +558,127 @@ def test_wrong_flag_conventional_source_uses_caller_rng():
     result = sample_conventional_wrong_flag_color(spans, '#000000', rng, design='naval')
     assert result == adapt_wrong_flag_color(CONVENTIONAL_WRONG_FLAG_COLORS[0], spans, '#000000', design='naval')
     assert rng.calls == [CONVENTIONAL_WRONG_FLAG_COLORS]
+
+
+def test_flag_over_mine_style_applicability_and_constraints():
+    from synthetic_scenes.minesweeper.game_state_color_sampling import (
+        FLAG_OVER_MINE_MIN_CONTRAST, FLAG_OVER_MINE_SURFACE_MIN_CONTRAST, flag_over_mine_constraints,
+    )
+    from synthetic_scenes.minesweeper.mine_color_sampling import structural_mine_spans
+
+    revealed = ((1.0, 1.0),)
+    assert FLAG_OVER_MINE_MIN_CONTRAST == FLAG_OVER_MINE_SURFACE_MIN_CONTRAST == 1.65
+    assert flag_over_mine_constraints('windows7', revealed, '#000000', mine_design='naval') == ()
+    for style in ('classic', 'microsoft', 'google', 'flat', 'rounded'):
+        assert flag_over_mine_constraints(style, revealed, '#000000', mine_design='naval', enabled=True) == ()
+    constraints = flag_over_mine_constraints('windows7', revealed, '#000000', mine_design='shaded', enabled=True)
+    assert constraints == ((revealed, 1.65), (structural_mine_spans('#000000', design='shaded', style='windows7'), 1.65))
+    with pytest.raises(ValueError):
+        flag_over_mine_constraints('unknown', revealed, '#000000', enabled=True)
+
+
+@pytest.mark.parametrize('design', ['naval', 'rounded_spikes', 'cartoon_bomb', 'circle', 'outline', 'gear', 'shaded', 'flower'])
+def test_compound_constraints_reuse_mine_structure(design):
+    from synthetic_scenes.minesweeper.game_state_color_sampling import flag_over_mine_constraints
+    from synthetic_scenes.minesweeper.mine_color_sampling import structural_mine_spans
+
+    constraints = flag_over_mine_constraints('windows7', ((1, 1),), '#000000', mine_design=design, enabled=True)
+    assert constraints[1][0] == structural_mine_spans('#000000', design=design, style='windows7')
+    if design in ('flower', 'shaded'):
+        assert len(constraints[1][0]) == 2
+
+
+def test_legacy_compound_structure_and_complete_validation():
+    from synthetic_scenes.minesweeper.game_state_color_sampling import (
+        flag_over_mine_constraints, flag_over_mine_colors_are_valid,
+    )
+    from synthetic_scenes.minesweeper.mine_color_sampling import structural_mine_spans
+    from synthetic_scenes.minesweeper.flag_color_sampling import sample_generated_flag_colors
+
+    flagged, revealed = ((1, 1),), ((1, 1),)
+    groups = flag_over_mine_constraints('windows7', revealed, '#000000', mine_design='naval', enabled=True)
+    roles = sample_generated_flag_colors(flagged, Random(42), relationship='independent', additional_constraints=groups)
+    assert flag_over_mine_colors_are_valid('windows7', flagged, revealed, '#000000', roles,
+                                            mine_design='naval', enabled=True)
+    assert not flag_over_mine_colors_are_valid('windows7', flagged, revealed, '#000000',
+                                               {'flag_fill': '#000000', 'flag_ink': '#555555'},
+                                               mine_design='naval', enabled=True)
+    assert flag_over_mine_colors_are_valid('windows7', flagged, revealed, '#000000',
+                                            {'flag_ink': '#777777'}, flag_design='outline',
+                                            mine_design='naval', enabled=True)
+    legacy = flag_over_mine_constraints('windows7', ((0, 0),), '#ffffff', enabled=True)
+    assert legacy[1][0] == structural_mine_spans('#ffffff', style='windows7')
+    assert len(legacy[1][0]) == 3
+
+
+def test_legacy_windows7_flag_backing_and_order(monkeypatch):
+    pytest.importorskip('skia')
+    from synthetic_scenes.minesweeper import symbols
+    calls = []
+    monkeypatch.setattr(symbols, 'flag', lambda *args, **kwargs: calls.append((args, kwargs)))
+    symbols.draw_flag(None, 10, 20, 40, 'windows7', fill='#112233', ink='#445566')
+    assert len(calls) == 2
+    assert calls[0][1] == {'fill': '#ffffff', 'ink': '#d9f1ff'}
+    assert calls[1][1] == {'fill': '#112233', 'ink': '#445566'}
+    assert calls[0][0][1:] == (10, 20, 40)
+    assert calls[1][0][1:] == pytest.approx((12.2, 21.4, 35.6))
+
+
+@pytest.mark.parametrize('flag_design,mine_design', [(None, None), ('waving', 'shaded')])
+def test_windows7_flag_over_mine_rendering_contract(monkeypatch, flag_design, mine_design):
+    pytest.importorskip('skia')
+    from copy import deepcopy
+    from synthetic_scenes.minesweeper import renderer
+    from synthetic_scenes.minesweeper.board import CellState, generate_game, get_visible_cells
+    from synthetic_scenes.minesweeper.palette import BoardPalette
+
+    game = generate_game(rows=3, columns=3, mine_count=3, status='lost', progress=.3, seed=42)
+    position = next(tuple(map(int, point)) for point in np.argwhere(game['board'] == -1)
+                    if tuple(point) != game['triggered_mine'])
+    game['flags'][:] = False
+    game['flags'][position] = True
+    events = []
+    original_flag, original_mine = renderer.draw_flag, renderer.draw_mine
+    def flag(*args, **kwargs):
+        events.append(('flag', args[1:3], kwargs))
+        return original_flag(*args, **kwargs)
+    def mine(*args, **kwargs):
+        events.append(('mine', args[1:3], kwargs))
+        return original_mine(*args, **kwargs)
+    monkeypatch.setattr(renderer, 'draw_flag', flag)
+    monkeypatch.setattr(renderer, 'draw_mine', mine)
+    options = dict(style='windows7', cell_size=40, flag_design=flag_design, mine_design=mine_design)
+    if flag_design is not None:
+        options.update(flag_dx=.05, flag_rotation=10, mine_dx=-.05, mine_rotation=-10)
+    visible = get_visible_cells(game)
+    assert visible[position] == CellState.FLAG
+    image, before = renderer.render_board(game, **options)
+    target = (position[1] * 40, position[0] * 40)
+    target_events = [event for event in events if event[1] == target]
+    assert [event[0] for event in target_events] == ['mine', 'flag']
+    assert before['opened_surfaces'][position[0]][position[1]]
+    events.clear()
+    palette = BoardPalette(covered='#ffffff', revealed='#000000', flag_fill='#444444',
+                           flag_ink='#666666', mine_body='#ffffff')
+    colored, after = renderer.render_board(game, palette_override=palette, **options)
+    target_events = [event for event in events if event[1] == target]
+    assert [event[0] for event in target_events] == ['mine', 'flag']
+    assert target_events[0][2]['body'] == '#ffffff'
+    assert target_events[1][2]['fill'] == '#444444'
+    assert target_events[1][2]['ink'] == '#666666'
+    assert image.size == colored.size
+    for key in ('boxes', 'x_edges', 'y_edges', 'cell_boxes', 'cell_states', 'opened_surfaces'):
+        assert before[key] == after[key]
+    assert np.array_equal(get_visible_cells(game), visible)
+    active = deepcopy(game)
+    active['status'] = 'active'
+    events.clear()
+    _, active_metadata = renderer.render_board(active, **options)
+    assert [event[0] for event in events if event[1] == target] == ['flag']
+    assert not active_metadata['opened_surfaces'][position[0]][position[1]]
+    ordinary_mine = deepcopy(game)
+    ordinary_mine['flags'][position] = False
+    events.clear()
+    _, mine_metadata = renderer.render_board(ordinary_mine, **options)
+    assert [event[0] for event in events if event[1] == target] == ['mine']
+    assert mine_metadata['opened_surfaces'][position[0]][position[1]]

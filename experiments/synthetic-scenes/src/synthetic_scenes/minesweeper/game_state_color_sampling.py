@@ -355,3 +355,70 @@ def sample_wrong_flag_color(revealed_spans, mine_body, rng: Random, *, design=No
     return sample_generated_wrong_flag_color(revealed_spans, mine_body, rng, mode=mode,
                                                design=design, style=style, variant=variant,
                                                saturation_category=saturation_category)
+
+
+FLAG_OVER_MINE_SURFACE_MIN_CONTRAST = 1.65
+FLAG_OVER_MINE_MIN_CONTRAST = 1.65
+
+
+def flag_over_mine_constraints(style, revealed_spans, mine_body, *, mine_design=None,
+                               variant='classic', enabled=False):
+    """Build optional Windows 7 compound constraints after the mine is chosen.
+
+    Enabling the condition is the caller's decision. Non-Windows styles never
+    receive compound groups. Fixed legacy flag backing and geometric occlusion
+    are not modeled by these color constraints.
+    """
+    from .mine_color_sampling import MINE_STYLES
+
+    if style not in MINE_STYLES:
+        raise ValueError(f'Unknown style: {style}')
+    if type(enabled) is not bool:
+        raise ValueError('enabled must be a boolean')
+    if not enabled or style != 'windows7':
+        return ()
+    try:
+        surface = tuple(tuple(interval) for interval in revealed_spans)
+    except TypeError as exc:
+        raise ValueError('Expected revealed luminance intervals') from exc
+    feasible_luminance_ranges(surface, FLAG_OVER_MINE_SURFACE_MIN_CONTRAST)
+    mine = structural_mine_spans(mine_body, design=mine_design, style=style, variant=variant)
+    return ((surface, FLAG_OVER_MINE_SURFACE_MIN_CONTRAST), (mine, FLAG_OVER_MINE_MIN_CONTRAST))
+
+
+def flag_over_mine_colors_are_valid(style, flagged_spans, revealed_spans, mine_body, flag_colors, *,
+                                    flag_design=None, mine_design=None, variant='classic', enabled=False):
+    """Check ordinary flag/mine and enabled compound requirements.
+
+    Flag fill is unused for outline designs. Equal fill and ink are treated as
+    intentional monochrome. The legacy fixed backing and symbol occlusion are
+    outside this analytical color policy.
+    """
+    from .color_sampling import contrast_ratio
+    from .flag_color_sampling import FLAG_DESIGNS, FLAG_INTERNAL_MIN_CONTRAST, _satisfies
+
+    if flag_design not in FLAG_DESIGNS:
+        raise ValueError(f'Unknown flag design: {flag_design}')
+    try:
+        flagged = tuple(flagged_spans)
+        revealed = tuple(revealed_spans)
+    except TypeError as exc:
+        raise ValueError('Expected flag and revealed luminance intervals') from exc
+    constraints = flag_over_mine_constraints(style, revealed, mine_body, mine_design=mine_design,
+                                               variant=variant, enabled=enabled)
+    # Validate both sets even if an earlier color check fails.
+    feasible_luminance_ranges(flagged, 1.0)
+    feasible_luminance_ranges(revealed, 1.0)
+    if not isinstance(flag_colors, dict) or 'flag_ink' not in flag_colors:
+        raise ValueError('Flag colors must contain flag_ink')
+    if flag_design != 'outline' and 'flag_fill' not in flag_colors:
+        raise ValueError('Filled flags must contain flag_fill')
+    consumed = [flag_colors['flag_ink']]
+    if flag_design != 'outline':
+        consumed.append(flag_colors['flag_fill'])
+    if not all(_satisfies(color, flagged, constraints) for color in consumed):
+        return False
+    if len(consumed) == 2 and consumed[0].lower() != consumed[1].lower():
+        if contrast_ratio(consumed[0], consumed[1]) < FLAG_INTERNAL_MIN_CONTRAST:
+            return False
+    return mine_color_is_valid(mine_body, revealed, design=mine_design, style=style, variant=variant)

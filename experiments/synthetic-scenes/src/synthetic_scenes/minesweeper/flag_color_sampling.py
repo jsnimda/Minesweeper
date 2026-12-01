@@ -29,7 +29,34 @@ class FlagColorSamplingError(DigitColorAdaptationError):
     """A flag color request cannot meet the required contrast constraints."""
 
 
-def _inputs(background_spans, design):
+def _additional_constraints(additional_constraints):
+    """Normalize immutable (background intervals, minimum contrast) groups."""
+    if additional_constraints is None:
+        return ()
+    try:
+        groups = tuple(additional_constraints)
+    except TypeError as exc:
+        raise ValueError('Expected additional contrast constraint groups') from exc
+    result = []
+    for group in groups:
+        if not isinstance(group, (tuple, list)) or len(group) != 2:
+            raise ValueError('Each additional constraint must contain spans and a threshold')
+        try:
+            spans = tuple(tuple(interval) for interval in group[0])
+        except TypeError as exc:
+            raise ValueError('Expected background intervals in each constraint') from exc
+        # The contrast utility validates intervals and the threshold.
+        feasible_luminance_ranges(spans, group[1])
+        result.append((spans, group[1]))
+    return tuple(result)
+
+
+def _satisfies(color, spans, additional_constraints):
+    return (minimum_contrast(color, spans) >= FLAG_MIN_CONTRAST
+            and all(minimum_contrast(color, group) >= threshold for group, threshold in additional_constraints))
+
+
+def _inputs(background_spans, design, additional_constraints=()):
     if design not in FLAG_DESIGNS:
         raise ValueError(f'Unknown flag design: {design}')
     try:
@@ -39,6 +66,10 @@ def _inputs(background_spans, design):
     feasible = feasible_luminance_ranges(spans, FLAG_MIN_CONTRAST)
     if not feasible:
         raise FlagColorSamplingError('No feasible foreground luminance range')
+    for group, threshold in additional_constraints:
+        feasible = _intersection(feasible, feasible_luminance_ranges(group, threshold))
+        if not feasible:
+            raise FlagColorSamplingError('No feasible foreground luminance range after additional constraints')
     return spans, feasible
 
 
@@ -46,7 +77,7 @@ def _weighted(rng, weights):
     return rng.choices(tuple(weights), weights=tuple(weights.values()), k=1)[0]
 
 
-def _path_candidates(color, spans):
+def _path_candidates(color, spans, additional_constraints=()):
     """List valid quantized HLS colors with distance to their lightness regions."""
     channels = tuple(value / 255 for value in bytes.fromhex(color[1:]))
     hue, original, saturation = rgb_to_hls(*channels)
@@ -56,42 +87,57 @@ def _path_candidates(color, spans):
         middle = (lower + upper) / 2
         candidate = _quantized_hls(hue, middle, saturation)
         distance = max(lower - original, original - upper, 0.0)
-        if minimum_contrast(candidate, spans) >= FLAG_MIN_CONTRAST:
+        if _satisfies(candidate, spans, additional_constraints):
             candidates[candidate] = min(candidates.get(candidate, float('inf')), distance)
     for point in points:
         candidate = _quantized_hls(hue, point, saturation)
-        if minimum_contrast(candidate, spans) >= FLAG_MIN_CONTRAST:
+        if _satisfies(candidate, spans, additional_constraints):
             candidates[candidate] = min(candidates.get(candidate, float('inf')), abs(point - original))
-    if minimum_contrast(color, spans) >= FLAG_MIN_CONTRAST:
+    if _satisfies(color, spans, additional_constraints):
         candidates[color] = 0.0
     return [(distance, candidate, relative_luminance(candidate)) for candidate, distance in candidates.items()]
 
 
+def _adapt_single(color, spans, constraints):
+    # Also validates the input color, even when no candidate is feasible.
+    if _satisfies(color, spans, constraints):
+        return color
+    candidates = _path_candidates(color, spans, constraints)
+    if not candidates:
+        raise FlagColorSamplingError('No valid quantized color along a flag HLS path')
+    return min(candidates, key=lambda item: (item[0], item[2], item[1]))[1]
+
+
 def adapt_flag_colors(fill: str, ink: str, background_spans: Iterable[tuple[float, float]], *,
-                      design: str | None = None) -> dict[str, str]:
+                      design: str | None = None, additional_constraints=()) -> dict[str, str]:
     """Adapt conventional roles; outline returns only flag_ink.
 
     Joint search minimizes total HLS lightness-region distance. Equal costs
     prefer unchanged components, then darker fill and ink and lexical RGB.
     """
-    spans, _ = _inputs(background_spans, design)
+    constraints = _additional_constraints(additional_constraints)
+    spans, _ = _inputs(background_spans, design, constraints)
     try:
         if design == 'outline':
-            return {'flag_ink': adapt_digit_color(ink, spans, FLAG_MIN_CONTRAST)}
+            if not constraints:
+                return {'flag_ink': adapt_digit_color(ink, spans, FLAG_MIN_CONTRAST)}
+            return {'flag_ink': _adapt_single(ink, spans, constraints)}
         # Validate both strings before interpreting monochrome equality.
-        fill_contrast, ink_contrast = minimum_contrast(fill, spans), minimum_contrast(ink, spans)
+        minimum_contrast(fill, spans)
+        minimum_contrast(ink, spans)
         monochrome = fill.lower() == ink.lower()
         if monochrome:
-            if fill_contrast >= FLAG_MIN_CONTRAST and ink_contrast >= FLAG_MIN_CONTRAST:
+            if _satisfies(fill, spans, constraints) and _satisfies(ink, spans, constraints):
                 return {'flag_fill': fill, 'flag_ink': ink}
-            adapted = adapt_digit_color(fill, spans, FLAG_MIN_CONTRAST)
+            adapted = (_adapt_single(fill, spans, constraints) if constraints
+                       else adapt_digit_color(fill, spans, FLAG_MIN_CONTRAST))
             return {'flag_fill': adapted, 'flag_ink': adapted}
-        if fill_contrast >= FLAG_MIN_CONTRAST and ink_contrast >= FLAG_MIN_CONTRAST and (
+        if _satisfies(fill, spans, constraints) and _satisfies(ink, spans, constraints) and (
             contrast_ratio(fill, ink) >= FLAG_INTERNAL_MIN_CONTRAST
         ):
             return {'flag_fill': fill, 'flag_ink': ink}
-        fills = _path_candidates(fill, spans)
-        inks = _path_candidates(ink, spans)
+        fills = _path_candidates(fill, spans, constraints)
+        inks = _path_candidates(ink, spans, constraints)
         if not fills or not inks:
             raise FlagColorSamplingError('No valid quantized color along a flag HLS path')
         inks.sort(key=lambda item: item[2])
@@ -133,11 +179,13 @@ def adapt_flag_colors(fill: str, ink: str, background_spans: Iterable[tuple[floa
         raise FlagColorSamplingError(str(exc)) from exc
 
 
-def sample_conventional_flag_colors(background_spans, rng: Random, *, design: str | None = None):
+def sample_conventional_flag_colors(background_spans, rng: Random, *, design: str | None = None,
+                                    additional_constraints=()):
     """Choose a production pair uniformly; outline adapts only the ink."""
-    spans, _ = _inputs(background_spans, design)
+    constraints = _additional_constraints(additional_constraints)
+    spans, _ = _inputs(background_spans, design, constraints)
     fill, ink = rng.choice(CONVENTIONAL_FLAG_PALETTES)
-    return adapt_flag_colors(fill, ink, spans, design=design)
+    return adapt_flag_colors(fill, ink, spans, design=design, additional_constraints=constraints)
 
 
 def _intersection(first, second):
@@ -150,12 +198,12 @@ def _intersection(first, second):
     return tuple(sorted(result))
 
 
-def _sample_foreground(rng, spans, feasible, hue, category, internal_color=None):
+def _sample_foreground(rng, spans, feasible, hue, category, internal_color=None, additional_constraints=()):
     saturation = rng.uniform(*FLAG_SATURATION_RANGES[category])
     regions = _feasible_lightness_regions(hue, saturation, feasible)
     for _ in range(FLAG_LIGHTNESS_ATTEMPTS):
         candidate = _quantized_hls(hue, _sample_interval(rng, regions), saturation)
-        if minimum_contrast(candidate, spans) >= FLAG_MIN_CONTRAST and (
+        if _satisfies(candidate, spans, additional_constraints) and (
             internal_color is None or contrast_ratio(candidate, internal_color) >= FLAG_INTERNAL_MIN_CONTRAST
         ):
             return candidate
@@ -164,9 +212,10 @@ def _sample_foreground(rng, spans, feasible, hue, category, internal_color=None)
 
 def sample_generated_flag_colors(background_spans, rng: Random, *, design: str | None = None,
                                  relationship: str | None = None, fill_saturation_category: str | None = None,
-                                 ink_saturation_category: str | None = None):
+                                 ink_saturation_category: str | None = None, additional_constraints=()):
     """Generate monochrome, related-hue or independent filled flags."""
-    spans, feasible = _inputs(background_spans, design)
+    constraints = _additional_constraints(additional_constraints)
+    spans, feasible = _inputs(background_spans, design, constraints)
     for category in (fill_saturation_category, ink_saturation_category):
         if category is not None and category not in FLAG_SATURATION_RANGES:
             raise ValueError(f'Unknown flag saturation category: {category}')
@@ -174,15 +223,19 @@ def sample_generated_flag_colors(background_spans, rng: Random, *, design: str |
         relationship = _weighted(rng, FLAG_COLOR_RELATIONSHIP_WEIGHTS) if relationship is None else relationship
         if relationship not in FLAG_COLOR_RELATIONSHIP_WEIGHTS:
             raise ValueError(f'Unknown flag color relationship: {relationship}')
+    def sample(*args):
+        if constraints:
+            return _sample_foreground(*args, additional_constraints=constraints)
+        return _sample_foreground(*args)
     for _ in range(FLAG_PAIR_ATTEMPTS):
         try:
             if design == 'outline':
                 category = ink_saturation_category or _weighted(rng, FLAG_SATURATION_WEIGHTS)
-                ink = _sample_foreground(rng, spans, feasible, rng.random(), category)
+                ink = sample(rng, spans, feasible, rng.random(), category)
                 return {'flag_ink': ink}
             fill_category = fill_saturation_category or _weighted(rng, FLAG_SATURATION_WEIGHTS)
             hue = rng.random()
-            fill = _sample_foreground(rng, spans, feasible, hue, fill_category)
+            fill = sample(rng, spans, feasible, hue, fill_category)
             if relationship == 'monochrome':
                 return {'flag_fill': fill, 'flag_ink': fill}
             internal = feasible_luminance_ranges(((relative_luminance(fill),) * 2,), FLAG_INTERNAL_MIN_CONTRAST)
@@ -191,7 +244,7 @@ def sample_generated_flag_colors(background_spans, rng: Random, *, design: str |
                 continue
             ink_category = ink_saturation_category or _weighted(rng, FLAG_SATURATION_WEIGHTS)
             ink_hue = hue if relationship == 'related' else rng.random()
-            ink = _sample_foreground(rng, spans, combined, ink_hue, ink_category, fill)
+            ink = sample(rng, spans, combined, ink_hue, ink_category, fill)
             return {'flag_fill': fill, 'flag_ink': ink}
         except FlagColorSamplingError:
             continue
@@ -200,15 +253,17 @@ def sample_generated_flag_colors(background_spans, rng: Random, *, design: str |
 
 def sample_flag_colors(background_spans, rng: Random, *, design: str | None = None, mode: str | None = None,
                        relationship: str | None = None, fill_saturation_category: str | None = None,
-                       ink_saturation_category: str | None = None):
+                       ink_saturation_category: str | None = None, additional_constraints=()):
     """Sample conventional or generated flag roles without changing the palette."""
     if mode is None:
         mode = _weighted(rng, FLAG_COLOR_MODE_WEIGHTS)
     if mode == 'conventional':
-        return sample_conventional_flag_colors(background_spans, rng, design=design)
+        return sample_conventional_flag_colors(background_spans, rng, design=design,
+                                               additional_constraints=additional_constraints)
     if mode == 'generated':
         return sample_generated_flag_colors(
             background_spans, rng, design=design, relationship=relationship,
             fill_saturation_category=fill_saturation_category, ink_saturation_category=ink_saturation_category,
+            additional_constraints=additional_constraints,
         )
     raise ValueError(f'Unknown flag color mode: {mode}')

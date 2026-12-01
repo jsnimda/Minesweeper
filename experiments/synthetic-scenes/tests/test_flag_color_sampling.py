@@ -177,3 +177,110 @@ def test_flag_transforms_and_surface_options_preserve_geometry(style, elevated):
     assert image.size == baseline.size
     assert all(result[key] == original[key] for key in ('boxes', 'x_edges', 'y_edges', 'cell_boxes', 'cell_states'))
     assert_valid(roles, spans, two_color=False)
+
+
+def test_empty_constraints_preserve_existing_seeded_behavior():
+    spans = ((.8, .8),)
+    for relationship in ('monochrome', 'related', 'independent'):
+        first_rng, second_rng = Random(71), Random(71)
+        first = sample_generated_flag_colors(spans, first_rng, relationship=relationship)
+        second = sample_generated_flag_colors(spans, second_rng, relationship=relationship, additional_constraints=())
+        assert first == second and first_rng.getstate() == second_rng.getstate()
+    for design in (None, 'outline'):
+        assert adapt_flag_colors('#444444', '#555555', spans, design=design) == adapt_flag_colors(
+            '#444444', '#555555', spans, design=design, additional_constraints=(),
+        )
+        first_rng, second_rng = Random(5), Random(5)
+        assert sample_conventional_flag_colors(spans, first_rng, design=design) == sample_conventional_flag_colors(
+            spans, second_rng, design=design, additional_constraints=(),
+        )
+        assert first_rng.getstate() == second_rng.getstate()
+
+
+def test_additional_groups_use_individual_thresholds_and_intersection():
+    from synthetic_scenes.minesweeper.flag_color_sampling import _additional_constraints, _inputs
+
+    ordinary = ((1, 1),)
+    groups = ((((0, 0),), 1.65), (((.6, .6),), 1.65))
+    constraints = _additional_constraints(groups)
+    spans, feasible = _inputs(ordinary, 'classic', constraints)
+    assert spans == ordinary
+    assert len(feasible) == 1
+    assert feasible[0] == pytest.approx((.0325, .65 / 1.65 - .05))
+    # The ordinary threshold is 2.5, but each extra group is only 1.65.
+    roles = adapt_flag_colors('#888888', '#888888', ordinary, additional_constraints=groups)
+    assert roles == {'flag_fill': '#888888', 'flag_ink': '#888888'}
+    assert 1.65 <= minimum_contrast('#888888', ((.6, .6),)) < 2.5
+    with pytest.raises(FlagColorSamplingError):
+        sample_generated_flag_colors(((0, .35),), Random(1), relationship='monochrome',
+                                     additional_constraints=((((1, 1),), 3),))
+
+
+@pytest.mark.parametrize('relationship', ['monochrome', 'related', 'independent'])
+def test_generated_flags_satisfy_all_constraints(relationship):
+    spans = ((1, 1),)
+    constraints = ((((0, 0),), 1.65),)
+    options = dict(relationship=relationship, additional_constraints=constraints,
+                   fill_saturation_category='colorful', ink_saturation_category='neutral')
+    colors = sample_generated_flag_colors(spans, Random(72), **options)
+    assert colors == sample_generated_flag_colors(spans, Random(72), **options)
+    assert_valid(colors, spans, two_color=relationship != 'monochrome')
+    assert all(minimum_contrast(color, ((0, 0),)) >= 1.65 for color in colors.values())
+
+
+def test_outline_with_constraints_preserves_fill():
+    spans = ((1, 1),)
+    constraints = ((((0, 0),), 1.65),)
+    conventional = adapt_flag_colors(None, '#000000', spans, design='outline', additional_constraints=constraints)
+    generated = sample_generated_flag_colors(spans, Random(8), design='outline',
+                                               ink_saturation_category='colorful', additional_constraints=constraints)
+    for colors in (conventional, generated):
+        assert set(colors) == {'flag_ink'}
+        assert minimum_contrast(colors['flag_ink'], spans) >= 2.5
+        assert minimum_contrast(colors['flag_ink'], ((0, 0),)) >= 1.65
+        palette = BoardPalette(covered='#555555', revealed='#eeeeee', flag_fill='#123456')
+        assert palette.model_copy(update=colors).flag_fill == '#123456'
+
+
+def test_constraints_single_color_only_and_no_quantized_grayscale():
+    from synthetic_scenes.minesweeper.color_sampling import relative_luminance
+    from synthetic_scenes.minesweeper.flag_color_sampling import _additional_constraints, _inputs
+
+    ordinary = ((0, .369),)
+    constraints = ((((0, .2),), 1.65),)
+    mono = sample_generated_flag_colors(ordinary, Random(4), relationship='monochrome', additional_constraints=constraints)
+    assert mono['flag_fill'] == mono['flag_ink'] == '#ffffff'
+    with pytest.raises(FlagColorSamplingError):
+        sample_generated_flag_colors(ordinary, Random(4), relationship='independent', additional_constraints=constraints)
+    gray = relative_luminance('#aaaaaa')
+    groups = ((((0, 0), (.0413, .0413), (.1992, .1992), (.8, .8)), 1.65), (((gray, gray),), 1.65))
+    _, feasible = _inputs(((1, 1),), 'outline', _additional_constraints(groups))
+    assert len(feasible) == 1
+    assert feasible[0] == pytest.approx((.100645, .2492 / 1.65 - .05))
+    assert all(not any(a <= relative_luminance('#' + f'{value:02x}' * 3) <= b for a, b in feasible)
+               for value in range(256))
+    with pytest.raises(FlagColorSamplingError, match='HLS path'):
+        adapt_flag_colors(None, '#808080', ((1, 1),), design='outline', additional_constraints=groups)
+
+
+def test_intersection_preserves_disjoint_regions_and_singletons():
+    from synthetic_scenes.minesweeper.flag_color_sampling import _intersection
+
+    assert _intersection(((0, .2), (.4, .6), (.8, 1)), ((.1, .4), (.6, .9))) == (
+        (.1, .2), (.4, .4), (.6, .6), (.8, .9),
+    )
+
+
+@pytest.mark.parametrize('fill,ink', [('#222222', '#888888'), ('#888888', '#222222')])
+def test_conventional_pair_adapts_jointly_to_additional_constraints(fill, ink):
+    from synthetic_scenes.minesweeper.color_sampling import relative_luminance
+
+    spans = ((1, 1),)
+    constraints = ((((0, 0),), 1.65),)
+    roles = adapt_flag_colors(fill, ink, spans, additional_constraints=constraints)
+    assert roles == adapt_flag_colors(fill, ink, spans, additional_constraints=constraints)
+    assert_valid(roles, spans)
+    assert all(minimum_contrast(color, ((0, 0),)) >= 1.65 for color in roles.values())
+    assert roles != {'flag_fill': fill, 'flag_ink': ink}
+    assert (relative_luminance(roles['flag_fill']) < relative_luminance(roles['flag_ink'])) == (fill < ink)
+    assert roles['flag_fill'] != roles['flag_ink']
