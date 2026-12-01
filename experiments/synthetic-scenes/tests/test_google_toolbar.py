@@ -34,8 +34,8 @@ def test_long_counter_expands_toolbar_and_flat_keeps_selector():
     assert long["size"][0] > short["size"][0]
     assert long["mine_counter"][2] <= long["timer"][0]
     flat = region_layout((24, 24), "flat", 8)
-    assert "selector" in flat and "utility_x" in flat
-    assert flat["header"] == 29
+    assert "selector" not in flat and "utility_x" not in flat
+    assert flat["header"] == 36
 
 
 def test_measurement_uses_displayed_value_at_combined_scale():

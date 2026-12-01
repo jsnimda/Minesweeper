@@ -60,7 +60,7 @@ def region_layout(grid_size, style, cell_size, zoom=1.0, *, tile_gap=None, remai
     validate_zoom(zoom)
     # Tiny zooms retain usable controls and avoid zero-sized drawing primitives.
     effective_zoom = max(0.25, zoom)
-    if style in ('classic', 'google'):
+    if style in ('classic', 'google', 'flat'):
         return STYLES[style].layout(grid_size, cell_size, effective_zoom, remaining=remaining, elapsed=elapsed)
     if style == 'microsoft':
         return STYLES[style].layout(grid_size, cell_size, effective_zoom, tile_gap=tile_gap,
