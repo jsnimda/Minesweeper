@@ -104,28 +104,74 @@ def digital(canvas, box, value, slots, palette, signed=False):
         _draw_digit(canvas, digit, left, y + border + padding, width, height)
 
 
+def _draw_smiley_face(canvas, cx, cy, diameter, status):
+    """Draw the Classic face inside its outer, outlined circular bounds."""
+    outline = .05 * diameter
+    radius = (diameter - outline) / 2
+    gradient_center = skia.Point(cx - .20 * diameter, cy - .25 * diameter)
+    shader = skia.GradientShader.MakeRadial(
+        gradient_center,
+        .85 * diameter,
+        [color("#FFFF65"), color("#FFE329"), color("#FF9870")],
+        [0.0, .45, 1.0],
+    )
+    canvas.drawCircle(cx, cy, radius, skia.Paint(Shader=shader, AntiAlias=True))
+    canvas.drawCircle(cx, cy, radius, skia.Paint(
+        Color=color("#000000"), AntiAlias=True,
+        Style=skia.Paint.kStroke_Style, StrokeWidth=outline,
+    ))
+
+    # The reference circle has an outer diameter of 2 * 37 + 4 = 78.
+    scale = diameter / 78
+
+    def face_point(x, y):
+        return cx + (x - 60) * scale, cy + (y - 60) * scale
+
+    if status == "won":
+        lenses = (
+            ((32, 43), (57, 43), (55, 58), (44, 64), (35, 56)),
+            ((63, 43), (88, 43), (85, 56), (76, 64), (65, 58)),
+        )
+        lens_paint = skia.Paint(Color=color("#000000"), AntiAlias=True)
+        for start, top, lower, control, end in lenses:
+            lens = skia.Path()
+            lens.moveTo(*face_point(*start))
+            lens.lineTo(*face_point(*top))
+            lens.lineTo(*face_point(*lower))
+            lens.quadTo(*face_point(*control), *face_point(*end))
+            lens.close()
+            canvas.drawPath(lens, lens_paint)
+        line(canvas, face_point(55, 47), face_point(65, 47), "#000000", 3 * scale)
+    elif status == "lost":
+        for left, right in ((42, 54), (66, 78)):
+            line(canvas, face_point(left, 46), face_point(right, 58), "#000000", 4.5 * scale)
+            line(canvas, face_point(right, 46), face_point(left, 58), "#000000", 4.5 * scale)
+    else:
+        eye_y = cy - .12 * diameter
+        eye_spacing = .16 * diameter
+        for direction in (-1, 1):
+            circle(canvas, cx + direction * eye_spacing, eye_y, .085 * diameter, "#000000")
+
+    mouth = skia.Path()
+    end_y, control_y = (76, 61) if status == "lost" else (71, 86)
+    mouth.moveTo(*face_point(45, end_y))
+    mouth.quadTo(*face_point(60, control_y), *face_point(75, end_y))
+    canvas.drawPath(mouth, skia.Paint(
+        Color=color("#000000"), AntiAlias=True, Style=skia.Paint.kStroke_Style,
+        StrokeWidth=5.5 * scale, StrokeCap=skia.Paint.kRound_Cap,
+    ))
+
+
 def smiley(canvas, box, status, palette):
     x, y, r, b = box
-    s = min(r-x, b-y)
-    bevel(canvas, box, max(1, round(s*.08)), *palette)
-    cx, cy = (x+r)/2, (y+b)/2
-    circle(canvas, cx, cy, .37*s, '#333333')
-    circle(canvas, cx, cy, .33*s, '#ffdf31')
-    for direction in (-1, 1):
-        ex = cx+direction*.12*s
-        if status == 'lost':
-            for sign in (-1, 1):
-                line(canvas, (ex-.045*s,cy-.10*s-sign*.04*s),
-                     (ex+.045*s,cy-.10*s+sign*.04*s), '#222222', .035*s)
-        else:
-            circle(canvas, ex, cy-.10*s, .043*s, '#222222')
-    if status == 'won':
-        rect(canvas, cx-.25*s, cy-.15*s, .50*s, .11*s, '#222222')
-    path = skia.Path()
-    path.moveTo(cx-.16*s, cy+.12*s)
-    path.quadTo(cx, cy+(-.04 if status == 'lost' else .27)*s, cx+.16*s, cy+.12*s)
-    canvas.drawPath(path, skia.Paint(Color=color('#222222'), AntiAlias=True,
-                    Style=skia.Paint.kStroke_Style, StrokeWidth=.04*s))
+    size = min(r - x, b - y)
+    bevel(canvas, box, max(1, round(size * .08)), *palette)
+    canvas.save()
+    try:
+        canvas.translate(x, y)
+        _draw_smiley_face(canvas, (r - x) / 2, (b - y) / 2, .65 * size, status)
+    finally:
+        canvas.restore()
 
 
 def clock(canvas, x, y, size, ink='#36536a', stopwatch=False):
