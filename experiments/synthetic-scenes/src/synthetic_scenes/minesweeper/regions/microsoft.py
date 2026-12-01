@@ -56,11 +56,37 @@ def layout(grid_size, cell_size, zoom=1.0, *, tile_gap=None, remaining=0, elapse
     }
 
 
-def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, rows, columns):
+
+def _draw_ambient(canvas, width, height):
+    shader = skia.GradientShader.MakeRadial(
+        skia.Point(.30 * width, .20 * height), .90 * max(width, height),
+        [color("#424B5C"), color("#262A35")], [0.0, 1.0],
+    )
+    canvas.drawRect(skia.Rect.MakeWH(width, height), skia.Paint(Shader=shader))
+
+
+def _draw_sidebar(canvas, left, width, height, zoom):
+    rect(canvas, left, 0, width, height, "#20212B")
+    shadow_width = 8 * zoom
+    shader = skia.GradientShader.MakeLinear(
+        [skia.Point(left, 0), skia.Point(left + shadow_width, 0)],
+        [skia.ColorSetARGB(round(.22 * 255), 0, 0, 0), skia.ColorSetARGB(0, 0, 0, 0)],
+        [0.0, 1.0],
+    )
+    canvas.save()
+    try:
+        canvas.clipRect(skia.Rect.MakeXYWH(left, 0, width, height))
+        canvas.drawRect(skia.Rect.MakeXYWH(left, 0, min(width, shadow_width), height),
+                        skia.Paint(Shader=shader))
+    finally:
+        canvas.restore()
+
+def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, rows, columns, *, grid=None):
     width, height = layout["size"]
-    background = {"default": "#1b2934", "blue": "#222d42", "warm": "#332d28"}[theme]
-    canvas.clear(color(background))
-    rect(canvas, layout["board_width"], 0, layout["sidebar_width"], height, "#20212B")
+    _draw_ambient(canvas, layout["board_width"], height)
+    _draw_sidebar(canvas, layout["board_width"], layout["sidebar_width"], height, layout["zoom"])
+    if grid is not None:
+        canvas.drawImage(grid, *layout["grid_origin"])
     draw_face(canvas, layout["face_box"], status)
     for kind, value in (("mine_counter", remaining), ("timer", elapsed)):
         draw_row(canvas, layout[kind], value, "timer" if kind == "timer" else "mine",

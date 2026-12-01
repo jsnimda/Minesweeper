@@ -24,10 +24,12 @@ def render_game_region(game, *, native=False, **board_options):
     gx, gy = layout['grid_origin']
     surface = skia.Surface(width, height)
     canvas = surface.getCanvas()
+    draw_options = {"grid": grid} if style == "microsoft" else {}
     STYLES[style].draw(canvas, layout, grid_size, metadata['theme'],
                        parameters['mine_variant'], game['status'], remaining, elapsed,
-                       metadata['rows'], metadata['columns'])
-    canvas.drawImage(grid, gx, gy)
+                       metadata['rows'], metadata['columns'], **draw_options)
+    if style != "microsoft":
+        canvas.drawImage(grid, gx, gy)
     boxes = {'game_region': (0, 0, width, height),
              'grid': (gx, gy, gx+grid.width(), gy+grid.height()),
              'mine_counter': layout['mine_counter'], 'timer': layout['timer']}
