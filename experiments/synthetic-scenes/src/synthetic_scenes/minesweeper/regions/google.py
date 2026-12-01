@@ -3,11 +3,10 @@ import math
 
 import skia
 
-from ..controls import clock
 from ..drawing import color, font_for
 from ..geometry import scaled_measurement
-from ..symbols import draw_flag
 from . import box
+from .google_controls import draw_icon
 
 
 def _timer_text(elapsed):
@@ -21,7 +20,7 @@ def layout(grid_size, cell_size, zoom=1.0, *, remaining=0, elapsed=0):
     icon_size = scaled_measurement(28, zoom)
     icon_gap = scaled_measurement(6, zoom)
     group_gap = scaled_measurement(16, zoom)
-    font = font_for("Arial", 18 * zoom, True)
+    font = font_for("Arimo", 18 * zoom, False)
 
     def text_width(value):
         bounds = skia.Rect()
@@ -49,15 +48,13 @@ def layout(grid_size, cell_size, zoom=1.0, *, remaining=0, elapsed=0):
 
 def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, rows, columns):
     canvas.clear(color("#4A752C"))
-    font = font_for("Arial", 18 * layout["zoom"], True)
+    font = font_for("Arimo", 18 * layout["zoom"], False)
     icon_size = layout["icon_size"]
     gap = layout["icon_gap"]
     for kind, value in (("mine_counter", str(remaining)), ("timer", _timer_text(elapsed))):
         x, y, right, bottom = layout[kind]
-        if kind == "mine_counter":
-            draw_flag(canvas, x, y, icon_size, "google", fill="#F4511E")
-        else:
-            clock(canvas, x, y, icon_size, "#FBC02D", stopwatch=True)
+        draw_icon(canvas, (x, y, x + icon_size, bottom),
+                  "flag" if kind == "mine_counter" else "stopwatch")
         bounds = skia.Rect()
         font.measureText(value, bounds=bounds)
         text_x = x + icon_size + gap - bounds.left()

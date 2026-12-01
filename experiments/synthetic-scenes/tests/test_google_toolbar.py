@@ -68,8 +68,7 @@ def test_numeric_ink_starts_after_each_icon_gap(monkeypatch):
             font.measureText(value, bounds=bounds)
             captured.append((value, x + bounds.left()))
 
-    monkeypatch.setattr(google, "draw_flag", lambda *args, **kwargs: None)
-    monkeypatch.setattr(google, "clock", lambda *args, **kwargs: None)
+    monkeypatch.setattr(google, "draw_icon", lambda *args, **kwargs: None)
     layout = region_layout((24, 24), "google", 8, remaining=1, elapsed=0)
     google.draw(Canvas(), layout, (24, 24), "default", "classic", "new", 1, 0, 3, 3)
     for (value, left), name in zip(captured, ("mine_counter", "timer")):
