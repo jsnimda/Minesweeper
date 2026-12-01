@@ -46,8 +46,8 @@ def layout(grid_size, cell_size, zoom=1.0, *, tile_gap=None, remaining=0, elapse
     }
 
 
-def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, rows, columns):
-    canvas.clear(color("#DCE2E8"))
+def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, rows, columns, *, region_background=None):
+    canvas.clear(color(region_background if region_background is not None else "#DCE2E8"))
     font = font_for("Nunito", 18 * layout["zoom"], False)
     for name, value, icon in (("mine_counter", str(remaining), "flag"),
                               ("timer", _timer_text(elapsed), "clock")):

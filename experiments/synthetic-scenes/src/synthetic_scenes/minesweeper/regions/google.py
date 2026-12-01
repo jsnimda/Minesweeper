@@ -46,8 +46,8 @@ def layout(grid_size, cell_size, zoom=1.0, *, remaining=0, elapsed=0):
     }
 
 
-def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, rows, columns):
-    canvas.clear(color("#4A752C"))
+def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, rows, columns, *, region_background=None):
+    canvas.clear(color(region_background if region_background is not None else "#4A752C"))
     font = font_for("Arimo", 18 * layout["zoom"], False)
     icon_size = layout["icon_size"]
     gap = layout["icon_gap"]

@@ -7,6 +7,7 @@ from ..drawing import color, font_for, text
 from ..drawing import rect
 from ..geometry import scaled_measurement
 from . import box, digit_slots
+from .backgrounds import resolve_background
 from .windows7_icons import draw_control_icon
 
 UI_REFERENCE = 24
@@ -68,18 +69,22 @@ _FRAME_COLORS = {
 }
 
 
-def _draw_background(canvas, width, height, theme):
+def _draw_background(canvas, width, height, theme, custom=None):
     key = "green" if theme == "green" else "blue"
     shader = skia.GradientShader.MakeLinear(
         [skia.Point(0, 0), skia.Point(0, height)],
-        [color(value) for value in _BACKGROUND_COLORS[key]],
+        [color(value) for value in (
+            _BACKGROUND_COLORS[key] if custom is None else
+            (custom["top"], custom["middle"], custom["bottom"]))],
         [0.0, .55, 1.0],
     )
     canvas.drawRect(skia.Rect.MakeWH(width, height), skia.Paint(Shader=shader))
 
 
-def _draw_lighting(canvas, width, height, theme):
+def _draw_lighting(canvas, width, height, theme, custom=None):
     dark = "#46534F" if theme == "green" else "#465D78"
+    if custom is not None:
+        dark = custom["lighting"]
     stops = ((0.0, "#FFFFFF", .04), (.22, "#FFFFFF", .28),
              (.55, "#FFFFFF", 0.0), (.86, dark, .23), (1.0, "#FFFFFF", .08))
     colors = []
@@ -93,11 +98,13 @@ def _draw_lighting(canvas, width, height, theme):
     canvas.drawRect(skia.Rect.MakeWH(width, height), skia.Paint(Shader=shader))
 
 
-def _draw_grid_frame(canvas, grid_origin, grid_size, zoom, theme):
+def _draw_grid_frame(canvas, grid_origin, grid_size, zoom, theme, custom=None):
     gx, gy = grid_origin
     gw, gh = grid_size
     key = "green" if theme == "green" else "blue"
-    for inset, shade in zip((3, 2, 1), _FRAME_COLORS[key]):
+    shades = (_FRAME_COLORS[key] if custom is None else
+              (custom["frame_outer"], custom["frame_middle"], custom["frame_inner"]))
+    for inset, shade in zip((3, 2, 1), shades):
         inset = scaled_measurement(inset, zoom)
         rect(canvas, gx - inset, gy - inset, gw + 2 * inset, gh + 2 * inset, shade)
 
@@ -137,13 +144,15 @@ def layout(grid_size, cell_size, zoom=1.0):
 
 
 
-def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, rows, columns):
+def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, rows, columns, *, region_background=None):
     w,h = layout['size']
     gx,gy = layout['grid_origin']
     gw,gh = grid_size
-    _draw_background(canvas, w, h, theme)
-    _draw_lighting(canvas, w, h, theme)
-    _draw_grid_frame(canvas, (gx, gy), (gw, gh), layout["zoom"], theme)
+    custom = (resolve_background("windows7", region_background)
+              if region_background is not None else None)
+    _draw_background(canvas, w, h, theme, custom)
+    _draw_lighting(canvas, w, h, theme, custom)
+    _draw_grid_frame(canvas, (gx, gy), (gw, gh), layout["zoom"], theme, custom)
     for kind, value in (('timer',elapsed),('mine_counter',remaining)):
         x,y,r,b = layout[kind]
         icon_left = kind == 'timer'

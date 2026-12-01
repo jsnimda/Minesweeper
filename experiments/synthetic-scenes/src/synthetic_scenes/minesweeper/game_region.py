@@ -1,6 +1,9 @@
 """Compose style-specific panels and grid-local annotations using Skia."""
 import numpy as np
 import skia
+from pydantic import TypeAdapter
+
+from .palette import RGB
 
 from ..image_conversion import image_to_pillow
 from .geometry import region_layout
@@ -8,8 +11,10 @@ from .regions import STYLES
 from .renderer import render_board
 
 
-def render_game_region(game, *, native=False, **board_options):
+def render_game_region(game, *, native=False, region_background=None, **board_options):
     """Render a game panel (excluding OS chrome) and region-local annotations."""
+    if region_background is not None:
+        region_background = TypeAdapter(RGB).validate_python(region_background)
     grid, metadata = render_board(game, native=True, **board_options)
     style = metadata['style']
     parameters = metadata['style_parameters']
@@ -25,6 +30,8 @@ def render_game_region(game, *, native=False, **board_options):
     surface = skia.Surface(width, height)
     canvas = surface.getCanvas()
     draw_options = {"grid": grid} if style == "microsoft" else {}
+    if region_background is not None:
+        draw_options["region_background"] = region_background
     STYLES[style].draw(canvas, layout, grid_size, metadata['theme'],
                        parameters['mine_variant'], game['status'], remaining, elapsed,
                        metadata['rows'], metadata['columns'], **draw_options)

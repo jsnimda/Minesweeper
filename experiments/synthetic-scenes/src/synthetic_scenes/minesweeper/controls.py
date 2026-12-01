@@ -16,13 +16,13 @@ def bevel(canvas, box, thickness, face, light, dark, sunken=False):
     rect(canvas, x+t, y+t, r-x-2*t, b-y-2*t, face)
 
 
-def classic_bevel(canvas, box, thickness, face, *, sunken=False, outline=0):
+def classic_bevel(canvas, box, thickness, face, *, sunken=False, outline=0, highlight="#FFFFFF", shadow="#808080"):
     """Draw a Classic UI bevel with an optional enclosing outline."""
     x, y, right, bottom = box
     if outline:
-        rect(canvas, x, y, right - x, bottom - y, "#808080")
+        rect(canvas, x, y, right - x, bottom - y, shadow)
     x, y, right, bottom = x + outline, y + outline, right - outline, bottom - outline
-    top_left, bottom_right = ("#808080", "#FFFFFF") if sunken else ("#FFFFFF", "#808080")
+    top_left, bottom_right = (shadow, highlight) if sunken else (highlight, shadow)
     t = thickness
     polygon(canvas, [(x, y), (right, y), (right - t, y + t),
                      (x + t, y + t), (x + t, bottom - t), (x, bottom)], top_left)
@@ -170,10 +170,12 @@ def _draw_smiley_face(canvas, cx, cy, diameter, status):
     ))
 
 
-def smiley(canvas, box, status, palette, *, zoom=1.0):
+def smiley(canvas, box, status, palette, *, zoom=1.0, surface="#C0C0C0",
+           highlight="#FFFFFF", shadow="#808080"):
     x, y, r, b = box
     size = min(r - x, b - y)
-    classic_bevel(canvas, box, 3 * zoom, "#C0C0C0", outline=.8 * zoom)
+    classic_bevel(canvas, box, 3 * zoom, surface, outline=.8 * zoom,
+                  highlight=highlight, shadow=shadow)
     canvas.save()
     try:
         canvas.translate(x, y)

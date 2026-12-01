@@ -6,6 +6,7 @@ from ..drawing import color
 from ..styles.classic import THEMES
 from ..geometry import scaled_measurement
 from . import box
+from .backgrounds import resolve_background
 
 UI_REFERENCE = 24
 _STRUCTURAL_BEVEL_THICKNESS = 4.5
@@ -54,20 +55,25 @@ def layout(grid_size, cell_size, zoom=1.0, *, remaining=0, elapsed=0):
 
 
 
-def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, rows, columns):
+def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, rows, columns, *, region_background=None):
     palette = THEMES[theme]
     w,h = layout['size']
     gx,gy = layout['grid_origin']
     gw,gh = grid_size
-    canvas.clear(color("#C0C0C0"))
+    colors = (resolve_background("classic", region_background) if region_background is not None else
+              {"surface": "#C0C0C0", "header": "#BDBDBD",
+               "highlight": "#FFFFFF", "shadow": "#808080"})
+    bevel_colors = {"highlight": colors["highlight"], "shadow": colors["shadow"]}
+    canvas.clear(color(colors["surface"]))
     thickness = _STRUCTURAL_BEVEL_THICKNESS * layout['zoom']
-    classic_bevel(canvas, (0, 0, w, h), thickness, "#C0C0C0")
-    classic_bevel(canvas, layout['header_box'], thickness, "#BDBDBD", sunken=True)
+    classic_bevel(canvas, (0, 0, w, h), thickness, colors["surface"], **bevel_colors)
+    classic_bevel(canvas, layout['header_box'], thickness, colors["header"], sunken=True, **bevel_colors)
     # Keep the inner bevel edge flush with the pixel-aligned grid.
     grid_thickness = layout["grid_frame_thickness"]
     grid_frame = (gx - grid_thickness, gy - grid_thickness,
                   gx + gw + grid_thickness, gy + gh + grid_thickness)
-    classic_bevel(canvas, grid_frame, grid_thickness, "#C0C0C0", sunken=True)
+    classic_bevel(canvas, grid_frame, grid_thickness, colors["surface"], sunken=True, **bevel_colors)
     digital(canvas, layout['mine_counter'], remaining, layout['slots'], palette, signed=True, zoom=layout['zoom'])
     digital(canvas, layout['timer'], elapsed, 3, palette, zoom=layout['zoom'])
-    smiley(canvas, layout['reset_button'], status, palette, zoom=layout['zoom'])
+    smiley(canvas, layout['reset_button'], status, palette, zoom=layout['zoom'],
+           surface=colors["surface"], **bevel_colors)

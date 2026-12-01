@@ -6,6 +6,7 @@ import skia
 from ..drawing import color, rect
 from ..geometry import cell_gap, scaled_measurement
 from . import box
+from .backgrounds import resolve_background
 from .microsoft_face import draw_face
 from .microsoft_controls import draw_row, format_timer, numeric_font
 
@@ -57,10 +58,12 @@ def layout(grid_size, cell_size, zoom=1.0, *, tile_gap=None, remaining=0, elapse
 
 
 
-def _draw_ambient(canvas, width, height):
+def _draw_ambient(canvas, width, height, region_background=None):
+    colors = (resolve_background("microsoft", region_background) if region_background is not None else
+              {"center": "#424B5C", "edge": "#262A35"})
     shader = skia.GradientShader.MakeRadial(
         skia.Point(.30 * width, .20 * height), .90 * max(width, height),
-        [color("#424B5C"), color("#262A35")], [0.0, 1.0],
+        [color(colors["center"]), color(colors["edge"])], [0.0, 1.0],
     )
     canvas.drawRect(skia.Rect.MakeWH(width, height), skia.Paint(Shader=shader))
 
@@ -81,9 +84,9 @@ def _draw_sidebar(canvas, left, width, height, zoom):
     finally:
         canvas.restore()
 
-def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, rows, columns, *, grid=None):
+def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, rows, columns, *, grid=None, region_background=None):
     width, height = layout["size"]
-    _draw_ambient(canvas, layout["board_width"], height)
+    _draw_ambient(canvas, layout["board_width"], height, region_background)
     _draw_sidebar(canvas, layout["board_width"], layout["sidebar_width"], height, layout["zoom"])
     if grid is not None:
         canvas.drawImage(grid, *layout["grid_origin"])

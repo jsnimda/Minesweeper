@@ -8,7 +8,7 @@ from typing import Annotated, Literal, NotRequired, TypedDict
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, ValidationInfo, field_validator, model_validator
 
 from .minesweeper.geometry import validate_zoom
-from .minesweeper.palette import BoardPalette
+from .minesweeper.palette import BoardPalette, RGB
 
 
 Seed = StrictInt | StrictFloat | StrictStr | bytes | bytearray | None
@@ -84,6 +84,7 @@ class WallpaperSpec(SceneModel):
 
 class GameAppearance(SceneModel):
     style: GameStyle = 'classic'
+    region_background: RGB | None = None
     theme: StrictStr = 'default'
     cell_size: Annotated[StrictInt, Field(ge=8)] = 32
     zoom: StrictFloat = 1.0
