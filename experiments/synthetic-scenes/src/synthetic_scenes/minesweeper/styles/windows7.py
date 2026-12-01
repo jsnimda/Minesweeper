@@ -115,6 +115,11 @@ def _hidden(canvas, x, y, s, palette, light, *, highlight=1.0):
                  mix(tone, '#ffffff', .55 * highlight))
 
 
+def revealed_gradient_colors(tone, highlight=1.0):
+    """Return the revealed face's light and base gradient colors."""
+    return mix(tone, '#ffffff', .23 * highlight), tone
+
+
 def _opened(canvas, x, y, s, palette, light, neighbors, *, covered_shadow=True, highlight=1.0):
     tone = mix(palette['opened_dark'], palette['opened_light'], light)
     opened_edge = palette.get('opened_edge')
@@ -122,7 +127,7 @@ def _opened(canvas, x, y, s, palette, light, neighbors, *, covered_shadow=True, 
     rect(canvas, x, y, s, s, mix(edge, tone, .62) if opened_edge is None else opened_edge)
     rect(canvas, x+.026*s, y+.026*s, .948*s, .948*s, mix(tone, '#ffffff', .65 * highlight))
     gradient(canvas, x+.075*s, y+.075*s, .85*s, .85*s,
-             mix(tone, '#ffffff', .23 * highlight), tone)
+             *revealed_gradient_colors(tone, highlight))
     # Only covered neighbors cast a shadow; not the outer board edge.
     if covered_shadow:
         shadow = mix(tone, edge, .30)

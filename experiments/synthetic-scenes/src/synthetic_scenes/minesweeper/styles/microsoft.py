@@ -6,6 +6,8 @@ from ..microsoft_color import (
     GAP_MIX, FLAG_TINT_COLOR, FLAG_TINT_MIX, SIDEWALL_MIX,
 )
 
+REVEALED_DEFAULT = ('#ffffff', '#aeb4b9')
+
 THEMES = {
     'default': ('#8ce4ff', '#379ee7'),
     'blue': ('#a8ddff', '#507dca'),
@@ -52,7 +54,7 @@ def _tile(canvas, x, y, s, center, edge, outline, *, draw_outline=True):
 def draw_surface(canvas, x, y, s, opened, row, col, theme, neighbors, *, palette=None,
                  draw_outline=True):
     if palette is None:
-        center, edge = ('#ffffff','#aeb4b9') if opened else THEMES[theme]
+        center, edge = REVEALED_DEFAULT if opened else THEMES[theme]
         outline = '#171b20'
     else:
         role = 'revealed' if opened else 'covered'
