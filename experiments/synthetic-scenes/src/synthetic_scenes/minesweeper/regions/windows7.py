@@ -1,10 +1,62 @@
 """Windows 7 inspired glass frame and bottom controls."""
-from ..controls import icon_number
+import math
+
+import skia
+
+from ..controls import clock
+from ..symbols import draw_mine
+from ..drawing import color, font_for, text
 from ..drawing import gradient, rect
 from ..geometry import scaled_measurement
 from . import box, digit_slots
 
 UI_REFERENCE = 24
+DISPLAY_FONT = "Arimo"
+_OUTER_COLORS = ("#F8FBFF", "#D7E1EB", "#92A4B9")
+_INTERIOR_COLORS = {
+    "default": ("#234981", "#4267AA", "#5683C9"),
+    "blue": ("#234981", "#4267AA", "#5683C9"),
+    "green": ("#23532F", "#42784C", "#5C9867"),
+}
+_INNER_COLORS = {"default": "#263E65", "blue": "#263E65", "green": "#294B30"}
+
+
+def _display_font(height):
+    return font_for(DISPLAY_FONT, .70 * height, False)
+
+
+def _display_width(height, slots):
+    font = _display_font(height)
+    max_advance = max(font.measureText(character) for character in "0123456789-")
+    return math.ceil(slots * max_advance + 2 * (.055 + .033 + .15) * height)
+
+
+def _draw_display(canvas, bounds, value, theme):
+    x, y, right, bottom = bounds
+    height = bottom - y
+    radius = .13 * height
+    outer_inset = .055 * height
+    inner_inset = .033 * height
+
+    def rounded(inset, corner_radius, paint):
+        rect_bounds = skia.Rect.MakeLTRB(x + inset, y + inset, right - inset, bottom - inset)
+        canvas.drawRoundRect(rect_bounds, corner_radius, corner_radius, paint)
+
+    def gradient_paint(colors, stops, top, bottom_y):
+        shader = skia.GradientShader.MakeLinear(
+            [skia.Point(x, top), skia.Point(x, bottom_y)],
+            [color(value) for value in colors], stops,
+        )
+        return skia.Paint(Shader=shader, AntiAlias=True)
+
+    rounded(0, radius, gradient_paint(_OUTER_COLORS, [0.0, .45, 1.0], y, bottom))
+    rounded(outer_inset, max(0, radius - outer_inset),
+            skia.Paint(Color=color(_INNER_COLORS[theme]), AntiAlias=True))
+    inset = outer_inset + inner_inset
+    rounded(inset, max(0, radius - inset),
+            gradient_paint(_INTERIOR_COLORS[theme], [0.0, .55, 1.0], y + inset, bottom - inset))
+    text(canvas, str(value), (x + right) / 2, (y + bottom) / 2, _display_font(height), "#FFFFFF")
+
 
 
 def layout(grid_size, cell_size, zoom=1.0):
@@ -14,7 +66,9 @@ def layout(grid_size, cell_size, zoom=1.0):
     h = max(scaled_measurement(18, zoom), round(1.12*s))
     gap = max(scaled_measurement(4, zoom), round(.25*s))
     slots = digit_slots(grid_size,cell_size)
-    cw = h + round(h*.39*slots) + gap
+    inset = scaled_measurement(2, zoom)
+    display_height = h - 2 * inset
+    cw = h + _display_width(display_height, slots)
     minimum_width = 2*cw+4*gap
     width = max(gw+2*pad, minimum_width)
     gx = (width-gw)//2
@@ -41,9 +95,8 @@ def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, 
         h0 = b-y
         dx1,dx2 = (x+h0,r) if icon_left else (x,r-h0)
         inset = scaled_measurement(2, layout['zoom'])
-        inner = scaled_measurement(1, layout['zoom'])
-        rect(canvas,dx1,y+inset,dx2-dx1,max(1,h0-2*inset),edge)
-        gradient(canvas,dx1+inner,y+inset+inner,max(1,dx2-dx1-2*inner),
-                 max(1,h0-2*(inset+inner)),'#7da6bd','#31536e')
-        icon_number(canvas,layout[kind],value,'timer' if icon_left else 'mine',
-                    'windows7',variant,icon_side='left' if icon_left else 'right')
+        _draw_display(canvas, (dx1, y + inset, dx2, b - inset), value, theme)
+        if icon_left:
+            clock(canvas, x, y, h0, "#608ba5")
+        else:
+            draw_mine(canvas, r - h0, y, h0, "windows7", variant)
