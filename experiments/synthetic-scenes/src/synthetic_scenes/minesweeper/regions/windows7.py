@@ -4,7 +4,7 @@ import math
 import skia
 
 from ..drawing import color, font_for, text
-from ..drawing import gradient, rect
+from ..drawing import rect
 from ..geometry import scaled_measurement
 from . import box, digit_slots
 from .windows7_icons import draw_control_icon
@@ -58,6 +58,50 @@ def _draw_display(canvas, bounds, value, theme):
 
 
 
+_BACKGROUND_COLORS = {
+    "blue": ("#D4DFE6", "#C2CFDB", "#B6C4D4"),
+    "green": ("#D9E5D7", "#C8D8C5", "#B8CBB5"),
+}
+_FRAME_COLORS = {
+    "blue": ("#BAC8D5", "#52677E", "#172C49"),
+    "green": ("#C0CEC0", "#607760", "#263D2C"),
+}
+
+
+def _draw_background(canvas, width, height, theme):
+    key = "green" if theme == "green" else "blue"
+    shader = skia.GradientShader.MakeLinear(
+        [skia.Point(0, 0), skia.Point(0, height)],
+        [color(value) for value in _BACKGROUND_COLORS[key]],
+        [0.0, .55, 1.0],
+    )
+    canvas.drawRect(skia.Rect.MakeWH(width, height), skia.Paint(Shader=shader))
+
+
+def _draw_lighting(canvas, width, height, theme):
+    dark = "#46534F" if theme == "green" else "#465D78"
+    stops = ((0.0, "#FFFFFF", .04), (.22, "#FFFFFF", .28),
+             (.55, "#FFFFFF", 0.0), (.86, dark, .23), (1.0, "#FFFFFF", .08))
+    colors = []
+    for _, shade, opacity in stops:
+        red, green, blue = bytes.fromhex(shade.lstrip("#"))
+        colors.append(skia.ColorSetARGB(round(opacity * 255), red, green, blue))
+    shader = skia.GradientShader.MakeLinear(
+        [skia.Point(0, .10 * height), skia.Point(width, .30 * height)],
+        colors, [position for position, _, _ in stops],
+    )
+    canvas.drawRect(skia.Rect.MakeWH(width, height), skia.Paint(Shader=shader))
+
+
+def _draw_grid_frame(canvas, grid_origin, grid_size, zoom, theme):
+    gx, gy = grid_origin
+    gw, gh = grid_size
+    key = "green" if theme == "green" else "blue"
+    for inset, shade in zip((3, 2, 1), _FRAME_COLORS[key]):
+        inset = scaled_measurement(inset, zoom)
+        rect(canvas, gx - inset, gy - inset, gw + 2 * inset, gh + 2 * inset, shade)
+
+
 def layout(grid_size, cell_size, zoom=1.0):
     gw, gh = grid_size
     s = UI_REFERENCE * zoom
@@ -82,12 +126,9 @@ def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, 
     w,h = layout['size']
     gx,gy = layout['grid_origin']
     gw,gh = grid_size
-    top, bottom, edge = (('#c8ecc4','#4a794c','#28542d') if theme == 'green'
-                         else ('#d3efff','#4a6798','#263f6b'))
-    gradient(canvas, 0,0,w,h,top,bottom)
-    for inset, shade in ((3, edge), (2, '#d7ebf3'), (1, edge)):
-        inset = scaled_measurement(inset, layout['zoom'])
-        rect(canvas, gx-inset,gy-inset,gw+2*inset,gh+2*inset,shade)
+    _draw_background(canvas, w, h, theme)
+    _draw_lighting(canvas, w, h, theme)
+    _draw_grid_frame(canvas, (gx, gy), (gw, gh), layout["zoom"], theme)
     for kind, value in (('timer',elapsed),('mine_counter',remaining)):
         x,y,r,b = layout[kind]
         icon_left = kind == 'timer'
