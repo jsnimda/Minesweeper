@@ -5,9 +5,11 @@ from random import Random
 from .color_sampling import foreground_colors, limit_foreground_luminance
 from .color_palettes import LIGHT_COLORS
 from .color_perturbation import perturb_color, perturb_palette
+from .digit_palettes import builtin_digit_palette
 
 
 DIGIT_COLOR_MODE_WEIGHTS = {"conventional": 0.40, "monochrome": 0.30, "multicolor": 0.30}
+CONVENTIONAL_DIGIT_SOURCE_WEIGHTS = {"style_specific": 0.50, "shared": 0.50}
 # Sampling-only palettes; the renderer's original defaults are unchanged.
 DARK_CONVENTIONAL_DIGIT_PALETTES = (
     ('#0000ff', '#008000', '#982b35', '#000080', '#800000', '#15646a', '#000000', '#555555'),
@@ -34,6 +36,15 @@ def sample_conventional_digit_palette(revealed_color: str, rng: Random) -> tuple
     return tuple(limit_foreground_luminance(color, group) for color in colors)
 
 
+def sample_style_conventional_digit_palette(revealed_color: str, rng: Random, *, style: str) -> tuple[str, ...]:
+    """Adapt the selected style's ordered built-in colors, perturb, then limit."""
+    source = builtin_digit_palette(style)
+    group = "light" if foreground_colors(revealed_color) is LIGHT_COLORS else "dark"
+    adapted = tuple(limit_foreground_luminance(color, group) for color in source)
+    colors = perturb_palette(adapted, rng)
+    return tuple(limit_foreground_luminance(color, group) for color in colors)
+
+
 def sample_monochrome_digit_palette(revealed_color: str, rng: Random) -> tuple[str, ...]:
     """Choose and finalize one color for all eight digits."""
     inventory = foreground_colors(revealed_color)
@@ -50,10 +61,14 @@ def sample_multicolor_digit_palette(revealed_color: str, rng: Random) -> tuple[s
     return tuple(limit_foreground_luminance(perturb_color(color, rng), group) for color in colors)
 
 
-def sample_digit_palette(revealed_color: str, rng: Random) -> tuple[str, ...]:
-    """Choose one palette mode for the resolved primary revealed surface."""
+def sample_digit_palette(revealed_color: str, rng: Random, *, style: str | None = None) -> tuple[str, ...]:
+    """Sample colors; callers without a style retain shared conventional sampling."""
+    if style is not None:
+        builtin_digit_palette(style)
     mode = _weighted_choice(rng, DIGIT_COLOR_MODE_WEIGHTS)
     if mode == 'conventional':
+        if style is not None and _weighted_choice(rng, CONVENTIONAL_DIGIT_SOURCE_WEIGHTS) == 'style_specific':
+            return sample_style_conventional_digit_palette(revealed_color, rng, style=style)
         return sample_conventional_digit_palette(revealed_color, rng)
     if mode == 'monochrome':
         return sample_monochrome_digit_palette(revealed_color, rng)

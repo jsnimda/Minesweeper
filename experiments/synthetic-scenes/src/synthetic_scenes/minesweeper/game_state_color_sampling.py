@@ -5,13 +5,15 @@ from random import Random
 from .color_sampling import foreground_colors, limit_foreground_luminance
 from .color_palettes import LIGHT_COLORS
 from .color_perturbation import perturb_color
-from .digit_palettes import DIGIT_COLORS, GOOGLE_COLORS, MICROSOFT_COLORS
+from .digit_palettes import DIGIT_COLORS, FLAT_COLORS, GOOGLE_COLORS, MICROSOFT_COLORS, ROUNDED_COLORS
 
 
 QUESTION_MARK_COLOR_MODE_WEIGHTS = {'conventional': 0.50, 'custom': 0.50}
 
 # The renderer falls back to digit 7 of its selected digit palette.
-CONVENTIONAL_QUESTION_MARK_COLORS = tuple(dict.fromkeys((DIGIT_COLORS[6], MICROSOFT_COLORS[6], GOOGLE_COLORS[6])))
+CONVENTIONAL_QUESTION_MARK_COLORS = tuple(dict.fromkeys((
+    DIGIT_COLORS[6], MICROSOFT_COLORS[6], GOOGLE_COLORS[6], FLAT_COLORS[6], ROUNDED_COLORS[6],
+)))
 LIGHT_CONVENTIONAL_QUESTION_MARK_COLORS = ('#ffffff', '#eeeeee', '#dcdcdc')
 
 

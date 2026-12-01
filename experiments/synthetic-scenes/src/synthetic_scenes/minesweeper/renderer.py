@@ -8,7 +8,9 @@ from ..image_conversion import image_to_pillow
 from .board import CellState, get_visible_cells
 from .geometry import cell_gap, effective_cell_size, measure_grid
 from .drawing import font_for, font_text, line, rect
-from .digit_palettes import DIGIT_COLORS, MICROSOFT_COLORS, GOOGLE_COLORS, STYLE_PALETTES
+from .digit_palettes import (
+    DIGIT_COLORS, MICROSOFT_COLORS, GOOGLE_COLORS, STYLE_PALETTES, builtin_digit_palette,
+)
 from .palette import BoardPalette
 from .game_state_colors import EXPLODED_FILL, WRONG_FLAG_CROSS
 from .symbols import draw_flag, draw_mine
@@ -228,7 +230,7 @@ def render_board(
     module = STYLES[style]
     if theme not in module.THEMES:
         raise ValueError(f'Unknown theme {theme!r} for {style}')
-    palette = STYLE_PALETTES.get(style, DIGIT_COLORS)
+    palette = builtin_digit_palette(style)
     if digit_palette is not None:
         palette = tuple(digit_palette)
     if len(palette) != 8:

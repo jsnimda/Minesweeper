@@ -7,7 +7,9 @@ import pytest
 
 from synthetic_scenes.minesweeper.color_sampling import limit_foreground_luminance
 from synthetic_scenes.minesweeper.color_palettes import DARK_COLORS, LIGHT_COLORS
-from synthetic_scenes.minesweeper.digit_palettes import DIGIT_COLORS, GOOGLE_COLORS, MICROSOFT_COLORS
+from synthetic_scenes.minesweeper.digit_palettes import (
+    DIGIT_COLORS, FLAT_COLORS, GOOGLE_COLORS, MICROSOFT_COLORS, ROUNDED_COLORS,
+)
 from synthetic_scenes.minesweeper.game_state_color_sampling import (
     CONVENTIONAL_QUESTION_MARK_COLORS, LIGHT_CONVENTIONAL_QUESTION_MARK_COLORS,
     QUESTION_MARK_COLOR_MODE_WEIGHTS, sample_question_mark_color,
@@ -16,8 +18,10 @@ from synthetic_scenes.minesweeper.game_state_color_sampling import (
 
 def test_question_mark_constants():
     assert QUESTION_MARK_COLOR_MODE_WEIGHTS == {'conventional': .5, 'custom': .5}
-    assert CONVENTIONAL_QUESTION_MARK_COLORS == (DIGIT_COLORS[6], MICROSOFT_COLORS[6], GOOGLE_COLORS[6])
-    assert CONVENTIONAL_QUESTION_MARK_COLORS == ('#000000', '#303030', '#424242')
+    assert CONVENTIONAL_QUESTION_MARK_COLORS == (
+        DIGIT_COLORS[6], MICROSOFT_COLORS[6], GOOGLE_COLORS[6], FLAT_COLORS[6], ROUNDED_COLORS[6],
+    )
+    assert CONVENTIONAL_QUESTION_MARK_COLORS == ("#000000", "#303030", "#424242", "#252525", "#40566b")
     assert LIGHT_CONVENTIONAL_QUESTION_MARK_COLORS == ('#ffffff', '#eeeeee', '#dcdcdc')
 
 
