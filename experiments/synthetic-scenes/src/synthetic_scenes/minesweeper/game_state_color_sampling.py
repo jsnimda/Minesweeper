@@ -1,96 +1,43 @@
-"""Contrast-aware question mark color sampling for covered surfaces."""
+"""Question mark, explosion, and wrong-flag color sampling."""
 
-from collections.abc import Iterable
 from colorsys import rgb_to_hls
 from random import Random
 
 from .contrast import feasible_luminance_ranges, minimum_contrast
-from .color_sampling import rgb_to_oklab
+from .color_sampling import foreground_colors, limit_foreground_luminance, rgb_to_oklab
+from .color_palettes import LIGHT_COLORS
+from .color_perturbation import perturb_color
 from .game_state_colors import EXPLODED_FILL, WRONG_FLAG_CROSS
 from .mine_color_sampling import MINE_MIN_CONTRAST, mine_color_is_valid, structural_mine_spans
 from .flag_color_sampling import _intersection
 from .digit_color_sampling import (
     DIGIT_COLOR_ATTEMPTS, DIGIT_LIGHTNESS_ATTEMPTS, DigitColorAdaptationError,
-    _feasible_lightness_regions, _lightness_transitions, _quantized_hls, _sample_interval, adapt_digit_color,
+    _feasible_lightness_regions, _lightness_transitions, _quantized_hls, _sample_interval,
 )
 from .digit_palettes import DIGIT_COLORS, GOOGLE_COLORS, MICROSOFT_COLORS
 
 
-QUESTION_MARK_COLOR_MODE_WEIGHTS = {'conventional': 0.50, 'generated': 0.50}
-QUESTION_MARK_SATURATION_WEIGHTS = {'neutral': 0.20, 'muted': 0.30, 'colorful': 0.50}
-QUESTION_MARK_SATURATION_RANGES = {'neutral': (0.00, 0.12), 'muted': (0.12, 0.45), 'colorful': (0.45, 1.00)}
-QUESTION_MARK_MIN_CONTRAST = 3.0
+QUESTION_MARK_COLOR_MODE_WEIGHTS = {'conventional': 0.50, 'custom': 0.50}
 
-# The renderer falls back to digit 7 of the selected built-in digit palette.
+# The renderer falls back to digit 7 of its selected digit palette.
 CONVENTIONAL_QUESTION_MARK_COLORS = tuple(dict.fromkeys((DIGIT_COLORS[6], MICROSOFT_COLORS[6], GOOGLE_COLORS[6])))
-
-
-class QuestionMarkColorSamplingError(DigitColorAdaptationError):
-    """A question mark cannot satisfy the requested surface contrast."""
-
-
-def _inputs(background_spans):
-    try:
-        spans = tuple(background_spans)
-    except TypeError as exc:
-        raise ValueError('Expected background intervals') from exc
-    feasible = feasible_luminance_ranges(spans, QUESTION_MARK_MIN_CONTRAST)
-    if not feasible:
-        raise QuestionMarkColorSamplingError('No feasible foreground luminance range')
-    return spans, feasible
+LIGHT_CONVENTIONAL_QUESTION_MARK_COLORS = ('#ffffff', '#eeeeee', '#dcdcdc')
 
 
 def _weighted_choice(rng: Random, weights: dict[str, float]) -> str:
     return rng.choices(tuple(weights), weights=tuple(weights.values()), k=1)[0]
 
 
-def adapt_question_mark_color(color: str, background_spans: Iterable[tuple[float, float]]) -> str:
-    """Adapt one color along its fixed HLS path using digit adaptation rules."""
-    spans, _ = _inputs(background_spans)
-    try:
-        return adapt_digit_color(color, spans, QUESTION_MARK_MIN_CONTRAST)
-    except DigitColorAdaptationError as exc:
-        raise QuestionMarkColorSamplingError(str(exc)) from exc
-
-
-def sample_conventional_question_mark_color(background_spans: Iterable[tuple[float, float]], rng: Random) -> str:
-    """Choose one built-in digit-seven fallback uniformly, independent of style."""
-    spans, _ = _inputs(background_spans)
-    return adapt_question_mark_color(rng.choice(CONVENTIONAL_QUESTION_MARK_COLORS), spans)
-
-
-def sample_generated_question_mark_color(
-    background_spans: Iterable[tuple[float, float]], rng: Random, *, saturation_category: str | None = None,
-) -> str:
-    """Sample a contrast-valid quantized color from feasible HLS regions."""
-    spans, feasible = _inputs(background_spans)
-    category = (_weighted_choice(rng, QUESTION_MARK_SATURATION_WEIGHTS)
-                if saturation_category is None else saturation_category)
-    if category not in QUESTION_MARK_SATURATION_RANGES:
-        raise ValueError(f'Unknown question mark saturation category: {category}')
-    for _ in range(DIGIT_COLOR_ATTEMPTS):
-        saturation = rng.uniform(*QUESTION_MARK_SATURATION_RANGES[category])
-        hue = rng.random()
-        regions = _feasible_lightness_regions(hue, saturation, feasible)
-        for _ in range(DIGIT_LIGHTNESS_ATTEMPTS):
-            color = _quantized_hls(hue, _sample_interval(rng, regions), saturation)
-            if minimum_contrast(color, spans) >= QUESTION_MARK_MIN_CONTRAST:
-                return color
-    raise QuestionMarkColorSamplingError('Could not sample a valid quantized question mark color')
-
-
-def sample_question_mark_color(
-    background_spans: Iterable[tuple[float, float]], rng: Random, *, mode: str | None = None,
-    saturation_category: str | None = None,
-) -> str:
-    """Sample an explicit independent question mark color."""
-    if mode is None:
-        mode = _weighted_choice(rng, QUESTION_MARK_COLOR_MODE_WEIGHTS)
+def sample_question_mark_color(covered_color: str, rng: Random) -> str:
+    """Sample a question mark against the resolved primary covered surface."""
+    mode = _weighted_choice(rng, QUESTION_MARK_COLOR_MODE_WEIGHTS)
+    inventory = foreground_colors(covered_color)
+    group = 'light' if inventory is LIGHT_COLORS else 'dark'
     if mode == 'conventional':
-        return sample_conventional_question_mark_color(background_spans, rng)
-    if mode == 'generated':
-        return sample_generated_question_mark_color(background_spans, rng, saturation_category=saturation_category)
-    raise ValueError(f'Unknown question mark color mode: {mode}')
+        inventory = (LIGHT_CONVENTIONAL_QUESTION_MARK_COLORS if group == 'light'
+                     else CONVENTIONAL_QUESTION_MARK_COLORS)
+    color = perturb_color(rng.choice(inventory), rng)
+    return limit_foreground_luminance(color, group)
 
 
 EXPLODED_COLOR_MODE_WEIGHTS = {'conventional': 0.50, 'warm': 0.30, 'unrestricted': 0.20}

@@ -1,118 +1,69 @@
-"""Question mark color adaptation and covered-surface sampling."""
+"""Question mark and game-state color sampling."""
 
 from random import Random
 
 import numpy as np
 import pytest
 
-from synthetic_scenes.minesweeper.color_sampling import relative_luminance
+from synthetic_scenes.minesweeper.color_sampling import relative_luminance, limit_foreground_luminance
+from synthetic_scenes.minesweeper.color_palettes import DARK_COLORS, LIGHT_COLORS
 from synthetic_scenes.minesweeper.contrast import feasible_luminance_ranges, minimum_contrast
 from synthetic_scenes.minesweeper.digit_palettes import DIGIT_COLORS, GOOGLE_COLORS, MICROSOFT_COLORS
 from synthetic_scenes.minesweeper.game_state_color_sampling import (
-    CONVENTIONAL_QUESTION_MARK_COLORS, QUESTION_MARK_COLOR_MODE_WEIGHTS,
-    QUESTION_MARK_SATURATION_WEIGHTS, QUESTION_MARK_SATURATION_RANGES, QUESTION_MARK_MIN_CONTRAST,
-    QuestionMarkColorSamplingError, adapt_question_mark_color, sample_conventional_question_mark_color,
-    sample_generated_question_mark_color, sample_question_mark_color,
+    CONVENTIONAL_QUESTION_MARK_COLORS, LIGHT_CONVENTIONAL_QUESTION_MARK_COLORS,
+    QUESTION_MARK_COLOR_MODE_WEIGHTS, sample_question_mark_color,
 )
 
 
-def test_constants_and_production_fallback_inventory():
-    assert QUESTION_MARK_COLOR_MODE_WEIGHTS == {'conventional': .5, 'generated': .5}
-    assert QUESTION_MARK_SATURATION_WEIGHTS == {'neutral': .2, 'muted': .3, 'colorful': .5}
-    assert QUESTION_MARK_SATURATION_RANGES == {'neutral': (0, .12), 'muted': (.12, .45), 'colorful': (.45, 1)}
-    assert QUESTION_MARK_MIN_CONTRAST == 3.0
+def test_question_mark_constants():
+    assert QUESTION_MARK_COLOR_MODE_WEIGHTS == {'conventional': .5, 'custom': .5}
     assert CONVENTIONAL_QUESTION_MARK_COLORS == (DIGIT_COLORS[6], MICROSOFT_COLORS[6], GOOGLE_COLORS[6])
     assert CONVENTIONAL_QUESTION_MARK_COLORS == ('#000000', '#303030', '#424242')
-    assert len(set(CONVENTIONAL_QUESTION_MARK_COLORS)) == 3
+    assert LIGHT_CONVENTIONAL_QUESTION_MARK_COLORS == ('#ffffff', '#eeeeee', '#dcdcdc')
 
 
-def test_conventional_source_selection_uses_one_rng_choice():
-    class SelectingRandom:
-        def __init__(self, index):
-            self.index = index
-            self.calls = []
-        def choice(self, values):
-            self.calls.append(values)
-            return values[self.index]
-    for index, source in enumerate(CONVENTIONAL_QUESTION_MARK_COLORS):
-        rng = SelectingRandom(index)
-        assert sample_conventional_question_mark_color(((1.0, 1.0),), rng) == source
-        assert rng.calls == [CONVENTIONAL_QUESTION_MARK_COLORS]
-    assert sample_conventional_question_mark_color(((0.5, 0.5),), Random(42)) == (
-        sample_conventional_question_mark_color(((0.5, 0.5),), Random(42))
-    )
-
-
-def test_adaptation_dark_bright_and_nearest_regions():
-    assert adapt_question_mark_color('#0000FF', ((1, 1),)) == '#0000FF'
-    assert adapt_question_mark_color('#ffffff', ((1, 1),)) == '#949494'
-    assert adapt_question_mark_color('#000000', ((0, 0),)) == '#5a5a5a'
-    assert adapt_question_mark_color('#888888', ((.2, .2),)) > '#888888'
-    assert adapt_question_mark_color('#666666', ((.2, .2),)) < '#666666'
-    for color, spans in (('#aa4466', ((.05, .05),)), ('#000000', ((.01, .01), (.9, .9)))):
-        result = adapt_question_mark_color(color, spans)
-        assert result == adapt_question_mark_color(color, spans)
-        assert minimum_contrast(result, spans) >= QUESTION_MARK_MIN_CONTRAST
-
-
-def test_adaptation_reports_mathematical_and_quantization_failure():
-    with pytest.raises(QuestionMarkColorSamplingError, match='No feasible'):
-        adapt_question_mark_color('#808080', ((0, 1),))
-    # The 3:1 feasible interval is [0.1005, 0.101], with no grayscale
-    # quantized RGB value between #595959 and #5a5a5a.
-    spans = ((1 / 6000, 1 / 6000), (.403, .403))
-    feasible = feasible_luminance_ranges(spans, QUESTION_MARK_MIN_CONTRAST)
-    assert len(feasible) == 1 and feasible[0] == pytest.approx((.1005, .101))
-    assert relative_luminance('#595959') < feasible[0][0]
-    assert relative_luminance('#5a5a5a') > feasible[0][1]
-    with pytest.raises(QuestionMarkColorSamplingError, match='No quantized'):
-        adapt_question_mark_color('#808080', spans)
-    with pytest.raises(ValueError):
-        adapt_question_mark_color('#invalid', ((1, 1),))
-
-
-@pytest.mark.parametrize('category', ['neutral', 'muted', 'colorful'])
-@pytest.mark.parametrize('spans', [((.8, .8),), ((.05, .05),), ((.01, .01), (.9, .9))])
-def test_generated_colors_are_valid_and_seeded(category, spans):
-    first = sample_generated_question_mark_color(spans, Random(24), saturation_category=category)
-    assert first == sample_generated_question_mark_color(spans, Random(24), saturation_category=category)
-    assert minimum_contrast(first, spans) >= QUESTION_MARK_MIN_CONTRAST
-
-
-def test_bounded_retries_and_empty_range(monkeypatch):
+@pytest.mark.parametrize('background,mode,inventory', [
+    ('#ffffff', 'conventional', CONVENTIONAL_QUESTION_MARK_COLORS),
+    ('#000000', 'conventional', LIGHT_CONVENTIONAL_QUESTION_MARK_COLORS),
+    ('#ffffff', 'custom', DARK_COLORS), ('#000000', 'custom', LIGHT_COLORS),
+])
+def test_question_mark_selection_perturbed_once(monkeypatch, background, mode, inventory):
     from synthetic_scenes.minesweeper import game_state_color_sampling as sampling
     calls = []
-    def invalid(*args):
-        calls.append(1)
-        return '#ffffff'
-    monkeypatch.setattr(sampling, '_quantized_hls', invalid)
-    with pytest.raises(QuestionMarkColorSamplingError, match='Could not sample'):
-        sample_generated_question_mark_color(((1, 1),), Random(1), saturation_category='neutral')
-    assert len(calls) == sampling.DIGIT_COLOR_ATTEMPTS * sampling.DIGIT_LIGHTNESS_ATTEMPTS
-    with pytest.raises(QuestionMarkColorSamplingError, match='No feasible'):
-        sample_generated_question_mark_color(((0, 1),), Random(1))
-    with pytest.raises(ValueError):
-        sample_generated_question_mark_color(((1, 1),), Random(1), saturation_category='invalid')
-
-
-def test_mode_dispatch_and_failure_propagation(monkeypatch):
-    from synthetic_scenes.minesweeper import game_state_color_sampling as sampling
-    class FixedMode:
-        def __init__(self, mode): self.mode = mode
+    monkeypatch.setattr(sampling, 'perturb_color', lambda color, rng: calls.append((color, rng)) or '#123456')
+    class SelectingRandom:
         def choices(self, population, weights=None, *, k=1):
             assert tuple(population) == tuple(QUESTION_MARK_COLOR_MODE_WEIGHTS)
-            return [self.mode]
-    spans = ((1, 1),)
-    for mode, name in (('conventional', 'sample_conventional_question_mark_color'),
-                       ('generated', 'sample_generated_question_mark_color')):
-        with monkeypatch.context() as patch:
-            patch.setattr(sampling, name, lambda *args, **kwargs: '#123456')
-            assert sample_question_mark_color(spans, FixedMode(mode)) == '#123456'
-    def fail(*args, **kwargs):
-        raise QuestionMarkColorSamplingError('incompatible')
-    monkeypatch.setattr(sampling, 'sample_generated_question_mark_color', fail)
-    with pytest.raises(QuestionMarkColorSamplingError, match='incompatible'):
-        sample_question_mark_color(spans, FixedMode('generated'))
+            assert tuple(weights) == tuple(QUESTION_MARK_COLOR_MODE_WEIGHTS.values())
+            return [mode]
+        def choice(self, values):
+            assert values is inventory
+            return values[-1]
+    rng = SelectingRandom()
+    group = 'light' if background == '#000000' else 'dark'
+    assert sample_question_mark_color(background, rng) == limit_foreground_luminance('#123456', group)
+    assert calls == [(inventory[-1], rng)]
+
+
+def test_question_mark_limiting_when_perturbation_is_skipped():
+    class NoPerturbationRandom:
+        def choices(self, population, weights=None, *, k=1):
+            return ['custom']
+        def choice(self, population):
+            return '#555555'
+        def random(self):
+            return 0.9
+    result = sample_question_mark_color('#ffffff', NoPerturbationRandom())
+    assert result == limit_foreground_luminance('#555555', 'dark')
+    assert result != '#555555'
+
+
+def test_question_mark_seeded_reproducibility():
+    first, second = Random(42), Random(42)
+    for background in ('#ffffff', '#000000', '#808080'):
+        assert [sample_question_mark_color(background, first) for _ in range(20)] == [
+            sample_question_mark_color(background, second) for _ in range(20)
+        ]
 
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
@@ -122,7 +73,6 @@ def test_covered_surface_sampling_and_renderer_fallback(style, appearance, monke
     from synthetic_scenes.minesweeper import renderer
     from synthetic_scenes.minesweeper.board import CellState, generate_game
     from synthetic_scenes.minesweeper.color_sampling import sample_auxiliary_colors
-    from synthetic_scenes.minesweeper.contrast import covered_surface_spans
     from synthetic_scenes.minesweeper.palette import BoardPalette
 
     if appearance == 'default':
@@ -131,13 +81,7 @@ def test_covered_surface_sampling_and_renderer_fallback(style, appearance, monke
         primary = (BoardPalette(covered='#c0c0c0', revealed='#eeeeee') if appearance == 'light'
                    else BoardPalette(covered='#505050', revealed='#242424'))
         palette = sample_auxiliary_colors(style, primary, Random(42))
-    spans = covered_surface_spans(style, palette)
-    if not feasible_luminance_ranges(spans, QUESTION_MARK_MIN_CONTRAST):
-        with pytest.raises(QuestionMarkColorSamplingError):
-            sample_generated_question_mark_color(spans, Random(33))
-        return
-    color = sample_generated_question_mark_color(spans, Random(33))
-    assert minimum_contrast(color, spans) >= QUESTION_MARK_MIN_CONTRAST
+    color = sample_question_mark_color(palette.covered if palette else '#c0c0c0', Random(33))
     cells = np.array([[CellState.HIDDEN, CellState.QUESTION_MARK]])
     game = generate_game(rows=1, columns=2, mine_count=0, seed=42)
     digit_palette = ['#123456'] * 8
@@ -186,14 +130,6 @@ def test_unmodified_default_and_custom_digit_seven_fallback(style, monkeypatch):
     inks.clear()
     renderer.render_board(game, style=style, visible_cells=cells, digit_palette=['#123456'] * 8)
     assert inks == ['#123456']
-
-
-def test_generated_singleton_feasible_range():
-    # Against a continuous [0, .3] background, only white meets 3:1.
-    spans = ((0.0, 0.3),)
-    result = sample_generated_question_mark_color(spans, Random(19), saturation_category='colorful')
-    assert result == '#ffffff'
-    assert minimum_contrast(result, spans) >= QUESTION_MARK_MIN_CONTRAST
 
 
 def test_oklab_reference_values_and_distance():

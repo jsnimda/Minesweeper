@@ -1,10 +1,12 @@
 """Shared primary surface colors, independent of style and dataset policy."""
 
 from random import Random
+import math
 import re
 
 from .palette import BoardPalette
 from .color_perturbation import perturb_palette
+from .color_palettes import DARK_COLORS, LIGHT_COLORS
 from .microsoft_color import COVERED_RIM_MIX, REVEALED_RIM_MIX, FLAG_TINT_COLOR
 from .windows7_color import (
     COVERED_DARK_MIX, COVERED_LIGHT_MIX, REVEALED_DARK_MIX, REVEALED_LIGHT_MIX,
@@ -100,6 +102,50 @@ def relative_luminance(color: str) -> float:
     except ValueError as exc:
         raise ValueError("color must be #RRGGBB") from exc
     return _encoded_luminance(channels)
+
+
+FOREGROUND_BACKGROUND_LUMINANCE_THRESHOLD = 0.25
+DARK_FOREGROUND_MAX_LUMINANCE = 0.08
+LIGHT_FOREGROUND_MIN_LUMINANCE = 0.65
+
+
+def foreground_colors(background: str) -> tuple[str, ...]:
+    """Choose a foreground inventory from the primary background luminance."""
+    if relative_luminance(background) < FOREGROUND_BACKGROUND_LUMINANCE_THRESHOLD:
+        return LIGHT_COLORS
+    return DARK_COLORS
+
+
+def limit_foreground_luminance(color: str, brightness_group: str) -> str:
+    """Limit foreground luminance in linear RGB, without changing valid colors.
+
+    Directional channel quantization keeps corrected colors within the envelope.
+    This deterministic step also applies when HLS perturbation was not selected.
+    """
+    if brightness_group not in ('dark', 'light'):
+        raise ValueError("brightness_group must be 'dark' or 'light'")
+    luminance = relative_luminance(color)
+    if brightness_group == 'dark':
+        if luminance <= DARK_FOREGROUND_MAX_LUMINANCE:
+            return color
+    elif luminance >= LIGHT_FOREGROUND_MIN_LUMINANCE:
+        return color
+
+    channels = [linearize_srgb(channel / 255) for channel in bytes.fromhex(color[1:])]
+    if brightness_group == 'dark':
+        factor = DARK_FOREGROUND_MAX_LUMINANCE / luminance
+        channels = [channel * factor for channel in channels]
+        quantize = math.floor
+    else:
+        strength = (LIGHT_FOREGROUND_MIN_LUMINANCE - luminance) / (1.0 - luminance)
+        channels = [channel + (1.0 - channel) * strength for channel in channels]
+        quantize = math.ceil
+
+    def encode(channel: float) -> float:
+        return 12.92 * channel if channel <= 0.0031308 else 1.055 * channel ** (1 / 2.4) - 0.055
+
+    encoded = [max(0, min(255, quantize(encode(channel) * 255))) for channel in channels]
+    return '#' + bytes(encoded).hex()
 
 
 def contrast_ratio(first: str, second: str) -> float:

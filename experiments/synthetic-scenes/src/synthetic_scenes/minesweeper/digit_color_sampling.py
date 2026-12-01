@@ -1,36 +1,35 @@
-"""Explicit conventional digit palettes adapted to revealed surface contrast."""
+"""Inventory-based digit sampling and shared legacy color-search helpers."""
 
 from colorsys import hls_to_rgb, rgb_to_hls
 from collections.abc import Iterable
 from random import Random
 
 from .contrast import DIGIT_MIN_CONTRAST, feasible_luminance_ranges, minimum_contrast
-from .color_sampling import _encoded_luminance, relative_luminance
-from .digit_palettes import DIGIT_COLORS, GOOGLE_COLORS, MICROSOFT_COLORS
+from .color_sampling import _encoded_luminance, foreground_colors, limit_foreground_luminance
+from .color_palettes import LIGHT_COLORS
+from .color_perturbation import perturb_color, perturb_palette
 
 
 DIGIT_COLOR_MODE_WEIGHTS = {"conventional": 0.40, "monochrome": 0.30, "multicolor": 0.30}
-DIGIT_SATURATION_WEIGHTS = {"neutral": 0.20, "muted": 0.30, "colorful": 0.50}
-DIGIT_SATURATION_RANGES = {
-    "neutral": (0.00, 0.12), "muted": (0.12, 0.45), "colorful": (0.45, 1.00),
-}
-DIGIT_MULTICOLOR_LUMINANCE_MODE_WEIGHTS = {"shared": 0.30, "independent": 0.70}
-DIGIT_MULTICOLOR_COUNT_RANGE = (2, 8)
-# Bound retries for quantization at a boundary and for duplicate source colors.
+# These limits and HLS helpers remain in use by flag, mine and game-state samplers.
 DIGIT_LIGHTNESS_ATTEMPTS = 24
 DIGIT_COLOR_ATTEMPTS = 64
-# Larger luminance differences indicate a fallback, not quantization error.
-DIGIT_SHARED_MAX_LUMINANCE_ERROR = 0.01
 
-CONVENTIONAL_DIGIT_PALETTES = (DIGIT_COLORS, MICROSOFT_COLORS, GOOGLE_COLORS)
+# Sampling-only palettes; the renderer's original defaults are unchanged.
+DARK_CONVENTIONAL_DIGIT_PALETTES = (
+    ('#0000ff', '#008000', '#982b35', '#000080', '#800000', '#15646a', '#000000', '#555555'),
+    ('#174d95', '#25652c', '#982b35', '#304f70', '#800000', '#15646a', '#303030', '#555555'),
+    ('#174d95', '#25652c', '#982b35', '#65338b', '#805919', '#15646a', '#424242', '#49433c'),
+)
+LIGHT_CONVENTIONAL_DIGIT_PALETTES = (
+    ('#a9d2fa', '#bce99b', '#f8b4b4', '#c6b5f0', '#f8b4b4', '#a8e5e0', '#ffffff', '#dcdcdc'),
+    ('#a8e5e0', '#bce99b', '#f8b4b4', '#a9d2fa', '#ece1d2', '#dbe8e8', '#eeeeee', '#dcdcdc'),
+    ('#a9d2fa', '#bce99b', '#f8b4b4', '#c6b5f0', '#f5d678', '#a8e5e0', '#eeeeee', '#dcdcdc'),
+)
 
 
 class DigitColorAdaptationError(ValueError):
     """The specified surfaces cannot support the requested digit colors."""
-
-
-class DigitColorSamplingError(DigitColorAdaptationError):
-    """A generated digit palette could not satisfy the requested constraints."""
 
 
 def _quantized_hls(hue: float, lightness: float, saturation: float) -> str:
@@ -99,30 +98,6 @@ def adapt_digit_color(
     return min(candidates)[2]
 
 
-def adapt_digit_palette(
-    colors: Iterable[str], background_spans: Iterable[tuple[float, float]],
-    minimum_contrast_ratio: float = DIGIT_MIN_CONTRAST,
-) -> tuple[str, ...]:
-    """Adapt all eight ordered digit colors, failing atomically on incompatibility."""
-    if isinstance(colors, (str, bytes)):
-        raise ValueError('Digit palette must contain exactly eight colors')
-    try:
-        palette = tuple(colors)
-        spans = tuple(background_spans)
-    except TypeError as exc:
-        raise ValueError('Expected digit colors and background intervals') from exc
-    if len(palette) != 8:
-        raise ValueError('Digit palette must contain exactly eight colors')
-    return tuple(adapt_digit_color(color, spans, minimum_contrast_ratio) for color in palette)
-
-
-def sample_conventional_digit_palette(
-    background_spans: Iterable[tuple[float, float]], rng: Random,
-) -> tuple[str, ...]:
-    """Uniformly choose one distinct production palette and adapt its colors."""
-    return adapt_digit_palette(rng.choice(CONVENTIONAL_DIGIT_PALETTES), background_spans)
-
-
 def _weighted_choice(rng: Random, weights: dict[str, float]) -> str:
     return rng.choices(tuple(weights), weights=tuple(weights.values()), k=1)[0]
 
@@ -161,104 +136,36 @@ def _feasible_lightness_regions(
                   _lightness_at_luminance(hue, saturation, upper)) for lower, upper in feasible)
 
 
-def _generated_color(
-    rng: Random, spans: tuple[tuple[float, float], ...], feasible: tuple[tuple[float, float], ...],
-    category: str, target: float | None,
-) -> str:
-    hue = rng.random()
-    saturation = rng.uniform(*DIGIT_SATURATION_RANGES[category])
-    if target is None:
-        regions = _feasible_lightness_regions(hue, saturation, feasible)
-        for _ in range(DIGIT_LIGHTNESS_ATTEMPTS):
-            candidate = _quantized_hls(hue, _sample_interval(rng, regions), saturation)
-            if minimum_contrast(candidate, spans) >= DIGIT_MIN_CONTRAST:
-                return candidate
-        raise DigitColorSamplingError('No valid quantized color sampled on this HLS path')
-
-    # Test each representable RGB region so the choice is nearest to the target,
-    # including at narrow ranges and quantization boundaries.
-    points = _lightness_transitions(hue, saturation)
-    samples = points + [(lower + upper) / 2 for lower, upper in zip(points, points[1:])]
-    candidates = []
-    for lightness in samples:
-        color = _quantized_hls(hue, lightness, saturation)
-        luminance = relative_luminance(color)
-        if minimum_contrast(color, spans) >= DIGIT_MIN_CONTRAST:
-            candidates.append((abs(luminance - target), luminance, color))
-    if not candidates:
-        raise DigitColorSamplingError('No valid quantized color on this HLS path')
-    error, _, color = min(candidates)
-    if error > DIGIT_SHARED_MAX_LUMINANCE_ERROR:
-        raise DigitColorSamplingError('Quantized color is too far from the shared luminance')
-    return color
+def sample_conventional_digit_palette(revealed_color: str, rng: Random) -> tuple[str, ...]:
+    """Perturb one conventional palette together, then limit its colors."""
+    inventory = foreground_colors(revealed_color)
+    group = 'light' if inventory is LIGHT_COLORS else 'dark'
+    palettes = LIGHT_CONVENTIONAL_DIGIT_PALETTES if group == 'light' else DARK_CONVENTIONAL_DIGIT_PALETTES
+    colors = perturb_palette(rng.choice(palettes), rng)
+    return tuple(limit_foreground_luminance(color, group) for color in colors)
 
 
-def _sampling_inputs(background_spans, rng, saturation_category):
-    try:
-        spans = tuple(background_spans)
-    except TypeError as exc:
-        raise ValueError('Expected background intervals') from exc
-    feasible = feasible_luminance_ranges(spans, DIGIT_MIN_CONTRAST)
-    if not feasible:
-        raise DigitColorSamplingError('No feasible foreground luminance range')
-    category = (_weighted_choice(rng, DIGIT_SATURATION_WEIGHTS)
-                if saturation_category is None else saturation_category)
-    if category not in DIGIT_SATURATION_RANGES:
-        raise ValueError(f'Unknown digit saturation category: {category}')
-    return spans, feasible, category
+def sample_monochrome_digit_palette(revealed_color: str, rng: Random) -> tuple[str, ...]:
+    """Choose and finalize one color for all eight digits."""
+    inventory = foreground_colors(revealed_color)
+    group = 'light' if inventory is LIGHT_COLORS else 'dark'
+    color = perturb_color(rng.choice(inventory), rng)
+    return (limit_foreground_luminance(color, group),) * 8
 
 
-def sample_monochrome_digit_palette(
-    background_spans: Iterable[tuple[float, float]], rng: Random, *, saturation_category: str | None = None,
-) -> tuple[str, ...]:
-    """Sample one contrast-valid color and use it for all eight digits."""
-    spans, feasible, category = _sampling_inputs(background_spans, rng, saturation_category)
-    for _ in range(DIGIT_COLOR_ATTEMPTS):
-        try:
-            color = _generated_color(rng, spans, feasible, category, None)
-            return (color,) * 8
-        except DigitColorSamplingError:
-            continue
-    raise DigitColorSamplingError('Could not sample a valid monochrome digit color')
+def sample_multicolor_digit_palette(revealed_color: str, rng: Random) -> tuple[str, ...]:
+    """Select eight distinct sources and independently finalize each color."""
+    inventory = foreground_colors(revealed_color)
+    group = 'light' if inventory is LIGHT_COLORS else 'dark'
+    colors = rng.sample(inventory, 8)
+    return tuple(limit_foreground_luminance(perturb_color(color, rng), group) for color in colors)
 
 
-def sample_multicolor_digit_palette(
-    background_spans: Iterable[tuple[float, float]], rng: Random, *,
-    saturation_category: str | None = None, luminance_mode: str | None = None, count: int | None = None,
-) -> tuple[str, ...]:
-    """Generate a distinct color pool and assign it across eight digits."""
-    spans, feasible, category = _sampling_inputs(background_spans, rng, saturation_category)
-    mode = (_weighted_choice(rng, DIGIT_MULTICOLOR_LUMINANCE_MODE_WEIGHTS)
-            if luminance_mode is None else luminance_mode)
-    if mode not in DIGIT_MULTICOLOR_LUMINANCE_MODE_WEIGHTS:
-        raise ValueError(f'Unknown digit luminance mode: {mode}')
-    if count is None:
-        count = rng.randint(*DIGIT_MULTICOLOR_COUNT_RANGE)
-    if type(count) is not int or not DIGIT_MULTICOLOR_COUNT_RANGE[0] <= count <= DIGIT_MULTICOLOR_COUNT_RANGE[1]:
-        raise ValueError('Distinct digit color count must be an integer between 2 and 8')
-    target = _sample_interval(rng, feasible) if mode == 'shared' else None
-    colors = []
-    for _ in range(DIGIT_COLOR_ATTEMPTS * count):
-        try:
-            color = _generated_color(rng, spans, feasible, category, target)
-        except DigitColorSamplingError:
-            continue
-        if color not in colors:
-            colors.append(color)
-            if len(colors) == count:
-                break
-    if len(colors) != count:
-        raise DigitColorSamplingError(f'Could not sample {count} distinct digit colors in {mode} mode')
-    result = colors + [rng.choice(colors) for _ in range(8 - count)]
-    rng.shuffle(result)
-    return tuple(result)
-
-
-def sample_digit_palette(background_spans: Iterable[tuple[float, float]], rng: Random) -> tuple[str, ...]:
-    """Sample one of the three independent digit palette modes."""
+def sample_digit_palette(revealed_color: str, rng: Random) -> tuple[str, ...]:
+    """Choose one palette mode for the resolved primary revealed surface."""
     mode = _weighted_choice(rng, DIGIT_COLOR_MODE_WEIGHTS)
     if mode == 'conventional':
-        return sample_conventional_digit_palette(background_spans, rng)
+        return sample_conventional_digit_palette(revealed_color, rng)
     if mode == 'monochrome':
-        return sample_monochrome_digit_palette(background_spans, rng)
-    return sample_multicolor_digit_palette(background_spans, rng)
+        return sample_monochrome_digit_palette(revealed_color, rng)
+    return sample_multicolor_digit_palette(revealed_color, rng)
