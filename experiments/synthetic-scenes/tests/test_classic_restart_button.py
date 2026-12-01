@@ -5,15 +5,15 @@ import skia
 
 from synthetic_scenes.image_conversion import image_to_pillow
 from synthetic_scenes.minesweeper.board import generate_game
-from synthetic_scenes.minesweeper.controls import bevel, smiley
+from synthetic_scenes.minesweeper.controls import classic_bevel, smiley
 from synthetic_scenes.minesweeper.geometry import measure_game_region, region_layout
 from synthetic_scenes.minesweeper.renderer import STYLES, render_board, render_game_region
 from synthetic_scenes.minesweeper.styles.classic import THEMES
 
 
-def button_image(status, size):
+def button_image(status, size, zoom=1.0):
     surface = skia.Surface(size, size)
-    smiley(surface.getCanvas(), (0, 0, size, size), status, THEMES["default"])
+    smiley(surface.getCanvas(), (0, 0, size, size), status, THEMES["default"], zoom=zoom)
     return image_to_pillow(surface.makeImageSnapshot())
 
 
@@ -34,7 +34,7 @@ def test_expressions_and_shared_smile():
 def test_face_stays_within_centered_outer_diameter(status):
     size = 240
     baseline = skia.Surface(size, size)
-    bevel(baseline.getCanvas(), (0, 0, size, size), round(size * .08), *THEMES["default"])
+    classic_bevel(baseline.getCanvas(), (0, 0, size, size), 2.5, "#C0C0C0", outline=.8)
     button = np.asarray(button_image(status, size))
     background = np.asarray(image_to_pillow(baseline.makeImageSnapshot()))
     changed = np.any(button != background, axis=2)
@@ -64,7 +64,7 @@ def test_button_and_game_region_at_native_zoom(status, zoom):
     expected_size = max(round(16 * max(.25, zoom)), round(1.55 * 24 * max(.25, zoom)), 1)
     assert (right - x, bottom - y) == (expected_size, expected_size)
     integrated_button = panel.crop((x, y, right, bottom))
-    standalone_button = button_image(status, expected_size)
+    standalone_button = button_image(status, expected_size, zoom)
     assert integrated_button.size == standalone_button.size == (expected_size, expected_size)
     integrated = np.asarray(integrated_button, dtype=np.int16)
     standalone = np.asarray(standalone_button, dtype=np.int16)
