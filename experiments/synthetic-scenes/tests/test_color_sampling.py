@@ -5,7 +5,7 @@ from random import Random
 import pytest
 
 from synthetic_scenes.minesweeper.color_sampling import (
-    COLOR_MODE_WEIGHTS, COLOR_THEME_WEIGHTS, DARK_COVERED_LUMINANCE_RANGE,
+    COLOR_MODE_WEIGHTS, COLOR_THEME_WEIGHTS, SURFACE_PALETTES_BY_THEME,
     CLASSIC_HIGHLIGHT_MIX_RANGE, CLASSIC_SHADOW_MIX_RANGE, CLASSIC_REVEALED_EDGE_MIX_RANGE,
     WINDOWS7_LIGHTING_MULTIPLIER_RANGE, WINDOWS7_COVERED_EDGE_MIX_RANGE, WINDOWS7_REVEALED_EDGE_MIX_RANGE,
     MICROSOFT_GRADIENT_MULTIPLIER_RANGE, MICROSOFT_COVERED_EDGE_MIX_RANGE,
@@ -13,14 +13,11 @@ from synthetic_scenes.minesweeper.color_sampling import (
     MICROSOFT_FLAG_SURFACE_TINT_PROBABILITY, MICROSOFT_FLAG_SURFACE_MIX_RANGE,
     FLAT_EDGE_MIX_RANGE, ROUNDED_GAP_MIX_RANGE, ROUNDED_GAP_DIRECTION_WEIGHTS,
     GOOGLE_BOUNDARY_MIX_RANGE, GOOGLE_CHECKERBOARD_MIX_RANGE,
-    DARK_MIN_LUMINANCE_GAP, DARK_REVEALED_LUMINANCE_RANGE,
-    LIGHT_COVERED_LUMINANCE_RANGE, LIGHT_MIN_LUMINANCE_GAP,
-    LIGHT_REVEALED_LUMINANCE_RANGE, PREDEFINED_SURFACE_PALETTES,
-    SURFACE_SATURATION_RANGES, _valid_surface_palette, color_at_luminance,
+    PREDEFINED_SURFACE_PALETTES,
     contrast_ratio, derive_classic_colors, derive_windows7_colors, derive_microsoft_colors,
     derive_flat_edges, derive_rounded_gap,
     derive_google_checkerboard,
-    derive_google_boundary, generate_surface_palette,
+    derive_google_boundary,
     linearize_srgb, mix_rgb, relative_luminance, sample_auxiliary_colors,
     sample_predefined_palette, sample_surface_palette,
 )
@@ -40,68 +37,122 @@ def test_color_math():
         relative_luminance('#xx0000')
 
 
-@pytest.mark.parametrize('hue,saturation,target', [
-    (0, 0, 0), (0.15, 0.8, 0.12), (0.5, 0.45, 0.5), (0.8, 0.8, 0.9), (1, 1, 1),
-])
-def test_target_luminance(hue, saturation, target):
-    color = color_at_luminance(hue, saturation, target)
-    assert relative_luminance(color) == pytest.approx(target, abs=0.005)
+def test_predefined_inventory_and_weights():
+    import re
 
-
-def test_predefined_inventory():
-    assert {name: len(pairs) for name, pairs in PREDEFINED_SURFACE_PALETTES.items()} == {
-        'neutral': 6, 'muted': 6, 'pastel': 4, 'vibrant': 4, 'warm': 6, 'dark': 4,
+    assert COLOR_MODE_WEIGHTS == {'default': 0.3, 'predefined': 0.7}
+    assert COLOR_THEME_WEIGHTS == {'light': 0.8, 'dark': 0.2}
+    assert {theme: len(pairs) for theme, pairs in SURFACE_PALETTES_BY_THEME.items()} == {
+        'light': 25, 'dark': 5,
     }
-    pairs = [pair for group in PREDEFINED_SURFACE_PALETTES.values() for pair in group]
+    pairs = [pair for group in SURFACE_PALETTES_BY_THEME.values() for pair in group]
     assert len(set(pairs)) == 30
-    for category, group in PREDEFINED_SURFACE_PALETTES.items():
+    assert set(pairs) == {pair for group in PREDEFINED_SURFACE_PALETTES.values() for pair in group}
+    for theme, group in SURFACE_PALETTES_BY_THEME.items():
         for covered, revealed in group:
-            assert _valid_surface_palette(BoardPalette(covered=covered, revealed=revealed),
-                                          'dark' if category == 'dark' or (category == 'warm' and covered == '#77604b') else 'light')
+            assert all(re.fullmatch(r'#[0-9a-f]{6}', color) for color in (covered, revealed))
+            assert (relative_luminance(covered) < relative_luminance(revealed)) == (theme == 'light')
 
 
-@pytest.mark.parametrize('sampler', [sample_predefined_palette, generate_surface_palette, sample_surface_palette])
+@pytest.mark.parametrize('sampler', [sample_predefined_palette, sample_surface_palette])
 def test_seeded_sampling_and_primary_roles(sampler):
     first_rng, second_rng = Random(42), Random(42)
     first = [sampler(first_rng) for _ in range(20)]
     assert first == [sampler(second_rng) for _ in range(20)]
     for palette in first:
-        if palette is None:
-            assert sampler is sample_surface_palette
-            continue
-        assert isinstance(palette, BoardPalette)
-        assert set(palette.model_dump(exclude_none=True)) == {'covered', 'revealed'}
-        assert palette.covered != palette.revealed
-        for style in ('classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'):
-            palette.validate_style(style)
+        if palette is not None:
+            assert set(palette.model_dump(exclude_none=True)) == {'covered', 'revealed'}
+            for style in ('classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'):
+                palette.validate_style(style)
 
 
-@pytest.mark.parametrize('theme', COLOR_THEME_WEIGHTS)
-@pytest.mark.parametrize('category', SURFACE_SATURATION_RANGES)
-def test_generated_quantized_constraints(theme, category):
-    rng = Random(1234)
-    if theme == 'light':
-        covered_range, revealed_range, gap = (LIGHT_COVERED_LUMINANCE_RANGE,
-                                               LIGHT_REVEALED_LUMINANCE_RANGE, LIGHT_MIN_LUMINANCE_GAP)
-    else:
-        covered_range, revealed_range, gap = (DARK_COVERED_LUMINANCE_RANGE,
-                                               DARK_REVEALED_LUMINANCE_RANGE, DARK_MIN_LUMINANCE_GAP)
-    for _ in range(100):
-        palette = generate_surface_palette(rng, theme=theme, saturation_category=category)
-        covered = relative_luminance(palette.covered)
-        revealed = relative_luminance(palette.revealed)
-        assert covered_range[0] <= covered <= covered_range[1]
-        assert revealed_range[0] <= revealed <= revealed_range[1]
-        assert (revealed - covered if theme == 'light' else covered - revealed) >= gap
-        assert palette.covered != palette.revealed
+class SelectionRandom(Random):
+    def __init__(self, mode, theme='light', index=0):
+        super().__init__(0)
+        self.mode, self.theme, self.index = mode, theme, index
+        self.choice_calls = 0
+
+    def choices(self, population, weights=None, *, cum_weights=None, k=1):
+        if tuple(population) == tuple(COLOR_MODE_WEIGHTS):
+            assert tuple(weights) == tuple(COLOR_MODE_WEIGHTS.values())
+            return [self.mode]
+        assert tuple(population) == tuple(COLOR_THEME_WEIGHTS)
+        assert tuple(weights) == tuple(COLOR_THEME_WEIGHTS.values())
+        return [self.theme]
+
+    def choice(self, population):
+        self.choice_calls += 1
+        assert population == SURFACE_PALETTES_BY_THEME[self.theme]
+        return population[self.index]
 
 
-def test_modes_and_invalid_selections():
-    assert COLOR_MODE_WEIGHTS == {'default': 0.2, 'predefined': 0.4, 'generated': 0.4}
-    with pytest.raises(ValueError):
-        generate_surface_palette(Random(1), theme='unknown')
-    with pytest.raises(ValueError):
-        generate_surface_palette(Random(1), saturation_category='unknown')
+@pytest.mark.parametrize('theme', ['light', 'dark'])
+def test_uniform_choice_and_shared_perturbation(monkeypatch, theme):
+    calls = []
+    def perturb(pair, rng):
+        calls.append((pair, rng))
+        return ('#123456', '#abcdef')
+    monkeypatch.setattr('synthetic_scenes.minesweeper.color_sampling.perturb_palette', perturb)
+    for index, pair in enumerate(SURFACE_PALETTES_BY_THEME[theme]):
+        rng = SelectionRandom('predefined', theme, index)
+        result = sample_surface_palette(rng)
+        assert (result.covered, result.revealed) == ('#123456', '#abcdef')
+        assert calls[-1] == (pair, rng)
+        assert rng.choice_calls == 1
+    assert len(calls) == len(SURFACE_PALETTES_BY_THEME[theme])
+
+
+def test_predefined_uses_one_shared_production_perturbation():
+    from synthetic_scenes.minesweeper.color_perturbation import _apply_perturbation
+
+    class PerturbingRandom(SelectionRandom):
+        def __init__(self):
+            super().__init__('predefined', 'light', 12)
+            self.decisions = 0
+            self.parameters = iter((15.0, 1.1, -0.03))
+
+        def random(self):
+            self.decisions += 1
+            return 0.0
+
+        def uniform(self, lower, upper):
+            value = next(self.parameters)
+            assert lower <= value <= upper
+            return value
+
+    rng = PerturbingRandom()
+    pair = SURFACE_PALETTES_BY_THEME['light'][12]
+    result = sample_surface_palette(rng)
+    assert (result.covered, result.revealed) == tuple(
+        _apply_perturbation(color, 15.0, 1.1, -0.03) for color in pair
+    )
+    assert rng.choice_calls == rng.decisions == 1
+    with pytest.raises(StopIteration):
+        next(rng.parameters)
+
+
+@pytest.mark.parametrize('hue', [-20, 0, 20])
+@pytest.mark.parametrize('saturation', [0.8, 1.0, 1.2])
+@pytest.mark.parametrize('lightness', [-0.05, 0.0, 0.05])
+def test_representative_perturbations_preserve_primary_order(hue, saturation, lightness):
+    from synthetic_scenes.minesweeper.color_perturbation import _apply_perturbation
+
+    for theme, pairs in SURFACE_PALETTES_BY_THEME.items():
+        for pair in pairs:
+            covered, revealed = (
+                _apply_perturbation(color, hue, saturation, lightness) for color in pair
+            )
+            difference = relative_luminance(revealed) - relative_luminance(covered)
+            assert difference > 0 if theme == 'light' else difference < 0
+
+
+def test_default_skips_pair_and_perturbation(monkeypatch):
+    def unexpected(*args):
+        raise AssertionError('default mode must not perturb colors')
+    monkeypatch.setattr('synthetic_scenes.minesweeper.color_sampling.perturb_palette', unexpected)
+    rng = SelectionRandom('default')
+    assert sample_surface_palette(rng) is None
+    assert rng.choice_calls == 0
 
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
@@ -130,32 +181,6 @@ class ModeRandom(Random):
         if tuple(population) == tuple(COLOR_MODE_WEIGHTS):
             return [self.mode]
         return super().choices(population, weights=weights, cum_weights=cum_weights, k=k)
-
-
-@pytest.mark.parametrize('mode', ['default', 'predefined', 'generated'])
-def test_each_sampling_mode_is_deterministic(mode):
-    first = sample_surface_palette(ModeRandom(mode))
-    assert first == sample_surface_palette(ModeRandom(mode))
-    if mode == 'default':
-        assert first is None
-    else:
-        assert isinstance(first, BoardPalette)
-        if mode == 'predefined':
-            assert (first.covered, first.revealed) in {
-                pair for group in PREDEFINED_SURFACE_PALETTES.values() for pair in group
-            }
-        else:
-            assert any(_valid_surface_palette(first, theme) for theme in COLOR_THEME_WEIGHTS)
-
-
-def test_default_does_not_validate_primary_luminance(monkeypatch):
-    def unexpected_validation(*args):
-        raise AssertionError('default mode must not validate generated colors')
-
-    monkeypatch.setattr(
-        'synthetic_scenes.minesweeper.color_sampling._valid_surface_palette', unexpected_validation,
-    )
-    assert sample_surface_palette(ModeRandom('default')) is None
 
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
@@ -232,11 +257,8 @@ def test_auxiliary_derivations_use_relative_luminance_and_preserve_roles():
 
 @pytest.mark.parametrize('strength', FLAT_EDGE_MIX_RANGE)
 def test_flat_edges_are_darker_for_supported_primary_palettes(strength):
-    rng = Random(2024)
     palettes = [BoardPalette(covered=a, revealed=b)
                 for group in PREDEFINED_SURFACE_PALETTES.values() for a, b in group]
-    palettes += [generate_surface_palette(rng, theme=theme)
-                 for theme in COLOR_THEME_WEIGHTS for _ in range(20)]
     for palette in palettes:
         result = derive_flat_edges(palette, strength)
         assert result.covered_edge == result.revealed_edge
@@ -353,46 +375,26 @@ class FixedUniformRandom(Random):
         return result
 
 
-def test_google_reduces_an_infeasible_sampled_strength():
-    palette = BoardPalette(covered='#b0b0b0', revealed='#c0c0c0')
-    with pytest.raises(ValueError, match='incompatible'):
-        derive_google_checkerboard(palette, 0.18)
-    result = sample_auxiliary_colors('google', palette, FixedUniformRandom([0.18, 0.2]))
-    assert_google_ordering(result)
-    assert result.covered_alt != mix_rgb(palette.covered, '#000000', 0.18)
+def test_google_direct_sampling_uses_each_strength_once():
+    primary = BoardPalette(covered='#b0b0b0', revealed='#c0c0c0', flag_fill='#123456')
+    assert GOOGLE_CHECKERBOARD_MIX_RANGE == (0.04, 0.11)
+    rng = FixedUniformRandom([0.11, 0.2])
+    result = sample_auxiliary_colors('google', primary, rng)
+    assert result.covered_alt == mix_rgb(primary.covered, '#000000', 0.11)
+    assert result.revealed_alt == mix_rgb(primary.revealed, '#000000', 0.11)
     assert result.boundary == mix_rgb(result.covered_alt, '#000000', 0.2)
+    assert result.flag_fill == primary.flag_fill
+    with pytest.raises(StopIteration):
+        next(rng.values)
 
 
-def test_google_incompatible_palette_fails_explicitly():
-    for palette in (BoardPalette(covered='#777777', revealed='#777777'),
-                    BoardPalette(covered='#000000', revealed='#ffffff')):
-        with pytest.raises(ValueError, match='No feasible Google checkerboard strength'):
-            sample_auxiliary_colors('google', palette, FixedUniformRandom([0.18]))
-
-
-def test_google_constants_and_all_predefined_palettes():
-    assert GOOGLE_CHECKERBOARD_MIX_RANGE == (0.04, 0.18)
-    assert GOOGLE_BOUNDARY_MIX_RANGE == (0.10, 0.30)
-    for group in PREDEFINED_SURFACE_PALETTES.values():
-        for covered, revealed in group:
-            primary = BoardPalette(covered=covered, revealed=revealed)
-            result = sample_auxiliary_colors('google', primary, FixedUniformRandom([0.18, 0.2]))
-            assert_google_ordering(result)
-            assert result.boundary == mix_rgb(result.covered_alt, '#000000', 0.2)
-            assert (result.covered, result.revealed) == (covered, revealed)
-
-
-@pytest.mark.parametrize('theme', ['light', 'dark'])
-def test_google_generated_palettes_and_seeded_sampling(theme):
-    primary_rng = Random(321)
-    first_rng, second_rng = Random(123), Random(123)
-    for _ in range(20):
-        primary = generate_surface_palette(primary_rng, theme=theme)
-        first = sample_auxiliary_colors('google', primary, first_rng)
-        second = sample_auxiliary_colors('google', primary, second_rng)
-        assert first == second
-        assert_google_ordering(first)
-        assert (first.covered, first.revealed) == (primary.covered, primary.revealed)
+def test_google_direct_derivation_accepts_quantization_and_overlap():
+    palette = BoardPalette(covered='#000003', revealed='#ffffff')
+    result = sample_auxiliary_colors('google', palette, FixedUniformRandom([0.04, 0.2]))
+    assert result.covered_alt == palette.covered
+    assert result.revealed_alt == mix_rgb(palette.revealed, '#000000', 0.04)
+    overlap = BoardPalette(covered='#b0b0b0', revealed='#c0c0c0')
+    assert derive_google_checkerboard(overlap, 0.18).revealed_alt == mix_rgb('#c0c0c0', '#000000', 0.18)
 
 
 def test_google_renderer_uses_sampled_auxiliary_colors():
@@ -415,38 +417,6 @@ def test_google_renderer_uses_sampled_auxiliary_colors():
     assert surfaces['revealed'] == [primary.revealed, palette.revealed_alt]
     assert surfaces['boundary'] == palette.boundary
     assert metadata['style_parameters']['palette_override']['flag_fill'] == primary.flag_fill
-
-
-def test_google_can_increase_strength_when_low_strength_quantizes_identically():
-    palette = BoardPalette(covered='#000003', revealed='#ffffff')
-    with pytest.raises(ValueError, match='incompatible'):
-        derive_google_checkerboard(palette, 0.04)
-    result = sample_auxiliary_colors('google', palette, FixedUniformRandom([0.04, 0.2]))
-    assert result.covered_alt != palette.covered
-    assert_google_ordering(result)
-
-
-def test_original_inventory_and_new_warm_palettes():
-    original = {
-        'neutral': (('#969696', '#dedede'), ('#b0b0b0', '#eeeeee'), ('#777777', '#bcbcbc'),
-                    ('#999da3', '#dfe3e8'), ('#ada498', '#e8e0d5'), ('#92998f', '#dce1d9')),
-        'muted': (('#8098af', '#dce6ef'), ('#8da58b', '#dee8d9'), ('#b19ca6', '#e9dfe5'),
-                  ('#b9a589', '#ece1d2'), ('#8b9fa0', '#dbe8e8'), ('#9e94b2', '#e5e0ef')),
-        'pastel': (('#a9c7e6', '#edf4fc'), ('#b0cab8', '#e7f4e9'),
-                   ('#e5b6c8', '#f8e8ee'), ('#c6b5e0', '#f1e9fa')),
-        'vibrant': (('#448aca', '#d3e9fa'), ('#86b94b', '#e5f2ce'),
-                    ('#cd8053', '#f6e0ce'), ('#a273c6', '#e8dcf5')),
-        'dark': (('#626262', '#2c2c2c'), ('#50637b', '#252e3a'),
-                 ('#4e6759', '#24332a'), ('#6f5a77', '#33283a')),
-    }
-    assert all(PREDEFINED_SURFACE_PALETTES[name] == pairs for name, pairs in original.items())
-    warm = (('#c49a50', '#f5e6bb'), ('#cf9875', '#f8e2d0'), ('#b8a078', '#ece0c7'),
-            ('#999b59', '#e5e8c3'), ('#b97666', '#f0dcd3'), ('#77604b', '#382b23'))
-    assert PREDEFINED_SURFACE_PALETTES['warm'] == warm
-    for index, (covered, revealed) in enumerate(warm):
-        palette = BoardPalette(covered=covered, revealed=revealed)
-        assert _valid_surface_palette(palette, 'dark' if index == 5 else 'light')
-        assert_google_ordering(sample_auxiliary_colors('google', palette, Random(index)))
 
 
 def test_classic_explicit_independent_derivation():
