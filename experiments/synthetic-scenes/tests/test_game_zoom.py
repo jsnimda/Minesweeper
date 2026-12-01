@@ -109,9 +109,10 @@ def test_scene_zoom_annotations_and_requested_spec(style, mode):
         assert image.size == (640, 480)
 
 
-def test_desktop_fits_by_reducing_base_cell_and_keeps_zoom():
-    request = scene('desktop', zoom=2.0, cell=64)
-    minimum_content = measure_game_region(4, 5, 'classic', 12, 2.0)
+@pytest.mark.parametrize("zoom", [1.5, 2.0])
+def test_desktop_fits_by_reducing_base_cell_and_keeps_zoom(zoom):
+    request = scene('desktop', zoom=zoom, cell=64)
+    minimum_content = measure_game_region(4, 5, 'classic', 12, zoom)
     minimum_window, _ = window_geometry(minimum_content, style='modern')
     request['screen'] = {'width': max(320, minimum_window[0]),
                          'height': max(240, minimum_window[1] + 48)}
@@ -125,12 +126,13 @@ def test_desktop_fits_by_reducing_base_cell_and_keeps_zoom():
     assert board['requested_cell_size'] == 64
     assert board['resolved_cell_size'] == placement['cell_size']
     params = board['style_parameters']
-    assert params['cell_size'] == params['cell_width'] == params['cell_height'] == 2*placement['cell_size']
-    assert board['requested_zoom'] == params['zoom'] == 2.0
+    assert params['cell_size'] == params['cell_width'] == params['cell_height'] == effective_cell_size(
+        placement['cell_size'], zoom)
+    assert board['requested_zoom'] == params['zoom'] == zoom
     left, top, right, bottom = placement['box']
     assert 0 <= left < right <= request['screen']['width']
     assert 0 <= top < bottom <= request['screen']['height'] - 48
-    content = measure_game_region(4, 5, 'classic', placement['cell_size'], 2.0, remaining=3)
+    content = measure_game_region(4, 5, 'classic', placement['cell_size'], zoom, remaining=3)
     expected_window, offset = window_geometry(content, style='modern')
     assert (right - left, bottom - top) == expected_window
     assert board['boxes']['game_region'] == (left + offset[0], top + offset[1],
@@ -138,6 +140,16 @@ def test_desktop_fits_by_reducing_base_cell_and_keeps_zoom():
                                                top + offset[1] + content[1])
     gx, gy = board['grid_origin']
     size = params['cell_size']
+    assert board["grid_origin"] == board["boxes"]["grid"][:2]
+    assert all(type(value) is int for bounds in board["boxes"].values() for value in bounds)
+    assert all(type(value) is int for value in board["grid_origin"])
+    local = region_layout((5 * size, 4 * size), "classic", size, zoom, remaining=3)
+    content_x, content_y = board["boxes"]["game_region"][:2]
+    for label in ("mine_counter", "reset_button", "timer"):
+        assert board["boxes"][label] == tuple(
+            value + (content_y if index % 2 else content_x)
+            for index, value in enumerate(local[label])
+        )
     assert board['cell_boxes'][1][1] == (gx + size, gy + size, gx + 2*size, gy + 2*size)
 
 

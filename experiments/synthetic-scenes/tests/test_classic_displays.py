@@ -7,7 +7,7 @@ import skia
 from synthetic_scenes.image_conversion import image_to_pillow
 from synthetic_scenes.minesweeper.board import generate_game
 from synthetic_scenes.minesweeper.controls import (
-    _display_geometry, _display_height, _display_text, _display_width, _draw_digit, digital,
+    _display_geometry, _display_text, _display_width, _draw_digit, digital,
 )
 from synthetic_scenes.minesweeper.geometry import measure_game_region, region_layout
 from synthetic_scenes.minesweeper.renderer import render_board, render_game_region
@@ -55,11 +55,11 @@ def test_display_measurement(value):
 @pytest.mark.parametrize("original_height", [25, 50, 100, 200])
 @pytest.mark.parametrize("value", [8, -25, 1250, -125])
 def test_padded_display_geometry_and_background(original_height, value):
-    height = _display_height(original_height)
+    height = original_height
     slots = len(_display_text(value))
     border, digit_height, digit_width, padding, group_width = _display_geometry(height, slots)
-    assert border == max(1, round(original_height * .06))
-    assert digit_height == pytest.approx(original_height - 2 * border)
+    assert border == 1.5
+    assert digit_height == pytest.approx((original_height - 2 * border) / 1.08)
     assert digit_width == pytest.approx(.52 * digit_height)
     assert padding == pytest.approx(.04 * digit_height)
     assert _display_width(height, slots) == pytest.approx(2 * (border + padding) + group_width)

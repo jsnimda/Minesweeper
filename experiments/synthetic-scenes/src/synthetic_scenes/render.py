@@ -273,7 +273,12 @@ def render_scene(specification: dict, *, details=(), wallpaper_assets=None) -> t
             layers.append(layer)
             _, (offset_x, offset_y) = window_geometry(
                 (content.width(), content.height()), style=desktop['style'], scale=display_scale)
-            metadata = transform_board(metadata, dx=x+offset_x, dy=y+offset_y)
+            if metadata["style"] == "classic":
+                # Desktop placement only translates the native raster.
+                metadata = transform_board(metadata, sx=1, sy=1, dx=x+offset_x, dy=y+offset_y)
+                metadata["grid_origin"] = metadata["boxes"]["grid"][:2]
+            else:
+                metadata = transform_board(metadata, dx=x+offset_x, dy=y+offset_y)
             metadata['window_box'] = plan[index]['box']
             if scene_details:
                 resolved['layout'].append({'index': index, 'box': plan[index]['box'], 'cell_size': plan[index]['cell_size']})

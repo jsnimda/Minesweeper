@@ -100,7 +100,7 @@ def test_counter_capacity_uses_actual_cell_pitch(style):
 
 
 @pytest.mark.parametrize('style,control_height,region_height', [
-    ('classic', 26.68, 58), ('windows7', 27, 27),
+    ('classic', 25, 42), ('windows7', 27, 27),
     ('microsoft', 22, 43), ('google', 20, 29),
 ])
 @pytest.mark.parametrize('cell', [12, 24, 48])
@@ -125,7 +125,7 @@ def test_selected_ui_preserves_grid_and_measurements(style, control_height, regi
     if style == 'classic':
         assert layout['header_box'][3]-layout['header_box'][1] == region_height
         reset = layout['reset_button']
-        assert (reset[2]-reset[0], reset[3]-reset[1]) == (37, 37)
+        assert (reset[2]-reset[0], reset[3]-reset[1]) == (26, 26)
     elif style == 'windows7':
         assert layout['timer'][3]-layout['timer'][1] == region_height
     else:

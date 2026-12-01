@@ -32,6 +32,8 @@ def classic_bevel(canvas, box, thickness, face, *, sunken=False, outline=0):
     rect(canvas, x + t, y + t, right - x - 2*t, bottom - y - 2*t, face)
 
 
+_DISPLAY_BACKGROUND = "#080000"
+
 _SEGMENT_ACTIVE = {
     "0": "012345", "1": "12", "2": "01643", "3": "01236",
     "4": "5612", "5": "05623", "6": "056432", "7": "012",
@@ -43,19 +45,9 @@ def _display_text(value, slots=3):
     return str(value).zfill(max(3, slots))
 
 
-def _display_height(unpadded_height):
-    """Expand the original display height without changing its digits or border."""
-    border = max(1, round(unpadded_height * .06))
-    digit_height = unpadded_height - 2 * border
-    return unpadded_height + 2 * .04 * digit_height
-
-
-def _display_geometry(height, slots):
+def _display_geometry(height, slots, zoom=1.0):
     """Return border, digit dimensions, padding and group width."""
-    # Classic's original display height is integral. Recover it from the
-    # padded height so its original recessed border thickness is preserved.
-    unpadded_height = round(height / 1.0704)
-    border = max(1, round(unpadded_height * .06))
+    border = 1.5 * zoom
     digit_height = (height - 2 * border) / 1.08
     digit_width = digit_height * .52
     padding = digit_height * .04
@@ -63,9 +55,9 @@ def _display_geometry(height, slots):
     return border, digit_height, digit_width, padding, group_width
 
 
-def _display_width(height, slots):
+def _display_width(height, slots, zoom=1.0):
     """Measure the bordered, padded display using the drawing geometry."""
-    border, _, _, padding, group_width = _display_geometry(height, slots)
+    border, _, _, padding, group_width = _display_geometry(height, slots, zoom)
     return 2 * (border + padding) + group_width
 
 
@@ -108,12 +100,12 @@ def _draw_digit(canvas, character, x, y, width, height):
         polygon(canvas, points, ink)
 
 
-def digital(canvas, box, value, slots, palette, signed=False):
+def digital(canvas, box, value, slots, palette, signed=False, *, zoom=1.0):
     """Draw a zero-padded Classic display, with the sign in a digit slot."""
     x, y, r, b = box
     value_text = _display_text(value, slots)
-    border, height, width, padding, group_width = _display_geometry(b - y, len(value_text))
-    bevel(canvas, box, border, "#080000", palette[1], palette[2], sunken=True)
+    border, height, width, padding, group_width = _display_geometry(b - y, len(value_text), zoom)
+    bevel(canvas, box, border, _DISPLAY_BACKGROUND, palette[1], palette[2], sunken=True)
     group_left = x + ((r - x) - group_width) / 2
     for index, digit in enumerate(value_text):
         left = group_left + index * width * 1.23
@@ -181,7 +173,7 @@ def _draw_smiley_face(canvas, cx, cy, diameter, status):
 def smiley(canvas, box, status, palette, *, zoom=1.0):
     x, y, r, b = box
     size = min(r - x, b - y)
-    classic_bevel(canvas, box, 2.5 * zoom, "#C0C0C0", outline=.8 * zoom)
+    classic_bevel(canvas, box, 3 * zoom, "#C0C0C0", outline=.8 * zoom)
     canvas.save()
     try:
         canvas.translate(x, y)

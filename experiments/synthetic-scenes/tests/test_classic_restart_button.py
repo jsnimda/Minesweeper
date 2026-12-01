@@ -34,7 +34,7 @@ def test_expressions_and_shared_smile():
 def test_face_stays_within_centered_outer_diameter(status):
     size = 240
     baseline = skia.Surface(size, size)
-    classic_bevel(baseline.getCanvas(), (0, 0, size, size), 2.5, "#C0C0C0", outline=.8)
+    classic_bevel(baseline.getCanvas(), (0, 0, size, size), 3, "#C0C0C0", outline=.8)
     button = np.asarray(button_image(status, size))
     background = np.asarray(image_to_pillow(baseline.makeImageSnapshot()))
     changed = np.any(button != background, axis=2)
@@ -61,7 +61,7 @@ def test_button_and_game_region_at_native_zoom(status, zoom):
     assert panel.size == measure_game_region(4, 5, "classic", 24, zoom) == layout["size"]
     assert meta["boxes"]["reset_button"] == layout["reset_button"]
     x, y, right, bottom = layout["reset_button"]
-    expected_size = max(round(16 * max(.25, zoom)), round(1.55 * 24 * max(.25, zoom)), 1)
+    expected_size = max(1, round(26 * max(.25, zoom)))
     assert (right - x, bottom - y) == (expected_size, expected_size)
     integrated_button = panel.crop((x, y, right, bottom))
     standalone_button = button_image(status, expected_size, zoom)

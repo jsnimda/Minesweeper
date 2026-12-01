@@ -31,9 +31,10 @@ def test_restart_outline_surrounds_all_edges():
     assert image.getpixel((50, 50)) == (192, 192, 192)
 
 
-@pytest.mark.parametrize("zoom", [.5, 1.0, 1.5, 2.0])
+@pytest.mark.parametrize("zoom", [.5, .75, 1.0, 1.5, 2.0])
 def test_ui_zoom_is_independent_of_cell_size(zoom):
     first = region_layout((240, 240), "classic", 24, zoom)
     second = region_layout((240, 240), "classic", 48, zoom)
     assert first == second
     assert first["zoom"] == zoom
+    assert first["grid_frame_thickness"] == second["grid_frame_thickness"] == 4.5 * zoom
