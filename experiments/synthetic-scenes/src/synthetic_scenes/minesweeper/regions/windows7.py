@@ -109,14 +109,14 @@ def _draw_grid_frame(canvas, grid_origin, grid_size, zoom, theme, custom=None):
         rect(canvas, gx - inset, gy - inset, gw + 2 * inset, gh + 2 * inset, shade)
 
 
-def layout(grid_size, cell_size, zoom=1.0):
+def layout(grid_size, cell_size, zoom=1.0, *, region_padding_scale=1.0):
     gw, gh = grid_size
     s = UI_REFERENCE * zoom
-    side_padding = scaled_measurement(16, zoom)
-    top_padding = scaled_measurement(16, zoom)
+    side_padding = scaled_measurement(16 * region_padding_scale, zoom)
+    top_padding = scaled_measurement(16 * region_padding_scale, zoom)
     grid_gap = scaled_measurement(6, zoom)
     icon_gap = scaled_measurement(5, zoom)
-    bottom_padding = scaled_measurement(8, zoom)
+    bottom_padding = scaled_measurement(8 * region_padding_scale, zoom)
     frame = scaled_measurement(3, zoom)
     h = max(scaled_measurement(18, zoom), round(1.12*s))
     slots = digit_slots(grid_size, cell_size)

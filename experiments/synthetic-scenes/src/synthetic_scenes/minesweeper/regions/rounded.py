@@ -14,9 +14,9 @@ def _timer_text(elapsed):
     return f"{minutes}:{seconds:02d}"
 
 
-def layout(grid_size, cell_size, zoom=1.0, *, tile_gap=None, remaining=0, elapsed=0):
+def layout(grid_size, cell_size, zoom=1.0, *, tile_gap=None, remaining=0, elapsed=0, region_padding_scale=1.0):
     gw, gh = grid_size
-    padding = scaled_measurement(12, zoom)
+    padding = scaled_measurement(12 * region_padding_scale, zoom)
     pill_height = scaled_measurement(32, zoom)
     internal = scaled_measurement(10, zoom)
     icon_size = scaled_measurement(22, zoom)

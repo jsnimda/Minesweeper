@@ -105,6 +105,7 @@ def plan_game_windows(games, size, desktop, seed, scale=1.0, *, generated_games=
                     _drawing_scale(spec['appearance'].get('zoom', 1.0), scale),
                     microsoft_gap_ratio=spec['appearance'].get('microsoft_gap_ratio', .09),
                     rounded_gap_ratio=spec['appearance'].get('rounded_gap_ratio', .08),
+                    region_padding_scale=spec['appearance'].get('region_padding_scale', 1.0),
                     remaining=(int((generated_games[index]['board'] == -1).sum()
                                    - generated_games[index]['flags'].sum())
                                if generated_games is not None else 0),

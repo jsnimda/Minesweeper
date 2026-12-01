@@ -6,13 +6,14 @@ from pydantic import TypeAdapter
 from .palette import RGB
 
 from ..image_conversion import image_to_pillow
-from .geometry import region_layout
+from .geometry import region_layout, validate_region_padding_scale
 from .regions import STYLES
 from .renderer import render_board
 
 
-def render_game_region(game, *, native=False, region_background=None, **board_options):
+def render_game_region(game, *, native=False, region_background=None, region_padding_scale=1.0, **board_options):
     """Render a game panel (excluding OS chrome) and region-local annotations."""
+    validate_region_padding_scale(region_padding_scale)
     if region_background is not None:
         region_background = TypeAdapter(RGB).validate_python(region_background)
     grid, metadata = render_board(
@@ -26,7 +27,8 @@ def render_game_region(game, *, native=False, region_background=None, **board_op
     if style not in ('classic', 'microsoft', 'flat', 'rounded'):
         elapsed = min(999, elapsed)
     layout = region_layout(grid_size, style, parameters['cell_size'], parameters['zoom'],
-                           tile_gap=parameters['gap'], remaining=remaining, elapsed=elapsed)
+                           tile_gap=parameters['gap'], remaining=remaining, elapsed=elapsed,
+                           region_padding_scale=region_padding_scale)
     width, height = layout['size']
     gx, gy = layout['grid_origin']
     surface = skia.Surface(width, height)

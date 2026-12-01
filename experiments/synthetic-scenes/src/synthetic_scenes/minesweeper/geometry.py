@@ -18,6 +18,19 @@ def validate_zoom(zoom):
     return zoom
 
 
+def validate_region_padding_scale(value):
+    """Validate a dimensionless game-region outer-padding multiplier."""
+    if type(value) not in (int, float):
+        raise ValueError("region_padding_scale must be finite and between 0.5 and 2.0")
+    try:
+        valid = math.isfinite(value) and .5 <= value <= 2.0
+    except OverflowError:
+        valid = False
+    if not valid:
+        raise ValueError("region_padding_scale must be finite and between 0.5 and 2.0")
+    return value
+
+
 def scaled_measurement(value, zoom, minimum=1):
     """Round each measurement to nearest pixel (ties to even)."""
     return max(minimum, round(value * zoom))
@@ -52,27 +65,35 @@ def measure_grid(rows, columns, style='classic', cell_size=32, zoom=1.0, *,
     return columns * pitch - gap, rows * pitch - gap
 
 
-def region_layout(grid_size, style, cell_size, zoom=1.0, *, tile_gap=None, remaining=0, elapsed=0):
+def region_layout(grid_size, style, cell_size, zoom=1.0, *, tile_gap=None, remaining=0, elapsed=0,
+                  region_padding_scale=1.0):
     """Return the exact panel dimensions and half-open control coordinates."""
     from .regions import STYLES
     if style not in STYLES:
         raise ValueError(f'Unknown style: {style}')
     validate_zoom(zoom)
+    validate_region_padding_scale(region_padding_scale)
     # Tiny zooms retain usable controls and avoid zero-sized drawing primitives.
     effective_zoom = max(0.25, zoom)
-    if style in ('classic', 'google', 'flat'):
+    if style in ('google', 'flat'):
         return STYLES[style].layout(grid_size, cell_size, effective_zoom, remaining=remaining, elapsed=elapsed)
+    if style == 'classic':
+        return STYLES[style].layout(grid_size, cell_size, effective_zoom, remaining=remaining, elapsed=elapsed,
+                                    region_padding_scale=region_padding_scale)
     if style in ('microsoft', 'rounded'):
         return STYLES[style].layout(grid_size, cell_size, effective_zoom, tile_gap=tile_gap,
-                                    remaining=remaining, elapsed=elapsed)
-    return STYLES[style].layout(grid_size, cell_size, effective_zoom)
+                                    remaining=remaining, elapsed=elapsed,
+                                    region_padding_scale=region_padding_scale)
+    return STYLES[style].layout(grid_size, cell_size, effective_zoom, region_padding_scale=region_padding_scale)
 
 
 def measure_game_region(rows, columns, style='classic', cell_size=32, zoom=1.0, *,
-                        microsoft_gap_ratio=.09, rounded_gap_ratio=ROUNDED_GAP_RATIO, remaining=0, elapsed=0):
+                        microsoft_gap_ratio=.09, rounded_gap_ratio=ROUNDED_GAP_RATIO, remaining=0, elapsed=0,
+                        region_padding_scale=1.0):
     effective = effective_cell_size(cell_size, zoom)
     grid_size = measure_grid(rows, columns, style, effective, microsoft_gap_ratio=microsoft_gap_ratio,
                              rounded_gap_ratio=rounded_gap_ratio)
     gap = cell_gap(style, effective, microsoft_gap_ratio=microsoft_gap_ratio,
                    rounded_gap_ratio=rounded_gap_ratio)
-    return region_layout(grid_size, style, effective, zoom, tile_gap=gap, remaining=remaining, elapsed=elapsed)['size']
+    return region_layout(grid_size, style, effective, zoom, tile_gap=gap, remaining=remaining, elapsed=elapsed,
+                         region_padding_scale=region_padding_scale)['size']

@@ -12,7 +12,7 @@ UI_REFERENCE = 24
 _STRUCTURAL_BEVEL_THICKNESS = 4.5
 
 
-def layout(grid_size, cell_size, zoom=1.0, *, remaining=0, elapsed=0):
+def layout(grid_size, cell_size, zoom=1.0, *, remaining=0, elapsed=0, region_padding_scale=1.0):
     gw, gh = grid_size
     slots = len(_display_text(remaining))
     timer_slots = len(_display_text(elapsed))
@@ -20,7 +20,7 @@ def layout(grid_size, cell_size, zoom=1.0, *, remaining=0, elapsed=0):
     grid_frame_thickness = _STRUCTURAL_BEVEL_THICKNESS * zoom
     # Reserve whole pixels without letting the fractional bevel eat into the padding.
     grid_frame_inset = math.ceil(grid_frame_thickness)
-    padding = scaled_measurement(6, zoom)
+    padding = scaled_measurement(6 * region_padding_scale, zoom)
     panel_padding = scaled_measurement(3, zoom)
     separation = scaled_measurement(5, zoom)
     button_size = scaled_measurement(26, zoom)

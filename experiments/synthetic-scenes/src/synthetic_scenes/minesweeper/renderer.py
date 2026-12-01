@@ -131,6 +131,7 @@ def render_board(
     digit_palette=None,
     palette_override=None,
     region_background=None,
+    region_padding_scale=1.0,
     boundary_ratio=.08,
     google_boundary_mode='revealed',
     classic_bevel_ratio=.125,
