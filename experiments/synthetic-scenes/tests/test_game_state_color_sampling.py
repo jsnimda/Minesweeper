@@ -395,3 +395,166 @@ def test_oklab_chromatic_separation_with_similar_luminance():
     red, green = '#ff0000', '#009500'
     assert abs(relative_luminance(red) - relative_luminance(green)) < .01
     assert oklab_color_distance(red, green) > .1
+
+
+def test_wrong_flag_defaults_and_constants():
+    from synthetic_scenes.minesweeper.game_state_colors import WRONG_FLAG_CROSS
+    from synthetic_scenes.minesweeper.game_state_color_sampling import (
+        CONVENTIONAL_WRONG_FLAG_COLORS, WRONG_FLAG_COLOR_MODE_WEIGHTS, WRONG_FLAG_WARM_HUE_RANGES,
+        WRONG_FLAG_SATURATION_WEIGHTS, WRONG_FLAG_SATURATION_RANGES,
+        WRONG_FLAG_SURFACE_MIN_CONTRAST, WRONG_FLAG_MINE_MIN_CONTRAST,
+    )
+    assert CONVENTIONAL_WRONG_FLAG_COLORS == (WRONG_FLAG_CROSS,) == ('#ee2222',)
+    assert WRONG_FLAG_COLOR_MODE_WEIGHTS == {'conventional': .5, 'warm': .3, 'unrestricted': .2}
+    assert WRONG_FLAG_WARM_HUE_RANGES == ((0, 60), (345, 360))
+    assert WRONG_FLAG_SATURATION_WEIGHTS == {'neutral': .1, 'muted': .3, 'colorful': .6}
+    assert WRONG_FLAG_SATURATION_RANGES == {'neutral': (0, .12), 'muted': (.12, .45), 'colorful': (.45, 1)}
+    assert WRONG_FLAG_SURFACE_MIN_CONTRAST == WRONG_FLAG_MINE_MIN_CONTRAST == 1.65
+
+
+def test_wrong_flag_feasible_intersection_and_separate_thresholds():
+    from synthetic_scenes.minesweeper.game_state_color_sampling import wrong_flag_feasible_ranges
+
+    result = wrong_flag_feasible_ranges(((1, 1),), '#000000', design='naval',
+                                         surface_min_contrast=3, mine_min_contrast=2)
+    assert len(result) == 1 and result[0] == pytest.approx((.05, .3))
+    # A broad surface allows only bright cross colors; a white mine allows
+    # only dark ones, so the two individually nonempty ranges do not overlap.
+    assert feasible_luminance_ranges(((0, .35),), 1.65)
+    assert feasible_luminance_ranges(((1, 1),), 1.65)
+    assert wrong_flag_feasible_ranges(((0, .35),), '#ffffff', design='naval') == ()
+
+
+def test_wrong_flag_dual_contrast_and_structural_gradient():
+    from synthetic_scenes.minesweeper.game_state_color_sampling import wrong_flag_color_is_valid
+    white = ((1, 1),)
+    assert wrong_flag_color_is_valid('#808080', white, '#000000', design='naval')
+    assert not wrong_flag_color_is_valid('#000000', white, '#000000', design='naval')
+    assert not wrong_flag_color_is_valid('#ffffff', white, '#000000', design='naval')
+    gray = ((relative_luminance('#777777'),) * 2,)
+    assert not wrong_flag_color_is_valid('#777777', gray, '#777777', design='naval')
+    assert wrong_flag_color_is_valid('#292929', white, '#777777', design='naval')
+    assert not wrong_flag_color_is_valid('#292929', white, '#777777', style='windows7')
+
+
+def test_wrong_flag_adaptation_and_fixed_hls_incompatibility():
+    from synthetic_scenes.minesweeper.game_state_color_sampling import (
+        WrongFlagColorSamplingError, adapt_wrong_flag_color, wrong_flag_color_is_valid, wrong_flag_feasible_ranges,
+    )
+    spans = ((1, 1),)
+    assert adapt_wrong_flag_color('#808080', spans, '#000000', design='naval') == '#808080'
+    for source in ('#000000', '#ffffff'):
+        adapted = adapt_wrong_flag_color(source, spans, '#000000', design='naval')
+        assert adapted == adapt_wrong_flag_color(source, spans, '#000000', design='naval')
+        assert wrong_flag_color_is_valid(adapted, spans, '#000000', design='naval')
+    with pytest.raises(WrongFlagColorSamplingError, match='intersection'):
+        adapt_wrong_flag_color('#ee2222', ((0, .35),), '#ffffff', design='naval')
+    # The black surface eliminates the dark alternative. The 0.8 surface
+    # and #aaaaaa mine eliminate brighter alternatives, leaving a narrow
+    # interval strictly between grayscale #595959 and #5a5a5a.
+    spans = ((0.0, 0.0), (.0413, .0413), (.1992, .1992), (.8, .8))
+    feasible = wrong_flag_feasible_ranges(spans, '#aaaaaa', design='naval')
+    assert len(feasible) == 1
+    assert feasible[0][0] == pytest.approx(.100645)
+    assert feasible[0][1] == pytest.approx(.2492 / 1.65 - .05)
+    assert relative_luminance('#595959') < feasible[0][0] < feasible[0][1] < relative_luminance('#5a5a5a')
+    with pytest.raises(WrongFlagColorSamplingError, match='fixed HLS'):
+        adapt_wrong_flag_color('#808080', spans, '#aaaaaa', design='naval')
+
+
+@pytest.mark.parametrize('mode', ['warm', 'unrestricted'])
+@pytest.mark.parametrize('category', ['neutral', 'muted', 'colorful'])
+def test_generated_wrong_flag_cross(mode, category):
+    from synthetic_scenes.minesweeper.game_state_color_sampling import sample_generated_wrong_flag_color, wrong_flag_color_is_valid
+    spans = ((1, 1),)
+    options = dict(mode=mode, design='naval', saturation_category=category)
+    first = sample_generated_wrong_flag_color(spans, '#000000', Random(42), **options)
+    assert first == sample_generated_wrong_flag_color(spans, '#000000', Random(42), **options)
+    assert wrong_flag_color_is_valid(first, spans, '#000000', design='naval')
+
+
+def test_wrong_flag_hue_weights_and_dispatch(monkeypatch):
+    from synthetic_scenes.minesweeper import game_state_color_sampling as sampling
+    class FixedRandom:
+        def __init__(self, value): self.value = value
+        def random(self): return self.value
+    assert sampling._angular_hue(FixedRandom(.4), sampling.WRONG_FLAG_WARM_HUE_RANGES) == pytest.approx(30 / 360)
+    assert sampling._angular_hue(FixedRandom(.8), sampling.WRONG_FLAG_WARM_HUE_RANGES) == pytest.approx(345 / 360)
+    for mode in ('conventional', 'warm', 'unrestricted'):
+        name = 'sample_conventional_wrong_flag_color' if mode == 'conventional' else 'sample_generated_wrong_flag_color'
+        with monkeypatch.context() as patch:
+            patch.setattr(sampling, name, lambda *args, **kwargs: '#123456')
+            assert sampling.sample_wrong_flag_color(((1, 1),), '#000000', Random(1),
+                                                     mode=mode, design='naval') == '#123456'
+    with pytest.raises(ValueError):
+        sampling.sample_generated_wrong_flag_color(((1, 1),), '#000000', Random(1),
+                                                    mode='warm', design='naval', hue_degrees=180)
+    monkeypatch.setattr(sampling, '_wrong_flag_valid', lambda *args: False)
+    with pytest.raises(sampling.WrongFlagColorSamplingError, match='Could not sample'):
+        sampling.sample_generated_wrong_flag_color(((1, 1),), '#000000', Random(1),
+                                                    mode='warm', design='naval', saturation_category='muted')
+
+
+def test_wrong_flag_cross_geometry_and_order(monkeypatch):
+    pytest.importorskip('skia')
+    from synthetic_scenes.minesweeper import renderer
+    from synthetic_scenes.minesweeper.board import CellState
+    from synthetic_scenes.minesweeper.game_state_colors import WRONG_FLAG_CROSS
+
+    events = []
+    monkeypatch.setattr(renderer, 'draw_mine', lambda *args, **kwargs: events.append(('mine',)))
+    monkeypatch.setattr(renderer, 'line', lambda canvas, start, end, color, width: events.append((start, end, color, width)))
+    renderer._draw_content(None, 10, 20, 40, CellState.WRONG_FLAG, None, ['#000000'] * 8,
+                           False, 'classic', 'classic', {}, 1, 1, 0, 0, {}, {})
+    assert events == [('mine',), ((18, 28), (42, 52), WRONG_FLAG_CROSS, 2.6),
+                      ((42, 28), (18, 52), WRONG_FLAG_CROSS, 2.6)]
+
+
+@pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
+@pytest.mark.parametrize('design', ['naval', 'rounded_spikes', 'cartoon_bomb', 'circle', 'outline', 'gear', 'shaded', 'flower'])
+def test_wrong_flag_renderer_geometry_and_defaults(style, design):
+    pytest.importorskip('skia')
+    from synthetic_scenes.minesweeper.board import CellState, generate_game
+    from synthetic_scenes.minesweeper.palette import BoardPalette
+    from synthetic_scenes.minesweeper.renderer import render_board
+
+    game = generate_game(rows=1, columns=2, mine_count=0, seed=42)
+    cells = np.array([[CellState.MINE, CellState.WRONG_FLAG]])
+    options = dict(style=style, visible_cells=cells, mine_design=design, mine_sx=.9, mine_rotation=10)
+    baseline, before = render_board(game, **options)
+    unchanged, same = render_board(game, palette_override=None, **options)
+    assert unchanged.tobytes() == baseline.tobytes() and same == before
+    palette = BoardPalette(covered='#777777', revealed='#eeeeee', mine_body='#111111', wrong_flag_cross='#55aa66')
+    image, after = render_board(game, palette_override=palette, **options)
+    assert image.size == baseline.size
+    for key in ('boxes', 'x_edges', 'y_edges', 'cell_boxes', 'cell_states', 'opened_surfaces'):
+        assert after[key] == before[key]
+    assert after['style_parameters']['effective_palette']['symbol_overrides']['wrong_flag_cross'] == '#55aa66'
+
+
+def test_wrong_flag_legacy_gradient_blocks_otherwise_feasible_cross():
+    from synthetic_scenes.minesweeper.game_state_color_sampling import (
+        WrongFlagColorSamplingError, wrong_flag_feasible_ranges, adapt_wrong_flag_color,
+    )
+    spans = ((0, .1),)
+    assert feasible_luminance_ranges(spans, 1.65)
+    assert wrong_flag_feasible_ranges(spans, '#777777', design='naval')
+    assert wrong_flag_feasible_ranges(spans, '#777777', style='windows7') == ()
+    with pytest.raises(WrongFlagColorSamplingError, match='intersection'):
+        adapt_wrong_flag_color('#ee2222', spans, '#777777', style='windows7')
+
+
+def test_wrong_flag_conventional_source_uses_caller_rng():
+    from synthetic_scenes.minesweeper.game_state_color_sampling import (
+        CONVENTIONAL_WRONG_FLAG_COLORS, adapt_wrong_flag_color, sample_conventional_wrong_flag_color,
+    )
+    class SourceRng:
+        def __init__(self): self.calls = []
+        def choice(self, values):
+            self.calls.append(values)
+            return values[0]
+    rng = SourceRng()
+    spans = ((1, 1),)
+    result = sample_conventional_wrong_flag_color(spans, '#000000', rng, design='naval')
+    assert result == adapt_wrong_flag_color(CONVENTIONAL_WRONG_FLAG_COLORS[0], spans, '#000000', design='naval')
+    assert rng.calls == [CONVENTIONAL_WRONG_FLAG_COLORS]

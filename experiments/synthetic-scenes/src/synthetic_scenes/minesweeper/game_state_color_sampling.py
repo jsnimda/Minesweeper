@@ -6,8 +6,9 @@ from random import Random
 
 from .contrast import feasible_luminance_ranges, minimum_contrast
 from .color_sampling import rgb_to_oklab
-from .game_state_colors import EXPLODED_FILL
+from .game_state_colors import EXPLODED_FILL, WRONG_FLAG_CROSS
 from .mine_color_sampling import MINE_MIN_CONTRAST, mine_color_is_valid, structural_mine_spans
+from .flag_color_sampling import _intersection
 from .digit_color_sampling import (
     DIGIT_COLOR_ATTEMPTS, DIGIT_LIGHTNESS_ATTEMPTS, DigitColorAdaptationError,
     _feasible_lightness_regions, _lightness_transitions, _quantized_hls, _sample_interval, adapt_digit_color,
@@ -176,9 +177,13 @@ def sample_conventional_exploded_color(revealed_colors, mine_body, rng: Random, 
                                 revealed_spans=spans, design=design, style=style, variant=variant)
 
 
+def _angular_hue(rng: Random, ranges: tuple[tuple[float, float], ...]) -> float:
+    return (_sample_interval(rng, ranges) % 360.0) / 360.0
+
+
 def _explosion_hue(rng: Random, mode: str) -> float:
     if mode == 'warm':
-        return (_sample_interval(rng, EXPLODED_WARM_HUE_RANGES) % 360.0) / 360.0
+        return _angular_hue(rng, EXPLODED_WARM_HUE_RANGES)
     return rng.random()
 
 
@@ -218,3 +223,135 @@ def sample_exploded_color(revealed_colors, mine_body, rng: Random, *, revealed_s
     return sample_generated_exploded_color(revealed_colors, mine_body, rng, revealed_spans=revealed_spans,
                                             mode=mode, design=design, style=style, variant=variant,
                                             saturation_category=saturation_category)
+
+
+WRONG_FLAG_COLOR_MODE_WEIGHTS = {'conventional': 0.50, 'warm': 0.30, 'unrestricted': 0.20}
+WRONG_FLAG_WARM_HUE_RANGES = ((0.0, 60.0), (345.0, 360.0))
+WRONG_FLAG_SATURATION_WEIGHTS = {'neutral': 0.10, 'muted': 0.30, 'colorful': 0.60}
+WRONG_FLAG_SATURATION_RANGES = {'neutral': (0.00, 0.12), 'muted': (0.12, 0.45), 'colorful': (0.45, 1.00)}
+WRONG_FLAG_SURFACE_MIN_CONTRAST = 1.65
+WRONG_FLAG_MINE_MIN_CONTRAST = 1.65
+CONVENTIONAL_WRONG_FLAG_COLORS = (WRONG_FLAG_CROSS,)
+
+
+class WrongFlagColorSamplingError(DigitColorAdaptationError):
+    """The finalized mine and revealed surface cannot support a cross color."""
+
+
+def wrong_flag_feasible_ranges(
+    revealed_spans, mine_body, *, design=None, style=None, variant='classic',
+    surface_min_contrast=WRONG_FLAG_SURFACE_MIN_CONTRAST, mine_min_contrast=WRONG_FLAG_MINE_MIN_CONTRAST,
+):
+    """Intersect surface and complete mine-structure contrast regions."""
+    try:
+        spans = tuple(revealed_spans)
+    except TypeError as exc:
+        raise ValueError('Expected revealed luminance intervals') from exc
+    structure = structural_mine_spans(mine_body, design=design, style=style, variant=variant)
+    surface_ranges = feasible_luminance_ranges(spans, surface_min_contrast)
+    mine_ranges = feasible_luminance_ranges(structure, mine_min_contrast)
+    return _intersection(surface_ranges, mine_ranges)
+
+
+def wrong_flag_color_is_valid(color, revealed_spans, mine_body, *, design=None, style=None, variant='classic') -> bool:
+    """Check surface and structural contrast; actual overlap is not modeled."""
+    try:
+        spans = tuple(revealed_spans)
+    except TypeError as exc:
+        raise ValueError('Expected revealed luminance intervals') from exc
+    structure = structural_mine_spans(mine_body, design=design, style=style, variant=variant)
+    return (minimum_contrast(color, spans) >= WRONG_FLAG_SURFACE_MIN_CONTRAST
+            and minimum_contrast(color, structure) >= WRONG_FLAG_MINE_MIN_CONTRAST)
+
+
+def _wrong_flag_inputs(revealed_spans, mine_body, design, style, variant):
+    try:
+        spans = tuple(revealed_spans)
+    except TypeError as exc:
+        raise ValueError('Expected revealed luminance intervals') from exc
+    structure = structural_mine_spans(mine_body, design=design, style=style, variant=variant)
+    surface_ranges = feasible_luminance_ranges(spans, WRONG_FLAG_SURFACE_MIN_CONTRAST)
+    mine_ranges = feasible_luminance_ranges(structure, WRONG_FLAG_MINE_MIN_CONTRAST)
+    if not surface_ranges:
+        raise WrongFlagColorSamplingError('No surface-compatible cross luminance')
+    if not mine_ranges:
+        raise WrongFlagColorSamplingError('No mine-compatible cross luminance')
+    feasible = _intersection(surface_ranges, mine_ranges)
+    if not feasible:
+        raise WrongFlagColorSamplingError('No intersection of surface and mine cross luminance ranges')
+    return spans, structure, feasible
+
+
+def _wrong_flag_valid(color, spans, structure):
+    return (minimum_contrast(color, spans) >= WRONG_FLAG_SURFACE_MIN_CONTRAST
+            and minimum_contrast(color, structure) >= WRONG_FLAG_MINE_MIN_CONTRAST)
+
+
+def adapt_wrong_flag_color(color, revealed_spans, mine_body, *, design=None, style=None, variant='classic') -> str:
+    """Adapt on the fixed-HLS path; equal lightness distances prefer darker."""
+    spans, structure, _ = _wrong_flag_inputs(revealed_spans, mine_body, design, style, variant)
+    if _wrong_flag_valid(color, spans, structure):
+        return color
+    channels = tuple(value / 255 for value in bytes.fromhex(color[1:]))
+    hue, original, saturation = rgb_to_hls(*channels)
+    points = _lightness_transitions(hue, saturation)
+    candidates = []
+    def consider(lightness, distance, lower):
+        candidate = _quantized_hls(hue, lightness, saturation)
+        if _wrong_flag_valid(candidate, spans, structure):
+            candidates.append((distance, lower, candidate))
+    for point in points:
+        consider(point, abs(point - original), point)
+    for lower, upper in zip(points, points[1:]):
+        consider((lower + upper) / 2, max(lower - original, original - upper, 0.0), lower)
+    if not candidates:
+        raise WrongFlagColorSamplingError('No valid quantized cross color on the fixed HLS path')
+    return min(candidates)[2]
+
+
+def sample_conventional_wrong_flag_color(revealed_spans, mine_body, rng: Random, *,
+                                         design=None, style=None, variant='classic') -> str:
+    spans, _, _ = _wrong_flag_inputs(revealed_spans, mine_body, design, style, variant)
+    return adapt_wrong_flag_color(rng.choice(CONVENTIONAL_WRONG_FLAG_COLORS), spans, mine_body,
+                                  design=design, style=style, variant=variant)
+
+
+def sample_generated_wrong_flag_color(revealed_spans, mine_body, rng: Random, *, mode,
+                                      design=None, style=None, variant='classic', saturation_category=None,
+                                      hue_degrees: float | None = None) -> str:
+    if mode not in ('warm', 'unrestricted'):
+        raise ValueError(f'Unknown generated wrong flag mode: {mode}')
+    if hue_degrees is not None:
+        if not isinstance(hue_degrees, (int, float)) or isinstance(hue_degrees, bool) or not 0 <= hue_degrees <= 360:
+            raise ValueError('Wrong flag hue must be between 0 and 360 degrees')
+        if mode == 'warm' and not (0 <= hue_degrees <= 60 or 345 <= hue_degrees <= 360):
+            raise ValueError('Wrong flag hue is outside the warm ranges')
+    spans, structure, feasible = _wrong_flag_inputs(revealed_spans, mine_body, design, style, variant)
+    category = (_weighted_choice(rng, WRONG_FLAG_SATURATION_WEIGHTS)
+                if saturation_category is None else saturation_category)
+    if category not in WRONG_FLAG_SATURATION_RANGES:
+        raise ValueError(f'Unknown wrong flag saturation category: {category}')
+    for _ in range(DIGIT_COLOR_ATTEMPTS):
+        if hue_degrees is not None:
+            hue = (hue_degrees % 360) / 360
+        else:
+            hue = _angular_hue(rng, WRONG_FLAG_WARM_HUE_RANGES) if mode == 'warm' else rng.random()
+        saturation = rng.uniform(*WRONG_FLAG_SATURATION_RANGES[category])
+        regions = _feasible_lightness_regions(hue, saturation, feasible)
+        for _ in range(DIGIT_LIGHTNESS_ATTEMPTS):
+            candidate = _quantized_hls(hue, _sample_interval(rng, regions), saturation)
+            if _wrong_flag_valid(candidate, spans, structure):
+                return candidate
+    raise WrongFlagColorSamplingError('Could not sample a valid wrong flag cross color')
+
+
+def sample_wrong_flag_color(revealed_spans, mine_body, rng: Random, *, design=None, style=None,
+                            variant='classic', mode=None, saturation_category=None) -> str:
+    if mode is None:
+        mode = _weighted_choice(rng, WRONG_FLAG_COLOR_MODE_WEIGHTS)
+    if mode == 'conventional':
+        return sample_conventional_wrong_flag_color(revealed_spans, mine_body, rng,
+                                                     design=design, style=style, variant=variant)
+    return sample_generated_wrong_flag_color(revealed_spans, mine_body, rng, mode=mode,
+                                               design=design, style=style, variant=variant,
+                                               saturation_category=saturation_category)
