@@ -17,19 +17,19 @@ THEMES = {
 
 
 def resolve_palette(override):
-    flag = override.flag_surface or mix(override.covered, FLAG_TINT_COLOR, FLAG_TINT_MIX)
+    flag = mix(override.covered, FLAG_TINT_COLOR, FLAG_TINT_MIX)
     midpoint = mix(override.covered, override.revealed, .5)
     return {
         'covered_center': override.covered,
-        'covered_rim': override.covered_rim or mix(override.covered, '#000000', COVERED_RIM_MIX),
-        'covered_outline': override.covered_edge or mix(override.covered, '#000000', COVERED_EDGE_MIX),
+        'covered_rim': mix(override.covered, '#000000', COVERED_RIM_MIX),
+        'covered_outline': mix(override.covered, '#000000', COVERED_EDGE_MIX),
         'revealed_center': override.revealed,
-        'revealed_rim': override.revealed_rim or mix(override.revealed, '#000000', REVEALED_RIM_MIX),
-        'revealed_outline': override.revealed_edge or mix(override.revealed, '#000000', REVEALED_EDGE_MIX),
+        'revealed_rim': mix(override.revealed, '#000000', REVEALED_RIM_MIX),
+        'revealed_outline': mix(override.revealed, '#000000', REVEALED_EDGE_MIX),
         'flag_center': flag,
-        'flag_rim': override.flag_rim or mix(flag, '#000000', COVERED_RIM_MIX),
-        'flag_outline': override.flag_edge or mix(flag, '#000000', COVERED_EDGE_MIX),
-        'gap_background': override.gap_background or mix(midpoint, '#000000', GAP_MIX),
+        'flag_rim': mix(flag, '#000000', COVERED_RIM_MIX),
+        'flag_outline': mix(flag, '#000000', COVERED_EDGE_MIX),
+        'gap_background': mix(midpoint, '#000000', GAP_MIX),
     }
 
 

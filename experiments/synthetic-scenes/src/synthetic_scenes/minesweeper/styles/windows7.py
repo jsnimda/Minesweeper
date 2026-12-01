@@ -62,12 +62,12 @@ def board_lighting(row, col, rows, columns, style):
 
 def resolve_palette(override):
     return {
-        'dark': override.covered_dark or mix(override.covered, '#000000', COVERED_DARK_MIX),
-        'light': override.covered_light or mix(override.covered, '#ffffff', COVERED_LIGHT_MIX),
-        'edge': override.covered_edge or mix(override.covered, '#000000', .40),
-        'opened_dark': override.revealed_dark or mix(override.revealed, '#000000', REVEALED_DARK_MIX),
-        'opened_light': override.revealed_light or mix(override.revealed, '#ffffff', REVEALED_LIGHT_MIX),
-        'opened_edge': override.revealed_edge or mix(override.revealed, '#000000', .25),
+        'dark': mix(override.covered, '#000000', COVERED_DARK_MIX),
+        'light': mix(override.covered, '#ffffff', COVERED_LIGHT_MIX),
+        'edge': mix(override.covered, '#000000', .40),
+        'opened_dark': mix(override.revealed, '#000000', REVEALED_DARK_MIX),
+        'opened_light': mix(override.revealed, '#ffffff', REVEALED_LIGHT_MIX),
+        'opened_edge': mix(override.revealed, '#000000', .25),
         'glass_shadow': '#000000',
     }
 

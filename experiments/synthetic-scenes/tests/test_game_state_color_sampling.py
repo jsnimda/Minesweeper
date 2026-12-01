@@ -71,7 +71,6 @@ def test_covered_surface_sampling_and_renderer_fallback(style, appearance, monke
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper import renderer
     from synthetic_scenes.minesweeper.board import CellState, generate_game
-    from synthetic_scenes.minesweeper.color_sampling import sample_auxiliary_colors
     from synthetic_scenes.minesweeper.palette import BoardPalette
 
     if appearance == 'default':
@@ -79,7 +78,7 @@ def test_covered_surface_sampling_and_renderer_fallback(style, appearance, monke
     else:
         primary = (BoardPalette(covered='#c0c0c0', revealed='#eeeeee') if appearance == 'light'
                    else BoardPalette(covered='#505050', revealed='#242424'))
-        palette = sample_auxiliary_colors(style, primary, Random(42))
+        palette = primary
     color = sample_question_mark_color(palette.covered if palette else '#c0c0c0', Random(33))
     cells = np.array([[CellState.HIDDEN, CellState.QUESTION_MARK]])
     game = generate_game(rows=1, columns=2, mine_count=0, seed=42)

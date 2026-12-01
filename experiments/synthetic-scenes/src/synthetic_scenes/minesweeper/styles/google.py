@@ -12,18 +12,13 @@ THEMES = {
 }
 
 
-def _alternate(base):
-    darker = mix(base, '#000000', .12)
-    return darker if darker != base else mix(base, '#ffffff', .12)
-
-
 def resolve_palette(override):
-    covered_alt = override.covered_alt or _alternate(override.covered)
-    revealed_alt = override.revealed_alt or _alternate(override.revealed)
+    covered_alt = mix(override.covered, '#000000', .08)
+    revealed_alt = mix(override.revealed, '#000000', .08)
     return {
         'covered': [override.covered, covered_alt],
         'revealed': [override.revealed, revealed_alt],
-        'boundary': override.boundary or mix(covered_alt, '#000000', .17),
+        'boundary': mix(covered_alt, '#000000', .20),
     }
 
 

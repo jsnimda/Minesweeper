@@ -1,16 +1,18 @@
 """Solid rounded tiles separated by a physical board-background gap."""
 
-from ..drawing import color, rounded_rect
+from ..drawing import color, mix, rounded_rect
+from ..color_sampling import relative_luminance
 
 CORNER_RADIUS_RATIO = 0.12
 THEMES = {"default": ("#8FA5BA", "#F9FAFB", "#DCE2E8")}
 
 
 def resolve_palette(override):
+    darker = min((override.covered, override.revealed), key=relative_luminance)
     return {
         "covered": override.covered,
         "revealed": override.revealed,
-        "gap_background": override.gap_background or "#DCE2E8",
+        "gap_background": mix(darker, "#000000", .25),
     }
 
 

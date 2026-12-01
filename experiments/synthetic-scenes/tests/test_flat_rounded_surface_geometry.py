@@ -172,3 +172,26 @@ def test_other_styles_ignore_flat_and_rounded_options(style):
     changed, result = render_board(game, style=style, visible_cells=cells, microsoft_gap_ratio=.2,
                                    flat_border_ratio=.08, rounded_gap_ratio=.2, rounded_radius_ratio=.25)
     assert changed.tobytes() == image.tobytes() and result == reference
+
+
+@pytest.mark.parametrize('palette,expected', [
+    (None, (0xdc, 0xe2, 0xe8)),
+    ({'covered': '#626262', 'revealed': '#2c2c2c'}, (0x21, 0x21, 0x21)),
+    ({'covered': '#2c2c2c', 'revealed': '#626262'}, (0x21, 0x21, 0x21)),
+])
+def test_rounded_gap_pixels_use_resolved_background_in_grid_and_game_region(palette, expected):
+    game = generate_game(rows=1, columns=2, mine_count=0, status='new', seed=42)
+    cells = np.array([[CellState.HIDDEN, CellState.REVEALED_EMPTY]])
+    options = dict(style='rounded', cell_size=32, rounded_gap_ratio=.25,
+                   visible_cells=cells, palette_override=palette)
+
+    grid, metadata = render_board(game, **options)
+    # The eight-pixel gap lies between x=32 and x=40, away from rounded corners.
+    assert tuple(np.asarray(grid)[16, 36, :3]) == expected
+    if palette is not None:
+        assert metadata['style_parameters']['effective_palette']['surfaces']['gap_background'] == '#212121'
+
+    region, region_metadata = render_game_region(game, **options)
+    x, y = region_metadata['grid_origin']
+    assert tuple(np.asarray(region)[y + 16, x + 36, :3]) == expected
+    assert region.crop(region_metadata['boxes']['grid']).tobytes() == grid.tobytes()

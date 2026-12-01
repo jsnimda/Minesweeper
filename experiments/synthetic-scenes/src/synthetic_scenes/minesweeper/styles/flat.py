@@ -1,17 +1,20 @@
 """Minimal square cells with a thin shared grid."""
 
-from ..drawing import rect
+from ..drawing import mix, rect
+from ..color_sampling import relative_luminance
 
 BORDER_RATIO = 0.025
 THEMES = {"default": ("#969696", "#E2E2E2", "#777777")}
 
 
 def resolve_palette(override):
+    darker = min((override.covered, override.revealed), key=relative_luminance)
+    edge = mix(darker, "#000000", .25)
     return {
         "covered": override.covered,
         "revealed": override.revealed,
-        "covered_edge": override.covered_edge or "#777777",
-        "revealed_edge": override.revealed_edge or "#777777",
+        "covered_edge": edge,
+        "revealed_edge": edge,
     }
 
 

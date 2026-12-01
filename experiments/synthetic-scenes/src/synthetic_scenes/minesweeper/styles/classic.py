@@ -13,10 +13,10 @@ THEMES = {
 def resolve_palette(override):
     return {
         'covered_face': override.covered,
-        'covered_highlight': override.covered_highlight or mix(override.covered, '#ffffff', .40),
-        'covered_edge': override.covered_edge or mix(override.covered, '#000000', .35),
+        'covered_highlight': mix(override.covered, '#ffffff', .45),
+        'covered_edge': mix(override.covered, '#000000', .35),
         'revealed_face': override.revealed,
-        'revealed_edge': override.revealed_edge or mix(override.revealed, '#000000', .27),
+        'revealed_edge': mix(override.revealed, '#000000', .25),
     }
 
 

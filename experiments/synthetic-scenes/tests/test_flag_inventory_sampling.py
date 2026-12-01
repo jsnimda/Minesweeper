@@ -114,16 +114,14 @@ def test_foreground_threshold_and_primary_resolution(monkeypatch):
 
 def test_microsoft_resolved_flag_surface_including_tint():
     pytest.importorskip('skia')
-    from synthetic_scenes.minesweeper.color_sampling import derive_microsoft_colors
-    from synthetic_scenes.minesweeper.styles.microsoft import FLAG_DEFAULT, resolve_palette
+    from synthetic_scenes.minesweeper.styles.microsoft import FLAG_DEFAULT, FLAG_TINT_COLOR, FLAG_TINT_MIX, resolve_palette
+    from synthetic_scenes.minesweeper.drawing import mix
     primary = BoardPalette(covered='#303030', revealed='#eeeeee')
     assert flagged_surface_color('microsoft', primary.covered) == FLAG_DEFAULT[0]
-    for tint in (0.0, 0.6):
-        palette = derive_microsoft_colors(primary, 1.0, 0.3, 0.3, 0.5, tint)
-        resolved = resolve_palette(palette)
-        result = flagged_surface_color('microsoft', palette.covered, resolved_palette=resolved)
-        assert result == palette.flag_surface == resolved['flag_center']
-        assert (result == primary.covered) == (tint == 0.0)
+    resolved = resolve_palette(primary)
+    result = flagged_surface_color('microsoft', primary.covered, resolved_palette=resolved)
+    assert result == mix(primary.covered, FLAG_TINT_COLOR, FLAG_TINT_MIX)
+    assert result == resolved['flag_center']
 
 
 def test_seeded_sampling():

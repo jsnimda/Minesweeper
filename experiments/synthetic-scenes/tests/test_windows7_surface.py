@@ -171,27 +171,15 @@ def test_other_styles_ignore_windows7_options(style):
     assert result == reference
 
 
-def test_primary_palette_multiplier_one_matches_existing_endpoint_resolution():
-    from synthetic_scenes.minesweeper.color_sampling import derive_windows7_colors
-    from synthetic_scenes.minesweeper.palette import BoardPalette
-
-    primary = BoardPalette(covered='#607080', revealed='#c0d0e0')
-    derived = derive_windows7_colors(primary, 1.0, 0.4, 0.25)
-    original = windows7.resolve_palette(primary)
-    resolved = windows7.resolve_palette(derived)
-    assert resolved == original
-
-
 @pytest.mark.parametrize('lighting_style', LIGHTS)
 @pytest.mark.parametrize('covered_shadow', [False, True])
 def test_sampled_palette_preserves_geometry_and_content(lighting_style, covered_shadow, monkeypatch):
     from random import Random
-    from synthetic_scenes.minesweeper.color_sampling import sample_auxiliary_colors
     from synthetic_scenes.minesweeper.palette import BoardPalette
 
     game = generate_game(status='lost', progress=.85, seed=42)
     primary = BoardPalette(covered='#607080', revealed='#c0d0e0', flag_fill='#123456')
-    palette = sample_auxiliary_colors('windows7', primary, Random(42))
+    palette = primary
     options = {'windows7_lighting_style': lighting_style, 'windows7_covered_shadow': covered_shadow,
                'flag_design': 'classic', 'mine_design': 'naval'}
     baseline, old = renderer.render_board(game, style='windows7', palette_override=primary, **options)
@@ -209,12 +197,7 @@ def test_sampled_palette_preserves_geometry_and_content(lighting_style, covered_
     assert CellState.FLAG in states and CellState.MINE in states
     assert any(1 <= state <= 8 for state in states)
     surfaces = result['style_parameters']['effective_palette']['surfaces']
-    assert surfaces['dark'] == palette.covered_dark
-    assert surfaces['light'] == palette.covered_light
-    assert surfaces['opened_dark'] == palette.revealed_dark
-    assert surfaces['opened_light'] == palette.revealed_light
-    assert surfaces['edge'] == palette.covered_edge
-    assert surfaces['opened_edge'] == palette.revealed_edge
+    assert surfaces == windows7.resolve_palette(palette)
 
 
 def test_custom_highlight_multiplier_uses_relative_luminance():
@@ -251,9 +234,7 @@ def test_custom_highlights_are_board_level_and_preserve_geometry(monkeypatch, li
     game = generate_game(rows=2, columns=3, mine_count=0, status='new', seed=42)
     cells = np.array([[CellState.HIDDEN, CellState.HIDDEN, CellState.REVEALED_EMPTY],
                       [CellState.HIDDEN, CellState.REVEALED_EMPTY, CellState.REVEALED_EMPTY]])
-    palette = BoardPalette(covered='#808080', revealed='#242424', covered_dark='#304050',
-                           covered_light='#90a0b0', revealed_dark='#181818', revealed_light='#404040',
-                           covered_edge='#223344', revealed_edge='#111111')
+    palette = BoardPalette(covered='#808080', revealed='#242424')
     options = dict(style='windows7', palette_override=palette, visible_cells=cells,
                    windows7_lighting_style=lighting_style, windows7_covered_shadow=covered_shadow)
     original = windows7.highlight_multiplier
@@ -265,8 +246,7 @@ def test_custom_highlights_are_board_level_and_preserve_geometry(monkeypatch, li
     image, metadata = renderer.render_board(game, **options)
     assert calls == [palette.covered, palette.revealed]
     assert original(palette.covered) > original(palette.revealed)
-    assert metadata['style_parameters']['effective_palette']['surfaces']['edge'] == palette.covered_edge
-    assert metadata['style_parameters']['effective_palette']['surfaces']['opened_edge'] == palette.revealed_edge
+    assert metadata['style_parameters']['effective_palette']['surfaces'] == windows7.resolve_palette(palette)
     monkeypatch.setattr(windows7, 'highlight_multiplier', lambda color: 1.0)
     unattenuated, baseline = renderer.render_board(game, **options)
     assert image.size == unattenuated.size

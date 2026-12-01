@@ -14,8 +14,7 @@ from synthetic_scenes.render import render_scene
 from synthetic_scenes.schema import GameAppearance
 
 
-PALETTE = {'covered': '#a0a0a0', 'covered_alt': '#a0a0a0',
-           'revealed': '#eeeeee', 'revealed_alt': '#eeeeee', 'boundary': '#123456'}
+PALETTE = {'covered': '#a0a0a0', 'revealed': '#eeeeee'}
 
 
 def render_mask(mask, mode='revealed', ratio=.125, **options):
@@ -85,7 +84,10 @@ def test_concave_join_fills_diagonal_corner_without_orthogonal_interface():
     opened = np.array([[False, True], [True, True]])
     assert boundary_rectangles(opened, 1, 1, 16, .125) == [(0, 0, 2, 2)]
     image, _ = render_mask(opened, mode='revealed')
-    assert tuple(np.asarray(image)[16, 16, :3]) == (0x12, 0x34, 0x56)
+    from synthetic_scenes.minesweeper.styles.google import resolve_palette
+    from synthetic_scenes.minesweeper.palette import BoardPalette
+    expected = resolve_palette(BoardPalette(**PALETTE))['boundary']
+    assert tuple(np.asarray(image)[16, 16, :3]) == tuple(bytes.fromhex(expected[1:]))
 
 
 def test_convex_and_diagonal_contacts_do_not_add_unrelated_squares():
