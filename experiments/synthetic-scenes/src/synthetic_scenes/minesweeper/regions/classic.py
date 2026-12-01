@@ -1,5 +1,7 @@
 """Traditional raised frame, sunken header and LED counters."""
-from ..controls import bevel, digital, smiley
+import math
+
+from ..controls import _display_height, _display_text, _display_width, bevel, digital, smiley
 from ..drawing import color
 from ..styles.classic import THEMES
 from ..geometry import scaled_measurement
@@ -8,25 +10,25 @@ from . import box
 UI_REFERENCE = 24
 
 
-def layout(grid_size, cell_size, zoom=1.0):
+def layout(grid_size, cell_size, zoom=1.0, *, remaining=0, elapsed=0):
     gw, gh = grid_size
     s = UI_REFERENCE * zoom
-    # The sign has its own area in the LED display.
-    slots = max(3, len(str((gw//cell_size)*(gh//cell_size))))
+    slots = len(_display_text(remaining))
+    timer_slots = len(_display_text(elapsed))
     edge = max(scaled_measurement(2, zoom), round(.18*s))
     space = max(scaled_measurement(3, zoom), round(.28*s))
-    h = max(scaled_measurement(16, zoom), round(1.05*s))
-    digit_width = max(scaled_measurement(5, zoom), round(h*.52))
-    cw = slots*digit_width + round(digit_width*.65) + 2*max(scaled_measurement(1, zoom), round(h*.06))
-    timer_w = 3*digit_width + 2*max(scaled_measurement(1, zoom), round(h*.06))
+    original_height = max(scaled_measurement(16, zoom), round(1.05*s))
+    h = _display_height(original_height)
+    cw = math.ceil(_display_width(h, slots))
+    timer_w = math.ceil(_display_width(h, timer_slots))
     reset_size = max(scaled_measurement(16, zoom), round(1.55*s))
-    minimum_width = 2*cw+reset_size+4*space+2*edge
+    minimum_width = 2*max(cw, timer_w)+reset_size+4*space+2*edge
     width = max(gw+2*(edge+space), minimum_width)
     header_y = edge+space
     header_h = reset_size+2*space
     gy = header_y+header_h+space+edge
     height = gy+gh+space+edge
-    cy = header_y+space+(reset_size-h)//2
+    cy = header_y+space+(reset_size-h)/2
     gx = (width-gw)//2
     return {'size': (width,height), 'grid_origin': (gx,gy), 'slots': slots, 'minimum_width': minimum_width,
             'edge': edge, 'header_box': box(edge,header_y-space//2,width-2*edge,header_h+space),

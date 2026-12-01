@@ -79,7 +79,7 @@ def _wallpaper(size, spec, assets=None):
     return pillow_to_image(image), {'category': category, 'seed': spec['seed'], 'asset': str(path), 'placement': placement, **actual}
 
 
-def plan_game_windows(games, size, desktop, seed, scale=1.0):
+def plan_game_windows(games, size, desktop, seed, scale=1.0, *, generated_games=None):
     """Measure and pack complete game windows within the desktop work area.
 
     Return per-window positions and effective cell sizes, or raise PlacementError.
@@ -105,6 +105,10 @@ def plan_game_windows(games, size, desktop, seed, scale=1.0):
                     _drawing_scale(spec['appearance'].get('zoom', 1.0), scale),
                     microsoft_gap_ratio=spec['appearance'].get('microsoft_gap_ratio', .09),
                     rounded_gap_ratio=spec['appearance'].get('rounded_gap_ratio', .08),
+                    remaining=(int((generated_games[index]['board'] == -1).sum()
+                                   - generated_games[index]['flags'].sum())
+                               if generated_games is not None else 0),
+                    elapsed=max(0, int(spec.get('elapsed_seconds', 0))),
                 )
                 w, h = window_size(content_size, style=desktop['style'], scale=scale)
             except OverflowError:
@@ -179,12 +183,25 @@ def render_scene(specification: dict, *, details=(), wallpaper_assets=None) -> t
     if mode != 'desktop' and (len(games) != 1 or len(windows) != 1):
         raise ValueError('Game and grid modes require exactly one game')
     seed = specification['seed']
+    generated_games = {
+        index: generate_game(
+            rows=game_spec['rows'], columns=game_spec['columns'],
+            mine_count=game_spec['mine_count'], status=game_spec['status'],
+            progress=game_spec['progress'], seed=game_spec['seed'],
+            elapsed_seconds=game_spec.get('elapsed_seconds', 0),
+            mode=game_spec.get('generation_mode', 'normal'),
+            target_number=game_spec.get('target_number'),
+            question_mark_count=game_spec.get('question_mark_count', 0),
+        )
+        for index, game_spec in games
+    }
     resolved = deepcopy(specification) if scene_details else {'mode': mode, 'seed': seed}
     display_scale = specification['screen'].get('scale', 1.0) if mode == 'desktop' else 1.0
     if mode == 'desktop':
         size = (specification['screen']['width'], specification['screen']['height'])
         desktop = {'accent_color': None, **specification['desktop']}
-        plan = plan_game_windows(games, size, desktop, specification.get('layout_seed', seed), display_scale)
+        plan = plan_game_windows(games, size, desktop, specification.get('layout_seed', seed), display_scale,
+                                 generated_games=generated_games)
         wallpaper, wallpaper_info = _wallpaper(size, specification['wallpaper'], wallpaper_assets)
         if scene_details:
             resolved['resolved_wallpaper'] = wallpaper_info
@@ -227,11 +244,7 @@ def render_scene(specification: dict, *, details=(), wallpaper_assets=None) -> t
         board_info = []
 
     for index, game_spec in games:
-        game = generate_game(rows=game_spec['rows'], columns=game_spec['columns'],
-            mine_count=game_spec['mine_count'], status=game_spec['status'], progress=game_spec['progress'],
-            seed=game_spec['seed'], elapsed_seconds=game_spec.get('elapsed_seconds', 0),
-            mode=game_spec.get('generation_mode', 'normal'), target_number=game_spec.get('target_number'),
-            question_mark_count=game_spec.get('question_mark_count', 0))
+        game = generated_games[index]
         options = dict(game_spec['appearance'])
         options['cell_size'] = plan[index]['cell_size']
         options['zoom'] = _drawing_scale(game_spec['appearance'].get('zoom', 1.0), display_scale)

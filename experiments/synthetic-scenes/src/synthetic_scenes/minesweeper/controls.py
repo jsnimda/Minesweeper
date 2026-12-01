@@ -16,43 +16,92 @@ def bevel(canvas, box, thickness, face, light, dark, sunken=False):
     rect(canvas, x+t, y+t, r-x-2*t, b-y-2*t, face)
 
 
+_SEGMENT_ACTIVE = {
+    "0": "012345", "1": "12", "2": "01643", "3": "01236",
+    "4": "5612", "5": "05623", "6": "056432", "7": "012",
+    "8": "0123456", "9": "012356", "-": "6",
+}
+
+
+def _display_text(value, slots=3):
+    return str(value).zfill(max(3, slots))
+
+
+def _display_height(unpadded_height):
+    """Expand the original display height without changing its digits or border."""
+    border = max(1, round(unpadded_height * .06))
+    digit_height = unpadded_height - 2 * border
+    return unpadded_height + 2 * .04 * digit_height
+
+
+def _display_geometry(height, slots):
+    """Return border, digit dimensions, padding and group width."""
+    # Classic's original display height is integral. Recover it from the
+    # padded height so its original recessed border thickness is preserved.
+    unpadded_height = round(height / 1.0704)
+    border = max(1, round(unpadded_height * .06))
+    digit_height = (height - 2 * border) / 1.08
+    digit_width = digit_height * .52
+    padding = digit_height * .04
+    group_width = digit_width * (slots + .23 * (slots - 1))
+    return border, digit_height, digit_width, padding, group_width
+
+
+def _display_width(height, slots):
+    """Measure the bordered, padded display using the drawing geometry."""
+    border, _, _, padding, group_width = _display_geometry(height, slots)
+    return 2 * (border + padding) + group_width
+
+
+def _digit_segments(x, y, width, height):
+    """Seven non-overlapping polygons separated by a uniform diagonal gap."""
+    thickness = .27 * width
+    gap = .018 * height
+    half_gap = gap / 2
+    middle = y + height / 2
+    right = x + width
+    bottom = y + height
+    # Offset diagonal joins by gap/sqrt(2), giving the same perpendicular
+    # separation as the horizontal joins around the middle segment.
+    diagonal = gap / 2 ** .5
+    t = thickness
+    return [
+        [(x + diagonal, y), (right - diagonal, y),
+         (right - t - diagonal, y + t), (x + t + diagonal, y + t)],
+        [(right, y + diagonal), (right, middle - half_gap - diagonal),
+         (right - t, middle - half_gap - t - diagonal),
+         (right - t, y + t + diagonal)],
+        [(right, middle + half_gap + diagonal), (right, bottom - diagonal),
+         (right - t, bottom - t - diagonal),
+         (right - t, middle + half_gap + t + diagonal)],
+        [(x + t + diagonal, bottom - t), (right - t - diagonal, bottom - t),
+         (right - diagonal, bottom), (x + diagonal, bottom)],
+        [(x, middle + half_gap + diagonal), (x + t, middle + half_gap + t + diagonal),
+         (x + t, bottom - t - diagonal), (x, bottom - diagonal)],
+        [(x, y + diagonal), (x + t, y + t + diagonal),
+         (x + t, middle - half_gap - t - diagonal), (x, middle - half_gap - diagonal)],
+        [(x + diagonal, middle), (x + t + diagonal, middle - t + half_gap),
+         (right - t - diagonal, middle - t + half_gap), (right - diagonal, middle),
+         (right - t - diagonal, middle + t - half_gap), (x + t + diagonal, middle + t - half_gap)],
+    ]
+
+
+def _draw_digit(canvas, character, x, y, width, height):
+    for number, points in enumerate(_digit_segments(x, y, width, height)):
+        ink = "#FF0000" if str(number) in _SEGMENT_ACTIVE[character] else "#500000"
+        polygon(canvas, points, ink)
+
+
 def digital(canvas, box, value, slots, palette, signed=False):
-    """Draw an unclipped signed, zero-padded seven-segment display."""
+    """Draw a zero-padded Classic display, with the sign in a digit slot."""
     x, y, r, b = box
-    t = max(1, round((b-y)*.06))
-    bevel(canvas, box, t, '#080000', palette[1], palette[2], sunken=True)
-    value_text = str(abs(value)).zfill(slots)
-    width = (r-x-2*t) / (slots + (.65 if signed else 0))
-    if signed and value < 0:
-        cy = (y+b)/2
-        left = x+t+.08*width
-        polygon(canvas, [(left,cy), (left+.08*width,cy-.055*(b-y-2*t)),
-                         (left+.47*width,cy-.055*(b-y-2*t)),
-                         (left+.55*width,cy), (left+.47*width,cy+.055*(b-y-2*t)),
-                         (left+.08*width,cy+.055*(b-y-2*t))], '#ff2424')
-    height = b-y-2*t
-    active = {'0':'012345', '1':'12', '2':'01643', '3':'01236',
-              '4':'5612', '5':'05623', '6':'056432', '7':'012',
-              '8':'0123456', '9':'012356', '-':'6'}
+    value_text = _display_text(value, slots)
+    border, height, width, padding, group_width = _display_geometry(b - y, len(value_text))
+    bevel(canvas, box, border, "#080000", palette[1], palette[2], sunken=True)
+    group_left = x + ((r - x) - group_width) / 2
     for index, digit in enumerate(value_text):
-        left = x+t+(index+(.65 if signed else 0))*width
-        # Each horizontal or vertical bar has pointed, separated ends.
-        def horizontal(cx, cy):
-            return [(cx-.34*width,cy), (cx-.25*width,cy-.055*height),
-                    (cx+.25*width,cy-.055*height), (cx+.34*width,cy),
-                    (cx+.25*width,cy+.055*height), (cx-.25*width,cy+.055*height)]
-        def vertical(cx, cy):
-            return [(cx,cy-.19*height), (cx+.08*width,cy-.14*height),
-                    (cx+.08*width,cy+.14*height), (cx,cy+.19*height),
-                    (cx-.08*width,cy+.14*height), (cx-.08*width,cy-.14*height)]
-        cx = left+width/2
-        top = y+t
-        segments = [horizontal(cx,top+.10*height), vertical(left+.84*width,top+.30*height),
-                    vertical(left+.84*width,top+.70*height), horizontal(cx,top+.90*height),
-                    vertical(left+.16*width,top+.70*height), vertical(left+.16*width,top+.30*height),
-                    horizontal(cx,top+.50*height)]
-        for number, points in enumerate(segments):
-            polygon(canvas, points, '#ff2424' if str(number) in active[digit] else '#3c0808')
+        left = group_left + index * width * 1.23
+        _draw_digit(canvas, digit, left, y + border + padding, width, height)
 
 
 def smiley(canvas, box, status, palette):

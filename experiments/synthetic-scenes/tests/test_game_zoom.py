@@ -113,9 +113,10 @@ def test_desktop_fits_by_reducing_base_cell_and_keeps_zoom():
     request = scene('desktop', zoom=2.0, cell=64)
     minimum_content = measure_game_region(4, 5, 'classic', 12, 2.0)
     minimum_window, _ = window_geometry(minimum_content, style='modern')
-    request['screen'] = {'width': minimum_window[0], 'height': minimum_window[1] + 48}
+    request['screen'] = {'width': max(320, minimum_window[0]),
+                         'height': max(240, minimum_window[1] + 48)}
     original = deepcopy(request)
-    _, resolved, annotations = render_scene(request, details=['scene'])
+    _, resolved, annotations = render_scene(request, details=['scene', 'cell'])
     board = annotations['boards'][0]
     placement = resolved['layout'][0]
     assert request == original and resolved['windows'] == original['windows']
@@ -129,6 +130,15 @@ def test_desktop_fits_by_reducing_base_cell_and_keeps_zoom():
     left, top, right, bottom = placement['box']
     assert 0 <= left < right <= request['screen']['width']
     assert 0 <= top < bottom <= request['screen']['height'] - 48
+    content = measure_game_region(4, 5, 'classic', placement['cell_size'], 2.0, remaining=3)
+    expected_window, offset = window_geometry(content, style='modern')
+    assert (right - left, bottom - top) == expected_window
+    assert board['boxes']['game_region'] == (left + offset[0], top + offset[1],
+                                               left + offset[0] + content[0],
+                                               top + offset[1] + content[1])
+    gx, gy = board['grid_origin']
+    size = params['cell_size']
+    assert board['cell_boxes'][1][1] == (gx + size, gy + size, gx + 2*size, gy + 2*size)
 
 
 def test_impossible_zoomed_placement():

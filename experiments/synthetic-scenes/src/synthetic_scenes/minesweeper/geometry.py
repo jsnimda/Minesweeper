@@ -52,7 +52,7 @@ def measure_grid(rows, columns, style='classic', cell_size=32, zoom=1.0, *,
     return columns * pitch - gap, rows * pitch - gap
 
 
-def region_layout(grid_size, style, cell_size, zoom=1.0, *, tile_gap=None):
+def region_layout(grid_size, style, cell_size, zoom=1.0, *, tile_gap=None, remaining=0, elapsed=0):
     """Return the exact panel dimensions and half-open control coordinates."""
     from .regions import STYLES
     if style not in STYLES:
@@ -60,16 +60,18 @@ def region_layout(grid_size, style, cell_size, zoom=1.0, *, tile_gap=None):
     validate_zoom(zoom)
     # Tiny zooms retain usable controls and avoid zero-sized drawing primitives.
     effective_zoom = max(0.25, zoom)
+    if style == 'classic':
+        return STYLES[style].layout(grid_size, cell_size, effective_zoom, remaining=remaining, elapsed=elapsed)
     if style in ('microsoft', 'rounded') and tile_gap is not None:
         return STYLES[style].layout(grid_size, cell_size, effective_zoom, tile_gap=tile_gap)
     return STYLES[style].layout(grid_size, cell_size, effective_zoom)
 
 
 def measure_game_region(rows, columns, style='classic', cell_size=32, zoom=1.0, *,
-                        microsoft_gap_ratio=.09, rounded_gap_ratio=ROUNDED_GAP_RATIO):
+                        microsoft_gap_ratio=.09, rounded_gap_ratio=ROUNDED_GAP_RATIO, remaining=0, elapsed=0):
     effective = effective_cell_size(cell_size, zoom)
     grid_size = measure_grid(rows, columns, style, effective, microsoft_gap_ratio=microsoft_gap_ratio,
                              rounded_gap_ratio=rounded_gap_ratio)
     gap = cell_gap(style, effective, microsoft_gap_ratio=microsoft_gap_ratio,
                    rounded_gap_ratio=rounded_gap_ratio)
-    return region_layout(grid_size, style, effective, zoom, tile_gap=gap)['size']
+    return region_layout(grid_size, style, effective, zoom, tile_gap=gap, remaining=remaining, elapsed=elapsed)['size']

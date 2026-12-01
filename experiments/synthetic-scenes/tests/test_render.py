@@ -89,14 +89,18 @@ def test_counter_capacity_uses_actual_cell_pitch(style):
                for cell in (8, 32, 64)]
     widths = [layout['mine_counter'][2]-layout['mine_counter'][0] for layout in layouts]
     assert widths[0] == widths[1] == widths[2]
-    if style == 'classic':
-        assert all(layout['slots'] == 4 for layout in layouts)
     smaller = region_layout(measure_grid(2, 50, style, 32), style, 32)
-    assert widths[1] > smaller['mine_counter'][2]-smaller['mine_counter'][0]
+    if style == 'classic':
+        assert all(layout['slots'] == 3 for layout in layouts)
+        assert widths[1] == smaller['mine_counter'][2]-smaller['mine_counter'][0]
+        larger_value = region_layout(measure_grid(2, 500, style, 32), style, 32, remaining=1000)
+        assert larger_value['mine_counter'][2]-larger_value['mine_counter'][0] > widths[1]
+    else:
+        assert widths[1] > smaller['mine_counter'][2]-smaller['mine_counter'][0]
 
 
 @pytest.mark.parametrize('style,control_height,region_height', [
-    ('classic', 25, 58), ('windows7', 27, 27),
+    ('classic', 26.68, 58), ('windows7', 27, 27),
     ('microsoft', 22, 43), ('google', 20, 29),
 ])
 @pytest.mark.parametrize('cell', [12, 24, 48])
@@ -117,7 +121,7 @@ def test_selected_ui_preserves_grid_and_measurements(style, control_height, regi
     assert meta['cell_boxes'][0][0] == (gx, gy, gx+cell, gy+cell)
     for name in ('mine_counter', 'timer'):
         assert meta['boxes'][name] == layout[name]
-        assert layout[name][3]-layout[name][1] == control_height
+        assert layout[name][3]-layout[name][1] == pytest.approx(control_height)
     if style == 'classic':
         assert layout['header_box'][3]-layout['header_box'][1] == region_height
         reset = layout['reset_button']
@@ -140,7 +144,7 @@ def test_flower_variant():
         render_board(game, style='classic', mine_variant='flower')
 
 
-@pytest.mark.parametrize('style', STYLES)
+@pytest.mark.parametrize('style', [style for style in STYLES if style != 'classic'])
 def test_oversized_timer_saturates_inside_its_box(style):
     from synthetic_scenes.minesweeper.renderer import render_game_region
 
@@ -157,3 +161,38 @@ def test_oversized_timer_saturates_inside_its_box(style):
     assert changed[top:bottom, left:right].any()
     changed[top:bottom, left:right] = False
     assert not changed.any()
+
+
+def test_classic_oversized_timer_expands_and_preserves_grid():
+    from synthetic_scenes.minesweeper.controls import _display_width
+    from synthetic_scenes.minesweeper.geometry import measure_game_region
+    from synthetic_scenes.minesweeper.renderer import render_game_region
+
+    game = generate_game(status="active", progress=.4, elapsed_seconds=0)
+    grid, grid_meta = render_board(game, style="classic", cell_size=8)
+    baseline, baseline_meta = render_game_region(game, style="classic", cell_size=8)
+    elapsed = 10**20
+    overflow, meta = render_game_region({**game, "elapsed_seconds": elapsed},
+                                        style="classic", cell_size=8)
+    next_image, next_meta = render_game_region({**game, "elapsed_seconds": elapsed + 1},
+                                               style="classic", cell_size=8)
+    timer = meta["boxes"]["timer"]
+    left, top, right, bottom = timer
+    baseline_timer = baseline_meta["boxes"]["timer"]
+    assert right - left > baseline_timer[2] - baseline_timer[0]
+    assert right - left >= _display_width(bottom - top, len(str(elapsed)))
+    assert overflow.size == measure_game_region(
+        meta["rows"], meta["columns"], "classic", 8, elapsed=elapsed)
+    assert next_meta["boxes"] == meta["boxes"]
+    assert overflow.crop(timer).tobytes() != next_image.crop(timer).tobytes()
+    counter = meta["boxes"]["mine_counter"]
+    reset = meta["boxes"]["reset_button"]
+    assert counter[2] <= reset[0] and reset[2] <= timer[0]
+    gx, gy = meta["grid_origin"]
+    assert overflow.crop(meta["boxes"]["grid"]).tobytes() == grid.tobytes()
+    assert meta["boxes"]["grid"] == (gx, gy, gx + grid.width, gy + grid.height)
+    assert meta["cell_boxes"][0][0] == tuple(
+        coordinate + (gx if index % 2 == 0 else gy)
+        for index, coordinate in enumerate(grid_meta["cell_boxes"][0][0])
+    )
+    assert baseline.size[0] < overflow.size[0]

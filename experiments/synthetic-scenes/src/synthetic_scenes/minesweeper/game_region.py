@@ -14,14 +14,16 @@ def render_game_region(game, *, native=False, **board_options):
     style = metadata['style']
     parameters = metadata['style_parameters']
     grid_size = (grid.width(), grid.height())
+    remaining = int(np.count_nonzero(game['board'] == -1) - np.count_nonzero(game['flags']))
+    elapsed = max(0, int(game['elapsed_seconds']))
+    if style != 'classic':
+        elapsed = min(999, elapsed)
     layout = region_layout(grid_size, style, parameters['cell_size'], parameters['zoom'],
-                           tile_gap=parameters['gap'])
+                           tile_gap=parameters['gap'], remaining=remaining, elapsed=elapsed)
     width, height = layout['size']
     gx, gy = layout['grid_origin']
     surface = skia.Surface(width, height)
     canvas = surface.getCanvas()
-    remaining = int(np.count_nonzero(game['board'] == -1) - np.count_nonzero(game['flags']))
-    elapsed = min(999, max(0, int(game['elapsed_seconds'])))
     STYLES[style].draw(canvas, layout, grid_size, metadata['theme'],
                        parameters['mine_variant'], game['status'], remaining, elapsed,
                        metadata['rows'], metadata['columns'])

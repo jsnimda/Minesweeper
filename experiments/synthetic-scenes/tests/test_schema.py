@@ -202,10 +202,10 @@ def test_omitted_and_explicit_none_layout_seeds_remain_distinct(monkeypatch):
     original_plan = renderer.plan_game_windows
     seeds = []
 
-    def capture_plan(games, size, desktop, seed, scale=1.0):
+    def capture_plan(games, size, desktop, seed, scale=1.0, *, generated_games=None):
         seeds.append(seed)
         # Fix placement for this check while recording the renderer's argument.
-        return original_plan(games, size, desktop, 7, scale)
+        return original_plan(games, size, desktop, 7, scale, generated_games=generated_games)
 
     monkeypatch.setattr(renderer, 'plan_game_windows', capture_plan)
     scene = desktop_scene([])
