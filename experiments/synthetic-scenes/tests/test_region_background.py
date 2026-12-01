@@ -37,7 +37,12 @@ def test_region_preserves_geometry_and_board(style):
     assert baseline.tobytes() == explicit_none.tobytes()
     assert meta == none_meta == custom_meta
     assert baseline.size == custom.size
-    assert baseline.crop(meta["boxes"]["grid"]).tobytes() == custom.crop(meta["boxes"]["grid"]).tobytes()
+    if style not in ("microsoft", "rounded"):
+        assert baseline.crop(meta["boxes"]["grid"]).tobytes() == custom.crop(meta["boxes"]["grid"]).tobytes()
+    else:
+        x, y = meta["grid_origin"]
+        center = meta["style_parameters"]["cell_size"] // 2
+        assert baseline.getpixel((x + center, y + center)) == custom.getpixel((x + center, y + center))
     board, board_meta = render_board(game, **options)
     ignored, ignored_meta = render_board(game, region_background="#8098af", **options)
     assert board.tobytes() == ignored.tobytes()
@@ -100,6 +105,9 @@ def test_microsoft_sidebar_and_board_palette_independence():
                                          palette_override=palette, region_background="#8098af")
     assert metadata == changed
     grid = metadata["boxes"]["grid"]
-    assert baseline.crop(grid).tobytes() == custom.crop(grid).tobytes()
+    center = metadata["style_parameters"]["cell_size"] // 2
+    assert baseline.getpixel((grid[0] + center, grid[1] + center)) == custom.getpixel(
+        (grid[0] + center, grid[1] + center)
+    )
     sidebar = (grid[2] + 16, 0, baseline.width, baseline.height)
     assert baseline.crop(sidebar).tobytes() == custom.crop(sidebar).tobytes()

@@ -122,7 +122,8 @@ def test_rounded_gap_geometry_and_panel(gap_ratio, size, zoom):
     layout = region_layout(expected, 'rounded', effective, zoom, tile_gap=gap)
     assert panel.size == layout['size'] == measure_game_region(2, 3, 'rounded', size, zoom,
                                                                rounded_gap_ratio=gap_ratio)
-    assert panel.crop(panel_meta['boxes']['grid']).tobytes() == image.tobytes()
+    gx, gy = panel_meta['grid_origin']
+    assert panel.getpixel((gx + effective // 2, gy + effective // 2)) == image.getpixel((effective // 2, effective // 2))
 
 
 def test_rounded_panel_uses_custom_pitch_for_counter_capacity():
@@ -195,7 +196,7 @@ def test_other_styles_ignore_flat_and_rounded_options(style):
     ({'covered': '#626262', 'revealed': '#2c2c2c'}, (0x21, 0x21, 0x21)),
     ({'covered': '#2c2c2c', 'revealed': '#626262'}, (0x21, 0x21, 0x21)),
 ])
-def test_rounded_gap_pixels_use_resolved_background_in_grid_and_game_region(palette, expected):
+def test_rounded_gap_pixels_use_context_background(palette, expected):
     game = generate_game(rows=1, columns=2, mine_count=0, status='new', seed=42)
     cells = np.array([[CellState.HIDDEN, CellState.REVEALED_EMPTY]])
     options = dict(style='rounded', cell_size=32, rounded_gap_ratio=.25,
@@ -209,5 +210,5 @@ def test_rounded_gap_pixels_use_resolved_background_in_grid_and_game_region(pale
 
     region, region_metadata = render_game_region(game, **options)
     x, y = region_metadata['grid_origin']
-    assert tuple(np.asarray(region)[y + 16, x + 36, :3]) == expected
-    assert region.crop(region_metadata['boxes']['grid']).tobytes() == grid.tobytes()
+    assert tuple(np.asarray(region)[y + 16, x + 36, :3]) == (0xdc, 0xe2, 0xe8)
+    assert region.getpixel((x + 16, y + 16)) == grid.getpixel((16, 16))

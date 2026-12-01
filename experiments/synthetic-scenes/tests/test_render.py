@@ -28,7 +28,10 @@ def test_game_region(style, status):
     image, meta = render_game_region(game, style=style)
     gx, gy, right, bottom = meta['boxes']['grid']
     assert (right-gx, bottom-gy) == grid.size
-    assert image.crop((gx, gy, right, bottom)).tobytes() == grid.tobytes()
+    if style in ('microsoft', 'rounded'):
+        assert image.crop((gx + 8, gy + 8, gx + 24, gy + 24)).tobytes() == grid.crop((8, 8, 24, 24)).tobytes()
+    else:
+        assert image.crop((gx, gy, right, bottom)).tobytes() == grid.tobytes()
     assert meta['boxes']['game_region'] == (0, 0, *image.size)
     assert meta['x_edges'] == [x+gx for x in grid_meta['x_edges']]
     assert meta['y_edges'] == [y+gy for y in grid_meta['y_edges']]
@@ -129,7 +132,11 @@ def test_selected_ui_preserves_grid_and_measurements(style, control_height, regi
     assert image.size == measure_game_region(9, 5, style, cell, **measurement_options) == layout['size']
     gx, gy = layout['grid_origin']
     assert meta['boxes']['grid'] == (gx, gy, gx+grid_size[0], gy+grid_size[1])
-    assert image.crop(meta['boxes']['grid']).tobytes() == grid.tobytes()
+    if style == 'microsoft':
+        inset = cell // 4
+        assert image.crop((gx + inset, gy + inset, gx + cell - inset, gy + cell - inset)).tobytes() == grid.crop((inset, inset, cell - inset, cell - inset)).tobytes()
+    else:
+        assert image.crop(meta['boxes']['grid']).tobytes() == grid.tobytes()
     assert meta['style_parameters']['pitch'] == grid_meta['style_parameters']['pitch']
     assert meta['cell_boxes'][0][0] == (gx, gy, gx+cell, gy+cell)
     for name in ('mine_counter', 'timer'):

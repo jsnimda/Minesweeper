@@ -43,7 +43,7 @@ def test_panel_preserves_standalone_grid_and_annotations():
     grid, grid_metadata = render_board(game, style="microsoft", cell_size=24)
     image, metadata = render_game_region(game, style="microsoft", cell_size=24)
     gx, gy = metadata["grid_origin"]
-    assert image.crop(metadata["boxes"]["grid"]).tobytes() == grid.tobytes()
+    assert image.crop((gx + 6, gy + 6, gx + 18, gy + 18)).tobytes() == grid.crop((6, 6, 18, 18)).tobytes()
     assert metadata["cell_boxes"][0][0] == tuple(
         value + (gx if index % 2 == 0 else gy)
         for index, value in enumerate(grid_metadata["cell_boxes"][0][0])

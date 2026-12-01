@@ -15,7 +15,9 @@ def render_game_region(game, *, native=False, region_background=None, **board_op
     """Render a game panel (excluding OS chrome) and region-local annotations."""
     if region_background is not None:
         region_background = TypeAdapter(RGB).validate_python(region_background)
-    grid, metadata = render_board(game, native=True, **board_options)
+    grid, metadata = render_board(
+        game, native=True, _transparent_background=True, **board_options,
+    )
     style = metadata['style']
     parameters = metadata['style_parameters']
     grid_size = (grid.width(), grid.height())

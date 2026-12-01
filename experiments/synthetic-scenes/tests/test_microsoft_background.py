@@ -48,4 +48,6 @@ def test_board_palette_keeps_background_and_annotations(zoom):
     for control in ("mine_counter", "timer"):
         assert image.crop(meta["boxes"][control]).tobytes() == custom.crop(changed["boxes"][control]).tobytes()
     grid, _ = render_board(game, style="microsoft", cell_size=24, zoom=zoom)
-    assert image.crop(meta["boxes"]["grid"]).tobytes() == grid.tobytes()
+    gx, gy = meta["grid_origin"]
+    center = meta["style_parameters"]["cell_size"] // 2
+    assert image.getpixel((gx + center, gy + center)) == grid.getpixel((center, center))

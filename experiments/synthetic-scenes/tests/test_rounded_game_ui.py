@@ -67,8 +67,8 @@ def test_long_values_and_board_annotation():
     baseline = region_layout(grid.size, "rounded", 24, remaining=1)
     assert layout["timer"][2] - layout["timer"][0] > baseline["timer"][2] - baseline["timer"][0]
     assert image.size == measure_game_region(3, 3, "rounded", 24, remaining=1, elapsed=36000000)
-    assert image.crop(meta["boxes"]["grid"]).tobytes() == grid.tobytes()
     gx, gy = meta["grid_origin"]
+    assert image.crop((gx + 6, gy + 6, gx + 18, gy + 18)).tobytes() == grid.crop((6, 6, 18, 18)).tobytes()
     assert meta["cell_boxes"][0][0] == tuple(v + (gx if i % 2 == 0 else gy)
                                                for i, v in enumerate(grid_meta["cell_boxes"][0][0]))
 

@@ -167,6 +167,7 @@ def render_board(
     cell_details=True,
     native=False,
     visible_cells=None,
+    _transparent_background=False,
 ):
     """Render a board and its annotations.
 
@@ -281,7 +282,9 @@ def render_board(
 
     surface = skia.Surface(width, height)
     canvas = surface.getCanvas()
-    background = module.background_color(palette=surfaces) if style in ('microsoft', 'rounded') else skia.ColorWHITE
+    background = (skia.ColorTRANSPARENT if _transparent_background and style in ("microsoft", "rounded")
+                  else module.background_color(palette=surfaces) if style in ("microsoft", "rounded")
+                  else skia.ColorWHITE)
     canvas.clear(background)
     font = font_for(font_family, size*font_scale, bold)
 
