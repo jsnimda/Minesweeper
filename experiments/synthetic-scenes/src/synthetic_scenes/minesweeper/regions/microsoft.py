@@ -1,11 +1,13 @@
 """Microsoft game region with a provisional right-side control panel."""
 import math
 
-from ..controls import icon_number
-from ..drawing import color, font_for, rect
+import skia
+
+from ..drawing import color, rect
 from ..geometry import cell_gap, scaled_measurement
-from . import box, digit_slots
+from . import box
 from .microsoft_face import draw_face
+from .microsoft_controls import draw_row, format_timer, numeric_font
 
 
 def layout(grid_size, cell_size, zoom=1.0, *, tile_gap=None, remaining=0, elapsed=0):
@@ -18,13 +20,22 @@ def layout(grid_size, cell_size, zoom=1.0, *, tile_gap=None, remaining=0, elapse
     face_gap = scaled_measurement(16, zoom)
     row_gap = scaled_measurement(8, zoom)
     bottom_padding = scaled_measurement(16, zoom)
+    icon_gap = scaled_measurement(7, zoom)
+    font = numeric_font(zoom)
+    # Reserve for any possible signed mine count on this board as well as
+    # the actual values, so planning is stable before game generation.
     if tile_gap is None:
         tile_gap = cell_gap("microsoft", cell_size)
-    slots = max(digit_slots(grid_size, cell_size, tile_gap), len(str(remaining)),
-                len(str(min(999, max(0, elapsed)))))
-    font = font_for("Arial", row_height * .57, True)
-    max_advance = max(font.measureText(character) for character in "0123456789-")
-    row_width = row_height + math.ceil(max_advance * slots)
+    columns = (gw + tile_gap) // (cell_size + tile_gap)
+    rows = (gh + tile_gap) // (cell_size + tile_gap)
+    cells = rows * columns
+    values = (str(remaining), str(cells), str(-cells), format_timer(elapsed))
+    widths = []
+    for value in values:
+        bounds = skia.Rect()
+        advance = font.measureText(value, bounds=bounds)
+        widths.append(max(advance, bounds.width()))
+    row_width = row_height + icon_gap + math.ceil(max(widths))
     sidebar_width = max(sidebar_minimum, row_width + 2 * padding, face_size + 2 * padding)
     sidebar_height = top_padding + face_size + face_gap + 2 * row_height + row_gap + bottom_padding
     board_width = gw + 2 * padding
@@ -38,7 +49,7 @@ def layout(grid_size, cell_size, zoom=1.0, *, tile_gap=None, remaining=0, elapse
     return {
         "size": (width, height), "grid_origin": (gx, gy), "zoom": zoom,
         "minimum_width": board_width + sidebar_width, "board_width": board_width,
-        "sidebar_width": sidebar_width,
+        "sidebar_width": sidebar_width, "icon_gap": icon_gap,
         "face_box": box(face_x, top_padding, face_size, face_size),
         "mine_counter": box(row_x, counter_y, row_width, row_height),
         "timer": box(row_x, counter_y + row_height + row_gap, row_width, row_height),
@@ -52,5 +63,5 @@ def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, 
     rect(canvas, layout["board_width"], 0, layout["sidebar_width"], height, "#20212B")
     draw_face(canvas, layout["face_box"], status)
     for kind, value in (("mine_counter", remaining), ("timer", elapsed)):
-        icon_number(canvas, layout[kind], value, "timer" if kind == "timer" else "mine",
-                    "microsoft", variant)
+        draw_row(canvas, layout[kind], value, "timer" if kind == "timer" else "mine",
+                 layout["zoom"], layout["icon_gap"])

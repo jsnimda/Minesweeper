@@ -1,0 +1,66 @@
+"""Microsoft sidebar numeric formatting and monochrome vector controls."""
+import skia
+
+from ..drawing import color, font_for, line
+
+
+def format_timer(seconds):
+    minutes, seconds = divmod(max(0, seconds), 60)
+    return f"{minutes}:{seconds:02d}"
+
+
+def numeric_font(zoom):
+    return font_for("Arimo", 20 * zoom, False)
+
+
+def draw_icon(canvas, bounds, kind):
+    x, y, right, bottom = bounds
+    size = min(right - x, bottom - y)
+    canvas.save()
+    try:
+        canvas.translate((x + right - size) / 2, (y + bottom - size) / 2)
+        canvas.scale(size / 120, size / 120)
+        if kind == "mine":
+            cutout = skia.Path()
+            cutout.addCircle(49, 49, 7)
+            canvas.clipPath(cutout, skia.ClipOp.kDifference, True)
+            paint = skia.Paint(Color=color("#FFFFFF"), AntiAlias=True)
+            for index in range(8):
+                canvas.save()
+                canvas.rotate(index * 45, 60, 60)
+                canvas.drawRoundRect(skia.Rect.MakeXYWH(55.5, 20, 9, 20), 2, 2, paint)
+                canvas.restore()
+            canvas.drawCircle(60, 60, 29, paint)
+        elif kind == "timer":
+            paint = skia.Paint(Color=color("#FFFFFF"), AntiAlias=True,
+                               Style=skia.Paint.kStroke_Style, StrokeWidth=5.5,
+                               StrokeCap=skia.Paint.kRound_Cap, StrokeJoin=skia.Paint.kRound_Join)
+            canvas.drawCircle(60, 66, 31, paint)
+            path = skia.Path()
+            path.moveTo(60, 35)
+            path.lineTo(60, 22)
+            path.moveTo(50, 22)
+            path.lineTo(70, 22)
+            path.moveTo(83, 42)
+            path.lineTo(91, 34)
+            path.moveTo(60, 47)
+            path.lineTo(60, 66)
+            path.lineTo(72, 74)
+            canvas.drawPath(path, paint)
+        else:
+            raise ValueError(f"Unknown Microsoft icon: {kind}")
+    finally:
+        canvas.restore()
+
+
+def draw_row(canvas, bounds, value, kind, zoom, icon_gap):
+    x, y, right, bottom = bounds
+    height = bottom - y
+    draw_icon(canvas, (x, y, x + height, bottom), kind)
+    text_value = format_timer(value) if kind == "timer" else str(value)
+    font = numeric_font(zoom)
+    glyph_bounds = skia.Rect()
+    font.measureText(text_value, bounds=glyph_bounds)
+    baseline = (y + bottom - glyph_bounds.top() - glyph_bounds.bottom()) / 2
+    canvas.drawString(text_value, x + height + icon_gap - glyph_bounds.left(), baseline,
+                      font, skia.Paint(Color=color("#FFFFFF"), AntiAlias=True))

@@ -16,7 +16,7 @@ def render_game_region(game, *, native=False, **board_options):
     grid_size = (grid.width(), grid.height())
     remaining = int(np.count_nonzero(game['board'] == -1) - np.count_nonzero(game['flags']))
     elapsed = max(0, int(game['elapsed_seconds']))
-    if style != 'classic':
+    if style not in ('classic', 'microsoft'):
         elapsed = min(999, elapsed)
     layout = region_layout(grid_size, style, parameters['cell_size'], parameters['zoom'],
                            tile_gap=parameters['gap'], remaining=remaining, elapsed=elapsed)

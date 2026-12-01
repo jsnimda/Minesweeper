@@ -152,7 +152,7 @@ def test_flower_variant():
         render_board(game, style='classic', mine_variant='flower')
 
 
-@pytest.mark.parametrize('style', [style for style in STYLES if style != 'classic'])
+@pytest.mark.parametrize('style', [style for style in STYLES if style not in ('classic', 'microsoft')])
 def test_oversized_timer_saturates_inside_its_box(style):
     from synthetic_scenes.minesweeper.renderer import render_game_region
 
