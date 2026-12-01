@@ -5,9 +5,8 @@ from random import Random
 import numpy as np
 import pytest
 
-from synthetic_scenes.minesweeper.color_sampling import relative_luminance, limit_foreground_luminance
+from synthetic_scenes.minesweeper.color_sampling import limit_foreground_luminance
 from synthetic_scenes.minesweeper.color_palettes import DARK_COLORS, LIGHT_COLORS
-from synthetic_scenes.minesweeper.contrast import feasible_luminance_ranges, minimum_contrast
 from synthetic_scenes.minesweeper.digit_palettes import DIGIT_COLORS, GOOGLE_COLORS, MICROSOFT_COLORS
 from synthetic_scenes.minesweeper.game_state_color_sampling import (
     CONVENTIONAL_QUESTION_MARK_COLORS, LIGHT_CONVENTIONAL_QUESTION_MARK_COLORS,
@@ -132,49 +131,6 @@ def test_unmodified_default_and_custom_digit_seven_fallback(style, monkeypatch):
     assert inks == ['#123456']
 
 
-def test_oklab_reference_values_and_distance():
-    from synthetic_scenes.minesweeper.color_sampling import rgb_to_oklab, oklab_color_distance
-
-    assert rgb_to_oklab('#000000') == pytest.approx((0, 0, 0), abs=1e-7)
-    assert rgb_to_oklab('#ffffff') == pytest.approx((1, 0, 0), abs=1e-6)
-    assert rgb_to_oklab('#ff0000') == pytest.approx((.627955, .224863, .125846), abs=1e-5)
-    assert rgb_to_oklab('#00ff00') == pytest.approx((.866440, -.233888, .179498), abs=1e-5)
-    assert rgb_to_oklab('#0000ff') == pytest.approx((.452014, -.032457, -.311528), abs=1e-5)
-    assert oklab_color_distance('#ff0000', '#ff0000') == 0
-    assert oklab_color_distance('#ff0000', '#00ff00') == oklab_color_distance('#00ff00', '#ff0000')
-    assert oklab_color_distance('#ff0000', '#00ff00') > .1
-    with pytest.raises(ValueError):
-        rgb_to_oklab('#invalid')
-
-
-@pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
-def test_revealed_representative_colors(style):
-    pytest.importorskip('skia')
-    from synthetic_scenes.minesweeper.contrast import revealed_surface_colors
-    from synthetic_scenes.minesweeper.palette import BoardPalette
-
-    default = revealed_surface_colors(style)
-    assert default and default == revealed_surface_colors(style)
-    assert len(default) == len(set(default))
-    palette = BoardPalette(covered='#777777', revealed='#dddddd')
-    custom = revealed_surface_colors(style, palette)
-    assert custom and all(len(color) == 7 and color.startswith('#') for color in custom)
-    if style == 'google':
-        explicit = palette.model_copy(update={'revealed_alt': '#aabbcc'})
-        assert revealed_surface_colors(style, explicit) == ('#dddddd', '#aabbcc')
-    if style == 'microsoft':
-        explicit = palette.model_copy(update={'revealed_rim': '#333333'})
-        colors = revealed_surface_colors(style, explicit)
-        assert colors[0] == '#dddddd' and colors[-1] == '#333333' and len(colors) == 9
-    if style == 'windows7':
-        from synthetic_scenes.minesweeper.styles.windows7 import revealed_gradient_colors, highlight_multiplier
-        explicit = palette.model_copy(update={'revealed_dark': '#333333', 'revealed_light': '#777777'})
-        colors = revealed_surface_colors(style, explicit)
-        assert '#333333' in colors and '#777777' in colors
-        assert revealed_gradient_colors('#333333', highlight_multiplier(explicit.revealed))[0] in colors
-        assert revealed_gradient_colors('#777777', highlight_multiplier(explicit.revealed))[0] in colors
-
-
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
 @pytest.mark.parametrize('design', ['naval', 'rounded_spikes', 'cartoon_bomb', 'circle', 'outline', 'gear', 'shaded', 'flower'])
 def test_explosion_renderer_geometry_and_default(style, design):
@@ -213,13 +169,6 @@ def test_legacy_explosion_renderer_compatibility(style):
     assert baseline.size == image.size
     for key in ('boxes', 'x_edges', 'y_edges', 'cell_boxes', 'cell_states', 'opened_surfaces'):
         assert after[key] == before[key]
-
-
-def test_oklab_chromatic_separation_with_similar_luminance():
-    from synthetic_scenes.minesweeper.color_sampling import oklab_color_distance, relative_luminance
-    red, green = '#ff0000', '#009500'
-    assert abs(relative_luminance(red) - relative_luminance(green)) < .01
-    assert oklab_color_distance(red, green) > .1
 
 
 def test_wrong_flag_cross_geometry_and_order(monkeypatch):

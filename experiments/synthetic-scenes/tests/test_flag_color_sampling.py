@@ -12,14 +12,12 @@ def test_renderer_uses_sampled_flag_roles_without_geometry_change(style, design)
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper.board import CellState, generate_game
     from synthetic_scenes.minesweeper.color_sampling import sample_auxiliary_colors
-    from synthetic_scenes.minesweeper.contrast import flagged_surface_spans
     from synthetic_scenes.minesweeper.renderer import render_board
 
     game = generate_game(rows=2, columns=2, mine_count=0, seed=42)
     cells = np.array([[CellState.HIDDEN, CellState.FLAG], [CellState.REVEALED_EMPTY, CellState.FLAG]])
     primary = BoardPalette(covered='#c0c0c0', revealed='#eeeeee')
     palette = sample_auxiliary_colors(style, primary, Random(42))
-    spans = flagged_surface_spans(style, palette)
     from synthetic_scenes.minesweeper.flag_color_sampling import flagged_surface_color
     from synthetic_scenes.minesweeper.renderer import STYLES
     resolved = STYLES[style].resolve_palette(palette) if style == 'microsoft' else None
@@ -41,14 +39,12 @@ def test_flag_transforms_and_surface_options_preserve_geometry(style, elevated):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper.board import CellState, generate_game
     from synthetic_scenes.minesweeper.color_sampling import sample_auxiliary_colors
-    from synthetic_scenes.minesweeper.contrast import flagged_surface_spans
     from synthetic_scenes.minesweeper.renderer import render_board
 
     game = generate_game(rows=1, columns=3, mine_count=0, seed=5)
     cells = np.array([[CellState.HIDDEN, CellState.FLAG, CellState.REVEALED_EMPTY]])
     primary = BoardPalette(covered='#c0c0c0', revealed='#eeeeee')
     palette = sample_auxiliary_colors(style, primary, Random(42))
-    spans = flagged_surface_spans(style, palette)
     from synthetic_scenes.minesweeper.flag_color_sampling import flagged_surface_color
     from synthetic_scenes.minesweeper.renderer import STYLES
     resolved = STYLES[style].resolve_palette(palette) if style == 'microsoft' else None

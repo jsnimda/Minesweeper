@@ -1,78 +1,18 @@
-"""Tests for inventory-based digit sampling and retained shared adaptation."""
+"""Tests for inventory-based digit sampling."""
 
-from colorsys import rgb_to_hls
 from random import Random
 import re
 
 import pytest
 
-from synthetic_scenes.minesweeper.color_sampling import relative_luminance, foreground_colors, limit_foreground_luminance
+from synthetic_scenes.minesweeper.color_sampling import foreground_colors, limit_foreground_luminance
 from synthetic_scenes.minesweeper.color_palettes import DARK_COLORS, LIGHT_COLORS
-from synthetic_scenes.minesweeper.contrast import feasible_luminance_ranges, minimum_contrast
 from synthetic_scenes.minesweeper.digit_color_sampling import (
     DIGIT_COLOR_MODE_WEIGHTS, DARK_CONVENTIONAL_DIGIT_PALETTES, LIGHT_CONVENTIONAL_DIGIT_PALETTES,
-    DigitColorAdaptationError, adapt_digit_color, sample_digit_palette,
+    sample_digit_palette,
     sample_conventional_digit_palette, sample_monochrome_digit_palette, sample_multicolor_digit_palette,
 )
 from synthetic_scenes.minesweeper.digit_palettes import DIGIT_COLORS, GOOGLE_COLORS, MICROSOFT_COLORS
-
-
-def hls(color):
-    return rgb_to_hls(*(channel / 255 for channel in bytes.fromhex(color[1:])))
-
-
-def test_valid_colors_remain_exact_and_achromatic_adaptation():
-    assert adapt_digit_color('#0000FF', ((1.0, 1.0),)) == '#0000FF'
-    assert adapt_digit_color('#ffffff', ((1.0, 1.0),)) == '#949494'
-    assert adapt_digit_color('#000000', ((0.0, 0.0),)) == '#5a5a5a'
-    assert adapt_digit_color('#808080', ((0.0, 0.0),)) == '#808080'
-
-
-def test_adaptation_selects_closer_lightness_not_fixed_direction():
-    background = ((0.2, 0.2),)
-    lighter = adapt_digit_color('#888888', background)
-    darker = adapt_digit_color('#666666', background)
-    assert hls(lighter)[1] > hls('#888888')[1]
-    assert hls(darker)[1] < hls('#666666')[1]
-    assert minimum_contrast(lighter, background) >= 3
-    assert minimum_contrast(darker, background) >= 3
-
-
-def test_chromatic_adaptation_preserves_hue_and_saturation_to_quantization():
-    original = '#aa4466'
-    result = adapt_digit_color(original, ((0.05, 0.05),))
-    assert minimum_contrast(result, ((0.05, 0.05),)) >= 3
-    h1, _, s1 = hls(original)
-    h2, _, s2 = hls(result)
-    assert h2 == pytest.approx(h1, abs=0.01)
-    assert s2 == pytest.approx(s1, abs=0.02)
-    assert adapt_digit_color(original, ((0.05, 0.05),)) == result
-
-
-def test_intermediate_feasible_ranges_and_quantization():
-    spans = ((0.01, 0.01), (0.9, 0.9))
-    assert feasible_luminance_ranges(spans, 3)
-    result = adapt_digit_color('#000000', spans)
-    assert 0.13 <= relative_luminance(result) <= 0.95 / 3 - 0.05
-    assert minimum_contrast(result, spans) >= 3
-    # White's nearest continuous boundary is #959595, which quantizes above
-    # the allowed luminance. The next gray is the valid #949494.
-    assert minimum_contrast('#959595', ((1.0, 1.0),)) < 3
-    assert adapt_digit_color('#ffffff', ((1.0, 1.0),)) == '#949494'
-
-
-def test_singleton_and_incompatible_backgrounds():
-    assert adapt_digit_color('#ff0000', ((0.0, 0.0),), 21) == '#ffffff'
-    assert adapt_digit_color('#ff0000', ((1.0, 1.0),), 21) == '#000000'
-    with pytest.raises(DigitColorAdaptationError, match='No feasible'):
-        adapt_digit_color('#ff0000', ((0.0, 1.0),))
-    # This narrow feasible interval falls between adjacent 8-bit grays.
-    spans = ((0.0, 0.0), (0.4001, 0.4001))
-    assert feasible_luminance_ranges(spans, 3)
-    with pytest.raises(DigitColorAdaptationError, match='No quantized'):
-        adapt_digit_color('#808080', spans)
-
-
 
 
 def test_foreground_selection_uses_relative_luminance(monkeypatch):

@@ -8,7 +8,7 @@ from synthetic_scenes.minesweeper.color_sampling import contrast_ratio, mix_rgb,
 from synthetic_scenes.minesweeper.color_palettes import DARK_COLORS, LIGHT_COLORS
 from synthetic_scenes.minesweeper.mine_color_sampling import (
     MINE_COLOR_MODE_WEIGHTS, DARK_CONVENTIONAL_MINE_COLORS, LIGHT_CONVENTIONAL_MINE_COLORS,
-    MINE_MIN_CONTRAST, MINE_DESIGNS, mine_color_is_valid, sample_mine_color, structural_mine_spans,
+    MINE_DESIGNS, sample_mine_color,
 )
 from synthetic_scenes.minesweeper.mine_colors import (
     CONVENTIONAL_MINE_COLORS, MINE_DECORATIVE_MIX, mine_decorative_color, shaded_mine_colors, flower_petal_edge, legacy_metal_colors,
@@ -24,14 +24,10 @@ def test_decorative_and_structural_derivations():
 
 
 
-def test_conventional_sources_and_structural_analysis():
+def test_conventional_sources():
     assert MINE_COLOR_MODE_WEIGHTS == {'conventional': .5, 'custom': .5}
     assert len(CONVENTIONAL_MINE_COLORS) == len({color.lower() for color in CONVENTIONAL_MINE_COLORS}) == 8
     assert len(DARK_CONVENTIONAL_MINE_COLORS) == 6 and len(LIGHT_CONVENTIONAL_MINE_COLORS) == 4
-    assert MINE_MIN_CONTRAST == 2.5
-    assert len(structural_mine_spans('#777777', design='shaded')) == 2
-    assert len(structural_mine_spans('#777777', style='windows7')) == 3
-    assert not mine_color_is_valid('#999999', ((1, 1),), design='shaded')
 
 
 class FixedRandom:
@@ -184,14 +180,3 @@ def test_mine_renderer_preserves_geometry_and_default(style, design):
     for key in ('boxes', 'x_edges', 'y_edges', 'cell_boxes', 'cell_states', 'opened_surfaces'):
         assert new[key] == old[key]
     assert new['style_parameters']['effective_palette']['symbol_overrides']['mine_body'] == '#224466'
-
-
-
-
-def test_ordinary_mine_sampling_does_not_use_legacy_validation(monkeypatch):
-    from synthetic_scenes.minesweeper import mine_color_sampling as sampling
-    def fail(*args, **kwargs):
-        raise AssertionError('ordinary sampling must not validate contrast')
-    monkeypatch.setattr(sampling, 'mine_color_is_valid', fail)
-    for mode in ('conventional', 'custom'):
-        sample_mine_color('#eeeeee', FixedRandom(mode))
