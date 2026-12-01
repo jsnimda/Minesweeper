@@ -8,7 +8,7 @@ from .drawing import circle, color, flag, line, mine, mix, polygon, rounded_rect
 from .flag_palettes import CLASSIC_FLAG, WINDOWS7_FLAG, GOOGLE_FLAG, MICROSOFT_FLAG
 from .mine_colors import (
     CLASSIC_MINE_BODY, MICROSOFT_MINE_BODY, GOOGLE_MINE_BODY, METAL_MINE_BODY,
-    mine_decorative_color, shaded_mine_colors, legacy_metal_colors,
+    MINE_DECORATIVE_MIX, shaded_mine_colors, legacy_metal_colors,
 )
 from .independent_symbols import draw_flower, draw_independent_flag, draw_independent_mine
 
@@ -71,12 +71,12 @@ def _metal_mine(canvas, x, y, size, body, *, independent=False):
     ))
     canvas.drawCircle(cx, cy, .245*size, paint)
     circle(canvas, cx-.09*size, cy-.10*size, .045*size,
-           mine_decorative_color(body) if independent and body is not None else '#ffffff')
+           mix(body, '#ffffff', MINE_DECORATIVE_MIX) if independent and body is not None else '#ffffff')
 
 
 def _google_mine(canvas, x, y, size, body, *, independent=False):
     circle(canvas, x + size/2, y + size/2, .25*size, body or GOOGLE_MINE_BODY)
-    glint = '#777777' if body is None else (mine_decorative_color(body) if independent else mix(body, '#ffffff', .25))
+    glint = '#777777' if body is None else (mix(body, '#ffffff', MINE_DECORATIVE_MIX) if independent else mix(body, '#ffffff', .25))
     circle(canvas, x + .43*size, y + .42*size, .07*size, glint)
 
 

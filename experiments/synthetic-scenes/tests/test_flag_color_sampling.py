@@ -32,7 +32,7 @@ def test_constants_and_production_sources():
     assert CONVENTIONAL_FLAG_PALETTES == (CLASSIC_FLAG, WINDOWS7_FLAG, GOOGLE_FLAG, MICROSOFT_FLAG,
                                           SWALLOWTAIL_FLAG, WAVING_FLAG, INDEPENDENT_FLAG)
     assert len(set(CONVENTIONAL_FLAG_PALETTES)) == 7
-    assert FLAG_COLOR_MODE_WEIGHTS == {'conventional': .5, 'generated': .5}
+    assert FLAG_COLOR_MODE_WEIGHTS == {'conventional': .4, 'monochrome': .3, 'two_color': .3}
     assert FLAG_COLOR_RELATIONSHIP_WEIGHTS == {'monochrome': .25, 'related': .25, 'independent': .5}
     assert FLAG_SATURATION_WEIGHTS == {'neutral': .2, 'muted': .3, 'colorful': .5}
     assert FLAG_SATURATION_RANGES == {'neutral': (0, .12), 'muted': (.12, .45), 'colorful': (.45, 1)}
@@ -96,8 +96,6 @@ def test_related_generation_uses_shared_sampled_hue(monkeypatch):
 def test_failures_and_bounded_retries(monkeypatch):
     from synthetic_scenes.minesweeper import flag_color_sampling as sampling
 
-    with pytest.raises(FlagColorSamplingError, match='No feasible'):
-        sample_flag_colors(((0.0, 1.0),), Random(1), mode='generated')
     with pytest.raises(ValueError):
         sample_generated_flag_colors(((0.8, 0.8),), Random(1), relationship='other')
     calls = []
@@ -133,7 +131,11 @@ def test_renderer_uses_sampled_flag_roles_without_geometry_change(style, design)
     primary = BoardPalette(covered='#c0c0c0', revealed='#eeeeee')
     palette = sample_auxiliary_colors(style, primary, Random(42))
     spans = flagged_surface_spans(style, palette)
-    roles = sample_generated_flag_colors(spans, Random(12), design=design, relationship='monochrome')
+    from synthetic_scenes.minesweeper.flag_color_sampling import flagged_surface_color
+    from synthetic_scenes.minesweeper.renderer import STYLES
+    resolved = STYLES[style].resolve_palette(palette) if style == 'microsoft' else None
+    background = flagged_surface_color(style, palette.covered, resolved_palette=resolved)
+    roles = sample_flag_colors(background, Random(12), design=design)
     actual = palette.model_copy(update=roles)
     options = {'style': style, 'visible_cells': cells, 'flag_design': design}
     baseline, old = render_board(game, palette_override=palette, **options)
@@ -168,7 +170,11 @@ def test_flag_transforms_and_surface_options_preserve_geometry(style, elevated):
     primary = BoardPalette(covered='#c0c0c0', revealed='#eeeeee')
     palette = sample_auxiliary_colors(style, primary, Random(42))
     spans = flagged_surface_spans(style, palette)
-    roles = sample_generated_flag_colors(spans, Random(9), relationship='monochrome')
+    from synthetic_scenes.minesweeper.flag_color_sampling import flagged_surface_color
+    from synthetic_scenes.minesweeper.renderer import STYLES
+    resolved = STYLES[style].resolve_palette(palette) if style == 'microsoft' else None
+    background = flagged_surface_color(style, palette.covered, resolved_palette=resolved)
+    roles = sample_flag_colors(background, Random(9), design='waving')
     options = dict(style=style, visible_cells=cells, flag_design='waving',
                    flag_sx=.85, flag_sy=.9, flag_dx=.05, flag_dy=-.03, flag_rotation=10,
                    microsoft_elevation=elevated, windows7_lighting_style='radial')
@@ -176,7 +182,6 @@ def test_flag_transforms_and_surface_options_preserve_geometry(style, elevated):
     image, result = render_board(game, palette_override=palette.model_copy(update=roles), **options)
     assert image.size == baseline.size
     assert all(result[key] == original[key] for key in ('boxes', 'x_edges', 'y_edges', 'cell_boxes', 'cell_states'))
-    assert_valid(roles, spans, two_color=False)
 
 
 def test_empty_constraints_preserve_existing_seeded_behavior():

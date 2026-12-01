@@ -1,11 +1,13 @@
-"""Contrast-aware flag fill and ink sampling for ordinary flagged surfaces."""
+"""Inventory-based ordinary flags and transitional compound-flag helpers."""
 
 from bisect import bisect_left, bisect_right
 from colorsys import rgb_to_hls
 from collections.abc import Iterable
 from random import Random
 
-from .color_sampling import contrast_ratio, relative_luminance
+from .color_sampling import contrast_ratio, foreground_colors, limit_foreground_luminance, relative_luminance
+from .color_palettes import LIGHT_COLORS
+from .color_perturbation import perturb_color, perturb_palette
 from .contrast import feasible_luminance_ranges, minimum_contrast
 from .digit_color_sampling import (
     DigitColorAdaptationError, _feasible_lightness_regions, _lightness_transitions,
@@ -14,7 +16,24 @@ from .digit_color_sampling import (
 from .flag_palettes import CONVENTIONAL_FLAG_PALETTES
 
 
-FLAG_COLOR_MODE_WEIGHTS = {'conventional': 0.50, 'generated': 0.50}
+FLAG_COLOR_MODE_WEIGHTS = {'conventional': 0.40, 'monochrome': 0.30, 'two_color': 0.30}
+OUTLINE_FLAG_COLOR_MODE_WEIGHTS = {'conventional': 0.50, 'custom': 0.50}
+
+# Sampling-only variants; renderer palettes in flag_palettes remain unchanged.
+DARK_CONVENTIONAL_FLAG_PALETTES = (
+    ('#982b35', '#202020'), ('#92232d', '#304f70'), ('#952a24', '#61221e'),
+    ('#982638', '#343b42'), ('#8d2020', '#202020'), ('#942525', '#202020'),
+    ('#932e36', '#202020'),
+)
+LIGHT_CONVENTIONAL_FLAG_PALETTES = (
+    ('#f8b4b4', '#eeeeee'), ('#f5b8bb', '#a9d2fa'), ('#f5bab4', '#e9dfe5'),
+    ('#f2b6c3', '#dfe3e8'), ('#f3b0b0', '#eeeeee'), ('#f6b5b5', '#eeeeee'),
+    ('#f1b6ba', '#eeeeee'),
+)
+DARK_CONVENTIONAL_FLAG_INKS = tuple(dict.fromkeys(
+    (*(ink for _, ink in DARK_CONVENTIONAL_FLAG_PALETTES), '#333333')
+))
+LIGHT_CONVENTIONAL_FLAG_INKS = tuple(dict.fromkeys(ink for _, ink in LIGHT_CONVENTIONAL_FLAG_PALETTES))
 FLAG_COLOR_RELATIONSHIP_WEIGHTS = {'monochrome': 0.25, 'related': 0.25, 'independent': 0.50}
 FLAG_SATURATION_WEIGHTS = {'neutral': 0.20, 'muted': 0.30, 'colorful': 0.50}
 FLAG_SATURATION_RANGES = {'neutral': (0.00, 0.12), 'muted': (0.12, 0.45), 'colorful': (0.45, 1.00)}
@@ -29,6 +48,8 @@ class FlagColorSamplingError(DigitColorAdaptationError):
     """A flag color request cannot meet the required contrast constraints."""
 
 
+
+# Legacy constrained helpers below remain in use by the Windows 7 compound path.
 def _additional_constraints(additional_constraints):
     """Normalize immutable (background intervals, minimum contrast) groups."""
     if additional_constraints is None:
@@ -251,19 +272,41 @@ def sample_generated_flag_colors(background_spans, rng: Random, *, design: str |
     raise FlagColorSamplingError('Could not sample a compatible flag color relationship')
 
 
-def sample_flag_colors(background_spans, rng: Random, *, design: str | None = None, mode: str | None = None,
-                       relationship: str | None = None, fill_saturation_category: str | None = None,
-                       ink_saturation_category: str | None = None, additional_constraints=()):
-    """Sample conventional or generated flag roles without changing the palette."""
-    if mode is None:
-        mode = _weighted(rng, FLAG_COLOR_MODE_WEIGHTS)
+def flagged_surface_color(style: str, covered_color: str, *, resolved_palette: dict | None = None) -> str:
+    """Use the renderer-resolved Microsoft flag center, or the covered primary."""
+    if style == 'microsoft':
+        if resolved_palette is not None:
+            return resolved_palette['flag_center']
+        from .styles.microsoft import FLAG_DEFAULT
+        return FLAG_DEFAULT[0]
+    return covered_color
+
+
+def sample_flag_colors(flagged_color: str, rng: Random, *, design: str | None = None) -> dict[str, str]:
+    """Sample consumed flag roles for the finalized primary flagged face."""
+    if design not in FLAG_DESIGNS:
+        raise ValueError(f'Unknown flag design: {design}')
+    inventory = foreground_colors(flagged_color)
+    group = 'light' if inventory is LIGHT_COLORS else 'dark'
+    if design == 'outline':
+        mode = _weighted(rng, OUTLINE_FLAG_COLOR_MODE_WEIGHTS)
+        if mode == 'conventional':
+            choices = LIGHT_CONVENTIONAL_FLAG_INKS if group == 'light' else DARK_CONVENTIONAL_FLAG_INKS
+        else:
+            choices = inventory
+        ink = perturb_color(rng.choice(choices), rng)
+        return {'flag_ink': limit_foreground_luminance(ink, group)}
+
+    mode = _weighted(rng, FLAG_COLOR_MODE_WEIGHTS)
+    if mode == 'monochrome':
+        color = perturb_color(rng.choice(inventory), rng)
+        color = limit_foreground_luminance(color, group)
+        return {'flag_fill': color, 'flag_ink': color}
     if mode == 'conventional':
-        return sample_conventional_flag_colors(background_spans, rng, design=design,
-                                               additional_constraints=additional_constraints)
-    if mode == 'generated':
-        return sample_generated_flag_colors(
-            background_spans, rng, design=design, relationship=relationship,
-            fill_saturation_category=fill_saturation_category, ink_saturation_category=ink_saturation_category,
-            additional_constraints=additional_constraints,
-        )
-    raise ValueError(f'Unknown flag color mode: {mode}')
+        pairs = LIGHT_CONVENTIONAL_FLAG_PALETTES if group == 'light' else DARK_CONVENTIONAL_FLAG_PALETTES
+        pair = rng.choice(pairs)
+    else:
+        pair = rng.sample(inventory, 2)
+    fill, ink = perturb_palette(pair, rng)
+    return {'flag_fill': limit_foreground_luminance(fill, group),
+            'flag_ink': limit_foreground_luminance(ink, group)}

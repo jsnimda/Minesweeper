@@ -8,7 +8,7 @@ from .drawing import circle, color, mix
 from .flag_palettes import CLASSIC_FLAG, SWALLOWTAIL_FLAG, WAVING_FLAG, INDEPENDENT_FLAG, OUTLINE_FLAG_INK
 from .mine_colors import (
     NAVAL_MINE_BODY, ROUNDED_MINE_BODY, OUTLINE_MINE_BODY,
-    mine_decorative_color, flower_petal_edge,
+    MINE_DECORATIVE_MIX, mine_decorative_color, flower_petal_edge,
 )
 
 
@@ -173,14 +173,14 @@ def _mine_geometry(design, stroke_width, body):
             ])
             parts.append(_fill(spike, body or "#333333"))
         parts.append(_fill(_circle(48, 48, 23), body or NAVAL_MINE_BODY))
-        parts.append(_fill(_circle(39, 38, 5), mine_decorative_color(body) if body is not None else "#FFFFFF"))
+        parts.append(_fill(_circle(39, 38, 5), mix(body, "#ffffff", MINE_DECORATIVE_MIX) if body is not None else "#FFFFFF"))
     elif design == "rounded_spikes":
         for index in range(8):
             angle = index * math.tau / 8
             tip = (48 + .33 * 96 * math.cos(angle), 48 + .33 * 96 * math.sin(angle))
             parts.append(_stroke(_path([(48, 48), tip], close=False), ink, .092 * 96))
         parts.append(_fill(_circle(48, 48, .24 * 96), ink))
-        parts.append(_fill(_circle(.43 * 96, .42 * 96, .041 * 96), mine_decorative_color(body) if body is not None else "#E2EDF3"))
+        parts.append(_fill(_circle(.43 * 96, .42 * 96, .041 * 96), mix(body, "#ffffff", MINE_DECORATIVE_MIX) if body is not None else "#E2EDF3"))
     elif design == "cartoon_bomb":
         parts.append(_fill(_circle(43, 54, 25), body or NAVAL_MINE_BODY))
         socket = _rect(48, 25, 13, 9, 2)
@@ -194,7 +194,7 @@ def _mine_geometry(design, stroke_width, body):
         parts.append(_stroke(fuse, body or "#333333", width))
         parts.append(_stroke(_path([(76, 13), (76, 27)], close=False), "#E88C11", 3))
         parts.append(_stroke(_path([(69, 20), (83, 20)], close=False), "#E88C11", 3))
-        parts.append(_fill(_circle(33, 44, 6), mine_decorative_color(body) if body is not None else "#EEEEEE"))
+        parts.append(_fill(_circle(33, 44, 6), mix(body, "#ffffff", MINE_DECORATIVE_MIX) if body is not None else "#EEEEEE"))
     elif design == "outline":
         ink = body or OUTLINE_MINE_BODY
         parts.append(_stroke(_circle(48, 48, 23), ink, width))
