@@ -31,3 +31,23 @@ def test_windows7_display_layout_and_grid(theme, zoom):
     assert image.crop(meta["boxes"]["grid"]).tobytes() == grid.tobytes()
     gx, gy = layout["grid_origin"]
     assert meta["cell_boxes"][0][0] == (gx, gy, gx + grid.width // 3, gy + grid.height // 2)
+
+
+def test_display_uses_regular_weight():
+    from synthetic_scenes.minesweeper.fonts import resolved_weight
+    assert resolved_weight(_display_font(100).getTypeface()) == 400
+
+
+@pytest.mark.parametrize("theme,inner_rim", [
+    ("blue", (38, 62, 101)),
+    ("green", (41, 75, 48)),
+])
+def test_display_theme_inner_rim(theme, inner_rim):
+    import skia
+    from synthetic_scenes.image_conversion import image_to_pillow
+    from synthetic_scenes.minesweeper.regions.windows7 import _draw_display
+
+    surface = skia.Surface(400, 200)
+    _draw_display(surface.getCanvas(), (0, 0, 400, 200), 125, theme)
+    image = image_to_pillow(surface.makeImageSnapshot())
+    assert image.getpixel((200, 14)) == inner_rim

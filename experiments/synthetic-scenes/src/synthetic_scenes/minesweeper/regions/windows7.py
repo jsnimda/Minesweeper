@@ -105,21 +105,36 @@ def _draw_grid_frame(canvas, grid_origin, grid_size, zoom, theme):
 def layout(grid_size, cell_size, zoom=1.0):
     gw, gh = grid_size
     s = UI_REFERENCE * zoom
-    pad = max(scaled_measurement(4, zoom), round(.5*s))
+    side_padding = scaled_measurement(16, zoom)
+    top_padding = scaled_measurement(16, zoom)
+    grid_gap = scaled_measurement(6, zoom)
+    icon_gap = scaled_measurement(5, zoom)
+    bottom_padding = scaled_measurement(8, zoom)
+    frame = scaled_measurement(3, zoom)
     h = max(scaled_measurement(18, zoom), round(1.12*s))
-    gap = max(scaled_measurement(4, zoom), round(.25*s))
-    slots = digit_slots(grid_size,cell_size)
+    slots = digit_slots(grid_size, cell_size)
     inset = scaled_measurement(2, zoom)
     display_height = h - 2 * inset
-    cw = h + _display_width(display_height, slots)
-    minimum_width = 2*cw+4*gap
-    width = max(gw+2*pad, minimum_width)
-    gx = (width-gw)//2
-    gy = pad
-    cy = gy+gh+gap
-    height = cy+h+gap
-    return {'size': (width,height), 'grid_origin': (gx,gy), 'pad': pad, 'zoom': zoom, 'minimum_width': minimum_width,
-            'timer': box(gap,cy,cw,h), 'mine_counter': box(width-gap-cw,cy,cw,h)}
+    cw = h + icon_gap + _display_width(display_height, slots)
+    minimum_width = 2 * side_padding + 2 * cw + grid_gap
+    width = max(gw + 2 * (side_padding + frame), minimum_width)
+    gx = (width - gw) // 2
+    gy = top_padding + frame
+    control_left = max(side_padding, gx - frame)
+    control_right = width - control_left
+    # A narrow grid cannot anchor both groups without overlap.
+    if control_right - control_left < 2 * cw + grid_gap:
+        control_left = side_padding
+        control_right = width - side_padding
+    cy = gy + gh + frame + grid_gap
+    height = cy + h + bottom_padding
+    return {
+        "size": (width, height), "grid_origin": (gx, gy), "pad": side_padding,
+        "zoom": zoom, "minimum_width": minimum_width, "icon_gap": icon_gap,
+        "timer": box(control_left, cy, cw, h),
+        "mine_counter": box(control_right - cw, cy, cw, h),
+    }
+
 
 
 def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, rows, columns):
@@ -133,7 +148,7 @@ def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, 
         x,y,r,b = layout[kind]
         icon_left = kind == 'timer'
         h0 = b-y
-        dx1,dx2 = (x+h0,r) if icon_left else (x,r-h0)
+        dx1,dx2 = (x+h0+layout["icon_gap"],r) if icon_left else (x,r-h0-layout["icon_gap"])
         inset = scaled_measurement(2, layout['zoom'])
         _draw_display(canvas, (dx1, y + inset, dx2, b - inset), value, theme)
         if icon_left:
