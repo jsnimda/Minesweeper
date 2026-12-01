@@ -3,12 +3,11 @@ import math
 
 import skia
 
-from ..controls import clock
-from ..symbols import draw_mine
 from ..drawing import color, font_for, text
 from ..drawing import gradient, rect
 from ..geometry import scaled_measurement
 from . import box, digit_slots
+from .windows7_icons import draw_control_icon
 
 UI_REFERENCE = 24
 DISPLAY_FONT = "Arimo"
@@ -97,6 +96,7 @@ def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, 
         inset = scaled_measurement(2, layout['zoom'])
         _draw_display(canvas, (dx1, y + inset, dx2, b - inset), value, theme)
         if icon_left:
-            clock(canvas, x, y, h0, "#608ba5")
+            draw_control_icon(canvas, (x, y, x + h0, b), "clock")
         else:
-            draw_mine(canvas, r - h0, y, h0, "windows7", variant)
+            kind = "flower" if variant == "flower" else "mine"
+            draw_control_icon(canvas, (r - h0, y, r, b), kind)
