@@ -105,7 +105,7 @@ def test_scene_zoom_annotations_and_requested_spec(style, mode):
     if mode == 'desktop':
         layout = resolved['layout'][0]
         x, y, r, b = layout['box']
-        measurement_options = {"remaining": 3} if style == "google" else {}
+        measurement_options = {"remaining": 3} if style in ("google", "rounded") else {}
         content = measure_game_region(4, 5, style, 20, 1.5, **measurement_options)
         window, offset = window_geometry(content, style='modern')
         assert (r-x, b-y) == window

@@ -93,7 +93,8 @@ def test_other_styles_do_not_use_microsoft_face(style, monkeypatch):
     monkeypatch.setattr(microsoft, "draw_face", unexpected)
     game = generate_game(rows=3, columns=3, mine_count=1, status="new", seed=42)
     image, meta = render_game_region(game, style=style, cell_size=24)
-    assert image.size == measure_game_region(3, 3, style, 24)
+    measurement_options = {"remaining": 1} if style == "rounded" else {}
+    assert image.size == measure_game_region(3, 3, style, 24, **measurement_options)
     assert meta["boxes"]["grid"][2] > meta["boxes"]["grid"][0]
 
 

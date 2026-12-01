@@ -59,7 +59,7 @@ def test_combined_scale_and_physical_annotations(style, scale, zoom):
     assert board['requested_effective_scale'] == scale * zoom
     assert parameters['cell_size'] == max(8, round(17 * zoom * scale))
     assert parameters['pitch_x'] == parameters['pitch_y'] == parameters['cell_size'] + parameters['gap']
-    measurement_options = {"remaining": 2} if style == "google" else {}
+    measurement_options = {"remaining": 2} if style in ("google", "rounded") else {}
     content_size = measure_game_region(4, 5, style, 17, zoom * scale, **measurement_options)
     complete, offset = window_geometry(content_size, style='modern', scale=scale)
     x, y, right, bottom = board['window_box']

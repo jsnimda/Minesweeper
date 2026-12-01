@@ -83,6 +83,14 @@ def test_rounded_default_matches_previous_operations(monkeypatch):
     assert previous.tobytes() == image.tobytes() and result == reference
 
 
+def test_rounded_gap_ratio_is_independent_of_microsoft_gap_ratio():
+    from synthetic_scenes.minesweeper.geometry import cell_gap
+
+    assert cell_gap("rounded", 32, rounded_gap_ratio=.25, microsoft_gap_ratio=.09) == 8
+    assert cell_gap("rounded", 32, rounded_gap_ratio=.25, microsoft_gap_ratio=.2) == 8
+    assert cell_gap("microsoft", 32, rounded_gap_ratio=.25, microsoft_gap_ratio=.2) == 6
+
+
 @pytest.mark.parametrize('size,ratio', [(8, .04), (13, .12), (32, .25)])
 @pytest.mark.parametrize('opened', [False, True])
 def test_rounded_fractional_radius(monkeypatch, size, ratio, opened):
@@ -122,8 +130,14 @@ def test_rounded_panel_uses_custom_pitch_for_counter_capacity():
     image, meta = render_game_region(game, style='rounded', cell_size=8, rounded_gap_ratio=1.)
     layout = region_layout((136, 136), 'rounded', 8, tile_gap=8)
     assert image.size == layout['size']
+    assert image.size == measure_game_region(9, 9, 'rounded', 8, rounded_gap_ratio=1.)
+    assert meta['boxes']['grid'][2] - meta['boxes']['grid'][0] == 136
+    assert meta['style_parameters']['gap'] == 8
     assert meta['boxes']['mine_counter'] == layout['mine_counter']
     assert meta['boxes']['timer'] == layout['timer']
+    expanded = region_layout((136, 136), 'rounded', 8, tile_gap=8, remaining=-123456789)
+    assert expanded['mine_counter'][2] - expanded['mine_counter'][0] > layout['mine_counter'][2] - layout['mine_counter'][0]
+    assert expanded['mine_counter'][2] < expanded['timer'][0]
 
 
 def test_rounded_radius_and_independent_content_preserve_annotations():
@@ -159,8 +173,10 @@ def test_scene_forwarding_and_scaled_geometry(mode, style, changes):
     x, y, right, bottom = board['boxes']['grid']
     assert (right-x, bottom-y) == (5*size+4*gap, 4*size+3*gap)
     if mode == 'desktop':
+        game = generate_game(rows=4, columns=5, mine_count=2, status="active", progress=.4, seed=42)
+        remaining = int(np.count_nonzero(game["board"] == -1) - np.count_nonzero(game["flags"]))
         size_expected = measure_game_region(4, 5, style, board['resolved_cell_size'], 1.25*scale,
-                                            rounded_gap_ratio=changes.get('rounded_gap_ratio', .08))
+                                            remaining=remaining, rounded_gap_ratio=changes.get('rounded_gap_ratio', .08))
         x, y, right, bottom = board['boxes']['game_region']
         assert (right-x, bottom-y) == size_expected
 

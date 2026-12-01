@@ -96,7 +96,7 @@ def test_counter_capacity_uses_actual_cell_pitch(style):
     widths = [layout['mine_counter'][2]-layout['mine_counter'][0] for layout in layouts]
     assert widths[0] == widths[1] == widths[2]
     smaller = region_layout(measure_grid(2, 50, style, 32), style, 32)
-    if style in ('google', 'flat'):
+    if style in ('google', 'flat', 'rounded'):
         assert widths[1] == smaller['mine_counter'][2]-smaller['mine_counter'][0]
         larger = region_layout(measure_grid(2, 500, style, 32), style, 32, remaining=1000)
         assert larger['mine_counter'][2]-larger['mine_counter'][0] > widths[1]
@@ -159,7 +159,7 @@ def test_flower_variant():
         render_board(game, style='classic', mine_variant='flower')
 
 
-@pytest.mark.parametrize('style', [style for style in STYLES if style not in ('classic', 'microsoft', 'flat')])
+@pytest.mark.parametrize('style', [style for style in STYLES if style not in ('classic', 'microsoft', 'flat', 'rounded')])
 def test_oversized_timer_saturates_inside_its_box(style):
     from synthetic_scenes.minesweeper.renderer import render_game_region
 

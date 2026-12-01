@@ -51,9 +51,9 @@ def test_panel_preserves_standalone_grid_and_annotations():
     assert "reset_button" not in metadata["boxes"]
 
 
-def test_rounded_keeps_horizontal_panel():
+def test_rounded_uses_separate_pill_layout():
     layout = region_layout((72, 72), "rounded", 24)
-    assert "header" in layout
+    assert layout["pill_height"] == 32
     assert layout["mine_counter"][1] == layout["timer"][1]
     assert layout["mine_counter"][2] < layout["timer"][0]
 
