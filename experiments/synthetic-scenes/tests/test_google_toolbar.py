@@ -53,7 +53,8 @@ def test_timer_capacity_and_saturation_have_identical_layouts():
     assert layouts[0]["timer"][2] - layouts[0]["timer"][0] < layouts[1]["timer"][2] - layouts[1]["timer"][0]
 
 
-def test_numeric_ink_starts_after_each_icon_gap(monkeypatch):
+@pytest.mark.parametrize("remaining,elapsed,expected", [(1, 0, ("1", "0")), (-12, 128, ("-12", "128")), (999, 3600, ("999", "999"))])
+def test_numeric_ink_starts_after_each_icon_gap(monkeypatch, remaining, elapsed, expected):
     import skia
     from synthetic_scenes.minesweeper.regions import google
 
@@ -66,13 +67,14 @@ def test_numeric_ink_starts_after_each_icon_gap(monkeypatch):
         def drawString(self, value, x, y, font, paint):
             bounds = skia.Rect()
             font.measureText(value, bounds=bounds)
-            captured.append((value, x + bounds.left()))
+            captured.append((value, x + bounds.left(), paint.getColor()))
 
     monkeypatch.setattr(google, "draw_icon", lambda *args, **kwargs: None)
-    layout = region_layout((24, 24), "google", 8, remaining=1, elapsed=0)
-    google.draw(Canvas(), layout, (24, 24), "default", "classic", "new", 1, 0, 3, 3)
-    for (value, left), name in zip(captured, ("mine_counter", "timer")):
-        assert value in ("1", "0")
+    layout = region_layout((24, 24), "google", 8, remaining=remaining, elapsed=elapsed)
+    google.draw(Canvas(), layout, (24, 24), "default", "classic", "active", remaining, elapsed, 3, 3)
+    for (value, left, ink), name, expected_value in zip(captured, ("mine_counter", "timer"), expected):
+        assert value == expected_value
+        assert ink == skia.ColorWHITE
         assert left == pytest.approx(layout[name][0] + layout["icon_size"] + layout["icon_gap"])
 
 
@@ -88,3 +90,47 @@ def test_panel_grid_and_annotations():
     gx, gy = layout["grid_origin"]
     assert meta["cell_boxes"][0][0] == tuple(v + (gx if i % 2 == 0 else gy)
                                                for i, v in enumerate(grid_meta["cell_boxes"][0][0]))
+
+
+def test_board_palette_does_not_change_toolbar():
+    game = generate_game(rows=3, columns=3, mine_count=1, status="new", seed=42)
+    default, metadata = render_game_region(game, style="google", cell_size=24)
+    custom, custom_metadata = render_game_region(
+        game, style="google", cell_size=24,
+        palette_override={"covered": "#36485B", "revealed": "#7C8A94"},
+    )
+    assert metadata["boxes"] == custom_metadata["boxes"]
+    header = metadata["boxes"]["grid"][1]
+    assert default.crop((0, 0, default.width, header)).tobytes() == custom.crop(
+        (0, 0, custom.width, header)
+    ).tobytes()
+
+
+def test_desktop_fitting_with_saturated_timer():
+    from synthetic_scenes.desktop_rendering.generic_window import window_geometry
+    from synthetic_scenes.render import render_scene
+
+    request = {
+        "mode": "desktop", "seed": 7, "screen": {"width": 400, "height": 320},
+        "desktop": {"shell": "taskbar", "style": "modern", "color_scheme": "light"},
+        "wallpaper": {"category": "procedural", "seed": 2},
+        "windows": [{"type": "minesweeper", "content": {
+            "rows": 4, "columns": 5, "mine_count": 1, "status": "active",
+            "progress": .01, "seed": 4, "elapsed_seconds": 3600,
+            "appearance": {"style": "google", "cell_size": 64, "zoom": 1.5},
+        }}],
+    }
+    _, resolved, annotations = render_scene(request, details=["scene", "cell"])
+    board = annotations["boards"][0]
+    cell = board["resolved_cell_size"]
+    assert cell < 64 and board["style_parameters"]["zoom"] == 1.5
+    # With one mine and 1% progress the generated flag budget is zero.
+    content = measure_game_region(4, 5, "google", cell, 1.5, remaining=1, elapsed=3600)
+    window, offset = window_geometry(content, style="modern")
+    x, y, right, bottom = resolved["layout"][0]["box"]
+    assert (right - x, bottom - y) == window
+    assert board["boxes"]["game_region"] == (x + offset[0], y + offset[1],
+                                               x + offset[0] + content[0], y + offset[1] + content[1])
+    gx, gy = board["grid_origin"]
+    size = effective_cell_size(cell, 1.5)
+    assert board["cell_boxes"][0][0] == (gx, gy, gx + size, gy + size)
