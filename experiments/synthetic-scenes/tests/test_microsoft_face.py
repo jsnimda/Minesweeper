@@ -1,0 +1,88 @@
+"""Microsoft face expressions and sidebar integration."""
+import numpy as np
+import pytest
+import skia
+
+from synthetic_scenes.image_conversion import image_to_pillow
+from synthetic_scenes.minesweeper.board import generate_game
+from synthetic_scenes.minesweeper.geometry import measure_game_region, region_layout, effective_cell_size
+from synthetic_scenes.minesweeper.regions.microsoft_face import draw_face
+from synthetic_scenes.minesweeper.renderer import render_game_region
+
+
+def face_image(status, size=240):
+    surface = skia.Surface(size, size)
+    surface.getCanvas().clear(skia.ColorWHITE)
+    draw_face(surface.getCanvas(), (0, 0, size, size), status)
+    return image_to_pillow(surface.makeImageSnapshot())
+
+
+def test_distinct_expressions_and_shared_surface():
+    faces = {status: face_image(status) for status in ("new", "active", "won", "lost")}
+    assert len({image.tobytes() for image in faces.values()}) == 4
+    assert len({image.getpixel((120, 45)) for image in faces.values()}) == 1
+    for image in faces.values():
+        pixels = np.asarray(image)
+        assert np.all(pixels[:20] == 255)
+        assert np.all(pixels[-20:] == 255)
+        assert np.all(pixels[:, :20] == 255)
+        assert np.all(pixels[:, -20:] == 255)
+
+
+
+def test_won_uses_stars_and_active_mouth():
+    active = np.asarray(face_image("active"))
+    won = np.asarray(face_image("won"))
+    # The stars end above the mouth, which uses identical construction.
+    assert np.array_equal(active[130:194, 60:180], won[130:194, 60:180])
+    assert np.any(active[60:124, 50:190] != won[60:124, 50:190])
+    # Both highlights and a dark star interior lie at the supplied reference coordinates.
+    for x in (39, 75):
+        assert tuple(won[86, x * 2]) == (255, 235, 162)
+    for x in (42, 78):
+        assert tuple(won[94, x * 2]) == (154, 75, 18)
+
+
+@pytest.mark.parametrize("status", ["new", "active", "won", "lost"])
+@pytest.mark.parametrize("zoom", [.5, .75, 1.0, 1.5, 2.0])
+def test_native_face_and_panel_geometry(status, zoom, monkeypatch):
+    from synthetic_scenes.minesweeper.regions import microsoft
+
+    calls = []
+    original = microsoft.draw_face
+
+    def capture(canvas, bounds, state):
+        calls.append((bounds, state))
+        return original(canvas, bounds, state)
+
+    monkeypatch.setattr(microsoft, "draw_face", capture)
+    game = generate_game(rows=3, columns=3, mine_count=1, status=status,
+                         progress=0.0 if status == "new" else .4, seed=42)
+    image, meta = render_game_region(game, style="microsoft", cell_size=24, zoom=zoom)
+    params = meta["style_parameters"]
+    grid_size = (meta["boxes"]["grid"][2] - meta["boxes"]["grid"][0],
+                 meta["boxes"]["grid"][3] - meta["boxes"]["grid"][1])
+    layout = region_layout(grid_size, "microsoft", effective_cell_size(24, zoom), zoom,
+                           tile_gap=params["gap"])
+    assert calls == [(layout["face_box"], status)]
+    assert image.size == measure_game_region(3, 3, "microsoft", 24, zoom)
+    assert meta["boxes"]["mine_counter"] == layout["mine_counter"]
+    assert meta["boxes"]["timer"] == layout["timer"]
+    assert "reset_button" not in meta["boxes"]
+    face = layout["face_box"]
+    assert 0 <= face[0] < face[2] <= image.width and 0 <= face[1] < face[3] <= image.height
+    assert face_image(status, face[2] - face[0]).tobytes() == face_image(status, face[2] - face[0]).tobytes()
+
+
+@pytest.mark.parametrize("style", ["classic", "rounded"])
+def test_other_styles_do_not_use_microsoft_face(style, monkeypatch):
+    from synthetic_scenes.minesweeper.regions import microsoft
+
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Microsoft face used by another style")
+
+    monkeypatch.setattr(microsoft, "draw_face", unexpected)
+    game = generate_game(rows=3, columns=3, mine_count=1, status="new", seed=42)
+    image, meta = render_game_region(game, style=style, cell_size=24)
+    assert image.size == measure_game_region(3, 3, style, 24)
+    assert meta["boxes"]["grid"][2] > meta["boxes"]["grid"][0]

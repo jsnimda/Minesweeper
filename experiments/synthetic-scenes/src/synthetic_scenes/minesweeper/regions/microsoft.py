@@ -2,9 +2,10 @@
 import math
 
 from ..controls import icon_number
-from ..drawing import circle, color, font_for, rect
+from ..drawing import color, font_for, rect
 from ..geometry import cell_gap, scaled_measurement
 from . import box, digit_slots
+from .microsoft_face import draw_face
 
 
 def layout(grid_size, cell_size, zoom=1.0, *, tile_gap=None, remaining=0, elapsed=0):
@@ -49,16 +50,7 @@ def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, 
     background = {"default": "#1b2934", "blue": "#222d42", "warm": "#332d28"}[theme]
     canvas.clear(color(background))
     rect(canvas, layout["board_width"], 0, layout["sidebar_width"], height, "#20212B")
-    x, y, right, bottom = layout["face_box"]
-    size = right - x
-    cx, cy = (x + right) / 2, (y + bottom) / 2
-    circle(canvas, cx, cy, size * .39, "#ffdf31")
-    for direction in (-1, 1):
-        circle(canvas, cx + direction * size * .13, cy - size * .10, size * .04, "#222222")
-    # Provisional mouth and expression; refined in a later milestone.
-    from ..drawing import line
-    line(canvas, (cx - size * .16, cy + size * .13),
-         (cx + size * .16, cy + size * .13), "#222222", size * .04)
+    draw_face(canvas, layout["face_box"], status)
     for kind, value in (("mine_counter", remaining), ("timer", elapsed)):
         icon_number(canvas, layout[kind], value, "timer" if kind == "timer" else "mine",
                     "microsoft", variant)
