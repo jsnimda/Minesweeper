@@ -8,6 +8,7 @@ from ..image_conversion import image_to_pillow
 from .board import CellState, get_visible_cells
 from .geometry import cell_gap, effective_cell_size, measure_grid
 from .drawing import font_for, font_text, line, rect
+from .digit_palettes import DIGIT_COLORS, MICROSOFT_COLORS, GOOGLE_COLORS, STYLE_PALETTES
 from .palette import BoardPalette
 from .symbols import draw_flag, draw_mine
 from .styles import classic, flat, google, microsoft, rounded, windows7
@@ -28,22 +29,6 @@ RENDERER_IDS = {
     'google': 'google_hd',
     'flat': 'flat_hd',
     'rounded': 'rounded_hd',
-}
-DIGIT_COLORS = (
-    '#0000ff', '#008000', '#ff0000', '#000080',
-    '#800000', '#008080', '#000000', '#808080',
-)
-MICROSOFT_COLORS = (
-    '#009db8', '#698323', '#b82759', '#2858a9',
-    '#9e352b', '#007e80', '#303030', '#777777',
-)
-GOOGLE_COLORS = (
-    '#1976d2', '#388e3c', '#d32f2f', '#7b1fa2',
-    '#ff8f00', '#00838f', '#424242', '#616161',
-)
-STYLE_PALETTES = {
-    'google': GOOGLE_COLORS,
-    'microsoft': MICROSOFT_COLORS,
 }
 
 
