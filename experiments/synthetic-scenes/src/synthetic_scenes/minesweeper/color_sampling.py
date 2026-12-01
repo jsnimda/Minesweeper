@@ -396,3 +396,23 @@ def sample_auxiliary_colors(style: str, palette: BoardPalette | None, rng: Rando
                 if rng.random() < MICROSOFT_FLAG_SURFACE_TINT_PROBABILITY else 0.0)
         return derive_microsoft_colors(palette, gradient, covered_edge, revealed_edge, gap, tint)
     raise ValueError(f'Unknown style: {style}')
+
+
+def rgb_to_oklab(color: str) -> tuple[float, float, float]:
+    """Convert opaque sRGB #RRGGBB to standard OKLab coordinates."""
+    if not isinstance(color, str) or re.fullmatch(r'#[0-9a-fA-F]{6}', color) is None:
+        raise ValueError('color must be #RRGGBB')
+    red, green, blue = (linearize_srgb(value / 255) for value in bytes.fromhex(color[1:]))
+    l = 0.4122214708 * red + 0.5363325363 * green + 0.0514459929 * blue
+    m = 0.2119034982 * red + 0.6806995451 * green + 0.1073969566 * blue
+    s = 0.0883024619 * red + 0.2817188376 * green + 0.6299787005 * blue
+    l, m, s = l ** (1 / 3), m ** (1 / 3), s ** (1 / 3)
+    return (0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s)
+
+
+def oklab_color_distance(first: str, second: str) -> float:
+    """Euclidean distance in normalized OKLab space."""
+    a, b = rgb_to_oklab(first), rgb_to_oklab(second)
+    return sum((left - right) ** 2 for left, right in zip(a, b)) ** 0.5

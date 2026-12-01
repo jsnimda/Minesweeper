@@ -10,6 +10,7 @@ from .geometry import cell_gap, effective_cell_size, measure_grid
 from .drawing import font_for, font_text, line, rect
 from .digit_palettes import DIGIT_COLORS, MICROSOFT_COLORS, GOOGLE_COLORS, STYLE_PALETTES
 from .palette import BoardPalette
+from .game_state_colors import EXPLODED_FILL
 from .symbols import draw_flag, draw_mine
 from .styles import classic, flat, google, microsoft, rounded, windows7
 
@@ -60,7 +61,7 @@ def _draw_content(canvas, x, y, size, state, font, palette, mine_under_flag,
     if state == CellState.EXPLODED_MINE:
         inset = size * .04
         rect(canvas, x + inset, y + inset, size - 2*inset, size - 2*inset,
-             symbols.get('exploded_fill', '#e45b50'))
+             symbols.get('exploded_fill', EXPLODED_FILL))
 
     if 1 <= state <= 8:
         font_text(canvas, str(state), x + size/2, y + size/2, font, palette[state - 1],

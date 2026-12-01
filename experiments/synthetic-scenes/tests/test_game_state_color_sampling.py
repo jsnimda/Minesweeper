@@ -194,3 +194,204 @@ def test_generated_singleton_feasible_range():
     result = sample_generated_question_mark_color(spans, Random(19), saturation_category='colorful')
     assert result == '#ffffff'
     assert minimum_contrast(result, spans) >= QUESTION_MARK_MIN_CONTRAST
+
+
+def test_oklab_reference_values_and_distance():
+    from synthetic_scenes.minesweeper.color_sampling import rgb_to_oklab, oklab_color_distance
+
+    assert rgb_to_oklab('#000000') == pytest.approx((0, 0, 0), abs=1e-7)
+    assert rgb_to_oklab('#ffffff') == pytest.approx((1, 0, 0), abs=1e-6)
+    assert rgb_to_oklab('#ff0000') == pytest.approx((.627955, .224863, .125846), abs=1e-5)
+    assert rgb_to_oklab('#00ff00') == pytest.approx((.866440, -.233888, .179498), abs=1e-5)
+    assert rgb_to_oklab('#0000ff') == pytest.approx((.452014, -.032457, -.311528), abs=1e-5)
+    assert oklab_color_distance('#ff0000', '#ff0000') == 0
+    assert oklab_color_distance('#ff0000', '#00ff00') == oklab_color_distance('#00ff00', '#ff0000')
+    assert oklab_color_distance('#ff0000', '#00ff00') > .1
+    with pytest.raises(ValueError):
+        rgb_to_oklab('#invalid')
+
+
+@pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
+def test_revealed_representative_colors(style):
+    pytest.importorskip('skia')
+    from synthetic_scenes.minesweeper.contrast import revealed_surface_colors
+    from synthetic_scenes.minesweeper.palette import BoardPalette
+
+    default = revealed_surface_colors(style)
+    assert default and default == revealed_surface_colors(style)
+    assert len(default) == len(set(default))
+    palette = BoardPalette(covered='#777777', revealed='#dddddd')
+    custom = revealed_surface_colors(style, palette)
+    assert custom and all(len(color) == 7 and color.startswith('#') for color in custom)
+    if style == 'google':
+        explicit = palette.model_copy(update={'revealed_alt': '#aabbcc'})
+        assert revealed_surface_colors(style, explicit) == ('#dddddd', '#aabbcc')
+    if style == 'microsoft':
+        explicit = palette.model_copy(update={'revealed_rim': '#333333'})
+        colors = revealed_surface_colors(style, explicit)
+        assert colors[0] == '#dddddd' and colors[-1] == '#333333' and len(colors) == 9
+    if style == 'windows7':
+        from synthetic_scenes.minesweeper.styles.windows7 import revealed_gradient_colors, highlight_multiplier
+        explicit = palette.model_copy(update={'revealed_dark': '#333333', 'revealed_light': '#777777'})
+        colors = revealed_surface_colors(style, explicit)
+        assert '#333333' in colors and '#777777' in colors
+        assert revealed_gradient_colors('#333333', highlight_multiplier(explicit.revealed))[0] in colors
+        assert revealed_gradient_colors('#777777', highlight_multiplier(explicit.revealed))[0] in colors
+
+
+def test_explosion_constraints_and_separation():
+    from synthetic_scenes.minesweeper.game_state_color_sampling import exploded_color_is_valid
+
+    colors, spans = ('#ffffff',), ((1.0, 1.0),)
+    assert exploded_color_is_valid('#e45b50', colors, '#000000', revealed_spans=spans, design='naval')
+    assert not exploded_color_is_valid('#ffffff', colors, '#000000', revealed_spans=spans, design='naval')
+    assert not exploded_color_is_valid('#000000', colors, '#000000', revealed_spans=spans, design='naval')
+    assert not exploded_color_is_valid('#e45b50', ('#ffffff', '#e45b50'), '#000000',
+                                       revealed_spans=spans, design='naval')
+    assert not exploded_color_is_valid('#999999', colors, '#777777', revealed_spans=spans, design='shaded')
+
+
+def test_explosion_adaptation_and_no_structural_luminance_range():
+    from synthetic_scenes.minesweeper.game_state_color_sampling import (
+        EXPLODED_FILL, ExplodedColorSamplingError, adapt_exploded_color, exploded_color_is_valid,
+    )
+
+    colors, spans = ('#ffffff',), ((1.0, 1.0),)
+    assert adapt_exploded_color(EXPLODED_FILL, colors, '#000000', revealed_spans=spans, design='naval') == EXPLODED_FILL
+    result = adapt_exploded_color('#ffffff', colors, '#000000', revealed_spans=spans, design='naval')
+    assert result == adapt_exploded_color('#ffffff', colors, '#000000', revealed_spans=spans, design='naval')
+    assert exploded_color_is_valid(result, colors, '#000000', revealed_spans=spans, design='naval')
+    with pytest.raises(ExplodedColorSamplingError, match='No feasible'):
+        adapt_exploded_color('#e45b50', colors, '#000000', revealed_spans=spans, style='windows7')
+    with pytest.raises(ExplodedColorSamplingError, match='ordinary revealed'):
+        adapt_exploded_color('#e45b50', ('#000000',), '#000000', revealed_spans=((0, 0),), design='naval')
+
+
+def test_warm_hue_sampling_is_width_weighted():
+    from synthetic_scenes.minesweeper.game_state_color_sampling import _explosion_hue
+    class FixedRandom:
+        def __init__(self, value): self.value = value
+        def random(self): return self.value
+    assert _explosion_hue(FixedRandom(0), 'warm') == 0
+    assert _explosion_hue(FixedRandom(.4), 'warm') == pytest.approx(30 / 360)
+    assert _explosion_hue(FixedRandom(.8), 'warm') == pytest.approx(345 / 360)
+    assert _explosion_hue(FixedRandom(.9), 'warm') == pytest.approx(352.5 / 360)
+    assert _explosion_hue(FixedRandom(.5), 'unrestricted') == .5
+
+
+@pytest.mark.parametrize('mode', ['warm', 'unrestricted'])
+@pytest.mark.parametrize('category', ['neutral', 'muted', 'colorful'])
+def test_generated_explosion_colors_are_seeded_and_valid(mode, category):
+    from synthetic_scenes.minesweeper.game_state_color_sampling import sample_generated_exploded_color, exploded_color_is_valid
+    colors, spans = ('#ffffff',), ((1.0, 1.0),)
+    options = dict(revealed_spans=spans, mode=mode, design='naval', saturation_category=category)
+    first = sample_generated_exploded_color(colors, '#000000', Random(52), **options)
+    assert first == sample_generated_exploded_color(colors, '#000000', Random(52), **options)
+    assert exploded_color_is_valid(first, colors, '#000000', revealed_spans=spans, design='naval')
+
+
+def test_explosion_modes_and_bounded_failure(monkeypatch):
+    from synthetic_scenes.minesweeper import game_state_color_sampling as sampling
+    class FixedMode:
+        def __init__(self, mode): self.mode = mode
+        def choices(self, population, weights=None, *, k=1):
+            assert tuple(population) == tuple(sampling.EXPLODED_COLOR_MODE_WEIGHTS)
+            return [self.mode]
+    for mode in ('conventional', 'warm', 'unrestricted'):
+        name = 'sample_conventional_exploded_color' if mode == 'conventional' else 'sample_generated_exploded_color'
+        with monkeypatch.context() as patch:
+            patch.setattr(sampling, name, lambda *args, **kwargs: '#123456')
+            assert sampling.sample_exploded_color(('#ffffff',), '#000000', FixedMode(mode),
+                                                   revealed_spans=((1, 1),), design='naval') == '#123456'
+    monkeypatch.setattr(sampling, '_explosion_valid', lambda *args: False)
+    with pytest.raises(sampling.ExplodedColorSamplingError, match='Could not sample'):
+        sampling.sample_generated_exploded_color(('#ffffff',), '#000000', Random(2),
+            revealed_spans=((1, 1),), design='naval', mode='warm', saturation_category='muted')
+
+
+@pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
+@pytest.mark.parametrize('design', ['naval', 'rounded_spikes', 'cartoon_bomb', 'circle', 'outline', 'gear', 'shaded', 'flower'])
+def test_explosion_renderer_geometry_and_default(style, design):
+    pytest.importorskip('skia')
+    from synthetic_scenes.minesweeper.board import CellState, generate_game
+    from synthetic_scenes.minesweeper.palette import BoardPalette
+    from synthetic_scenes.minesweeper.renderer import render_board
+
+    game = generate_game(rows=1, columns=2, mine_count=0, seed=42)
+    cells = np.array([[CellState.MINE, CellState.EXPLODED_MINE]])
+    options = dict(style=style, visible_cells=cells, mine_design=design, mine_sx=.9, mine_rotation=10)
+    baseline, old = render_board(game, **options)
+    unchanged, same = render_board(game, palette_override=None, **options)
+    assert unchanged.tobytes() == baseline.tobytes() and same == old
+    palette = BoardPalette(covered='#777777', revealed='#eeeeee', mine_body='#111111', exploded_fill='#55aa66')
+    image, result = render_board(game, palette_override=palette, **options)
+    assert image.size == baseline.size
+    for key in ('boxes', 'x_edges', 'y_edges', 'cell_boxes', 'cell_states', 'opened_surfaces'):
+        assert result[key] == old[key]
+    assert result['style_parameters']['effective_palette']['symbol_overrides']['exploded_fill'] == '#55aa66'
+
+
+def test_explosion_fixed_hls_incompatibility_without_mode_switch():
+    from synthetic_scenes.minesweeper.game_state_color_sampling import (
+        ExplodedColorSamplingError, adapt_exploded_color,
+    )
+    # Each grayscale candidate exactly matches one representative. The mine
+    # still contrasts with the independently supplied white revealed span.
+    grays = tuple('#' + f'{level:02x}' * 3 for level in range(256))
+    with pytest.raises(ExplodedColorSamplingError, match='fixed HLS'):
+        adapt_exploded_color('#808080', grays, '#000000', revealed_spans=((1, 1),), design='naval')
+
+
+@pytest.mark.parametrize('design', ['naval', 'rounded_spikes', 'cartoon_bomb', 'circle', 'outline', 'gear', 'shaded', 'flower'])
+def test_explosion_reuses_mine_structural_spans(design):
+    from synthetic_scenes.minesweeper.mine_color_sampling import structural_mine_spans, mine_color_is_valid
+    from synthetic_scenes.minesweeper.game_state_color_sampling import exploded_color_is_valid
+
+    ordinary = ((1, 1),)
+    body = '#000000'
+    mine_spans = structural_mine_spans(body, design=design)
+    fill = '#eeeeee'
+    assert mine_color_is_valid(body, ordinary, design=design)
+    assert minimum_contrast(fill, mine_spans) >= 2.5
+    assert exploded_color_is_valid(fill, ('#ffffff',), body, revealed_spans=ordinary, design=design) is False
+
+
+def test_explosion_sources_and_explicit_hue_validation():
+    from synthetic_scenes.minesweeper.game_state_color_sampling import (
+        CONVENTIONAL_EXPLODED_COLORS, EXPLODED_COLOR_MODE_WEIGHTS, EXPLODED_MIN_COLOR_DISTANCE,
+        EXPLODED_SATURATION_WEIGHTS, EXPLODED_SATURATION_RANGES, sample_generated_exploded_color,
+    )
+    from synthetic_scenes.minesweeper.game_state_colors import EXPLODED_FILL
+    assert CONVENTIONAL_EXPLODED_COLORS == (EXPLODED_FILL,) == ('#e45b50',)
+    assert EXPLODED_COLOR_MODE_WEIGHTS == {'conventional': .5, 'warm': .3, 'unrestricted': .2}
+    assert EXPLODED_SATURATION_WEIGHTS == {'neutral': .1, 'muted': .3, 'colorful': .6}
+    assert EXPLODED_SATURATION_RANGES == {'neutral': (0, .12), 'muted': (.12, .45), 'colorful': (.45, 1)}
+    assert EXPLODED_MIN_COLOR_DISTANCE == .1
+    with pytest.raises(ValueError):
+        sample_generated_exploded_color(('#ffffff',), '#000000', Random(1), revealed_spans=((1, 1),),
+                                         design='naval', mode='warm', hue_degrees=180)
+
+
+@pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
+def test_legacy_explosion_renderer_compatibility(style):
+    pytest.importorskip('skia')
+    from synthetic_scenes.minesweeper.board import CellState, generate_game
+    from synthetic_scenes.minesweeper.palette import BoardPalette
+    from synthetic_scenes.minesweeper.renderer import render_board
+
+    game = generate_game(rows=1, columns=2, mine_count=0, seed=42)
+    cells = np.array([[CellState.MINE, CellState.EXPLODED_MINE]])
+    baseline, before = render_board(game, style=style, visible_cells=cells)
+    image, after = render_board(game, style=style, visible_cells=cells,
+                                palette_override=BoardPalette(covered='#777777', revealed='#eeeeee',
+                                                             mine_body='#000000', exploded_fill='#e45b50'))
+    assert baseline.size == image.size
+    for key in ('boxes', 'x_edges', 'y_edges', 'cell_boxes', 'cell_states', 'opened_surfaces'):
+        assert after[key] == before[key]
+
+
+def test_oklab_chromatic_separation_with_similar_luminance():
+    from synthetic_scenes.minesweeper.color_sampling import oklab_color_distance, relative_luminance
+    red, green = '#ff0000', '#009500'
+    assert abs(relative_luminance(red) - relative_luminance(green)) < .01
+    assert oklab_color_distance(red, green) > .1

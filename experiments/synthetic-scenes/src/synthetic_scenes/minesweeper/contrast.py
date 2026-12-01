@@ -225,3 +225,49 @@ def flagged_surface_spans(
         surfaces = microsoft.resolve_palette(override)
         colors = (surfaces['flag_center'], surfaces['flag_rim'])
     return (_gradient_span(*colors),)
+
+
+def revealed_surface_colors(
+    style: str, palette: BoardPalette | dict | None = None, *, theme: str = 'default',
+) -> tuple[str, ...]:
+    """Representative quantized revealed face colors, not a pixel guarantee.
+
+    Samples nine positions along each production gradient segment. Windows 7
+    combines nine lighting tones with nine positions on each face gradient;
+    its revealed face has no translucent reflection overlay.
+    """
+    from .color_sampling import mix_rgb
+    from .renderer import STYLES
+    from .styles import microsoft, windows7
+
+    if style not in STYLES:
+        raise ValueError(f'Unknown style: {style}')
+    module = STYLES[style]
+    if theme not in module.THEMES:
+        raise ValueError(f'Unknown theme: {theme}')
+    override = None if palette is None else BoardPalette.model_validate(palette)
+    if override is not None:
+        override.validate_style(style)
+        surfaces = module.resolve_palette(override)
+    else:
+        surfaces = None
+    if style == 'classic':
+        return ((module.THEMES[theme][0] if surfaces is None else surfaces['revealed_face']).lower(),)
+    if style in ('flat', 'rounded'):
+        return ((module.THEMES[theme][1] if surfaces is None else surfaces['revealed']).lower(),)
+    if style == 'google':
+        colors = module.THEMES[theme][1] if surfaces is None else surfaces['revealed']
+        return tuple(dict.fromkeys(color.lower() for color in colors))
+    if style == 'microsoft':
+        center, rim = microsoft.REVEALED_DEFAULT if surfaces is None else (
+            surfaces['revealed_center'], surfaces['revealed_rim'],
+        )
+        return tuple(dict.fromkeys(mix_rgb(center, rim, step / 8) for step in range(9)))
+    resolved = module.THEMES[theme] if surfaces is None else surfaces
+    highlight = 1.0 if override is None else windows7.highlight_multiplier(override.revealed)
+    colors = []
+    for light_step in range(9):
+        tone = mix_rgb(resolved['opened_dark'], resolved['opened_light'], light_step / 8)
+        bright, base = windows7.revealed_gradient_colors(tone, highlight)
+        colors.extend(mix_rgb(bright, base, step / 8) for step in range(9))
+    return tuple(dict.fromkeys(colors))
