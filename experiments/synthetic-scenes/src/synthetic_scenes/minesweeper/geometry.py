@@ -62,7 +62,10 @@ def region_layout(grid_size, style, cell_size, zoom=1.0, *, tile_gap=None, remai
     effective_zoom = max(0.25, zoom)
     if style == 'classic':
         return STYLES[style].layout(grid_size, cell_size, effective_zoom, remaining=remaining, elapsed=elapsed)
-    if style in ('microsoft', 'rounded') and tile_gap is not None:
+    if style == 'microsoft':
+        return STYLES[style].layout(grid_size, cell_size, effective_zoom, tile_gap=tile_gap,
+                                    remaining=remaining, elapsed=elapsed)
+    if style == 'rounded' and tile_gap is not None:
         return STYLES[style].layout(grid_size, cell_size, effective_zoom, tile_gap=tile_gap)
     return STYLES[style].layout(grid_size, cell_size, effective_zoom)
 

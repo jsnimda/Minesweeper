@@ -55,7 +55,10 @@ def test_game_region_cell_scale_and_narrow_layout(style):
         image, meta = render_game_region(game, style=style, cell_size=cell)
         assert image.size == measure_game_region(2, 3, style, cell) == layout['size']
         gx, gy = layout['grid_origin']
-        assert gx == (image.width-grid_size[0])//2
+        if style == 'microsoft':
+            assert gx == (layout['board_width']-grid_size[0])//2
+        else:
+            assert gx == (image.width-grid_size[0])//2
         assert meta['boxes']['grid'] == (gx, gy, gx+grid_size[0], gy+grid_size[1])
         assert meta['cell_boxes'][0][0] == (gx, gy, gx+cell, gy+cell)
         assert meta['x_edges'][0] == gx and meta['y_edges'][0] == gy
@@ -78,7 +81,10 @@ def test_game_region_cell_scale_and_narrow_layout(style):
             return r-x, b-y
         assert dimensions(small[1][name]) == dimensions(large[1][name])
     # The vertical space outside the grid is fixed for each style.
-    assert small[1]['size'][1]-small[0][1] == large[1]['size'][1]-large[0][1]
+    if style == 'microsoft':
+        assert small[1]['size'][1] == large[1]['size'][1] == 164
+    else:
+        assert small[1]['size'][1]-small[0][1] == large[1]['size'][1]-large[0][1]
 
 
 @pytest.mark.parametrize('style', STYLES)
@@ -101,7 +107,7 @@ def test_counter_capacity_uses_actual_cell_pitch(style):
 
 @pytest.mark.parametrize('style,control_height,region_height', [
     ('classic', 25, 42), ('windows7', 27, 27),
-    ('microsoft', 22, 43), ('google', 20, 29),
+    ('microsoft', 26, 164), ('google', 20, 29),
 ])
 @pytest.mark.parametrize('cell', [12, 24, 48])
 def test_selected_ui_preserves_grid_and_measurements(style, control_height, region_height, cell):
@@ -128,6 +134,8 @@ def test_selected_ui_preserves_grid_and_measurements(style, control_height, regi
         assert (reset[2]-reset[0], reset[3]-reset[1]) == (26, 26)
     elif style == 'windows7':
         assert layout['timer'][3]-layout['timer'][1] == region_height
+    elif style == 'microsoft':
+        assert layout['size'][1] >= region_height
     else:
         assert layout['header'] == region_height
 

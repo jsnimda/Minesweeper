@@ -55,7 +55,10 @@ def test_zoomed_grid_and_panel_geometry(style, zoom):
     assert panel.size == measure_game_region(2, 3, style, 20, zoom)
     layout = region_layout(grid.size, style, size, zoom)
     gx, gy = layout['grid_origin']
-    assert gx == (panel.width-grid.width)//2
+    if style == 'microsoft':
+        assert gx == (layout['board_width']-grid.width)//2
+    else:
+        assert gx == (panel.width-grid.width)//2
     assert panel.crop(meta['boxes']['grid']).tobytes() == grid.tobytes()
     assert meta['cell_boxes'][1][1] == (gx+pitch, gy+pitch, gx+pitch+size, gy+pitch+size)
     params = grid_meta['style_parameters']
