@@ -3,6 +3,7 @@ import math
 
 
 ROUNDED_GAP_RATIO = 0.08
+REGION_PADDING_SCALE_RANGE = (0.5, 2.0)
 
 
 def validate_zoom(zoom):
@@ -23,7 +24,7 @@ def validate_region_padding_scale(value):
     if type(value) not in (int, float):
         raise ValueError("region_padding_scale must be finite and between 0.5 and 2.0")
     try:
-        valid = math.isfinite(value) and .5 <= value <= 2.0
+        valid = math.isfinite(value) and REGION_PADDING_SCALE_RANGE[0] <= value <= REGION_PADDING_SCALE_RANGE[1]
     except OverflowError:
         valid = False
     if not valid:
