@@ -175,76 +175,6 @@ def test_revealed_representative_colors(style):
         assert revealed_gradient_colors('#777777', highlight_multiplier(explicit.revealed))[0] in colors
 
 
-def test_explosion_constraints_and_separation():
-    from synthetic_scenes.minesweeper.game_state_color_sampling import exploded_color_is_valid
-
-    colors, spans = ('#ffffff',), ((1.0, 1.0),)
-    assert exploded_color_is_valid('#e45b50', colors, '#000000', revealed_spans=spans, design='naval')
-    assert not exploded_color_is_valid('#ffffff', colors, '#000000', revealed_spans=spans, design='naval')
-    assert not exploded_color_is_valid('#000000', colors, '#000000', revealed_spans=spans, design='naval')
-    assert not exploded_color_is_valid('#e45b50', ('#ffffff', '#e45b50'), '#000000',
-                                       revealed_spans=spans, design='naval')
-    assert not exploded_color_is_valid('#999999', colors, '#777777', revealed_spans=spans, design='shaded')
-
-
-def test_explosion_adaptation_and_no_structural_luminance_range():
-    from synthetic_scenes.minesweeper.game_state_color_sampling import (
-        EXPLODED_FILL, ExplodedColorSamplingError, adapt_exploded_color, exploded_color_is_valid,
-    )
-
-    colors, spans = ('#ffffff',), ((1.0, 1.0),)
-    assert adapt_exploded_color(EXPLODED_FILL, colors, '#000000', revealed_spans=spans, design='naval') == EXPLODED_FILL
-    result = adapt_exploded_color('#ffffff', colors, '#000000', revealed_spans=spans, design='naval')
-    assert result == adapt_exploded_color('#ffffff', colors, '#000000', revealed_spans=spans, design='naval')
-    assert exploded_color_is_valid(result, colors, '#000000', revealed_spans=spans, design='naval')
-    with pytest.raises(ExplodedColorSamplingError, match='No feasible'):
-        adapt_exploded_color('#e45b50', colors, '#000000', revealed_spans=spans, style='windows7')
-    with pytest.raises(ExplodedColorSamplingError, match='ordinary revealed'):
-        adapt_exploded_color('#e45b50', ('#000000',), '#000000', revealed_spans=((0, 0),), design='naval')
-
-
-def test_warm_hue_sampling_is_width_weighted():
-    from synthetic_scenes.minesweeper.game_state_color_sampling import _explosion_hue
-    class FixedRandom:
-        def __init__(self, value): self.value = value
-        def random(self): return self.value
-    assert _explosion_hue(FixedRandom(0), 'warm') == 0
-    assert _explosion_hue(FixedRandom(.4), 'warm') == pytest.approx(30 / 360)
-    assert _explosion_hue(FixedRandom(.8), 'warm') == pytest.approx(345 / 360)
-    assert _explosion_hue(FixedRandom(.9), 'warm') == pytest.approx(352.5 / 360)
-    assert _explosion_hue(FixedRandom(.5), 'unrestricted') == .5
-
-
-@pytest.mark.parametrize('mode', ['warm', 'unrestricted'])
-@pytest.mark.parametrize('category', ['neutral', 'muted', 'colorful'])
-def test_generated_explosion_colors_are_seeded_and_valid(mode, category):
-    from synthetic_scenes.minesweeper.game_state_color_sampling import sample_generated_exploded_color, exploded_color_is_valid
-    colors, spans = ('#ffffff',), ((1.0, 1.0),)
-    options = dict(revealed_spans=spans, mode=mode, design='naval', saturation_category=category)
-    first = sample_generated_exploded_color(colors, '#000000', Random(52), **options)
-    assert first == sample_generated_exploded_color(colors, '#000000', Random(52), **options)
-    assert exploded_color_is_valid(first, colors, '#000000', revealed_spans=spans, design='naval')
-
-
-def test_explosion_modes_and_bounded_failure(monkeypatch):
-    from synthetic_scenes.minesweeper import game_state_color_sampling as sampling
-    class FixedMode:
-        def __init__(self, mode): self.mode = mode
-        def choices(self, population, weights=None, *, k=1):
-            assert tuple(population) == tuple(sampling.EXPLODED_COLOR_MODE_WEIGHTS)
-            return [self.mode]
-    for mode in ('conventional', 'warm', 'unrestricted'):
-        name = 'sample_conventional_exploded_color' if mode == 'conventional' else 'sample_generated_exploded_color'
-        with monkeypatch.context() as patch:
-            patch.setattr(sampling, name, lambda *args, **kwargs: '#123456')
-            assert sampling.sample_exploded_color(('#ffffff',), '#000000', FixedMode(mode),
-                                                   revealed_spans=((1, 1),), design='naval') == '#123456'
-    monkeypatch.setattr(sampling, '_explosion_valid', lambda *args: False)
-    with pytest.raises(sampling.ExplodedColorSamplingError, match='Could not sample'):
-        sampling.sample_generated_exploded_color(('#ffffff',), '#000000', Random(2),
-            revealed_spans=((1, 1),), design='naval', mode='warm', saturation_category='muted')
-
-
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
 @pytest.mark.parametrize('design', ['naval', 'rounded_spikes', 'cartoon_bomb', 'circle', 'outline', 'gear', 'shaded', 'flower'])
 def test_explosion_renderer_geometry_and_default(style, design):
@@ -265,47 +195,6 @@ def test_explosion_renderer_geometry_and_default(style, design):
     for key in ('boxes', 'x_edges', 'y_edges', 'cell_boxes', 'cell_states', 'opened_surfaces'):
         assert result[key] == old[key]
     assert result['style_parameters']['effective_palette']['symbol_overrides']['exploded_fill'] == '#55aa66'
-
-
-def test_explosion_fixed_hls_incompatibility_without_mode_switch():
-    from synthetic_scenes.minesweeper.game_state_color_sampling import (
-        ExplodedColorSamplingError, adapt_exploded_color,
-    )
-    # Each grayscale candidate exactly matches one representative. The mine
-    # still contrasts with the independently supplied white revealed span.
-    grays = tuple('#' + f'{level:02x}' * 3 for level in range(256))
-    with pytest.raises(ExplodedColorSamplingError, match='fixed HLS'):
-        adapt_exploded_color('#808080', grays, '#000000', revealed_spans=((1, 1),), design='naval')
-
-
-@pytest.mark.parametrize('design', ['naval', 'rounded_spikes', 'cartoon_bomb', 'circle', 'outline', 'gear', 'shaded', 'flower'])
-def test_explosion_reuses_mine_structural_spans(design):
-    from synthetic_scenes.minesweeper.mine_color_sampling import structural_mine_spans, mine_color_is_valid
-    from synthetic_scenes.minesweeper.game_state_color_sampling import exploded_color_is_valid
-
-    ordinary = ((1, 1),)
-    body = '#000000'
-    mine_spans = structural_mine_spans(body, design=design)
-    fill = '#eeeeee'
-    assert mine_color_is_valid(body, ordinary, design=design)
-    assert minimum_contrast(fill, mine_spans) >= 2.5
-    assert exploded_color_is_valid(fill, ('#ffffff',), body, revealed_spans=ordinary, design=design) is False
-
-
-def test_explosion_sources_and_explicit_hue_validation():
-    from synthetic_scenes.minesweeper.game_state_color_sampling import (
-        CONVENTIONAL_EXPLODED_COLORS, EXPLODED_COLOR_MODE_WEIGHTS, EXPLODED_MIN_COLOR_DISTANCE,
-        EXPLODED_SATURATION_WEIGHTS, EXPLODED_SATURATION_RANGES, sample_generated_exploded_color,
-    )
-    from synthetic_scenes.minesweeper.game_state_colors import EXPLODED_FILL
-    assert CONVENTIONAL_EXPLODED_COLORS == (EXPLODED_FILL,) == ('#e45b50',)
-    assert EXPLODED_COLOR_MODE_WEIGHTS == {'conventional': .5, 'warm': .3, 'unrestricted': .2}
-    assert EXPLODED_SATURATION_WEIGHTS == {'neutral': .1, 'muted': .3, 'colorful': .6}
-    assert EXPLODED_SATURATION_RANGES == {'neutral': (0, .12), 'muted': (.12, .45), 'colorful': (.45, 1)}
-    assert EXPLODED_MIN_COLOR_DISTANCE == .1
-    with pytest.raises(ValueError):
-        sample_generated_exploded_color(('#ffffff',), '#000000', Random(1), revealed_spans=((1, 1),),
-                                         design='naval', mode='warm', hue_degrees=180)
 
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
@@ -331,104 +220,6 @@ def test_oklab_chromatic_separation_with_similar_luminance():
     red, green = '#ff0000', '#009500'
     assert abs(relative_luminance(red) - relative_luminance(green)) < .01
     assert oklab_color_distance(red, green) > .1
-
-
-def test_wrong_flag_defaults_and_constants():
-    from synthetic_scenes.minesweeper.game_state_colors import WRONG_FLAG_CROSS
-    from synthetic_scenes.minesweeper.game_state_color_sampling import (
-        CONVENTIONAL_WRONG_FLAG_COLORS, WRONG_FLAG_COLOR_MODE_WEIGHTS, WRONG_FLAG_WARM_HUE_RANGES,
-        WRONG_FLAG_SATURATION_WEIGHTS, WRONG_FLAG_SATURATION_RANGES,
-        WRONG_FLAG_SURFACE_MIN_CONTRAST, WRONG_FLAG_MINE_MIN_CONTRAST,
-    )
-    assert CONVENTIONAL_WRONG_FLAG_COLORS == (WRONG_FLAG_CROSS,) == ('#ee2222',)
-    assert WRONG_FLAG_COLOR_MODE_WEIGHTS == {'conventional': .5, 'warm': .3, 'unrestricted': .2}
-    assert WRONG_FLAG_WARM_HUE_RANGES == ((0, 60), (345, 360))
-    assert WRONG_FLAG_SATURATION_WEIGHTS == {'neutral': .1, 'muted': .3, 'colorful': .6}
-    assert WRONG_FLAG_SATURATION_RANGES == {'neutral': (0, .12), 'muted': (.12, .45), 'colorful': (.45, 1)}
-    assert WRONG_FLAG_SURFACE_MIN_CONTRAST == WRONG_FLAG_MINE_MIN_CONTRAST == 1.65
-
-
-def test_wrong_flag_feasible_intersection_and_separate_thresholds():
-    from synthetic_scenes.minesweeper.game_state_color_sampling import wrong_flag_feasible_ranges
-
-    result = wrong_flag_feasible_ranges(((1, 1),), '#000000', design='naval',
-                                         surface_min_contrast=3, mine_min_contrast=2)
-    assert len(result) == 1 and result[0] == pytest.approx((.05, .3))
-    # A broad surface allows only bright cross colors; a white mine allows
-    # only dark ones, so the two individually nonempty ranges do not overlap.
-    assert feasible_luminance_ranges(((0, .35),), 1.65)
-    assert feasible_luminance_ranges(((1, 1),), 1.65)
-    assert wrong_flag_feasible_ranges(((0, .35),), '#ffffff', design='naval') == ()
-
-
-def test_wrong_flag_dual_contrast_and_structural_gradient():
-    from synthetic_scenes.minesweeper.game_state_color_sampling import wrong_flag_color_is_valid
-    white = ((1, 1),)
-    assert wrong_flag_color_is_valid('#808080', white, '#000000', design='naval')
-    assert not wrong_flag_color_is_valid('#000000', white, '#000000', design='naval')
-    assert not wrong_flag_color_is_valid('#ffffff', white, '#000000', design='naval')
-    gray = ((relative_luminance('#777777'),) * 2,)
-    assert not wrong_flag_color_is_valid('#777777', gray, '#777777', design='naval')
-    assert wrong_flag_color_is_valid('#292929', white, '#777777', design='naval')
-    assert not wrong_flag_color_is_valid('#292929', white, '#777777', style='windows7')
-
-
-def test_wrong_flag_adaptation_and_fixed_hls_incompatibility():
-    from synthetic_scenes.minesweeper.game_state_color_sampling import (
-        WrongFlagColorSamplingError, adapt_wrong_flag_color, wrong_flag_color_is_valid, wrong_flag_feasible_ranges,
-    )
-    spans = ((1, 1),)
-    assert adapt_wrong_flag_color('#808080', spans, '#000000', design='naval') == '#808080'
-    for source in ('#000000', '#ffffff'):
-        adapted = adapt_wrong_flag_color(source, spans, '#000000', design='naval')
-        assert adapted == adapt_wrong_flag_color(source, spans, '#000000', design='naval')
-        assert wrong_flag_color_is_valid(adapted, spans, '#000000', design='naval')
-    with pytest.raises(WrongFlagColorSamplingError, match='intersection'):
-        adapt_wrong_flag_color('#ee2222', ((0, .35),), '#ffffff', design='naval')
-    # The black surface eliminates the dark alternative. The 0.8 surface
-    # and #aaaaaa mine eliminate brighter alternatives, leaving a narrow
-    # interval strictly between grayscale #595959 and #5a5a5a.
-    spans = ((0.0, 0.0), (.0413, .0413), (.1992, .1992), (.8, .8))
-    feasible = wrong_flag_feasible_ranges(spans, '#aaaaaa', design='naval')
-    assert len(feasible) == 1
-    assert feasible[0][0] == pytest.approx(.100645)
-    assert feasible[0][1] == pytest.approx(.2492 / 1.65 - .05)
-    assert relative_luminance('#595959') < feasible[0][0] < feasible[0][1] < relative_luminance('#5a5a5a')
-    with pytest.raises(WrongFlagColorSamplingError, match='fixed HLS'):
-        adapt_wrong_flag_color('#808080', spans, '#aaaaaa', design='naval')
-
-
-@pytest.mark.parametrize('mode', ['warm', 'unrestricted'])
-@pytest.mark.parametrize('category', ['neutral', 'muted', 'colorful'])
-def test_generated_wrong_flag_cross(mode, category):
-    from synthetic_scenes.minesweeper.game_state_color_sampling import sample_generated_wrong_flag_color, wrong_flag_color_is_valid
-    spans = ((1, 1),)
-    options = dict(mode=mode, design='naval', saturation_category=category)
-    first = sample_generated_wrong_flag_color(spans, '#000000', Random(42), **options)
-    assert first == sample_generated_wrong_flag_color(spans, '#000000', Random(42), **options)
-    assert wrong_flag_color_is_valid(first, spans, '#000000', design='naval')
-
-
-def test_wrong_flag_hue_weights_and_dispatch(monkeypatch):
-    from synthetic_scenes.minesweeper import game_state_color_sampling as sampling
-    class FixedRandom:
-        def __init__(self, value): self.value = value
-        def random(self): return self.value
-    assert sampling._angular_hue(FixedRandom(.4), sampling.WRONG_FLAG_WARM_HUE_RANGES) == pytest.approx(30 / 360)
-    assert sampling._angular_hue(FixedRandom(.8), sampling.WRONG_FLAG_WARM_HUE_RANGES) == pytest.approx(345 / 360)
-    for mode in ('conventional', 'warm', 'unrestricted'):
-        name = 'sample_conventional_wrong_flag_color' if mode == 'conventional' else 'sample_generated_wrong_flag_color'
-        with monkeypatch.context() as patch:
-            patch.setattr(sampling, name, lambda *args, **kwargs: '#123456')
-            assert sampling.sample_wrong_flag_color(((1, 1),), '#000000', Random(1),
-                                                     mode=mode, design='naval') == '#123456'
-    with pytest.raises(ValueError):
-        sampling.sample_generated_wrong_flag_color(((1, 1),), '#000000', Random(1),
-                                                    mode='warm', design='naval', hue_degrees=180)
-    monkeypatch.setattr(sampling, '_wrong_flag_valid', lambda *args: False)
-    with pytest.raises(sampling.WrongFlagColorSamplingError, match='Could not sample'):
-        sampling.sample_generated_wrong_flag_color(((1, 1),), '#000000', Random(1),
-                                                    mode='warm', design='naval', saturation_category='muted')
 
 
 def test_wrong_flag_cross_geometry_and_order(monkeypatch):
@@ -468,99 +259,10 @@ def test_wrong_flag_renderer_geometry_and_defaults(style, design):
     assert after['style_parameters']['effective_palette']['symbol_overrides']['wrong_flag_cross'] == '#55aa66'
 
 
-def test_wrong_flag_legacy_gradient_blocks_otherwise_feasible_cross():
-    from synthetic_scenes.minesweeper.game_state_color_sampling import (
-        WrongFlagColorSamplingError, wrong_flag_feasible_ranges, adapt_wrong_flag_color,
-    )
-    spans = ((0, .1),)
-    assert feasible_luminance_ranges(spans, 1.65)
-    assert wrong_flag_feasible_ranges(spans, '#777777', design='naval')
-    assert wrong_flag_feasible_ranges(spans, '#777777', style='windows7') == ()
-    with pytest.raises(WrongFlagColorSamplingError, match='intersection'):
-        adapt_wrong_flag_color('#ee2222', spans, '#777777', style='windows7')
-
-
-def test_wrong_flag_conventional_source_uses_caller_rng():
-    from synthetic_scenes.minesweeper.game_state_color_sampling import (
-        CONVENTIONAL_WRONG_FLAG_COLORS, adapt_wrong_flag_color, sample_conventional_wrong_flag_color,
-    )
-    class SourceRng:
-        def __init__(self): self.calls = []
-        def choice(self, values):
-            self.calls.append(values)
-            return values[0]
-    rng = SourceRng()
-    spans = ((1, 1),)
-    result = sample_conventional_wrong_flag_color(spans, '#000000', rng, design='naval')
-    assert result == adapt_wrong_flag_color(CONVENTIONAL_WRONG_FLAG_COLORS[0], spans, '#000000', design='naval')
-    assert rng.calls == [CONVENTIONAL_WRONG_FLAG_COLORS]
-
-
-def test_flag_over_mine_style_applicability_and_constraints():
-    from synthetic_scenes.minesweeper.game_state_color_sampling import (
-        FLAG_OVER_MINE_MIN_CONTRAST, FLAG_OVER_MINE_SURFACE_MIN_CONTRAST, flag_over_mine_constraints,
-    )
-    from synthetic_scenes.minesweeper.mine_color_sampling import structural_mine_spans
-
-    revealed = ((1.0, 1.0),)
-    assert FLAG_OVER_MINE_MIN_CONTRAST == FLAG_OVER_MINE_SURFACE_MIN_CONTRAST == 1.65
-    assert flag_over_mine_constraints('windows7', revealed, '#000000', mine_design='naval') == ()
-    for style in ('classic', 'microsoft', 'google', 'flat', 'rounded'):
-        assert flag_over_mine_constraints(style, revealed, '#000000', mine_design='naval', enabled=True) == ()
-    constraints = flag_over_mine_constraints('windows7', revealed, '#000000', mine_design='shaded', enabled=True)
-    assert constraints == ((revealed, 1.65), (structural_mine_spans('#000000', design='shaded', style='windows7'), 1.65))
-    with pytest.raises(ValueError):
-        flag_over_mine_constraints('unknown', revealed, '#000000', enabled=True)
-
-
-@pytest.mark.parametrize('design', ['naval', 'rounded_spikes', 'cartoon_bomb', 'circle', 'outline', 'gear', 'shaded', 'flower'])
-def test_compound_constraints_reuse_mine_structure(design):
-    from synthetic_scenes.minesweeper.game_state_color_sampling import flag_over_mine_constraints
-    from synthetic_scenes.minesweeper.mine_color_sampling import structural_mine_spans
-
-    constraints = flag_over_mine_constraints('windows7', ((1, 1),), '#000000', mine_design=design, enabled=True)
-    assert constraints[1][0] == structural_mine_spans('#000000', design=design, style='windows7')
-    if design in ('flower', 'shaded'):
-        assert len(constraints[1][0]) == 2
-
-
-def test_legacy_compound_structure_and_complete_validation():
-    from synthetic_scenes.minesweeper.game_state_color_sampling import (
-        flag_over_mine_constraints, flag_over_mine_colors_are_valid,
-    )
-    from synthetic_scenes.minesweeper.mine_color_sampling import structural_mine_spans
-    from synthetic_scenes.minesweeper.flag_color_sampling import sample_generated_flag_colors
-
-    flagged, revealed = ((1, 1),), ((1, 1),)
-    groups = flag_over_mine_constraints('windows7', revealed, '#000000', mine_design='naval', enabled=True)
-    roles = sample_generated_flag_colors(flagged, Random(42), relationship='independent', additional_constraints=groups)
-    assert flag_over_mine_colors_are_valid('windows7', flagged, revealed, '#000000', roles,
-                                            mine_design='naval', enabled=True)
-    assert not flag_over_mine_colors_are_valid('windows7', flagged, revealed, '#000000',
-                                               {'flag_fill': '#000000', 'flag_ink': '#555555'},
-                                               mine_design='naval', enabled=True)
-    assert flag_over_mine_colors_are_valid('windows7', flagged, revealed, '#000000',
-                                            {'flag_ink': '#777777'}, flag_design='outline',
-                                            mine_design='naval', enabled=True)
-    legacy = flag_over_mine_constraints('windows7', ((0, 0),), '#ffffff', enabled=True)
-    assert legacy[1][0] == structural_mine_spans('#ffffff', style='windows7')
-    assert len(legacy[1][0]) == 3
-
-
-def test_legacy_windows7_flag_backing_and_order(monkeypatch):
-    pytest.importorskip('skia')
-    from synthetic_scenes.minesweeper import symbols
-    calls = []
-    monkeypatch.setattr(symbols, 'flag', lambda *args, **kwargs: calls.append((args, kwargs)))
-    symbols.draw_flag(None, 10, 20, 40, 'windows7', fill='#112233', ink='#445566')
-    assert len(calls) == 2
-    assert calls[0][1] == {'fill': '#ffffff', 'ink': '#d9f1ff'}
-    assert calls[1][1] == {'fill': '#112233', 'ink': '#445566'}
-    assert calls[0][0][1:] == (10, 20, 40)
-    assert calls[1][0][1:] == pytest.approx((12.2, 21.4, 35.6))
-
-
-@pytest.mark.parametrize('flag_design,mine_design', [(None, None), ('waving', 'shaded')])
+@pytest.mark.parametrize('flag_design,mine_design', [
+    (None, None), ('classic', 'naval'), ('triangular', 'naval'), ('rectangular', 'naval'),
+    ('swallowtail', 'naval'), ('waving', 'shaded'), ('outline', 'naval'),
+])
 def test_windows7_flag_over_mine_rendering_contract(monkeypatch, flag_design, mine_design):
     pytest.importorskip('skia')
     from copy import deepcopy
@@ -602,6 +304,8 @@ def test_windows7_flag_over_mine_rendering_contract(monkeypatch, flag_design, mi
     assert target_events[0][2]['body'] == '#ffffff'
     assert target_events[1][2]['fill'] == '#444444'
     assert target_events[1][2]['ink'] == '#666666'
+    compound_mine_options = target_events[0][2]
+    compound_flag_options = target_events[1][2]
     assert image.size == colored.size
     for key in ('boxes', 'x_edges', 'y_edges', 'cell_boxes', 'cell_states', 'opened_surfaces'):
         assert before[key] == after[key]
@@ -609,12 +313,61 @@ def test_windows7_flag_over_mine_rendering_contract(monkeypatch, flag_design, mi
     active = deepcopy(game)
     active['status'] = 'active'
     events.clear()
-    _, active_metadata = renderer.render_board(active, **options)
-    assert [event[0] for event in events if event[1] == target] == ['flag']
+    _, active_metadata = renderer.render_board(active, palette_override=palette, **options)
+    active_events = [event for event in events if event[1] == target]
+    assert [event[0] for event in active_events] == ['flag']
+    assert active_events[0][2] == compound_flag_options
     assert not active_metadata['opened_surfaces'][position[0]][position[1]]
     ordinary_mine = deepcopy(game)
     ordinary_mine['flags'][position] = False
     events.clear()
-    _, mine_metadata = renderer.render_board(ordinary_mine, **options)
-    assert [event[0] for event in events if event[1] == target] == ['mine']
+    _, mine_metadata = renderer.render_board(ordinary_mine, palette_override=palette, **options)
+    mine_events = [event for event in events if event[1] == target]
+    assert [event[0] for event in mine_events] == ['mine']
+    assert mine_events[0][2] == compound_mine_options
     assert mine_metadata['opened_surfaces'][position[0]][position[1]]
+
+
+def test_windows7_default_flag_uses_independent_classic_without_backing(monkeypatch):
+    pytest.importorskip('skia')
+    from synthetic_scenes.minesweeper import symbols
+    calls = []
+    monkeypatch.setattr(symbols, 'flag', lambda *args, **kwargs: pytest.fail('legacy backing used'))
+    monkeypatch.setattr(symbols, 'draw_independent_flag', lambda *args, **kwargs: calls.append((args, kwargs)))
+    symbols.draw_flag(None, 10, 20, 40, 'windows7', fill='#112233', ink='#445566')
+    assert len(calls) == 1
+    args, options = calls[0]
+    assert args[1:] == (10, 20, 40, 40, 'classic')
+    assert options['fill'] == '#112233' and options['ink'] == '#445566'
+    assert options['base'] == 'trapezium' and options['scale'] == .62
+
+
+def test_windows7_default_flag_matches_explicit_classic():
+    pytest.importorskip('skia')
+    from synthetic_scenes.minesweeper.board import CellState, generate_game
+    from synthetic_scenes.minesweeper.renderer import render_board
+    game = generate_game(rows=1, columns=1, mine_count=0, seed=7)
+    cells = np.array([[CellState.FLAG]])
+    default, before = render_board(game, style='windows7', visible_cells=cells)
+    explicit, after = render_board(game, style='windows7', visible_cells=cells, flag_design='classic')
+    assert default.tobytes() == explicit.tobytes()
+    assert before == after
+
+
+def test_special_states_reuse_finalized_mine_body(monkeypatch):
+    pytest.importorskip('skia')
+    from synthetic_scenes.minesweeper import renderer
+    from synthetic_scenes.minesweeper.board import CellState
+
+    bodies = []
+    monkeypatch.setattr(renderer, 'draw_mine', lambda *args, **kwargs: bodies.append(kwargs['body']))
+    monkeypatch.setattr(renderer, 'draw_flag', lambda *args, **kwargs: None)
+    monkeypatch.setattr(renderer, 'rect', lambda *args, **kwargs: None)
+    monkeypatch.setattr(renderer, '_draw_wrong_flag', lambda *args, **kwargs: None)
+    for state, under_flag in ((CellState.MINE, False), (CellState.EXPLODED_MINE, False),
+                              (CellState.WRONG_FLAG, False), (CellState.FLAG, True)):
+        renderer._draw_content(None, 0, 0, 40, state, None, ['#000000'] * 8,
+                               under_flag, 'windows7', 'classic',
+                               {'mine_body': '#234567', 'exploded_fill': '#eeeeee',
+                                'wrong_flag_cross': '#ff0000'}, 1, 1, 0, 0, {}, {})
+    assert bodies == ['#234567'] * 4

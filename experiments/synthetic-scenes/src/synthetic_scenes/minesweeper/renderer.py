@@ -256,9 +256,9 @@ def render_board(
     width, height = measure_grid(rows, columns, style, size, microsoft_gap_ratio=microsoft_gap_ratio,
                                  rounded_gap_ratio=rounded_gap_ratio)
     flag_options = {}
-    if flag_design is not None:
+    if flag_design is not None or style == 'windows7':
         flag_options = dict(
-            design=flag_design, base=flag_base, stroke_width=flag_stroke_width,
+            design=flag_design or 'classic', base=flag_base, stroke_width=flag_stroke_width,
             scale=flag_scale, sx=flag_sx, sy=flag_sy, flip=flag_flip,
             dx=flag_dx, dy=flag_dy, rotation=flag_rotation,
         )
@@ -295,7 +295,9 @@ def render_board(
         )
 
     # Finish all tile surfaces first when independent symbols can overhang a tile.
-    independent_symbols = bool(flag_options or mine_options)
+    independent_symbols = bool(mine_options or (
+        flag_options and (flag_design is not None or (cells == CellState.FLAG).any())
+    ))
     elevate = style == 'microsoft' and microsoft_elevation
     for row in range(rows):
         for col in range(columns):

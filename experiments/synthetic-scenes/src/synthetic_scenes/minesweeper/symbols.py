@@ -5,7 +5,7 @@ import math
 import skia
 
 from .drawing import circle, color, flag, line, mine, mix, polygon, rounded_rect
-from .flag_palettes import CLASSIC_FLAG, WINDOWS7_FLAG, GOOGLE_FLAG, MICROSOFT_FLAG
+from .flag_palettes import CLASSIC_FLAG, GOOGLE_FLAG, MICROSOFT_FLAG
 from .mine_colors import (
     CLASSIC_MINE_BODY, MICROSOFT_MINE_BODY, GOOGLE_MINE_BODY, METAL_MINE_BODY,
     MINE_DECORATIVE_MIX, shaded_mine_colors, legacy_metal_colors,
@@ -16,7 +16,8 @@ from .independent_symbols import draw_flower, draw_independent_flag, draw_indepe
 def draw_flag(canvas, x, y, size, style, *, fill=None, ink=None, design=None,
               base="trapezium", stroke_width=5 / 96, scale=.62, sx=1.0, sy=1.0,
               flip=False, dx=0.0, dy=0.0, rotation=0.0, pitch=None):
-    if design is not None:
+    if design is not None or style == 'windows7':
+        design = design or 'classic'
         draw_independent_flag(
             canvas, x, y, size, size if pitch is None else pitch, design,
             base=base, stroke_width=stroke_width, fill=fill, ink=ink,
@@ -26,12 +27,6 @@ def draw_flag(canvas, x, y, size, style, *, fill=None, ink=None, design=None,
 
     if style == 'classic':
         flag(canvas, x, y, size, fill=fill or CLASSIC_FLAG[0], ink=ink or CLASSIC_FLAG[1])
-        return
-
-    if style == 'windows7':
-        flag(canvas, x, y, size, fill='#ffffff', ink='#d9f1ff')
-        flag(canvas, x + .055*size, y + .035*size, .89*size,
-             fill=fill or WINDOWS7_FLAG[0], ink=ink or WINDOWS7_FLAG[1])
         return
 
     # Modern and Google use flat silhouettes, without a Classic bevel/base.

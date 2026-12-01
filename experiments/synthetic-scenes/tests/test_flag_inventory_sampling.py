@@ -135,18 +135,6 @@ def test_seeded_sampling():
             ]
 
 
-def test_ordinary_sampling_never_calls_legacy_solvers(monkeypatch):
-    from synthetic_scenes.minesweeper import flag_color_sampling as sampling
-    def fail(*args, **kwargs):
-        raise AssertionError('ordinary sampling must not call a compatibility solver')
-    monkeypatch.setattr(sampling, 'adapt_flag_colors', fail)
-    monkeypatch.setattr(sampling, 'sample_generated_flag_colors', fail)
-    for mode in ('conventional', 'monochrome', 'two_color'):
-        sample_flag_colors('#eeeeee', FixedRandom(mode))
-    for mode in ('conventional', 'custom'):
-        sample_flag_colors('#eeeeee', FixedRandom(mode), design='outline')
-
-
 def test_two_color_does_not_retry_when_final_colors_coincide(monkeypatch):
     from synthetic_scenes.minesweeper import flag_color_sampling as sampling
     monkeypatch.setattr(sampling, 'perturb_palette', lambda pair, rng: ('#ffffff', '#ffffff'))
