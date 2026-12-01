@@ -7,6 +7,7 @@ from ..microsoft_color import (
 )
 
 REVEALED_DEFAULT = ('#ffffff', '#aeb4b9')
+FLAG_DEFAULT = ('#ffe78b', '#dca82c', '#59461b')
 
 THEMES = {
     'default': ('#8ce4ff', '#379ee7'),
@@ -64,7 +65,7 @@ def draw_surface(canvas, x, y, s, opened, row, col, theme, neighbors, *, palette
 
 def draw_flag_surface(canvas, x, y, s, *, palette=None, draw_outline=True):
     if palette is None:
-        _tile(canvas,x,y,s,'#ffe78b','#dca82c','#59461b', draw_outline=draw_outline)
+        _tile(canvas,x,y,s,*FLAG_DEFAULT, draw_outline=draw_outline)
     else:
         _tile(canvas,x,y,s,palette['flag_center'],palette['flag_rim'],palette['flag_outline'],
               draw_outline=draw_outline)

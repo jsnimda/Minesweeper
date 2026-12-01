@@ -5,6 +5,7 @@ import math
 import skia
 
 from .drawing import circle, color, flag, line, mine, mix, polygon, rounded_rect
+from .flag_palettes import CLASSIC_FLAG, WINDOWS7_FLAG, GOOGLE_FLAG, MICROSOFT_FLAG
 from .independent_symbols import draw_flower, draw_independent_flag, draw_independent_mine
 
 
@@ -20,22 +21,22 @@ def draw_flag(canvas, x, y, size, style, *, fill=None, ink=None, design=None,
         return
 
     if style == 'classic':
-        flag(canvas, x, y, size, fill=fill or '#e02020', ink=ink or '#202020')
+        flag(canvas, x, y, size, fill=fill or CLASSIC_FLAG[0], ink=ink or CLASSIC_FLAG[1])
         return
 
     if style == 'windows7':
         flag(canvas, x, y, size, fill='#ffffff', ink='#d9f1ff')
         flag(canvas, x + .055*size, y + .035*size, .89*size,
-             fill=fill or '#e5212b', ink=ink or '#315875')
+             fill=fill or WINDOWS7_FLAG[0], ink=ink or WINDOWS7_FLAG[1])
         return
 
     # Modern and Google use flat silhouettes, without a Classic bevel/base.
-    pole_color = ink or ('#7d2926' if style == 'google' else '#343b44')
+    pole_color = ink or (GOOGLE_FLAG[1] if style == 'google' else MICROSOFT_FLAG[1])
     line(canvas, (x+.39*size, y+.20*size),
          (x+.39*size, y+.79*size), pole_color, .065*size)
     banner = [(x+.39*size, y+.19*size), (x+.78*size, y+.32*size),
               (x+.39*size, y+.48*size)]
-    polygon(canvas, banner, fill or ('#ef4136' if style == 'google' else '#c82738'))
+    polygon(canvas, banner, fill or (GOOGLE_FLAG[0] if style == 'google' else MICROSOFT_FLAG[0]))
     if style == 'microsoft':
         rounded_rect(canvas, x+.23*size, y+.73*size, .36*size,
                      .08*size, .025*size, pole_color)

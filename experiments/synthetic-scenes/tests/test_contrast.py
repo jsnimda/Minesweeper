@@ -185,3 +185,57 @@ def test_sampled_auxiliary_palette_uses_production_resolver(style):
     for color in colors:
         value = relative_luminance(color)
         assert any(lower <= value <= upper for lower, upper in spans)
+
+
+@pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
+def test_covered_and_flagged_surface_analysis(style):
+    pytest.importorskip('skia')
+    from synthetic_scenes.minesweeper.contrast import covered_surface_spans, flagged_surface_spans
+    from synthetic_scenes.minesweeper.renderer import STYLES
+
+    covered = covered_surface_spans(style)
+    flagged = flagged_surface_spans(style)
+    assert covered == covered_surface_spans(style)
+    assert all(0 <= lower <= upper <= 1 for lower, upper in (*covered, *flagged))
+    if style != 'microsoft':
+        assert flagged == covered
+    if style == 'google':
+        expected = sorted(relative_luminance(color) for color in STYLES[style].THEMES['default'][0])
+        assert covered == tuple((value, value) for value in expected)
+
+
+def test_microsoft_flagged_and_covered_rims_are_independent():
+    pytest.importorskip('skia')
+    from synthetic_scenes.minesweeper.contrast import covered_surface_spans, flagged_surface_spans
+
+    base = dict(covered='#808080', revealed='#dddddd', covered_rim='#606060',
+                flag_surface='#e0b080', flag_rim='#a07050', gap_background='#000000')
+    palette = BoardPalette(**base)
+    assert covered_surface_spans('microsoft', palette) == ((relative_luminance('#606060'),
+                                                             relative_luminance('#808080')),)
+    assert flagged_surface_spans('microsoft', palette) == ((relative_luminance('#a07050'),
+                                                             relative_luminance('#e0b080')),)
+    same = BoardPalette(**{**base, 'flag_surface': base['covered'], 'flag_rim': base['covered_rim']})
+    assert covered_surface_spans('microsoft', same) == flagged_surface_spans('microsoft', same)
+
+
+def test_windows7_covered_glass_bounds_include_gradient_and_reflection():
+    pytest.importorskip('skia')
+    from synthetic_scenes.minesweeper.color_sampling import mix_rgb
+    from synthetic_scenes.minesweeper.contrast import covered_surface_spans
+    from synthetic_scenes.minesweeper.styles import windows7
+
+    palette = BoardPalette(covered='#303030', revealed='#dddddd', covered_dark='#ff0000',
+                           covered_light='#00ff00', covered_edge='#ffffff')
+    low, high = covered_surface_spans('windows7', palette)[0]
+    highlight = windows7.highlight_multiplier(palette.covered)
+    alpha = windows7.covered_reflection_alpha(highlight) / 255
+    for index in range(101):
+        tone = mix_rgb(palette.covered_dark, palette.covered_light, index / 100)
+        stops = (*windows7.covered_glass_colors(tone, '#000000', highlight),
+                 windows7.covered_specular_color(tone, highlight))
+        for stop in stops:
+            for color in (stop, mix_rgb(stop, '#ffffff', alpha)):
+                assert low <= relative_luminance(color) <= high
+    other_edge = palette.model_copy(update={'covered_edge': '#000000'})
+    assert covered_surface_spans('windows7', other_edge) == ((low, high),)

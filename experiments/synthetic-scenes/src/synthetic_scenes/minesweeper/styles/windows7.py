@@ -77,14 +77,26 @@ def highlight_multiplier(primary: str) -> float:
     return min(1.0, 0.25 + 2.5 * relative_luminance(primary))
 
 
+def covered_glass_colors(tone, shadow='#141c37', highlight=1.0):
+    """Colors of the covered glass face gradient, before its reflection."""
+    return mix(tone, '#ffffff', .33 * highlight), tone, mix(tone, shadow, .23)
+
+
+def covered_reflection_alpha(highlight=1.0):
+    return round(35 * highlight)
+
+
+def covered_specular_color(tone, highlight=1.0):
+    return mix(tone, '#ffffff', .55 * highlight)
+
+
 def _glass_body(canvas, x, y, s, tone, shadow='#141c37', highlight=1.0):
     inset = .10 * s
     bounds = skia.Rect.MakeXYWH(x + inset, y + inset, s - 2*inset, s - 2*inset)
     radius = .075 * s
     shader = skia.GradientShader.MakeLinear(
         [skia.Point(x, y), skia.Point(x + s, y + s)],
-        [color(mix(tone, '#ffffff', .33 * highlight)), color(tone),
-         color(mix(tone, shadow, .23))],
+        [color(stop) for stop in covered_glass_colors(tone, shadow, highlight)],
         [0., .43, 1.],
     )
     paint = skia.Paint(AntiAlias=True)
@@ -99,7 +111,7 @@ def _glass_body(canvas, x, y, s, tone, shadow='#141c37', highlight=1.0):
     reflection.lineTo(x + s, y)
     reflection.cubicTo(x + .86*s, y + .50*s, x + .49*s, y + .67*s, x, y + .62*s)
     reflection.close()
-    canvas.drawPath(reflection, skia.Paint(Color=skia.ColorWHITE, Alpha=round(35 * highlight), AntiAlias=True))
+    canvas.drawPath(reflection, skia.Paint(Color=skia.ColorWHITE, Alpha=covered_reflection_alpha(highlight), AntiAlias=True))
     canvas.restore()
 
 
@@ -112,7 +124,7 @@ def _hidden(canvas, x, y, s, palette, light, *, highlight=1.0):
                  mix(tone, palette['edge'], .36))
     _glass_body(canvas, x, y, s, tone, palette.get('glass_shadow', '#141c37'), highlight)
     rounded_rect(canvas, x+.14*s, y+.13*s, .68*s, .027*s, .013*s,
-                 mix(tone, '#ffffff', .55 * highlight))
+                 covered_specular_color(tone, highlight))
 
 
 def revealed_gradient_colors(tone, highlight=1.0):

@@ -1,0 +1,179 @@
+"""Flag color sampling, surface contrast and renderer compatibility."""
+
+from random import Random
+
+import numpy as np
+import pytest
+
+from synthetic_scenes.minesweeper.color_sampling import contrast_ratio
+from synthetic_scenes.minesweeper.contrast import minimum_contrast
+from synthetic_scenes.minesweeper.flag_color_sampling import (
+    FLAG_COLOR_MODE_WEIGHTS, FLAG_COLOR_RELATIONSHIP_WEIGHTS, FLAG_SATURATION_WEIGHTS,
+    FLAG_SATURATION_RANGES, FLAG_MIN_CONTRAST, FLAG_INTERNAL_MIN_CONTRAST,
+    FLAG_PAIR_ATTEMPTS, FlagColorSamplingError, adapt_flag_colors, sample_conventional_flag_colors,
+    sample_generated_flag_colors, sample_flag_colors,
+)
+from synthetic_scenes.minesweeper.flag_palettes import CONVENTIONAL_FLAG_PALETTES
+from synthetic_scenes.minesweeper.palette import BoardPalette
+
+
+def assert_valid(colors, spans, *, two_color=True):
+    assert minimum_contrast(colors['flag_ink'], spans) >= FLAG_MIN_CONTRAST
+    if 'flag_fill' in colors:
+        assert minimum_contrast(colors['flag_fill'], spans) >= FLAG_MIN_CONTRAST
+        if two_color:
+            assert contrast_ratio(colors['flag_fill'], colors['flag_ink']) >= FLAG_INTERNAL_MIN_CONTRAST
+
+
+def test_constants_and_production_sources():
+    from synthetic_scenes.minesweeper.flag_palettes import (
+        CLASSIC_FLAG, WINDOWS7_FLAG, GOOGLE_FLAG, MICROSOFT_FLAG, SWALLOWTAIL_FLAG, WAVING_FLAG, INDEPENDENT_FLAG,
+    )
+    assert CONVENTIONAL_FLAG_PALETTES == (CLASSIC_FLAG, WINDOWS7_FLAG, GOOGLE_FLAG, MICROSOFT_FLAG,
+                                          SWALLOWTAIL_FLAG, WAVING_FLAG, INDEPENDENT_FLAG)
+    assert len(set(CONVENTIONAL_FLAG_PALETTES)) == 7
+    assert FLAG_COLOR_MODE_WEIGHTS == {'conventional': .5, 'generated': .5}
+    assert FLAG_COLOR_RELATIONSHIP_WEIGHTS == {'monochrome': .25, 'related': .25, 'independent': .5}
+    assert FLAG_SATURATION_WEIGHTS == {'neutral': .2, 'muted': .3, 'colorful': .5}
+    assert FLAG_SATURATION_RANGES == {'neutral': (0, .12), 'muted': (.12, .45), 'colorful': (.45, 1)}
+
+
+def test_conventional_valid_pair_and_joint_adaptation():
+    spans = ((1.0, 1.0),)
+    original = adapt_flag_colors('#000000', '#555555', spans)
+    assert original == {'flag_fill': '#000000', 'flag_ink': '#555555'}
+    for fill, ink in (('#444444', '#555555'), ('#555555', '#444444')):
+        colors = adapt_flag_colors(fill, ink, spans)
+        assert_valid(colors, spans)
+        assert colors == adapt_flag_colors(fill, ink, spans)
+        assert colors['flag_fill'] != colors['flag_ink']
+    mono = adapt_flag_colors('#808080', '#808080', ((0.0, 0.0),))
+    assert mono['flag_fill'] == mono['flag_ink']
+    assert_valid(mono, ((0.0, 0.0),), two_color=False)
+
+
+def test_outline_only_and_unrelated_palette_roles(monkeypatch):
+    from synthetic_scenes.minesweeper import flag_color_sampling as sampling
+
+    spans = ((1.0, 1.0),)
+    roles = adapt_flag_colors(None, '#777777', spans, design='outline')
+    assert set(roles) == {'flag_ink'}
+    palette = BoardPalette(covered='#777777', revealed='#dddddd', flag_fill='#123456')
+    assert palette.model_copy(update=roles).flag_fill == '#123456'
+    def no_relationship(*args):
+        raise AssertionError('outline must not sample a relationship')
+    monkeypatch.setattr(sampling, '_weighted', no_relationship)
+    generated = sample_generated_flag_colors(spans, Random(1), design='outline', ink_saturation_category='muted')
+    assert set(generated) == {'flag_ink'}
+    assert_valid(generated, spans)
+
+
+@pytest.mark.parametrize('relationship', ['monochrome', 'related', 'independent'])
+@pytest.mark.parametrize('spans', [((0.8, 0.8),), ((0.05, 0.05),)])
+def test_generated_relationships_are_contrast_valid_and_seeded(relationship, spans):
+    options = dict(relationship=relationship, fill_saturation_category='colorful', ink_saturation_category='neutral')
+    first = sample_generated_flag_colors(spans, Random(71), **options)
+    assert first == sample_generated_flag_colors(spans, Random(71), **options)
+    assert_valid(first, spans, two_color=relationship != 'monochrome')
+    assert (first['flag_fill'] == first['flag_ink']) == (relationship == 'monochrome')
+
+
+def test_related_generation_uses_shared_sampled_hue(monkeypatch):
+    from synthetic_scenes.minesweeper import flag_color_sampling as sampling
+
+    original = sampling._sample_foreground
+    hues = []
+    def record(rng, spans, feasible, hue, category, internal_color=None):
+        hues.append(hue)
+        return original(rng, spans, feasible, hue, category, internal_color)
+    monkeypatch.setattr(sampling, '_sample_foreground', record)
+    colors = sample_generated_flag_colors(((0.8, 0.8),), Random(4), relationship='related',
+                                          fill_saturation_category='colorful', ink_saturation_category='neutral')
+    assert len(hues) >= 2 and hues[-1] == hues[-2]
+    assert_valid(colors, ((0.8, 0.8),))
+
+
+def test_failures_and_bounded_retries(monkeypatch):
+    from synthetic_scenes.minesweeper import flag_color_sampling as sampling
+
+    with pytest.raises(FlagColorSamplingError, match='No feasible'):
+        sample_flag_colors(((0.0, 1.0),), Random(1), mode='generated')
+    with pytest.raises(ValueError):
+        sample_generated_flag_colors(((0.8, 0.8),), Random(1), relationship='other')
+    calls = []
+    def fail(*args, **kwargs):
+        calls.append(1)
+        raise FlagColorSamplingError('failure')
+    monkeypatch.setattr(sampling, '_sample_foreground', fail)
+    with pytest.raises(FlagColorSamplingError):
+        sample_generated_flag_colors(((0.8, 0.8),), Random(1), relationship='independent')
+    assert len(calls) == FLAG_PAIR_ATTEMPTS
+
+
+def test_source_selection_is_uniform_by_choice_and_style_independent():
+    class ChoosingRandom:
+        def choice(self, values):
+            assert values == CONVENTIONAL_FLAG_PALETTES
+            return values[0]
+    spans = ((1.0, 1.0),)
+    assert sample_conventional_flag_colors(spans, ChoosingRandom()) == adapt_flag_colors(*CONVENTIONAL_FLAG_PALETTES[0], spans)
+
+
+@pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
+@pytest.mark.parametrize('design', [None, 'classic', 'triangular', 'rectangular', 'swallowtail', 'waving', 'outline'])
+def test_renderer_uses_sampled_flag_roles_without_geometry_change(style, design):
+    pytest.importorskip('skia')
+    from synthetic_scenes.minesweeper.board import CellState, generate_game
+    from synthetic_scenes.minesweeper.color_sampling import sample_auxiliary_colors
+    from synthetic_scenes.minesweeper.contrast import flagged_surface_spans
+    from synthetic_scenes.minesweeper.renderer import render_board
+
+    game = generate_game(rows=2, columns=2, mine_count=0, seed=42)
+    cells = np.array([[CellState.HIDDEN, CellState.FLAG], [CellState.REVEALED_EMPTY, CellState.FLAG]])
+    primary = BoardPalette(covered='#c0c0c0', revealed='#eeeeee')
+    palette = sample_auxiliary_colors(style, primary, Random(42))
+    spans = flagged_surface_spans(style, palette)
+    roles = sample_generated_flag_colors(spans, Random(12), design=design, relationship='monochrome')
+    actual = palette.model_copy(update=roles)
+    options = {'style': style, 'visible_cells': cells, 'flag_design': design}
+    baseline, old = render_board(game, palette_override=palette, **options)
+    image, new = render_board(game, palette_override=actual, **options)
+    assert image.size == baseline.size
+    for key in ('boxes', 'x_edges', 'y_edges', 'cell_boxes', 'cell_states', 'opened_surfaces'):
+        assert new[key] == old[key]
+    assert new['style_parameters']['effective_palette']['symbol_overrides'].items() >= roles.items()
+
+
+def test_single_color_only_background_does_not_fallback_to_monochrome():
+    spans = ((0.0, 0.369),)
+    mono = sample_generated_flag_colors(spans, Random(4), relationship='monochrome')
+    assert_valid(mono, spans, two_color=False)
+    with pytest.raises(FlagColorSamplingError):
+        sample_generated_flag_colors(spans, Random(4), relationship='independent')
+    with pytest.raises(FlagColorSamplingError):
+        adapt_flag_colors('#000000', '#ff0000', spans)
+
+
+@pytest.mark.parametrize('elevated', [False, True])
+@pytest.mark.parametrize('style', ['microsoft', 'windows7'])
+def test_flag_transforms_and_surface_options_preserve_geometry(style, elevated):
+    pytest.importorskip('skia')
+    from synthetic_scenes.minesweeper.board import CellState, generate_game
+    from synthetic_scenes.minesweeper.color_sampling import sample_auxiliary_colors
+    from synthetic_scenes.minesweeper.contrast import flagged_surface_spans
+    from synthetic_scenes.minesweeper.renderer import render_board
+
+    game = generate_game(rows=1, columns=3, mine_count=0, seed=5)
+    cells = np.array([[CellState.HIDDEN, CellState.FLAG, CellState.REVEALED_EMPTY]])
+    primary = BoardPalette(covered='#c0c0c0', revealed='#eeeeee')
+    palette = sample_auxiliary_colors(style, primary, Random(42))
+    spans = flagged_surface_spans(style, palette)
+    roles = sample_generated_flag_colors(spans, Random(9), relationship='monochrome')
+    options = dict(style=style, visible_cells=cells, flag_design='waving',
+                   flag_sx=.85, flag_sy=.9, flag_dx=.05, flag_dy=-.03, flag_rotation=10,
+                   microsoft_elevation=elevated, windows7_lighting_style='radial')
+    baseline, original = render_board(game, palette_override=palette, **options)
+    image, result = render_board(game, palette_override=palette.model_copy(update=roles), **options)
+    assert image.size == baseline.size
+    assert all(result[key] == original[key] for key in ('boxes', 'x_edges', 'y_edges', 'cell_boxes', 'cell_states'))
+    assert_valid(roles, spans, two_color=False)

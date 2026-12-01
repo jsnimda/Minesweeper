@@ -5,6 +5,7 @@ from functools import lru_cache
 import skia
 
 from .drawing import circle, color, mix
+from .flag_palettes import CLASSIC_FLAG, SWALLOWTAIL_FLAG, WAVING_FLAG, INDEPENDENT_FLAG, OUTLINE_FLAG_INK
 
 
 _REFERENCE_PITCH = 96
@@ -130,8 +131,8 @@ def _flag_geometry(design, base, stroke_width, fill, ink):
     else:
         raise ValueError(f"Unknown flag design: {design}")
 
-    default_fill = {"classic": "#e02020", "swallowtail": "#CC2020", "waving": "#D92525"}
-    ink = ink or ("#333333" if design == "outline" else "#202020")
+    default_fill = {"classic": CLASSIC_FLAG[0], "swallowtail": SWALLOWTAIL_FLAG[0], "waving": WAVING_FLAG[0]}
+    ink = ink or (OUTLINE_FLAG_INK if design == "outline" else INDEPENDENT_FLAG[1])
     if design == "outline":
         parts = [_stroke(fabric, ink, width)]
     else:
@@ -139,7 +140,7 @@ def _flag_geometry(design, base, stroke_width, fill, ink):
         pole_start = fabric_top + width / 2
         pole_end = 77 if design != "classic" else .79 * _REFERENCE_PITCH - width / 2
         pole = _path([(pole_x, pole_start), (pole_x, pole_end)], close=False)
-        parts = [_stroke(pole, ink, width), _fill(fabric, fill or default_fill.get(design, "#C92E36"))]
+        parts = [_stroke(pole, ink, width), _fill(fabric, fill or default_fill.get(design, INDEPENDENT_FLAG[0]))]
 
     if design == "classic":
         if base == "trapezium":

@@ -5,6 +5,7 @@ import math
 import skia
 
 from .fonts import local_font_path, typeface_for
+from .flag_palettes import CLASSIC_FLAG
 
 
 def color(value: str):
@@ -100,7 +101,7 @@ def font_text(canvas, value, cx, cy, font, fill, cell_size,
         canvas.restore()
 
 
-def flag(canvas, x, y, s, fill='#e02020', ink='#202020'):
+def flag(canvas, x, y, s, fill=CLASSIC_FLAG[0], ink=CLASSIC_FLAG[1]):
     pole = [(x + .53*s, y + .22*s), (x + .53*s, y + .77*s)]
     banner = [
         (x + .53*s, y + .19*s),

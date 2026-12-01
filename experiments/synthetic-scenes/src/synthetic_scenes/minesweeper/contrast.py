@@ -150,3 +150,78 @@ def revealed_surface_spans(
     highlight = 1.0 if override is None else windows7.highlight_multiplier(override.revealed)
     bright_stop, _ = windows7.revealed_gradient_colors(high_tone, highlight)
     return (_gradient_span(low_tone, bright_stop),)
+
+
+def covered_surface_spans(
+    style: str, palette: BoardPalette | dict | None = None, *, theme: str = 'default',
+) -> LuminanceSpans:
+    """Analyze covered symbol-bearing faces, excluding frames and boundaries.
+
+    Windows 7 bounds include its covered glass gradient and translucent white
+    reflection and specular line. RGB envelopes are conservative for arbitrary endpoints;
+    they do not model glyph coverage or decorative surface components.
+    """
+    from .renderer import STYLES
+    from .styles import windows7
+
+    if style not in STYLES:
+        raise ValueError(f'Unknown style: {style}')
+    module = STYLES[style]
+    if theme not in module.THEMES:
+        raise ValueError(f'Unknown theme: {theme}')
+    override = None if palette is None else BoardPalette.model_validate(palette)
+    if override is not None:
+        override.validate_style(style)
+        surfaces = module.resolve_palette(override)
+    else:
+        surfaces = None
+    if style == 'classic':
+        face = module.THEMES[theme][0] if surfaces is None else surfaces['covered_face']
+        value = relative_luminance(face)
+        return ((value, value),)
+    if style in ('flat', 'rounded'):
+        face = module.THEMES[theme][0] if surfaces is None else surfaces['covered']
+        value = relative_luminance(face)
+        return ((value, value),)
+    if style == 'google':
+        colors = module.THEMES[theme][0] if surfaces is None else surfaces['covered']
+        values = sorted(set(relative_luminance(color) for color in colors))
+        return tuple((value, value) for value in values)
+    if style == 'microsoft':
+        colors = module.THEMES[theme] if surfaces is None else (surfaces['covered_center'], surfaces['covered_rim'])
+        return (_gradient_span(*colors),)
+    resolved = module.THEMES[theme] if surfaces is None else surfaces
+    low_tone, high_tone = _rgb_box((resolved['dark'], resolved['light']))
+    highlight = 1.0 if override is None else windows7.highlight_multiplier(override.covered)
+    shadow = resolved.get('glass_shadow', '#141c37')
+    low_stops = windows7.covered_glass_colors(low_tone, shadow, highlight)
+    high_stops = windows7.covered_glass_colors(high_tone, shadow, highlight)
+    specular = windows7.covered_specular_color(high_tone, highlight)
+    low_color, high_color = _rgb_box((*low_stops, *high_stops, specular))
+    alpha = windows7.covered_reflection_alpha(highlight)
+    # Ceiling bounds the 8-bit white-over-color blend regardless of rounding.
+    channels = bytes.fromhex(high_color[1:])
+    reflected = bytes((channel * (255 - alpha) + 255 * alpha + 254) // 255 for channel in channels)
+    return (_gradient_span(low_color, '#' + reflected.hex()),)
+
+
+def flagged_surface_spans(
+    style: str, palette: BoardPalette | dict | None = None, *, theme: str = 'default',
+) -> LuminanceSpans:
+    """Analyze ordinary flagged faces; lost-game mine overlays are excluded."""
+    if style != 'microsoft':
+        return covered_surface_spans(style, palette, theme=theme)
+    from .styles import microsoft
+
+    if theme not in microsoft.THEMES:
+        raise ValueError(f'Unknown theme: {theme}')
+    if palette is None:
+        # Built-in Microsoft flagged tile uses these production _tile arguments.
+        from .styles.microsoft import FLAG_DEFAULT
+        colors = FLAG_DEFAULT[:2]
+    else:
+        override = BoardPalette.model_validate(palette)
+        override.validate_style(style)
+        surfaces = microsoft.resolve_palette(override)
+        colors = (surfaces['flag_center'], surfaces['flag_rim'])
+    return (_gradient_span(*colors),)
