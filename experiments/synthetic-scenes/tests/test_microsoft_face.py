@@ -23,24 +23,33 @@ def test_distinct_expressions_and_shared_surface():
     assert len({image.getpixel((120, 45)) for image in faces.values()}) == 1
     for image in faces.values():
         pixels = np.asarray(image)
-        assert np.all(pixels[:20] == 255)
-        assert np.all(pixels[-20:] == 255)
-        assert np.all(pixels[:, :20] == 255)
-        assert np.all(pixels[:, -20:] == 255)
+        assert np.all(pixels[:7] == 255)
+        assert np.all(pixels[-7:] == 255)
+        assert np.all(pixels[:, :7] == 255)
+        assert np.all(pixels[:, -7:] == 255)
 
 
 
 def test_won_uses_stars_and_active_mouth():
     active = np.asarray(face_image("active"))
     won = np.asarray(face_image("won"))
-    # The stars end above the mouth, which uses identical construction.
-    assert np.array_equal(active[130:194, 60:180], won[130:194, 60:180])
-    assert np.any(active[60:124, 50:190] != won[60:124, 50:190])
-    # Both highlights and a dark star interior lie at the supplied reference coordinates.
+    # Compare equivalent reference-space regions after the uniform transform.
+    scale = (240 * 44 / 52) / 86
+    def pixel(x, y):
+        return round(120 + (x - 60) * scale), round(120 + (y - 60) * scale)
+
+    left, top = pixel(30, 65)
+    right, bottom = pixel(90, 98)
+    assert np.array_equal(active[top:bottom, left:right], won[top:bottom, left:right])
+    left, top = pixel(25, 30)
+    right, bottom = pixel(95, 62)
+    assert np.any(active[top:bottom, left:right] != won[top:bottom, left:right])
     for x in (39, 75):
-        assert tuple(won[86, x * 2]) == (255, 235, 162)
+        px, py = pixel(x, 43)
+        assert tuple(won[py, px]) == (255, 235, 162)
     for x in (42, 78):
-        assert tuple(won[94, x * 2]) == (154, 75, 18)
+        px, py = pixel(x, 47)
+        assert tuple(won[py, px]) == (154, 75, 18)
 
 
 @pytest.mark.parametrize("status", ["new", "active", "won", "lost"])
@@ -86,3 +95,17 @@ def test_other_styles_do_not_use_microsoft_face(style, monkeypatch):
     image, meta = render_game_region(game, style=style, cell_size=24)
     assert image.size == measure_game_region(3, 3, style, 24)
     assert meta["boxes"]["grid"][2] > meta["boxes"]["grid"][0]
+
+
+def test_nominal_face_diameter_and_shadow_containment():
+    image = face_image("new", 520)
+    pixels = np.asarray(image)
+    # Yellow face pixels near the center line avoid the white canvas and shadow.
+    row = pixels[260]
+    mask = (row[:, 0].astype(int) - row[:, 2].astype(int)) > 25
+    xs = np.flatnonzero(mask)
+    assert xs[-1] - xs[0] + 1 == pytest.approx(440, abs=6)
+    assert np.all(pixels[:10] == 255)
+    assert np.all(pixels[-10:] == 255)
+    assert np.all(pixels[:, :10] == 255)
+    assert np.all(pixels[:, -10:] == 255)

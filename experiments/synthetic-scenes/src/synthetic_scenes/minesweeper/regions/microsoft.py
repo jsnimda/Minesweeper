@@ -1,4 +1,4 @@
-"""Microsoft game region with a provisional right-side control panel."""
+"""Microsoft game region with a right-side control panel."""
 import math
 
 import skia
@@ -16,9 +16,9 @@ def layout(grid_size, cell_size, zoom=1.0, *, tile_gap=None, remaining=0, elapse
     sidebar_minimum = scaled_measurement(116, zoom)
     face_size = scaled_measurement(52, zoom)
     row_height = scaled_measurement(26, zoom)
-    top_padding = scaled_measurement(20, zoom)
-    face_gap = scaled_measurement(16, zoom)
-    row_gap = scaled_measurement(8, zoom)
+    top_padding = scaled_measurement(16, zoom)
+    face_gap = scaled_measurement(12, zoom)
+    row_gap = scaled_measurement(6, zoom)
     bottom_padding = scaled_measurement(16, zoom)
     icon_gap = scaled_measurement(7, zoom)
     font = numeric_font(zoom)

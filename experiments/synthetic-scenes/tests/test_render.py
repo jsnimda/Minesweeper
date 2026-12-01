@@ -82,7 +82,7 @@ def test_game_region_cell_scale_and_narrow_layout(style):
         assert dimensions(small[1][name]) == dimensions(large[1][name])
     # The vertical space outside the grid is fixed for each style.
     if style == 'microsoft':
-        assert small[1]['size'][1] == large[1]['size'][1] == 164
+        assert small[1]['size'][1] == large[1]['size'][1] == 154
     else:
         assert small[1]['size'][1]-small[0][1] == large[1]['size'][1]-large[0][1]
 
@@ -107,7 +107,7 @@ def test_counter_capacity_uses_actual_cell_pitch(style):
 
 @pytest.mark.parametrize('style,control_height,region_height', [
     ('classic', 25, 42), ('windows7', 27, 27),
-    ('microsoft', 26, 164), ('google', 20, 29),
+    ('microsoft', 26, 154), ('google', 20, 29),
 ])
 @pytest.mark.parametrize('cell', [12, 24, 48])
 def test_selected_ui_preserves_grid_and_measurements(style, control_height, region_height, cell):

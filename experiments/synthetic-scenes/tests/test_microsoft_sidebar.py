@@ -18,13 +18,13 @@ def test_sidebar_geometry(rows, columns, zoom):
     assert layout["size"][0] == layout["board_width"] + layout["sidebar_width"]
     face = scaled_measurement(52, zoom)
     row = scaled_measurement(26, zoom)
-    minimum_height = (scaled_measurement(20, zoom) + face + scaled_measurement(16, zoom)
-                      + 2 * row + scaled_measurement(8, zoom) + scaled_measurement(16, zoom))
+    minimum_height = (scaled_measurement(16, zoom) + face + scaled_measurement(12, zoom)
+                      + 2 * row + scaled_measurement(6, zoom) + scaled_measurement(16, zoom))
     assert layout["size"][1] == max(grid[1] + 2 * pad, minimum_height)
     assert layout["grid_origin"] == (pad, (layout["size"][1] - grid[1]) // 2)
-    assert layout["face_box"][1] == scaled_measurement(20, zoom)
+    assert layout["face_box"][1] == scaled_measurement(16, zoom)
     assert layout["mine_counter"][0] == layout["timer"][0] == layout["board_width"] + pad
-    assert layout["timer"][1] - layout["mine_counter"][3] == scaled_measurement(8, zoom)
+    assert layout["timer"][1] - layout["mine_counter"][3] == scaled_measurement(6, zoom)
     assert layout["size"] == measure_game_region(rows, columns, "microsoft", 8, zoom)
     for name in ("face_box", "mine_counter", "timer"):
         assert all(type(v) is int for v in layout[name])

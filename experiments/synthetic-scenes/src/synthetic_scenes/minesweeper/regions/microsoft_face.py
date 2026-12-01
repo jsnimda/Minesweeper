@@ -81,8 +81,10 @@ def draw_face(canvas, bounds, status):
     size = min(right-x, bottom-y)
     canvas.save()
     try:
-        canvas.translate((x+right-size)/2, (y+bottom-size)/2)
-        canvas.scale(size/120, size/120)
+        scale = (size * 44 / 52) / 86
+        canvas.translate((x + right) / 2, (y + bottom) / 2)
+        canvas.scale(scale, scale)
+        canvas.translate(-60, -60)
         _surface(canvas)
         if status in ("new", "active"):
             _eyes(canvas)
