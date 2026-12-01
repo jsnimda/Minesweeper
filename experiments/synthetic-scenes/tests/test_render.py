@@ -96,7 +96,11 @@ def test_counter_capacity_uses_actual_cell_pitch(style):
     widths = [layout['mine_counter'][2]-layout['mine_counter'][0] for layout in layouts]
     assert widths[0] == widths[1] == widths[2]
     smaller = region_layout(measure_grid(2, 50, style, 32), style, 32)
-    if style == 'classic':
+    if style == 'google':
+        assert widths[1] == smaller['mine_counter'][2]-smaller['mine_counter'][0]
+        larger = region_layout(measure_grid(2, 500, style, 32), style, 32, remaining=1000)
+        assert larger['mine_counter'][2]-larger['mine_counter'][0] > widths[1]
+    elif style == 'classic':
         assert all(layout['slots'] == 3 for layout in layouts)
         assert widths[1] == smaller['mine_counter'][2]-smaller['mine_counter'][0]
         larger_value = region_layout(measure_grid(2, 500, style, 32), style, 32, remaining=1000)
@@ -107,7 +111,7 @@ def test_counter_capacity_uses_actual_cell_pitch(style):
 
 @pytest.mark.parametrize('style,control_height,region_height', [
     ('classic', 25, 42), ('windows7', 27, 27),
-    ('microsoft', 26, 154), ('google', 20, 29),
+    ('microsoft', 26, 154), ('google', 28, 40),
 ])
 @pytest.mark.parametrize('cell', [12, 24, 48])
 def test_selected_ui_preserves_grid_and_measurements(style, control_height, region_height, cell):
@@ -118,8 +122,11 @@ def test_selected_ui_preserves_grid_and_measurements(style, control_height, regi
     grid, grid_meta = render_board(game, style=style, cell_size=cell)
     image, meta = render_game_region(game, style=style, cell_size=cell)
     grid_size = measure_grid(9, 5, style, cell)
-    layout = region_layout(grid_size, style, cell)
-    assert image.size == measure_game_region(9, 5, style, cell) == layout['size']
+    measurement_options = {}
+    if style == 'google':
+        measurement_options['remaining'] = int(np.count_nonzero(game['board'] == -1) - np.count_nonzero(game['flags']))
+    layout = region_layout(grid_size, style, cell, **measurement_options)
+    assert image.size == measure_game_region(9, 5, style, cell, **measurement_options) == layout['size']
     gx, gy = layout['grid_origin']
     assert meta['boxes']['grid'] == (gx, gy, gx+grid_size[0], gy+grid_size[1])
     assert image.crop(meta['boxes']['grid']).tobytes() == grid.tobytes()
@@ -158,12 +165,16 @@ def test_oversized_timer_saturates_inside_its_box(style):
 
     game = generate_game(status='active', progress=.4, elapsed_seconds=0)
     baseline, meta = render_game_region(game, style=style, cell_size=8)
-    capped, _ = render_game_region({**game, 'elapsed_seconds': 999}, style=style, cell_size=8)
+    capped, capped_meta = render_game_region({**game, 'elapsed_seconds': 999}, style=style, cell_size=8)
     overflow, overflow_meta = render_game_region(
         {**game, 'elapsed_seconds': 10**20}, style=style, cell_size=8,
     )
-    assert overflow_meta['boxes'] == meta['boxes']
+    assert overflow_meta['boxes'] == capped_meta['boxes']
     assert overflow.tobytes() == capped.tobytes()
+    if style == 'google':
+        assert baseline.crop(meta['boxes']['timer']).tobytes() != capped.crop(capped_meta['boxes']['timer']).tobytes()
+        return
+    assert overflow_meta['boxes'] == meta['boxes']
     left, top, right, bottom = meta['boxes']['timer']
     changed = np.any(np.asarray(baseline) != np.asarray(overflow), axis=2)
     assert changed[top:bottom, left:right].any()

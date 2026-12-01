@@ -1,62 +1,66 @@
-"""Flat Google-inspired toolbar; its selector and utilities are decorative."""
-from ..controls import icon_number
-from ..drawing import color, font_for, line, polygon, rounded_rect, text
+"""Google game region with a centered green toolbar."""
+import math
+
+import skia
+
+from ..controls import clock
+from ..drawing import color, font_for
 from ..geometry import scaled_measurement
-from . import box, digit_slots
+from ..symbols import draw_flag
+from . import box
 
-UI_REFERENCE = 20
+
+def _timer_text(elapsed):
+    return str(min(999, max(0, int(elapsed))))
 
 
-def layout(grid_size, cell_size, zoom=1.0):
-    gw,gh = grid_size
-    s = UI_REFERENCE * zoom
-    h = max(scaled_measurement(24, zoom), round(1.45*s))
-    control_h = max(scaled_measurement(16, zoom), round(h*.68))
-    gap = max(scaled_measurement(4, zoom), round(h*.22))
-    slots = digit_slots(grid_size,cell_size)
-    cw = control_h + round(control_h*.40*slots)
-    selector = round(h*2.15)
-    utility = round(h*.65)
-    minimum_width = 2*gap+selector+gap+2*cw+gap+2*utility
+def layout(grid_size, cell_size, zoom=1.0, *, remaining=0, elapsed=0):
+    gw, gh = grid_size
+    header = scaled_measurement(40, zoom)
+    padding = scaled_measurement(12, zoom)
+    icon_size = scaled_measurement(28, zoom)
+    icon_gap = scaled_measurement(6, zoom)
+    group_gap = scaled_measurement(16, zoom)
+    font = font_for("Arial", 18 * zoom, True)
+
+    def text_width(value):
+        bounds = skia.Rect()
+        advance = font.measureText(str(value), bounds=bounds)
+        return math.ceil(max(advance, bounds.width()))
+
+    counter_text = text_width(remaining)
+    timer_text = text_width(_timer_text(elapsed))
+    counter_width = icon_size + icon_gap + counter_text
+    timer_width = icon_size + icon_gap + timer_text
+    group_width = counter_width + group_gap + timer_width
+    minimum_width = group_width + 2 * padding
     width = max(gw, minimum_width)
-    gx = (width-gw)//2
-    y = (h-control_h)//2
-    utility_x = width-gap-2*utility
-    group_x = min(utility_x-2*cw-gap,
-                  max(gap+selector+gap, (width-2*cw-gap)//2))
-    return {'size': (width,h+gh), 'grid_origin': (gx,h), 'header': h, 'minimum_width': minimum_width,
-            'selector': box(gap,0,selector,h),
-            'mine_counter': box(group_x,y,cw,control_h),
-            'timer': box(group_x+cw+gap,y,cw,control_h),
-            'utility_x': utility_x, 'utility': utility}
+    group_x = (width - group_width) // 2
+    y = (header - icon_size) // 2
+    gx = (width - gw) // 2
+    return {
+        "size": (width, header + gh), "grid_origin": (gx, header),
+        "header": header, "minimum_width": minimum_width, "zoom": zoom,
+        "icon_size": icon_size, "icon_gap": icon_gap, "group_gap": group_gap,
+        "mine_counter": box(group_x, y, counter_width, icon_size),
+        "timer": box(group_x + counter_width + group_gap, y, timer_width, icon_size),
+    }
 
 
 def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, rows, columns):
-    w,h = layout['size']
-    header = layout['header']
-    toolbar = {'default':'#4a752c', 'blue':'#386c91', 'warm':'#956c30'}[theme]
-    canvas.clear(color(toolbar))
-    # The toolbar color also frames any empty space beside a narrow grid.
-    x,y,r,b = layout['selector']
-    label = {(8,10):'Easy', (14,18):'Medium', (20,24):'Hard'}.get((rows,columns), 'Custom')
-    font = font_for('Arial', header*.32, True)
-    # Board dimensions deterministically select the alternate white dropdown.
-    white_dropdown = (rows + columns) % 2 == 1
-    ink = toolbar if white_dropdown else '#ffffff'
-    if white_dropdown:
-        rounded_rect(canvas,x,header*.19,r-x,header*.62,header*.08,'#ffffff')
-    text(canvas,label,x+(r-x)*.42,header/2,font,ink)
-    polygon(canvas,[(r-header*.32,header*.44),(r-header*.13,header*.44),
-                    (r-header*.225,header*.56)],ink)
-    icon_number(canvas,layout['mine_counter'],remaining,'mine','google')
-    icon_number(canvas,layout['timer'],elapsed,'timer','google')
-    u = layout['utility']
-    ux = layout['utility_x']
-    cy = header/2
-    polygon(canvas,[(ux+u*.15,cy-u*.12),(ux+u*.30,cy-u*.12),
-                    (ux+u*.49,cy-u*.28),(ux+u*.49,cy+u*.28),
-                    (ux+u*.30,cy+u*.12),(ux+u*.15,cy+u*.12)],'#ffffff')
-    line(canvas,(ux+u*.61,cy-u*.15),(ux+u*.61,cy+u*.15),'#ffffff',max(1,u*.05))
-    cx = ux+u*1.5
-    line(canvas,(cx-u*.18,cy-u*.18),(cx+u*.18,cy+u*.18),'#ffffff',max(1,u*.08))
-    line(canvas,(cx+u*.18,cy-u*.18),(cx-u*.18,cy+u*.18),'#ffffff',max(1,u*.08))
+    canvas.clear(color("#4A752C"))
+    font = font_for("Arial", 18 * layout["zoom"], True)
+    icon_size = layout["icon_size"]
+    gap = layout["icon_gap"]
+    for kind, value in (("mine_counter", str(remaining)), ("timer", _timer_text(elapsed))):
+        x, y, right, bottom = layout[kind]
+        if kind == "mine_counter":
+            draw_flag(canvas, x, y, icon_size, "google", fill="#F4511E")
+        else:
+            clock(canvas, x, y, icon_size, "#FBC02D", stopwatch=True)
+        bounds = skia.Rect()
+        font.measureText(value, bounds=bounds)
+        text_x = x + icon_size + gap - bounds.left()
+        baseline = (y + bottom - bounds.top() - bounds.bottom()) / 2
+        canvas.drawString(value, text_x, baseline, font,
+                          skia.Paint(Color=color("#FFFFFF"), AntiAlias=True))
