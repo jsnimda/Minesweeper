@@ -6,6 +6,10 @@ import skia
 
 from .drawing import circle, color, mix
 from .flag_palettes import CLASSIC_FLAG, SWALLOWTAIL_FLAG, WAVING_FLAG, INDEPENDENT_FLAG, OUTLINE_FLAG_INK
+from .mine_colors import (
+    NAVAL_MINE_BODY, ROUNDED_MINE_BODY, OUTLINE_MINE_BODY,
+    mine_decorative_color, flower_petal_edge,
+)
 
 
 _REFERENCE_PITCH = 96
@@ -157,7 +161,7 @@ def _flag_geometry(design, base, stroke_width, fill, ink):
 @lru_cache(maxsize=128)
 def _mine_geometry(design, stroke_width, body):
     width = stroke_width * _REFERENCE_PITCH
-    ink = body or "#26313A"
+    ink = body or ROUNDED_MINE_BODY
     parts = []
     if design == "naval":
         for index in range(6):
@@ -167,32 +171,32 @@ def _mine_geometry(design, stroke_width, body):
                 (48 + x * cosine - y * sine, 48 + x * sine + y * cosine)
                 for x, y in [(-5, -17), (-3, -35), (3, -35), (5, -17)]
             ])
-            parts.append(_fill(spike, "#333333"))
-        parts.append(_fill(_circle(48, 48, 23), body or "#222222"))
-        parts.append(_fill(_circle(39, 38, 5), "#FFFFFF"))
+            parts.append(_fill(spike, body or "#333333"))
+        parts.append(_fill(_circle(48, 48, 23), body or NAVAL_MINE_BODY))
+        parts.append(_fill(_circle(39, 38, 5), mine_decorative_color(body) if body is not None else "#FFFFFF"))
     elif design == "rounded_spikes":
         for index in range(8):
             angle = index * math.tau / 8
             tip = (48 + .33 * 96 * math.cos(angle), 48 + .33 * 96 * math.sin(angle))
             parts.append(_stroke(_path([(48, 48), tip], close=False), ink, .092 * 96))
         parts.append(_fill(_circle(48, 48, .24 * 96), ink))
-        parts.append(_fill(_circle(.43 * 96, .42 * 96, .041 * 96), "#E2EDF3"))
+        parts.append(_fill(_circle(.43 * 96, .42 * 96, .041 * 96), mine_decorative_color(body) if body is not None else "#E2EDF3"))
     elif design == "cartoon_bomb":
-        parts.append(_fill(_circle(43, 54, 25), body or "#222222"))
+        parts.append(_fill(_circle(43, 54, 25), body or NAVAL_MINE_BODY))
         socket = _rect(48, 25, 13, 9, 2)
         rotation = skia.Matrix()
         rotation.setRotate(25, 54, 30)
         socket.transform(rotation)
-        parts.append(_fill(socket, "#333333"))
+        parts.append(_fill(socket, body or "#333333"))
         fuse = skia.Path()
         fuse.moveTo(56, 27)
         fuse.quadTo(65, 10, 76, 22)
-        parts.append(_stroke(fuse, "#333333", width))
+        parts.append(_stroke(fuse, body or "#333333", width))
         parts.append(_stroke(_path([(76, 13), (76, 27)], close=False), "#E88C11", 3))
         parts.append(_stroke(_path([(69, 20), (83, 20)], close=False), "#E88C11", 3))
-        parts.append(_fill(_circle(33, 44, 6), "#EEEEEE"))
+        parts.append(_fill(_circle(33, 44, 6), mine_decorative_color(body) if body is not None else "#EEEEEE"))
     elif design == "outline":
-        ink = body or "#333333"
+        ink = body or OUTLINE_MINE_BODY
         parts.append(_stroke(_circle(48, 48, 23), ink, width))
         for index in range(8):
             angle = index * math.tau / 8
@@ -207,7 +211,7 @@ def _mine_geometry(design, stroke_width, body):
                 points.append((48 + radius * 96 * math.cos(angle + offset),
                                48 + radius * 96 * math.sin(angle + offset)))
         parts.append(_fill(_path(points), ink))
-        parts.append(_fill(_circle(48, 48, .13 * 96), "#7C8B96"))
+        parts.append(_fill(_circle(48, 48, .13 * 96), mine_decorative_color(body) if body is not None else "#7C8B96"))
     else:
         raise ValueError(f"Unknown mine design: {design}")
     return parts, _bounds(parts)
@@ -216,7 +220,7 @@ def _mine_geometry(design, stroke_width, body):
 def draw_flower(canvas, x, y, size, body):
     cx, cy = x + size/2, y + size/2
     petal = skia.ColorWHITE if body is None else color(body)
-    edge = '#c8d3db' if body is None else mix(body, '#000000', .22)
+    edge = '#c8d3db' if body is None else flower_petal_edge(body)
     for index in range(8):
         angle = index * math.tau / 8
         canvas.save()
@@ -256,7 +260,7 @@ def draw_independent_mine(canvas, x, y, size, pitch, design, *, stroke_width, bo
         bounds = skia.Rect.MakeLTRB(-radius, -radius, radius, radius)
         with _symbol_transform(canvas, bounds, x, y, size, pitch, scale, sx, sy, flip, dx, dy, rotation):
             draw = _google_mine if design == "circle" else _metal_mine
-            draw(canvas, -.5, -.5, 1, body)
+            draw(canvas, -.5, -.5, 1, body, independent=True)
         return
 
     geometry = _mine_geometry(design, stroke_width, body)

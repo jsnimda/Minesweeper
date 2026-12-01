@@ -6,6 +6,10 @@ import skia
 
 from .drawing import circle, color, flag, line, mine, mix, polygon, rounded_rect
 from .flag_palettes import CLASSIC_FLAG, WINDOWS7_FLAG, GOOGLE_FLAG, MICROSOFT_FLAG
+from .mine_colors import (
+    CLASSIC_MINE_BODY, MICROSOFT_MINE_BODY, GOOGLE_MINE_BODY, METAL_MINE_BODY,
+    mine_decorative_color, shaded_mine_colors, legacy_metal_colors,
+)
 from .independent_symbols import draw_flower, draw_independent_flag, draw_independent_mine
 
 
@@ -42,14 +46,16 @@ def draw_flag(canvas, x, y, size, style, *, fill=None, ink=None, design=None,
                      .08*size, .025*size, pole_color)
 
 
-def _metal_mine(canvas, x, y, size, body):
+def _metal_mine(canvas, x, y, size, body, *, independent=False):
     cx, cy = x + size/2, y + size/2
     if body is None:
         spikes = '#68737d'
-        tones = ('#f6f7f8', '#a0a8ae', '#333c44')
+        tones = ('#f6f7f8', METAL_MINE_BODY, '#333c44')
     else:
-        spikes = mix(body, '#000000', .25)
-        tones = (mix(body, '#ffffff', .65), body, mix(body, '#000000', .45))
+        if independent:
+            spikes, tones = body, shaded_mine_colors(body)
+        else:
+            spikes, tones = legacy_metal_colors(body)
     for index in range(10):
         angle = index * math.tau / 10
         points = []
@@ -64,12 +70,13 @@ def _metal_mine(canvas, x, y, size, body):
         [0., .48, 1.],
     ))
     canvas.drawCircle(cx, cy, .245*size, paint)
-    circle(canvas, cx-.09*size, cy-.10*size, .045*size, '#ffffff')
+    circle(canvas, cx-.09*size, cy-.10*size, .045*size,
+           mine_decorative_color(body) if independent and body is not None else '#ffffff')
 
 
-def _google_mine(canvas, x, y, size, body):
-    circle(canvas, x + size/2, y + size/2, .25*size, body or '#414141')
-    glint = '#777777' if body is None else mix(body, '#ffffff', .25)
+def _google_mine(canvas, x, y, size, body, *, independent=False):
+    circle(canvas, x + size/2, y + size/2, .25*size, body or GOOGLE_MINE_BODY)
+    glint = '#777777' if body is None else (mine_decorative_color(body) if independent else mix(body, '#ffffff', .25))
     circle(canvas, x + .43*size, y + .42*size, .07*size, glint)
 
 
@@ -92,6 +99,6 @@ def draw_mine(canvas, x, y, size, style, variant="classic", *, body=None, design
     elif style == 'google':
         _google_mine(canvas, x, y, size, body)
     elif style == 'microsoft':
-        mine(canvas, x, y, size, fill=body or '#49515b')
+        mine(canvas, x, y, size, fill=body or MICROSOFT_MINE_BODY)
     else:
-        mine(canvas, x, y, size, fill=body or '#202020')
+        mine(canvas, x, y, size, fill=body or CLASSIC_MINE_BODY)
