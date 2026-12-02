@@ -1,6 +1,6 @@
 """Shared explicit mine colors and existing conventional body references."""
 
-from .color_sampling import contrast_ratio, mix_rgb
+from .colors import contrast_ratio, mix_rgb
 
 
 MINE_DECORATIVE_MIX = 0.40

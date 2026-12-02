@@ -2,10 +2,11 @@
 
 from random import Random
 
-from .color_sampling import foreground_colors, limit_foreground_luminance
-from .color_palettes import LIGHT_COLORS
+from synthetic_scenes.minesweeper.colors import foreground_colors, limit_foreground_luminance
+from .color_sampling import _weighted_choice
+from synthetic_scenes.minesweeper.color_palettes import LIGHT_COLORS
 from .color_perturbation import perturb_color, perturb_palette
-from .digit_palettes import builtin_digit_palette
+from synthetic_scenes.minesweeper.digit_palettes import builtin_digit_palette
 
 
 DIGIT_COLOR_MODE_WEIGHTS = {"conventional": 0.40, "monochrome": 0.30, "multicolor": 0.30}
@@ -23,53 +24,60 @@ LIGHT_CONVENTIONAL_DIGIT_PALETTES = (
 )
 
 
-def _weighted_choice(rng: Random, weights: dict[str, float]) -> str:
-    return rng.choices(tuple(weights), weights=tuple(weights.values()), k=1)[0]
-
-
-def sample_conventional_digit_palette(revealed_color: str, rng: Random) -> tuple[str, ...]:
+def sample_conventional_digit_palette(revealed_color: str, rng: Random, *, perturbation=None) -> tuple[str, ...]:
     """Perturb one conventional palette together, then limit its colors."""
     inventory = foreground_colors(revealed_color)
     group = 'light' if inventory is LIGHT_COLORS else 'dark'
     palettes = LIGHT_CONVENTIONAL_DIGIT_PALETTES if group == 'light' else DARK_CONVENTIONAL_DIGIT_PALETTES
-    colors = perturb_palette(rng.choice(palettes), rng)
+    selected = rng.choice(palettes)
+    colors = (perturb_palette(selected, rng) if perturbation is None
+              else perturb_palette(selected, rng, policy=perturbation))
     return tuple(limit_foreground_luminance(color, group) for color in colors)
 
 
-def sample_style_conventional_digit_palette(revealed_color: str, rng: Random, *, style: str) -> tuple[str, ...]:
+def sample_style_conventional_digit_palette(revealed_color: str, rng: Random, *, style: str, perturbation=None) -> tuple[str, ...]:
     """Adapt the selected style's ordered built-in colors, perturb, then limit."""
     source = builtin_digit_palette(style)
     group = "light" if foreground_colors(revealed_color) is LIGHT_COLORS else "dark"
     adapted = tuple(limit_foreground_luminance(color, group) for color in source)
-    colors = perturb_palette(adapted, rng)
+    colors = (perturb_palette(adapted, rng) if perturbation is None
+              else perturb_palette(adapted, rng, policy=perturbation))
     return tuple(limit_foreground_luminance(color, group) for color in colors)
 
 
-def sample_monochrome_digit_palette(revealed_color: str, rng: Random) -> tuple[str, ...]:
+def sample_monochrome_digit_palette(revealed_color: str, rng: Random, *, perturbation=None) -> tuple[str, ...]:
     """Choose and finalize one color for all eight digits."""
     inventory = foreground_colors(revealed_color)
     group = 'light' if inventory is LIGHT_COLORS else 'dark'
-    color = perturb_color(rng.choice(inventory), rng)
+    selected = rng.choice(inventory)
+    color = (perturb_color(selected, rng) if perturbation is None
+             else perturb_color(selected, rng, policy=perturbation))
     return (limit_foreground_luminance(color, group),) * 8
 
 
-def sample_multicolor_digit_palette(revealed_color: str, rng: Random) -> tuple[str, ...]:
+def sample_multicolor_digit_palette(revealed_color: str, rng: Random, *, perturbation=None) -> tuple[str, ...]:
     """Select eight distinct sources and independently finalize each color."""
     inventory = foreground_colors(revealed_color)
     group = 'light' if inventory is LIGHT_COLORS else 'dark'
     colors = rng.sample(inventory, 8)
-    return tuple(limit_foreground_luminance(perturb_color(color, rng), group) for color in colors)
+    def finalize(color):
+        adjusted = (perturb_color(color, rng) if perturbation is None
+                    else perturb_color(color, rng, policy=perturbation))
+        return limit_foreground_luminance(adjusted, group)
+    return tuple(finalize(color) for color in colors)
 
 
-def sample_digit_palette(revealed_color: str, rng: Random, *, style: str | None = None) -> tuple[str, ...]:
+def sample_digit_palette(revealed_color: str, rng: Random, *, style: str | None = None,
+                         mode_weights=None, source_weights=None, perturbation=None) -> tuple[str, ...]:
     """Sample colors; callers without a style retain shared conventional sampling."""
     if style is not None:
         builtin_digit_palette(style)
-    mode = _weighted_choice(rng, DIGIT_COLOR_MODE_WEIGHTS)
+    mode = _weighted_choice(rng, DIGIT_COLOR_MODE_WEIGHTS if mode_weights is None else mode_weights)
+    extra = {} if perturbation is None else {'perturbation': perturbation}
     if mode == 'conventional':
-        if style is not None and _weighted_choice(rng, CONVENTIONAL_DIGIT_SOURCE_WEIGHTS) == 'style_specific':
-            return sample_style_conventional_digit_palette(revealed_color, rng, style=style)
-        return sample_conventional_digit_palette(revealed_color, rng)
+        if style is not None and _weighted_choice(rng, CONVENTIONAL_DIGIT_SOURCE_WEIGHTS if source_weights is None else source_weights) == 'style_specific':
+            return sample_style_conventional_digit_palette(revealed_color, rng, style=style, **extra)
+        return sample_conventional_digit_palette(revealed_color, rng, **extra)
     if mode == 'monochrome':
-        return sample_monochrome_digit_palette(revealed_color, rng)
-    return sample_multicolor_digit_palette(revealed_color, rng)
+        return sample_monochrome_digit_palette(revealed_color, rng, **extra)
+    return sample_multicolor_digit_palette(revealed_color, rng, **extra)

@@ -21,8 +21,11 @@ def transform_board(metadata, sx=1., sy=1., dx=0., dy=0.):
             [transform_box(box, sx, sy, dx, dy) for box in row]
             for row in metadata['cell_boxes']
         ]
+    if 'x_edges' in metadata:
         result['x_edges'] = [x*sx + dx for x in metadata['x_edges']]
+    if 'y_edges' in metadata:
         result['y_edges'] = [y*sy + dy for y in metadata['y_edges']]
+    if 'x_edges' in metadata and 'y_edges' in metadata:
         result['grid_origin'] = (result['x_edges'][0], result['y_edges'][0])
     elif 'grid_origin' in metadata:
         x, y = metadata['grid_origin']

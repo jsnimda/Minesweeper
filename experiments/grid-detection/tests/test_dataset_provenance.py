@@ -7,6 +7,14 @@ import pytest
 from grid_detection.dataset import generator
 
 
+@pytest.mark.parametrize('workers', [0, -1, True, False, 1.0, '2'])
+def test_invalid_workers_do_not_create_destination(tmp_path, workers):
+    destination = tmp_path / 'dataset'
+    with pytest.raises(ValueError, match='workers'):
+        generator.generate_dataset(destination, train=0, val=0, workers=workers, progress=False)
+    assert not destination.exists()
+
+
 def test_snapshot_and_completion(monkeypatch, tmp_path):
     calls = []
     monkeypatch.setattr(generator, 'run_provenance', lambda *args: calls.append(args) or {'source': {'commit': 'test'}})
@@ -23,7 +31,7 @@ def test_snapshot_and_completion(monkeypatch, tmp_path):
     generator.generate_dataset(tmp_path / 'dataset', train=0, val=0, workers=3, progress=False)
     result = json.loads((tmp_path / 'dataset' / 'config.json').read_text())
     assert result['experiment'] == 'grid-detection' and result['dataset_name'] == 'dataset'
-    assert result['generator_revision'] == 7 and result['status'] == 'complete'
+    assert result['generator_revision'] == 8 and result['status'] == 'complete'
     assert result['workers'] == 3
     performance = json.loads((tmp_path / 'dataset' / 'statistics.json').read_text())['performance']
     assert performance['accepted_image_count'] == 0
@@ -40,6 +48,7 @@ def test_snapshot_and_completion(monkeypatch, tmp_path):
 def test_conditional_policy_and_procedural_only(monkeypatch, tmp_path):
     monkeypatch.setitem(generator.SAMPLING_CONFIG, 'wallpaper_type', {'procedural': 1})
     monkeypatch.setattr(generator, 'get_wallpapers', lambda *args: pytest.fail('external assets requested'))
+    monkeypatch.setattr(generator, 'prepare_fonts', lambda *args: {'supported_bold': {}})
     monkeypatch.setattr(generator, 'run_splits', lambda *args, **kwargs: {})
     generator.generate_dataset(tmp_path / 'procedural', train=1, val=0, progress=False)
     result = json.loads((tmp_path / 'procedural' / 'config.json').read_text())
@@ -64,6 +73,7 @@ def test_asset_inventory_reuses_actual_prepared_paths(monkeypatch, tmp_path):
         calls.append(category)
         return (wallpaper,)
     monkeypatch.setattr(generator, 'get_wallpapers', get_assets)
+    monkeypatch.setattr(generator, 'prepare_fonts', lambda *args: {'supported_bold': {}})
     captured = []
     def splits(*args, **kwargs):
         captured.append(kwargs['assets'])

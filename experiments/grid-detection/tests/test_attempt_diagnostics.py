@@ -20,7 +20,7 @@ def scene():
 
 def test_rejected_multiboard_scene_then_success_no_extra_render(monkeypatch, tmp_path):
     seen = []; renders = []
-    def sample(seed, *, sampling_metadata):
+    def sample(seed, *, sampling_metadata, **kwargs):
         seen.append(seed)
         games = [game(10), game(11)]
         sampling_metadata['sampled_cell_sizes'] = [16, 16]
@@ -74,7 +74,7 @@ def test_attempt_finalization_failure_keeps_dataset_incomplete(monkeypatch, tmp_
 
 def test_negative_desktop_has_no_board_observations(monkeypatch, tmp_path):
     negative = scene(); negative['windows'] = []
-    def sample(seed, *, sampling_metadata):
+    def sample(seed, *, sampling_metadata, **kwargs):
         sampling_metadata['sampled_cell_sizes'] = []
         sampling_metadata['resolution_group'] = 'retro'
         return deepcopy(negative)

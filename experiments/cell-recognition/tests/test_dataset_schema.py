@@ -16,6 +16,32 @@ def test_versioned_contract_and_fractional_annotation_round_trip(records):
     validate_annotation(annotation, manifest=manifest)
 
 
+def test_shared_symbol_only_palette_is_valid_in_saved_annotations(records):
+    manifest, annotation = records
+    parameters = annotation['source']['rendering']['style_parameters']
+    parameters['palette_override'] = {'mine_body': '#123456'}
+    parameters['effective_palette'] = {'surfaces': None, 'symbol_overrides': {'mine_body': '#123456'},
+                                       'question_mark': parameters['digit_palette'][6]}
+    annotation['provenance']['requested_appearance']['palette_override'] = {'mine_body': '#123456'}
+    restored = json.loads(json.dumps(annotation))
+    validate_annotation(restored, manifest=manifest)
+
+
+@pytest.mark.parametrize('axis', ['x_edges', 'y_edges'])
+def test_schema_v2_rejects_inaccurate_interior_cell_boundaries(records, axis):
+    manifest, annotation = records
+    annotation['source'][axis][1] += .25
+    with pytest.raises(ValueError, match='cell boundaries'):
+        validate_annotation(annotation, manifest=manifest)
+
+
+def test_schema_v2_rejects_native_size_inconsistent_with_pitch(records):
+    manifest, annotation = records
+    annotation['source']['rendering']['native_size'][0] += 1
+    with pytest.raises(ValueError, match='native dimensions'):
+        validate_annotation(annotation, manifest=manifest)
+
+
 def test_unrecorded_surface_uses_explicit_ignored_flag_target(records, set_targets):
     manifest, annotation = records
     annotation["source"]["opened_surfaces"] = None

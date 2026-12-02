@@ -1,62 +1,44 @@
 """Deterministic, split-safe streaming YOLO dataset generation."""
-from collections import Counter, deque
+from collections import Counter
 from copy import deepcopy
-from concurrent.futures import ProcessPoolExecutor
 from contextlib import nullcontext
 from io import BytesIO
-import json
-import inspect
-import multiprocessing
+from synthetic_scenes.generation import (
+    excluded_boards, export_directory, verify_split, worker_pool, write_json as _write_json, write_jsonl_record,
+)
 from pathlib import Path
 import random
 import tempfile
 from time import perf_counter
 
-from tqdm import tqdm
-
 from synthetic_scenes.assets.wallpapers.getters import get_wallpapers
 from synthetic_scenes.augmentation import augment_scene
+from synthetic_scenes.sampling.capture import sample_capture
 from synthetic_scenes.render import PlacementError, render_scene
 from synthetic_scenes.minesweeper.styles import THEMES
-from synthetic_scenes.provenance import asset_inventory, run_provenance
+from synthetic_scenes.provenance import asset_inventory, canonical_fingerprint, run_provenance
+from synthetic_scenes.sampling.minesweeper.appearance_sampling import prepare_fonts
+from synthetic_scenes.sampling import sample_attempt_seed
 from synthetic_scenes.wallpaper import PROCEDURAL_SUBTYPE_WEIGHTS
 from synthetic_scenes.attempt_statistics import AttemptCounters, NOT_APPLICABLE, board_factors, fixed_bucket, summaries
 from synthetic_scenes.dataset_statistics import BINS
-from .sampler import sample_scene
+from .sampler import resolve_sampling, sample_scene
+from .config_identity import POLICY_FIELDS
 from .sampling_config import SAMPLING_CONFIG
 from .yolo import YOLO_CLASSES, write_yolo_config, yolo_lines
 from .statistics import AcceptedStatistics
 
-GENERATOR_REVISION = 7  # Resolution-conditioned native scale and desktop sampling.
-CAPTURE_POLICY = {'resize_range': (.65, 1.25), 'blur_choices': (0., 0., .25, .5),
-                  'jpeg_quality_choices': (None, None, 85, 95)}
-_worker_assets = None
-_worker_exclusion_path = None
-_worker_excluded = frozenset()
+
+GENERATOR_REVISION = 8
 
 
-def prepare_assets():
+def prepare_assets(config=SAMPLING_CONFIG):
     """Resolve assets in the parent, before starting spawned workers."""
-    weights = SAMPLING_CONFIG['wallpaper_type']
-    if SAMPLING_CONFIG['scene_mode'].get('desktop', 0) <= 0:
+    weights = config['wallpaper_type']
+    if config['scene_mode'].get('desktop', 0) <= 0:
         return {}
     return {category: tuple(str(path) for path in get_wallpapers(category))
             for category in ('artwork', 'photographs') if weights.get(category, 0) > 0}
-
-
-def _initialize_worker(assets):
-    global _worker_assets, _worker_exclusion_path, _worker_excluded
-    _worker_assets = assets
-    _worker_exclusion_path = None
-    _worker_excluded = frozenset()
-
-
-def _excluded_for_split(path):
-    global _worker_exclusion_path, _worker_excluded
-    if path != _worker_exclusion_path:
-        _worker_excluded = frozenset(json.loads(Path(path).read_text(encoding='utf-8')))
-        _worker_exclusion_path = path
-    return _worker_excluded
 
 
 def _attempt_observations(metadata, request):
@@ -71,8 +53,7 @@ def _attempt_observations(metadata, request):
             sampled = metadata.get('sampled_cell_sizes', ())
             data['boards'] = [
                 {'rows': game.get('rows'), 'columns': game.get('columns'),
-                 'appearance': {'style': game.get('appearance', {}).get('style'),
-                                'zoom': game.get('appearance', {}).get('zoom'),
+                 'appearance': {**game.get('appearance', {}),
                                 'cell_size': sampled[index] if index < len(sampled) else None}}
                 for index, game in enumerate(games)]
         if request['mode'] == 'desktop':
@@ -101,21 +82,22 @@ def _attempt_observations(metadata, request):
     return fields, boards
 
 
-def _generate_one(task):
+def _generate_one(task, *, config=SAMPLING_CONFIG, faces=None, assets=None):
     """Render one accepted scene and optionally encode/export in this process."""
     split, index, seed = task['split'], task['index'], task['seed']
-    excluded = _excluded_for_split(task['excluded_path'])
+    excluded = excluded_boards(task['excluded_path'])
     retries = Counter()
     attempts = AttemptCounters()
     for attempt in range(task['max_attempts']):
-        scene_seed = f'{seed}:{split}:{index}:{attempt}:scene'
+        scene_seed = sample_attempt_seed(seed, split, index, attempt, 'scene')
         sampling_metadata = {}
         request = None
         fitting = {}
         try:
-            request = sample_scene(scene_seed, sampling_metadata=sampling_metadata)
+            request = sample_scene(scene_seed, sampling_metadata=sampling_metadata, split=split,
+                                   config=config, faces=faces)
             image, resolved, annotations = render_scene(
-                request, details=('scene',), wallpaper_assets=_worker_assets)
+                request, details=('scene',), wallpaper_assets=assets)
         except PlacementError as exc:
             retries['placement_retries'] += 1
             last_error = exc
@@ -149,10 +131,8 @@ def _generate_one(task):
     native_size = image.size
     native_boxes = [board['boxes']['grid'] for board in annotations['boards']]
     if task['augment']:
-        rng = random.Random(f'{seed}:{split}:{index}:{attempt}:augmentation')
-        image, annotations = augment_scene(image, annotations,
-            resize_factor=rng.uniform(*CAPTURE_POLICY['resize_range']), blur=rng.choice(CAPTURE_POLICY['blur_choices']),
-            jpeg_quality=rng.choice(CAPTURE_POLICY['jpeg_quality_choices']))
+        rng = random.Random(sample_attempt_seed(seed, split, index, attempt, 'augmentation'))
+        image, annotations = augment_scene(image, annotations, **sample_capture(rng, config["capture"]))
     name = f'{index:06d}'
     mode = task['mode']
     encoded_bytes = 0
@@ -197,6 +177,9 @@ def _generate_one(task):
             'board_id': board['board_id'],
             'game_state_id': board['game_state_id'], 'rows': board['rows'], 'columns': board['columns'],
             'mine_count': game['mine_count'], 'status': board['status'], 'style': board['style'], 'theme': board['theme'],
+            'appearance': game['appearance'],
+            'resolved_appearance': parameters,
+            'progress': game['progress'], 'elapsed_seconds': game.get('elapsed_seconds', 0),
             'native_grid_box': native_box, 'final_grid_box': board['boxes']['grid'],
             'sampled_cell_size': sampled_cell_size,
             'requested_cell_size': board['requested_cell_size'],
@@ -219,45 +202,28 @@ def _generate_one(task):
             'applications': sum(w['type'] != 'minesweeper' for w in request['windows'])}
 
 
-def _ordered_results(tasks, executor, workers):
-    """Keep at most twice the worker count in flight, and yield in index order."""
-    if executor is None:
-        for task in tasks:
-            yield _generate_one(task)
-        return
-    tasks = iter(tasks)
-    pending = deque()
-    for _ in range(workers * 2):
-        task = next(tasks, None)
-        if task is None:
-            break
-        pending.append(executor.submit(_generate_one, task))
-    while pending:
-        yield pending.popleft().result()
-        task = next(tasks, None)
-        if task is not None:
-            pending.append(executor.submit(_generate_one, task))
-
-
-def _write_json(path, value):
-    Path(path).write_text(json.dumps(value, indent=2), encoding='utf-8')
+def _board_splits(config, counts):
+    standalone = any(config['scene_mode'].get(mode, 0) for mode in ('game', 'grid'))
+    positive_desktop = any(number and weight for number, weight in config['game_count'].items())
+    return [split for split, count in counts if count and (standalone or positive_desktop)]
 
 
 def run_splits(counts, *, seed, workers, png_compression, augment, max_attempts,
-               scene_details, progress, mode, root=None, assets=None):
+               scene_details, progress, mode, root=None, assets=None, sampling=None, fonts=None):
     """Shared production/benchmark loop. Images never leave a worker process."""
+    counts = tuple(counts)
+    config = resolve_sampling(sampling)
+    if fonts is None:
+        fonts = prepare_fonts(config['appearance'], _board_splits(config, counts))
     if assets is None:
-        assets = prepare_assets() if any(count for _, count in counts) else {}
-    _initialize_worker(assets)
+        assets = prepare_assets(config) if any(count for _, count in counts) else {}
     excluded = set()
     statistics = {}
     accepted = AcceptedStatistics()
     attempt_overall = AttemptCounters()
     attempt_splits = {}
-    pool = (ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context('spawn'),
-                                initializer=_initialize_worker, initargs=(assets,))
-            if workers > 1 and any(count for _, count in counts) else nullcontext(None))
-    with tempfile.TemporaryDirectory(prefix='yolo-identities-') as temp_dir, pool as executor:
+    pool = worker_pool(workers, _generate_one, assets=assets, config=config, faces=fonts["supported_bold"])
+    with tempfile.TemporaryDirectory(prefix='yolo-identities-') as temp_dir, pool as collect:
         manifest_context = ((Path(root) / 'manifest.jsonl').open('w', encoding='utf-8')
                             if mode == 'export' else nullcontext(None))
         with manifest_context as manifest:
@@ -280,15 +246,13 @@ def run_splits(counts, *, seed, workers, png_compression, augment, max_attempts,
                     'png_compression': png_compression, 'excluded_path': str(exclusion_path)}
                 tasks = ({**task_base, 'index': index} for index in range(count))
                 current_ids = set()
-                bar_context = tqdm(total=count, desc=split, unit='scene') if progress else nullcontext(None)
-                with bar_context as bar:
-                    for result in _ordered_results(tasks, executor, workers):
+                with collect(tasks, split=split, count=count, unit="scene", progress=progress) as results:
+                    for result in results:
                         record = result['record']
                         if mode == 'export':
                             accepted.add(record)
                         ids = record['board_ids']
-                        if not excluded.isdisjoint(ids):
-                            raise RuntimeError('Worker accepted a minefield from an earlier split')
+                        verify_split(excluded, ids)
                         if mode == 'export':
                             attempt_overall.merge(result['attempt_diagnostics'])
                             attempt_splits.setdefault(split, AttemptCounters()).merge(result['attempt_diagnostics'])
@@ -306,9 +270,7 @@ def run_splits(counts, *, seed, workers, png_compression, augment, max_attempts,
                             wallpapers[result['wallpaper']] += 1
                             applications[str(result['applications'])] += 1
                         if manifest is not None:
-                            manifest.write(json.dumps(record) + '\n')
-                        if bar is not None:
-                            bar.update(1)
+                            write_jsonl_record(manifest, record)
                 excluded.update(current_ids)
                 totals['retries'] = totals['placement_retries'] + totals['minefield_overlap_retries']
                 statistics[split] = {'counts': dict(totals), 'scene_modes': dict(modes),
@@ -325,17 +287,17 @@ def run_splits(counts, *, seed, workers, png_compression, augment, max_attempts,
 
 def _validate_parameters(train, val, test, seed, workers, png_compression, max_attempts):
     """Validate parameters shared by dataset generation and benchmarking."""
-    if any(not isinstance(n, int) or n < 0 for n in (train, val, test, seed)):
+    if any(type(n) is not int or n < 0 for n in (train, val, test, seed)):
         raise ValueError('Counts and seed must be nonnegative integers')
-    if not isinstance(workers, int) or workers < 1 or not isinstance(max_attempts, int) or max_attempts < 1:
+    if type(workers) is not int or workers < 1 or type(max_attempts) is not int or max_attempts < 1:
         raise ValueError('workers and max_attempts must be positive integers')
-    if not isinstance(png_compression, int) or not 0 <= png_compression <= 9:
+    if type(png_compression) is not int or not 0 <= png_compression <= 9:
         raise ValueError('PNG compression must be an integer from 0 to 9')
 
 
 def generate_dataset(destination, train=100, val=20, test=0, seed=42, workers=1,
                      png_compression=1, *, augment=True, max_attempts=20,
-                     scene_details=False, progress=True):
+                     scene_details=False, progress=True, sampling=None):
     """Generate accepted scenes into an empty destination, with disjoint splits.
 
     Performance phases cover asset resolution, provenance (including hashes),
@@ -346,18 +308,17 @@ def generate_dataset(destination, train=100, val=20, test=0, seed=42, workers=1,
     """
     overall_started = perf_counter()
     _validate_parameters(train, val, test, seed, workers, png_compression, max_attempts)
-    root = Path(destination)
-    if root.exists() and (not root.is_dir() or any(root.iterdir())):
-        raise FileExistsError(f'Destination is not empty: {root}')
-    root.mkdir(parents=True, exist_ok=True)
+    sampling = resolve_sampling(sampling)
+    with export_directory(destination) as root:
+        return _export(root, train, val, test, seed, workers, png_compression, augment=augment, max_attempts=max_attempts,
+                       scene_details=scene_details, progress=progress, sampling=sampling, overall_started=overall_started)
+
+
+def _export(root, train, val, test, seed, workers, png_compression, *, augment, max_attempts,
+            scene_details, progress, sampling, overall_started):
     counts = [('train', train), ('val', val)] + ([('test', test)] if test else [])
-    scale_policy = SAMPLING_CONFIG['display_scale']
+    scale_policy = sampling['display_scale']
     display_kind = 'conditional_by_resolution' if any(isinstance(value, dict) for value in scale_policy.values()) else 'global'
-    augmentation_defaults = inspect.signature(augment_scene).parameters
-    capture_policy = {**deepcopy(CAPTURE_POLICY),
-                      'resampling': augmentation_defaults['resampling'].default.name,
-                      'brightness': augmentation_defaults['brightness'].default,
-                      'contrast': augmentation_defaults['contrast'].default}
     provenance_started = perf_counter()
     provenance = run_provenance(Path(__file__).resolve().parent, 'grid-detection')
     provenance_seconds = perf_counter() - provenance_started
@@ -365,14 +326,15 @@ def generate_dataset(destination, train=100, val=20, test=0, seed=42, workers=1,
               'generator_revision': GENERATOR_REVISION, 'train': train, 'val': val, 'test': test,
               'seed': seed, 'workers': workers, 'png_compression': png_compression,
               'augment': augment, 'max_attempts': max_attempts, 'scene_details': scene_details, 'progress': progress,
-              'sampling_scope': deepcopy(SAMPLING_CONFIG), 'classes': YOLO_CLASSES,
+              'sampling_scope': deepcopy(sampling), 'classes': YOLO_CLASSES,
               'source_policy': {'display_scale_policy': display_kind, 'themes': deepcopy(THEMES),
                   'procedural_wallpaper_subtype_weights': deepcopy(PROCEDURAL_SUBTYPE_WEIGHTS),
-                  'capture_augmentation': capture_policy,
-                  'standalone_minimum_cell_size': SAMPLING_CONFIG['cell_size']['small']['range'][0],
+                  'capture_augmentation': sampling['capture'],
+                  'standalone_minimum_cell_size': min(g['range'][0] for g in sampling['cell_size'].values()),
                   'negative_scene_policy': 'desktop game_count zero'},
               'provenance': provenance,
               'status': 'incomplete'}
+    config['config_sha256'] = canonical_fingerprint({key: config[key] for key in POLICY_FIELDS})
     config['provenance']['wallpaper_assets'] = {'status': 'not_collected'}
     _write_json(root / 'config.json', config)
     for split, _ in counts:
@@ -380,21 +342,23 @@ def generate_dataset(destination, train=100, val=20, test=0, seed=42, workers=1,
             (root / directory / split).mkdir(parents=True, exist_ok=True)
     write_yolo_config(root, test=bool(test))
     asset_started = perf_counter()
-    assets = prepare_assets() if any(count for _, count in counts) else {}
+    assets = prepare_assets(sampling) if any(count for _, count in counts) else {}
+    fonts = prepare_fonts(sampling['appearance'], _board_splits(sampling, counts))
+    config['provenance']['fonts'] = fonts
     asset_seconds = perf_counter() - asset_started
     provenance_started = perf_counter()
     if assets:
         config['provenance']['wallpaper_assets'] = asset_inventory(assets)
     else:
-        active = SAMPLING_CONFIG['scene_mode'].get('desktop', 0) > 0 and any(
-            SAMPLING_CONFIG['wallpaper_type'].get(category, 0) > 0 for category in ('artwork', 'photographs'))
+        active = sampling['scene_mode'].get('desktop', 0) > 0 and any(
+            sampling['wallpaper_type'].get(category, 0) > 0 for category in ('artwork', 'photographs'))
         config['provenance']['wallpaper_assets'] = {'status': 'not_collected_no_samples' if active else 'not_applicable'}
     provenance_seconds += perf_counter() - provenance_started
     _write_json(root / 'config.json', config)
     sample_started = perf_counter()
     stats = run_splits(counts, seed=seed, workers=workers, png_compression=png_compression,
         augment=augment, max_attempts=max_attempts, scene_details=scene_details,
-        progress=progress, mode='export', root=root, assets=assets)
+        progress=progress, mode='export', root=root, assets=assets, sampling=sampling, fonts=fonts)
     sample_seconds = perf_counter() - sample_started
     final_started = perf_counter()
     image_count = sum(stats.get(split, {}).get('counts', {}).get('scenes', 0) for split, _ in counts)

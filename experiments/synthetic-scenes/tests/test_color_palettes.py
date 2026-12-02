@@ -5,7 +5,7 @@ import re
 import pytest
 
 from synthetic_scenes.minesweeper.color_palettes import DARK_COLORS, LIGHT_COLORS, MEDIUM_COLORS
-from synthetic_scenes.minesweeper.color_sampling import relative_luminance
+from synthetic_scenes.minesweeper.colors import relative_luminance
 
 
 @pytest.mark.parametrize('colors,lower,upper', [

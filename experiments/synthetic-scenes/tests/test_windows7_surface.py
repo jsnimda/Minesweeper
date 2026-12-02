@@ -201,7 +201,7 @@ def test_sampled_palette_preserves_geometry_and_content(lighting_style, covered_
 
 
 def test_custom_highlight_multiplier_uses_relative_luminance():
-    from synthetic_scenes.minesweeper.color_sampling import relative_luminance
+    from synthetic_scenes.minesweeper.colors import relative_luminance
 
     assert windows7.highlight_multiplier('#000000') == pytest.approx(0.25)
     assert windows7.highlight_multiplier('#ffffff') == 1.0

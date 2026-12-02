@@ -26,7 +26,7 @@ def test_public_palette_has_only_primary_and_symbol_colors():
 def test_fixed_surface_formulas(covered, revealed):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper.drawing import mix
-    from synthetic_scenes.minesweeper.color_sampling import relative_luminance
+    from synthetic_scenes.minesweeper.colors import relative_luminance
     from synthetic_scenes.minesweeper.renderer import STYLES
     from synthetic_scenes.minesweeper.microsoft_color import FLAG_TINT_COLOR
 

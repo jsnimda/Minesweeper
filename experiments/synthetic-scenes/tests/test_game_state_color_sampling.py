@@ -5,12 +5,12 @@ from random import Random
 import numpy as np
 import pytest
 
-from synthetic_scenes.minesweeper.color_sampling import limit_foreground_luminance
+from synthetic_scenes.minesweeper.colors import limit_foreground_luminance
 from synthetic_scenes.minesweeper.color_palettes import DARK_COLORS, LIGHT_COLORS
 from synthetic_scenes.minesweeper.digit_palettes import (
     DIGIT_COLORS, FLAT_COLORS, GOOGLE_COLORS, MICROSOFT_COLORS, ROUNDED_COLORS,
 )
-from synthetic_scenes.minesweeper.game_state_color_sampling import (
+from synthetic_scenes.sampling.minesweeper.game_state_color_sampling import (
     CONVENTIONAL_QUESTION_MARK_COLORS, LIGHT_CONVENTIONAL_QUESTION_MARK_COLORS,
     QUESTION_MARK_COLOR_MODE_WEIGHTS, sample_question_mark_color,
 )
@@ -31,7 +31,7 @@ def test_question_mark_constants():
     ('#ffffff', 'custom', DARK_COLORS), ('#000000', 'custom', LIGHT_COLORS),
 ])
 def test_question_mark_selection_perturbed_once(monkeypatch, background, mode, inventory):
-    from synthetic_scenes.minesweeper import game_state_color_sampling as sampling
+    from synthetic_scenes.sampling.minesweeper import game_state_color_sampling as sampling
     calls = []
     monkeypatch.setattr(sampling, 'perturb_color', lambda color, rng: calls.append((color, rng)) or '#123456')
     class SelectingRandom:

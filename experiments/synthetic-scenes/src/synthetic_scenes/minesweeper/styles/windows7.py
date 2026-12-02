@@ -8,7 +8,7 @@ import math
 
 import skia
 
-from ..color_sampling import relative_luminance
+from ..colors import relative_luminance
 from ..drawing import color, gradient, mix, rect, rounded_rect
 from ..windows7_color import (
     COVERED_DARK_MIX, COVERED_LIGHT_MIX, REVEALED_DARK_MIX, REVEALED_LIGHT_MIX,

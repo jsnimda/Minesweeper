@@ -31,9 +31,6 @@ def _request_fields(request):
         "target_category": request.target_category or "ordinary",
         "requested_question_marks": str(request.requested_question_marks),
     }
-    relationship = getattr(request, "palette_relationship", None)
-    if relationship is not None:
-        fields["requested_palette_relationship"] = relationship
     return fields
 
 
@@ -44,6 +41,11 @@ def _class_counts(counter, values, names):
 
 class GenerationReport:
     def __init__(self, config: SamplingConfig):
+        # Loading and validation do not require the generation dependency.
+        from synthetic_scenes.dataset_statistics import AppearanceStatistics
+
+        self.appearance = {split: AppearanceStatistics() for split in SPLITS}
+        self.appearance_overall = AppearanceStatistics()
         self.splits = {
             split: {
                 "requested_boards": getattr(config, split),
@@ -51,7 +53,6 @@ class GenerationReport:
                 "attempts": 0,
                 "rejections": 0,
                 "rejection_reasons": Counter(),
-                "palette_candidates": {"requests": 0, "total": 0, "per_request": Counter()},
                 "board_distributions": {stage: defaultdict(Counter)
                                         for stage in ("requested", "rejected", "accepted")},
                 "cell_counts": {
@@ -78,6 +79,8 @@ class GenerationReport:
     def attempt(self, split, request):
         self.splits[split]["attempts"] += 1
         self._observe(split, "requested", request)
+        for stats in (self.appearance_overall, self.appearance[split]):
+            stats.observe(getattr(request, 'appearance', None), phase='sampled', outcome='attempted', unit='board')
 
     def reject(self, split, request, reason):
         counts = self.splits[split]
@@ -86,15 +89,20 @@ class GenerationReport:
         if reason == "cross_split_board":
             self.cross_split_rejections += 1
         self._observe(split, "rejected", request)
-
-    def observe_palette_candidates(self, split, count):
-        counts = self.splits[split]["palette_candidates"]
-        counts["requests"] += 1
-        counts["total"] += count
-        counts["per_request"][str(count)] += 1
+        for stats in (self.appearance_overall, self.appearance[split]):
+            stats.observe(getattr(request, 'appearance', None), phase='sampled', outcome='rejected', unit='board')
 
     def accept(self, split, request, annotation):
         source = annotation["source"]
+        rendering = source['rendering']
+        native, final = rendering['native_size'], source['image_size']
+        capture = {'resampling': 'LANCZOS' if native != final else 'none',
+                   'scale_x': final[0] / native[0], 'scale_y': final[1] / native[1]}
+        for stats in (self.appearance_overall, self.appearance[split]):
+            stats.observe(getattr(request, 'appearance', None), phase='sampled', outcome='accepted', unit='board')
+            stats.observe(annotation['provenance'].get('requested_appearance'), phase='requested', outcome='accepted', unit='board')
+            stats.observe(rendering['style_parameters'], phase='resolved', outcome='accepted', unit='board')
+            stats.observe(capture, phase='capture', outcome='accepted', unit='board')
         board_id, game_state_id = source["board_id"], source["game_state_id"]
         self.duplicate_boards += board_id in self.board_splits
         self.duplicate_game_states += game_state_id in self.game_states
@@ -111,12 +119,6 @@ class GenerationReport:
         if provenance["target_observed"] is True:
             accepted = self.splits[split]["board_distributions"]["accepted"]
             accepted["observed_target"][provenance["target_category"]] += 1
-        if "strong_palette" in provenance:
-            accepted = self.splits[split]["board_distributions"]["accepted"]
-            palette = provenance["strong_palette"]
-            accepted["realized_palette_relationship"][palette["realized_relationship"]] += 1
-            accepted["digit_palette_mode"][palette["digit_mode"]] += 1
-            accepted["accepted_palette_candidates"][str(palette["candidates"])] += 1
         counts = self.splits[split]
         counts["exported_boards"] += 1
         targets, cells = annotation["targets"], counts["cell_counts"]
@@ -143,5 +145,7 @@ class GenerationReport:
                 "rejected_cross_split_boards": self.cross_split_rejections,
                 "cross_split_isolated": True,
             },
+            "appearance_statistics": {"overall": self.appearance_overall.result(),
+                                      "splits": {name: stats.result() for name, stats in self.appearance.items()}},
             "failure": failure,
         }

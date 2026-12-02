@@ -2,7 +2,7 @@
 from random import Random
 import numpy as np
 import pytest
-from synthetic_scenes.minesweeper.flag_color_sampling import sample_flag_colors
+from synthetic_scenes.sampling.minesweeper.flag_color_sampling import sample_flag_colors
 from synthetic_scenes.minesweeper.palette import BoardPalette
 
 
@@ -17,7 +17,7 @@ def test_renderer_uses_sampled_flag_roles_without_geometry_change(style, design)
     cells = np.array([[CellState.HIDDEN, CellState.FLAG], [CellState.REVEALED_EMPTY, CellState.FLAG]])
     primary = BoardPalette(covered='#c0c0c0', revealed='#eeeeee')
     palette = primary
-    from synthetic_scenes.minesweeper.flag_color_sampling import flagged_surface_color
+    from synthetic_scenes.sampling.minesweeper.flag_color_sampling import flagged_surface_color
     from synthetic_scenes.minesweeper.renderer import STYLES
     resolved = STYLES[style].resolve_palette(palette) if style == 'microsoft' else None
     background = flagged_surface_color(style, palette.covered, resolved_palette=resolved)
@@ -43,7 +43,7 @@ def test_flag_transforms_and_surface_options_preserve_geometry(style, elevated):
     cells = np.array([[CellState.HIDDEN, CellState.FLAG, CellState.REVEALED_EMPTY]])
     primary = BoardPalette(covered='#c0c0c0', revealed='#eeeeee')
     palette = primary
-    from synthetic_scenes.minesweeper.flag_color_sampling import flagged_surface_color
+    from synthetic_scenes.sampling.minesweeper.flag_color_sampling import flagged_surface_color
     from synthetic_scenes.minesweeper.renderer import STYLES
     resolved = STYLES[style].resolve_palette(palette) if style == 'microsoft' else None
     background = flagged_surface_color(style, palette.covered, resolved_palette=resolved)

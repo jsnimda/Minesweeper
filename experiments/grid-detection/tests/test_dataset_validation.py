@@ -41,6 +41,50 @@ def test_valid_dataset_and_lightweight_check(dataset):
         validate_training_dataset(dataset)
 
 
+def test_empty_test_split_can_be_omitted_from_descriptor(dataset):
+    config_path = dataset / 'config.json'
+    config = json.loads(config_path.read_text())
+    config['test'] = 0
+    config_path.write_text(json.dumps(config))
+    descriptor_path = dataset / 'data.yaml'
+    descriptor = yaml.safe_load(descriptor_path.read_text())
+    del descriptor['test']
+    descriptor_path.write_text(yaml.safe_dump(descriptor))
+    for kind, suffix in (('images', 'png'), ('labels', 'txt')):
+        (dataset / kind / 'test' / f'scene.{suffix}').unlink()
+    manifest = dataset / 'manifest.jsonl'
+    records = [json.loads(line) for line in manifest.read_text().splitlines()]
+    manifest.write_text(''.join(json.dumps(item) + '\n' for item in records if item['split'] != 'test'))
+    (dataset / 'statistics.json').write_text('{}')
+    assert len(validate_training_dataset(dataset)[1]) == 2
+    config['test'] = 1
+    config_path.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match='test path'):
+        validate_descriptor_path(dataset)
+
+
+@pytest.mark.parametrize('legacy', [False, True])
+def test_revision_eight_fingerprint_compatibility(dataset, legacy):
+    from grid_detection.dataset.config_identity import LEGACY_POLICY_FIELDS, POLICY_FIELDS, saved_fingerprint
+    path = dataset / 'config.json'
+    config = json.loads(path.read_text())
+    config.update(generator_revision=8, seed=42, png_compression=1, augment=True,
+                  max_attempts=3, scene_details=False, sampling_scope={'scale': {'1.0': 1}},
+                  source_policy={'mode': 'test'}, workers=2, progress=False)
+    fields = LEGACY_POLICY_FIELDS if legacy else POLICY_FIELDS
+    config['config_sha256'] = saved_fingerprint(config, fields)
+    path.write_text(json.dumps(config))
+    validate_saved_dataset(dataset)
+    if not legacy:
+        config.update(workers=4, progress=True, png_compression=9, dataset_name='renamed')
+        path.write_text(json.dumps(config))
+        validate_saved_dataset(dataset)
+    config['seed'] = 43
+    path.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match='config_sha256'):
+        validate_saved_dataset(dataset)
+
+
 @pytest.mark.parametrize("key,value", [("experiment", "other"), ("generator_revision", 6),
                                        ("status", "generating"), ("classes", [])])
 def test_identity_rejected(dataset, key, value):

@@ -2,7 +2,7 @@
 
 import pytest
 
-from synthetic_scenes.minesweeper.color_sampling import contrast_ratio, relative_luminance
+from synthetic_scenes.minesweeper.colors import contrast_ratio, relative_luminance
 
 
 def test_relative_luminance_and_contrast():

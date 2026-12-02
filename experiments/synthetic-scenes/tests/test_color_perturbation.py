@@ -3,7 +3,7 @@
 from random import Random
 import re
 
-from synthetic_scenes.minesweeper.color_perturbation import (
+from synthetic_scenes.sampling.minesweeper.color_perturbation import (
     _apply_perturbation, perturb_color, perturb_palette,
 )
 

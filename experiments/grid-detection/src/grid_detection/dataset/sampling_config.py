@@ -4,40 +4,22 @@
 Weights are relative; they do not have to sum to 100.
 """
 
+from copy import deepcopy
+from synthetic_scenes.sampling.minesweeper.appearance_sampling import resolve_appearance_policy
+from synthetic_scenes.sampling import DESKTOP_APPEARANCE, MINE_DENSITY, PROGRESS_POLICY
+
+from .config_identity import POLICY_FIELDS
+
 SAMPLING_CONFIG = {
     "scene_mode": {"desktop": 80, "game": 15, "grid": 5},
     "wallpaper_placement": {"cover": 80, "fit": 15, "repeat": 5},
     # Desktop appearance
-    "shell": {
-        "taskbar": 60,
-        "dock": 25,
-        "top_panel": 15,
-    },
-    "shell_styles": {
-        "taskbar": {"modern": 75, "classic": 25},
-        "dock": {"modern": 95, "classic": 5},
-        "top_panel": {"modern": 80, "classic": 20},
-    },
-    "color_scheme": {
-        "modern": {"light": 55, "dark": 45},
-        "classic": {"default": 70, "dark": 30},
-    },
+    **{key: deepcopy(value) for key, value in DESKTOP_APPEARANCE.items() if key != "visibility"},
+    "component_visibility": deepcopy(DESKTOP_APPEARANCE["visibility"]),
     "custom_accent": {
         "modern": {True: 70, False: 30},
         "classic": {True: 10, False: 90},
     },
-    "component_visibility": {
-        "show_taskbar": 0.90, "show_dock": 0.85,
-        "show_status_bar": 0.95, "show_top_panel": 0.95,
-    },
-    "dock_height": {
-        "small": {"weight": 10, "range": (32, 47)},
-        "medium": {"weight": 25, "range": (48, 63)},
-        "normal": {"weight": 45, "range": (64, 80)},
-        "large": {"weight": 15, "range": (81, 96)},
-        "extra_large": {"weight": 5, "range": (97, 120)},
-    },
-
     # Wallpaper categories
     "wallpaper_type": {"procedural": 20, "artwork": 40, "photographs": 40},
 
@@ -117,7 +99,7 @@ SAMPLING_CONFIG = {
         3: 1.5,
         4: 1.5,
     },
-    "game_renderer": {"classic": 25, "windows7": 25, "microsoft": 25, "google": 25},
+    "appearance": resolve_appearance_policy(),
     "game_zoom": {0.5: 5, 0.75: 10, 1.0: 55, 1.25: 15, 1.5: 10, 2.0: 5},
     # Either a mapping for every resolution group, or one flat global scale mapping.
     "display_scale": {
@@ -137,7 +119,7 @@ SAMPLING_CONFIG = {
         "large_custom": {"weight": 7, "rows": (20, 60), "columns": (20, 100)},
         "extreme_custom": {"weight": 3, "rows": (5, 100), "columns": (5, 100)},
     },
-    "custom_mine_density": (0.12, 0.20),
+    "custom_mine_density": MINE_DENSITY,
     "cell_size": {
         "small": {"weight": 20, "range": (12, 19)},
         "normal": {"weight": 65, "range": (20, 32)},
@@ -146,31 +128,10 @@ SAMPLING_CONFIG = {
     },
     # Limits apply to the rendered game/grid before capture augmentation.
     "standalone_image_budget": {"max_dimension": 4096, "max_pixels": 12_000_000},
-    "default_theme_probability": 0.65,
-    "font_families": ("Arial", "Tahoma", "Verdana"),
-    "font_scale": (0.65, 0.77),
-    "bold_probability": 0.9,
-    "google_boundary_ratios": (0.0, 0.06, 0.08, 0.10),
-    "windows7_mine_variants": ("classic", "flower"),
     "accent_saturation": (0.35, 0.65),
     "accent_lightness": (0.40, 0.60),
-    "lost_progress_range": (0.20, 0.95),
-    "elapsed_seconds": (1, 999),
-    "game_progress": {
-        "hidden": 20,
-        "early": 25,
-        "mid": 30,
-        "late": 20,
-        "finished": 5,
-    },
-    "progress_range": {
-        "early": (0.05, 0.25),
-        "mid": (0.25, 0.65),
-        "late": (0.65, 0.95),
-    },
-    "finished_status": {
-        "won": 40,
-        "lost": 60,
-    },
-
+    "capture": {"resize_range": (.65, 1.25), "blur_choices": (0., 0., .25, .5),
+                "jpeg_quality_choices": (None, None, 85, 95), "resampling": ("LANCZOS",),
+                "brightness_range": (1., 1.), "contrast_range": (1., 1.)},
+    **deepcopy(PROGRESS_POLICY),
 }

@@ -1,7 +1,8 @@
 """Compact counters for logical attempts; domain-specific observation stays with callers."""
 from bisect import bisect_right
 from collections import Counter
-from .dataset_statistics import BINS, area_bucket
+from copy import deepcopy
+from .dataset_statistics import BINS, AppearanceStatistics, area_bucket
 
 NOT_APPLICABLE = '<not_applicable>'
 CELL_EDGES = (12, 20, 33, 49, 65)
@@ -29,7 +30,8 @@ def board_factors(game):
     rows, columns = game.get('rows'), game.get('columns')
     return {'game_style': appearance.get('style'), 'game_zoom': appearance.get('zoom'),
             'sampled_cell_size': cell_bucket(appearance.get('cell_size')),
-            'board_area': area_bucket(rows, columns), 'rows': rows, 'columns': columns}
+            'board_area': area_bucket(rows, columns), 'rows': rows, 'columns': columns,
+            '_appearance': deepcopy(appearance)}
 
 
 def _key(value):
@@ -49,6 +51,7 @@ class AttemptCounters:
         self.objectives = {}
         self.objective_values = {}
         self.fitting = Counter()
+        self.appearance = AppearanceStatistics()
 
     @staticmethod
     def _observe(mapping, availability, fields, outcome, reason):
@@ -72,7 +75,9 @@ class AttemptCounters:
         self._observe(self.buckets, self.availability, fields, outcome, reason)
         for board in boards:
             self.outcomes['board_observations'] += 1
-            self._observe(self.boards, self.board_availability, board, outcome, reason)
+            self.appearance.observe(board.get('_appearance'), phase='sampled', outcome=outcome, unit='board')
+            self._observe(self.boards, self.board_availability,
+                          {key: value for key, value in board.items() if key != '_appearance'}, outcome, reason)
         if fitting:
             for name, value in fitting.items():
                 self.fitting[name + ('_yes' if value else '_no')] += 1
@@ -98,6 +103,7 @@ class AttemptCounters:
     def merge(self, other):
         self.outcomes.update(other.outcomes); self.reasons.update(other.reasons)
         self.samples.update(other.samples); self.fitting.update(other.fitting)
+        self.appearance.merge(other.appearance)
         for name in ('availability', 'board_availability', 'objective_values'):
             destination = getattr(self, name)
             for key, counter in getattr(other, name).items(): destination.setdefault(key, Counter()).update(counter)
@@ -146,7 +152,8 @@ class AttemptCounters:
                 'boards_by_containing_attempt_outcome': self._buckets(self.boards, board=True),
                 'objectives': {'by': self._buckets(self.objectives, objective=True),
                     'distributions': {name: dict(sorted(counter.items())) for name, counter in sorted(self.objective_values.items())}},
-                'fitting_observations': dict(sorted(self.fitting.items()))}
+                'fitting_observations': dict(sorted(self.fitting.items())),
+                'appearance': self.appearance.result()}
 
 
 def summaries(overall, per_split, splits, *, unit):

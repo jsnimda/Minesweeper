@@ -19,7 +19,8 @@ def test_geometry_pitch_context_and_resampling():
         'requested_category': 'side', 'category': 'side', 'requested_pitch_bin': '20-31',
         'requested_pitch': 24., 'effective_pitch_x': 24., 'effective_pitch_y': 25.2,
         'anisotropy_ratio': 1.05, 'anisotropy_selected': True,
-        'board_dimensions': [30, 20], 'game_specification': {'mine_count': 80, 'status': 'active'},
+        'board_dimensions': [30, 20], 'game_specification': {'mine_count': 80, 'status': 'active',
+            'appearance': {'font_family': 'Requested'}},
         'sampled_cell_size': 32, 'requested_cell_size': 32, 'resolved_cell_size': 24,
         'requested_zoom': 1.25, 'requested_display_scale': 1.5, 'requested_effective_scale': 1.875,
         'style': 'classic', 'theme': 'default', 'appearance': {'cell_width': 50, 'cell_height': 50},
@@ -45,6 +46,10 @@ def test_geometry_pitch_context_and_resampling():
     assert overall['categorical']['resampling_x']['counts'] == {'downsampling': 1, 'upsampling': 1}
     assert overall['categorical']['resampling_y']['counts'] == {'neutral': 2}
     assert overall['categorical']['generated_fill']['counts'] == {'desktop': 1, 'none': 1}
+    appearance = {(g['phase'], g['unit']): g for g in overall['appearance']['groups']}
+    assert appearance['requested', 'board']['fields']['font_family'] == {'Requested': 1}
+    assert appearance['resolved', 'board']['observations'] == 1
+    assert appearance['capture', 'crop']['observations'] == 2
     assert result['splits']['test']['numerical']['desired_pitch']['count'] == 0
 
 

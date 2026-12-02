@@ -84,3 +84,24 @@ def asset_inventory(assets):
 def run_provenance(anchor, experiment):
     return {'source': source_state(anchor, experiment), 'environment': environment_state(experiment),
             'fonts': {'resolution': 'system font matching; exact resolved fonts not recorded'}}
+
+
+def canonical_fingerprint(value):
+    """SHA-256 of compact, sorted JSON after JSON object-key normalization."""
+    def normalize(item):
+        if isinstance(item, dict):
+            result = {}
+            for key, child in item.items():
+                if not isinstance(key, (str, int, float, bool)) and key is not None:
+                    raise TypeError(f"Unsupported JSON object key: {type(key).__name__}")
+                name = key if isinstance(key, str) else json.dumps(key, allow_nan=False)
+                if name in result:
+                    raise ValueError(f"Duplicate JSON key: {name}")
+                result[name] = normalize(child)
+            return result
+        if isinstance(item, (tuple, list)):
+            return [normalize(child) for child in item]
+        return item
+
+    payload = json.dumps(normalize(value), sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return sha256(payload.encode("utf-8")).hexdigest()

@@ -4,10 +4,10 @@ import re
 
 import pytest
 
-from synthetic_scenes.minesweeper import background_sampling as sampling
+from synthetic_scenes.sampling.minesweeper import background_sampling as sampling
 from synthetic_scenes.minesweeper.board import generate_game
 from synthetic_scenes.minesweeper.color_palettes import DARK_COLORS, MEDIUM_COLORS, LIGHT_COLORS
-from synthetic_scenes.minesweeper.color_sampling import limit_max_luminance, relative_luminance
+from synthetic_scenes.minesweeper.colors import limit_max_luminance, relative_luminance
 from synthetic_scenes.minesweeper.renderer import STYLES, render_board, render_game_region
 from synthetic_scenes.schema import GameAppearance
 
@@ -156,9 +156,7 @@ def test_sampled_background_is_inherited_in_integrated_gaps(style, monkeypatch):
 
 
 def test_limit_directional_quantization_and_foreground_compatibility():
-    from synthetic_scenes.minesweeper.color_sampling import (
-        DARK_FOREGROUND_MAX_LUMINANCE, limit_foreground_luminance,
-    )
+    from synthetic_scenes.minesweeper.colors import DARK_FOREGROUND_MAX_LUMINANCE, limit_foreground_luminance
 
     assert limit_max_luminance("#ffffff", .15) == "#6c6c6c"
     assert limit_max_luminance("#6c6c6c", .15) == "#6c6c6c"

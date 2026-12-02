@@ -5,7 +5,7 @@ import random
 import pytest
 
 from grid_detection.dataset import generator, sampler
-from synthetic_scenes.render import render_scene
+from synthetic_scenes.render import measure_content, render_scene
 from synthetic_scenes.schema import SceneSpec
 
 
@@ -30,8 +30,13 @@ def _task(tmp_path, *, augment=False):
             'max_attempts': 3, 'scene_details': False, 'augment': augment, 'mode': 'render'}
 
 
+def _budget_for(game, cell):
+    width, height = measure_content(game, cell, 'game')
+    return {'max_dimension': max(width, height), 'max_pixels': width * height}
+
+
 def _generate(monkeypatch, tmp_path, request, sampled_sizes, *, augment=False):
-    def fixed_scene(seed, *, sampling_metadata):
+    def fixed_scene(seed, *, sampling_metadata, **kwargs):
         sampling_metadata['sampled_cell_sizes'] = sampled_sizes
         return deepcopy(request)
 
@@ -120,12 +125,19 @@ def test_standalone_does_not_sample_display_scale(monkeypatch):
 def test_scene_captures_standalone_size_before_fitting(monkeypatch):
     monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'scene_mode', {'game': 1})
     monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'standalone_image_budget',
-                        {'max_dimension': 250, 'max_pixels': 62500})
-    monkeypatch.setattr(sampler, 'sample_game', lambda rng: _game(64, 2.0))
+                        _budget_for(_game(64, 2.0), 20))
+    monkeypatch.setattr(sampler, 'sample_game', lambda rng, **kwargs: _game(64, 2.0))
     metadata = {}
     request = sampler.sample_scene(5, sampling_metadata=metadata)
     assert metadata['sampled_cell_sizes'] == [64]
-    assert request['windows'][0]['content']['appearance']['cell_size'] < 64
+    fitted_game = request['windows'][0]['content']
+    fitted = fitted_game['appearance']['cell_size']
+    assert fitted < 64
+    width, height = measure_content(fitted_game, fitted, 'game')
+    budget = sampler.SAMPLING_CONFIG['standalone_image_budget']
+    assert max(width, height) <= budget['max_dimension'] and width * height <= budget['max_pixels']
+    width, height = measure_content(fitted_game, fitted + 1, 'game')
+    assert max(width, height) > budget['max_dimension'] or width * height > budget['max_pixels']
     assert request['windows'][0]['content']['appearance']['zoom'] == 2.0
 
 
@@ -156,15 +168,17 @@ def test_desktop_precheck_and_renderer_share_scales(monkeypatch):
     planner = rendering.plan_game_windows
 
     def capture(*args, **kwargs):
-        calls.append((deepcopy(args), deepcopy(kwargs)))
-        return planner(*args, **kwargs)
+        result = planner(*args, **kwargs)
+        calls.append((deepcopy(args), result, 'generated_games' in kwargs))
+        return result
 
     monkeypatch.setattr(sampler, 'sample_scale', controlled_scale)
     monkeypatch.setattr(sampler, 'plan_game_windows', capture)
     monkeypatch.setattr(rendering, 'plan_game_windows', capture)
     request = sampler.sample_scene(7)
     _, _, annotations = render_scene(request, wallpaper_assets={})
-    assert calls[0] == calls[1]
+    assert calls[0][:2] == calls[1][:2]
+    assert not calls[0][2] and calls[1][2]
     assert calls[0][0][-1] == 1.5
     assert [b['requested_zoom'] for b in annotations['boards']] == [1.25, .75]
     assert all(b['requested_display_scale'] == 1.5 for b in annotations['boards'])
@@ -217,7 +231,7 @@ def test_native_metadata_and_augmentation_for_multiple_boards(monkeypatch, tmp_p
 
 def test_standalone_fitting_preserves_sampled_size_in_manifest(monkeypatch, tmp_path):
     monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'standalone_image_budget',
-                        {'max_dimension': 250, 'max_pixels': 62500})
+                        _budget_for(_game(64, 2.0), 20))
     game = _game(64, 2.0)
     original = deepcopy(game)
     sampler._fit_standalone_game(game, 'game')
@@ -273,7 +287,7 @@ def test_dock_visibility_precheck_matches_rendered_placement(monkeypatch):
     monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'display_scale', {1.5: 1})
     monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'cleanliness', {'minimal': 1})
     monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'wallpaper_type', {'procedural': 1})
-    monkeypatch.setattr(sampler, 'sample_desktop', lambda rng: {
+    monkeypatch.setattr(sampler, 'sample_desktop', lambda rng, config: {
         'shell': 'dock', 'style': 'modern', 'color_scheme': 'light',
         'show_dock': False, 'show_status_bar': True, 'dock_height': 120})
     plans = []

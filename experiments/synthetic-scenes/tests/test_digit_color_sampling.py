@@ -5,9 +5,9 @@ import re
 
 import pytest
 
-from synthetic_scenes.minesweeper.color_sampling import foreground_colors, limit_foreground_luminance
+from synthetic_scenes.minesweeper.colors import foreground_colors, limit_foreground_luminance
 from synthetic_scenes.minesweeper.color_palettes import DARK_COLORS, LIGHT_COLORS
-from synthetic_scenes.minesweeper.digit_color_sampling import (
+from synthetic_scenes.sampling.minesweeper.digit_color_sampling import (
     DIGIT_COLOR_MODE_WEIGHTS, DARK_CONVENTIONAL_DIGIT_PALETTES, LIGHT_CONVENTIONAL_DIGIT_PALETTES,
     sample_digit_palette,
     sample_conventional_digit_palette, sample_monochrome_digit_palette, sample_multicolor_digit_palette,
@@ -18,7 +18,7 @@ from synthetic_scenes.minesweeper.digit_palettes import (
 
 
 def test_foreground_selection_uses_relative_luminance(monkeypatch):
-    from synthetic_scenes.minesweeper import color_sampling
+    from synthetic_scenes.minesweeper import colors as color_sampling
     assert color_sampling.FOREGROUND_BACKGROUND_LUMINANCE_THRESHOLD == 0.25
     assert foreground_colors('#000000') is LIGHT_COLORS
     assert foreground_colors('#ffffff') is DARK_COLORS
@@ -63,7 +63,7 @@ class ControlledRandom:
 
 @pytest.mark.parametrize('background,group', [('#ffffff', DARK_CONVENTIONAL_DIGIT_PALETTES), ('#000000', LIGHT_CONVENTIONAL_DIGIT_PALETTES)])
 def test_conventional_uniform_source_and_single_shared_perturbation(monkeypatch, background, group):
-    from synthetic_scenes.minesweeper import digit_color_sampling as sampling
+    from synthetic_scenes.sampling.minesweeper import digit_color_sampling as sampling
     calls = []
     def perturb(palette, rng):
         calls.append((palette, rng))
@@ -79,7 +79,7 @@ def test_conventional_uniform_source_and_single_shared_perturbation(monkeypatch,
 
 
 def test_monochrome_one_choice_one_perturbation(monkeypatch):
-    from synthetic_scenes.minesweeper import digit_color_sampling as sampling
+    from synthetic_scenes.sampling.minesweeper import digit_color_sampling as sampling
     calls = []
     monkeypatch.setattr(sampling, 'perturb_color', lambda color, rng: calls.append(color) or '#123456')
     rng = ControlledRandom(2)
@@ -88,7 +88,7 @@ def test_monochrome_one_choice_one_perturbation(monkeypatch):
 
 
 def test_multicolor_distinct_sources_independent_perturbation_no_retry(monkeypatch):
-    from synthetic_scenes.minesweeper import digit_color_sampling as sampling
+    from synthetic_scenes.sampling.minesweeper import digit_color_sampling as sampling
     calls = []
     monkeypatch.setattr(sampling, 'perturb_color', lambda color, rng: calls.append(color) or '#123456')
     rng = ControlledRandom()
@@ -111,7 +111,7 @@ def test_seeded_reproducibility_and_valid_output(background):
                                        ('monochrome', 'sample_monochrome_digit_palette'),
                                        ('multicolor', 'sample_multicolor_digit_palette')])
 def test_mode_dispatch_once(monkeypatch, mode, name):
-    from synthetic_scenes.minesweeper import digit_color_sampling as sampling
+    from synthetic_scenes.sampling.minesweeper import digit_color_sampling as sampling
     calls = []
     monkeypatch.setattr(sampling, name, lambda color, rng: calls.append((color, rng)) or ('#123456',) * 8)
     rng = ControlledRandom(mode=mode)

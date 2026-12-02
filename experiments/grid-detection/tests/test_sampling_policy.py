@@ -1,4 +1,4 @@
-"""Revision 7 detection sampling policy and configuration contracts."""
+"""Detection sampling policy and configuration contracts."""
 from copy import deepcopy
 import random
 
@@ -38,7 +38,7 @@ def test_approved_distributions():
         {'weight': 10, 'range': (32, 47)}, {'weight': 25, 'range': (48, 63)},
         {'weight': 45, 'range': (64, 80)}, {'weight': 15, 'range': (81, 96)},
         {'weight': 5, 'range': (97, 120)}]
-    assert generator.GENERATOR_REVISION == 7
+    assert generator.GENERATOR_REVISION == 8
 
 
 @pytest.mark.parametrize('policy', [
@@ -171,7 +171,7 @@ def test_revision_and_effective_configuration_are_written(monkeypatch, tmp_path)
     monkeypatch.setattr(generator, 'run_splits', lambda *args, **kwargs: {})
     generator.generate_dataset(tmp_path / 'dataset', train=0, val=0, progress=False)
     config = json.loads((tmp_path / 'dataset' / 'config.json').read_text())
-    assert config['generator_revision'] == 7 and config['status'] == 'complete'
+    assert config['generator_revision'] == 8 and config['status'] == 'complete'
     assert config['sampling_scope']['display_scale']['retro']['0.75'] == 15
     assert config['sampling_scope']['shell_styles']['dock']['classic'] == 5
 

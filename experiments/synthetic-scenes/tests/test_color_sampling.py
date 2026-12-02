@@ -4,12 +4,8 @@ from random import Random
 
 import pytest
 
-from synthetic_scenes.minesweeper.color_sampling import (
-    COLOR_MODE_WEIGHTS, COLOR_THEME_WEIGHTS, SURFACE_PALETTES_BY_THEME,
-    PREDEFINED_SURFACE_PALETTES, contrast_ratio,
-    linearize_srgb, mix_rgb, relative_luminance,
-    sample_predefined_palette, sample_surface_palette,
-)
+from synthetic_scenes.minesweeper.colors import contrast_ratio, linearize_srgb, mix_rgb, relative_luminance
+from synthetic_scenes.sampling.minesweeper.color_sampling import COLOR_MODE_WEIGHTS, COLOR_THEME_WEIGHTS, SURFACE_PALETTES_BY_THEME, PREDEFINED_SURFACE_PALETTES, sample_predefined_palette, sample_surface_palette
 from synthetic_scenes.minesweeper.palette import BoardPalette
 
 
@@ -81,7 +77,7 @@ def test_uniform_choice_and_shared_perturbation(monkeypatch, theme):
     def perturb(pair, rng):
         calls.append((pair, rng))
         return ('#123456', '#abcdef')
-    monkeypatch.setattr('synthetic_scenes.minesweeper.color_sampling.perturb_palette', perturb)
+    monkeypatch.setattr('synthetic_scenes.sampling.minesweeper.color_sampling.perturb_palette', perturb)
     for index, pair in enumerate(SURFACE_PALETTES_BY_THEME[theme]):
         rng = SelectionRandom('predefined', theme, index)
         result = sample_surface_palette(rng)
@@ -92,7 +88,7 @@ def test_uniform_choice_and_shared_perturbation(monkeypatch, theme):
 
 
 def test_predefined_uses_one_shared_production_perturbation():
-    from synthetic_scenes.minesweeper.color_perturbation import _apply_perturbation
+    from synthetic_scenes.sampling.minesweeper.color_perturbation import _apply_perturbation
 
     class PerturbingRandom(SelectionRandom):
         def __init__(self):
@@ -124,7 +120,7 @@ def test_predefined_uses_one_shared_production_perturbation():
 @pytest.mark.parametrize('saturation', [0.8, 1.0, 1.2])
 @pytest.mark.parametrize('lightness', [-0.05, 0.0, 0.05])
 def test_representative_perturbations_preserve_primary_order(hue, saturation, lightness):
-    from synthetic_scenes.minesweeper.color_perturbation import _apply_perturbation
+    from synthetic_scenes.sampling.minesweeper.color_perturbation import _apply_perturbation
 
     for theme, pairs in SURFACE_PALETTES_BY_THEME.items():
         for pair in pairs:
@@ -138,7 +134,7 @@ def test_representative_perturbations_preserve_primary_order(hue, saturation, li
 def test_default_skips_pair_and_perturbation(monkeypatch):
     def unexpected(*args):
         raise AssertionError('default mode must not perturb colors')
-    monkeypatch.setattr('synthetic_scenes.minesweeper.color_sampling.perturb_palette', unexpected)
+    monkeypatch.setattr('synthetic_scenes.sampling.minesweeper.color_sampling.perturb_palette', unexpected)
     rng = SelectionRandom('default')
     assert sample_surface_palette(rng) is None
     assert rng.choice_calls == 0

@@ -55,7 +55,8 @@ def records(set_targets):
         "provenance": {
             "sample_seed": 111, "game_seed": 222, "scene_seed": 333, "appearance_seed": 444,
             "board_category": "beginner", "pitch_bin": 2, "requested_pitch": 21,
-            "appearance_policy": "moderate", "progress_category": "middle",
+            "appearance_policy": "shared", "progress_category": "middle",
+            "requested_appearance": {"style": "microsoft", "theme": "default", "cell_size": 18, "zoom": 1.0},
             "requested_progress": .20, "realized_progress": 1 / 71, "mine_count": 10,
             "elapsed_seconds": 7, "generation_mode": "targeted", "target_category": "number_5",
             "target_position": [0, 0], "target_observed": True,

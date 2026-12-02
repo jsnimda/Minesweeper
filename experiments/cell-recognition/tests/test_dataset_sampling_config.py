@@ -3,7 +3,7 @@ import json
 import pytest
 
 from cell_recognition.dataset.sampling_config import (
-    SamplingConfig, SourceLimits, StrongPaletteConfig, preset,
+    LegacySamplingConfig, SamplingConfig, SourceLimits, StrongPaletteConfig, preset,
 )
 from cell_recognition.dataset.schema import config_fingerprint
 
@@ -28,12 +28,9 @@ def test_default_sampling_policy():
         early=(.01, .20), middle=(.20, .60), late=(.60, .95),
     )
     assert set(config.active_progress_weights.values()) == {1 / 3}
-    assert config.style_weights == dict(classic=.25, windows7=.25, microsoft=.25, google=.25)
-    assert config.appearance_weights == dict(faithful=.50, moderate=.30, strong=.20)
-    assert config.strong_palette.relationship_weights == dict(
-        covered_darker=.40, covered_brighter=.40, similar_chromatic=.20,
-    )
-    assert config.strong_palette.digit_mode_weights == dict(monochrome=.50, multicolor=.50)
+    assert config.appearance['board_style_weights'] == dict(
+        classic=.20, windows7=.20, microsoft=.20, google=.20, flat=.10, rounded=.10)
+    assert config.appearance['custom_probability'] == 1.0
     assert config.targeted_fraction == .20
     assert config.target_weights == dict.fromkeys(("number_5", "number_6", "number_7", "number_8"), .25)
     assert config.question_mark_probability == dict(active=.15, lost=.10)
@@ -75,14 +72,13 @@ def test_config_serialization_and_fingerprint():
     ({"pitch_bins": ((6, 11, .5), (11, 19, .5))}, "disjoint"),
     ({"pitch_bins": ((8, 6, 1),)}, "ordered pair"),
     ({"pitch_bins": ((6, 11, float("nan")),)}, "probabilities"),
-    ({"style_weights": {"classic": 1}}, "exactly"),
-    ({"style_weights": dict(classic=1.1, windows7=-.1, microsoft=0, google=0)}, "probabilities"),
+    ({"appearance": {"board_style_weights": {"unknown": 1}}}, "choices"),
+    ({"appearance": {"board_style_weights": {"classic": -1}}}, "weights"),
     ({"dimensions": SamplingConfig().dimensions | {"random_small": ((12, 5), (5, 12))}}, "ordered pair"),
     ({"dimensions": SamplingConfig().dimensions | {"beginner": ((8, 9), (9, 9))}}, "fixed"),
     ({"active_progress_ranges": dict(early=(.01, .21), middle=(.20, .60), late=(.60, .95))}, "disjoint"),
     ({"lost_progress_range": (1.0, .2)}, "increasing"),
-    ({"strong_palette": None}, "requires StrongPaletteConfig"),
-    ({"appearance_weights": dict(faithful=.5, moderate=.3, strong=.4)}, "sum to one"),
+    ({"appearance": {"custom_probability": 1.1}}, "probability"),
     ({"targeted_fraction": .96}, "non-new"),
     ({"target_weights": {"wrong_flag": 1}}, "supported targeted"),
     ({"question_mark_probability": {"active": .1, "lost": .1, "won": .1}}, "active and lost"),
@@ -122,11 +118,11 @@ def test_invalid_strong_palette_policy(options):
 
 
 def test_zero_strong_supports_legacy_and_explicit_current_snapshots():
-    config = SamplingConfig(appearance_weights=dict(faithful=.5, moderate=.5, strong=0))
+    config = LegacySamplingConfig(appearance_weights=dict(faithful=.5, moderate=.5, strong=0))
     snapshot = config.to_dict()
-    assert SamplingConfig.from_dict(snapshot) == config
+    assert LegacySamplingConfig.from_dict(snapshot) == config
     snapshot.pop("strong_palette")
-    legacy = SamplingConfig.from_dict(snapshot)
+    legacy = LegacySamplingConfig.from_dict(snapshot)
     assert legacy.strong_palette is None and legacy.to_dict() == snapshot
     with pytest.raises(ValueError, match="requires StrongPaletteConfig"):
-        SamplingConfig.from_dict(snapshot | {"appearance_weights": SamplingConfig().appearance_weights})
+        LegacySamplingConfig.from_dict(snapshot | {"appearance_weights": LegacySamplingConfig().appearance_weights})

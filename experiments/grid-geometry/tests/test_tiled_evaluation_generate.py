@@ -16,6 +16,16 @@ def fake_plan(category='large_complete', name='sample', clipping=None):
             'scene_identity': 'identity-' + name}
 
 
+def test_detection_manifest_excludes_all_boards(tmp_path):
+    source = tmp_path / 'detection.jsonl'
+    source.write_text(json.dumps({'board_ids': ['board-a', 'board-b']}) + '\n'
+                      + json.dumps({'board_ids': []}) + '\n')
+    assert read_excluded_ids([source]) == {'board-a', 'board-b'}
+    source.write_text(json.dumps({'board_ids': ['board-a', None]}) + '\n')
+    with pytest.raises(ValueError, match='invalid board identities'):
+        read_excluded_ids([source])
+
+
 def board(identity='board-a'):
     return {'board_id': identity, 'rows': 5, 'columns': 8,
             'boxes': {'grid': (20.5, 10.5, 100.5, 60.5)},

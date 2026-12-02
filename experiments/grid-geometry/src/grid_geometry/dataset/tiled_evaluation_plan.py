@@ -52,10 +52,15 @@ def plan(config: PlanConfig):
     renderer's board_id with other splits and available training provenance.
     """
     counts = config.counts if config.counts is not None else dict(zip(CATEGORIES, DEFAULT_COUNTS[config.split]))
+    from synthetic_scenes.sampling.minesweeper.appearance_sampling import prepare_fonts, resolve_appearance_policy
+    split = {"smoke": "val", "development": "val", "test": "test"}[config.split]
+    appearance = resolve_appearance_policy()
+    has_boards = any(counts[key] for key in ('small_complete', 'large_complete', 'partial'))
+    fonts = prepare_fonts(appearance, [split] if has_boards else [])
     plans = []
     for category in CATEGORIES:
         for index in range(counts[category]):
-            identity = f'tiled-eval-v1:{config.split}:{config.seed}:{category}:{index}'
+            identity = f'tiled-eval-v2:{config.split}:{config.seed}:{category}:{index}'
             digest = hashlib.sha256(identity.encode('utf-8')).hexdigest()
             rng = random.Random(int(digest, 16))
             negative = category in ('negative', 'hard_negative')
@@ -63,7 +68,8 @@ def plan(config: PlanConfig):
             if not negative:
                 # Reuse the phase sampler's appearance, themes, game states,
                 # and board-seed policy; only the intended size is replaced.
-                game, progress = _game(rng, 'complete', 16., (384, 384))
+                game, progress = _game(rng, 'complete', 16., (384, 384), split=split,
+                                       appearance_policy=appearance, faces=fonts['supported_bold'])
                 if category in ('large_complete', 'partial'):
                     rows, columns = rng.randint(40, 80), rng.randint(40, 100)
                     cell_size = rng.randint(16, 22)

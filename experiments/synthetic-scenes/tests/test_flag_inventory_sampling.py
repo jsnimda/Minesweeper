@@ -5,8 +5,8 @@ from random import Random
 import pytest
 
 from synthetic_scenes.minesweeper.color_palettes import DARK_COLORS, LIGHT_COLORS
-from synthetic_scenes.minesweeper.color_sampling import foreground_colors, limit_foreground_luminance
-from synthetic_scenes.minesweeper.flag_color_sampling import (
+from synthetic_scenes.minesweeper.colors import foreground_colors, limit_foreground_luminance
+from synthetic_scenes.sampling.minesweeper.flag_color_sampling import (
     FLAG_COLOR_MODE_WEIGHTS, OUTLINE_FLAG_COLOR_MODE_WEIGHTS,
     DARK_CONVENTIONAL_FLAG_PALETTES, LIGHT_CONVENTIONAL_FLAG_PALETTES,
     DARK_CONVENTIONAL_FLAG_INKS, LIGHT_CONVENTIONAL_FLAG_INKS,
@@ -59,7 +59,7 @@ def test_conventional_selects_one_pair_and_limits_without_perturbation(backgroun
 
 @pytest.mark.parametrize('mode', ['conventional', 'two_color'])
 def test_filled_pair_uses_shared_perturbation_and_order(monkeypatch, mode):
-    from synthetic_scenes.minesweeper import flag_color_sampling as sampling
+    from synthetic_scenes.sampling.minesweeper import flag_color_sampling as sampling
     calls = []
     def perturb(pair, rng):
         calls.append(tuple(pair))
@@ -78,7 +78,7 @@ def test_filled_pair_uses_shared_perturbation_and_order(monkeypatch, mode):
 
 
 def test_monochrome_one_color_one_perturbation_and_limit(monkeypatch):
-    from synthetic_scenes.minesweeper import flag_color_sampling as sampling
+    from synthetic_scenes.sampling.minesweeper import flag_color_sampling as sampling
     calls = []
     monkeypatch.setattr(sampling, 'perturb_color', lambda color, rng: calls.append(color) or '#ffffff')
     rng = FixedRandom('monochrome')
@@ -104,7 +104,7 @@ def test_outline_consumes_only_one_ink(background, mode, inventory, group):
 
 
 def test_foreground_threshold_and_primary_resolution(monkeypatch):
-    from synthetic_scenes.minesweeper import color_sampling
+    from synthetic_scenes.minesweeper import colors as color_sampling
     assert flagged_surface_color('classic', '#123456') == '#123456'
     assert flagged_surface_color('microsoft', '#123456', resolved_palette={'flag_center': '#abcdef'}) == '#abcdef'
     for value, inventory in ((.249999, LIGHT_COLORS), (.25, DARK_COLORS), (.250001, DARK_COLORS)):
@@ -134,7 +134,7 @@ def test_seeded_sampling():
 
 
 def test_two_color_does_not_retry_when_final_colors_coincide(monkeypatch):
-    from synthetic_scenes.minesweeper import flag_color_sampling as sampling
+    from synthetic_scenes.sampling.minesweeper import flag_color_sampling as sampling
     monkeypatch.setattr(sampling, 'perturb_palette', lambda pair, rng: ('#ffffff', '#ffffff'))
     rng = FixedRandom('two_color')
     roles = sample_flag_colors('#eeeeee', rng)
@@ -143,7 +143,7 @@ def test_two_color_does_not_retry_when_final_colors_coincide(monkeypatch):
 
 
 def test_outline_one_perturbation_followed_by_limit(monkeypatch):
-    from synthetic_scenes.minesweeper import flag_color_sampling as sampling
+    from synthetic_scenes.sampling.minesweeper import flag_color_sampling as sampling
     calls = []
     monkeypatch.setattr(sampling, 'perturb_color', lambda color, rng: calls.append((color, rng)) or '#000000')
     rng = FixedRandom('custom')

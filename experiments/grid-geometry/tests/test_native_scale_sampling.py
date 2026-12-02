@@ -10,6 +10,7 @@ import pytest
 from grid_geometry.dataset import generator, sampler
 from grid_geometry.dataset.sampling_config import GenerationConfig
 from synthetic_scenes.minesweeper.geometry import measure_game_region, measure_grid
+from synthetic_scenes.render import measure_content
 from synthetic_scenes.schema import SceneSpec
 
 
@@ -46,6 +47,11 @@ def _config(**kwargs):
                     progress=False)
     defaults.update(kwargs)
     return GenerationConfig(**defaults)
+
+
+def _budget_for(game, cell):
+    width, height = measure_content(game, cell, 'game')
+    return {'max_dimension': max(width, height), 'max_pixels': width * height}
 
 
 def test_scale_defaults_budget_and_singleton_selection():
@@ -127,24 +133,27 @@ def test_standalone_budget_measures_full_game_and_preserves_fields():
     width, height = measure_game_region(5, 5, 'microsoft', 40, 1.5)
     generator._fit_standalone_game(game, {'max_dimension': max(width, height), 'max_pixels': width * height})
     assert game == original
-    generator._fit_standalone_game(game, {'max_dimension': 250, 'max_pixels': 62500})
+    budget = _budget_for(game, 20)
+    generator._fit_standalone_game(game, budget)
     fitted = game['appearance']['cell_size']
     assert 12 <= fitted < 40
     width, height = measure_game_region(5, 5, 'microsoft', fitted, 1.5)
-    assert max(width, height) <= 250 and width * height <= 62500
+    assert max(width, height) <= budget['max_dimension'] and width * height <= budget['max_pixels']
+    width, height = measure_content(game, fitted + 1, 'game')
+    assert max(width, height) > budget['max_dimension'] or width * height > budget['max_pixels']
     game['appearance']['cell_size'] = 40
     assert game == original
 
 
 def test_budget_accounts_for_header_and_margins():
-    game = _game(24, 1.25)
-    grid_width, grid_height = measure_grid(5, 5, 'microsoft', 24, 1.25)
-    width, height = measure_game_region(5, 5, 'microsoft', 24, 1.25)
+    game = _game(40, 1.25)
+    grid_width, grid_height = measure_grid(5, 5, 'microsoft', 40, 1.25)
+    width, height = measure_game_region(5, 5, 'microsoft', 40, 1.25)
     assert width * height > grid_width * grid_height
     generator._fit_standalone_game(game, {
         'max_dimension': max(width, height), 'max_pixels': grid_width * grid_height,
     })
-    assert game['appearance']['cell_size'] < 24
+    assert game['appearance']['cell_size'] < 40
 
 
 def test_budget_failure_retries_without_rendering(monkeypatch, tmp_path):
@@ -175,7 +184,7 @@ def test_scaled_native_and_transformed_metadata(monkeypatch, tmp_path, desktop):
     monkeypatch.setattr(generator, '_game', lambda *args, **kwargs: (deepcopy(game), 'hidden'))
     monkeypatch.setattr(generator, '_scene', _small_scene)
     config = _config(desktop_fraction=float(desktop), display_scale={1.5: 1},
-                     standalone_source_budget=None if desktop else {'max_dimension': 250, 'max_pixels': 62500})
+                     standalone_source_budget=None if desktop else _budget_for(game, 20))
     record = generator._generate_one(_task(tmp_path, config))
     assert record['sampled_cell_size'] == game['appearance']['cell_size']
     assert record['requested_zoom'] == 1.25

@@ -11,13 +11,27 @@ SPLITS = ("train", "val", "test")
 def validate_saved_dataset(root):
     """Check dataset identity without scanning samples."""
     root = Path(root)
+    if (root / "_INCOMPLETE").exists():
+        raise ValueError("dataset generation is incomplete")
     for name in ("config.json", "manifest.jsonl", "statistics.json"):
         if not (root / name).is_file():
             raise FileNotFoundError(root / name)
     metadata = json.loads((root / "config.json").read_text())
+    revision = metadata.get("generator_revision")
+    if type(revision) is not int or revision not in (2, 3):
+        raise ValueError("Unsupported generator_revision")
+    if revision == 3:
+        from hashlib import sha256
+        excluded = {"config_sha256", "dataset_name", "workers", "progress", "provenance", "status"}
+        def digest(excluded_fields):
+            semantic = {key: value for key, value in metadata.items() if key not in excluded_fields}
+            payload = json.dumps(semantic, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            return sha256(payload.encode("utf-8")).hexdigest()
+        if metadata.get("config_sha256") not in (digest(excluded | {"png_compression"}), digest(excluded)):
+            raise ValueError("Invalid geometry config_sha256")
     for key, expected in {"experiment": "grid-geometry", "generator": "phase-grid-v1",
-                          "generator_revision": 2, "status": "complete"}.items():
-        if metadata.get(key) != expected or (key == "generator_revision" and type(metadata.get(key)) is not int):
+                          "status": "complete"}.items():
+        if metadata.get(key) != expected:
             raise ValueError(f"Dataset {key}: expected {expected!r}, got {metadata.get(key)!r}")
     return metadata
 

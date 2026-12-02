@@ -76,6 +76,8 @@ class AcceptedStatistics:
                 summary.num(name + '_height', size[1], 'dimension')
         augmentation = record.get('augmentation')
         enabled = record['augmentation_enabled']
+        summary.appearance.observe({'enabled': enabled, **(augmentation or {})},
+                                   phase='capture', outcome='accepted', unit='scene')
         if enabled is not None: summary.cat('augmentation_state', 'enabled' if enabled else 'disabled')
         if augmentation is not None:
             for field in ('blur', 'resampling'):
@@ -87,6 +89,8 @@ class AcceptedStatistics:
                 summary.num('augmentation_scale_x', augmentation['actual_scale'][0], 'scale')
                 summary.num('augmentation_scale_y', augmentation['actual_scale'][1], 'scale')
         for board in boards:
+            summary.appearance.observe(board.get('appearance'), phase='requested', outcome='accepted', unit='board')
+            summary.appearance.observe(board.get('resolved_appearance'), phase='resolved', outcome='accepted', unit='board')
             summary.board(board, mode, (desktop or {}).get('resolution_group'))
             box, size = board.get('final_grid_box'), record.get('final_size')
             if box and size and size[0] > 0 and size[1] > 0:

@@ -19,18 +19,18 @@ def test_configuration_snapshot_and_overrides(monkeypatch, tmp_path):
     generator.generate_dataset(tmp_path / 'geometry', config)
     result = json.loads((tmp_path / 'geometry' / 'config.json').read_text())
     assert result['experiment'] == 'grid-geometry' and result['dataset_name'] == 'geometry'
-    assert result['generator'] == 'phase-grid-v1' and result['generator_revision'] == 2
+    assert result['generator'] == 'phase-grid-v1' and result['generator_revision'] == 3
     assert result['game_zoom'] == {'1.0': 1} and result['standalone_source_budget'] is None
     assert result['source_policy']['source_cell_size']['normal'] == list(SOURCE_CELL_SIZE['normal'])
     assert result['source_policy']['desktop_board_area_limit'] == sampler.DESKTOP_BOARD_AREA_LIMIT
     assert result['source_policy']['fill']['display_scale'] == generator.FILL_DISPLAY_SCALE
-    assert result['source_policy']['augmentation']['blur_choices'] == list(generator.BLUR_CHOICES)
+    assert result['source_policy']['augmentation']['blur_choices'] == list(config.capture['blur_choices'])
     assert result['provenance']['wallpaper_assets']['status'] == 'not_applicable'
     assert result['status'] == 'complete' and len(calls) == 1
     assert result['workers'] == config.workers == 3
     performance = json.loads((tmp_path / 'geometry' / 'statistics.json').read_text())['performance']
     assert performance['accepted_image_count'] == 0
-    assert performance['asset_preparation_seconds'] is None
+    assert performance['asset_preparation_seconds'] >= 0
     assert performance['overall_generation_seconds'] >= performance['sample_generation_export_seconds']
     assert performance['sample_generation_images_per_second'] == 0
     assert asdict(config) == original and random.getstate() == state
@@ -40,12 +40,12 @@ def test_failure_retains_incomplete_snapshot(monkeypatch, tmp_path):
     import synthetic_scenes.provenance as provenance
     calls = []
     monkeypatch.setattr(provenance, 'run_provenance', lambda *args: calls.append(args) or {'source': {'commit': 'test'}})
+    monkeypatch.setattr(generator, 'prepare_fonts', lambda *args: {'supported_bold': {}})
     def fail(*args, **kwargs):
         path = tmp_path / 'failed' / 'config.json'
         assert json.loads(path.read_text())['status'] == 'incomplete'
         raise RuntimeError('failure')
-        yield
-    monkeypatch.setattr(generator, '_ordered_results', fail)
+    monkeypatch.setattr(generator, '_generate_one', fail)
     config = GenerationConfig(train=1, val=0, test=0, progress=False)
     with pytest.raises(RuntimeError, match='failure'):
         generator.generate_dataset(tmp_path / 'failed', config)

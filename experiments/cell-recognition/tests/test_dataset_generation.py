@@ -19,9 +19,10 @@ def _fixed_config(*, style="classic", status="new", **overrides):
         "train": 1, "val": 0, "test": 0,
         "board_weights": dict(beginner=1, intermediate=0, expert=0,
                               random_small=0, random_medium=0, random_large=0),
-        "style_weights": {name: int(name == style) for name in STYLES},
+        "appearance": {"board_style_weights": {style: 1}, "colors_enabled": False,
+                       "region_background_enabled": False, "region_padding_enabled": False,
+                       "microsoft_gap_variation_probability": 0., "rounded_gap_variation_probability": 0.},
         "status_weights": {name: int(name == status) for name in STATUSES},
-        "appearance_weights": dict(faithful=1, moderate=0, strong=0),
         "pitch_bins": ((10, 10, 1),),
         "targeted_fraction": 0,
         "question_mark_probability": dict(active=0, lost=0),
@@ -114,10 +115,9 @@ def test_infeasible_target_and_pitch_reject_in_preflight():
     assert error.value.reason == "target_infeasible"
 
 
-def test_target_markers_and_moderate_appearance_use_shared_renderer():
+def test_target_markers_and_shared_appearance_use_shared_renderer():
     config = _fixed_config(style="google", status="active", targeted_fraction=1,
-                           question_mark_probability=dict(active=1, lost=0),
-                           appearance_weights=dict(faithful=0, moderate=1, strong=0))
+                           question_mark_probability=dict(active=1, lost=0))
     request = replace(sample_request(config, "train", 0, 0), game_seed=42, mine_count=10,
                       target_category="number_8", requested_question_marks=2,
                       progress_category="middle", requested_progress=.4)
@@ -131,8 +131,8 @@ def test_target_markers_and_moderate_appearance_use_shared_renderer():
     assert provenance["requested_question_marks"] == provenance["visible_question_marks"] == 2
     assert not opened[cells == 14].any()
     params = annotation["source"]["rendering"]["style_parameters"]
-    assert params["boundary_ratio"] in (0., .06, .08, .10)
-    assert .64 <= params["font_scale"] <= .80
+    assert 0 <= params["boundary_ratio"] <= .25
+    assert .60 <= params["font_scale"] <= .80
     validate_annotation(annotation)
 
 
@@ -184,7 +184,7 @@ def test_successful_export_resizes_once_and_writes_lossless_rgb(tmp_path):
 
 
 def test_repeated_exports_reproduce_source_image_and_annotation(tmp_path):
-    config = _fixed_config(status="active", appearance_weights=dict(faithful=0, moderate=1, strong=0))
+    config = _fixed_config(status="active")
     first, second = tmp_path / "first", tmp_path / "second"
     assert generator.generate_dataset(first, config) == generator.generate_dataset(second, config)
     for name in ("annotation.json", "image.png"):

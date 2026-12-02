@@ -10,7 +10,7 @@ import pytest
 from cell_recognition.dataset import validate_dataset
 from cell_recognition.dataset import loader
 from cell_recognition.dataset.generation_report import GenerationReport
-from cell_recognition.dataset.sampling_config import preset
+from cell_recognition.dataset.sampling_config import LegacySamplingConfig, preset
 from cell_recognition.dataset.schema import INCOMPLETE_MARKER, config_fingerprint, validate_manifest
 from cell_recognition.labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES
 
@@ -38,6 +38,17 @@ def _recorded_report(root, manifest):
     return report.summary("complete", manifest["config_sha256"])
 
 
+def test_appearance_report_keeps_board_phases_separate(completed_dataset):
+    root, manifest, _, _ = completed_dataset
+    sidecar = _recorded_report(root, manifest)
+    groups = {(g['phase'], g['outcome'], g['unit']): g
+              for g in sidecar['appearance_statistics']['overall']['groups']}
+    assert groups['requested', 'accepted', 'board']['observations'] == 2
+    assert groups['resolved', 'accepted', 'board']['observations'] == 2
+    assert groups['capture', 'accepted', 'board']['observations'] == 2
+    assert ('sampled', 'attempted', 'board') not in groups
+
+
 @pytest.mark.parametrize("level, images, masks", [
     ("metadata", 0, 0), ("images", 2, 0), ("extraction", 2, 2),
 ])
@@ -58,7 +69,7 @@ def test_validation_levels_stream_only_requested_evidence(completed_dataset, mon
     monkeypatch.setattr(loader.BoardSample, "extract", extract_spy)
     result = validate_dataset(root, level=level, output_height=3, output_width=5)
     assert result["valid"] and not result["errors"]
-    assert result["schema_version"] == 1 and result["config_sha256"] == manifest["config_sha256"]
+    assert result["schema_version"] == 2 and result["config_sha256"] == manifest["config_sha256"]
     assert result["checks"]["annotations"] and result["checks"]["identities"]
     assert result["checks"]["images"] == bool(images) and result["checks"]["extraction"] == bool(masks)
     assert len(opened) == images and len(extracted) == masks
@@ -133,7 +144,7 @@ def test_invalid_publication_is_reported_without_visiting_samples(completed_data
     elif problem == "incomplete":
         (root / INCOMPLETE_MARKER).touch()
     else:
-        manifest.update({"schema_version": 2} if problem == "version" else {"config_sha256": "f" * 64})
+        manifest.update({"schema_version": 3} if problem == "version" else {"config_sha256": "f" * 64})
         _write(root / "dataset.json", manifest)
     report = validate_dataset(root, level="extraction")
     assert not report["valid"] and message in report["errors"][0]["message"]
@@ -273,18 +284,21 @@ def test_generation_report_mismatch_is_error_and_partial_scan_skips_missing_coun
 
 def test_pre_strong_schema_v1_manifest_and_report_keep_original_fingerprint(completed_dataset):
     root, manifest, _, _ = completed_dataset
-    snapshot = manifest["sampling_config"]
+    snapshot = LegacySamplingConfig(train=2, val=0, test=0,
+        appearance_weights=dict(faithful=.50, moderate=.50, strong=0.0)).to_dict()
     del snapshot["strong_palette"]
     snapshot["appearance_weights"] = dict(faithful=.50, moderate=.50, strong=0.0)
     payload = json.dumps(snapshot, sort_keys=True, separators=(",", ":"), allow_nan=False)
     digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
-    manifest["config_sha256"] = digest
+    manifest.update(schema_version=1, sampling_config=snapshot, config_sha256=digest)
     _write(root / "dataset.json", manifest)
     for path in (root / "train").glob("*/annotation.json"):
-        _write(path, _read(path) | {"config_sha256": digest})
+        annotation = _read(path)
+        annotation.update(schema_version=1, config_sha256=digest)
+        annotation['provenance']['appearance_policy'] = 'moderate'
+        del annotation['provenance']['requested_appearance']
+        _write(path, annotation)
     sidecar = _recorded_report(root, manifest)
-    for split in sidecar["splits"].values():
-        del split["palette_candidates"]
     _write(root / "generation_report.json", sidecar)
     report = validate_dataset(root)
     assert report["valid"] and report["schema_version"] == 1 and report["config_sha256"] == digest

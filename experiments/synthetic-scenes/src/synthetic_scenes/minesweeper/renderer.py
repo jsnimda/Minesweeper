@@ -182,7 +182,7 @@ def render_board(
     Question marks use a covered surface and the style's digit typography.
     They are a procedural extension wherever the reference game lacks them.
 
-    palette_override replaces the grid's covered and revealed base colors
+    palette_override can replace the paired covered and revealed base colors
     and optionally selected paint roles. The style still controls drawing
     geometry and lighting. Digit overrides retain their existing precedence.
     The question mark follows digit 7 ink unless explicitly overridden.
@@ -243,13 +243,14 @@ def render_board(
     if palette_override is not None:
         override = BoardPalette.model_validate(palette_override)
         override.validate_style(style)
-        surfaces = module.resolve_palette(override)
         symbols = override.symbol_overrides()
-        if style == 'windows7':
-            windows7_highlights = (
-                windows7.highlight_multiplier(override.covered),
-                windows7.highlight_multiplier(override.revealed),
-            )
+        if override.has_surfaces:
+            surfaces = module.resolve_palette(override)
+            if style == 'windows7':
+                windows7_highlights = (
+                    windows7.highlight_multiplier(override.covered),
+                    windows7.highlight_multiplier(override.revealed),
+                )
 
     # Resolve the board's visible state and geometry before drawing.
     cells = get_visible_cells(game) if visible_cells is None else visible_cells

@@ -6,6 +6,7 @@ from grid_detection.dataset.statistics import AcceptedStatistics
 def test_multiboard_normalized_geometry_and_split_aggregation():
     stats = AcceptedStatistics()
     base = {'style': 'classic', 'theme': 'default', 'status': 'new', 'rows': 9, 'columns': 9,
+            'appearance': {'font_family': 'Requested'}, 'resolved_appearance': {'font_family': 'Resolved'},
             'mine_count': 10, 'sampled_cell_size': 20, 'requested_cell_size': 20,
             'resolved_cell_size': 20, 'requested_zoom': 1., 'requested_display_scale': 1.,
             'requested_effective_scale': 1., 'pitch_x': 20, 'pitch_y': 20}
@@ -31,6 +32,11 @@ def test_multiboard_normalized_geometry_and_split_aggregation():
     assert overall['categorical']['source_desktops_application_type']['counts']['browser'] == 4
     assert overall['categorical']['source_desktops_show_dock']['counts']['false'] == 2
     assert overall['categorical']['augmentation_state']['counts'] == {'disabled': 2, 'enabled': 1}
+    appearance = {(g['phase'], g['unit']): g for g in overall['appearance']['groups']}
+    assert appearance['requested', 'board']['observations'] == 3
+    assert appearance['resolved', 'board']['fields']['font_family'] == {'Resolved': 3}
+    assert appearance['capture', 'scene']['observations'] == 3
+    assert appearance['capture', 'scene']['fields']['enabled'] == {'false': 2, 'true': 1}
     assert result['splits']['test']['totals']['images'] == 0
     assert result['splits']['test']['numerical']['grid_normalized_area']['mean'] is None
     assert result['splits']['train']['numerical']['grid_normalized_area']['histogram']['edges'] == overall['numerical']['grid_normalized_area']['histogram']['edges']

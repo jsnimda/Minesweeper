@@ -6,6 +6,17 @@ import pytest
 from grid_geometry.dataset.tiled_evaluation_plan import CATEGORIES, PlanConfig, plan
 
 
+@pytest.fixture(autouse=True)
+def prepared_faces(monkeypatch):
+    from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
+    from synthetic_scenes.sampling.minesweeper import appearance_sampling
+
+    faces = {family: (False, True) for pool in FONT_FAMILIES.values()
+             for families in pool.values() for family in families}
+    monkeypatch.setattr(appearance_sampling, 'prepare_fonts',
+                        lambda policy, splits: {'supported_bold': faces})
+
+
 @pytest.mark.parametrize('split, expected', [
     ('smoke', (4, 2, 2, 1, 1)),
     ('development', (40, 20, 20, 15, 5)),
@@ -53,7 +64,7 @@ def test_board_requests_and_partial_crop_intent():
         assert 0 < game['mine_count'] < game['rows'] * game['columns']
         assert game['status'] in ('new', 'active', 'won', 'lost')
         assert 0 <= game['progress'] <= 1
-        assert game['appearance']['style'] in ('classic', 'windows7', 'microsoft', 'google')
+        assert game['appearance']['style'] in ('classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded')
         assert game['appearance']['zoom'] == 1.
         if category in ('large_complete', 'partial'):
             assert scene['mode'] == 'game'

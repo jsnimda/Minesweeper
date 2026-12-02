@@ -3,6 +3,74 @@ from bisect import bisect_right
 from collections import Counter, defaultdict
 import math
 
+
+class AppearanceStatistics:
+    """Compact appearance observations, separated by phase, outcome and unit.
+
+    Numeric values use fixed buckets and RGB colors use four bits per channel.
+    Missing fields are omitted, not treated as renderer defaults.
+    """
+    _edges = (-1024, -128, -32, -8, -2, -1, -.5, -.1, 0, .1, .25, .5,
+              .75, 1, 1.25, 1.5, 2, 4, 8, 16, 32, 64, 128, 256, 1024)
+
+    def __init__(self):
+        self.groups = {}
+
+    @staticmethod
+    def _bucket(value):
+        if isinstance(value, bool):
+            return str(value).lower()
+        if isinstance(value, (int, float)):
+            if not math.isfinite(value):
+                return None
+            index = bisect_right(AppearanceStatistics._edges, value)
+            low = '-inf' if index == 0 else str(AppearanceStatistics._edges[index - 1])
+            high = 'inf' if index == len(AppearanceStatistics._edges) else str(AppearanceStatistics._edges[index])
+            return f'[{low},{high})'
+        if isinstance(value, str):
+            color = value.removeprefix('#')
+            if value.startswith('#') and len(color) in (6, 8) and all(c in '0123456789abcdefABCDEF' for c in color):
+                return '#' + ''.join(color[i].lower() for i in (0, 2, 4))
+            return value
+        return None
+
+    def observe(self, values, *, phase, outcome, unit):
+        if not isinstance(values, dict):
+            return
+        group = self.groups.setdefault((phase, outcome, unit), {'observations': 0, 'fields': defaultdict(Counter)})
+        group['observations'] += 1
+
+        def visit(prefix, value):
+            if isinstance(value, dict):
+                for key, child in value.items():
+                    visit(f'{prefix}.{key}' if prefix else str(key), child)
+            elif isinstance(value, (list, tuple)):
+                for index, child in enumerate(value):
+                    visit(f'{prefix}.{index}', child)
+            else:
+                bucket = 'none' if value is None and prefix.endswith('jpeg_quality') else self._bucket(value)
+                if bucket is not None:
+                    group['fields'][prefix][bucket] += 1
+
+        visit('', values)
+
+    def merge(self, other):
+        for key, group in other.groups.items():
+            target = self.groups.setdefault(key, {'observations': 0, 'fields': defaultdict(Counter)})
+            target['observations'] += group['observations']
+            for name, counts in group['fields'].items():
+                target['fields'][name].update(counts)
+
+    def result(self):
+        return {'conventions': {'missing': 'omitted; no implicit defaults',
+                'numeric_bins': '[left,right), with infinite end bins',
+                'colors': 'RGB quantized to four bits per channel; alpha omitted'},
+                'groups': [{'phase': phase, 'outcome': outcome, 'unit': unit,
+                            'observations': group['observations'],
+                            'fields': {name: dict(sorted(counts.items()))
+                                       for name, counts in sorted(group['fields'].items())}}
+                           for (phase, outcome, unit), group in sorted(self.groups.items())]}
+
 # Fixed, shared edges; bins are [left,right), except the final right edge is inclusive.
 BINS = {
     'fraction': (0., .001, .005, .01, .025, .05, .1, .2, .35, .5, .75, 1.),
@@ -51,6 +119,7 @@ class Summary:
         self.categories = defaultdict(Counter)
         self.values = defaultdict(list)
         self.kinds = {}
+        self.appearance = AppearanceStatistics()
         self.fit = defaultdict(lambda: {'applicable': 0, 'budget_applicable': 0, 'placement_applicable': 0,
                                         'budget_fitted': 0, 'placement_fitted': 0, 'any_fitted': 0, 'reductions': []})
         self.fit[('overall', 'all')]
@@ -172,7 +241,7 @@ class Summary:
                 'categorical': {key: {'count': sum(counter.values()), 'counts': dict(sorted(counter.items()))}
                                 for key, counter in sorted(self.categories.items())},
                 'numerical': {key: numeric_summary(self.values[key], BINS[kind]) for key, kind in sorted(self.kinds.items())},
-                'fitting': dict(fitting)}
+                'fitting': dict(fitting), 'appearance': self.appearance.result()}
 
 
 CONVENTIONS = {'percentiles': 'linear interpolation at (n-1)*p',

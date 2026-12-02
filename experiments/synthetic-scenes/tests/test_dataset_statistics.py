@@ -1,7 +1,7 @@
 """Numerical summaries and fitting denominators for accepted records."""
 import json
 import pytest
-from synthetic_scenes.dataset_statistics import Summary, numeric_summary
+from synthetic_scenes.dataset_statistics import AppearanceStatistics, Summary, numeric_summary
 
 
 def test_histogram_edges_percentiles_and_empty():
@@ -33,3 +33,19 @@ def test_fitting_denominators_and_reductions():
     assert result['fitting']['overall']['all']['any_fitted'] == 2
     assert result['fitting']['zoom']['1.5']['applicable_boards'] == 2
     assert result['fitting']['resolution_group']['retro']['placement_fitted'] == 1
+
+
+def test_appearance_phases_units_color_quantization_and_merge():
+    sampled = {'style': 'rounded', 'font_family': 'Example', 'font_scale': .72,
+               'palette_override': {'mine_body': '#12abef'}, 'region_padding_scale': 1.2}
+    first, second = AppearanceStatistics(), AppearanceStatistics()
+    first.observe(sampled, phase='sampled', outcome='rejected', unit='board')
+    second.observe(sampled, phase='sampled', outcome='accepted', unit='board')
+    second.observe({'resampling': 'BICUBIC', 'jpeg_quality': None},
+                   phase='capture', outcome='accepted', unit='crop')
+    first.merge(second)
+    groups = {(g['phase'], g['outcome'], g['unit']): g for g in first.result()['groups']}
+    assert groups['sampled', 'rejected', 'board']['fields']['palette_override.mine_body'] == {'#1ae': 1}
+    assert groups['sampled', 'accepted', 'board']['fields']['font_family'] == {'Example': 1}
+    assert groups['capture', 'accepted', 'crop']['fields']['jpeg_quality'] == {'none': 1}
+    json.dumps(first.result(), allow_nan=False)

@@ -1,19 +1,19 @@
 """Sample scenes and games for the phase dataset."""
 import math
+from random import Random
 
-from .sampling_config import DESKTOP_APPEARANCE, NEUTRAL_SCALE, SOURCE_CELL_SIZE, STYLES, THEMES, scale_choices
+from synthetic_scenes.sampling.minesweeper.appearance_sampling import resolve_appearance_policy, sample_appearance
+from synthetic_scenes.sampling import (
+    PROGRESS_POLICY, choose as _choice, sample_desktop, sample_elapsed, sample_mine_count,
+    sample_progress, sample_scale as _sample_scale,
+)
+
+from .sampling_config import DESKTOP_APPEARANCE, NEUTRAL_SCALE, SOURCE_CELL_SIZE
 
 LARGE_BOARD_CELL_THRESHOLD = 900
 DESKTOP_BOARD_AREA_LIMIT = 700
 SOURCE_DESKTOP_SIZE = (1600, 1000)
-GAME_PROGRESS = {'hidden': 20, 'early': 25, 'mid': 30, 'late': 20, 'finished': 5}
-PROGRESS_RANGES = {'early': (.05, .25), 'mid': (.25, .65), 'late': (.65, .95)}
-MINE_DENSITY = (.12, .20)
-FONT_FAMILIES = ('Arial', 'Tahoma', 'Verdana')
-FONT_SCALE = (.65, .77)
-BOLD_PROBABILITY = .9
-GOOGLE_BOUNDARIES = (0., .06, .08, .10)
-WINDOWS7_MINES = ('classic', 'flower')
+GEOMETRY_PROGRESS = {**PROGRESS_POLICY, "finished_status": {"won": 1, "lost": 1}}
 SOURCE_APPLICATION_PROBABILITY = .45
 SOURCE_APPLICATIONS = ('spreadsheet', 'sudoku', 'browser', 'other_puzzle')
 NEGATIVE_APPLICATIONS = ('browser', 'file_manager', 'document_editor', 'settings')
@@ -28,24 +28,10 @@ COMPLETE_RANDOM_WEIGHT = 1.
 PARTIAL_EXTRA_CELLS = 2
 PARTIAL_ROW_EXTENSION = (4, 25)
 PARTIAL_COLUMN_EXTENSION = (4, 35)
-FINISHED_STATUSES = ('won', 'lost')
-LOST_PROGRESS_RANGE = (.2, .95)
-ELAPSED_SECONDS = (1, 999)
-
-def _choice(rng, weights):
-    keys = list(weights)
-    return rng.choices(keys, weights=[weights[k] for k in keys], k=1)[0]
-
-
-def _sample_scale(rng, weights):
-    choices = scale_choices(weights)
-    if len(choices) == 1:
-        return next(iter(choices))
-    return _choice(rng, choices)
 
 
 def _game(rng, category, pitch, size, *, coverage_exploration_fraction=.12,
-          coverage_preference_exponent=1.5, game_zoom=None):
+          coverage_preference_exponent=1.5, game_zoom=None, appearance_policy=None, split="train", faces=None):
     # Conditioning board size on category prevents infeasible samples from
     # silently changing the requested pitch. Typical sizes are preferred.
     cw, ch = size[0] / pitch, size[1] / pitch
@@ -74,46 +60,19 @@ def _game(rng, category, pitch, size, *, coverage_exploration_fraction=.12,
         else:
             rows = rng.randint(min_rows, min(maximum, min_rows + rng.randint(*PARTIAL_ROW_EXTENSION)))
             columns = rng.randint(min_cols, min(maximum, min_cols + rng.randint(*PARTIAL_COLUMN_EXTENSION)))
-    style = rng.choice(STYLES)
-    # Large boards use compact native tiles before scaling to the desired pitch.
     cell_size = rng.randint(*SOURCE_CELL_SIZE['large' if rows * columns > LARGE_BOARD_CELL_THRESHOLD else 'normal'])
-    progress_kind = _choice(rng, GAME_PROGRESS)
-    if progress_kind == 'hidden':
-        status, progress = 'new', 0.
-    elif progress_kind == 'finished':
-        status = rng.choice(FINISHED_STATUSES)
-        progress = 1. if status == 'won' else rng.uniform(*LOST_PROGRESS_RANGE)
-    else:
-        status = 'active'
-        progress = rng.uniform(*PROGRESS_RANGES[progress_kind])
-    appearance = {'style': style, 'theme': rng.choice(THEMES[style]), 'cell_size': cell_size,
-                  'font_family': rng.choice(FONT_FAMILIES), 'font_scale': rng.uniform(*FONT_SCALE),
-                  'bold': rng.random() < BOLD_PROBABILITY}
-    appearance['zoom'] = _sample_scale(rng, NEUTRAL_SCALE if game_zoom is None else game_zoom)
-    if style == 'google':
-        appearance['boundary_ratio'] = rng.choice(GOOGLE_BOUNDARIES)
-    if style == 'windows7':
-        appearance['mine_variant'] = rng.choice(WINDOWS7_MINES)
-    return {'rows': rows, 'columns': columns, 'mine_count': max(1, min(rows * columns - 1, round(rows * columns * rng.uniform(*MINE_DENSITY)))),
+    progress_kind, status, progress = sample_progress(rng, GEOMETRY_PROGRESS)
+    zoom = _sample_scale(rng, NEUTRAL_SCALE if game_zoom is None else game_zoom)
+    policy = resolve_appearance_policy() if appearance_policy is None else appearance_policy
+    appearance = sample_appearance(Random(rng.getrandbits(64)), policy, split=split,
+                                   cell_size=cell_size, zoom=zoom, faces=faces)
+    return {'rows': rows, 'columns': columns, 'mine_count': sample_mine_count(rng, rows, columns),
             'status': status, 'progress': progress, 'seed': rng.getrandbits(64),
-            'elapsed_seconds': 0 if status == 'new' else rng.randint(*ELAPSED_SECONDS), 'appearance': appearance}, progress_kind
+            'elapsed_seconds': sample_elapsed(rng, status), 'appearance': appearance}, progress_kind
 
 
 def _desktop(rng, desktop_appearance=None):
-    config = DESKTOP_APPEARANCE if desktop_appearance is None else desktop_appearance
-    shell = _choice(rng, config['shell'])
-    style = _choice(rng, config['shell_styles'][shell])
-    desktop = {'shell': shell, 'style': style, 'color_scheme': _choice(rng, config['color_scheme'][style]),
-               'accent_color': None, 'clock_time': '10:08', 'clock_date': '2025/06/12'}
-    relevant = {'taskbar': ('show_taskbar',), 'dock': ('show_dock', 'show_status_bar'),
-                'top_panel': ('show_top_panel',)}[shell]
-    for name in relevant:
-        desktop[name] = rng.random() < config['visibility'][name]
-    if shell == 'dock' and desktop['show_dock']:
-        groups = config['dock_height']
-        group = _choice(rng, {name: value['weight'] for name, value in groups.items()})
-        desktop['dock_height'] = rng.randint(*groups[group]['range'])
-    return desktop
+    return sample_desktop(rng, DESKTOP_APPEARANCE if desktop_appearance is None else desktop_appearance)
 
 
 def _scene(rng, game, negative_kind=None, desktop_fraction=.8, *, display_scale=None, desktop_appearance=None):

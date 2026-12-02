@@ -1,4 +1,4 @@
-"""Seeded strong palettes. Candidate selection never renders pixels."""
+"""Historical palette generator retained solely to exercise schema-v1 validation."""
 
 from collections import Counter
 from colorsys import hls_to_rgb
@@ -8,12 +8,12 @@ from random import Random
 from synthetic_scenes.minesweeper.palette import BoardPalette
 from synthetic_scenes.minesweeper.renderer import STYLES
 
-from .palette_policy import (
+from cell_recognition.dataset.palette_policy import (
     MIN_CONTRAST, MIN_EXPLOSION_SEPARATION, PALETTE_VERSION, encoded_luminance,
     ink_contrast, luminance, measure_palette, parity_separates_surfaces, readability,
     separation, surface_relationship, surface_spans,
 )
-from .sampling_config import DIGIT_PALETTE_MODES, PALETTE_RELATIONSHIPS, StrongPaletteConfig
+from cell_recognition.dataset.sampling_config import DIGIT_PALETTE_MODES, PALETTE_RELATIONSHIPS, StrongPaletteConfig
 
 
 class PaletteSamplingError(ValueError):

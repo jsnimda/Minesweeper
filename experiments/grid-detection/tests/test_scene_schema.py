@@ -20,7 +20,7 @@ def test_sampled_game_appearance_matches_public_schema():
 def test_generator_does_not_retry_invalid_scene(tmp_path, monkeypatch):
     calls = []
 
-    def invalid_scene(seed, *, sampling_metadata=None):
+    def invalid_scene(seed, *, sampling_metadata=None, **kwargs):
         calls.append(seed)
         return {'mode': 'game', 'seed': seed, 'windows': []}
 
@@ -39,7 +39,7 @@ def test_placement_retries_remain_bounded(tmp_path, monkeypatch):
 
     calls = []
 
-    def cannot_place(seed, *, sampling_metadata=None):
+    def cannot_place(seed, *, sampling_metadata=None, **kwargs):
         calls.append(seed)
         raise PlacementError('cannot fit')
 
@@ -60,7 +60,7 @@ def test_standalone_budget_accounts_for_game_zoom(monkeypatch):
 
     monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'standalone_image_budget',
                         {'max_dimension': 400, 'max_pixels': 160000})
-    game = {'rows': 4, 'columns': 5, 'appearance': {
+    game = {'rows': 4, 'columns': 5, 'mine_count': 3, 'status': 'new', 'progress': 0., 'seed': 42, 'appearance': {
         'style': 'classic', 'cell_size': 64, 'zoom': 2.0,
     }}
     sampler._fit_standalone_game(game, 'game')

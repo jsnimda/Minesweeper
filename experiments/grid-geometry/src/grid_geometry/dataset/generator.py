@@ -3,14 +3,13 @@
 Run with synthetic-scenes available in the generation environment. Rendering
 imports are lazy; loading exported samples does not depend on synthetic-scenes.
 """
-from collections import Counter, deque
+from collections import Counter
 from copy import deepcopy
-from concurrent.futures import ProcessPoolExecutor
-from contextlib import nullcontext
 from dataclasses import asdict
-import json
 import math
-import multiprocessing
+from synthetic_scenes.generation import (
+    excluded_boards, export_directory, verify_split, worker_pool, write_json as _write_json, write_jsonl_record,
+)
 from pathlib import Path
 import random
 import tempfile
@@ -19,22 +18,23 @@ from time import perf_counter
 import numpy as np
 from PIL import Image
 
+from synthetic_scenes.sampling.capture import sample_capture
+from synthetic_scenes.sampling.minesweeper.appearance_sampling import prepare_fonts
+from synthetic_scenes.provenance import canonical_fingerprint
+from synthetic_scenes.sampling import MINE_DENSITY, sample_attempt_seed
 from .targets import OCCUPANCY_MODES, PhaseGeometry
 
 
-from .sampling_config import CATEGORIES, GenerationConfig, SOURCE_CELL_SIZE, STYLES, THEMES
+from .sampling_config import CATEGORIES, GenerationConfig, SOURCE_CELL_SIZE
 from . import sampler as source_sampler
 from .sampler import _choice, _game, _desktop, _scene
 from .statistics import AcceptedStatistics
 from synthetic_scenes.attempt_statistics import AttemptCounters, NOT_APPLICABLE, board_factors, fixed_bucket, summaries
 from synthetic_scenes.dataset_statistics import BINS
 
-GENERATOR_REVISION = 2
+GENERATOR_REVISION = 3
 STANDALONE_MINIMUM_CELL_SIZE = 12
 NEGATIVE_KINDS = ('negative', 'hard_negative')
-RESAMPLING_METHODS = (Image.Resampling.BILINEAR, Image.Resampling.BICUBIC)
-BLUR_CHOICES = (0., 0., 0., .25, .5)
-PHOTOMETRIC_RANGE = (.95, 1.05)
 FILL_APPLICATIONS = ('browser', 'spreadsheet', 'sudoku', 'other_puzzle')
 FILL_DISPLAY_SCALE = 1.0
 
@@ -95,21 +95,8 @@ def _geometry(board):
 
 def _fit_standalone_game(game, budget):
     """Fit native game content by reducing only its sampled base cell size."""
-    from synthetic_scenes.minesweeper.geometry import measure_game_region
-
-    appearance = game['appearance']
-    requested = appearance['cell_size']
-    for cell_size in range(requested, min(STANDALONE_MINIMUM_CELL_SIZE, requested) - 1, -1):
-        try:
-            width, height = measure_game_region(
-                game['rows'], game['columns'], appearance['style'], cell_size, appearance['zoom']
-            )
-        except OverflowError:
-            raise ValueError('standalone source exceeds image budget') from None
-        if max(width, height) <= budget['max_dimension'] and width * height <= budget['max_pixels']:
-            appearance['cell_size'] = cell_size
-            return
-    raise ValueError('standalone source exceeds image budget at minimum cell size')
+    from synthetic_scenes.render import fit_standalone
+    fit_standalone(game, 'game', budget, STANDALONE_MINIMUM_CELL_SIZE)
 
 
 def _pitch_bin(pitch, bins):
@@ -180,10 +167,6 @@ def summarize_fractions(records):
     return result
 
 
-def _write_json(path, value):
-    Path(path).write_text(json.dumps(value, indent=2, sort_keys=True) + '\n', encoding='utf-8')
-
-
 def _source_policy(config):
     """Describe source-defined choices alongside the configurable dataclass."""
     from synthetic_scenes.wallpaper import PROCEDURAL_SUBTYPE_WEIGHTS
@@ -195,7 +178,7 @@ def _source_policy(config):
         'desktop_board_area_limit': source_sampler.DESKTOP_BOARD_AREA_LIMIT,
         'source_desktop_size': source_sampler.SOURCE_DESKTOP_SIZE,
         'standalone_minimum_cell_size': STANDALONE_MINIMUM_CELL_SIZE,
-        'game_styles_uniform': STYLES, 'themes_uniform': THEMES,
+        'appearance': config.appearance,
         'complete_board_candidates': source_sampler.COMPLETE_BOARD_CANDIDATES,
         'board_dimension_range': source_sampler.BOARD_DIMENSION_RANGE,
         'complete_margin_pixels': source_sampler.COMPLETE_MARGIN_PIXELS,
@@ -207,12 +190,7 @@ def _source_policy(config):
         'partial_row_extension': source_sampler.PARTIAL_ROW_EXTENSION,
         'partial_column_extension': source_sampler.PARTIAL_COLUMN_EXTENSION,
         'board_selection_algorithm': 'grid_geometry.dataset.sampler._game',
-        'mine_density': source_sampler.MINE_DENSITY, 'game_progress_weights': source_sampler.GAME_PROGRESS,
-        'progress_ranges': source_sampler.PROGRESS_RANGES, 'finished_statuses_uniform': source_sampler.FINISHED_STATUSES,
-        'lost_progress_range': source_sampler.LOST_PROGRESS_RANGE, 'elapsed_seconds': source_sampler.ELAPSED_SECONDS,
-        'font_families_uniform': source_sampler.FONT_FAMILIES, 'font_scale': source_sampler.FONT_SCALE,
-        'bold_probability': source_sampler.BOLD_PROBABILITY, 'google_boundary_choices': source_sampler.GOOGLE_BOUNDARIES,
-        'windows7_mine_choices': source_sampler.WINDOWS7_MINES,
+        'mine_density': MINE_DENSITY, 'progress': source_sampler.GEOMETRY_PROGRESS,
         'wallpaper': {'category': 'procedural', 'subtype_weights': PROCEDURAL_SUBTYPE_WEIGHTS},
         'source_application_probability': source_sampler.SOURCE_APPLICATION_PROBABILITY,
         'source_applications_uniform': source_sampler.SOURCE_APPLICATIONS,
@@ -220,9 +198,7 @@ def _source_policy(config):
         'hard_negative_applications_uniform': source_sampler.HARD_NEGATIVE_APPLICATIONS,
         'fill': {'desktop_appearance': config.desktop_appearance, 'display_scale': FILL_DISPLAY_SCALE,
                  'desktop_size': 'output size with renderer minimum 320x240', 'applications_uniform': FILL_APPLICATIONS},
-        'augmentation': {'resampling_uniform': tuple(method.name for method in RESAMPLING_METHODS),
-                         'blur_choices': BLUR_CHOICES, 'brightness_range': PHOTOMETRIC_RANGE,
-                         'contrast_range': PHOTOMETRIC_RANGE, 'jpeg': None},
+        'augmentation': config.capture,
     }
 
 
@@ -244,12 +220,13 @@ def _diagnostic_call(function, *args, **kwargs):
         raise RuntimeError('attempt diagnostics failed') from exc
 
 
-def _generate_one(task):
+def _generate_one(task, *, config=None, faces=None):
     """Spawn-safe worker: render, crop and write locally; return compact metadata."""
     from pydantic import ValidationError
     from synthetic_scenes.render import PlacementError, render_scene
 
-    config = task['config']
+    if config is None:
+        config = task['config']
     split, index = task['split'], task['index']
     sample_id = f'{index:06d}'
     seed = config['seed']
@@ -261,7 +238,7 @@ def _generate_one(task):
     desired_pitch = selection.uniform(low, high)
     anisotropy_selected = selection.random() < config['anisotropic_fraction']
     aspect = selection.uniform(1 - config['anisotropic_max'], 1 + config['anisotropic_max']) if anisotropy_selected else 1.
-    excluded = set(json.loads(Path(task['excluded_path']).read_text(encoding='utf-8')))
+    excluded = excluded_boards(task['excluded_path'])
     error = None
     retries = Counter()
     attempts = AttemptCounters()
@@ -274,7 +251,7 @@ def _generate_one(task):
                  'anisotropy_selected': NOT_APPLICABLE if negative else anisotropy_selected,
                  'anisotropy_ratio': NOT_APPLICABLE if negative else aspect}
     for attempt in range(config['max_attempts']):
-        rng = random.Random(f'{seed}:{split}:{index}:{attempt}:scene')
+        rng = random.Random(sample_attempt_seed(seed, split, index, attempt, 'scene'))
         fields = {'objective_type': objective['objective_type'], 'objective_polarity': objective['polarity'],
                   'crop_category': objective['category'],
                   'pitch_bin': objective['pitch_bin'], 'source_mode': None, 'display_scale': None,
@@ -287,7 +264,8 @@ def _generate_one(task):
         try:
             game, progress_kind = (None, None) if negative else _game(rng, category, desired_pitch, config['input_size'],
                 coverage_exploration_fraction=config['coverage_exploration_fraction'],
-                coverage_preference_exponent=config['coverage_preference_exponent'], game_zoom=config['game_zoom'])
+                coverage_preference_exponent=config['coverage_preference_exponent'], game_zoom=config['game_zoom'],
+                appearance_policy=config['appearance'], split=split, faces=faces)
             sampled_cell_size = game['appearance']['cell_size'] if game else None
             if game:
                 factors = _diagnostic_call(board_factors, game)
@@ -383,11 +361,13 @@ def _generate_one(task):
     source_desktop = _desktop_metadata(request, resolved) if request['mode'] == 'desktop' else None
     width, height = config['input_size']
     sx = width / (crop[2] - crop[0]); sy = height / (crop[3] - crop[1])
-    augmentation_rng = random.Random(f'{seed}:{split}:{index}:{attempt}:augmentation')
-    resampling = augmentation_rng.choice(RESAMPLING_METHODS)
+    augmentation_rng = random.Random(sample_attempt_seed(seed, split, index, attempt, 'augmentation'))
+    capture = sample_capture(augmentation_rng, config['capture'])
+    resampling = capture.pop('resampling')
+    capture.pop('resize_factor')  # The fractional crop already defines both spatial scales.
     # Render only the output-sized surroundings. The transformed source is
     # overlaid with transparency outside its extent, retaining fractional alignment.
-    context_rng = random.Random(f'{seed}:{split}:{index}:{attempt}:context')
+    context_rng = random.Random(sample_attempt_seed(seed, split, index, attempt, 'context'))
     requested_context = _choice(context_rng, config['context_weights'])
     context_type = requested_context
     context_subtype = None
@@ -412,11 +392,8 @@ def _generate_one(task):
         image = Image.alpha_composite(background, layer).convert('RGB')
     else:
         image = layer.convert('RGB')
-    blur = augmentation_rng.choice(BLUR_CHOICES)
-    brightness = augmentation_rng.uniform(*PHOTOMETRIC_RANGE)
-    contrast = augmentation_rng.uniform(*PHOTOMETRIC_RANGE)
     from synthetic_scenes.augmentation import adjust_image
-    image = adjust_image(image, blur=blur, brightness=brightness, contrast=contrast)
+    image = adjust_image(image, **capture)
     # Rendered surroundings are known background.
     known_box = (0, 0, width, height)
     geometry_dict = asdict(target_geometry) if target_geometry is not None else None
@@ -468,7 +445,7 @@ def _generate_one(task):
                 'background_visible': background_visible, 'context_subtype': context_subtype,
                 'scene_mode': request['mode'],
                 'negative_source': request['windows'][0]['type'] if negative else None,
-                'augmentation': {'resampling': resampling.name, 'blur': blur, 'brightness': brightness, 'contrast': contrast},
+                'augmentation': {'resampling': resampling.name, **capture},
                 'retries': dict(retries)}
     folder = Path(task['root']) / split
     image.save(folder / f'{sample_id}.png', compress_level=config['png_compression'])
@@ -478,25 +455,7 @@ def _generate_one(task):
     return metadata
 
 
-def _ordered_results(tasks, executor, workers):
-    if executor is None:
-        for task in tasks:
-            yield _generate_one(task)
-        return
-    iterator = iter(tasks)
-    pending = deque()
-    for _ in range(workers * 2):
-        task = next(iterator, None)
-        if task is not None:
-            pending.append(executor.submit(_generate_one, task))
-    while pending:
-        yield pending.popleft().result()
-        task = next(iterator, None)
-        if task is not None:
-            pending.append(executor.submit(_generate_one, task))
-
-
-def generate_dataset(destination, config=GenerationConfig()):
+def generate_dataset(destination, config=None):
     """Generate train/val/test with deterministic split-safe board identities.
 
     The destination must be empty. A failed run keeps an incomplete marker and
@@ -506,11 +465,13 @@ def generate_dataset(destination, config=GenerationConfig()):
     assembling performance and writing statistics; it includes setup between
     phases. Neither statistics nor the completed configuration write is timed.
     """
+    config = GenerationConfig() if config is None else GenerationConfig(**asdict(config))
     overall_started = perf_counter()
-    root = Path(destination)
-    if root.exists() and (not root.is_dir() or any(root.iterdir())):
-        raise FileExistsError(f'destination is not empty: {root}')
-    root.mkdir(parents=True, exist_ok=True)
+    with export_directory(destination) as root:
+        return _export(root, config, overall_started=overall_started)
+
+
+def _export(root, config, *, overall_started):
     settings = asdict(config)
     from synthetic_scenes.provenance import run_provenance
     provenance_started = perf_counter()
@@ -521,14 +482,18 @@ def generate_dataset(destination, config=GenerationConfig()):
                 'experiment': 'grid-geometry', 'dataset_name': root.name,
                 **settings, 'source_policy': deepcopy(_source_policy(config)), 'provenance': provenance,
                 'status': 'incomplete'}
+    semantic = {key: value for key, value in metadata.items()
+                if key not in {"dataset_name", "workers", "progress", "png_compression", "provenance", "status"}}
+    metadata["config_sha256"] = canonical_fingerprint(semantic)
+    _write_json(root / 'config.json', metadata)
+    asset_started = perf_counter()
+    splits = [split for split in ('train', 'val', 'test') if getattr(config, split) and config.negative_fraction < 1]
+    fonts = prepare_fonts(config.appearance, splits)
+    provenance['fonts'] = fonts
+    asset_seconds = perf_counter() - asset_started
     _write_json(root / 'config.json', metadata)
     for split in ('train', 'val', 'test'):
         (root / split).mkdir()
-    if config.progress and (config.train or config.val or config.test):
-        try:
-            from tqdm import tqdm
-        except ImportError as exc:
-            raise ImportError('generation progress requires tqdm; use progress=False or install synthetic-scenes') from exc
     started = perf_counter()
     all_ids = set()
     ids_by_split = {}
@@ -536,31 +501,28 @@ def generate_dataset(destination, config=GenerationConfig()):
     accepted = AcceptedStatistics(config.standalone_source_budget)
     attempt_overall = AttemptCounters()
     attempt_splits = {}
-    pool = (ProcessPoolExecutor(max_workers=config.workers, mp_context=multiprocessing.get_context('spawn'))
-            if config.workers > 1 and (config.train or config.val or config.test) else nullcontext(None))
-    with tempfile.TemporaryDirectory(prefix='phase-identities-') as temporary, pool as executor:
+    pool = worker_pool(config.workers, _generate_one, config=settings, faces=fonts['supported_bold'])
+    with tempfile.TemporaryDirectory(prefix='phase-identities-') as temporary, pool as collect:
         with (root / 'manifest.jsonl').open('w', encoding='utf-8') as manifest:
             for split, count in (('train', config.train), ('val', config.val), ('test', config.test)):
                 exclusion = Path(temporary) / f'{split}.json'
                 _write_json(exclusion, sorted(all_ids))
-                base = {'root': str(root), 'config': settings, 'split': split, 'excluded_path': str(exclusion),
+                base = {'root': str(root), 'split': split, 'excluded_path': str(exclusion),
                         'collect_attempt_diagnostics': True}
                 tasks = ({**base, 'index': index} for index in range(count))
                 group = {key: Counter() for key in ('category', 'style', 'requested_pitch_bin', 'actual_pitch_bin_x', 'actual_pitch_bin_y', 'board_dimensions', 'visibility', 'negative_source', 'game_progress_category', 'context_type', 'requested_context')}
                 identities = set(); retries = Counter(); samples = 0
                 fraction_records = []
                 start_split = perf_counter()
-                bar_context = tqdm(total=count, desc=split, unit='sample') if config.progress and count else nullcontext(None)
-                with bar_context as bar:
-                    for worker_result in _ordered_results(tasks, executor, config.workers):
+                with collect(tasks, split=split, count=count, unit="sample", progress=config.progress) as results:
+                    for worker_result in results:
                         record = worker_result['record']
                         accepted.add(record)
                         fraction_records.append({key: record[key] for key in ('category', 'actual_pitch_bin_x',
                             'grid_coverage_fraction', 'phase_supervision_fraction', 'grid_occupancy_fraction')})
                         board_id = record['board_id']
                         if board_id is not None:
-                            if board_id in all_ids:
-                                raise RuntimeError('cross-split minefield identity overlap')
+                            verify_split(all_ids, (board_id,))
                             identities.add(board_id)
                         attempt_overall.merge(worker_result['attempt_diagnostics'])
                         attempt_splits.setdefault(split, AttemptCounters()).merge(worker_result['attempt_diagnostics'])
@@ -569,9 +531,7 @@ def generate_dataset(destination, config=GenerationConfig()):
                                 group[key][str(record[key])] += 1
                         retries.update(record['retries'])
                         samples += 1
-                        manifest.write(json.dumps(record, sort_keys=True) + '\n')
-                        if bar is not None:
-                            bar.update(1)
+                        write_jsonl_record(manifest, record, sort_keys=True)
                 elapsed = perf_counter() - start_split
                 ids_by_split[split] = identities
                 all_ids.update(identities)
@@ -592,7 +552,7 @@ def generate_dataset(destination, config=GenerationConfig()):
     final_seconds = perf_counter() - final_started
     overall_seconds = perf_counter() - overall_started
     result['performance'] = {
-        'asset_preparation_seconds': None,
+        'asset_preparation_seconds': asset_seconds,
         'provenance_collection_seconds': provenance_seconds,
         'sample_generation_export_seconds': sample_seconds,
         'final_statistics_metadata_preparation_seconds': final_seconds,

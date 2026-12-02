@@ -1,7 +1,5 @@
 from dataclasses import replace
-from concurrent.futures import ProcessPoolExecutor
 import json
-import multiprocessing
 from pathlib import Path
 
 import pytest
@@ -12,6 +10,7 @@ from cell_recognition.dataset import validate_dataset
 from cell_recognition.dataset import generator
 from cell_recognition.dataset.sampling_config import preset
 from cell_recognition.dataset.schema import config_fingerprint
+import synthetic_scenes.generation as generation
 
 
 def test_spawned_generation_matches_sequential_export(tmp_path):
@@ -55,44 +54,13 @@ def test_default_generation_is_sequential_and_progress_can_be_disabled(tmp_path,
     def unexpected_pool(*args, **kwargs):
         pytest.fail("one worker must execute in the caller")
 
-    monkeypatch.setattr(generator, "ProcessPoolExecutor", unexpected_pool)
+    monkeypatch.setattr(generation, "ProcessPoolExecutor", unexpected_pool)
     config = preset("smoke", train=1, val=0, test=0)
     report = generator.generate_dataset(tmp_path / "one", config, progress=False)
     assert report["execution"] == {"workers": 1, "progress": False}
     assert report["config_sha256"] == config_fingerprint(config)
     with pytest.raises(ValueError, match="progress must be a boolean"):
         generator.generate_dataset(tmp_path / "invalid", config, progress=1)
-
-
-def test_ordered_dispatch_is_bounded_and_cancels_uncollected_work():
-    class Future:
-        def __init__(self, value):
-            self.value = value
-            self.cancelled = False
-
-        def result(self):
-            return self.value
-
-        def cancel(self):
-            self.cancelled = True
-
-    class Executor:
-        def __init__(self):
-            self.futures = []
-
-        def submit(self, function, task):
-            future = Future(task)
-            self.futures.append(future)
-            return future
-
-    executor = Executor()
-    results = generator._ordered_results(iter(range(10)), executor, 2)
-    assert next(results) == 0
-    assert len(executor.futures) == 4
-    assert next(results) == 1
-    assert len(executor.futures) == 5
-    results.close()
-    assert all(future.cancelled for future in executor.futures[2:])
 
 
 def test_parallel_retry_exhaustion_preserves_failure_accounting(tmp_path):
@@ -114,13 +82,13 @@ def test_splits_wait_for_prior_results_and_use_accepted_exclusions(tmp_path, mon
     generate = generator._generate_one
     snapshots = []
 
-    def inspect(task):
-        root, _, split, _, _, _, exclusion = task
-        snapshot = json.loads(Path(exclusion).read_text())
+    def inspect(task, *, root, config, manifest):
+        split = task["split"]
+        snapshot = json.loads(Path(task["excluded_path"]).read_text())
         if split == "val":
             assert (Path(root) / "train" / "000000" / "annotation.json").is_file()
         snapshots.append((split, snapshot))
-        return generate(task)
+        return generate(task, root=root, config=config, manifest=manifest)
 
     monkeypatch.setattr(generator, "_generate_one", inspect)
     config = preset("smoke", train=1, val=1, test=0)
@@ -131,8 +99,23 @@ def test_splits_wait_for_prior_results_and_use_accepted_exclusions(tmp_path, mon
 
 
 def test_spawned_worker_exception_propagates(tmp_path):
-    task = (str(tmp_path), preset("smoke", train=1, val=0, test=0), "train", 0,
-            "unused", {}, str(tmp_path / "missing-exclusion.json"))
-    with ProcessPoolExecutor(max_workers=2, mp_context=multiprocessing.get_context("spawn")) as pool:
+    task = {"split": "train", "index": 0, "excluded_path": str(tmp_path / "missing-exclusion.json")}
+    with generation.worker_pool(2, generator._generate_one, root=str(tmp_path),
+                                config=preset("smoke"), manifest={"config_sha256": "unused"}) as collect:
         with pytest.raises(FileNotFoundError, match="missing-exclusion"):
-            list(generator._ordered_results([task], pool, 2))
+            with collect([task], split="train", count=1, unit="board", progress=False) as results:
+                list(results)
+
+
+def test_font_preparation_failure_keeps_dataset_incomplete(tmp_path, monkeypatch):
+    def fail(*args, **kwargs):
+        raise ValueError('font inventory unavailable')
+
+    monkeypatch.setattr(generator, 'prepare_fonts', fail)
+    root = tmp_path / 'missing-fonts'
+    with pytest.raises(ValueError, match='font inventory unavailable'):
+        generator.generate_dataset(root, preset('smoke', train=1, val=0, test=0), progress=False)
+    assert (root / generator.INCOMPLETE_MARKER).exists()
+    assert not (root / 'dataset.json').exists()
+    report = json.loads((root / generator.REPORT_NAME).read_text())
+    assert report['status'] == 'failed' and report['failure']['type'] == 'ValueError'

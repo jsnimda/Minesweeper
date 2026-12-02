@@ -4,8 +4,8 @@ import re
 
 import pytest
 
-from synthetic_scenes.minesweeper import game_state_color_sampling as sampling
-from synthetic_scenes.minesweeper.color_sampling import limit_foreground_luminance
+from synthetic_scenes.sampling.minesweeper import game_state_color_sampling as sampling
+from synthetic_scenes.minesweeper.colors import limit_foreground_luminance
 
 
 class FixedRandom:
@@ -49,12 +49,12 @@ def test_explosion_uniform_source_and_limiting_when_unperturbed(body, mode, grou
 
 
 def test_explosion_threshold_boundary(monkeypatch):
-    from synthetic_scenes.minesweeper import color_sampling
+    from synthetic_scenes.minesweeper import colors
     for y, expected in ((.249999, sampling.LIGHT_CUSTOM_EXPLODED_COLORS),
                         (.25, sampling.DARK_CUSTOM_EXPLODED_COLORS),
                         (.250001, sampling.DARK_CUSTOM_EXPLODED_COLORS)):
         with monkeypatch.context() as patch:
-            patch.setattr(color_sampling, 'relative_luminance', lambda color: y)
+            patch.setattr(colors, 'relative_luminance', lambda color: y)
             patch.setattr(sampling, 'limit_foreground_luminance', lambda color, group: color)
             rng = FixedRandom('custom')
             sampling.sample_exploded_fill('#123456', rng)

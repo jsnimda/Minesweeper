@@ -134,7 +134,7 @@ def test_missing_manifest_and_incomplete_export_are_rejected(completed_dataset):
 
 @pytest.mark.parametrize("key, value, message", [
     ("config_sha256", "f" * 64, "config_sha256"),
-    ("schema_version", 2, "unsupported dataset schema version"),
+    ("schema_version", 3, "unsupported dataset schema version"),
     ("schema_version", True, "schema_version"),
 ])
 def test_invalid_manifest_rejected(completed_dataset, key, value, message):

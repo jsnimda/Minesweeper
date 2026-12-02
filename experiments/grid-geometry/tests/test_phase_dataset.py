@@ -190,7 +190,7 @@ def test_generated_samples_have_full_known_region(tmp_path, negative_fraction):
             assert not sample.phase_mask.any() and not sample.targets[4].any()
     assert 'padding' not in stats['splits']['train']
     saved = json.loads((root / 'config.json').read_text())
-    assert saved['generator_revision'] == 2
+    assert saved['generator_revision'] == 3
     assert 'padding_example_fraction' not in saved and 'padding_max_fraction' not in saved
 
 

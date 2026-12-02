@@ -1,7 +1,7 @@
 """Minimal square cells with a thin shared grid."""
 
 from ..drawing import mix, rect
-from ..color_sampling import relative_luminance
+from ..colors import relative_luminance
 
 BORDER_RATIO = 0.025
 THEMES = {"default": ("#969696", "#E2E2E2", "#777777")}

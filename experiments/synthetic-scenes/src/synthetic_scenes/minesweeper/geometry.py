@@ -98,3 +98,9 @@ def measure_game_region(rows, columns, style='classic', cell_size=32, zoom=1.0, 
                    rounded_gap_ratio=rounded_gap_ratio)
     return region_layout(grid_size, style, effective, zoom, tile_gap=gap, remaining=remaining, elapsed=elapsed,
                          region_padding_scale=region_padding_scale)['size']
+
+
+
+def displayed_elapsed(style, elapsed):
+    elapsed = max(0, int(elapsed))
+    return elapsed if style in ("classic", "microsoft", "flat", "rounded") else min(999, elapsed)

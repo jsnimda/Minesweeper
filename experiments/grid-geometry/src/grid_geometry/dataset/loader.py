@@ -29,7 +29,7 @@ class PhaseDataset(Dataset):
         self.root = Path(root)
         self.split = split
         config = json.loads((self.root / 'config.json').read_text(encoding='utf-8'))
-        if config.get('status') != 'complete':
+        if (self.root / '_INCOMPLETE').exists() or config.get('status') != 'complete':
             raise ValueError('dataset generation is incomplete')
         if config.get('generator') != 'phase-grid-v1':
             raise ValueError('missing or incompatible phase dataset format')

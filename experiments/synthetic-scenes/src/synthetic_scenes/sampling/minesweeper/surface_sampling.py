@@ -1,4 +1,4 @@
-"""Candidate surface sampling constants; not sampled yet."""
+"""Style and surface defaults used by production appearance sampling."""
 
 BOARD_STYLE_WEIGHTS = {
     "classic": 0.20,
@@ -8,6 +8,16 @@ BOARD_STYLE_WEIGHTS = {
     "flat": 0.10,
     "rounded": 0.10,
 }
+
+SURFACE_FIELDS_BY_STYLE = {
+    "classic": frozenset({"classic_bevel_ratio", "classic_border_ratio", "classic_border_orientation"}),
+    "windows7": frozenset({"windows7_covered_shadow", "windows7_lighting_style", "mine_variant"}),
+    "microsoft": frozenset({"microsoft_gap_ratio", "microsoft_elevation", "microsoft_elevation_ratio"}),
+    "google": frozenset({"google_boundary_mode", "boundary_ratio"}),
+    "flat": frozenset({"flat_border_ratio"}),
+    "rounded": frozenset({"rounded_gap_ratio", "rounded_radius_ratio"}),
+}
+SURFACE_FIELDS = frozenset().union(*SURFACE_FIELDS_BY_STYLE.values())
 
 CLASSIC_BEVEL_VARIATION_PROBABILITY = 0.5
 CLASSIC_BEVEL_RATIO_RANGE = (0.06, 0.19)

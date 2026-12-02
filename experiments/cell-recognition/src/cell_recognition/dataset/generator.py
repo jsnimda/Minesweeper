@@ -1,11 +1,10 @@
 """Export reproducible complete-board observations and their diagnostics."""
 
-from collections import deque
-from concurrent.futures import ProcessPoolExecutor
-from contextlib import nullcontext
 from dataclasses import asdict
 import json
-import multiprocessing
+from synthetic_scenes.generation import (
+    excluded_boards, worker_pool, write_json as _write_json,
+)
 from pathlib import Path
 import tempfile
 
@@ -13,13 +12,13 @@ import numpy as np
 from PIL import Image
 from synthetic_scenes.coordinates import transform_board
 from synthetic_scenes.minesweeper.board import CellState
+from synthetic_scenes.sampling.minesweeper.appearance_sampling import prepare_fonts
 from synthetic_scenes.provenance import run_provenance
 from synthetic_scenes.render import render_scene
 
 from ..labels import encode_cell_targets
 from .generation_report import GenerationReport
-from .palette_sampler import PaletteSamplingError, sample_palette
-from .sampler import BoardRequest, RejectedAttempt, plan_render, render_appearance, sample_request
+from .sampler import BoardRequest, RejectedAttempt, plan_render, sample_request
 from .sampling_config import SPLITS, TARGET_NUMBERS, SamplingConfig, preset
 from .schema import (
     EVALUATION_POLICY, INCOMPLETE_MARKER, SCHEMA_VERSION, config_fingerprint, label_contract,
@@ -27,12 +26,8 @@ from .schema import (
 )
 
 
-GENERATOR_REVISION = "cell-recognition-board-export-v2"
+GENERATOR_REVISION = "cell-recognition-board-export-v3"
 REPORT_NAME = "generation_report.json"
-_exclusion_path = None
-_excluded_boards = {}
-
-
 class GenerationExhaustedError(RuntimeError):
     """The configured retry budget could not fill one requested sample."""
 
@@ -60,7 +55,7 @@ def _manifest(destination, config):
     }
 
 
-def _render_board(request, plan, *, palette=None):
+def _render_board(request, plan):
     target_number = TARGET_NUMBERS.get(request.target_category)
     specification = {
         "mode": "grid", "seed": request.scene_seed,
@@ -72,7 +67,7 @@ def _render_board(request, plan, *, palette=None):
                 "seed": request.game_seed, "elapsed_seconds": request.elapsed_seconds,
                 "generation_mode": "targeted" if target_number is not None else "normal",
                 "target_number": target_number, "question_mark_count": request.requested_question_marks,
-                "appearance": render_appearance(request, plan, palette=palette),
+                "appearance": {**request.appearance, "cell_size": plan.cell_size},
             },
         }],
     }
@@ -105,7 +100,7 @@ def _render_board(request, plan, *, palette=None):
     return image, board
 
 
-def _annotation(request, board, plan, split, sample_id, fingerprint, *, palette=None):
+def _annotation(request, board, plan, split, sample_id, fingerprint):
     native_width, native_height = plan.native_size
     final_width, final_height = plan.final_size
     geometry = transform_board(board, sx=final_width / native_width, sy=final_height / native_height)
@@ -154,7 +149,7 @@ def _annotation(request, board, plan, split, sample_id, fingerprint, *, palette=
             "target_position": position, "target_observed": observed,
             "requested_question_marks": request.requested_question_marks,
             "visible_question_marks": visible_marks,
-            **({"strong_palette": palette.provenance} if palette is not None else {}),
+            "requested_appearance": {**request.appearance, "cell_size": plan.cell_size},
         },
     }
 
@@ -166,14 +161,6 @@ def scale_board_image(image, plan):
     return image if image.size == plan.final_size else image.resize(plan.final_size, Image.Resampling.LANCZOS)
 
 
-def _write_json(path, value):
-    pending = path.with_name(f".{path.name}.pending")
-    with pending.open("w", encoding="utf-8") as stream:
-        json.dump(value, stream, sort_keys=True, indent=2, allow_nan=False)
-        stream.write("\n")
-    pending.replace(path)
-
-
 def _write_observation(directory, image, annotation):
     pending = directory.with_name(f".{directory.name}.pending")
     pending.mkdir()
@@ -182,45 +169,28 @@ def _write_observation(directory, image, annotation):
     pending.rename(directory)
 
 
-def _excluded_for_split(path):
-    global _exclusion_path, _excluded_boards
-    if path != _exclusion_path:
-        _excluded_boards = json.loads(Path(path).read_text(encoding="utf-8"))
-        _exclusion_path = path
-    return _excluded_boards
-
-
-def _generate_one(task):
+def _generate_one(task, *, root, config, manifest):
     """Generate and publish one board, returning ordered accounting events."""
-    root, config, split, index, fingerprint, manifest, exclusion_path = task
+    split, index = task["split"], task["index"]
+    fingerprint = manifest["config_sha256"]
+    exclusion_path = task["excluded_path"]
     sample_id = f"{index:06d}"
-    excluded = _excluded_for_split(exclusion_path)
+    excluded = excluded_boards(exclusion_path)
     events = []
     reasons = {}
     request = None
     attempt = None
     try:
         for attempt in range(config.max_attempts_per_sample):
-            request = sample_request(config, split, index, attempt)
+            request = sample_request(config, split, index, attempt, faces=manifest["provenance"]["environment"]["fonts"]["supported_bold"])
             events.append(("attempt", request))
             try:
                 plan = plan_render(request, config)
-                palette = None
-                if request.appearance_policy == "strong":
-                    try:
-                        palette = sample_palette(request.style, request.appearance_seed,
-                                                 request.palette_relationship, config.strong_palette)
-                    except PaletteSamplingError as exc:
-                        events.append(("palette", exc.candidates))
-                        raise RejectedAttempt("palette_infeasible", str(exc)) from exc
-                    events.append(("palette", palette.candidates))
-                    image, board = _render_board(request, plan, palette=palette)
-                else:
-                    image, board = _render_board(request, plan)
+                image, board = _render_board(request, plan)
                 owner = excluded.get(board["board_id"])
                 if owner is not None:
                     raise RejectedAttempt("cross_split_board", f"Minefield already belongs to {owner}")
-                annotation = _annotation(request, board, plan, split, sample_id, fingerprint, palette=palette)
+                annotation = _annotation(request, board, plan, split, sample_id, fingerprint)
             except RejectedAttempt as exc:
                 events.append(("reject", request, exc.reason))
                 reasons[exc.reason] = reasons.get(exc.reason, 0) + 1
@@ -240,43 +210,10 @@ def _generate_one(task):
                 "request": request, "events": events, "annotation": None, "error": exc}
 
 
-def _ordered_results(tasks, executor, workers):
-    """Yield indexed results in order with at most two tasks per worker in flight."""
-    if executor is None:
-        for task in tasks:
-            yield _generate_one(task)
-        return
-    pending = deque()
-    iterator = iter(tasks)
-    try:
-        for _ in range(workers * 2):
-            task = next(iterator, None)
-            if task is None:
-                break
-            pending.append((task, executor.submit(_generate_one, task)))
-        while pending:
-            task, future = pending.popleft()
-            try:
-                result = future.result()
-            except Exception as exc:
-                exc.add_note(f"Worker failed for {task[2]}/{task[3]:06d}")
-                exc.generation_sample_id = f"{task[3]:06d}"
-                raise
-            yield result
-            task = next(iterator, None)
-            if task is not None:
-                pending.append((task, executor.submit(_generate_one, task)))
-    finally:
-        for _, future in pending:
-            future.cancel()
-
-
 def _apply_events(report, split, events):
     for event in events:
         if event[0] == "attempt":
             report.attempt(split, event[1])
-        elif event[0] == "palette":
-            report.observe_palette_candidates(split, event[1])
         elif event[0] == "reject":
             report.reject(split, event[1], event[2])
 
@@ -301,7 +238,7 @@ def generate_dataset(
         config = preset(config)
     if not isinstance(config, SamplingConfig):
         raise TypeError("config must be a SamplingConfig or preset name")
-    config = SamplingConfig.from_dict(config.to_dict())
+    config = SamplingConfig(**{**config.to_dict(), "limits": config.limits})
     root = Path(destination).resolve()
     if root.exists() and (not root.is_dir() or any(root.iterdir())):
         raise FileExistsError(f"Dataset destination is not empty: {root}")
@@ -318,44 +255,31 @@ def generate_dataset(
 
     split = sample_id = attempt = request = None
     try:
-        if progress and any(getattr(config, name) for name in SPLITS):
-            from tqdm import tqdm
+        manifest["provenance"]["environment"]["fonts"] = prepare_fonts(
+            config.appearance, [name for name in SPLITS if getattr(config, name)])
         for split_name in SPLITS:
             (root / split_name).mkdir()
-        pool = (ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn"))
-                if workers > 1 and any(getattr(config, name) for name in SPLITS) else None)
-        with tempfile.TemporaryDirectory(prefix="cell-identities-") as temporary:
-            try:
-                for split in SPLITS:
-                    sample_id = attempt = request = None
-                    count = getattr(config, split)
-                    exclusion_path = Path(temporary) / f"{split}.json"
-                    _write_json(exclusion_path, report.board_splits)
-                    tasks = ((str(root), config, split, index, fingerprint, manifest, str(exclusion_path))
-                             for index in range(count))
-                    bar_context = tqdm(total=count, desc=split, unit="board") if progress and count else nullcontext(None)
-                    with bar_context as bar:
-                        results = _ordered_results(tasks, pool, workers)
-                        try:
-                            for result in results:
-                                sample_id, attempt, request = result["sample_id"], result["attempt"], result["request"]
-                                _apply_events(report, split, result["events"])
-                                if result["error"] is not None:
-                                    raise result["error"]
-                                annotation = result["annotation"]
-                                owner = report.board_splits.get(annotation["source"]["board_id"])
-                                if owner is not None and owner != split:
-                                    raise RuntimeError(f"Worker accepted a board belonging to {owner}")
-                                report.accept(split, request, annotation)
-                                if bar is not None:
-                                    bar.update(1)
-                        finally:
-                            results.close()
-                    if report.splits[split]["exported_boards"] != count:
-                        raise RuntimeError(f"Exported board count does not match the requested {split} split")
-            finally:
-                if pool is not None:
-                    pool.shutdown(wait=True, cancel_futures=True)
+        with (tempfile.TemporaryDirectory(prefix="cell-identities-") as temporary,
+              worker_pool(workers, _generate_one, root=str(root), config=config, manifest=manifest) as collect):
+            for split in SPLITS:
+                sample_id = attempt = request = None
+                count = getattr(config, split)
+                exclusion_path = Path(temporary) / f"{split}.json"
+                _write_json(exclusion_path, report.board_splits)
+                tasks = ({"split": split, "index": index, "excluded_path": str(exclusion_path)} for index in range(count))
+                with collect(tasks, split=split, count=count, unit="board", progress=progress) as results:
+                    for result in results:
+                        sample_id, attempt, request = result["sample_id"], result["attempt"], result["request"]
+                        _apply_events(report, split, result["events"])
+                        if result["error"] is not None:
+                            raise result["error"]
+                        annotation = result["annotation"]
+                        owner = report.board_splits.get(annotation["source"]["board_id"])
+                        if owner is not None and owner != split:
+                            raise RuntimeError(f"Worker accepted a board belonging to {owner}")
+                        report.accept(split, request, annotation)
+                if report.splits[split]["exported_boards"] != count:
+                    raise RuntimeError(f"Exported board count does not match the requested {split} split")
         summary = report.summary("complete", fingerprint)
         summary["execution"] = {"workers": workers, "progress": progress}
         _write_json(root / REPORT_NAME, summary)

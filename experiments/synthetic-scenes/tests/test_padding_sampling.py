@@ -3,7 +3,7 @@ import random
 
 import pytest
 
-from synthetic_scenes.minesweeper import padding_sampling as sampling
+from synthetic_scenes.sampling.minesweeper import padding_sampling as sampling
 from synthetic_scenes.minesweeper.board import generate_game
 from synthetic_scenes.minesweeper.geometry import REGION_PADDING_SCALE_RANGE, measure_game_region
 from synthetic_scenes.minesweeper.renderer import STYLES, render_board, render_game_region

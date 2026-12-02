@@ -130,6 +130,8 @@ class AcceptedStatistics:
             game = record['game_specification']
             dimensions = record['board_dimensions']
             appearance = record['appearance']
+            summary.appearance.observe(game.get('appearance'), phase='requested', outcome='accepted', unit='board')
+            summary.appearance.observe(appearance, phase='resolved', outcome='accepted', unit='board')
             original = record['original_geometry']
             board = {key: record.get(key) for key in ('sampled_cell_size', 'requested_cell_size', 'resolved_cell_size',
                        'requested_zoom', 'requested_display_scale', 'requested_effective_scale', 'style', 'theme')}
@@ -162,6 +164,7 @@ class AcceptedStatistics:
         for name in ('grid_coverage_fraction', 'phase_supervision_fraction', 'grid_occupancy_fraction'):
             summary.num(name, record.get(name), 'fraction')
         augmentation = record['augmentation']
+        summary.appearance.observe(augmentation, phase='capture', outcome='accepted', unit='crop')
         for name in ('resampling', 'blur'): summary.cat('augmentation_' + name, augmentation.get(name))
         for name in ('brightness', 'contrast'): summary.num('augmentation_' + name, augmentation.get(name), 'photometric')
 

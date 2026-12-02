@@ -9,17 +9,31 @@ import yaml
 from grid_detection.dataset.yolo import YOLO_CLASSES
 
 SPLITS = ("train", "val", "test")
-SUPPORTED_REVISION = 7
+SUPPORTED_REVISIONS = (7, 8)
 
 
 def validate_saved_dataset(root):
     """Check saved dataset identity and class compatibility without scanning images."""
     root = Path(root).resolve()
+    if (root / "_INCOMPLETE").exists():
+        raise ValueError("dataset generation is incomplete")
     for name in ("config.json", "data.yaml", "manifest.jsonl", "statistics.json"):
         if not (root / name).is_file():
             raise FileNotFoundError(root / name)
     config = json.loads((root / "config.json").read_text())
-    for key, expected in {"experiment": "grid-detection", "generator_revision": SUPPORTED_REVISION,
+    revision = config.get("generator_revision")
+    if type(revision) is not int or revision not in SUPPORTED_REVISIONS:
+        raise ValueError("Unsupported generator_revision")
+    if revision == 8:
+        from .config_identity import LEGACY_POLICY_FIELDS, POLICY_FIELDS, saved_fingerprint
+        digest = config.get("config_sha256")
+        valid = (set(POLICY_FIELDS) <= config.keys()
+                 and digest == saved_fingerprint(config, POLICY_FIELDS))
+        if not valid and set(LEGACY_POLICY_FIELDS) <= config.keys():
+            valid = digest == saved_fingerprint(config, LEGACY_POLICY_FIELDS)
+        if not valid:
+            raise ValueError("Invalid detection config_sha256")
+    for key, expected in {"experiment": "grid-detection",
                           "status": "complete", "classes": list(YOLO_CLASSES)}.items():
         if config.get(key) != expected:
             raise ValueError(f"{root / 'config.json'}: {key} expected {expected!r}, got {config.get(key)!r}")
@@ -38,9 +52,13 @@ def validate_descriptor_path(root):
     path = data.get("path")
     if not isinstance(path, str) or not Path(path).is_absolute() or Path(path).resolve() != root:
         raise ValueError(f"data.yaml must contain the local absolute dataset path {root}; if transferred, update its path manually before continuing")
-    for split in SPLITS:
+    config = json.loads((root / 'config.json').read_text(encoding='utf-8'))
+    required = ('train', 'val', 'test') if config.get('test', 0) else ('train', 'val')
+    for split in required:
         if data.get(split) != f"images/{split}":
             raise ValueError(f"Invalid {split} path in data.yaml")
+    if 'test' in data and data['test'] != 'images/test':
+        raise ValueError('Invalid test path in data.yaml')
 
 
 def validate_training_dataset(root):

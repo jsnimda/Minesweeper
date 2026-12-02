@@ -6,7 +6,7 @@ from pydantic import TypeAdapter
 from .palette import RGB
 
 from ..image_conversion import image_to_pillow
-from .geometry import region_layout, validate_region_padding_scale
+from .geometry import displayed_elapsed, region_layout, validate_region_padding_scale
 from .regions import STYLES
 from .renderer import render_board
 
@@ -23,9 +23,7 @@ def render_game_region(game, *, native=False, region_background=None, region_pad
     parameters = metadata['style_parameters']
     grid_size = (grid.width(), grid.height())
     remaining = int(np.count_nonzero(game['board'] == -1) - np.count_nonzero(game['flags']))
-    elapsed = max(0, int(game['elapsed_seconds']))
-    if style not in ('classic', 'microsoft', 'flat', 'rounded'):
-        elapsed = min(999, elapsed)
+    elapsed = displayed_elapsed(style, game["elapsed_seconds"])
     layout = region_layout(grid_size, style, parameters['cell_size'], parameters['zoom'],
                            tile_gap=parameters['gap'], remaining=remaining, elapsed=elapsed,
                            region_padding_scale=region_padding_scale)

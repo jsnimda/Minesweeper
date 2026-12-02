@@ -4,9 +4,9 @@ import re
 
 import pytest
 
-from synthetic_scenes.minesweeper.color_sampling import contrast_ratio, mix_rgb, relative_luminance, limit_foreground_luminance
+from synthetic_scenes.minesweeper.colors import contrast_ratio, mix_rgb, relative_luminance, limit_foreground_luminance
 from synthetic_scenes.minesweeper.color_palettes import DARK_COLORS, LIGHT_COLORS
-from synthetic_scenes.minesweeper.mine_color_sampling import (
+from synthetic_scenes.sampling.minesweeper.mine_color_sampling import (
     MINE_COLOR_MODE_WEIGHTS, DARK_CONVENTIONAL_MINE_COLORS, LIGHT_CONVENTIONAL_MINE_COLORS,
     MINE_DESIGNS, sample_mine_color,
 )
@@ -62,7 +62,7 @@ def test_mine_sampling_selects_and_limits_once(background, mode, inventory, grou
 
 
 def test_mine_perturbation_precedes_limiting(monkeypatch):
-    from synthetic_scenes.minesweeper import mine_color_sampling as sampling
+    from synthetic_scenes.sampling.minesweeper import mine_color_sampling as sampling
     calls = []
     monkeypatch.setattr(sampling, 'perturb_color', lambda color, rng: calls.append((color, rng)) or '#ffffff')
     rng = FixedRandom('custom')

@@ -19,7 +19,7 @@ from .desktop_rendering.generic_window import window_geometry, window_size
 from .image_conversion import image_to_pillow, pillow_to_image
 from .desktop_rendering.screenshot import WindowLayer, _work_area, compose_screenshot
 from .minesweeper.board import generate_game, get_visible_cells
-from .minesweeper.geometry import measure_game_region
+from .minesweeper.geometry import displayed_elapsed, measure_grid, measure_game_region
 from .minesweeper.renderer import render_board, render_game_region
 from .wallpaper import render_procedural_wallpaper, sample_procedural_subtype
 from .schema import SceneAnnotations, SceneSpec, ResolvedScene
@@ -79,6 +79,69 @@ def _wallpaper(size, spec, assets=None):
     return pillow_to_image(image), {'category': category, 'seed': spec['seed'], 'asset': str(path), 'placement': placement, **actual}
 
 
+def game_from_content(spec):
+    """Generate the exact logical game used for both layout and rendering."""
+    return generate_game(
+        rows=spec['rows'], columns=spec['columns'],
+        mine_count=spec['mine_count'], status=spec['status'],
+        progress=spec['progress'], seed=spec['seed'],
+        elapsed_seconds=spec.get('elapsed_seconds', 0),
+        mode=spec.get('generation_mode', 'normal'),
+        target_number=spec.get('target_number'),
+        question_mark_count=spec.get('question_mark_count', 0),
+    )
+
+
+def _counter(game):
+    return int((game['board'] == -1).sum() - game['flags'].sum())
+
+
+def measure_content(spec, cell, mode, *, remaining=None, display_scale=1.0, elapsed=None):
+    """Measure the grid or complete game using its effective rendering options."""
+    if mode not in ('grid', 'game'):
+        raise ValueError(f'Unknown content mode: {mode}')
+    appearance = spec['appearance']
+    args = (spec['rows'], spec['columns'], appearance.get('style', 'classic'), cell,
+            _drawing_scale(appearance.get('zoom', 1.), display_scale))
+    gaps = {key: appearance[key] for key in ('microsoft_gap_ratio', 'rounded_gap_ratio') if key in appearance}
+    if mode == 'grid':
+        return measure_grid(*args, **gaps)
+    if remaining is None:
+        game = game_from_content(spec)
+        remaining = _counter(game)
+        if elapsed is None:
+            elapsed = game['elapsed_seconds']
+    if elapsed is None:
+        elapsed = spec.get('elapsed_seconds', 0)
+    return measure_game_region(
+        *args, **gaps, remaining=remaining,
+        elapsed=displayed_elapsed(appearance.get('style', 'classic'), elapsed),
+        region_padding_scale=appearance.get('region_padding_scale', 1.))
+
+
+def fit_standalone(spec, mode, budget, minimum):
+    """Reduce only the base cell size. Compute the displayed counter once."""
+    appearance = spec['appearance']
+    if mode not in ('grid', 'game'):
+        raise ValueError(f'Unknown content mode: {mode}')
+    requested = appearance.get('cell_size', 32)
+    if mode == 'game' and spec['seed'] is None:
+        raise ValueError('Standalone fitting requires a reproducible game seed')
+    game = game_from_content(spec) if mode == 'game' else None
+    remaining = _counter(game) if game is not None else 0
+    for cell in range(requested, min(requested, minimum) - 1, -1):
+        try:
+            width, height = measure_content(spec, cell, mode, remaining=remaining,
+                                            elapsed=game['elapsed_seconds'] if game is not None else None)
+        except OverflowError:
+            continue
+        if max(width, height) <= budget['max_dimension'] and width * height <= budget['max_pixels']:
+            if cell != requested or 'cell_size' in appearance:
+                appearance['cell_size'] = cell
+            return
+    raise PlacementError('Board exceeds standalone image budget at minimum cell size')
+
+
 def plan_game_windows(games, size, desktop, seed, scale=1.0, *, generated_games=None):
     """Measure and pack complete game windows within the desktop work area.
 
@@ -91,6 +154,12 @@ def plan_game_windows(games, size, desktop, seed, scale=1.0, *, generated_games=
     if right <= left or bottom <= top:
         raise PlacementError('Display scale leaves no usable work area')
     rng = random.Random(seed)
+    games = tuple(games)
+    if generated_games is None and any(spec['seed'] is None for _, spec in games):
+        raise ValueError('Desktop preflight requires reproducible game seeds or generated games')
+    logical_games = {index: generated_games[index] if generated_games is not None else game_from_content(spec)
+                     for index, spec in games}
+    counters = {index: _counter(game) for index, game in logical_games.items()}
     for attempt in range(60):
         items = []
         for index, spec in games:
@@ -99,18 +168,9 @@ def plan_game_windows(games, size, desktop, seed, scale=1.0, *, generated_games=
                 raise ValueError('cell_size must be at least 8')
             cell = round(requested + (min(12, requested)-requested)*attempt/59)
             try:
-                content_size = measure_game_region(
-                    spec['rows'], spec['columns'],
-                    spec['appearance'].get('style', 'classic'), cell,
-                    _drawing_scale(spec['appearance'].get('zoom', 1.0), scale),
-                    microsoft_gap_ratio=spec['appearance'].get('microsoft_gap_ratio', .09),
-                    rounded_gap_ratio=spec['appearance'].get('rounded_gap_ratio', .08),
-                    region_padding_scale=spec['appearance'].get('region_padding_scale', 1.0),
-                    remaining=(int((generated_games[index]['board'] == -1).sum()
-                                   - generated_games[index]['flags'].sum())
-                               if generated_games is not None else 0),
-                    elapsed=max(0, int(spec.get('elapsed_seconds', 0))),
-                )
+                game = logical_games[index]
+                content_size = measure_content(spec, cell, 'game', remaining=counters[index],
+                                               elapsed=game['elapsed_seconds'], display_scale=scale)
                 w, h = window_size(content_size, style=desktop['style'], scale=scale)
             except OverflowError:
                 raise PlacementError('Scaled game cannot fit the work area') from None
@@ -185,15 +245,7 @@ def render_scene(specification: dict, *, details=(), wallpaper_assets=None) -> t
         raise ValueError('Game and grid modes require exactly one game')
     seed = specification['seed']
     generated_games = {
-        index: generate_game(
-            rows=game_spec['rows'], columns=game_spec['columns'],
-            mine_count=game_spec['mine_count'], status=game_spec['status'],
-            progress=game_spec['progress'], seed=game_spec['seed'],
-            elapsed_seconds=game_spec.get('elapsed_seconds', 0),
-            mode=game_spec.get('generation_mode', 'normal'),
-            target_number=game_spec.get('target_number'),
-            question_mark_count=game_spec.get('question_mark_count', 0),
-        )
+        index: game_from_content(game_spec)
         for index, game_spec in games
     }
     resolved = deepcopy(specification) if scene_details else {'mode': mode, 'seed': seed}

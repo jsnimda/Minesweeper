@@ -1,4 +1,5 @@
 import json
+from hashlib import sha256
 
 from PIL import Image
 import pytest
@@ -37,6 +38,30 @@ def test_valid_and_lightweight_validation(dataset):
     validate_saved_dataset(dataset)
     with pytest.raises(ValueError, match='unpaired'):
         validate_training_dataset(dataset)
+
+
+@pytest.mark.parametrize('legacy', [False, True])
+def test_revision_three_fingerprint_compatibility(dataset, legacy):
+    path = dataset / 'config.json'
+    config = json.loads(path.read_text())
+    config.update(generator_revision=3, workers=2, progress=False, png_compression=1,
+                  dataset_name='original', provenance={'source': 'local'})
+    excluded = {'dataset_name', 'workers', 'progress', 'provenance', 'status'}
+    if not legacy:
+        excluded.add('png_compression')
+    semantic = {key: value for key, value in config.items() if key not in excluded}
+    payload = json.dumps(semantic, sort_keys=True, separators=(',', ':'), allow_nan=False)
+    config['config_sha256'] = sha256(payload.encode('utf-8')).hexdigest()
+    path.write_text(json.dumps(config))
+    validate_saved_dataset(dataset)
+    if not legacy:
+        config.update(workers=4, progress=True, png_compression=9, dataset_name='renamed')
+        path.write_text(json.dumps(config))
+        validate_saved_dataset(dataset)
+    config['seed'] = 99
+    path.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match='config_sha256'):
+        validate_saved_dataset(dataset)
 
 
 @pytest.mark.parametrize('key,value', [('experiment', 'other'), ('generator', 'other'),

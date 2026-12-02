@@ -79,7 +79,15 @@ def read_excluded_ids(paths):
                 result.add(record)
             elif isinstance(record, dict):
                 if record.get('board_id') is not None:
+                    if not isinstance(record['board_id'], str) or not record['board_id']:
+                        raise ValueError(f'invalid board identity in {path}')
                     result.add(record['board_id'])
+                if 'board_ids' in record:
+                    identities = record['board_ids']
+                    if (not isinstance(identities, list)
+                            or any(not isinstance(identity, str) or not identity for identity in identities)):
+                        raise ValueError(f'invalid board identities in {path}')
+                    result.update(identities)
             else:
                 raise ValueError(f'invalid identity record in {path}')
     return result

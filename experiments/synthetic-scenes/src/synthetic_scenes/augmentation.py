@@ -1,17 +1,29 @@
 """Capture-like augmentation with synchronized annotations."""
 from io import BytesIO
+import math
 
 from PIL import Image, ImageEnhance, ImageFilter
 
 from .coordinates import transform_board
 
 
+def _finite_nonnegative(value):
+    try:
+        return type(value) in (int, float) and math.isfinite(value) and value >= 0
+    except OverflowError:
+        return False
+
+
+def _validate_adjustments(blur, brightness, contrast, jpeg_quality):
+    if not all(_finite_nonnegative(value) for value in (blur, brightness, contrast)):
+        raise ValueError('Invalid image adjustment')
+    if jpeg_quality is not None and (type(jpeg_quality) is not int or not 1 <= jpeg_quality <= 100):
+        raise ValueError('Invalid JPEG quality')
+
+
 def adjust_image(image, *, blur=0., brightness=1., contrast=1., jpeg_quality=None):
     """Apply capture effects to an image in blur, brightness, contrast, JPEG order."""
-    if blur < 0 or brightness < 0 or contrast < 0:
-        raise ValueError('Invalid image adjustment')
-    if jpeg_quality is not None and not 1 <= jpeg_quality <= 100:
-        raise ValueError('Invalid JPEG quality')
+    _validate_adjustments(blur, brightness, contrast, jpeg_quality)
     result = image
     if blur:
         result = result.filter(ImageFilter.GaussianBlur(blur))
@@ -36,10 +48,11 @@ def augment_scene(image, metadata, *, resize_factor=1., blur=0., brightness=1., 
     No crops, clipping, rotation, or occlusion are introduced here. Unchanged
     nested metadata may be shared with the input; a no-op may also reuse the image.
     """
-    if resize_factor <= 0 or blur < 0 or brightness < 0 or contrast < 0:
+    if not _finite_nonnegative(resize_factor) or resize_factor == 0:
         raise ValueError('Invalid scale or blur')
-    if jpeg_quality is not None and not 1 <= jpeg_quality <= 100:
-        raise ValueError('Invalid JPEG quality')
+    _validate_adjustments(blur, brightness, contrast, jpeg_quality)
+    if not isinstance(resampling, Image.Resampling):
+        raise ValueError('Unsupported resize resampling method')
     w, h = image.size
     size = (max(1, round(w*resize_factor)), max(1, round(h*resize_factor)))
     result = image.resize(size, resampling) if size != image.size else image

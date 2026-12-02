@@ -1,0 +1,39 @@
+import pytest
+
+from grid_detection import benchmark as module
+from grid_detection.dataset.generator import _validate_parameters
+
+
+@pytest.mark.parametrize('mode', ['render', 'encode', 'export'])
+def test_benchmark_propagates_sampling_and_prepares_assets_once(monkeypatch, mode):
+    calls = []
+    fonts = {'supported_bold': {'Example': (False,)}}
+    monkeypatch.setattr(module, 'prepare_assets', lambda policy: calls.append(('assets', policy)) or {})
+    monkeypatch.setattr(module, 'prepare_fonts', lambda policy, splits: calls.append(('fonts', policy, splits)) or fonts)
+
+    def fake_run(*args, **kwargs):
+        calls.append(('run', kwargs))
+        return {'train': {'counts': {'scenes': 1, 'pixels': 1}}}
+
+    monkeypatch.setattr(module, 'run_splits', fake_run)
+    monkeypatch.setattr(module, 'generate_dataset', fake_run)
+    result = module.benchmark(mode=mode, scenes=1, progress=False,
+                              sampling={'appearance': {'board_style_weights': {'flat': 1}}})
+    run = next(call[1] for call in calls if call[0] == 'run')
+    assert run['sampling']['appearance']['board_style_weights'] == {'flat': 1}
+    if mode == 'export':
+        assert [call[0] for call in calls] == ['run']
+        assert not result['assets_prepared_before_timing']
+    else:
+        assert [call[0] for call in calls] == ['assets', 'fonts', 'run']
+        assert calls[1][2] == ['train']
+        assert run['fonts'] is fonts
+        assert result['assets_prepared_before_timing']
+
+
+@pytest.mark.parametrize('index', range(7))
+def test_generation_parameters_reject_booleans(index):
+    values = [1, 1, 0, 42, 1, 1, 20]
+    values[index] = True
+    with pytest.raises(ValueError):
+        _validate_parameters(*values)

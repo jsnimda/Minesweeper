@@ -52,3 +52,16 @@ def test_fixed_cell_bins_and_no_samples():
     empty = AttemptCounters().result()
     assert empty['attempted'] == empty['accepted'] == empty['rejected'] == 0
     assert empty['attempts_per_sample']['max'] is None
+
+
+def test_sampled_appearance_is_snapshotted_before_fitting():
+    game = {'rows': 9, 'columns': 9,
+            'appearance': {'style': 'microsoft', 'cell_size': 32, 'font_family': 'Example'}}
+    factors = board_factors(game)
+    game['appearance']['cell_size'] = 12
+    stats = AttemptCounters()
+    stats.observe({}, [factors], 'rejected', 'budget')
+    group = stats.result()['appearance']['groups'][0]
+    assert group['phase'] == 'sampled' and group['outcome'] == 'rejected'
+    assert group['fields']['cell_size'] == {'[32,64)': 1}
+    assert group['fields']['font_family'] == {'Example': 1}

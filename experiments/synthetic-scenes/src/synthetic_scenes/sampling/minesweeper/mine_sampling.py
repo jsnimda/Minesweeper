@@ -9,6 +9,9 @@ MINE_DESIGN_WEIGHTS = {
     "flower": 0.10,
 }
 
+WINDOWS7_MINE_VARIANT_WEIGHTS = {"classic": 0.5, "flower": 0.5}
+STROKED_MINE_DESIGNS = frozenset({"cartoon_bomb", "outline"})
+
 MINE_FLIP_PROBABILITY = 0.50
 MINE_ROTATION_PROBABILITY = 0.50
 MINE_ROTATION_RANGE = (-20.0, 20.0)

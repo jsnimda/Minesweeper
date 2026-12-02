@@ -121,6 +121,17 @@ def typeface_for(family, bold=True):
     return face
 
 
+@cache
+def require_builtin_font(bold=True):
+    """Verify the renderer's built-in Arial face without accepting substitution."""
+    face = typeface_for('Arial', bold)
+    expected_weight = 700 if bold else 400
+    if (face is None or face.getFamilyName().casefold() != 'arial'
+            or resolved_weight(face) != expected_weight):
+        raise ValueError(f'Built-in Arial weight {expected_weight} is unavailable without substitution')
+    return face
+
+
 def resolved_weight(face):
     return resolved_font_metadata(face)[0]
 

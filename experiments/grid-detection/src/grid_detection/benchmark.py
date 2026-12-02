@@ -8,25 +8,32 @@ from pathlib import Path
 import tempfile
 from time import perf_counter
 
-from .dataset.generator import _validate_parameters, generate_dataset, prepare_assets, run_splits
+from synthetic_scenes.sampling.minesweeper.appearance_sampling import prepare_fonts
+
+from .dataset.generator import _board_splits, _validate_parameters, generate_dataset, prepare_assets, run_splits
+from .dataset.sampler import resolve_sampling
 
 
 def benchmark(*, mode='render', scenes=20, seed=42, workers=1,
-              png_compression=1, augment=True, max_attempts=20, progress=True):
+              png_compression=1, augment=True, max_attempts=20, progress=True, sampling=None):
     if mode not in ('render', 'encode', 'export'):
         raise ValueError('mode must be render, encode or export')
     _validate_parameters(scenes, 0, 0, seed, workers, png_compression, max_attempts)
-    assets = prepare_assets() if scenes else {}  # Excluded from timing.
+    sampling = resolve_sampling(sampling)
+    assets = prepare_assets(sampling) if scenes and mode != 'export' else {}
+    fonts = (prepare_fonts(sampling['appearance'], _board_splits(sampling, [('train', scenes)]))
+             if mode != 'export' else None)
     with tempfile.TemporaryDirectory(prefix='yolo-benchmark-') as temp:
         start = perf_counter()
         if mode == 'export':
             stats = generate_dataset(Path(temp) / 'dataset', train=scenes, val=0, test=0,
                 seed=seed, workers=workers, png_compression=png_compression,
-                augment=augment, max_attempts=max_attempts, progress=progress)
+                augment=augment, max_attempts=max_attempts, progress=progress, sampling=sampling)
         else:
             stats = run_splits([('train', scenes)], seed=seed, workers=workers,
                 png_compression=png_compression, augment=augment, max_attempts=max_attempts,
-                scene_details=False, progress=progress, mode=mode, assets=assets)
+                scene_details=False, progress=progress, mode=mode, assets=assets, sampling=sampling,
+                fonts=fonts)
         elapsed = perf_counter() - start
     counts = stats['train']['counts']
     pixels = counts.get('pixels', 0)
@@ -40,7 +47,7 @@ def benchmark(*, mode='render', scenes=20, seed=42, workers=1,
         'retries': counts.get('retries', 0),
         'placement_retries': counts.get('placement_retries', 0),
         'minefield_overlap_retries': counts.get('minefield_overlap_retries', 0),
-        'assets_prepared_before_timing': True, 'process_startup_included': workers > 1 and scenes > 0}
+        'assets_prepared_before_timing': mode != 'export', 'process_startup_included': workers > 1 and scenes > 0}
     if mode != 'render':
         result.update(encoded_bytes=encoded, encoded_MiB_per_second=encoded / elapsed / 2**20,
                       compression_ratio=raw / encoded if encoded else None)

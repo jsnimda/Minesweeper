@@ -16,13 +16,16 @@ order when sampling so reordering JSON keys cannot change a seeded run.
 """
 
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass, field, fields
+from copy import deepcopy
+from dataclasses import InitVar, asdict, dataclass, field, fields
 import math
 
 
 SPLITS = ("train", "val", "test")
-STYLES = ("classic", "windows7", "microsoft", "google")
+LEGACY_STYLES = ("classic", "windows7", "microsoft", "google")
+STYLES = (*LEGACY_STYLES, "flat", "rounded")
 THEMES = {
+    "flat": ("default",), "rounded": ("default",),
     "classic": ("default", "blue", "green", "warm"),
     "windows7": ("default", "blue", "green"),
     "microsoft": ("default", "blue", "warm"),
@@ -110,7 +113,7 @@ class StrongPaletteConfig:
 
 
 @dataclass(frozen=True)
-class SamplingConfig:
+class BoardSamplingConfig:
     """Board sampling settings shared by all presets.
 
     The target fraction is unconditional. Allocate it across non-new statuses
@@ -121,10 +124,6 @@ class SamplingConfig:
     A mine density draw becomes a rounded integer mine count with at least
     one mine and one safe cell. Reject infeasible targeted requests.
 
-    Faithful uses named built-in themes and their bundled appearance defaults.
-    Moderate varies supported board-wide typography, Google boundary width,
-    Windows 7 mine variant, and optionally digit ink. Strong samples a
-    board-wide surface and foreground palette from its own seed stream.
     Request markers only on configured active/lost boards. Reject and record
     infeasible counts instead of silently dropping or reducing a request.
     """
@@ -147,15 +146,15 @@ class SamplingConfig:
     active_progress_weights: dict = field(default_factory=lambda: dict.fromkeys(PROGRESS_RANGES, 1 / 3))
     lost_progress_range: tuple = (.20, .95)
     mine_density_range: tuple = (.12, .20)
-    style_weights: dict = field(default_factory=lambda: dict.fromkeys(STYLES, .25))
-    appearance_weights: dict = field(default_factory=lambda: dict(SUPPORTED_APPEARANCE))
     targeted_fraction: float = .20
     target_weights: dict = field(default_factory=lambda: dict.fromkeys(TARGET_NUMBERS, .25))
     question_mark_probability: dict = field(default_factory=lambda: {"active": .15, "lost": .10})
     question_mark_count_range: tuple = (1, 3)
-    strong_palette: StrongPaletteConfig | None = field(default_factory=StrongPaletteConfig)
+
 
     def __post_init__(self):
+        for item in fields(self):
+            object.__setattr__(self, item.name, deepcopy(getattr(self, item.name)))
         if (any(type(n) is not int or n < 0 for n in (self.train, self.val, self.test))
                 or not self.train + self.val + self.test):
             raise ValueError("split counts must be nonnegative integers with at least one board")
@@ -206,11 +205,6 @@ class SamplingConfig:
         _fraction_range(self.lost_progress_range, "lost_progress_range")
         _fraction_range(self.mine_density_range, "mine_density_range")
 
-        _distribution(self.style_weights, STYLES, "style_weights")
-        _distribution(self.appearance_weights, SUPPORTED_APPEARANCE, "appearance_weights")
-        if ((self.strong_palette is not None and not isinstance(self.strong_palette, StrongPaletteConfig))
-                or (self.strong_palette is None and self.appearance_weights["strong"])):
-            raise ValueError("strong appearance requires StrongPaletteConfig")
         if (not _probability(self.targeted_fraction)
                 or self.targeted_fraction + self.status_weights["new"] > 1):
             raise ValueError("targeted_fraction must fit within non-new status probability")
@@ -222,9 +216,28 @@ class SamplingConfig:
             raise ValueError("question mark probabilities must cover active and lost only")
         _integer_range(self.question_mark_count_range, "question mark count range")
 
+
+    def to_dict(self):
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class LegacySamplingConfig(BoardSamplingConfig):
+    """Reader for the four-style schema-v1 snapshot, including pre-strong exports."""
+    style_weights: dict = field(default_factory=lambda: dict.fromkeys(LEGACY_STYLES, .25))
+    appearance_weights: dict = field(default_factory=lambda: dict(SUPPORTED_APPEARANCE))
+    strong_palette: StrongPaletteConfig | None = field(default_factory=StrongPaletteConfig)
+
+    def __post_init__(self):
+        super().__post_init__()
+        _distribution(self.style_weights, LEGACY_STYLES, "style_weights")
+        _distribution(self.appearance_weights, SUPPORTED_APPEARANCE, "appearance_weights")
+        if ((self.strong_palette is not None and not isinstance(self.strong_palette, StrongPaletteConfig))
+                or (self.strong_palette is None and self.appearance_weights["strong"])):
+            raise ValueError("strong appearance requires StrongPaletteConfig")
     @classmethod
-    def from_dict(cls, values: dict) -> "SamplingConfig":
-        """Read current policies and legacy schema-v1 zero-strong snapshots."""
+    def from_dict(cls, values: dict) -> "LegacySamplingConfig":
+        """Read historical policies and legacy schema-v1 zero-strong snapshots."""
         names = {item.name for item in fields(cls)}
         if type(values) is not dict or (set(values) != names and set(values) != names - {"strong_palette"}):
             raise ValueError("sampling config fields must match the complete schema")
@@ -245,6 +258,42 @@ class SamplingConfig:
         if self.strong_palette is None:
             del snapshot["strong_palette"]
         return snapshot
+
+
+@dataclass(frozen=True)
+class SamplingConfig(BoardSamplingConfig):
+    """Task policy plus a detached, fully resolved shared GameAppearance policy."""
+
+    appearance: dict = field(default_factory=dict)
+    stored: InitVar[bool] = False
+
+    def __post_init__(self, stored):
+        super().__post_init__()
+        if stored:
+            # Loading supervision requires only the stored policy and numeric labels.
+            # Rendering-specific policy validation is repeated at generator entry.
+            if not isinstance(self.appearance, dict):
+                raise ValueError("Expected stored appearance policy")
+            weights = self.appearance.get("board_style_weights")
+            if (not isinstance(weights, dict) or not weights or set(weights) - set(STYLES)
+                    or any(type(w) not in (float, int) or not math.isfinite(w) or w < 0 for w in weights.values())
+                    or not sum(weights.values()) or not isinstance(self.appearance.get("overrides"), dict)):
+                raise ValueError("Invalid stored appearance policy")
+            policy = deepcopy(self.appearance)
+        else:
+            from synthetic_scenes.sampling.minesweeper.appearance_sampling import resolve_appearance_policy
+            policy = resolve_appearance_policy(self.appearance)
+        object.__setattr__(self, "appearance", policy)
+
+    @classmethod
+    def from_dict(cls, values):
+        if not isinstance(values, dict) or set(values) != {f.name for f in fields(cls)}:
+            raise ValueError("sampling config fields must match the complete schema")
+        options = deepcopy(values)
+        if not isinstance(options["limits"], dict) or set(options["limits"]) != {f.name for f in fields(SourceLimits)}:
+            raise ValueError("limits fields must match SourceLimits")
+        options["limits"] = SourceLimits(**options["limits"])
+        return cls(**options, stored=True)
 
 
 def preset(name: str, **overrides) -> SamplingConfig:

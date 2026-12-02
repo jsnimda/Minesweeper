@@ -1,4 +1,4 @@
-"""JSON contract for complete synthetic board observations, version 1.
+"""JSON contract for complete synthetic board observations, versions 1 and 2.
 
 Store dataset.json at the root and each observation as RGB image.png plus
 annotation.json under <split>/<sample_id>/. IDs are zero-based decimal
@@ -37,11 +37,11 @@ from ..labels import (
 )
 from .sampling_config import (
     BOARD_RANGES, PROGRESS_RANGES, SPLITS, STATUSES,
-    TARGET_NUMBERS, THEMES, SamplingConfig,
+    TARGET_NUMBERS, THEMES, LEGACY_STYLES, LegacySamplingConfig, SamplingConfig,
 )
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 EVALUATION_POLICY = "synthetic_board_identity"
 INCOMPLETE_MARKER = "_INCOMPLETE"
 
@@ -57,8 +57,17 @@ def label_contract() -> dict:
 
 
 def config_fingerprint(config: SamplingConfig) -> str:
-    """Hash the complete policy, independent of JSON whitespace and key order."""
-    payload = json.dumps(config.to_dict(), sort_keys=True, separators=(",", ":"), allow_nan=False)
+    """Hash the JSON policy without requiring the generation package at runtime."""
+    def unique_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"Duplicate JSON key: {key}")
+            result[key] = value
+        return result
+
+    normalized = json.loads(json.dumps(config.to_dict(), allow_nan=False), object_pairs_hook=unique_pairs)
+    payload = json.dumps(normalized, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return sha256(payload.encode("utf-8")).hexdigest()
 
 
@@ -93,7 +102,7 @@ def _size(values, name):
 
 def _version(record):
     _integer(record["schema_version"], "schema_version", 1)
-    if record["schema_version"] != SCHEMA_VERSION:
+    if record["schema_version"] not in (1, SCHEMA_VERSION):
         raise ValueError("unsupported dataset schema version")
 
 
@@ -127,7 +136,8 @@ def validate_manifest(manifest: dict) -> SamplingConfig:
     if type(provenance["environment"]) is not dict or not provenance["environment"]:
         raise ValueError("environment must describe the generation environment")
 
-    config = SamplingConfig.from_dict(manifest["sampling_config"])
+    config_type = LegacySamplingConfig if manifest["schema_version"] == 1 else SamplingConfig
+    config = config_type.from_dict(manifest["sampling_config"])
     if manifest["config_sha256"] != config_fingerprint(config):
         raise ValueError("config_sha256 does not match sampling_config")
     return config
@@ -142,7 +152,7 @@ def _edges(values, count, extent, name):
         raise ValueError(f"{name} must be strictly increasing inside the source image")
 
 
-def _source(source):
+def _source(source, version):
     _fields(source, "board_id game_state_id status rows columns image_size x_edges y_edges "
             "cell_states opened_surfaces rendering", "source")
     _identity(source["board_id"], "board-[0-9a-f]{64}", "board_id")
@@ -195,6 +205,20 @@ def _source(source):
             or any(type(color) is not str or not re.fullmatch(r"#?(?:[a-fA-F0-9]{6}|[a-fA-F0-9]{8})", color)
                    for color in palette)):
         raise ValueError("digit_palette must contain eight hexadecimal colors")
+    if version == 2 and rendering['mode'] == 'grid':
+        native_width, native_height = rendering['native_size']
+        gap = params['gap']
+        for axis, count, native, final, pitch, cell in (
+            ('x_edges', columns, native_width, width, params['pitch_x'], params['cell_width']),
+            ('y_edges', rows, native_height, height, params['pitch_y'], params['cell_height']),
+        ):
+            if pitch != cell + gap or native != count * pitch - gap:
+                raise ValueError(f'{axis} native dimensions disagree with renderer pitch')
+            expected = [0., *(float(index * pitch - gap / 2) * final / native
+                              for index in range(1, count)), float(final)]
+            if any(not math.isclose(actual, target, rel_tol=0, abs_tol=1e-7)
+                   for actual, target in zip(source[axis], expected, strict=True)):
+                raise ValueError(f'{axis} disagree with renderer cell boundaries')
     return (rows, columns), source_pitch(source)
 
 
@@ -235,12 +259,12 @@ def _targets(source, targets, shape):
     return encoded.visible
 
 
-def _sampling(provenance, source, states, final_pitch, config):
+def _sampling(provenance, source, states, final_pitch, config, version):
     _fields(provenance, "sample_seed game_seed scene_seed appearance_seed board_category pitch_bin "
             "requested_pitch appearance_policy progress_category requested_progress realized_progress "
             "mine_count elapsed_seconds generation_mode target_category target_position target_observed "
             "requested_question_marks visible_question_marks", "sample provenance",
-            optional=("flag_count", "revealed_count", "strong_palette"))
+            optional=("flag_count", "revealed_count", "strong_palette" if version == 1 else "requested_appearance"))
     for name in ("sample_seed", "game_seed", "scene_seed", "appearance_seed", "pitch_bin",
                  "mine_count", "elapsed_seconds", "requested_question_marks", "visible_question_marks"):
         _integer(provenance[name], name)
@@ -249,7 +273,17 @@ def _sampling(provenance, source, states, final_pitch, config):
     appearance = provenance["appearance_policy"]
     if type(category) is not str or category not in BOARD_RANGES:
         raise ValueError("unsupported board category")
-    if appearance not in ("faithful", "moderate", "strong"):
+    if version == 1 and source["rendering"]["style"] not in LEGACY_STYLES:
+        raise ValueError("unsupported schema-v1 rendering style")
+    if version == 2:
+        requested = provenance.get("requested_appearance")
+        rendering = source["rendering"]
+        if (appearance != "shared" or not isinstance(requested, dict)
+                or requested.get("style") != rendering["style"] or requested.get("theme") != rendering["theme"]
+                or requested.get("cell_size") != rendering["style_parameters"]["base_cell_size"]
+                or requested.get("zoom") != 1.):
+            raise ValueError("shared appearance request disagrees with rendering")
+    elif appearance not in ("faithful", "moderate", "strong"):
         raise ValueError("unsupported appearance policy")
     if appearance == "strong":
         rendering = source["rendering"]
@@ -333,8 +367,11 @@ def _matches_sampling_config(provenance, source, final_pitch, config):
         raise ValueError("requested and realized pitch must lie in the selected pitch bin")
     rendering = source["rendering"]
     status = source["status"]
-    if not all((config.status_weights[status], config.style_weights[rendering["style"]],
-                config.appearance_weights[provenance["appearance_policy"]])):
+    if isinstance(config, LegacySamplingConfig):
+        enabled = config.style_weights[rendering["style"]] and config.appearance_weights[provenance["appearance_policy"]]
+    else:
+        enabled = config.appearance["board_style_weights"].get(rendering["style"])
+    if not (enabled and config.status_weights[status]):
         raise ValueError("observation uses a disabled status, style or appearance policy")
     if "strong_palette" in provenance:
         palette = provenance["strong_palette"]
@@ -388,11 +425,13 @@ def validate_annotation(annotation: dict, *, manifest: dict | None = None) -> No
     config = None
     if manifest is not None:
         config = validate_manifest(manifest)
+        if annotation["schema_version"] != manifest["schema_version"]:
+            raise ValueError("annotation schema_version differs from manifest")
         if digest != manifest["config_sha256"]:
             raise ValueError("annotation config_sha256 does not match manifest")
         if int(sample_id) >= getattr(config, split):
             raise ValueError("sample_id is outside the manifest split count")
     source = annotation["source"]
-    shape, final_pitch = _source(source)
+    shape, final_pitch = _source(source, annotation['schema_version'])
     states = _targets(source, annotation["targets"], shape)
-    _sampling(annotation["provenance"], source, states, final_pitch, config)
+    _sampling(annotation["provenance"], source, states, final_pitch, config, annotation["schema_version"])
