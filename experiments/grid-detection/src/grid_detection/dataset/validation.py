@@ -45,12 +45,12 @@ def validate_saved_dataset(root):
     return config
 
 
-def validate_descriptor_path(root):
+def validate_descriptor_path(root, *, require_local_path=True):
     """Ensure YOLO will use this dataset and its expected split directories."""
     root = Path(root).resolve()
     data = yaml.safe_load((root / "data.yaml").read_text())
     path = data.get("path")
-    if not isinstance(path, str) or not Path(path).is_absolute() or Path(path).resolve() != root:
+    if require_local_path and (not isinstance(path, str) or not Path(path).is_absolute() or Path(path).resolve() != root):
         raise ValueError(f"data.yaml must contain the local absolute dataset path {root}; if transferred, update its path manually before continuing")
     config = json.loads((root / 'config.json').read_text(encoding='utf-8'))
     test_only = config.get('train') == 0 and config.get('val') == 0 and config.get('test', 0) > 0
@@ -65,11 +65,14 @@ def validate_descriptor_path(root):
         raise ValueError('Invalid test path in data.yaml')
 
 
-def validate_dataset(root, *, require_training=False):
+def validate_dataset(root, *, require_training=False, require_local_path=True):
     """Check dataset integrity, annotations, statistics and YOLO paths."""
     root = Path(root).resolve()
     config = validate_saved_dataset(root)
-    validate_descriptor_path(root)
+    if require_local_path:
+        validate_descriptor_path(root)
+    else:
+        validate_descriptor_path(root, require_local_path=False)
     if require_training and any(type(config.get(split)) is not int or config[split] <= 0 for split in ('train', 'val')):
         raise ValueError('Training requires nonempty train and validation splits')
     splits = SPLITS

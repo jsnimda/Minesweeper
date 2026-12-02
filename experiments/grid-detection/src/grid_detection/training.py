@@ -16,10 +16,12 @@ from ultralytics.utils.torch_utils import TORCH_2_0
 
 from grid_detection.dataset.validation import (
     validate_descriptor_path,
+    validate_dataset,
     validate_saved_dataset,
     validate_training_dataset,
 )
 from synthetic_scenes.provenance import run_provenance
+from grid_detection.training_performance import PerformanceRecorder, load_performance
 
 
 def validate_directory_name(name, label):
@@ -96,7 +98,22 @@ def train_model(*, dataset_name, run_name, preset, requested_device, device,
         save_metadata()
 
     model.add_callback("on_train_start", capture_resolved)
-    model.train(**options)
+    recorder = PerformanceRecorder(run_dir / "performance.json")
+    for event, callback in (("on_train_start", recorder.start),
+                            ("on_train_epoch_start", recorder.epoch_start),
+                            ("on_train_batch_end", recorder.batch),
+                            ("on_train_epoch_end", recorder.epoch_train_end),
+                            ("on_val_batch_end", recorder.validation),
+                            ("on_model_save", recorder.model_save),
+                            ("on_fit_epoch_end", recorder.epoch_end),
+                            ("on_train_end", recorder.train_end)):
+        model.add_callback(event, callback)
+    complete = False
+    try:
+        model.train(**options)
+        complete = True
+    finally:
+        recorder.finish(complete)
     print(f"Training artifacts: {run_dir}")
     return run_dir
 
@@ -113,9 +130,11 @@ class SavedRun:
     best_path: Path
     last_path: Path
     history: list
+    performance: dict | None = None
+    performance_warning: str | None = None
 
 
-def load_saved_run(runs_dir, run_name):
+def load_saved_run(runs_dir, run_name, *, data_dir=None):
     """Load a compatible run and its dataset without initializing a model."""
     validate_directory_name(run_name, "run")
     directory = Path(runs_dir) / run_name
@@ -126,9 +145,16 @@ def load_saved_run(runs_dir, run_name):
     saved = json.loads(metadata_path.read_text())
     saved_args = yaml.safe_load(args_path.read_text())
     root = Path(saved["dataset_path"]).resolve()
-    config = validate_saved_dataset(root)
-    validate_descriptor_path(root)
-    records = [json.loads(line) for line in (root / "manifest.jsonl").read_text().splitlines() if line.strip()]
+    if data_dir is not None:
+        name = saved.get("dataset_name")
+        validate_directory_name(name, "dataset")
+        root = (Path(data_dir) / name).resolve()
+    if data_dir is None:
+        config = validate_saved_dataset(root)
+        validate_descriptor_path(root)
+        records = [json.loads(line) for line in (root / "manifest.jsonl").read_text().splitlines() if line.strip()]
+    else:
+        config, records = validate_dataset(root, require_local_path=False)
     if config != saved["dataset_config"]:
         raise ValueError("Current dataset configuration differs from the configuration saved with this run")
     results_path = directory / "results.csv"
@@ -136,5 +162,7 @@ def load_saved_run(runs_dir, run_name):
         history = [{k.strip(): v for k, v in row.items()} for row in csv.DictReader(stream, skipinitialspace=True)]
     if not history:
         raise ValueError(f"No training history in {results_path}")
+    performance, warning = load_performance(directory / "performance.json")
     return SavedRun(directory, saved, saved_args, root, config, records, root / "data.yaml",
-                    directory / "weights" / "best.pt", directory / "weights" / "last.pt", history)
+                    directory / "weights" / "best.pt", directory / "weights" / "last.pt", history,
+                    performance, warning)

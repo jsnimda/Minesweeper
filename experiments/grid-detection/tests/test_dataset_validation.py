@@ -42,6 +42,22 @@ def test_valid_dataset_and_lightweight_check(dataset):
         validate_training_dataset(dataset)
 
 
+def test_relocated_inspection_keeps_descriptor_and_enforces_splits(dataset):
+    path = dataset / 'data.yaml'
+    descriptor = yaml.safe_load(path.read_text())
+    descriptor['path'] = '/old-machine/dataset'
+    path.write_text(yaml.safe_dump(descriptor))
+    original = path.read_text()
+    validate_dataset(dataset, require_local_path=False)
+    assert path.read_text() == original
+    with pytest.raises(ValueError, match='local absolute dataset path'):
+        validate_training_dataset(dataset)
+    descriptor['val'] = 'images/train'
+    path.write_text(yaml.safe_dump(descriptor))
+    with pytest.raises(ValueError, match='val path'):
+        validate_dataset(dataset, require_local_path=False)
+
+
 def test_empty_test_split_can_be_omitted_from_descriptor(dataset):
     config_path = dataset / 'config.json'
     config = json.loads(config_path.read_text())
@@ -167,3 +183,45 @@ def test_descriptor_rejects_placeholder_for_non_test_only(dataset):
     write_yolo_config(dataset, test=True, test_only=True)
     with pytest.raises(ValueError, match='train path'):
         validate_descriptor_path(dataset)
+
+
+def test_load_relocated_run_end_to_end(dataset):
+    import shutil
+    from grid_detection.training import load_saved_run
+    from grid_detection.evaluation import load_evaluation_run
+
+    data_dir = dataset / 'datasets'
+    local = data_dir / 'relocated'
+    local.mkdir(parents=True)
+    for name in ('config.json', 'data.yaml', 'manifest.jsonl', 'statistics.json', 'images', 'labels'):
+        shutil.move(str(dataset / name), str(local / name))
+    config = json.loads((local / 'config.json').read_text())
+    descriptor = yaml.safe_load((local / 'data.yaml').read_text())
+    descriptor['path'] = '/old-machine/relocated'
+    (local / 'data.yaml').write_text(yaml.safe_dump(descriptor))
+    original = (local / 'data.yaml').read_bytes()
+    runs = dataset / 'runs'
+    run_dir = runs / 'chosen'
+    run_dir.mkdir(parents=True)
+    metadata = {'dataset_name': 'relocated', 'dataset_path': '/old-machine/relocated', 'dataset_config': config}
+    (run_dir / 'experiment.json').write_text(json.dumps(metadata))
+    (run_dir / 'args.yaml').write_text('imgsz: 640\nbatch: 4\n')
+    (run_dir / 'results.csv').write_text('epoch,time\n1,10\n')
+    run = load_saved_run(runs, 'chosen', data_dir=data_dir)
+    assert run.dataset_root == local.resolve()
+    assert len(run.records) == 3 and run.performance is None
+    assert (local / 'data.yaml').read_bytes() == original
+    with pytest.raises(ValueError, match='local absolute dataset path'):
+        validate_training_dataset(local)
+    with pytest.raises(ValueError, match='local absolute dataset path'):
+        load_evaluation_run(runs, 'chosen', dataset_root=local)
+    metadata['dataset_config']['train'] = 99
+    (run_dir / 'experiment.json').write_text(json.dumps(metadata))
+    with pytest.raises(ValueError, match='configuration differs'):
+        load_saved_run(runs, 'chosen', data_dir=data_dir)
+    metadata['dataset_config'] = config
+    (run_dir / 'experiment.json').write_text(json.dumps(metadata))
+    descriptor['val'] = 'images/train'
+    (local / 'data.yaml').write_text(yaml.safe_dump(descriptor))
+    with pytest.raises(ValueError, match='val path'):
+        load_saved_run(runs, 'chosen', data_dir=data_dir)

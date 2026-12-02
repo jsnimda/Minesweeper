@@ -33,16 +33,17 @@ def test_metadata_records_requested_and_effective_settings(training_call, monkey
     class Model:
         def __init__(self, path):
             assert path == str(training_call["model_path"])
+            self.callbacks = {}
 
         def add_callback(self, event, callback):
-            assert event == "on_train_start"
-            self.callback = callback
+            self.callbacks.setdefault(event, []).append(callback)
 
         def train(self, **options):
             metadata = json.loads((training_call["runs_dir"] / "run" / "experiment.json").read_text())
             assert metadata["resolved_device"] is None
             assert options == metadata["training_options"]
-            self.callback(SimpleNamespace(device="cpu", amp=False, args=SimpleNamespace(workers=0)))
+            for callback in self.callbacks["on_train_start"]:
+                callback(SimpleNamespace(device="cpu", amp=False, args=SimpleNamespace(workers=0)))
 
     monkeypatch.setattr(training, "YOLO", Model)
     run_dir = training.train_model(**training_call)
@@ -116,3 +117,13 @@ def test_load_requires_history(saved_run):
     (directory / "results.csv").write_text('epoch,loss\n')
     with pytest.raises(ValueError, match="No training history"):
         training.load_saved_run(runs, "run")
+
+
+def test_malformed_performance_does_not_block_history(saved_run):
+    runs, _, directory = saved_run
+    (directory / 'performance.json').write_text(
+        '{"schema_version":1,"status":"complete","epochs":[{"epoch":1,"memory":[]}]}')
+    run = training.load_saved_run(runs, 'run')
+    assert run.performance is None
+    assert 'invalid' in run.performance_warning
+    assert run.history[0]['epoch'] == '1'
