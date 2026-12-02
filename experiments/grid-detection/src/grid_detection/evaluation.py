@@ -10,6 +10,7 @@ from ultralytics import YOLO
 from grid_detection.dataset.yolo import YOLO_CLASSES
 from grid_detection.dataset.validation import validate_descriptor_path, validate_saved_dataset
 from grid_detection.training import validate_directory_name
+from grid_detection.research import EVALUATIONS_DIR
 
 
 @dataclass
@@ -21,6 +22,7 @@ class EvaluationRun:
     records: list
     best_path: Path
     last_path: Path
+    dataset_config: dict
 
 
 def load_evaluation_run(runs_dir, run_name, *, dataset_root=None):
@@ -39,7 +41,7 @@ def load_evaluation_run(runs_dir, run_name, *, dataset_root=None):
         raise ValueError("Current dataset configuration differs from the configuration saved with this run")
     records = [json.loads(line) for line in (root / "manifest.jsonl").read_text().splitlines() if line.strip()]
     return EvaluationRun(directory, args, root, root / "data.yaml", records,
-                         directory / "weights" / "best.pt", directory / "weights" / "last.pt")
+                         directory / "weights" / "best.pt", directory / "weights" / "last.pt", config)
 
 
 def evaluation_settings(run, *, imgsz=None, batch=None, workers=None):
@@ -80,8 +82,9 @@ def read_completed(destination, expected, required):
         raise ValueError(f"Incomplete, legacy, or incompatible evaluation at {destination}. {hint}") from error
 
 
-def evaluate_run(run, *, device, checkpoint="best", destination=None, imgsz=None, batch=None, workers=None):
-    """Evaluate or reuse both saved splits for a loaded training run."""
+def evaluate_run(run, *, device, checkpoint="best", destination=None, evaluations_dir=None,
+                 legacy=False, legacy_name=None, imgsz=None, batch=None, workers=None):
+    """Evaluate in a named destination, or read existing run-local reports in legacy mode."""
     if checkpoint not in ("best", "last"):
         raise ValueError("checkpoint must be 'best' or 'last'")
     best_path = run.best_path if checkpoint == "best" else run.last_path
@@ -89,14 +92,27 @@ def evaluate_run(run, *, device, checkpoint="best", destination=None, imgsz=None
     saved_args = evaluation_settings(run, imgsz=imgsz, batch=batch, workers=workers)
     if not best_path.is_file():
         raise FileNotFoundError(best_path)
-    evaluation_root = run.directory / "evaluation"
-    if destination is not None:
+    if legacy:
+        if destination is not None or evaluations_dir is not None:
+            raise ValueError("Legacy reports do not use a new evaluation destination")
+        evaluation_root = run.directory / "evaluation"
+        if legacy_name is not None:
+            validate_directory_name(legacy_name, "legacy evaluation")
+            if legacy_name in {"val", "test"}:
+                raise ValueError("Invalid legacy evaluation name")
+            evaluation_root = evaluation_root / legacy_name
+    else:
+        if legacy_name is not None:
+            raise ValueError("legacy_name requires legacy=True")
+        destination = destination if destination is not None else f"{run.directory.name}_{checkpoint}_on_{saved_root.name}"
         validate_directory_name(destination, "evaluation")
-        if destination in {"val", "test"}:
-            raise ValueError("Evaluation destination cannot be val or test")
-        evaluation_root = evaluation_root / destination
+        evaluation_root = Path(evaluations_dir if evaluations_dir is not None else EVALUATIONS_DIR) / destination
     reports = {}
-    for split in ("val", "test"):
+    config = getattr(run, "dataset_config", None)
+    splits = [split for split in ("val", "test") if config is None or config.get(split, 0) > 0]
+    if not splits:
+        raise ValueError("Dataset has no validation or test samples to evaluate")
+    for split in splits:
         destination = evaluation_root / split
         expected = {"schema": 1, "checkpoint_sha256": file_hash(best_path),
                     "dataset_root": str(saved_root), "dataset_config_sha256": file_hash(saved_root / "config.json"),
@@ -111,6 +127,8 @@ def evaluate_run(run, *, device, checkpoint="best", destination=None, imgsz=None
             report = read_completed(destination, expected, ("aggregate", "per_class", "counts", "timing_ms_per_image"))
             print(f"Loaded evaluation: {destination}")
         else:
+            if legacy:
+                raise FileNotFoundError(f"No historical evaluation at {destination}")
             destination.mkdir(parents=True, exist_ok=False)
             print(f"Evaluation destination: {destination}")
             metrics = YOLO(str(best_path)).val(data=str(saved_yaml), split=split, imgsz=saved_args["imgsz"],

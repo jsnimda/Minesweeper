@@ -8,6 +8,7 @@ from grid_detection import evaluation
 
 @pytest.fixture
 def evaluation_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(evaluation, "EVALUATIONS_DIR", tmp_path / "evaluations")
     root = tmp_path / "dataset"
     root.mkdir()
     for name in ("config.json", "manifest.jsonl", "data.yaml"):
@@ -46,7 +47,7 @@ def test_reuse_and_reject_changed_identity(evaluation_run):
 def test_reject_incomplete_or_corrupt_report(evaluation_run, damage):
     run, calls = evaluation_run
     evaluation.evaluate_run(run, device="cpu")
-    directory = run.directory / "evaluation" / "val"
+    directory = evaluation.EVALUATIONS_DIR / "run_best_on_dataset" / "val"
     if damage == "missing_metadata":
         (directory / "metadata.json").unlink()
     elif damage == "missing_report":
@@ -80,13 +81,13 @@ def test_selected_checkpoint_settings_and_named_destination(evaluation_run, monk
                             imgsz=320, batch=4, workers=2)
     assert calls == [str(run.last_path)] * 2
     assert all((o["imgsz"], o["batch"], o["workers"]) == (320, 4, 2) for o in options)
-    assert (run.directory / "evaluation" / "alternate" / "val" / "report.json").is_file()
-    assert not (run.directory / "evaluation" / "val").exists()
+    assert (evaluation.EVALUATIONS_DIR / "alternate" / "val" / "report.json").is_file()
+    assert not (evaluation.EVALUATIONS_DIR / "run_best_on_dataset" / "val").exists()
     with pytest.raises(ValueError, match="incompatible"):
         evaluation.evaluate_run(run, device="cpu", checkpoint="best", destination="alternate")
 
 
-@pytest.mark.parametrize("name", ["../outside", "val", "test", ""])
+@pytest.mark.parametrize("name", ["../outside", ""])
 def test_invalid_destination_rejected(evaluation_run, name):
     run, _ = evaluation_run
     with pytest.raises(ValueError):
@@ -123,3 +124,54 @@ def test_alternative_dataset_validation_failure_propagates(tmp_path, monkeypatch
     monkeypatch.setattr(evaluation, "validate_saved_dataset", reject)
     with pytest.raises(ValueError, match="class order"):
         evaluation.load_evaluation_run(tmp_path, "run", dataset_root=tmp_path / "other")
+
+
+def test_test_only_evaluation_skips_empty_validation(evaluation_run):
+    run, calls = evaluation_run
+    run.dataset_config = {'train': 0, 'val': 0, 'test': 1}
+    reports = evaluation.evaluate_run(run, device='cpu')
+    assert list(reports) == ['test']
+    assert len(calls) == 1
+    assert not (evaluation.EVALUATIONS_DIR / 'run_best_on_dataset' / 'val').exists()
+    assert evaluation.evaluate_run(run, device='cpu') == reports
+    assert len(calls) == 1
+
+
+def test_evaluation_requires_an_available_split(evaluation_run):
+    run, calls = evaluation_run
+    run.dataset_config = {'train': 1, 'val': 0, 'test': 0}
+    with pytest.raises(ValueError, match='no validation or test'):
+        evaluation.evaluate_run(run, device='cpu')
+    assert calls == []
+
+
+def test_historical_reports_are_read_only_and_validated(evaluation_run):
+    import shutil
+    run, calls = evaluation_run
+    reports = evaluation.evaluate_run(run, device="cpu")
+    source = evaluation.EVALUATIONS_DIR / "run_best_on_dataset"
+    legacy_root = run.directory / "evaluation"
+    shutil.copytree(source, legacy_root)
+    assert evaluation.evaluate_run(run, device="cpu", legacy=True) == reports
+    assert len(calls) == 2
+    (legacy_root / "val" / "report.json").write_text('{}')
+    with pytest.raises(ValueError, match="incompatible"):
+        evaluation.evaluate_run(run, device="cpu", legacy=True)
+    assert len(calls) == 2
+
+
+def test_missing_historical_report_does_not_create_directories(evaluation_run):
+    run, calls = evaluation_run
+    with pytest.raises(FileNotFoundError, match="historical"):
+        evaluation.evaluate_run(run, device="cpu", legacy=True, legacy_name="old")
+    assert not run.directory.exists()
+    assert not calls
+
+
+def test_evaluation_directory_is_independent_of_run(evaluation_run, tmp_path):
+    run, calls = evaluation_run
+    target = tmp_path / 'custom_evaluations'
+    evaluation.evaluate_run(run, device='cpu', destination='val', evaluations_dir=target)
+    assert (target / 'val' / 'test' / 'metadata.json').is_file()
+    assert not run.directory.exists()
+    assert len(calls) == 2

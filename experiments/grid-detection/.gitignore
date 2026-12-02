@@ -1,4 +1,5 @@
 # Generated datasets and training artifacts
 /datasets/
 /runs/
+/evaluations/
 /weights/

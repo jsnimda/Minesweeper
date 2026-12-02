@@ -53,19 +53,25 @@ def validate_descriptor_path(root):
     if not isinstance(path, str) or not Path(path).is_absolute() or Path(path).resolve() != root:
         raise ValueError(f"data.yaml must contain the local absolute dataset path {root}; if transferred, update its path manually before continuing")
     config = json.loads((root / 'config.json').read_text(encoding='utf-8'))
+    test_only = config.get('train') == 0 and config.get('val') == 0 and config.get('test', 0) > 0
     required = ('train', 'val', 'test') if config.get('test', 0) else ('train', 'val')
     for split in required:
-        if data.get(split) != f"images/{split}":
+        allowed = {f"images/{split}"}
+        if test_only and split in ('train', 'val'):
+            allowed.add('images/test')
+        if data.get(split) not in allowed:
             raise ValueError(f"Invalid {split} path in data.yaml")
     if 'test' in data and data['test'] != 'images/test':
         raise ValueError('Invalid test path in data.yaml')
 
 
-def validate_training_dataset(root):
-    """Check dataset integrity, annotations, statistics and YOLO paths before training."""
+def validate_dataset(root, *, require_training=False):
+    """Check dataset integrity, annotations, statistics and YOLO paths."""
     root = Path(root).resolve()
     config = validate_saved_dataset(root)
     validate_descriptor_path(root)
+    if require_training and any(type(config.get(split)) is not int or config[split] <= 0 for split in ('train', 'val')):
+        raise ValueError('Training requires nonempty train and validation splits')
     splits = SPLITS
     stems, seen, identities = {}, {}, {}
     for split in splits:
@@ -134,3 +140,8 @@ def validate_training_dataset(root):
         optional_check("overall attempt counts", None)
     print("Dataset validation passed." + (" Unavailable checks: " + ", ".join(unavailable) if unavailable else ""))
     return config, records
+
+
+def validate_training_dataset(root):
+    """Validate a dataset and require samples in both training splits."""
+    return validate_dataset(root, require_training=True)

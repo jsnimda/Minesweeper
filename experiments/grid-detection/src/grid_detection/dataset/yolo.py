@@ -21,10 +21,15 @@ def yolo_lines(metadata):
     return lines
 
 
-def write_yolo_config(root, *, test=False):
+def write_yolo_config(root, *, test=False, test_only=False):
     root = Path(root)
+    if test_only and not test:
+        raise ValueError('A test-only descriptor requires a test split')
+    # Ultralytics requires train and val keys even when only split=test is used.
+    required_path = 'images/test' if test_only else None
     lines = ['path: ' + json.dumps(root.resolve().as_posix()),
-             'train: images/train', 'val: images/val']
+             'train: ' + (required_path or 'images/train'),
+             'val: ' + (required_path or 'images/val')]
     if test:
         lines.append('test: images/test')
     lines.append('names:')

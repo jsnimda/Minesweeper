@@ -4,6 +4,7 @@ import pytest
 import yaml
 
 from grid_detection.dataset.validation import (
+    validate_dataset,
     validate_descriptor_path,
     validate_saved_dataset,
     validate_training_dataset,
@@ -133,3 +134,36 @@ def test_comprehensive_checks(dataset, damage, match):
     manifest.write_text(''.join(json.dumps(r) + '\n' for r in records))
     with pytest.raises(ValueError, match=match):
         validate_training_dataset(dataset)
+
+
+def test_test_only_descriptor_and_training_rejection(dataset):
+    from grid_detection.dataset.yolo import write_yolo_config
+    path = dataset / 'config.json'
+    config = json.loads(path.read_text())
+    config.update(train=0, val=0, test=1)
+    path.write_text(json.dumps(config))
+    write_yolo_config(dataset, test=True, test_only=True)
+    descriptor = yaml.safe_load((dataset / 'data.yaml').read_text())
+    assert descriptor['train'] == descriptor['val'] == descriptor['test'] == 'images/test'
+    validate_saved_dataset(dataset)
+    validate_descriptor_path(dataset)
+    for split in ('train', 'val'):
+        (dataset / 'images' / split / 'scene.png').unlink()
+        (dataset / 'labels' / split / 'scene.txt').unlink()
+    manifest = dataset / 'manifest.jsonl'
+    records = [json.loads(line) for line in manifest.read_text().splitlines()]
+    manifest.write_text(''.join(json.dumps(record) + '\n' for record in records if record['split'] == 'test'))
+    (dataset / 'statistics.json').write_text('{}')
+    assert len(validate_dataset(dataset)[1]) == 1
+    with pytest.raises(ValueError, match='nonempty train and validation'):
+        validate_training_dataset(dataset)
+    # Descriptors made before test-only support retain their original paths.
+    write_yolo_config(dataset, test=True)
+    validate_descriptor_path(dataset)
+
+
+def test_descriptor_rejects_placeholder_for_non_test_only(dataset):
+    from grid_detection.dataset.yolo import write_yolo_config
+    write_yolo_config(dataset, test=True, test_only=True)
+    with pytest.raises(ValueError, match='train path'):
+        validate_descriptor_path(dataset)

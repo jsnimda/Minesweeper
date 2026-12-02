@@ -340,7 +340,7 @@ def _export(root, train, val, test, seed, workers, png_compression, *, augment, 
     for split, _ in counts:
         for directory in ('images', 'labels'):
             (root / directory / split).mkdir(parents=True, exist_ok=True)
-    write_yolo_config(root, test=bool(test))
+    write_yolo_config(root, test=bool(test), test_only=bool(test and not train and not val))
     asset_started = perf_counter()
     assets = prepare_assets(sampling) if any(count for _, count in counts) else {}
     fonts = prepare_fonts(sampling['appearance'], _board_splits(sampling, counts))
