@@ -26,7 +26,17 @@ def evaluation_run(tmp_path, monkeypatch):
     calls = []
     def model(path):
         calls.append(path)
-        return SimpleNamespace(val=lambda **kwargs: metrics)
+        class Model:
+            def add_callback(self, event, callback):
+                assert event == 'on_val_end'
+                self.callback = callback
+            def val(self, **kwargs):
+                self.callback(SimpleNamespace(dataloader=SimpleNamespace(dataset=SimpleNamespace(im_files=[])),
+                              seen=0, class_map=list(range(1, len(evaluation.YOLO_CLASSES)+1)),
+                              names=dict(enumerate(evaluation.YOLO_CLASSES)),
+                              jdict=[], args=SimpleNamespace(save_json=True)))
+                return metrics
+        return Model()
     monkeypatch.setattr(evaluation, "YOLO", model)
     return run, calls
 
@@ -75,8 +85,17 @@ def test_selected_checkpoint_settings_and_named_destination(evaluation_run, monk
     options = []
     box = SimpleNamespace(ap_class_index=[], mp=.5, mr=.6, map50=.7, map75=.6, map=.5)
     metrics = SimpleNamespace(box=box, nt_per_class=[], nt_per_image=[], speed={})
-    monkeypatch.setattr(evaluation, "YOLO", lambda path: (calls.append(path) or
-                        SimpleNamespace(val=lambda **kwargs: (options.append(kwargs) or metrics))))
+    class Model:
+        def __init__(self, path): calls.append(path)
+        def add_callback(self, event, callback): self.callback = callback
+        def val(self, **kwargs):
+            options.append(kwargs)
+            self.callback(SimpleNamespace(dataloader=SimpleNamespace(dataset=SimpleNamespace(im_files=[])),
+                          seen=0, class_map=list(range(1, len(evaluation.YOLO_CLASSES)+1)),
+                              names=dict(enumerate(evaluation.YOLO_CLASSES)),
+                          jdict=[], args=SimpleNamespace(save_json=True)))
+            return metrics
+    monkeypatch.setattr(evaluation, "YOLO", Model)
     evaluation.evaluate_run(run, device="cpu", checkpoint="last", destination="alternate",
                             imgsz=320, batch=4, workers=2)
     assert calls == [str(run.last_path)] * 2
@@ -174,4 +193,37 @@ def test_evaluation_directory_is_independent_of_run(evaluation_run, tmp_path):
     evaluation.evaluate_run(run, device='cpu', destination='val', evaluations_dir=target)
     assert (target / 'val' / 'test' / 'metadata.json').is_file()
     assert not run.directory.exists()
+    assert len(calls) == 2
+
+
+def test_prediction_identity_and_historical_report(evaluation_run):
+    run, calls = evaluation_run
+    run.records = []
+    evaluation.evaluate_run(run, device='cpu')
+    root = evaluation.EVALUATIONS_DIR / 'run_best_on_dataset'
+    settings = evaluation.evaluation_settings(run)
+    assert evaluation.load_evaluation_predictions(run, root, 'val', checkpoint='best', device='cpu',
+                                                  settings=settings, confidence=.25) == {}
+    path = root / 'val' / 'diagnostic_predictions.json'
+    path.write_text('{}')
+    with pytest.raises(ValueError, match='incompatible'):
+        evaluation.load_evaluation_predictions(run, root, 'val', checkpoint='best', device='cpu',
+                                               settings=settings, confidence=.25)
+    assert len(calls) == 2
+
+
+def test_historical_report_without_predictions_remains_readable(evaluation_run):
+    run, calls = evaluation_run
+    run.records = []
+    reports = evaluation.evaluate_run(run, device='cpu')
+    root = evaluation.EVALUATIONS_DIR / 'run_best_on_dataset'
+    metadata_path = root / 'val' / 'metadata.json'
+    metadata = json.loads(metadata_path.read_text())
+    del metadata['predictions_sha256']
+    metadata_path.write_text(json.dumps(metadata))
+    (root / 'val' / 'diagnostic_predictions.json').unlink()
+    assert evaluation.evaluate_run(run, device='cpu') == reports
+    with pytest.raises(ValueError, match='no prediction export'):
+        evaluation.load_evaluation_predictions(run, root, 'val', checkpoint='best', device='cpu',
+                                               settings=evaluation.evaluation_settings(run), confidence=.25)
     assert len(calls) == 2

@@ -2,6 +2,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from time import perf_counter
 
 import ultralytics
 import yaml
@@ -11,6 +12,7 @@ from grid_detection.dataset.yolo import YOLO_CLASSES
 from grid_detection.dataset.validation import validate_descriptor_path, validate_saved_dataset
 from grid_detection.training import validate_directory_name
 from grid_detection.research import EVALUATIONS_DIR
+from grid_detection.prediction_export import EXPORT_CONFIDENCE, convert_export, load_export
 
 
 @dataclass
@@ -75,11 +77,43 @@ def read_completed(destination, expected, required):
         result = json.loads((destination / "report.json").read_text())
         if (not isinstance(metadata, dict) or metadata.get("settings") != expected
                 or metadata.get("report_sha256") != file_hash(destination / "report.json")
+                or ("predictions_sha256" in metadata and metadata["predictions_sha256"] != file_hash(destination / "diagnostic_predictions.json"))
                 or not isinstance(result, dict) or not all(k in result for k in required)):
             raise ValueError("metadata or report does not match")
         return result
     except (OSError, ValueError, TypeError) as error:
         raise ValueError(f"Incomplete, legacy, or incompatible evaluation at {destination}. {hint}") from error
+
+
+def evaluation_identity(run, checkpoint_path, split, settings, device):
+    root = run.dataset_root
+    return {"schema": 1, "checkpoint_sha256": file_hash(checkpoint_path),
+            "dataset_root": str(root), "dataset_config_sha256": file_hash(root / "config.json"),
+            "manifest_sha256": file_hash(root / "manifest.jsonl"), "data_yaml_sha256": file_hash(run.data_yaml),
+            "inventory": inventory(list((root / "images" / split).glob("*.png")) +
+                                   list((root / "labels" / split).glob("*.txt")), root),
+            "split": split, "imgsz": settings["imgsz"], "batch": settings["batch"],
+            "workers": settings["workers"], "device": device, "plots": True,
+            "ultralytics": ultralytics.__version__}
+
+
+def load_evaluation_predictions(run, directory, split, *, checkpoint, device, settings, confidence):
+    """Read a complete, identity-checked export; historical reports remain read-only."""
+    if checkpoint not in ('best', 'last'): raise ValueError('Invalid checkpoint')
+    checkpoint_path = run.best_path if checkpoint == 'best' else run.last_path
+    destination = Path(directory) / split
+    expected = evaluation_identity(run, checkpoint_path, split, settings, device)
+    read_completed(destination, expected, ('aggregate', 'per_class', 'counts', 'timing_ms_per_image'))
+    metadata = json.loads((destination / 'metadata.json').read_text())
+    path = destination / 'diagnostic_predictions.json'
+    if 'predictions_sha256' not in metadata:
+        raise ValueError(f'Historical evaluation at {destination} has no prediction export; select a new evaluation name to generate one.')
+    try:
+        if file_hash(path) != metadata['predictions_sha256']:
+            raise ValueError('Prediction export hash mismatch')
+        return load_export(path, run.records, split, confidence)
+    except (OSError, ValueError, TypeError) as error:
+        raise ValueError(f'Incomplete or incompatible prediction export at {destination}') from error
 
 
 def evaluate_run(run, *, device, checkpoint="best", destination=None, evaluations_dir=None,
@@ -114,26 +148,40 @@ def evaluate_run(run, *, device, checkpoint="best", destination=None, evaluation
         raise ValueError("Dataset has no validation or test samples to evaluate")
     for split in splits:
         destination = evaluation_root / split
-        expected = {"schema": 1, "checkpoint_sha256": file_hash(best_path),
-                    "dataset_root": str(saved_root), "dataset_config_sha256": file_hash(saved_root / "config.json"),
-                    "manifest_sha256": file_hash(saved_root / "manifest.jsonl"),
-                    "data_yaml_sha256": file_hash(saved_yaml),
-                    "inventory": inventory(list((saved_root / "images" / split).glob("*.png")) +
-                                           list((saved_root / "labels" / split).glob("*.txt")), saved_root),
-                    "split": split, "imgsz": saved_args["imgsz"], "batch": saved_args["batch"],
-                    "workers": saved_args["workers"], "device": device, "plots": True,
-                    "ultralytics": ultralytics.__version__}
+        expected = evaluation_identity(run, best_path, split, saved_args, device)
         if destination.exists():
             report = read_completed(destination, expected, ("aggregate", "per_class", "counts", "timing_ms_per_image"))
             print(f"Loaded evaluation: {destination}")
         else:
             if legacy:
                 raise FileNotFoundError(f"No historical evaluation at {destination}")
+            if ultralytics.__version__ != '8.4.220':
+                raise RuntimeError('Prediction export requires the verified Ultralytics 8.4.220 format')
             destination.mkdir(parents=True, exist_ok=False)
             print(f"Evaluation destination: {destination}")
-            metrics = YOLO(str(best_path)).val(data=str(saved_yaml), split=split, imgsz=saved_args["imgsz"],
+            model = YOLO(str(best_path))
+            exported = []
+            def capture_predictions(validator):
+                paths = list(validator.dataloader.dataset.im_files)
+                expected_paths = {(saved_root / 'images' / split / Path(row[0]).name).resolve()
+                                  for row in expected['inventory'] if row[0].startswith(f'images/{split}/')}
+                if (validator.seen != len(paths) or {Path(p).resolve() for p in paths} != expected_paths
+                        or len(paths) != len(expected_paths) or validator.class_map != list(range(1, len(YOLO_CLASSES) + 1))
+                        or [validator.names.get(i) for i in range(len(YOLO_CLASSES))] != list(YOLO_CLASSES)):
+                    raise ValueError('Validation prediction image or category identity mismatch')
+                exported.append(convert_export(validator.jdict, paths, saved_root))
+                # Avoid the optional COCO re-evaluation and dependency installation; the
+                # callback has captured the supported JSON export before this point.
+                validator.args.save_json = False
+            model.add_callback('on_val_end', capture_predictions)
+            started = perf_counter()
+            metrics = model.val(data=str(saved_yaml), split=split, imgsz=saved_args["imgsz"],
                                 batch=saved_args["batch"], device=device, workers=saved_args["workers"],
-                                project=str(evaluation_root), name=split, exist_ok=True, plots=True)
+                                project=str(evaluation_root), name=split, exist_ok=True, plots=True,
+                                conf=EXPORT_CONFIDENCE, save_json=True)
+            elapsed = perf_counter() - started
+            print(f"Validation and export: {elapsed:.2f} s")
+            if len(exported) != 1: raise ValueError('Validation prediction export callback did not complete')
             box = metrics.box
             classes = {}
             for i, cls in enumerate(box.ap_class_index):
@@ -148,6 +196,9 @@ def evaluate_run(run, *, device, checkpoint="best", destination=None, evaluation
                                  "images_per_class": [int(x) for x in metrics.nt_per_image]},
                       "timing_ms_per_image": {k: float(v) for k, v in metrics.speed.items()}}
             (destination / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
-            (destination / "metadata.json").write_text(json.dumps({"settings": expected, "report_sha256": file_hash(destination / "report.json")}, indent=2) + "\n")
+            prediction_path = destination / 'diagnostic_predictions.json'
+            prediction_path.write_text(json.dumps(exported[0], allow_nan=False) + '\n')
+            (destination / "metadata.json").write_text(json.dumps({"settings": expected, "report_sha256": file_hash(destination / "report.json"),
+                'predictions_sha256': file_hash(prediction_path), 'validation_wall_seconds': elapsed}, indent=2) + "\n")
         reports[split] = report
     return reports
