@@ -9,7 +9,7 @@ from synthetic_scenes.generation import (
 from pathlib import Path
 import random
 import tempfile
-from time import perf_counter
+from time import perf_counter, time_ns
 
 from synthetic_scenes.assets.wallpapers.getters import get_wallpapers
 from synthetic_scenes.augmentation import augment_scene
@@ -84,6 +84,8 @@ def _attempt_observations(metadata, request):
 
 def _generate_one(task, *, config=SAMPLING_CONFIG, faces=None, assets=None):
     """Render one accepted scene and optionally encode/export in this process."""
+    started = perf_counter()
+    phases = dict(sampling=0.0, rendering=0.0, capture=0.0, export=0.0)
     split, index, seed = task['split'], task['index'], task['seed']
     excluded = excluded_boards(task['excluded_path'])
     retries = Counter()
@@ -94,10 +96,18 @@ def _generate_one(task, *, config=SAMPLING_CONFIG, faces=None, assets=None):
         request = None
         fitting = {}
         try:
-            request = sample_scene(scene_seed, sampling_metadata=sampling_metadata, split=split,
-                                   config=config, faces=faces)
-            image, resolved, annotations = render_scene(
-                request, details=('scene',), wallpaper_assets=assets)
+            phase_started = perf_counter()
+            try:
+                request = sample_scene(scene_seed, sampling_metadata=sampling_metadata, split=split,
+                                       config=config, faces=faces)
+            finally:
+                phases['sampling'] += perf_counter() - phase_started
+            phase_started = perf_counter()
+            try:
+                image, resolved, annotations = render_scene(
+                    request, details=('scene',), wallpaper_assets=assets)
+            finally:
+                phases['rendering'] += perf_counter() - phase_started
         except PlacementError as exc:
             retries['placement_retries'] += 1
             last_error = exc
@@ -131,11 +141,14 @@ def _generate_one(task, *, config=SAMPLING_CONFIG, faces=None, assets=None):
     native_size = image.size
     native_boxes = [board['boxes']['grid'] for board in annotations['boards']]
     if task['augment']:
+        phase_started = perf_counter()
         rng = random.Random(sample_attempt_seed(seed, split, index, attempt, 'augmentation'))
         image, annotations = augment_scene(image, annotations, **sample_capture(rng, config["capture"]))
+        phases['capture'] += perf_counter() - phase_started
     name = f'{index:06d}'
     mode = task['mode']
     encoded_bytes = 0
+    phase_started = perf_counter()
     if mode == 'encode':
         with BytesIO() as buffer:
             image.save(buffer, format='PNG', compress_level=task['png_compression'])
@@ -150,6 +163,7 @@ def _generate_one(task, *, config=SAMPLING_CONFIG, faces=None, assets=None):
         label_path.write_text('\n'.join(lines) + ('\n' if lines else ''), encoding='utf-8')
     elif mode != 'render':
         raise ValueError(f'Unknown generation mode: {mode}')
+    phases['export'] += perf_counter() - phase_started
 
     desktop = None
     if request['mode'] == 'desktop':
@@ -195,7 +209,11 @@ def _generate_one(task, *, config=SAMPLING_CONFIG, faces=None, assets=None):
     if task['scene_details']:
         record['resolved_scene'] = resolved
     pixels = image.width * image.height
-    return {'record': record, 'pixels': pixels, 'encoded_bytes': encoded_bytes, 'attempt_diagnostics': attempts,
+    finished = time_ns()
+    timing = {'image': record['image'], 'split': split, 'completed_unix_ns': finished,
+              'elapsed_seconds': perf_counter() - task['timing_origin'] if task.get('timing_origin') is not None else None,
+              'processing_seconds': perf_counter() - started, 'phases_seconds': phases}
+    return {'record': record, 'timing': timing, 'pixels': pixels, 'encoded_bytes': encoded_bytes, 'attempt_diagnostics': attempts,
             'retries': dict(retries), 'mode': request['mode'],
             'styles': [board['style'] for board in annotations['boards']],
             'wallpaper': request['wallpaper']['category'] if request['mode'] == 'desktop' else None,
@@ -209,7 +227,7 @@ def _board_splits(config, counts):
 
 
 def run_splits(counts, *, seed, workers, png_compression, augment, max_attempts,
-               scene_details, progress, mode, root=None, assets=None, sampling=None, fonts=None):
+               scene_details, progress, mode, root=None, assets=None, sampling=None, fonts=None, timing_origin=None):
     """Shared production/benchmark loop. Images never leave a worker process."""
     counts = tuple(counts)
     config = resolve_sampling(sampling)
@@ -226,7 +244,9 @@ def run_splits(counts, *, seed, workers, png_compression, augment, max_attempts,
     with tempfile.TemporaryDirectory(prefix='yolo-identities-') as temp_dir, pool as collect:
         manifest_context = ((Path(root) / 'manifest.jsonl').open('w', encoding='utf-8')
                             if mode == 'export' else nullcontext(None))
-        with manifest_context as manifest:
+        timing_context = ((Path(root) / 'timing.jsonl').open('w', encoding='utf-8')
+                          if mode == 'export' else nullcontext(None))
+        with manifest_context as manifest, timing_context as timing_stream:
             for split, count in counts:
                 totals = Counter({key: 0 for key in (
                     'scenes', 'boards', 'negatives', 'pixels', 'encoded_bytes',
@@ -243,7 +263,8 @@ def run_splits(counts, *, seed, workers, png_compression, augment, max_attempts,
                 task_base = {'split': split, 'seed': seed, 'max_attempts': max_attempts,
                     'augment': augment, 'scene_details': scene_details, 'mode': mode,
                     'root': str(root) if root is not None else None,
-                    'png_compression': png_compression, 'excluded_path': str(exclusion_path)}
+                    'png_compression': png_compression, 'excluded_path': str(exclusion_path),
+                    'timing_origin': timing_origin}
                 tasks = ({**task_base, 'index': index} for index in range(count))
                 current_ids = set()
                 with collect(tasks, split=split, count=count, unit="scene", progress=progress) as results:
@@ -271,6 +292,7 @@ def run_splits(counts, *, seed, workers, png_compression, augment, max_attempts,
                             applications[str(result['applications'])] += 1
                         if manifest is not None:
                             write_jsonl_record(manifest, record)
+                            write_jsonl_record(timing_stream, result['timing'])
                 excluded.update(current_ids)
                 totals['retries'] = totals['placement_retries'] + totals['minefield_overlap_retries']
                 statistics[split] = {'counts': dict(totals), 'scene_modes': dict(modes),
@@ -358,7 +380,8 @@ def _export(root, train, val, test, seed, workers, png_compression, *, augment, 
     sample_started = perf_counter()
     stats = run_splits(counts, seed=seed, workers=workers, png_compression=png_compression,
         augment=augment, max_attempts=max_attempts, scene_details=scene_details,
-        progress=progress, mode='export', root=root, assets=assets, sampling=sampling, fonts=fonts)
+        progress=progress, mode='export', root=root, assets=assets, sampling=sampling, fonts=fonts,
+        timing_origin=sample_started)
     sample_seconds = perf_counter() - sample_started
     final_started = perf_counter()
     image_count = sum(stats.get(split, {}).get('counts', {}).get('scenes', 0) for split, _ in counts)

@@ -42,6 +42,11 @@ def test_rejected_multiboard_scene_then_success_no_extra_render(monkeypatch, tmp
     output = generator._generate_one(task)
     diagnostics = output['attempt_diagnostics'].result()
     assert len(seen) == 2 and len(renders) == 1 and output['record']['attempt'] == 1
+    timing = output['timing']
+    assert timing['completed_unix_ns'] > 0 and timing['processing_seconds'] >= 0
+    assert set(timing['phases_seconds']) == {'sampling', 'rendering', 'capture', 'export'}
+    assert all(value >= 0 for value in timing['phases_seconds'].values())
+    assert timing['elapsed_seconds'] is None
     assert diagnostics['attempted'] == 2 and diagnostics['accepted'] == diagnostics['rejected'] == 1
     assert diagnostics['board_observations'] == 4
     assert diagnostics['by']['resolution_group']['retro']['rejected'] == 1
