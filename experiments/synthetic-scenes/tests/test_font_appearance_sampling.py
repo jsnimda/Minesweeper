@@ -10,6 +10,11 @@ from synthetic_scenes.sampling.minesweeper import font_sampling as font
 from synthetic_scenes.minesweeper import fonts
 
 
+@pytest.fixture(autouse=True)
+def mock_font_download(monkeypatch):
+    monkeypatch.setattr(sampling.google_fonts, 'download', lambda: None)
+
+
 def test_defaults_and_detached_split_overrides():
     options = {'font_pool_weights': {'validation': {'training': 0, 'validation': 2}},
                'font_category_weights': {'sans_serif': 1}, 'font_bold_probability': .8}
@@ -52,6 +57,55 @@ def test_prepared_faces_and_provenance_follow_enabled_pools(split, allowed, monk
     assert set(result['supported_bold']) == expected
     assert result['split_pools'] == policy['font_pool_weights']
     assert result['builtin_font'] is None
+
+
+@pytest.mark.parametrize('options', [
+    {'font_category_weights': {'sans_serif': 1}},
+    {'custom_probability': 0., 'overrides': {'font_family': 'Arimo'}},
+])
+def test_download_precedes_face_validation_and_inventory(options, monkeypatch, tmp_path):
+    events = []
+    font_file = tmp_path / 'regular.ttf'
+    font_file.write_bytes(b'font data')
+    monkeypatch.setattr(sampling.google_fonts, 'download', lambda: events.append('download'))
+    def validate(family):
+        events.append('validate')
+        return (False, True)
+    monkeypatch.setattr(sampling, '_family_weights', validate)
+    monkeypatch.setattr(sampling, 'local_font_path', lambda family: tmp_path)
+    policy = sampling.resolve_appearance_policy(options)
+    result = sampling.prepare_fonts(policy, ['train', 'val'])
+    assert events[0] == 'download'
+    assert events.count('download') == 1
+    assert 'validate' in events
+    assert result['inventory']['status'] == 'available'
+    assert all(category['identifiers'] == ['regular.ttf']
+               for category in result['inventory']['categories'].values())
+
+
+@pytest.mark.parametrize('options,splits', [
+    ({}, []),
+    ({'custom_probability': 0.}, ['train']),
+])
+def test_no_download_when_local_fonts_are_unnecessary(options, splits, monkeypatch):
+    calls = []
+    monkeypatch.setattr(sampling.google_fonts, 'download', lambda: calls.append('download'))
+    monkeypatch.setattr(sampling, 'require_builtin_font', lambda bold: None)
+    result = sampling.prepare_fonts(sampling.resolve_appearance_policy(options), splits)
+    assert calls == []
+    assert result['supported_bold'] == {}
+    assert result['inventory'] == {'status': 'not_applicable'}
+
+
+def test_download_failure_propagates_before_validation(monkeypatch):
+    def fail():
+        raise OSError('download failed')
+    def validate(family):
+        pytest.fail('font validation ran after download failure')
+    monkeypatch.setattr(sampling.google_fonts, 'download', fail)
+    monkeypatch.setattr(sampling, '_family_weights', validate)
+    with pytest.raises(OSError, match='download failed'):
+        sampling.prepare_fonts(sampling.resolve_appearance_policy(), ['train'])
 
 
 @pytest.mark.parametrize('split,family', [('train', 'Roboto'), ('train', 'Inter'),

@@ -2,6 +2,7 @@
 from copy import deepcopy
 import math
 
+from synthetic_scenes.assets.fonts import google as google_fonts
 from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
 from synthetic_scenes.provenance import asset_inventory
 from synthetic_scenes.sampling import choose, validate_weights
@@ -217,7 +218,7 @@ def _family_weights(family):
 
 
 def prepare_fonts(policy, splits):
-    """Check actual selectable faces in the parent. No downloads or file creation."""
+    """Prepare selectable faces in the parent, downloading Google Fonts if needed."""
     families = {}
     concrete = policy["overrides"]
     forced = concrete.get("font_family")
@@ -235,6 +236,8 @@ def prepare_fonts(policy, splits):
             names = []
         for name in names:
             if name not in families:
+                if not families:
+                    google_fonts.download()
                 families[name] = _family_weights(name)
             if "bold" in concrete and concrete["bold"] not in families[name]:
                 raise ValueError(f"Requested weight is unavailable for {name}")
