@@ -1,11 +1,56 @@
 import hashlib
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 import ultralytics
+import yaml
 from ultralytics import YOLO
 
 from grid_detection.dataset.yolo import YOLO_CLASSES
+from grid_detection.dataset.validation import validate_descriptor_path, validate_saved_dataset
+from grid_detection.training import validate_directory_name
+
+
+@dataclass
+class EvaluationRun:
+    directory: Path
+    args: dict
+    dataset_root: Path
+    data_yaml: Path
+    records: list
+    best_path: Path
+    last_path: Path
+
+
+def load_evaluation_run(runs_dir, run_name, *, dataset_root=None):
+    """Load only the selected dataset and the metadata needed for evaluation."""
+    validate_directory_name(run_name, "run")
+    directory = Path(runs_dir) / run_name
+    saved = json.loads((directory / "experiment.json").read_text())
+    args = yaml.safe_load((directory / "args.yaml").read_text())
+    if saved["dataset_config"].get("classes") != list(YOLO_CLASSES):
+        raise ValueError("Saved training dataset has incompatible classes")
+    original_root = Path(saved["dataset_path"]).resolve()
+    root = original_root if dataset_root is None else Path(dataset_root).resolve()
+    config = validate_saved_dataset(root)
+    validate_descriptor_path(root)
+    if root == original_root and config != saved["dataset_config"]:
+        raise ValueError("Current dataset configuration differs from the configuration saved with this run")
+    records = [json.loads(line) for line in (root / "manifest.jsonl").read_text().splitlines() if line.strip()]
+    return EvaluationRun(directory, args, root, root / "data.yaml", records,
+                         directory / "weights" / "best.pt", directory / "weights" / "last.pt")
+
+
+def evaluation_settings(run, *, imgsz=None, batch=None, workers=None):
+    """Resolve explicit overrides against the saved Ultralytics training arguments."""
+    settings = {key: run.args[key] if value is None else value
+                for key, value in (("imgsz", imgsz), ("batch", batch), ("workers", workers))}
+    if any(type(settings[key]) is not int or settings[key] <= 0 for key in ("imgsz", "batch")):
+        raise ValueError("Evaluation image size and batch must be positive integers")
+    if type(settings["workers"]) is not int or settings["workers"] < 0:
+        raise ValueError("Evaluation workers must be a nonnegative integer")
+    return settings
 
 
 def file_hash(path):
@@ -35,12 +80,21 @@ def read_completed(destination, expected, required):
         raise ValueError(f"Incomplete, legacy, or incompatible evaluation at {destination}. {hint}") from error
 
 
-def evaluate_run(run, *, device):
+def evaluate_run(run, *, device, checkpoint="best", destination=None, imgsz=None, batch=None, workers=None):
     """Evaluate or reuse both saved splits for a loaded training run."""
-    best_path, saved_root, saved_yaml, saved_args = run.best_path, run.dataset_root, run.data_yaml, run.args
+    if checkpoint not in ("best", "last"):
+        raise ValueError("checkpoint must be 'best' or 'last'")
+    best_path = run.best_path if checkpoint == "best" else run.last_path
+    saved_root, saved_yaml = run.dataset_root, run.data_yaml
+    saved_args = evaluation_settings(run, imgsz=imgsz, batch=batch, workers=workers)
     if not best_path.is_file():
         raise FileNotFoundError(best_path)
     evaluation_root = run.directory / "evaluation"
+    if destination is not None:
+        validate_directory_name(destination, "evaluation")
+        if destination in {"val", "test"}:
+            raise ValueError("Evaluation destination cannot be val or test")
+        evaluation_root = evaluation_root / destination
     reports = {}
     for split in ("val", "test"):
         destination = evaluation_root / split

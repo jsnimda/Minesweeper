@@ -44,7 +44,8 @@ def visualize_predictions(saved_records, saved_root, saved_args, best_path, devi
     def predictions_for(record):
         key = record["image"]
         if key not in prediction_cache:
-            result = predictor.predict(source=str(saved_root / key), imgsz=saved_args["imgsz"], device=device,
+            result = predictor.predict(source=str(saved_root / key), imgsz=saved_args["imgsz"],
+                                       batch=saved_args["batch"], workers=saved_args["workers"], device=device,
                                        conf=CONFIDENCE, verbose=False)[0]
             prediction_cache[key] = [(int(c), tuple(coords), float(score)) for c, coords, score in
                                      zip(result.boxes.cls.cpu().tolist(), result.boxes.xyxyn.cpu().tolist(), result.boxes.conf.cpu().tolist())]
