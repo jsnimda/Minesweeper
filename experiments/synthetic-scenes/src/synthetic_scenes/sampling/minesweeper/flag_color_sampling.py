@@ -9,7 +9,6 @@ from .color_perturbation import perturb_color, perturb_palette
 
 
 FLAG_COLOR_MODE_WEIGHTS = {'conventional': 0.40, 'monochrome': 0.30, 'two_color': 0.30}
-OUTLINE_FLAG_COLOR_MODE_WEIGHTS = {'conventional': 0.50, 'custom': 0.50}
 
 # Sampling-only variants; renderer palettes in flag_palettes remain unchanged.
 DARK_CONVENTIONAL_FLAG_PALETTES = (
@@ -22,12 +21,7 @@ LIGHT_CONVENTIONAL_FLAG_PALETTES = (
     ('#f2b6c3', '#dfe3e8'), ('#f3b0b0', '#eeeeee'), ('#f6b5b5', '#eeeeee'),
     ('#f1b6ba', '#eeeeee'),
 )
-DARK_CONVENTIONAL_FLAG_INKS = tuple(dict.fromkeys(
-    (*(ink for _, ink in DARK_CONVENTIONAL_FLAG_PALETTES), '#333333')
-))
-LIGHT_CONVENTIONAL_FLAG_INKS = tuple(dict.fromkeys(ink for _, ink in LIGHT_CONVENTIONAL_FLAG_PALETTES))
-FLAG_DESIGNS = (None, 'classic', 'triangular', 'rectangular', 'swallowtail', 'waving', 'outline')
-
+FLAG_DESIGNS = (None, 'classic', 'triangular', 'rectangular', 'swallowtail', 'waving')
 
 def flagged_surface_color(style: str, covered_color: str, *, resolved_palette: dict | None = None) -> str:
     """Use the renderer-resolved Microsoft flag center, or the covered primary."""
@@ -40,23 +34,12 @@ def flagged_surface_color(style: str, covered_color: str, *, resolved_palette: d
 
 
 def sample_flag_colors(flagged_color: str, rng: Random, *, design: str | None = None,
-                       mode_weights=None, outline_mode_weights=None, perturbation=None) -> dict[str, str]:
+                       mode_weights=None, perturbation=None) -> dict[str, str]:
     """Sample consumed flag roles for the finalized primary flagged face."""
     if design not in FLAG_DESIGNS:
         raise ValueError(f'Unknown flag design: {design}')
     inventory = foreground_colors(flagged_color)
     group = 'light' if inventory is LIGHT_COLORS else 'dark'
-    if design == 'outline':
-        mode = _weighted_choice(rng, OUTLINE_FLAG_COLOR_MODE_WEIGHTS if outline_mode_weights is None else outline_mode_weights)
-        if mode == 'conventional':
-            choices = LIGHT_CONVENTIONAL_FLAG_INKS if group == 'light' else DARK_CONVENTIONAL_FLAG_INKS
-        else:
-            choices = inventory
-        selected = rng.choice(choices)
-        ink = (perturb_color(selected, rng) if perturbation is None
-               else perturb_color(selected, rng, policy=perturbation))
-        return {'flag_ink': limit_foreground_luminance(ink, group)}
-
     mode = _weighted_choice(rng, FLAG_COLOR_MODE_WEIGHTS if mode_weights is None else mode_weights)
     if mode == 'monochrome':
         selected = rng.choice(inventory)

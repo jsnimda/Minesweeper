@@ -25,7 +25,7 @@ def available_faces():
 def test_full_policy_roundtrip_preserves_seeded_appearance(style):
     options = {'board_style_weights': {style: 1}, 'board_color_mode_weights': {'default': 1},
         'font_category_weights': {'sans_serif': 1}, 'independent_flag_probability': 1.,
-        'flag_design_weights': {'outline': 1}, 'region_padding_mode_weights': {'custom': 1},
+        'flag_design_weights': {'waving': 1}, 'region_padding_mode_weights': {'custom': 1},
         'region_padding_scale_range': (1.2, 1.2),
         'overrides': {'palette_override': {'mine_body': '#123456'}}}
     before = deepcopy(options)
@@ -37,7 +37,7 @@ def test_full_policy_roundtrip_preserves_seeded_appearance(style):
     result = sampling.sample_appearance(first, policy, split='train', cell_size=24, faces=available_faces())
     assert result == sampling.sample_appearance(second, restored, split='train', cell_size=24, faces=available_faces())
     assert first.getstate() == second.getstate() and random.getstate() == state
-    assert options == before and result['style'] == style and result['flag_design'] == 'outline'
+    assert options == before and result['style'] == style and result['flag_design'] == 'waving'
     assert result['palette_override']['mine_body'] == '#123456'
     assert 'covered' not in result['palette_override'] and 'revealed' not in result['palette_override']
     assert result['region_padding_scale'] == (1. if style in ('google', 'flat') else 1.2)

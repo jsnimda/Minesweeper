@@ -31,9 +31,9 @@ def test_font_pool_overrides_are_recorded_in_effective_policy():
 
 
 def test_symbol_policy_overrides_are_recorded():
-    policy = resolve_sampling({'appearance': {'flag_design_weights': {'outline': 1},
+    policy = resolve_sampling({'appearance': {'flag_design_weights': {'waving': 1},
         'windows7_mine_variant_weights': {'flower': 1}}})['appearance']
-    assert policy['flag_design_weights'] == {'outline': 1}
+    assert policy['flag_design_weights'] == {'waving': 1}
     assert policy['windows7_mine_variant_weights'] == {'flower': 1}
 
 

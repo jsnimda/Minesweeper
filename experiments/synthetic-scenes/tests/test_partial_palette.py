@@ -95,10 +95,10 @@ def test_builtin_surfaces_generate_symbol_colors_using_effective_faces(style, mo
     monkeypatch.setattr(sampling, 'sample_wrong_flag_cross', lambda *args, **kwargs: '#ff0000')
     monkeypatch.setattr(sampling, 'sample_digit_palette', lambda *args, **kwargs: ('#000000',) * 8)
     policy = sampling.resolve_appearance_policy({'board_color_mode_weights': {'default': 1}})
-    appearance = {'style': style, 'theme': sampling.THEMES[style][0], 'flag_design': 'outline'}
+    appearance = {'style': style, 'theme': sampling.THEMES[style][0], 'flag_design': 'waving'}
     result = sampling._colors(random.Random(3), appearance, {}, policy)
     covered = sampling._builtin_covered(style, appearance['theme'])
-    assert calls['flag'] == (sampling.flagged_surface_color(style, covered), 'outline')
+    assert calls['flag'] == (sampling.flagged_surface_color(style, covered), 'waving')
     assert calls['mine'] == sampling._builtin_revealed(style, appearance['theme'])
     assert calls['question'] == covered and calls['explosion'] == '#222222'
     assert 'covered' not in result['palette_override'] and 'revealed' not in result['palette_override']

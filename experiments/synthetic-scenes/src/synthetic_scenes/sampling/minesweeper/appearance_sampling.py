@@ -14,7 +14,7 @@ from synthetic_scenes.minesweeper.colors import mix_rgb
 from .color_sampling import COLOR_MODE_WEIGHTS, COLOR_THEME_WEIGHTS, sample_surface_palette
 from .color_perturbation import DEFAULT_PERTURBATION_POLICY, resolve_perturbation_policy
 from .digit_color_sampling import CONVENTIONAL_DIGIT_SOURCE_WEIGHTS, DIGIT_COLOR_MODE_WEIGHTS, sample_digit_palette
-from .flag_color_sampling import FLAG_COLOR_MODE_WEIGHTS, OUTLINE_FLAG_COLOR_MODE_WEIGHTS, flagged_surface_color, sample_flag_colors
+from .flag_color_sampling import FLAG_COLOR_MODE_WEIGHTS, flagged_surface_color, sample_flag_colors
 from synthetic_scenes.minesweeper.fonts import local_font_path, local_typeface_for, require_builtin_font
 from .game_state_color_sampling import (EXPLODED_COLOR_MODE_WEIGHTS, QUESTION_MARK_COLOR_MODE_WEIGHTS,
     WRONG_FLAG_CROSS_COLOR_MODE_WEIGHTS, sample_exploded_fill, sample_question_mark_color, sample_wrong_flag_cross)
@@ -40,7 +40,6 @@ DEFAULT_POLICY = {
     "digit_color_mode_weights": DIGIT_COLOR_MODE_WEIGHTS,
     "conventional_digit_source_weights": CONVENTIONAL_DIGIT_SOURCE_WEIGHTS,
     "flag_color_mode_weights": FLAG_COLOR_MODE_WEIGHTS,
-    "outline_flag_color_mode_weights": OUTLINE_FLAG_COLOR_MODE_WEIGHTS,
     "mine_color_mode_weights": MINE_COLOR_MODE_WEIGHTS,
     "question_mark_color_mode_weights": QUESTION_MARK_COLOR_MODE_WEIGHTS,
     "exploded_color_mode_weights": EXPLODED_COLOR_MODE_WEIGHTS,
@@ -77,10 +76,10 @@ DEFAULT_POLICY = {
     "rounded_radius_ratio_range": surface.ROUNDED_RADIUS_RATIO_RANGE,
     "flag_design_weights": flag.FLAG_DESIGN_WEIGHTS,
     "flag_base_weights": flag.FLAG_BASE_WEIGHTS,
+    "modern_flag_base_weights": flag.MODERN_FLAG_BASE_WEIGHTS,
     "flag_flip_probability": flag.FLAG_FLIP_PROBABILITY,
     "flag_rotation_probability": flag.FLAG_ROTATION_PROBABILITY,
     "flag_rotation_range": flag.FLAG_ROTATION_RANGE,
-    "flag_stroke_width_range": flag.FLAG_STROKE_WIDTH_RANGE,
     "flag_scale_range": flag.FLAG_SCALE_RANGE,
     "flag_distortion_probability": flag.FLAG_DISTORTION_PROBABILITY,
     "flag_sx_range": flag.FLAG_SX_RANGE,
@@ -103,7 +102,6 @@ DEFAULT_POLICY = {
     "mine_flip_probability": mine.MINE_FLIP_PROBABILITY,
     "mine_rotation_probability": mine.MINE_ROTATION_PROBABILITY,
     "mine_rotation_range": mine.MINE_ROTATION_RANGE,
-    "mine_stroke_width_range": mine.MINE_STROKE_WIDTH_RANGE,
     "mine_scale_range": mine.MINE_SCALE_RANGE,
     "mine_distortion_probability": mine.MINE_DISTORTION_PROBABILITY,
     "mine_sx_range": mine.MINE_SX_RANGE,
@@ -298,15 +296,14 @@ def _symbol(rng, policy, prefix):
     if design is None:
         return {}
     values = {design_key: design, **_transforms(rng, policy, prefix)}
-    fields = ("scale", "stroke_width") if prefix == 'flag' or design in mine.STROKED_MINE_DESIGNS else ("scale",)
-    for field in fields:
-        key = f"{prefix}_{field}"
-        values[key] = rng.uniform(*policy[key + "_range"])
+    key = f"{prefix}_scale"
+    values[key] = rng.uniform(*policy[key + "_range"])
     values[prefix + "_flip"] = rng.random() < policy[prefix + "_flip_probability"]
     if rng.random() < policy[prefix + "_rotation_probability"]:
         values[prefix + "_rotation"] = rng.uniform(*policy[prefix + "_rotation_range"])
-    if prefix == "flag" and design == "classic":
-        values["flag_base"] = choose(rng, policy["flag_base_weights"])
+    if prefix == "flag":
+        weights = "flag_base_weights" if design == "classic" else "modern_flag_base_weights"
+        values["flag_base"] = choose(rng, policy[weights])
     return values
 
 
@@ -388,12 +385,11 @@ def _colors(rng, appearance, overrides, policy):
     flagged = flagged_surface_color(style, covered, resolved_palette=surfaces)
     fixed = palette.model_dump(exclude_none=True) if palette is not None else {}
     design = overrides.get('flag_design', appearance.get('flag_design'))
-    flag_roles = ('flag_ink',) if design == 'outline' else ('flag_fill', 'flag_ink')
+    flag_roles = ('flag_fill', 'flag_ink')
     roles = {}
     if any(name not in fixed for name in flag_roles):
         roles.update(sample_flag_colors(flagged, rng, design=design,
             mode_weights=policy['flag_color_mode_weights'],
-            outline_mode_weights=policy['outline_flag_color_mode_weights'],
             perturbation=policy['color_perturbation']))
     mine_body = fixed.get('mine_body')
     if mine_body is None:
@@ -461,9 +457,6 @@ def sample_appearance(rng, policy, *, split, cell_size, zoom=1., faces=None):
                                  or flag_design is not None or style == 'windows7')
                             and (not key.startswith('mine_') or key in ('mine_design', 'mine_variant')
                                  or mine_design is not None)
-                            and (key != 'flag_base' or flag_design == 'classic'
-                                 or (flag_design is None and style == 'windows7'))
-                            and (key != 'mine_stroke_width' or mine_design in mine.STROKED_MINE_DESIGNS)
                             and (key != "palette_override" or key not in result)}))
     GameAppearance.model_validate(result)
     return result

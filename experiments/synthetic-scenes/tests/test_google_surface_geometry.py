@@ -124,7 +124,7 @@ def test_symbols_and_custom_transforms_preserve_annotations():
     game = generate_game(rows=2, columns=3, mine_count=1, status='new', seed=42)
     cells = np.array([[CellState.FLAG, CellState.ONE, CellState.MINE],
                       [CellState.HIDDEN, CellState.TWO, CellState.QUESTION_MARK]])
-    options = dict(style='google', visible_cells=cells, flag_design='classic', mine_design='naval',
+    options = dict(style='google', visible_cells=cells, flag_design='classic', mine_design='classic',
                    font_sx=.9, flag_rotation=7., mine_rotation=5.)
     baseline, reference = render_board(game, google_boundary_mode='none', **options)
     image, result = render_board(game, google_boundary_mode='covered', **options)

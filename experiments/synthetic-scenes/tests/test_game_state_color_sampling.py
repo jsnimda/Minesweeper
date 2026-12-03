@@ -135,7 +135,7 @@ def test_unmodified_default_and_custom_digit_seven_fallback(style, monkeypatch):
 
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
-@pytest.mark.parametrize('design', ['naval', 'rounded_spikes', 'cartoon_bomb', 'circle', 'outline', 'gear', 'shaded', 'flower'])
+@pytest.mark.parametrize('design', ['classic', 'circle', 'shaded', 'flower', 'cartoon_bomb'])
 def test_explosion_renderer_geometry_and_default(style, design):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper.board import CellState, generate_game
@@ -190,7 +190,7 @@ def test_wrong_flag_cross_geometry_and_order(monkeypatch):
 
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
-@pytest.mark.parametrize('design', ['naval', 'rounded_spikes', 'cartoon_bomb', 'circle', 'outline', 'gear', 'shaded', 'flower'])
+@pytest.mark.parametrize('design', ['classic', 'circle', 'shaded', 'flower', 'cartoon_bomb'])
 def test_wrong_flag_renderer_geometry_and_defaults(style, design):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper.board import CellState, generate_game
@@ -212,8 +212,8 @@ def test_wrong_flag_renderer_geometry_and_defaults(style, design):
 
 
 @pytest.mark.parametrize('flag_design,mine_design', [
-    (None, None), ('classic', 'naval'), ('triangular', 'naval'), ('rectangular', 'naval'),
-    ('swallowtail', 'naval'), ('waving', 'shaded'), ('outline', 'naval'),
+    (None, None), ('classic', 'classic'), ('triangular', 'classic'), ('rectangular', 'classic'),
+    ('swallowtail', 'classic'), ('waving', 'shaded'),
 ])
 def test_windows7_flag_over_mine_rendering_contract(monkeypatch, flag_design, mine_design):
     pytest.importorskip('skia')
@@ -280,20 +280,6 @@ def test_windows7_flag_over_mine_rendering_contract(monkeypatch, flag_design, mi
     assert mine_metadata['opened_surfaces'][position[0]][position[1]]
 
 
-def test_windows7_default_flag_uses_independent_classic_without_backing(monkeypatch):
-    pytest.importorskip('skia')
-    from synthetic_scenes.minesweeper import symbols
-    calls = []
-    monkeypatch.setattr(symbols, 'flag', lambda *args, **kwargs: pytest.fail('legacy backing used'))
-    monkeypatch.setattr(symbols, 'draw_independent_flag', lambda *args, **kwargs: calls.append((args, kwargs)))
-    symbols.draw_flag(None, 10, 20, 40, 'windows7', fill='#112233', ink='#445566')
-    assert len(calls) == 1
-    args, options = calls[0]
-    assert args[1:] == (10, 20, 40, 40, 'classic')
-    assert options['fill'] == '#112233' and options['ink'] == '#445566'
-    assert options['base'] == 'trapezium' and options['scale'] == .62
-
-
 def test_windows7_default_flag_matches_explicit_classic():
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper.board import CellState, generate_game
@@ -303,7 +289,7 @@ def test_windows7_default_flag_matches_explicit_classic():
     default, before = render_board(game, style='windows7', visible_cells=cells)
     explicit, after = render_board(game, style='windows7', visible_cells=cells, flag_design='classic')
     assert default.tobytes() == explicit.tobytes()
-    assert before == after
+    assert before['cell_states'] == after['cell_states']
 
 
 def test_special_states_reuse_finalized_mine_body(monkeypatch):

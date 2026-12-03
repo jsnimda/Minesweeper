@@ -15,7 +15,6 @@ from synthetic_scenes.minesweeper.palette import BoardPalette
 def test_default_policy_reuses_symbol_color_weights():
     policy = sampling.resolve_appearance_policy()
     assert policy['flag_color_mode_weights'] == flag.FLAG_COLOR_MODE_WEIGHTS
-    assert policy['outline_flag_color_mode_weights'] == flag.OUTLINE_FLAG_COLOR_MODE_WEIGHTS
     assert policy['mine_color_mode_weights'] == mine.MINE_COLOR_MODE_WEIGHTS
     assert policy['question_mark_color_mode_weights'] == state.QUESTION_MARK_COLOR_MODE_WEIGHTS
     assert policy['exploded_color_mode_weights'] == state.EXPLODED_COLOR_MODE_WEIGHTS
@@ -24,7 +23,7 @@ def test_default_policy_reuses_symbol_color_weights():
 
 def test_symbol_policies_use_seeded_rng_and_shared_perturbation():
     options = {'flag_color_mode_weights': {'monochrome': 1},
-        'outline_flag_color_mode_weights': {'custom': 1}, 'mine_color_mode_weights': {'custom': 1},
+        'mine_color_mode_weights': {'custom': 1},
         'question_mark_color_mode_weights': {'custom': 1}, 'exploded_color_mode_weights': {'custom': 1},
         'wrong_flag_cross_color_mode_weights': {'custom': 1}, 'color_perturbation': {'probability': 0.}}
     before = deepcopy(options)
@@ -32,10 +31,7 @@ def test_symbol_policies_use_seeded_rng_and_shared_perturbation():
     def draw(rng):
         perturb = policy['color_perturbation']
         normal = flag.sample_flag_colors('#ffffff', rng, mode_weights=policy['flag_color_mode_weights'],
-            outline_mode_weights=policy['outline_flag_color_mode_weights'], perturbation=perturb)
-        outline = flag.sample_flag_colors('#ffffff', rng, design='outline',
-            mode_weights=policy['flag_color_mode_weights'],
-            outline_mode_weights=policy['outline_flag_color_mode_weights'], perturbation=perturb)
+            perturbation=perturb)
         body = mine.sample_mine_color('#ffffff', rng, mode_weights=policy['mine_color_mode_weights'], perturbation=perturb)
         question = state.sample_question_mark_color('#ffffff', rng,
             mode_weights=policy['question_mark_color_mode_weights'], perturbation=perturb)
@@ -43,12 +39,12 @@ def test_symbol_policies_use_seeded_rng_and_shared_perturbation():
             perturbation=perturb)
         cross = state.sample_wrong_flag_cross(rng, mode_weights=policy['wrong_flag_cross_color_mode_weights'],
             perturbation=perturb)
-        return normal, outline, body, question, explosion, cross
+        return normal, body, question, explosion, cross
     first, second = random.Random(12), random.Random(12)
-    normal, outline, body, question, explosion, cross = draw(first)
-    assert (normal, outline, body, question, explosion, cross) == draw(second)
+    normal, body, question, explosion, cross = draw(first)
+    assert (normal, body, question, explosion, cross) == draw(second)
     assert first.getstate() == second.getstate() and options == before
-    assert normal['flag_fill'] == normal['flag_ink'] and set(outline) == {'flag_ink'}
+    assert normal['flag_fill'] == normal['flag_ink']
     assert relative_luminance(body) <= .08 and relative_luminance(question) <= .08
     assert relative_luminance(explosion) >= .65
 
@@ -73,12 +69,12 @@ def test_symbol_dependencies_and_partial_overrides(monkeypatch):
     monkeypatch.setattr(sampling, 'sample_wrong_flag_cross', lambda *args, **kwargs: '#ff0000')
     monkeypatch.setattr(sampling, 'sample_digit_palette', lambda *args, **kwargs: ('#000000',) * 8)
     fixed = {'covered': '#102030', 'revealed': '#abcdef', 'mine_body': '#334455'}
-    overrides = {'palette_override': fixed, 'flag_design': 'outline'}
+    overrides = {'palette_override': fixed, 'flag_design': 'waving'}
     policy = sampling.resolve_appearance_policy({'overrides': overrides})
     appearance = {'style': 'microsoft', 'theme': 'default', 'flag_design': 'classic'}
     result = sampling._colors(random.Random(3), appearance, overrides, policy)['palette_override']
     expected_flag = sampling.microsoft_palette(BoardPalette.model_validate(fixed))['flag_center']
-    assert seen == {'flag': (expected_flag, 'outline'), 'explosion': '#334455', 'question': '#102030'}
+    assert seen == {'flag': (expected_flag, 'waving'), 'explosion': '#334455', 'question': '#102030'}
     assert result['mine_body'] == '#334455' and result['flag_ink'] == '#222222'
 
 

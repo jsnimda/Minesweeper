@@ -1,72 +1,123 @@
-"""Procedural symbols; no original sprite assets are embedded."""
+"""Canonical cell-relative symbol geometry for native and independent designs."""
 
 import math
+from contextlib import contextmanager
 
 import skia
 
 from .drawing import circle, color, flag, line, mine, mix, polygon, rounded_rect
-from .flag_palettes import CLASSIC_FLAG, GOOGLE_FLAG, MICROSOFT_FLAG
+from .flag_palettes import CLASSIC_FLAG, GOOGLE_FLAG, MICROSOFT_FLAG, SWALLOWTAIL_FLAG, WAVING_FLAG, INDEPENDENT_FLAG
 from .mine_colors import (
-    CLASSIC_MINE_BODY, MICROSOFT_MINE_BODY, GOOGLE_MINE_BODY, METAL_MINE_BODY,
-    MINE_DECORATIVE_MIX, shaded_mine_colors, legacy_metal_colors,
+    CLASSIC_MINE_BODY, MICROSOFT_MINE_BODY, GOOGLE_MINE_BODY,
+    MINE_DECORATIVE_MIX, shaded_mine_colors,
 )
-from .independent_symbols import draw_flower, draw_independent_flag, draw_independent_mine
+from .independent_symbols import draw_cartoon_bomb, draw_flower
+
+
+@contextmanager
+def _transform(canvas, x, y, size, pitch, scale, sx, sy, flip, dx, dy, rotation):
+    canvas.save()
+    try:
+        canvas.translate(x + size / 2 + dx * pitch, y + size / 2 + dy * pitch)
+        canvas.rotate(rotation)
+        canvas.scale(scale * sx * (-1 if flip else 1), scale * sy)
+        canvas.translate(-size / 2, -size / 2)
+        yield
+    finally:
+        canvas.restore()
 
 
 def draw_flag(canvas, x, y, size, style, *, fill=None, ink=None, design=None,
-              base="trapezium", stroke_width=5 / 96, scale=.62, sx=1.0, sy=1.0,
-              flip=False, dx=0.0, dy=0.0, rotation=0.0, pitch=None):
-    if design is not None or style == 'windows7':
-        design = design or 'classic'
-        draw_independent_flag(
-            canvas, x, y, size, size if pitch is None else pitch, design,
-            base=base, stroke_width=stroke_width, fill=fill, ink=ink,
-            scale=scale, sx=sx, sy=sy, flip=flip, dx=dx, dy=dy, rotation=rotation,
-        )
-        return
-
-    if style == 'classic':
-        flag(canvas, x, y, size, fill=fill or CLASSIC_FLAG[0], ink=ink or CLASSIC_FLAG[1])
-        return
-
-    # Modern and Google use flat silhouettes, without a Classic bevel/base.
-    pole_color = ink or (GOOGLE_FLAG[1] if style == 'google' else MICROSOFT_FLAG[1])
-    line(canvas, (x+.39*size, y+.20*size),
-         (x+.39*size, y+.79*size), pole_color, .065*size)
-    banner = [(x+.39*size, y+.19*size), (x+.78*size, y+.32*size),
-              (x+.39*size, y+.48*size)]
-    polygon(canvas, banner, fill or (GOOGLE_FLAG[0] if style == 'google' else MICROSOFT_FLAG[0]))
-    if style == 'microsoft':
-        rounded_rect(canvas, x+.23*size, y+.73*size, .36*size,
-                     .08*size, .025*size, pole_color)
-
-
-def _metal_mine(canvas, x, y, size, body, *, independent=False):
-    cx, cy = x + size/2, y + size/2
-    if body is None:
-        spikes = '#68737d'
-        tones = ('#f6f7f8', METAL_MINE_BODY, '#333c44')
+              base=None, scale=1.0, sx=1.0, sy=1.0, flip=False,
+              dx=0.0, dy=0.0, rotation=0.0, pitch=None):
+    native = design is None
+    if native:
+        design = 'classic' if style in ('classic', 'windows7') else 'triangular'
+    if base is None:
+        base = 'trapezium' if design == 'classic' else ('rounded' if native and style == 'microsoft' else 'none')
+    if design == 'classic':
+        if base not in ('trapezium', 'stepped'):
+            raise ValueError(f'Invalid Classic flag base: {base}')
+        fill = fill or CLASSIC_FLAG[0]
+        ink = ink or CLASSIC_FLAG[1]
     else:
-        if independent:
-            spikes, tones = body, shaded_mine_colors(body)
+        if design not in ('triangular', 'rectangular', 'swallowtail', 'waving'):
+            raise ValueError(f'Unknown flag design: {design}')
+        if base not in ('none', 'rounded'):
+            raise ValueError(f'Invalid modern flag base: {base}')
+        palette = (GOOGLE_FLAG if native and style == 'google' else MICROSOFT_FLAG if native
+                   else SWALLOWTAIL_FLAG if design == 'swallowtail' else WAVING_FLAG if design == 'waving'
+                   else INDEPENDENT_FLAG)
+        fill, ink = fill or palette[0], ink or palette[1]
+    with _transform(canvas, x, y, size, size if pitch is None else pitch,
+                    scale, sx, sy, flip, dx, dy, rotation):
+        if design == 'classic':
+            flag(canvas, 0, 0, size, fill=fill, ink=ink, base=base)
+            return
+        line(canvas, (.39*size, .20*size), (.39*size, .79*size), ink, .065*size)
+        if design == 'triangular':
+            points = ((.39, .19), (.78, .32), (.39, .48))
+        elif design == 'rectangular':
+            points = ((.39, .19), (.78, .19), (.78, .48), (.39, .48))
+        elif design == 'swallowtail':
+            points = ((.39, .19), (.78, .19), (.65, .335), (.78, .48), (.39, .48))
         else:
-            spikes, tones = legacy_metal_colors(body)
-    for index in range(10):
-        angle = index * math.tau / 10
-        points = []
-        for radius, offset in ((.19, -.17), (.38, 0), (.19, .17)):
-            points.append((cx + radius*size*math.cos(angle+offset),
-                           cy + radius*size*math.sin(angle+offset)))
-        polygon(canvas, points, spikes)
-    paint = skia.Paint(AntiAlias=True)
-    paint.setShader(skia.GradientShader.MakeRadial(
-        skia.Point(cx-.09*size, cy-.10*size), .37*size,
-        [color(tone) for tone in tones],
-        [0., .48, 1.],
+            path = skia.Path()
+            path.moveTo(37.44/96*size, 21.16/96*size)
+            path.quadTo(47/96*size, 12.40/96*size, 56/96*size, 21.16/96*size)
+            path.quadTo(65/96*size, 29.92/96*size, 74.88/96*size, 21.16/96*size)
+            path.lineTo(74.88/96*size, 43.16/96*size)
+            path.quadTo(65/96*size, 51.92/96*size, 56/96*size, 43.16/96*size)
+            path.quadTo(47/96*size, 34.40/96*size, 37.44/96*size, 43.16/96*size)
+            path.close()
+            canvas.drawPath(path, skia.Paint(Color=color(fill), AntiAlias=True))
+            points = None
+        if points is not None:
+            polygon(canvas, [(a*size, b*size) for a, b in points], fill)
+        if base == 'rounded':
+            rounded_rect(canvas, .23*size, .73*size, .36*size, .08*size, .025*size, ink)
+
+
+def _metal_mine(canvas, x, y, size, body):
+    """Draw the shared glossy sphere and eight spikes in cell-relative units."""
+    cx, cy = x + size/2, y + size/2
+    unit = size / 96
+    spike_color, tones = shaded_mine_colors(body)
+    for index in range(8):
+        angle = index * math.tau / 8
+        cosine, sine = math.cos(angle), math.sin(angle)
+        points = [
+            (cx + (px*cosine - py*sine)*unit, cy + (px*sine + py*cosine)*unit)
+            for px, py in ((-5, -19), (0, -37), (5, -19))
+        ]
+        polygon(canvas, points, spike_color)
+
+    radius = 25 * unit
+    body_paint = skia.Paint(AntiAlias=True)
+    body_paint.setShader(skia.GradientShader.MakeRadial(
+        skia.Point(cx - 6*unit, cy - 12.5*unit), 40*unit,
+        [color(tone) for tone in tones], [0., .40, .75, 1.],
     ))
-    canvas.drawCircle(cx, cy, .245*size, paint)
-    circle(canvas, cx-.09*size, cy-.10*size, .045*size,
-           mix(body, '#ffffff', MINE_DECORATIVE_MIX) if independent and body is not None else '#ffffff')
+    canvas.drawCircle(cx, cy, radius, body_paint)
+
+    # Clip before rotating so the white highlight cannot extend outside the sphere.
+    canvas.save()
+    try:
+        clip = skia.Path()
+        clip.addCircle(cx, cy, radius)
+        canvas.clipPath(clip, doAntiAlias=True)
+        canvas.translate(cx - 3*unit, cy - 13*unit)
+        canvas.rotate(-15)
+        highlight = skia.Paint(AntiAlias=True)
+        highlight.setShader(skia.GradientShader.MakeLinear(
+            [skia.Point(0, -8*unit), skia.Point(0, 8*unit)],
+            [skia.ColorSetARGB(round(.95*255), 255, 255, 255),
+             skia.ColorSetARGB(round(.15*255), 255, 255, 255)],
+            [0., 1.],
+        ))
+        canvas.drawOval(skia.Rect.MakeLTRB(-17*unit, -8*unit, 17*unit, 8*unit), highlight)
+    finally:
+        canvas.restore()
 
 
 def _google_mine(canvas, x, y, size, body, *, independent=False):
@@ -76,24 +127,28 @@ def _google_mine(canvas, x, y, size, body, *, independent=False):
 
 
 def draw_mine(canvas, x, y, size, style, variant="classic", *, body=None, design=None,
-              stroke_width=4 / 96, scale=.72, sx=1.0, sy=1.0, flip=False,
-              dx=0.0, dy=0.0, rotation=0.0, pitch=None):
-    if design is not None:
-        draw_independent_mine(
-            canvas, x, y, size, size if pitch is None else pitch, design,
-            stroke_width=stroke_width, body=body, scale=scale, sx=sx, sy=sy,
-            flip=flip, dx=dx, dy=dy, rotation=rotation,
-        )
-        return
-
-    if style == 'windows7':
-        if variant == 'flower':
-            draw_flower(canvas, x, y, size, body)
+              scale=1.0, sx=1.0, sy=1.0, flip=False, dx=0.0, dy=0.0,
+              rotation=0.0, pitch=None):
+    native = design is None
+    if native:
+        if style == 'windows7':
+            design = 'flower' if variant == 'flower' else 'shaded'
+        elif style == 'google':
+            design = 'circle'
         else:
-            _metal_mine(canvas, x, y, size, body)
-    elif style == 'google':
-        _google_mine(canvas, x, y, size, body)
-    elif style == 'microsoft':
-        mine(canvas, x, y, size, fill=body or MICROSOFT_MINE_BODY)
-    else:
-        mine(canvas, x, y, size, fill=body or CLASSIC_MINE_BODY)
+            design = 'classic'
+    if design not in ('classic', 'circle', 'shaded', 'flower', 'cartoon_bomb'):
+        raise ValueError(f'Unknown mine design: {design}')
+    with _transform(canvas, x, y, size, size if pitch is None else pitch,
+                    scale, sx, sy, flip, dx, dy, rotation):
+        if design == 'classic':
+            default = MICROSOFT_MINE_BODY if native and style == 'microsoft' else CLASSIC_MINE_BODY
+            mine(canvas, 0, 0, size, fill=body or default)
+        elif design == 'circle':
+            _google_mine(canvas, 0, 0, size, body, independent=not native)
+        elif design == 'shaded':
+            _metal_mine(canvas, 0, 0, size, body)
+        elif design == 'flower':
+            draw_flower(canvas, 0, 0, size, body)
+        else:
+            draw_cartoon_bomb(canvas, 0, 0, size, body)

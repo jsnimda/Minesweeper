@@ -223,7 +223,7 @@ def test_surface_and_independent_content_share_cell_transform(monkeypatch):
     monkeypatch.setattr(microsoft, 'draw_elevation_outline', record_outline)
     _, meta = render_board(game, style='microsoft', cell_size=32, visible_cells=cells,
                            microsoft_elevation=True, microsoft_elevation_ratio=.08,
-                           flag_design='classic', mine_design='naval', font_sx=.9)
+                           flag_design='classic', mine_design='classic', font_sx=.9)
     for row in range(2):
         for col in range(3):
             opened = meta['opened_surfaces'][row][col]
@@ -267,7 +267,7 @@ def test_independent_content_uses_unchanged_positions(monkeypatch):
         return original(*args, **kwargs)
     monkeypatch.setattr(renderer, '_draw_content', record)
     options = dict(style='microsoft', visible_cells=cells, flag_design='classic',
-                   mine_design='naval', font_sx=.9, microsoft_gap_ratio=.2)
+                   mine_design='classic', font_sx=.9, microsoft_gap_ratio=.2)
     baseline, reference = render_board(game, **options)
     baseline_calls = calls[:]
     calls.clear()
@@ -325,7 +325,7 @@ def test_sampled_palette_preserves_geometry_and_content(elevated, covered, revea
     primary = BoardPalette(covered=covered, revealed=revealed, flag_fill='#123456')
     palette = primary
     options = dict(style='microsoft', visible_cells=cells, microsoft_elevation=elevated,
-                   flag_design='classic', mine_design='naval')
+                   flag_design='classic', mine_design='classic')
     baseline, old = render_board(game, palette_override=primary, **options)
     original = renderer._draw_content
     states = []

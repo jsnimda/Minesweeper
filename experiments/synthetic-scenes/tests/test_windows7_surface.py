@@ -114,7 +114,7 @@ def test_board_relative_lighting_scales_with_dimensions(style):
 @pytest.mark.parametrize('style', LIGHTS)
 def test_render_styles_preserve_geometry_and_content(monkeypatch, style):
     game = generate_game(status='lost', progress=.85, seed=42)
-    options = {'flag_design': 'classic', 'mine_design': 'naval', 'font_sx': .9}
+    options = {'flag_design': 'classic', 'mine_design': 'classic', 'font_sx': .9}
     baseline, reference = renderer.render_board(game, style='windows7', **options)
     states = []
     original = renderer._draw_content
@@ -181,7 +181,7 @@ def test_sampled_palette_preserves_geometry_and_content(lighting_style, covered_
     primary = BoardPalette(covered='#607080', revealed='#c0d0e0', flag_fill='#123456')
     palette = primary
     options = {'windows7_lighting_style': lighting_style, 'windows7_covered_shadow': covered_shadow,
-               'flag_design': 'classic', 'mine_design': 'naval'}
+               'flag_design': 'classic', 'mine_design': 'classic'}
     baseline, old = renderer.render_board(game, style='windows7', palette_override=primary, **options)
     states = []
     original = renderer._draw_content

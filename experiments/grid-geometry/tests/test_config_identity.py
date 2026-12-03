@@ -30,10 +30,10 @@ def test_font_pool_overrides_are_recorded_in_effective_policy():
 
 
 def test_symbol_policy_overrides_are_recorded():
-    config = GenerationConfig(appearance={'mine_design_weights': {'outline': 1},
-        'mine_stroke_width_range': (.04, .05)})
-    assert asdict(config)['appearance']['mine_design_weights'] == {'outline': 1}
-    assert asdict(config)['appearance']['mine_stroke_width_range'] == (.04, .05)
+    config = GenerationConfig(appearance={'mine_design_weights': {'classic': 1},
+        'mine_scale_range': (.75, 1.25)})
+    assert asdict(config)['appearance']['mine_design_weights'] == {'classic': 1}
+    assert asdict(config)['appearance']['mine_scale_range'] == (.75, 1.25)
 
 
 def test_color_policy_overrides_are_recorded():

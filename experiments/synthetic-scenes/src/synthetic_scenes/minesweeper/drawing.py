@@ -101,19 +101,28 @@ def font_text(canvas, value, cx, cy, font, fill, cell_size,
         canvas.restore()
 
 
-def flag(canvas, x, y, s, fill=CLASSIC_FLAG[0], ink=CLASSIC_FLAG[1]):
+def flag(canvas, x, y, s, fill=CLASSIC_FLAG[0], ink=CLASSIC_FLAG[1], *, base="trapezium"):
     pole = [(x + .53*s, y + .22*s), (x + .53*s, y + .77*s)]
     banner = [
         (x + .53*s, y + .19*s),
         (x + .20*s, y + .36*s),
         (x + .53*s, y + .48*s),
     ]
-    base = [
+    trapezium = [
         (x + .42*s, y + .68*s),
         (x + .64*s, y + .68*s),
         (x + .75*s, y + .79*s),
         (x + .30*s, y + .79*s),
     ]
+    if base == "stepped":
+        base = [(x + a*s, y + b*s) for a, b in (
+            (.42, .66), (.64, .66), (.64, .72), (.75, .72),
+            (.75, .79), (.30, .79), (.30, .72), (.42, .72),
+        )]
+    elif base == "trapezium":
+        base = trapezium
+    else:
+        raise ValueError(f"Unknown Classic flag base: {base}")
     line(canvas, *pole, ink, .055*s)
     polygon(canvas, banner, fill)
     polygon(canvas, base, ink)

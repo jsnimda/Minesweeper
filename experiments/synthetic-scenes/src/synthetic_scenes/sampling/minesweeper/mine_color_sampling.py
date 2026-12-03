@@ -13,7 +13,7 @@ MINE_COLOR_MODE_WEIGHTS = {'conventional': 0.50, 'custom': 0.50}
 # Sampling-only sources; legacy renderer references remain in mine_colors.
 DARK_CONVENTIONAL_MINE_COLORS = ('#202020', '#49515b', '#414141', '#222222', '#26313a', '#333333')
 LIGHT_CONVENTIONAL_MINE_COLORS = ('#ffffff', '#eeeeee', '#dcdcdc', '#dfe3e8')
-MINE_DESIGNS = ('naval', 'rounded_spikes', 'cartoon_bomb', 'circle', 'outline', 'gear', 'shaded', 'flower')
+MINE_DESIGNS = ('classic', 'circle', 'shaded', 'flower', 'cartoon_bomb')
 
 
 def sample_mine_color(revealed_color: str, rng: Random, *, mode_weights=None, perturbation=None) -> str:

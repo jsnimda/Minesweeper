@@ -143,7 +143,7 @@ def test_rounded_panel_uses_custom_pitch_for_counter_capacity():
 
 def test_rounded_radius_and_independent_content_preserve_annotations():
     game, cells = fixture()
-    options = dict(style='rounded', visible_cells=cells, flag_design='classic', mine_design='naval',
+    options = dict(style='rounded', visible_cells=cells, flag_design='classic', mine_design='classic',
                    font_sx=.9, flag_rotation=7., mine_rotation=5.)
     image, reference = render_board(game, **options)
     changed, result = render_board(game, rounded_radius_ratio=.25, **options)

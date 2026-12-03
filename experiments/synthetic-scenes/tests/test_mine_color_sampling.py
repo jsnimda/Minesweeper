@@ -11,14 +11,14 @@ from synthetic_scenes.sampling.minesweeper.mine_color_sampling import (
     MINE_DESIGNS, sample_mine_color,
 )
 from synthetic_scenes.minesweeper.mine_colors import (
-    CONVENTIONAL_MINE_COLORS, MINE_DECORATIVE_MIX, mine_decorative_color, shaded_mine_colors, flower_petal_edge, legacy_metal_colors,
+    CONVENTIONAL_MINE_COLORS, MINE_DECORATIVE_MIX, shaded_mine_colors, flower_petal_edge,
 )
 
 
 def test_decorative_and_structural_derivations():
-    assert mine_decorative_color('#000000') == '#666666'
-    assert mine_decorative_color('#ffffff') == '#999999'  # Gear center remains contrast-based.
-    assert shaded_mine_colors('#808080') == ('#999999', '#808080', '#666666')
+    assert shaded_mine_colors(None) == ('#65717e', ('#c9d5df', '#8998a8', '#475564', '#252f3a'))
+    assert shaded_mine_colors('#8998a8') == shaded_mine_colors(None)
+    assert shaded_mine_colors('#808080')[1][1] == '#808080'
     assert flower_petal_edge('#808080') == '#646464'
     assert contrast_ratio('#000000', '#ffffff') == 21
 
@@ -26,7 +26,7 @@ def test_decorative_and_structural_derivations():
 
 def test_conventional_sources():
     assert MINE_COLOR_MODE_WEIGHTS == {'conventional': .5, 'custom': .5}
-    assert len(CONVENTIONAL_MINE_COLORS) == len({color.lower() for color in CONVENTIONAL_MINE_COLORS}) == 8
+    assert len(CONVENTIONAL_MINE_COLORS) == len({color.lower() for color in CONVENTIONAL_MINE_COLORS}) == 7
     assert len(DARK_CONVENTIONAL_MINE_COLORS) == 6 and len(LIGHT_CONVENTIONAL_MINE_COLORS) == 4
 
 
@@ -79,46 +79,6 @@ def test_mine_reproducibility_and_valid_rgb():
             assert re.fullmatch(r'#[0-9a-f]{6}', color)
 
 
-@pytest.mark.parametrize('design', ['naval', 'rounded_spikes', 'cartoon_bomb', 'outline', 'gear'])
-def test_independent_geometry_explicit_body_roles(design):
-    pytest.importorskip('skia')
-    from synthetic_scenes.minesweeper import independent_symbols
-    from synthetic_scenes.minesweeper.drawing import color
-
-    parts, _ = independent_symbols._mine_geometry(design, 5 / 96, '#447799')
-    colors = [paint.getColor() for _, paint in parts]
-    body = color('#447799')
-    glint = color(mix_rgb('#447799', '#ffffff', MINE_DECORATIVE_MIX))
-    gear_center = color(mine_decorative_color('#447799'))
-    if design == 'naval':
-        assert all(value == body for value in colors[:-1]) and colors[-1] == glint
-    elif design == 'rounded_spikes':
-        assert all(value == body for value in colors[:-1]) and colors[-1] == glint
-    elif design == 'cartoon_bomb':
-        assert colors[:3] == [body] * 3 and colors[-1] == glint
-        assert colors[3:5] == [color('#E88C11')] * 2
-    elif design == 'outline':
-        assert all(value == body for value in colors)
-    else:
-        assert colors == [body, gear_center]
-
-
-@pytest.mark.parametrize('design', ['naval', 'rounded_spikes', 'cartoon_bomb'])
-@pytest.mark.parametrize('body', ['#202020', '#808080', '#eeeeee', '#ffffff'])
-def test_independent_glint_mixes_toward_white(design, body):
-    pytest.importorskip('skia')
-    from synthetic_scenes.minesweeper import independent_symbols
-    from synthetic_scenes.minesweeper.drawing import color, mix
-
-    parts, _ = independent_symbols._mine_geometry(design, 5 / 96, body)
-    glint = mix(body, '#ffffff', 0.40)
-    assert parts[-1][1].getColor() == color(glint)
-    if body in ('#202020', '#808080'):
-        assert relative_luminance(glint) > relative_luminance(body)
-    if body == '#ffffff':
-        assert glint == '#ffffff'
-
-
 def test_circle_legacy_and_independent_glints(monkeypatch):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper import symbols
@@ -136,7 +96,7 @@ def test_circle_legacy_and_independent_glints(monkeypatch):
 
 
 @pytest.mark.parametrize('body', ['#202020', '#808080', '#eeeeee', '#ffffff'])
-def test_circle_and_shaded_glints_mix_toward_white(body, monkeypatch):
+def test_circle_glint_mixes_toward_white(body, monkeypatch):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper import symbols
     from synthetic_scenes.minesweeper.drawing import mix
@@ -151,12 +111,6 @@ def test_circle_and_shaded_glints_mix_toward_white(body, monkeypatch):
 
     symbols._google_mine(Canvas(), 0, 0, 32, body, independent=True)
     assert calls[-1] == mix(body, '#ffffff', 0.40)
-    calls.clear()
-    symbols._metal_mine(Canvas(), 0, 0, 32, body, independent=True)
-    assert calls[-1] == mix(body, '#ffffff', 0.40)
-    calls.clear()
-    symbols._metal_mine(Canvas(), 0, 0, 32, None)
-    assert calls[-1] == '#ffffff'
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
 @pytest.mark.parametrize('design', MINE_DESIGNS)

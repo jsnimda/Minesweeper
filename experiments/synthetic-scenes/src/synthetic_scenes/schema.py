@@ -130,10 +130,9 @@ class GameAppearance(SceneModel):
     rounded_radius_ratio: Annotated[StrictFloat, Field(gt=0, le=.5, allow_inf_nan=False)] = .12
     mine_variant: Literal['classic', 'flower'] = 'classic'
 
-    flag_design: Literal["classic", "triangular", "rectangular", "swallowtail", "waving", "outline"] | None = None
-    flag_base: Literal["trapezium", "stepped"] = "trapezium"
-    flag_stroke_width: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = 5 / 96
-    flag_scale: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = .62
+    flag_design: Literal["classic", "triangular", "rectangular", "swallowtail", "waving"] | None = None
+    flag_base: Literal["trapezium", "stepped", "none", "rounded"] | None = None
+    flag_scale: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = 1.0
     flag_sx: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = 1.0
     flag_sy: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = 1.0
     flag_flip: StrictBool = False
@@ -141,9 +140,8 @@ class GameAppearance(SceneModel):
     flag_dx: Annotated[StrictFloat, Field(allow_inf_nan=False)] = 0.0
     flag_dy: Annotated[StrictFloat, Field(allow_inf_nan=False)] = 0.0
 
-    mine_design: Literal["naval", "rounded_spikes", "cartoon_bomb", "circle", "outline", "gear", "shaded", "flower"] | None = None
-    mine_stroke_width: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = 4 / 96
-    mine_scale: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = .72
+    mine_design: Literal["classic", "circle", "shaded", "flower", "cartoon_bomb"] | None = None
+    mine_scale: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = 1.0
     mine_sx: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = 1.0
     mine_sy: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = 1.0
     mine_flip: StrictBool = False
@@ -178,6 +176,11 @@ class GameAppearance(SceneModel):
             raise ValueError(f'Unknown theme {self.theme!r} for {self.style}')
         if self.mine_variant == 'flower' and self.style != 'windows7':
             raise ValueError('Flower variant is only supported by windows7')
+        design = self.flag_design or ('classic' if self.style in ('classic', 'windows7') else 'triangular')
+        if self.flag_base is not None:
+            allowed = ('trapezium', 'stepped') if design == 'classic' else ('none', 'rounded')
+            if self.flag_base not in allowed:
+                raise ValueError(f'Invalid base {self.flag_base!r} for flag design {design!r}')
         if self.palette_override is not None:
             self.palette_override.validate_style(self.style)
         return self

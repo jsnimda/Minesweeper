@@ -149,9 +149,8 @@ def render_board(
     rounded_radius_ratio=.12,
     mine_variant='classic',
     flag_design=None,
-    flag_base="trapezium",
-    flag_stroke_width=5 / 96,
-    flag_scale=.62,
+    flag_base=None,
+    flag_scale=1.0,
     flag_sx=1.0,
     flag_sy=1.0,
     flag_flip=False,
@@ -159,8 +158,7 @@ def render_board(
     flag_dx=0.0,
     flag_dy=0.0,
     mine_design=None,
-    mine_stroke_width=4 / 96,
-    mine_scale=.72,
+    mine_scale=1.0,
     mine_sx=1.0,
     mine_sy=1.0,
     mine_flip=False,
@@ -264,14 +262,14 @@ def render_board(
     flag_options = {}
     if flag_design is not None or style == 'windows7':
         flag_options = dict(
-            design=flag_design or 'classic', base=flag_base, stroke_width=flag_stroke_width,
+            design=flag_design, base=flag_base,
             scale=flag_scale, sx=flag_sx, sy=flag_sy, flip=flag_flip,
             dx=flag_dx, dy=flag_dy, rotation=flag_rotation,
         )
     mine_options = {}
     if mine_design is not None:
         mine_options = dict(
-            design=mine_design, stroke_width=mine_stroke_width,
+            design=mine_design,
             scale=mine_scale, sx=mine_sx, sy=mine_sy, flip=mine_flip,
             dx=mine_dx, dy=mine_dy, rotation=mine_rotation,
         )
