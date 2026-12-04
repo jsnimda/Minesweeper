@@ -137,7 +137,7 @@ def test_irrelevant_visibility_and_hidden_dock_do_not_consume_draws(monkeypatch)
     assert first == second and first_rng.getstate() == second_rng.getstate()
 
 
-def test_visible_dock_precheck_and_renderer_receive_same_settings(monkeypatch):
+def test_visible_dock_precheck_and_renderer_receive_same_settings(monkeypatch, prepared_fonts):
     import synthetic_scenes.render as rendering
     c = sampler.SAMPLING_CONFIG
     monkeypatch.setitem(c, 'scene_mode', {'desktop': 1})
@@ -185,3 +185,45 @@ def test_global_display_override_with_custom_groups(monkeypatch):
     scene = sampler.sample_scene(22)
     assert scene['screen'] == {'width': 800, 'height': 600, 'scale': 1.5}
     assert scene == sampler.sample_scene(22)
+
+
+def test_batch_sampling_prepares_fonts_before_sampling(monkeypatch, font_faces):
+    calls = []
+    config = sampler.resolve_sampling({'scene_mode': {'grid': 1}})
+    monkeypatch.setattr(sampler, 'resolve_sampling', lambda: config)
+
+    def prepare(policy, splits):
+        calls.append(('prepare', splits))
+        return {'supported_bold': font_faces}
+
+    def sample(seed, *, config, faces):
+        calls.append(('sample', seed))
+        assert faces is font_faces
+        return {'seed': seed}
+
+    monkeypatch.setattr(sampler, 'prepare_fonts', prepare)
+    monkeypatch.setattr(sampler, 'sample_scene', sample)
+    assert sampler.sample_scenes(2, seed=12) == [{'seed': 12}, {'seed': 13}]
+    assert calls == [('prepare', ['train']), ('sample', 12), ('sample', 13)]
+    calls.clear()
+    assert sampler.sample_scenes(0) == []
+    assert calls == []
+
+
+def test_negative_only_batch_does_not_prepare_font_assets(monkeypatch):
+    config = sampler.resolve_sampling({'scene_mode': {'desktop': 1}, 'game_count': {0: 1}})
+    monkeypatch.setattr(sampler, 'resolve_sampling', lambda: config)
+    calls = []
+    monkeypatch.setattr(sampler, 'prepare_fonts', lambda policy, splits: calls.append(splits) or {'supported_bold': {}})
+    monkeypatch.setattr(sampler, 'sample_scene', lambda seed, **kwargs: {'seed': seed})
+    assert sampler.sample_scenes(1) == [{'seed': 42}]
+    assert calls == [[]]
+
+
+def test_desktop_font_preparation_includes_negative_only_scenes():
+    config = sampler.resolve_sampling({'scene_mode': {'desktop': 1}, 'game_count': {0: 1}})
+    assert generator._desktop_requested(config, [('train', 1)])
+    assert not generator._board_splits(config, [('train', 1)])
+    assert not generator._desktop_requested(config, [('train', 0)])
+    config = sampler.resolve_sampling({'scene_mode': {'grid': 1}})
+    assert not generator._desktop_requested(config, [('train', 1)])

@@ -21,6 +21,7 @@ def content(style):
 
 @pytest.mark.parametrize('style', STYLES)
 @pytest.mark.parametrize('mode', ['grid', 'game'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_measurement_matches_rendering_for_each_style(style, mode):
     spec = content(style)
     game = render.game_from_content(spec)
@@ -41,6 +42,7 @@ def test_logical_game_fields_are_forwarded_once(monkeypatch):
                           question_mark_count=1)]
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_measurement_derives_counter_once_from_logical_game(monkeypatch):
     spec = content('rounded')
     game = render.game_from_content(spec)
@@ -54,6 +56,7 @@ def test_measurement_derives_counter_once_from_logical_game(monkeypatch):
 
 
 @pytest.mark.parametrize('style', STYLES)
+@pytest.mark.usefixtures("prepared_fonts")
 def test_desktop_plan_uses_supplied_game_counter_and_elapsed(style, monkeypatch):
     spec = content(style)
     game = generate_game(rows=4, columns=5, mine_count=3, status='new', seed=4)
@@ -74,6 +77,7 @@ def test_desktop_plan_uses_supplied_game_counter_and_elapsed(style, monkeypatch)
 
 
 @pytest.mark.parametrize('style', STYLES)
+@pytest.mark.usefixtures("prepared_fonts")
 def test_desktop_scene_uses_same_plan_and_preserves_requested_appearance(style):
     spec = content(style)
     scene = {'mode': 'desktop', 'seed': 7, 'layout_seed': 5,
@@ -94,6 +98,7 @@ def test_desktop_scene_uses_same_plan_and_preserves_requested_appearance(style):
     assert board['requested_zoom'] == 1.25 and board['requested_display_scale'] == 1.5
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_fitting_reuses_one_game_and_leaves_input_unchanged_on_failure(monkeypatch):
     spec = content('rounded')
     actual_generate = render.game_from_content
@@ -115,6 +120,7 @@ def test_fitting_reuses_one_game_and_leaves_input_unchanged_on_failure(monkeypat
     assert not calls
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_fitting_finds_largest_size_with_custom_gap_and_padding():
     spec = content('microsoft')
     target = render.measure_content(spec, 16, 'game')

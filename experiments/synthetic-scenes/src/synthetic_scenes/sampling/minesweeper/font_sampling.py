@@ -8,9 +8,9 @@ FONT_CATEGORY_WEIGHTS = {
 }
 
 FONT_POOL_WEIGHTS = {
-    "training": {"training": 1.0},
-    "validation": {"training": 0.5, "validation": 0.5},
-    "test": {"training": 0.5, "test": 0.5},
+    "training": {"shared": 1.0, "training": 1.0},
+    "validation": {"validation": 1.0},
+    "test": {"test": 1.0},
 }
 
 FONT_BOLD_PROBABILITY = 0.5

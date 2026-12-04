@@ -54,6 +54,7 @@ def test_taskbar_hides_icons_before_squeezing_them():
                                           ('classic', 'default'), ('classic', 'light'),
                                           ('classic', 'dark')])
 @pytest.mark.parametrize('scale', [.75, 1., 1.25, 1.5, 2.])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_components_keep_physical_geometry(shell, style, scheme, scale):
     size = (800, 600)
     config = desktop(style, shell, scheme, '#AC4D72')
@@ -80,6 +81,7 @@ def test_components_keep_physical_geometry(shell, style, scheme, scale):
 @pytest.mark.parametrize('shell', ['taskbar', 'dock', 'top_panel'])
 @pytest.mark.parametrize('style', ['modern', 'classic'])
 @pytest.mark.parametrize('scale', [1., 2., 4., 10.])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_constrained_screens_render_without_invalid_geometry(shell, style, scale):
     size = (320, 240)
     config = desktop(style, shell, 'dark')
@@ -105,6 +107,7 @@ def test_narrow_panel_omits_labels_and_indicators(monkeypatch, shell):
     assert not indicators
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_classic_dark_taskbar_renders_a_distinct_surface():
     images = []
     for scheme in ('default', 'light', 'dark'):

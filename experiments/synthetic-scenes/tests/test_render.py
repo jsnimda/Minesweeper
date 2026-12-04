@@ -5,6 +5,7 @@ from synthetic_scenes.minesweeper.board import generate_game
 from synthetic_scenes.minesweeper.renderer import render_board, STYLES
 
 @pytest.mark.parametrize('style',STYLES)
+@pytest.mark.usefixtures("prepared_fonts")
 def test_render(style):
     image, meta = render_board(generate_game(status='active',progress=.4),style=style,cell_size=32)
     gap = {'classic': 0, 'windows7': 0, 'microsoft': 3, 'google': 0, 'flat': 0, 'rounded': 3}[style]
@@ -20,6 +21,7 @@ def test_render(style):
 
 @pytest.mark.parametrize('style', STYLES)
 @pytest.mark.parametrize('status', ['new', 'active', 'won', 'lost'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_game_region(style, status):
     from synthetic_scenes.minesweeper.renderer import render_game_region
 
@@ -46,6 +48,7 @@ def test_game_region(style, status):
 
 
 @pytest.mark.parametrize('style', STYLES)
+@pytest.mark.usefixtures("prepared_fonts")
 def test_game_region_cell_scale_and_narrow_layout(style):
     from synthetic_scenes.minesweeper.geometry import measure_game_region, measure_grid, region_layout
     from synthetic_scenes.minesweeper.renderer import render_game_region
@@ -91,6 +94,7 @@ def test_game_region_cell_scale_and_narrow_layout(style):
 
 
 @pytest.mark.parametrize('style', STYLES)
+@pytest.mark.usefixtures("prepared_fonts")
 def test_counter_capacity_uses_actual_cell_pitch(style):
     from synthetic_scenes.minesweeper.geometry import measure_grid, region_layout
 
@@ -117,6 +121,7 @@ def test_counter_capacity_uses_actual_cell_pitch(style):
     ('microsoft', 26, 154), ('google', 28, 40),
 ])
 @pytest.mark.parametrize('cell', [12, 24, 48])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_selected_ui_preserves_grid_and_measurements(style, control_height, region_height, cell):
     from synthetic_scenes.minesweeper.geometry import measure_game_region, measure_grid, region_layout
     from synthetic_scenes.minesweeper.renderer import render_game_region
@@ -154,6 +159,7 @@ def test_selected_ui_preserves_grid_and_measurements(style, control_height, regi
         assert layout['header'] == region_height
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_flower_variant():
     game = generate_game(status='lost', progress=.4, seed=42)
     classic, a = render_board(game, style='windows7')
@@ -167,6 +173,7 @@ def test_flower_variant():
 
 
 @pytest.mark.parametrize('style', [style for style in STYLES if style not in ('classic', 'microsoft', 'flat', 'rounded')])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_oversized_timer_saturates_inside_its_box(style):
     from synthetic_scenes.minesweeper.renderer import render_game_region
 
@@ -189,6 +196,7 @@ def test_oversized_timer_saturates_inside_its_box(style):
     assert not changed.any()
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_classic_oversized_timer_expands_and_preserves_grid():
     from synthetic_scenes.minesweeper.controls import _display_width
     from synthetic_scenes.minesweeper.geometry import measure_game_region

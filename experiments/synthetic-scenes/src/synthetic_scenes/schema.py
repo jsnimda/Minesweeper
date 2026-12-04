@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, Stri
 
 from .minesweeper.geometry import validate_region_padding_scale, validate_zoom
 from .minesweeper.palette import BoardPalette, RGB
+from .minesweeper.native_fonts import NATIVE_FONT_DEFAULTS, resolve_native_font
 
 
 Seed = StrictInt | StrictFloat | StrictStr | bytes | bytearray | None
@@ -101,9 +102,9 @@ class GameAppearance(SceneModel):
     def check_zoom(cls, value):
         return validate_zoom(value)
 
-    font_family: StrictStr = 'Arial'
-    font_scale: Annotated[StrictFloat, Field(ge=.3, le=.9)] = .72
-    bold: StrictBool = True
+    font_family: StrictStr | None = None
+    font_scale: Annotated[StrictFloat, Field(ge=.3, le=.9)] | None = None
+    bold: StrictBool | None = None
     font_sx: StrictFloat = 1.0
     font_sy: StrictFloat = 1.0
     font_dx: StrictFloat = 0.0
@@ -148,6 +149,20 @@ class GameAppearance(SceneModel):
     mine_rotation: Annotated[StrictFloat, Field(allow_inf_nan=False)] = 0.0
     mine_dx: Annotated[StrictFloat, Field(allow_inf_nan=False)] = 0.0
     mine_dy: Annotated[StrictFloat, Field(allow_inf_nan=False)] = 0.0
+
+    @model_validator(mode='before')
+    @classmethod
+    def resolve_font_defaults(cls, value):
+        if isinstance(value, dict):
+            style = value.get('style', 'classic')
+            if isinstance(style, str) and style in NATIVE_FONT_DEFAULTS:
+                value = dict(value)
+                resolved = resolve_native_font(
+                    style, font_family=value.get('font_family'),
+                    bold=value.get('bold'), font_scale=value.get('font_scale'),
+                )
+                value.update(resolved)
+        return value
 
     @field_validator('digit_palette')
     @classmethod

@@ -28,6 +28,7 @@ def test_invalid_padding_scale(value):
 
 
 @pytest.mark.parametrize("style", STYLES)
+@pytest.mark.usefixtures("prepared_fonts")
 def test_defaults_and_board_independence(style):
     game = generate_game(rows=3, columns=3, mine_count=1, status="new", seed=42)
     base, meta = render_game_region(game, style=style, cell_size=24)
@@ -41,7 +42,9 @@ def test_defaults_and_board_independence(style):
 @pytest.mark.parametrize("style,nominal", [("classic", 6), ("windows7", 16),
                                             ("microsoft", 16), ("rounded", 12)])
 @pytest.mark.parametrize("scale,zoom", [(0.5, 1.0), (1.0, 1.0), (2.0, 1.0), (.75, 1.25)])
-def test_layout_padding_and_measurement(style, nominal, scale, zoom):
+def test_layout_padding_and_measurement(style, nominal, scale, zoom, request):
+    if style != "classic":
+        request.getfixturevalue("prepared_fonts")
     size = max(8, round(24 * zoom))
     grid = measure_grid(9, 9, style, 24, zoom)
     layout = region_layout(grid, style, size, zoom, region_padding_scale=scale)
@@ -65,6 +68,7 @@ def test_layout_padding_and_measurement(style, nominal, scale, zoom):
 
 
 @pytest.mark.parametrize("style", ["google", "flat"])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_flush_styles_are_exact_noops(style):
     game = generate_game(rows=2, columns=2, mine_count=1, status="new", seed=42)
     images = [render_game_region(game, style=style, cell_size=8, region_padding_scale=value)
@@ -75,6 +79,7 @@ def test_flush_styles_are_exact_noops(style):
 
 
 @pytest.mark.parametrize("style", STYLES)
+@pytest.mark.usefixtures("prepared_fonts")
 def test_geometry_and_custom_background(style):
     game = generate_game(rows=4, columns=5, mine_count=2, status="new", seed=42)
     options = dict(style=style, cell_size=24, zoom=1.25,
@@ -93,6 +98,7 @@ def test_geometry_and_custom_background(style):
         assert first.getpixel((0, 0)) == second.getpixel((0, 0)) == (128, 152, 175)
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_microsoft_fixed_sidebar_and_height():
     for grid in ((80, 80), (80, 400)):
         small = region_layout(grid, "microsoft", 24, region_padding_scale=.5)
@@ -107,6 +113,7 @@ def test_microsoft_fixed_sidebar_and_height():
 
 
 @pytest.mark.parametrize("style", STYLES)
+@pytest.mark.usefixtures("prepared_fonts")
 def test_narrow_board_control_capacity(style):
     layout = region_layout((24, 24), style, 8, remaining=-1234567, elapsed=1234567,
                            region_padding_scale=2.)
@@ -119,6 +126,7 @@ def test_narrow_board_control_capacity(style):
 
 @pytest.mark.parametrize("mode", ["grid", "game", "desktop"])
 @pytest.mark.parametrize("style", ["classic", "microsoft", "rounded"])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_scene_forwarding_and_desktop_fitting(mode, style):
     request = {"mode": mode, "seed": 7, "windows": [{"type": "minesweeper", "content": {
         "rows": 4, "columns": 5, "mine_count": 1, "status": "new", "progress": 0., "seed": 4,
@@ -146,6 +154,7 @@ def test_scene_forwarding_and_desktop_fitting(mode, style):
 
 @pytest.mark.parametrize("style", ["microsoft", "rounded"])
 @pytest.mark.parametrize("scale", [.5, 2.0])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_padding_preserves_inherited_gap_background(style, scale):
     import skia
     from synthetic_scenes.image_conversion import image_to_pillow
@@ -172,6 +181,7 @@ def test_padding_preserves_inherited_gap_background(style, scale):
     assert meta == other and image.size == different.size
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_desktop_fitting_uses_custom_padding():
     from synthetic_scenes.desktop_rendering.generic_window import window_geometry
     from synthetic_scenes.desktop_rendering.screenshot import _work_area

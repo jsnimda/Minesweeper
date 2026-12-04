@@ -78,6 +78,7 @@ def test_one_safe_cell_rejected_for_unfinished_targeted_game(status):
 
 
 @pytest.mark.parametrize('mode', ['game', 'grid', 'desktop'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_targeted_scene_annotations(mode):
     request = scene(mode)
     content = request['windows'][0]['content']
@@ -100,6 +101,7 @@ def test_targeted_scene_annotations(mode):
     assert request == original and resolved['windows'] == original['windows']
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_multiple_independent_games():
     request = scene('desktop')
     first = request['windows'][0]['content']
@@ -125,6 +127,7 @@ def test_infeasible_target_does_not_fall_back():
         render_scene(request)
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_explicit_normal_is_identical_to_omitted_defaults():
     omitted = scene('game')
     explicit = deepcopy(omitted)

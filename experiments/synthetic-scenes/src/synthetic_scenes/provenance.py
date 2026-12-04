@@ -83,7 +83,7 @@ def asset_inventory(assets):
 
 def run_provenance(anchor, experiment):
     return {'source': source_state(anchor, experiment), 'environment': environment_state(experiment),
-            'fonts': {'resolution': 'system font matching; exact resolved fonts not recorded'}}
+            'fonts': {'resolution': 'local font assets; prepared faces recorded by dataset generation'}}
 
 
 def canonical_fingerprint(value):

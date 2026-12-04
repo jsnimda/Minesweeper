@@ -30,6 +30,7 @@ def patterned(size):
 @pytest.mark.parametrize('scale', [.75, 1., 1.25, 1.5, 2.])
 @pytest.mark.parametrize('menu', [(), ('File', 'An unusually long menu label', 'Help')])
 @pytest.mark.parametrize('content_size', [(1, 1), (9, 7), (79, 43)])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_opaque_content_is_preserved_exactly(style, shell, scheme, scale, menu, content_size):
     content = patterned(content_size)
     physical_size, origin = window_geometry(content_size, menu, style=style, scale=scale)
@@ -46,6 +47,7 @@ def test_opaque_content_is_preserved_exactly(style, shell, scheme, scale, menu, 
 
 
 @pytest.mark.parametrize('scheme,body', [('light', '#FAFBFC'), ('dark', '#252A33')])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_transparent_content_composites_over_window_body(scheme, body):
     content = Image.new('RGBA', (12, 8), (240, 20, 100, 96))
     content.putpixel((0, 0), (10, 220, 20, 0))
@@ -80,6 +82,7 @@ def test_caption_layout_is_bounded_and_nonoverlapping(style, shell, width):
 
 
 @pytest.mark.parametrize('style', ['modern', 'classic'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_default_and_light_match_and_dark_differs(style):
     outputs = []
     for scheme in ('default', 'light', 'dark'):
@@ -93,6 +96,7 @@ def test_default_and_light_match_and_dark_differs(style):
 
 
 @pytest.mark.parametrize('style', ['modern', 'classic'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_screenshot_composition_preserves_window_content(style):
     content = patterned((80, 40))
     wallpaper = skia.Surface(320, 240).makeImageSnapshot()

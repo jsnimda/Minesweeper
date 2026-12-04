@@ -9,7 +9,7 @@ def test_benchmark_propagates_sampling_and_prepares_assets_once(monkeypatch, mod
     calls = []
     fonts = {'supported_bold': {'Example': (False,)}}
     monkeypatch.setattr(module, 'prepare_assets', lambda policy: calls.append(('assets', policy)) or {})
-    monkeypatch.setattr(module, 'prepare_fonts', lambda policy, splits: calls.append(('fonts', policy, splits)) or fonts)
+    monkeypatch.setattr(module, 'prepare_fonts', lambda policy, splits, **kwargs: calls.append(('fonts', policy, splits, kwargs)) or fonts)
 
     def fake_run(*args, **kwargs):
         calls.append(('run', kwargs))
@@ -27,6 +27,7 @@ def test_benchmark_propagates_sampling_and_prepares_assets_once(monkeypatch, mod
     else:
         assert [call[0] for call in calls] == ['assets', 'fonts', 'run']
         assert calls[1][2] == ['train']
+        assert calls[1][3] == {'desktop': True}
         assert run['fonts'] is fonts
         assert result['assets_prepared_before_timing']
 

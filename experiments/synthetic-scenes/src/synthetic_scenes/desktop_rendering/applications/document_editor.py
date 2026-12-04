@@ -5,6 +5,8 @@ import random
 
 import skia
 
+from ..fonts import desktop_font
+
 from ..scaling import pixels, validate_scale
 
 
@@ -43,15 +45,7 @@ def _text(
     canvas, value, x, y,
     size=13, color="#263346", bold=False,
 ):
-    style = (
-        skia.FontStyle.Bold()
-        if bold
-        else skia.FontStyle.Normal()
-    )
-    font = skia.Font(
-        skia.Typeface.MakeFromName(None, style),
-        size,
-    )
+    font = desktop_font("document_editor", size, bold=bold)
     canvas.drawString(str(value), x, y, font, _paint(color))
     return font
 
@@ -61,7 +55,7 @@ def _paragraph(
     size=12, line_height=20, color="#374357",
 ):
     """Draw a wrapped paragraph; return the next baseline."""
-    font = skia.Font(None, size)
+    font = desktop_font("document_editor", size)
     words = text.split()
     lines = []
     current = ""

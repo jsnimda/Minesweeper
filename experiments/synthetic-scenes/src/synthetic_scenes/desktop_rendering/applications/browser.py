@@ -5,6 +5,8 @@ import random
 
 import skia
 
+from ..fonts import desktop_font
+
 from ..scaling import pixels, validate_scale
 
 
@@ -45,7 +47,7 @@ def _text(canvas, value, x, y, size=13, color="#283445"):
     canvas.drawString(
         str(value),
         x, y,
-        skia.Font(None, size),
+        desktop_font("browser", size),
         _paint(color),
     )
 

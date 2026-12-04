@@ -16,6 +16,7 @@ def test_timer_format(seconds, expected):
     assert format_timer(seconds) == expected
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_arimo_regular():
     assert resolved_weight(numeric_font(1).getTypeface()) == 400
 
@@ -32,6 +33,7 @@ def test_mine_cutout_preserves_background(background):
     assert image.getpixel((60, 25)) == (255, 255, 255)
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_long_timer_expands_and_matches_measurement():
     game = generate_game(rows=3, columns=3, mine_count=1, status="active", progress=.4,
                          elapsed_seconds=36000000, seed=42)

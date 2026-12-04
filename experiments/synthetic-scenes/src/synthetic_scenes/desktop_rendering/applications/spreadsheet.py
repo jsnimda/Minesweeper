@@ -5,6 +5,8 @@ import random
 
 import skia
 
+from ..fonts import desktop_font
+
 from ..scaling import pixels, validate_scale
 
 
@@ -35,7 +37,7 @@ def _rect(canvas, x, y, w, h, color):
 
 
 def _text(canvas, value, x, y, size=12, color="#283445"):
-    font = skia.Font(None, size)
+    font = desktop_font("spreadsheet", size)
     blob = skia.TextBlob(str(value), font)
     canvas.drawTextBlob(blob, x, y, _paint(color))
 

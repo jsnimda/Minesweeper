@@ -29,7 +29,7 @@ def test_shared_default_and_other_gate_defaults():
 ])
 def test_customization_gate_and_builtin_branch(monkeypatch, probability, draw, customized):
     calls = []
-    monkeypatch.setattr(sampling, 'require_builtin_font', lambda bold: None)
+    monkeypatch.setattr(sampling, '_family_weights', lambda family: (False, True))
     monkeypatch.setattr(sampling, '_surface', lambda *args: calls.append('surface') or {'flat_border_ratio': .1})
     monkeypatch.setattr(sampling, '_font', lambda *args: calls.append('font') or {})
     monkeypatch.setattr(sampling, '_symbol', lambda rng, policy, name: calls.append(name) or {})

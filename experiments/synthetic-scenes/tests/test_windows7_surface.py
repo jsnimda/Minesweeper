@@ -18,6 +18,7 @@ LIGHTS = ('banded', 'linear', 'uniform', 'single_band', 'radial')
 
 
 @pytest.mark.parametrize('palette', [None, {'covered': '#566778', 'revealed': '#ddddee'}])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_default_matches_solid_shadow_reference(monkeypatch, palette):
     game = generate_game(status='lost', progress=.85, seed=42)
     image, metadata = renderer.render_board(game, style='windows7', cell_size=13, palette_override=palette)
@@ -42,7 +43,7 @@ def test_default_matches_solid_shadow_reference(monkeypatch, palette):
 
 
 @pytest.mark.parametrize('enabled', [False, True])
-@pytest.mark.parametrize('top_covered,left_covered', itertools.product((False, True), repeat=2))
+@pytest.mark.parametrize('top_covered,left_covered', tuple(itertools.product((False, True), repeat=2)))
 @pytest.mark.parametrize('size', [8, 13, 32])
 def test_covered_shadow_width_color_and_eligibility(monkeypatch, enabled, top_covered, left_covered, size):
     calls = []
@@ -67,6 +68,7 @@ def test_covered_shadow_width_color_and_eligibility(monkeypatch, enabled, top_co
         assert args[5] == shadow
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_covered_shadow_changes_pixels_without_changing_annotations():
     game = generate_game(rows=2, columns=2, mine_count=0, status='new', seed=42)
     cells = np.array([[CellState.HIDDEN, CellState.HIDDEN],
@@ -112,6 +114,7 @@ def test_board_relative_lighting_scales_with_dimensions(style):
 
 
 @pytest.mark.parametrize('style', LIGHTS)
+@pytest.mark.usefixtures("prepared_fonts")
 def test_render_styles_preserve_geometry_and_content(monkeypatch, style):
     game = generate_game(status='lost', progress=.85, seed=42)
     options = {'flag_design': 'classic', 'mine_design': 'classic', 'font_sx': .9}
@@ -145,6 +148,7 @@ def test_invalid_options(options):
         renderer.render_board(generate_game(), **options)
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_scene_forwards_options():
     from synthetic_scenes.render import render_scene
 
@@ -162,6 +166,7 @@ def test_scene_forwards_options():
 
 
 @pytest.mark.parametrize('style', ['classic', 'microsoft', 'google', 'flat', 'rounded'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_other_styles_ignore_windows7_options(style):
     game = generate_game(status='active', progress=.4, seed=42)
     baseline, reference = renderer.render_board(game, style=style)
@@ -173,6 +178,7 @@ def test_other_styles_ignore_windows7_options(style):
 
 @pytest.mark.parametrize('lighting_style', LIGHTS)
 @pytest.mark.parametrize('covered_shadow', [False, True])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_sampled_palette_preserves_geometry_and_content(lighting_style, covered_shadow, monkeypatch):
     from random import Random
     from synthetic_scenes.minesweeper.palette import BoardPalette
@@ -228,6 +234,7 @@ def test_revealed_frame_and_gradient_apply_custom_highlight(monkeypatch):
 
 @pytest.mark.parametrize('lighting_style', LIGHTS)
 @pytest.mark.parametrize('covered_shadow', [False, True])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_custom_highlights_are_board_level_and_preserve_geometry(monkeypatch, lighting_style, covered_shadow):
     from synthetic_scenes.minesweeper.palette import BoardPalette
 
@@ -254,6 +261,7 @@ def test_custom_highlights_are_board_level_and_preserve_geometry(monkeypatch, li
     assert metadata == baseline
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_bright_custom_palette_keeps_full_highlights(monkeypatch):
     game = generate_game(rows=1, columns=2, mine_count=0, status='new', seed=42)
     cells = np.array([[CellState.HIDDEN, CellState.REVEALED_EMPTY]])
@@ -267,6 +275,7 @@ def test_bright_custom_palette_keeps_full_highlights(monkeypatch):
 
 
 @pytest.mark.parametrize('theme', ['default', 'blue', 'green'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_builtin_themes_do_not_compute_custom_highlight(monkeypatch, theme):
     game = generate_game(rows=1, columns=2, mine_count=0, status='new', seed=42)
     cells = np.array([[CellState.HIDDEN, CellState.REVEALED_EMPTY]])

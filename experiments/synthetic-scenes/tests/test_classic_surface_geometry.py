@@ -11,6 +11,7 @@ from synthetic_scenes.minesweeper.styles import classic
 from synthetic_scenes.schema import GameAppearance
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_default_matches_previous_drawing_operations(monkeypatch):
     game = generate_game(status='lost', progress=.85, seed=42)
     current, current_meta = render_board(game, style='classic', cell_size=13)
@@ -51,6 +52,7 @@ def test_fractional_surface_coordinates(monkeypatch, orientation, size, bevel, b
 
 
 @pytest.mark.parametrize('orientation', ['top_left', 'bottom_right'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_geometry_keeps_annotations_and_content(orientation):
     game = generate_game(status='lost', progress=.85, seed=42)
     baseline, reference = render_board(game)
@@ -93,6 +95,7 @@ def test_invalid_geometry_is_rejected(options):
         render_board(generate_game(), **options)
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_scene_forwards_classic_geometry():
     from synthetic_scenes.render import render_scene
 
@@ -113,6 +116,7 @@ def test_scene_forwards_classic_geometry():
 
 
 @pytest.mark.parametrize('style', ['windows7', 'microsoft', 'google', 'flat', 'rounded'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_classic_geometry_does_not_change_other_styles(style):
     game = generate_game(status='active', progress=.4, seed=42)
     baseline, reference = render_board(game, style=style)

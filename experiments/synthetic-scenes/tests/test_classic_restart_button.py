@@ -51,6 +51,7 @@ def test_face_stays_within_centered_outer_diameter(status):
 
 @pytest.mark.parametrize("zoom", [.5, .75, 1.0, 1.5, 2.0])
 @pytest.mark.parametrize("status", ["new", "active", "won", "lost"])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_button_and_game_region_at_native_zoom(status, zoom):
     progress = 0.0 if status == "new" else .4
     game = generate_game(rows=4, columns=5, mine_count=3, status=status, progress=progress, seed=42)
@@ -100,6 +101,7 @@ def test_button_and_game_region_at_native_zoom(status, zoom):
 
 
 @pytest.mark.parametrize("style", [style for style in STYLES if style != "classic"])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_other_styles_do_not_use_classic_smiley(style, monkeypatch):
     from synthetic_scenes.minesweeper.regions import classic
 

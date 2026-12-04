@@ -40,7 +40,7 @@ def test_failure_retains_incomplete_snapshot(monkeypatch, tmp_path):
     import synthetic_scenes.provenance as provenance
     calls = []
     monkeypatch.setattr(provenance, 'run_provenance', lambda *args: calls.append(args) or {'source': {'commit': 'test'}})
-    monkeypatch.setattr(generator, 'prepare_fonts', lambda *args: {'supported_bold': {}})
+    monkeypatch.setattr(generator, 'prepare_fonts', lambda *args, **kwargs: {'supported_bold': {}})
     def fail(*args, **kwargs):
         path = tmp_path / 'failed' / 'config.json'
         assert json.loads(path.read_text())['status'] == 'incomplete'
@@ -75,10 +75,10 @@ def test_dataset_format_and_revision(tmp_path, format_name, revision, valid):
             PhaseDataset(tmp_path, 'train')
 
 
-def test_provenance_does_not_change_seeded_source_sampling(monkeypatch, tmp_path):
+def test_provenance_does_not_change_seeded_source_sampling(monkeypatch, tmp_path, font_faces):
     import synthetic_scenes.provenance as provenance
-    expected = sampler._game(random.Random(31), 'complete', 12., (384, 384), game_zoom={1.: 1})
+    expected = sampler._game(random.Random(31), 'complete', 12., (384, 384), game_zoom={1.: 1}, faces=font_faces)
     monkeypatch.setattr(provenance, 'run_provenance', lambda *args: {'source': {'commit': 'test'}})
     generator.generate_dataset(tmp_path / 'dataset', GenerationConfig(train=0, val=0, test=0, progress=False))
-    actual = sampler._game(random.Random(31), 'complete', 12., (384, 384), game_zoom={1.: 1})
+    actual = sampler._game(random.Random(31), 'complete', 12., (384, 384), game_zoom={1.: 1}, faces=font_faces)
     assert actual == expected

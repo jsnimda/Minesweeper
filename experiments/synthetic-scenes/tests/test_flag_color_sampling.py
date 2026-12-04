@@ -8,6 +8,7 @@ from synthetic_scenes.minesweeper.palette import BoardPalette
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
 @pytest.mark.parametrize('design', [None, 'classic', 'triangular', 'rectangular', 'swallowtail', 'waving'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_renderer_uses_sampled_flag_roles_without_geometry_change(style, design):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper.board import CellState, generate_game
@@ -34,6 +35,7 @@ def test_renderer_uses_sampled_flag_roles_without_geometry_change(style, design)
 
 @pytest.mark.parametrize('elevated', [False, True])
 @pytest.mark.parametrize('style', ['microsoft', 'windows7'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_flag_transforms_and_surface_options_preserve_geometry(style, elevated):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper.board import CellState, generate_game

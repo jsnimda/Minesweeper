@@ -36,6 +36,7 @@ def test_sidebar_shadow_is_contained_and_scales(zoom):
 
 
 @pytest.mark.parametrize("zoom", [.75, 1.0, 1.5])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_board_palette_keeps_background_and_annotations(zoom):
     game = generate_game(rows=4, columns=5, mine_count=3, status="new", seed=42)
     image, meta = render_game_region(game, style="microsoft", cell_size=24, zoom=zoom)

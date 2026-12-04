@@ -83,6 +83,7 @@ def test_padded_display_geometry_and_background(original_height, value):
             assert image.getpixel(point) == (8, 0, 0)
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_large_timer_panel_and_annotations():
     game = generate_game(rows=2, columns=3, mine_count=1, status="active", seed=4,
                          progress=.4, elapsed_seconds=1250)
@@ -98,6 +99,7 @@ def test_large_timer_panel_and_annotations():
         layout["timer"][3] - layout["timer"][1], 4)
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_desktop_planning_with_large_timer():
     request = {"mode": "desktop", "seed": 7, "screen": {"width": 640, "height": 480},
                "desktop": {"shell": "taskbar", "style": "modern", "color_scheme": "light"},

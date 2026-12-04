@@ -38,6 +38,7 @@ def test_partial_palette_rejects_invalid_or_incomplete_values(value):
 
 
 @pytest.mark.parametrize('style', STYLES)
+@pytest.mark.usefixtures("prepared_fonts")
 def test_symbol_only_palette_preserves_all_surface_pixels(style):
     game = generate_game(rows=2, columns=3, mine_count=0, status='new', seed=4)
     cells = np.array([[CellState.HIDDEN, CellState.REVEALED_EMPTY, CellState.HIDDEN],
@@ -51,6 +52,7 @@ def test_symbol_only_palette_preserves_all_surface_pixels(style):
 
 
 @pytest.mark.parametrize('style', STYLES)
+@pytest.mark.usefixtures("prepared_fonts")
 def test_symbol_only_palette_preserves_game_region_pixels_without_symbols(style):
     game = generate_game(rows=2, columns=3, mine_count=0, status='new', seed=4)
     cells = np.array([[CellState.HIDDEN, CellState.REVEALED_EMPTY, CellState.HIDDEN],
@@ -69,6 +71,7 @@ def test_symbol_only_palette_preserves_game_region_pixels_without_symbols(style)
     (CellState.EXPLODED_MINE, {'exploded_fill': '#00ffff'}),
     (CellState.WRONG_FLAG, {'wrong_flag_cross': '#00ffff'}),
 ])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_symbol_only_palette_changes_symbols_without_geometry_changes(style, state, override):
     game = generate_game(rows=1, columns=1, mine_count=0, status='new', seed=4)
     cells = np.array([[state]])

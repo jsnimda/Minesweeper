@@ -137,6 +137,7 @@ def test_dock_fits_maximum_visible_icons(width, expected):
     assert layout == dock_layout((width, 480), desktop())
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_dock_drawing_uses_resolved_icon_slots(monkeypatch):
     from synthetic_scenes.desktop_rendering.desktop_components import dock
 
@@ -158,6 +159,7 @@ def test_impossible_work_area_raises_even_for_empty_desktop(windows):
         render_scene(scene(desktop(dock_height=120), windows, scale=5.))
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_hidden_dock_expands_placement_area_and_keeps_annotations():
     request = scene(desktop(show_dock=False, show_status_bar=False), [game(), game(18)], scale=1.25)
     original = deepcopy(request)
@@ -174,6 +176,7 @@ def test_hidden_dock_expands_placement_area_and_keeps_annotations():
 
 
 @pytest.mark.parametrize('show_dock,show_status', [(False, False), (False, True), (True, False), (True, True)])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_only_visible_dock_components_are_drawn(monkeypatch, show_dock, show_status):
     from synthetic_scenes.desktop_rendering.desktop_components import dock as dock_renderer
 
@@ -190,6 +193,7 @@ def test_only_visible_dock_components_are_drawn(monkeypatch, show_dock, show_sta
     assert bool(icons) is show_dock
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_hidden_dock_can_make_an_impossible_game_fit():
     from synthetic_scenes.minesweeper.geometry import measure_game_region
     from synthetic_scenes.desktop_rendering.generic_window import window_size
@@ -208,6 +212,7 @@ def test_hidden_dock_can_make_an_impossible_game_fit():
     assert plan[0]['box'][3] <= screen[1]
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_oversized_application_is_native_with_hidden_components():
     from synthetic_scenes.desktop_rendering.applications.browser import render_browser
     from synthetic_scenes.desktop_rendering.generic_window import window_size
@@ -219,6 +224,7 @@ def test_oversized_application_is_native_with_hidden_components():
     assert resolved['layout'][0]['window_size'][0] > image.width
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_omitted_defaults_match_explicit_geometry_and_rendering():
     size = (640, 480)
     implicit = desktop()

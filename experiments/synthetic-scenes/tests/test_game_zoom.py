@@ -44,6 +44,7 @@ def test_zoom_default_and_types():
 
 @pytest.mark.parametrize('style', STYLES)
 @pytest.mark.parametrize('zoom', [.75, 1.0, 1.25, 1.5, 2.0])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_zoomed_grid_and_panel_geometry(style, zoom):
     game = generate_game(rows=2, columns=3, mine_count=0, status='new', seed=4)
     size = effective_cell_size(20, zoom)
@@ -78,6 +79,7 @@ def test_zoomed_grid_and_panel_geometry(style, zoom):
 
 
 @pytest.mark.parametrize('style', STYLES)
+@pytest.mark.usefixtures("prepared_fonts")
 def test_zoom_scales_controls_independently_of_base_cell(style):
     layouts = []
     for zoom in (.75, 1.0, 2.0):
@@ -91,6 +93,7 @@ def test_zoom_scales_controls_independently_of_base_cell(style):
 
 @pytest.mark.parametrize('style', STYLES)
 @pytest.mark.parametrize('mode', ['grid', 'game', 'desktop'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_scene_zoom_annotations_and_requested_spec(style, mode):
     request = scene(mode, style, 1.5)
     original = deepcopy(request)
@@ -119,6 +122,7 @@ def test_scene_zoom_annotations_and_requested_spec(style, mode):
 
 
 @pytest.mark.parametrize("zoom", [1.5, 2.0])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_desktop_fits_by_reducing_base_cell_and_keeps_zoom(zoom):
     request = scene('desktop', zoom=zoom, cell=64)
     minimum_content = measure_game_region(4, 5, 'classic', 12, zoom)
@@ -169,6 +173,7 @@ def test_impossible_zoomed_placement():
 
 
 @pytest.mark.parametrize('style', STYLES)
+@pytest.mark.usefixtures("prepared_fonts")
 def test_very_small_zoom_retains_drawable_layout(style):
     game = generate_game(rows=2, columns=3, mine_count=0, status='new', seed=4)
     image, meta = render_game_region(game, style=style, cell_size=20, zoom=.001)
@@ -178,6 +183,7 @@ def test_very_small_zoom_retains_drawable_layout(style):
         assert 0 <= y < bottom <= image.height
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_zoom_does_not_scale_external_frame_or_desktop():
     chrome = []
     for zoom in (1.0, 2.0):
@@ -191,6 +197,7 @@ def test_zoom_does_not_scale_external_frame_or_desktop():
     assert chrome[0] == chrome[1]
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_extreme_zoom_cannot_overflow_desktop_planning():
     request = scene('desktop', zoom=1e308)
     with pytest.raises(PlacementError):

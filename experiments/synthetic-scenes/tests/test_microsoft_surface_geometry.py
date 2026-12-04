@@ -20,6 +20,7 @@ def fixture():
     return game, cells
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_default_compatibility(monkeypatch):
     import skia
     from synthetic_scenes.minesweeper.drawing import color
@@ -47,6 +48,7 @@ def test_default_compatibility(monkeypatch):
     assert metadata['style_parameters']['gap'] == 3
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_panel_counter_uses_actual_custom_pitch():
     game = generate_game(rows=9, columns=9, mine_count=0, status='new', seed=42)
     image, metadata = render_game_region(game, style='microsoft', cell_size=8, microsoft_gap_ratio=1.)
@@ -59,6 +61,7 @@ def test_panel_counter_uses_actual_custom_pitch():
 
 @pytest.mark.parametrize('ratio', [.03, .09, .20])
 @pytest.mark.parametrize('size,zoom', [(8, 1.), (17, 1.25), (32, 1.)])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_gap_geometry_and_panel(ratio, size, zoom):
     game, cells = fixture()
     effective = max(8, round(size * zoom))
@@ -181,6 +184,7 @@ def test_elevated_outline_uses_unscaled_thickness_and_final_bounds(opened, flagg
     assert canvas.ink == color('#59461b' if flagged else '#171b20')
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_surface_and_independent_content_share_cell_transform(monkeypatch):
     from synthetic_scenes.minesweeper import renderer
     game, cells = fixture()
@@ -238,6 +242,7 @@ def test_surface_and_independent_content_share_cell_transform(monkeypatch):
     assert events[-6:] == ['outline'] * 6
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_elevation_changes_covered_flagged_and_revealed_tiles():
     game, cells = fixture()
     baseline, reference = render_board(game, style='microsoft', visible_cells=cells)
@@ -249,6 +254,7 @@ def test_elevation_changes_covered_flagged_and_revealed_tiles():
         assert baseline.crop(box).tobytes() != raised.crop(box).tobytes()
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_revealed_exposed_upper_strip_is_board_background():
     game = generate_game(rows=1, columns=1, mine_count=0, status='new', seed=42)
     cells = np.array([[CellState.REVEALED_EMPTY]])
@@ -257,6 +263,7 @@ def test_revealed_exposed_upper_strip_is_board_background():
     assert np.all(np.asarray(image)[:7, :, :3] == np.array([0x30, 0x36, 0x3c]))
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_independent_content_uses_unchanged_positions(monkeypatch):
     from synthetic_scenes.minesweeper import renderer
     game, cells = fixture()
@@ -277,6 +284,7 @@ def test_independent_content_uses_unchanged_positions(monkeypatch):
 
 
 @pytest.mark.parametrize('mode', ['grid', 'game', 'desktop'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_scene_forwarding_and_scaling(mode):
     options = {'style': 'microsoft', 'cell_size': 17, 'zoom': 1.25,
                'microsoft_gap_ratio': .2, 'microsoft_elevation': True, 'microsoft_elevation_ratio': .08}
@@ -305,6 +313,7 @@ def test_scene_forwarding_and_scaling(mode):
 
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'google', 'flat', 'rounded'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_other_styles_ignore_microsoft_settings(style):
     game, cells = fixture()
     image, reference = render_board(game, style=style, visible_cells=cells)
@@ -316,6 +325,7 @@ def test_other_styles_ignore_microsoft_settings(style):
 
 @pytest.mark.parametrize('elevated', [False, True])
 @pytest.mark.parametrize('covered,revealed', [('#707070', '#dedede'), ('#626262', '#2c2c2c')])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_sampled_palette_preserves_geometry_and_content(elevated, covered, revealed, monkeypatch):
     from random import Random
     from synthetic_scenes.minesweeper import renderer

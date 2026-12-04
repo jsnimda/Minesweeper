@@ -46,6 +46,7 @@ def test_lighting_changes_background(theme):
 
 
 @pytest.mark.parametrize("zoom", [.75, 1.0, 1.5])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_palette_override_preserves_panel_and_annotations(zoom):
     game = generate_game(rows=4, columns=5, mine_count=3, status="new", seed=42)
     image, metadata = render_game_region(game, style="windows7", cell_size=24, zoom=zoom)

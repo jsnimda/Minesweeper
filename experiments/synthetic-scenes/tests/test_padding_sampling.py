@@ -67,6 +67,7 @@ def test_seed_determinism_and_no_internal_rng(monkeypatch):
 
 
 @pytest.mark.parametrize("style", ["classic", "windows7", "microsoft", "rounded"])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_sampled_padding_rendering_and_board_geometry(style):
     scale = sampling.sample_region_padding_scale(style, ControlledRandom("custom", 1.375))
     assert GameAppearance(style=style, region_padding_scale=scale).region_padding_scale == scale
@@ -88,6 +89,7 @@ def test_sampled_padding_rendering_and_board_geometry(style):
 
 
 @pytest.mark.parametrize("style", ["microsoft", "rounded"])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_sampled_padding_preserves_inherited_gaps(style):
     import skia
     from synthetic_scenes.image_conversion import image_to_pillow

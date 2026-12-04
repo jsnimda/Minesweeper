@@ -12,6 +12,7 @@ from synthetic_scenes.minesweeper.renderer import render_board, render_game_regi
 
 @pytest.mark.parametrize("background", [None, "#8098af"])
 @pytest.mark.parametrize("palette", [None, {"covered": "#506070", "revealed": "#c0c8d0"}])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_microsoft_gaps_follow_region_space_gradient(background, palette):
     game = generate_game(rows=3, columns=4, mine_count=0, status="new", seed=42)
     options = dict(style="microsoft", cell_size=32, microsoft_gap_ratio=.5,
@@ -35,6 +36,7 @@ def test_microsoft_gaps_follow_region_space_gradient(background, palette):
 @pytest.mark.parametrize("background,expected", [(None, (220, 226, 232)),
                                                   ("#8098af", (128, 152, 175))])
 @pytest.mark.parametrize("palette", [None, {"covered": "#506070", "revealed": "#c0c8d0"}])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_rounded_gaps_corners_and_pills(background, expected, palette):
     game = generate_game(rows=2, columns=2, mine_count=0, status="new", seed=42)
     options = dict(style="rounded", cell_size=32, rounded_gap_ratio=.5,
@@ -58,6 +60,7 @@ def test_rounded_gaps_corners_and_pills(background, expected, palette):
                    "microsoft_elevation_ratio": .2}),
     ("rounded", {"rounded_gap_ratio": .5, "rounded_radius_ratio": .4}),
 ])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_opaque_compositing_fractional_zoom_and_visible_content(style, options):
     game = generate_game(rows=2, columns=2, mine_count=0, status="new", seed=42)
     cells = np.array([[CellState.FLAG, CellState.HIDDEN],
@@ -83,6 +86,7 @@ def test_opaque_compositing_fractional_zoom_and_visible_content(style, options):
         (x + pitch, y, x + pitch + size, y + size)).tobytes()
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_rounded_antialias_and_background_color_is_not_a_color_key():
     game = generate_game(rows=2, columns=2, mine_count=0, status="new", seed=42)
     palette = {"covered": "#8098af", "revealed": "#d0d8e0"}
@@ -106,6 +110,7 @@ def test_rounded_antialias_and_background_color_is_not_a_color_key():
 
 @pytest.mark.parametrize("style", ["microsoft", "rounded"])
 @pytest.mark.parametrize("mode", ["game", "desktop"])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_scene_forwarding_preserves_annotations(style, mode):
     import copy
     from synthetic_scenes.render import render_scene

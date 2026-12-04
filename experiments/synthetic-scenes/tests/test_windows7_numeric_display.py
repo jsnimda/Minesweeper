@@ -9,6 +9,7 @@ from synthetic_scenes.minesweeper.renderer import render_board, render_game_regi
 
 @pytest.mark.parametrize("height", [14, 25, 50])
 @pytest.mark.parametrize("value", ["0", "999", "-125", "1250"])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_display_width_contains_measured_text(height, value):
     font = _display_font(height)
     width = _display_width(height, len(value))
@@ -17,6 +18,7 @@ def test_display_width_contains_measured_text(height, value):
 
 @pytest.mark.parametrize("zoom", [.5, .75, 1.0, 1.5, 2.0])
 @pytest.mark.parametrize("theme", ["blue", "green"])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_windows7_display_layout_and_grid(theme, zoom):
     game = generate_game(rows=2, columns=3, mine_count=1, status="active",
                          progress=.4, elapsed_seconds=1250, seed=42)
@@ -33,6 +35,7 @@ def test_windows7_display_layout_and_grid(theme, zoom):
     assert meta["cell_boxes"][0][0] == (gx, gy, gx + grid.width // 3, gy + grid.height // 2)
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_display_uses_regular_weight():
     from synthetic_scenes.minesweeper.fonts import resolved_weight
     assert resolved_weight(_display_font(100).getTypeface()) == 400

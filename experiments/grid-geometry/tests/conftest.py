@@ -40,3 +40,22 @@ def annotation():
             for y in tile_y
         ],
     }
+
+
+@pytest.fixture
+def font_faces():
+    """Supply face availability without preparing assets for sampling-only tests."""
+    from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
+    return {
+        family: (False, True)
+        for categories in FONT_FAMILIES.values()
+        for families in categories.values()
+        for family in families
+    }
+
+
+@pytest.fixture(scope="session")
+def prepared_fonts():
+    """Prepare local fonts for direct rendering and font-dependent layout tests."""
+    from synthetic_scenes.assets.fonts.google import download
+    download()

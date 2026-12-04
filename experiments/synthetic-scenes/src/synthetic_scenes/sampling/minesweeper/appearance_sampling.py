@@ -15,7 +15,9 @@ from .color_sampling import COLOR_MODE_WEIGHTS, COLOR_THEME_WEIGHTS, sample_surf
 from .color_perturbation import DEFAULT_PERTURBATION_POLICY, resolve_perturbation_policy
 from .digit_color_sampling import CONVENTIONAL_DIGIT_SOURCE_WEIGHTS, DIGIT_COLOR_MODE_WEIGHTS, sample_digit_palette
 from .flag_color_sampling import FLAG_COLOR_MODE_WEIGHTS, flagged_surface_color, sample_flag_colors
-from synthetic_scenes.minesweeper.fonts import local_font_path, local_typeface_for, require_builtin_font
+from synthetic_scenes.minesweeper.fonts import local_font_path, local_typeface_for
+from synthetic_scenes.minesweeper.native_fonts import resolve_native_font
+from synthetic_scenes.desktop_rendering.fonts import DESKTOP_FONT_FAMILIES
 from .game_state_color_sampling import (EXPLODED_COLOR_MODE_WEIGHTS, QUESTION_MARK_COLOR_MODE_WEIGHTS,
     WRONG_FLAG_CROSS_COLOR_MODE_WEIGHTS, sample_exploded_fill, sample_question_mark_color, sample_wrong_flag_cross)
 from .mine_color_sampling import MINE_COLOR_MODE_WEIGHTS, sample_mine_color
@@ -132,10 +134,10 @@ def resolve_appearance_policy(overrides=None):
             if type(value) not in (float, int) or not 0 <= value <= 1:
                 raise ValueError(f"Invalid probability: {key}")
         elif key == 'font_pool_weights':
-            for split, weights in value.items():
-                allowed = set(font.FONT_POOL_WEIGHTS[split])
-                validate_weights(weights, allowed, f'{split} font pool')
-                value[split] = {name: weights[name] for name in font.FONT_POOL_WEIGHTS[split] if name in weights}
+            if (value != font.FONT_POOL_WEIGHTS or any(
+                    type(weight) not in (int, float)
+                    for weights in value.values() for weight in weights.values())):
+                raise ValueError('Font pool eligibility is fixed by dataset split')
         elif key == 'region_background_brightness_weights':
             for style, weights in value.items():
                 allowed = set(BACKGROUND_BRIGHTNESS_WEIGHTS[style])
@@ -198,13 +200,13 @@ def resolve_appearance_policy(overrides=None):
 
 def _available_families(split, category, policy):
     pools = policy['font_pool_weights'][SPLIT_POOLS[split]]
-    return {pool: weight for pool, weight in pools.items()
-            if weight > 0 and category in FONT_FAMILIES[pool] and FONT_FAMILIES[pool][category]}
+    return tuple(family for pool in pools
+                 for family in FONT_FAMILIES[pool].get(category, {}))
 
 
 def _allowed_families(split, policy):
     pools = policy['font_pool_weights'][SPLIT_POOLS[split]]
-    return {family for pool, weight in pools.items() if weight > 0
+    return {family for pool in pools
             for names in FONT_FAMILIES[pool].values() for family in names}
 
 
@@ -215,45 +217,54 @@ def _family_weights(family):
     return weights
 
 
-def prepare_fonts(policy, splits):
-    """Prepare selectable faces in the parent, downloading Google Fonts if needed."""
+def prepare_fonts(policy, splits, *, desktop=False):
+    """Prepare mixed and native faces once in the parent before rendering."""
     families = {}
     concrete = policy["overrides"]
     forced = concrete.get("font_family")
-    builtin = None
+    builtin = {}
+
+    def prepare_family(name):
+        if name not in families:
+            if not families:
+                google_fonts.download()
+            families[name] = _family_weights(name)
+        return families[name]
+
     for split in splits:
         if forced and forced not in _allowed_families(split, policy):
             raise ValueError(f"Font {forced!r} is outside the prepared {split} pool")
-        if forced:
-            names = [forced]
-        elif policy["custom_probability"]:
-            names = [family for category, weight in policy["font_category_weights"].items() if weight
-                     for pool in _available_families(split, category, policy)
-                     for family in FONT_FAMILIES[pool][category]]
-        else:
-            names = []
-        for name in names:
-            if name not in families:
-                if not families:
-                    google_fonts.download()
-                families[name] = _family_weights(name)
-            if "bold" in concrete and concrete["bold"] not in families[name]:
-                raise ValueError(f"Requested weight is unavailable for {name}")
-            if forced and policy['custom_probability'] < 1 and concrete.get('bold', True) not in families[name]:
-                raise ValueError(f"Built-in branch weight is unavailable for {name}")
-        if policy['custom_probability'] < 1 and not forced:
-            bold = concrete.get('bold', True)
-            require_builtin_font(bold)
-            builtin = {'family': 'Arial', 'bold': bold, 'resolution': 'verified system face'}
-        elif policy['custom_probability'] < 1:
-            builtin = {'family': forced, 'bold': concrete.get('bold', True),
-                       'resolution': 'prepared local face'}
+        if policy['custom_probability']:
+            names = ([forced] if forced else [
+                family for category, weight in policy['font_category_weights'].items() if weight
+                for family in _available_families(split, category, policy)
+            ])
+            for name in names:
+                weights = prepare_family(name)
+                if 'bold' in concrete and concrete['bold'] not in weights:
+                    raise ValueError(f"Requested weight is unavailable for {name}")
+        if policy['custom_probability'] < 1:
+            for style, weight in policy['board_style_weights'].items():
+                if not weight:
+                    continue
+                resolved = resolve_native_font(
+                    style, font_family=forced, bold=concrete.get('bold'),
+                    font_scale=concrete.get('font_scale'),
+                )
+                family = resolved['font_family']
+                if resolved['bold'] not in prepare_family(family):
+                    raise ValueError(f"Native branch weight is unavailable for {family}")
+                builtin[style] = resolved
+    if desktop:
+        for family in dict.fromkeys(DESKTOP_FONT_FAMILIES.values()):
+            if set(prepare_family(family)) != {False, True}:
+                raise ValueError(f"Desktop font {family!r} requires regular and bold faces")
     files = {family: sorted(path for path in local_font_path(family).rglob("*")
                             if path.suffix.lower() in (".ttf", ".otf") and "italic" not in path.name.lower())
              for family in families}
-    return {"resolution": "prepared upright faces at supported 400/700 weights; built-in verified when used",
+    return {"resolution": "prepared local upright faces at supported 400/700 weights",
             "split_pools": deepcopy(policy['font_pool_weights']), "supported_bold": families,
-            "builtin_font": builtin,
+            "builtin_font": builtin or None,
             "inventory": asset_inventory(files) if files else {"status": "not_applicable"}}
 
 
@@ -272,8 +283,7 @@ def _font(rng, policy, split, faces):
     family = overrides.get("font_family")
     if family is None:
         category = choose(rng, policy["font_category_weights"])
-        pool = choose(rng, _available_families(split, category, policy))
-        family = rng.choice(tuple(FONT_FAMILIES[pool][category]))
+        family = rng.choice(_available_families(split, category, policy))
     weights = faces[family] if faces is not None else _family_weights(family)
     if not weights or any(type(weight) is not bool for weight in weights):
         raise ValueError(f'Invalid supported weights for {family}')
@@ -441,14 +451,12 @@ def sample_appearance(rng, policy, *, split, cell_size, zoom=1., faces=None):
             result["region_padding_scale"] = sample_region_padding_scale(style, rng,
                 mode_weights=policy['region_padding_mode_weights'], scale_range=policy['region_padding_scale_range'])
     else:
-        family = overrides.get('font_family')
-        bold = overrides.get('bold', True)
-        if family is None:
-            require_builtin_font(bold)
-        else:
-            weights = faces[family] if faces is not None else _family_weights(family)
-            if bold not in weights:
-                raise ValueError(f'Requested weight is unavailable for {family}')
+        native = resolve_native_font(style, font_family=overrides.get('font_family'),
+                                     bold=overrides.get('bold'), font_scale=overrides.get('font_scale'))
+        family = native['font_family']
+        weights = faces[family] if faces is not None else _family_weights(family)
+        if native['bold'] not in weights:
+            raise ValueError(f"Native branch weight is unavailable for {family}")
     flag_design = overrides.get('flag_design', result.get('flag_design'))
     mine_design = overrides.get('mine_design', result.get('mine_design'))
     result.update(deepcopy({key: value for key, value in overrides.items()

@@ -114,6 +114,7 @@ def test_circle_glint_mixes_toward_white(body, monkeypatch):
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
 @pytest.mark.parametrize('design', MINE_DESIGNS)
+@pytest.mark.usefixtures("prepared_fonts")
 def test_mine_renderer_preserves_geometry_and_default(style, design):
     pytest.importorskip('skia')
     import numpy as np

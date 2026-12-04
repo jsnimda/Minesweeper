@@ -44,6 +44,7 @@ def test_classic_layout_spacing(rows, columns, zoom):
 
 
 @pytest.mark.parametrize("zoom", [.5, .75, 1.0, 1.5, 2.0])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_rendered_layout_annotations(zoom):
     game = generate_game(rows=3, columns=3, mine_count=1, status="active", progress=.4,
                          elapsed_seconds=1250, seed=42)

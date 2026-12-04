@@ -10,6 +10,7 @@ from synthetic_scenes.render import render_scene
 
 
 @pytest.mark.parametrize('style', STYLES)
+@pytest.mark.usefixtures("prepared_fonts")
 def test_measured_region(style):
     game = generate_game(status='active', progress=.4)
     image, _ = render_game_region(game, style=style, cell_size=24)
@@ -17,6 +18,7 @@ def test_measured_region(style):
 
 
 @pytest.mark.parametrize('variant', ['classic', 'flower'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_lost_windows7_open_flags_keep_content_and_context(variant):
     content = {'rows': 9, 'columns': 9, 'mine_count': 10, 'status': 'lost',
                'progress': .85, 'seed': 42,
@@ -34,6 +36,7 @@ def test_lost_windows7_open_flags_keep_content_and_context(variant):
     assert len(states) == content['rows'] * content['columns']
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_board_id_tracks_minefield_and_state_id_tracks_game():
     def render(**changes):
         content = {'rows': 9, 'columns': 9, 'mine_count': 10, 'status': 'active',

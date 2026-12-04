@@ -28,6 +28,7 @@ def test_configuration_and_derivation():
 
 
 @pytest.mark.parametrize("style", STYLES)
+@pytest.mark.usefixtures("prepared_fonts")
 def test_region_preserves_geometry_and_board(style):
     game = generate_game(rows=3, columns=3, mine_count=1, status="new", seed=42)
     options = {"style": style, "cell_size": 24, "zoom": 1.25}
@@ -52,6 +53,7 @@ def test_region_preserves_geometry_and_board(style):
 
 
 @pytest.mark.parametrize("style", ["google", "flat", "rounded"])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_solid_background_and_narrow_board_fill(style):
     game = generate_game(rows=3, columns=3, mine_count=1, status="new", seed=42)
     image, meta = render_game_region(game, style=style, cell_size=8, region_background="#8098af")
@@ -61,6 +63,7 @@ def test_solid_background_and_narrow_board_fill(style):
 
 
 @pytest.mark.parametrize("mode", ["grid", "game", "desktop"])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_scene_forwarding_and_geometry(mode):
     request = {"mode": mode, "seed": 7, "windows": [{"type": "minesweeper", "content": {
         "rows": 4, "columns": 5, "mine_count": 1, "status": "new", "progress": 0.,
@@ -78,6 +81,7 @@ def test_scene_forwarding_and_geometry(mode):
 
 
 @pytest.mark.parametrize("background", ["#8098af", "#b9a589"])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_flat_cutout_and_rounded_pills(background):
     game = generate_game(rows=3, columns=3, mine_count=1, status="new", seed=42)
     # At 5x zoom the icon is 120 pixels wide, so the normalized cutout
@@ -97,6 +101,7 @@ def test_flat_cutout_and_rounded_pills(background):
     assert rounded.getpixel(((x + right) // 2, y + 2))[:3] == (255, 255, 255)
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_microsoft_sidebar_and_board_palette_independence():
     game = generate_game(rows=3, columns=3, mine_count=1, status="new", seed=42)
     palette = {"covered": "#36485B", "revealed": "#7C8A94"}

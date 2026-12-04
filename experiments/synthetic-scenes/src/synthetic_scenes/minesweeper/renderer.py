@@ -12,6 +12,8 @@ from .digit_palettes import (
     DIGIT_COLORS, MICROSOFT_COLORS, GOOGLE_COLORS, STYLE_PALETTES, builtin_digit_palette,
 )
 from .palette import BoardPalette
+from .native_fonts import resolve_native_font
+from .fonts import local_typeface_for
 from .game_state_colors import EXPLODED_FILL, WRONG_FLAG_CROSS
 from .symbols import draw_flag, draw_mine
 from .styles import classic, flat, google, microsoft, rounded, windows7
@@ -123,9 +125,9 @@ def render_board(
     theme='default',
     cell_size=32,
     zoom=1.0,
-    font_family='Arial',
-    font_scale=.72,
-    bold=True,
+    font_family=None,
+    font_scale=None,
+    bold=None,
     font_sx=1.0,
     font_sy=1.0,
     font_dx=0.0,
@@ -190,6 +192,11 @@ def render_board(
     Rotation is clockwise in degrees after flip and distortion.
     Displacement uses cell pitch and positive values move right or down.
     """
+    native_family = font_family is None
+    resolved_font = resolve_native_font(style, font_family=font_family, bold=bold, font_scale=font_scale)
+    font_family = resolved_font['font_family']
+    font_scale = resolved_font['font_scale']
+    bold = resolved_font['bold']
     size = effective_cell_size(cell_size, zoom)
     if not .3 <= font_scale <= .9:
         raise ValueError('font_scale must be between .3 and .9')
@@ -288,6 +295,8 @@ def render_board(
                   else module.background_color(palette=surfaces) if style in ("microsoft", "rounded")
                   else skia.ColorWHITE)
     canvas.clear(background)
+    if native_family and local_typeface_for(font_family, bold) is None:
+        raise ValueError(f"Native font {font_family!r} does not support weight {700 if bold else 400}")
     font = font_for(font_family, size*font_scale, bold)
 
     def draw_content(row, col, state):

@@ -9,10 +9,10 @@ from grid_detection.dataset.sampler import sample_game
 from synthetic_scenes.schema import SceneSpec
 
 
-def test_sampled_game_appearance_matches_public_schema():
+def test_sampled_game_appearance_matches_public_schema(font_faces):
     rng = random.Random(42)
     for _ in range(100):
-        game = sample_game(rng)
+        game = sample_game(rng, faces=font_faces)
         SceneSpec.model_validate({'mode': 'game', 'seed': 'sample:42',
                                   'windows': [{'type': 'minesweeper', 'content': game}]})
 

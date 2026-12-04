@@ -5,6 +5,8 @@ import random
 
 import skia
 
+from ..fonts import desktop_font
+
 from ..scaling import pixels, validate_scale
 
 
@@ -54,14 +56,7 @@ def _text(
     canvas, value, x, y,
     size=14, color="#51483E", bold=False,
 ):
-    style = (
-        skia.FontStyle.Bold()
-        if bold else skia.FontStyle.Normal()
-    )
-    font = skia.Font(
-        skia.Typeface.MakeFromName(None, style),
-        size,
-    )
+    font = desktop_font("ui", size, bold=bold)
     canvas.drawString(
         str(value), x, y, font, _paint(color)
     )
@@ -74,14 +69,7 @@ def _center_text(
 ):
     """Center text using measured font width."""
     value = str(value)
-    style = (
-        skia.FontStyle.Bold()
-        if bold else skia.FontStyle.Normal()
-    )
-    font = skia.Font(
-        skia.Typeface.MakeFromName(None, style),
-        size,
-    )
+    font = desktop_font("ui", size, bold=bold)
     x = cx - font.measureText(value) / 2
     y = cy + size * 0.35
     _text(canvas, value, x, y, size, color, bold)

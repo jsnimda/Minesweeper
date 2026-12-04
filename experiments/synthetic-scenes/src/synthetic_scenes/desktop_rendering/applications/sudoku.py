@@ -5,6 +5,8 @@ import random
 
 import skia
 
+from ..fonts import desktop_font
+
 from ..scaling import pixels, validate_scale
 
 
@@ -18,7 +20,7 @@ def _paint(color: int, *, stroke: float = 0) -> skia.Paint:
 
 
 def _text(canvas, value, x, y, size, color):
-    font = skia.Font(None, size)
+    font = desktop_font("sudoku", size)
     blob = skia.TextBlob(str(value), font)
     canvas.drawTextBlob(blob, x, y, _paint(color))
 
@@ -139,7 +141,7 @@ def render_sudoku(
             if r * 9 + c in visible:
                 digit = str(solution[r][c])
                 font_size = cell_size * 0.55
-                font = skia.Font(None, font_size)
+                font = desktop_font("sudoku", font_size)
 
                 # Center glyph using its actual text width.
                 glyph_width = font.measureText(digit)
@@ -178,7 +180,7 @@ def render_sudoku(
     for digit in range(1, 10):
         x = grid_x + (digit - 1) * cell_size
         glyph = str(digit)
-        font = skia.Font(None, 19)
+        font = desktop_font("sudoku", 19)
 
         _text(
             canvas,

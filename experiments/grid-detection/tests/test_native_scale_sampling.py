@@ -67,17 +67,19 @@ def test_unused_scale_configuration_is_still_validated(monkeypatch):
 
 
 @pytest.mark.parametrize('mode', ['desktop', 'game', 'grid'])
-def test_neutral_scales_do_not_change_seeded_decisions(monkeypatch, mode):
+def test_neutral_scales_do_not_change_seeded_decisions(monkeypatch, mode, font_faces, request):
+    if mode == 'game':
+        request.getfixturevalue('prepared_fonts')
     monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'scene_mode', {mode: 1})
     monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'game_zoom', {1.0: 1})
     monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'display_scale', {1.0: 1})
     if mode == 'desktop':
         monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'game_count', {0: 1})
         monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'wallpaper_type', {'procedural': 1})
-    actual = sampler.sample_scene(113)
+    actual = sampler.sample_scene(113, faces=font_faces)
     # Bypassing singleton scale draws must leave the other decisions unchanged.
     monkeypatch.setattr(sampler, 'sample_scale', lambda rng, weights: 1.0)
-    baseline = sampler.sample_scene(113)
+    baseline = sampler.sample_scene(113, faces=font_faces)
     assert actual == baseline
     assert all(w['content']['appearance']['zoom'] == 1.0 for w in actual['windows']
                if w['type'] == 'minesweeper')
@@ -89,7 +91,9 @@ def test_neutral_scales_do_not_change_seeded_decisions(monkeypatch, mode):
 
 
 @pytest.mark.parametrize('mode', ['desktop', 'game', 'grid'])
-def test_scale_fields_by_scene_mode(monkeypatch, mode):
+def test_scale_fields_by_scene_mode(monkeypatch, mode, font_faces, request):
+    if mode != 'grid':
+        request.getfixturevalue('prepared_fonts')
     monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'scene_mode', {mode: 1})
     monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'game_zoom', {1.25: 1})
     monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'display_scale', {1.5: 1})
@@ -97,7 +101,7 @@ def test_scale_fields_by_scene_mode(monkeypatch, mode):
     monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'wallpaper_type', {'procedural': 1})
     monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'board_size',
                         {'small': {'weight': 1, 'size': (5, 5), 'mines': 3}})
-    request = sampler.sample_scene(19)
+    request = sampler.sample_scene(19, faces=font_faces)
     assert request['windows'][0]['content']['appearance']['zoom'] == 1.25
     if mode == 'desktop':
         assert request['screen']['scale'] == 1.5
@@ -106,7 +110,7 @@ def test_scale_fields_by_scene_mode(monkeypatch, mode):
     SceneSpec.model_validate(request)
 
 
-def test_standalone_does_not_sample_display_scale(monkeypatch):
+def test_standalone_does_not_sample_display_scale(monkeypatch, font_faces):
     monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'scene_mode', {'grid': 1})
     monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'board_size',
                         {'small': {'weight': 1, 'size': (5, 5), 'mines': 3}})
@@ -118,10 +122,11 @@ def test_standalone_does_not_sample_display_scale(monkeypatch):
         return original(rng, weights)
 
     monkeypatch.setattr(sampler, 'sample_scale', capture)
-    sampler.sample_scene(19)
+    sampler.sample_scene(19, faces=font_faces)
     assert len(calls) == 1 and calls[0] is sampler.SAMPLING_CONFIG['game_zoom']
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_scene_captures_standalone_size_before_fitting(monkeypatch):
     monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'scene_mode', {'game': 1})
     monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'standalone_image_budget',
@@ -141,7 +146,7 @@ def test_scene_captures_standalone_size_before_fitting(monkeypatch):
     assert request['windows'][0]['content']['appearance']['zoom'] == 2.0
 
 
-def test_desktop_precheck_and_renderer_share_scales(monkeypatch):
+def test_desktop_precheck_and_renderer_share_scales(monkeypatch, prepared_fonts):
     import synthetic_scenes.render as rendering
 
     monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'scene_mode', {'desktop': 1})
@@ -184,6 +189,7 @@ def test_desktop_precheck_and_renderer_share_scales(monkeypatch):
     assert all(b['requested_display_scale'] == 1.5 for b in annotations['boards'])
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_negative_desktop_manifest(monkeypatch, tmp_path):
     record = _generate(monkeypatch, tmp_path, _desktop(), [])
     assert record['display_scale'] == 1.5
@@ -204,6 +210,7 @@ def test_negative_desktop_samples_display_scale(monkeypatch):
     assert not request['windows']
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_native_metadata_and_augmentation_for_multiple_boards(monkeypatch, tmp_path):
     request = _desktop([_game(20, 1.25, seed=10), _game(17, .75, seed=11)])
     raw = _generate(monkeypatch, tmp_path, request, [20, 17])
@@ -229,6 +236,7 @@ def test_native_metadata_and_augmentation_for_multiple_boards(monkeypatch, tmp_p
         assert board['pitch_y'] * sy > board['cell_height'] * sy
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_standalone_fitting_preserves_sampled_size_in_manifest(monkeypatch, tmp_path):
     monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'standalone_image_budget',
                         _budget_for(_game(64, 2.0), 20))
@@ -245,6 +253,7 @@ def test_standalone_fitting_preserves_sampled_size_in_manifest(monkeypatch, tmp_
     assert board['requested_zoom'] == 2.0 and board['requested_display_scale'] == 1.0
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_desktop_fitting_preserves_scales_and_original_size(monkeypatch, tmp_path):
     request = _desktop([_game(90, 1.25)], scale=1.5)
     # Force fitting with a board that is too wide at the original size.
@@ -275,7 +284,7 @@ def test_desktop_style_policy_and_valid_requests():
         assert desktop == sampler.sample_desktop(random.Random(seed))
 
 
-def test_dock_visibility_precheck_matches_rendered_placement(monkeypatch):
+def test_dock_visibility_precheck_matches_rendered_placement(monkeypatch, prepared_fonts):
     import synthetic_scenes.render as rendering
 
     monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'scene_mode', {'desktop': 1})

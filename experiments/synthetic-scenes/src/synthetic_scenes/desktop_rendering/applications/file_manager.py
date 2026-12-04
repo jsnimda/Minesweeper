@@ -5,6 +5,8 @@ import random
 
 import skia
 
+from ..fonts import desktop_font
+
 from ..scaling import pixels, validate_scale
 
 
@@ -37,7 +39,7 @@ def _rect(canvas, x, y, w, h, color, radius=0):
 
 
 def _text(canvas, value, x, y, size=13, color="#293444"):
-    font = skia.Font(None, size)
+    font = desktop_font("file_manager", size)
     canvas.drawString(str(value), x, y, font, _paint(color))
 
 
@@ -293,7 +295,7 @@ def render_file_manager(
             )
         )
 
-        font = skia.Font(None, 11)
+        font = desktop_font("file_manager", 11)
         text_width = font.measureText(name)
         text_x = x + max(5, (tile_w - text_width) / 2)
 

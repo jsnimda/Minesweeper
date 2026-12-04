@@ -54,6 +54,7 @@ def test_won_uses_stars_and_active_mouth():
 
 @pytest.mark.parametrize("status", ["new", "active", "won", "lost"])
 @pytest.mark.parametrize("zoom", [.5, .75, 1.0, 1.5, 2.0])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_native_face_and_panel_geometry(status, zoom, monkeypatch):
     from synthetic_scenes.minesweeper.regions import microsoft
 
@@ -84,6 +85,7 @@ def test_native_face_and_panel_geometry(status, zoom, monkeypatch):
 
 
 @pytest.mark.parametrize("style", ["classic", "rounded"])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_other_styles_do_not_use_microsoft_face(style, monkeypatch):
     from synthetic_scenes.minesweeper.regions import microsoft
 

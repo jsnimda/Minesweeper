@@ -57,6 +57,7 @@ def test_invalid_concrete_surface_override_is_rejected_even_for_disabled_style()
 
 
 @pytest.mark.parametrize('style', STYLES)
+@pytest.mark.usefixtures("prepared_fonts")
 def test_renderer_does_not_sample_appearance_or_consume_global_randomness(style, monkeypatch):
     monkeypatch.setattr(sampling, 'sample_appearance', lambda *args, **kwargs: pytest.fail('appearance sampled'))
     game = generate_game(rows=3, columns=3, mine_count=1, status='new', seed=5)

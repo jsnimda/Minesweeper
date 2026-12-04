@@ -48,7 +48,7 @@ def test_snapshot_and_completion(monkeypatch, tmp_path):
 def test_conditional_policy_and_procedural_only(monkeypatch, tmp_path):
     monkeypatch.setitem(generator.SAMPLING_CONFIG, 'wallpaper_type', {'procedural': 1})
     monkeypatch.setattr(generator, 'get_wallpapers', lambda *args: pytest.fail('external assets requested'))
-    monkeypatch.setattr(generator, 'prepare_fonts', lambda *args: {'supported_bold': {}})
+    monkeypatch.setattr(generator, 'prepare_fonts', lambda *args, **kwargs: {'supported_bold': {}})
     monkeypatch.setattr(generator, 'run_splits', lambda *args, **kwargs: {})
     generator.generate_dataset(tmp_path / 'procedural', train=1, val=0, progress=False)
     result = json.loads((tmp_path / 'procedural' / 'config.json').read_text())
@@ -73,7 +73,7 @@ def test_asset_inventory_reuses_actual_prepared_paths(monkeypatch, tmp_path):
         calls.append(category)
         return (wallpaper,)
     monkeypatch.setattr(generator, 'get_wallpapers', get_assets)
-    monkeypatch.setattr(generator, 'prepare_fonts', lambda *args: {'supported_bold': {}})
+    monkeypatch.setattr(generator, 'prepare_fonts', lambda *args, **kwargs: {'supported_bold': {}})
     captured = []
     def splits(*args, **kwargs):
         captured.append(kwargs['assets'])
@@ -88,10 +88,10 @@ def test_asset_inventory_reuses_actual_prepared_paths(monkeypatch, tmp_path):
     assert len(inventory['fingerprint']) == 64
 
 
-def test_provenance_does_not_change_seeded_game_sampling(monkeypatch, tmp_path):
+def test_provenance_does_not_change_seeded_game_sampling(monkeypatch, tmp_path, font_faces):
     from grid_detection.dataset import sampler
-    expected = sampler.sample_game(random.Random(31))
+    expected = sampler.sample_game(random.Random(31), faces=font_faces)
     monkeypatch.setattr(generator, 'run_provenance', lambda *args: {'source': {'commit': 'test'}})
     monkeypatch.setattr(generator, 'run_splits', lambda *args, **kwargs: {})
     generator.generate_dataset(tmp_path / 'dataset', train=0, val=0, progress=False)
-    assert sampler.sample_game(random.Random(31)) == expected
+    assert sampler.sample_game(random.Random(31), faces=font_faces) == expected

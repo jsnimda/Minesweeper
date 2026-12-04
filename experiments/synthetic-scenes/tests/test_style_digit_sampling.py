@@ -111,6 +111,7 @@ def test_real_sampling_repeatability_and_brightness(style, surface, limit):
 
 
 @pytest.mark.parametrize("style", STYLES)
+@pytest.mark.usefixtures("prepared_fonts")
 def test_builtin_and_sampled_board_rendering(style):
     game = generate_game(rows=1, columns=8, mine_count=0, status="new", seed=42)
     cells = np.arange(1, 9).reshape(1, 8)
@@ -120,12 +121,13 @@ def test_builtin_and_sampled_board_rendering(style):
     assert default.tobytes() == explicit.tobytes() and metadata == other
     sampled = sampling.sample_style_conventional_digit_palette("#eeeeee", random.Random(21), style=style)
     assert GameAppearance(style=style, digit_palette=sampled).digit_palette == sampled
-    _, changed = render_board(game, digit_palette=sampled, font_family="Arial", font_scale=.7, **options)
+    _, changed = render_board(game, digit_palette=sampled, font_family="Arimo", font_scale=.7, **options)
     assert metadata["boxes"] == changed["boxes"]
     assert metadata["cell_boxes"] == changed["cell_boxes"]
     assert changed["style_parameters"]["digit_palette"] == list(sampled)
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_windows7_theme_digit_colors_unchanged():
     game = generate_game(rows=1, columns=8, mine_count=0, status="new", seed=42)
     cells = np.arange(1, 9).reshape(1, 8)

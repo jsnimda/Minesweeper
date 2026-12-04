@@ -7,7 +7,7 @@ import math
 import random
 
 from synthetic_scenes.sampling.capture import resolve_capture_policy
-from synthetic_scenes.sampling.minesweeper.appearance_sampling import resolve_appearance_policy, sample_appearance
+from synthetic_scenes.sampling.minesweeper.appearance_sampling import prepare_fonts, resolve_appearance_policy, sample_appearance
 from synthetic_scenes.render import fit_standalone, plan_game_windows
 from synthetic_scenes.sampling import (
     choose, sample_board, sample_desktop as draw_desktop, sample_elapsed, sample_progress,
@@ -148,6 +148,7 @@ def _validate_task_policy(config):
 
 
 def sample_game(rng, *, config=SAMPLING_CONFIG, split="train", faces=None):
+    """Sample one game using face availability prepared by the caller."""
     rows, columns, mine_count = sample_board(rng, config["board_size"], config["custom_mine_density"])
     _, status, progress = sample_progress(rng, config)
     groups = config["cell_size"]
@@ -174,6 +175,7 @@ def sample_scene(seed: int | str = 42, *, sampling_metadata: dict | None = None,
     Feasibility shrinks cells before retrying a scene; infeasible desktop layouts
     and standalone budgets bias the accepted distributions toward smaller boards.
     If supplied, sampling_metadata receives pre-fit cell sizes in game order.
+    Batch callers should prepare and pass font face availability before sampling.
     """
     rng = random.Random(seed)
     # Validate both distributions even when a scene does not use one of them.
@@ -240,10 +242,20 @@ def sample_scenes(
     count: int,
     seed: int = 42,
 ) -> list[dict]:
+    """Prepare fonts once and sample a batch of scenes."""
     if count < 0:
         raise ValueError("count must be nonnegative")
 
+    if not count:
+        return []
+    config = resolve_sampling()
+    standalone = any(config['scene_mode'].get(mode, 0) for mode in ('game', 'grid'))
+    desktop_boards = config['scene_mode'].get('desktop', 0) and any(
+        number and weight for number, weight in config['game_count'].items()
+    )
+    splits = ['train'] if standalone or desktop_boards else []
+    fonts = prepare_fonts(config['appearance'], splits)
     return [
-        sample_scene(seed + index)
+        sample_scene(seed + index, config=config, faces=fonts['supported_bold'])
         for index in range(count)
     ]

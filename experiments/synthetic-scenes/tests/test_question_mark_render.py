@@ -27,6 +27,7 @@ def _render(style='classic', **changes):
 
 @pytest.mark.parametrize('style', STYLES)
 @pytest.mark.parametrize('status', ['active', 'lost'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_question_mark_changes_only_its_tile_and_preserves_surface(style, status):
     baseline_image, _, baseline = _render(style, status=status)
     image, resolved, marked = _render(style, status=status, question_mark_count=1)
@@ -51,6 +52,7 @@ def test_question_mark_changes_only_its_tile_and_preserves_surface(style, status
     assert serialized['question_mark_count'] == 1
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_scene_identity_tracks_markers_and_disabled_render_is_unchanged():
     baseline_image, _, baseline = _render()
     disabled_image, _, disabled = _render(question_mark_count=0)
@@ -78,6 +80,7 @@ def test_invalid_question_mark_scene_requests_fail_schema_validation(changes):
 
 
 @pytest.mark.parametrize('style', STYLES)
+@pytest.mark.usefixtures("prepared_fonts")
 def test_lost_game_surface_annotations_distinguish_windows7_flags(style):
     _, _, board = _render(style, status='lost', progress=.85)
     states = np.asarray(board['cell_states'])

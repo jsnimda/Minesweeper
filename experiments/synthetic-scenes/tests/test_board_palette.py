@@ -62,6 +62,7 @@ def test_bad_colors_unknown_fields_and_unused_style_roles_are_rejected(style, ov
 
 @pytest.mark.parametrize('style', STYLES)
 @pytest.mark.parametrize('covered,revealed', PALETTES)
+@pytest.mark.usefixtures("prepared_fonts")
 def test_surface_roles_and_brightness_ordering(style, covered, revealed):
     game = generate_game(rows=2, columns=4, mine_count=0)
     cells = np.array([[9, 9, 0, 0], [9, 9, 0, 0]])
@@ -86,6 +87,7 @@ def test_surface_roles_and_brightness_ordering(style, covered, revealed):
             assert _center(pixels, boxes[1][3]) == revealed_pixel
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_explicit_board_symbol_inks_and_existing_digit_precedence():
     game = generate_game(rows=1, columns=6, mine_count=0)
     cells = np.array([[CellState.SEVEN, CellState.QUESTION_MARK, CellState.FLAG,
@@ -130,6 +132,7 @@ def _lost_scene(style, mode, **appearance):
 
 @pytest.mark.parametrize('style,variant', [(style, 'classic') for style in STYLES] + [('windows7', 'flower')])
 @pytest.mark.parametrize('mode', ['grid', 'game'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_custom_palette_changes_appearance_without_touching_game_geometry_or_identity(style, variant, mode):
     palette = {'covered': '#773355', 'revealed': '#ddeecc', 'mine_body': '#44ff44'}
     baseline_image, _, baseline = render_scene(
@@ -160,6 +163,7 @@ def test_custom_palette_changes_appearance_without_touching_game_geometry_or_ide
 
 
 @pytest.mark.parametrize('variant', ['classic', 'flower'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_windows7_mine_ink_changes_both_ordinary_mines_and_opened_flags(variant):
     palette = {'covered': '#333333', 'revealed': '#dddddd'}
     previous, _, _ = render_scene(_lost_scene('windows7', 'grid', mine_variant=variant, palette_override=palette))
@@ -181,6 +185,7 @@ def test_windows7_mine_ink_changes_both_ordinary_mines_and_opened_flags(variant)
     assert not changed.any()
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_default_google_grid_pixels_match_legacy_checkerboard():
     game = generate_game(rows=2, columns=3, mine_count=0)
     image, annotation = render_board(game, style='google', cell_size=12)
@@ -192,6 +197,7 @@ def test_default_google_grid_pixels_match_legacy_checkerboard():
 
 
 @pytest.mark.parametrize('style', STYLES)
+@pytest.mark.usefixtures("prepared_fonts")
 def test_explicit_none_preserves_legacy_configuration_pixels_and_annotations(style):
     game = generate_game(status='lost', progress=.85, seed=42)
     theme = 'blue' if 'blue' in STYLES[style].THEMES else 'default'

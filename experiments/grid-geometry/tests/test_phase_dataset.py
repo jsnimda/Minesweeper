@@ -159,11 +159,11 @@ def test_coverage_summary_and_config_validation():
     assert summarize_fractions([])['overall']['samples'] == 0
 
 
-def test_sampling_preference_keeps_standard_and_custom_options():
+def test_sampling_preference_keeps_standard_and_custom_options(font_faces):
     from grid_geometry.dataset.generator import _game
     dimensions = []
     for seed in range(100):
-        game, _ = _game(random.Random(seed), 'complete', 9., (384, 384))
+        game, _ = _game(random.Random(seed), 'complete', 9., (384, 384), faces=font_faces)
         dimensions.append((game['rows'], game['columns']))
     assert any(size in {(9, 9), (16, 16), (16, 30)} for size in dimensions)
     assert any(size not in {(9, 9), (16, 16), (16, 30), (5, 5), (6, 8)} for size in dimensions)
@@ -241,13 +241,13 @@ def test_scene_validation_errors_are_not_retried(tmp_path, monkeypatch):
     assert len(calls) == 1
 
 
-def test_geometry_sampled_scenes_match_public_schema():
+def test_geometry_sampled_scenes_match_public_schema(font_faces):
     from grid_geometry.dataset.sampler import _game, _scene
     from synthetic_scenes.schema import SceneSpec
 
     rng = random.Random(42)
     for _ in range(40):
-        game, _ = _game(rng, 'complete', 12., (384, 384))
+        game, _ = _game(rng, 'complete', 12., (384, 384), faces=font_faces)
         SceneSpec.model_validate(_scene(rng, game))
     SceneSpec.model_validate(_scene(rng, None, 'hard_negative'))
 

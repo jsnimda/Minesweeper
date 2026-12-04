@@ -105,6 +105,7 @@ def test_deterministic_seeded_sequences_and_readability():
 
 
 @pytest.mark.parametrize("style", STYLES)
+@pytest.mark.usefixtures("prepared_fonts")
 def test_sampled_color_rendering_and_geometry(style):
     rng = random.Random(31)
     samples = [sampling.sample_region_background(style, rng) for _ in range(30)]
@@ -123,6 +124,7 @@ def test_sampled_color_rendering_and_geometry(style):
     assert board.tobytes() == unchanged.tobytes() and board_meta == unchanged_meta
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_manual_override_is_not_limited():
     assert GameAppearance(style="google", region_background="#ffffff").region_background == "#ffffff"
     game = generate_game(rows=3, columns=3, mine_count=1, status="new", seed=42)
@@ -131,6 +133,7 @@ def test_manual_override_is_not_limited():
 
 
 @pytest.mark.parametrize("style", ["microsoft", "rounded"])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_sampled_background_is_inherited_in_integrated_gaps(style, monkeypatch):
     import skia
     from synthetic_scenes.image_conversion import image_to_pillow

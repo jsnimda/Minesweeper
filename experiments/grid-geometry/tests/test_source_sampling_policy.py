@@ -137,6 +137,7 @@ def _game(rows, columns, cell, zoom):
     ('complete', 12, .5, 1., False), ('complete', 40, 2., 1., False),
     ('complete', 24, 1.25, 1.5, True), ('side', 20, .75, 1.25, True),
 ])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_source_scales_preserve_pitch_objectives(monkeypatch, tmp_path, category, cell, zoom, scale, desktop):
     rows = columns = 5 if category == 'complete' else 26
     game = _game(rows, columns, cell, zoom)
@@ -155,6 +156,7 @@ def test_source_scales_preserve_pitch_objectives(monkeypatch, tmp_path, category
     assert record['requested_effective_scale'] == pytest.approx(zoom * (scale if desktop else 1))
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_retries_keep_objective_and_resample_source(monkeypatch, tmp_path):
     import synthetic_scenes.render as rendering
     calls = []
@@ -185,6 +187,7 @@ def test_retries_keep_objective_and_resample_source(monkeypatch, tmp_path):
         record['effective_pitch_y'] / record['effective_pitch_x'])
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_negative_kind_is_preserved_across_retry(monkeypatch, tmp_path):
     import synthetic_scenes.render as rendering
     original_scene = generator._scene

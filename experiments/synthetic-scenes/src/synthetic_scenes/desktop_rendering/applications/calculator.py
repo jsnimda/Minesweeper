@@ -5,6 +5,8 @@ import random
 
 import skia
 
+from ..fonts import desktop_font
+
 from ..scaling import pixels, validate_scale
 
 
@@ -84,13 +86,7 @@ def _text(
     color="#253347",
     bold=False,
 ):
-    style = (
-        skia.FontStyle.Bold()
-        if bold
-        else skia.FontStyle.Normal()
-    )
-    typeface = skia.Typeface.MakeFromName(None, style)
-    font = skia.Font(typeface, size)
+    font = desktop_font("ui", size, bold=bold)
 
     canvas.drawString(
         str(value), x, y, font, _paint(color)
@@ -112,13 +108,7 @@ def _right_text(
     value = str(value)
 
     while size > 12:
-        style = (
-            skia.FontStyle.Bold()
-            if bold
-            else skia.FontStyle.Normal()
-        )
-        typeface = skia.Typeface.MakeFromName(None, style)
-        font = skia.Font(typeface, size)
+        font = desktop_font("ui", size, bold=bold)
 
         if font.measureText(value) <= max_width:
             break
@@ -337,12 +327,7 @@ def render_calculator(
                 continue
 
             # Center button labels using font measurements.
-            font = skia.Font(
-                skia.Typeface.MakeFromName(
-                    None, skia.FontStyle.Normal()
-                ),
-                18 if len(label) == 1 else 14,
-            )
+            font = desktop_font("ui", 18 if len(label) == 1 else 14)
 
             label_size = 18 if len(label) == 1 else 14
             text_width = font.measureText(label)

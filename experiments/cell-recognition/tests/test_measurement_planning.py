@@ -24,6 +24,7 @@ def request(style):
 
 
 @pytest.mark.parametrize('style', STYLES)
+@pytest.mark.usefixtures("prepared_fonts")
 def test_planned_grid_matches_native_renderer(style):
     config = SamplingConfig(train=1, val=0, test=0, pitch_bins=((6, 128, 1),))
     board_request = request(style)
@@ -39,6 +40,7 @@ def test_planned_grid_matches_native_renderer(style):
 
 
 @pytest.mark.parametrize('style', STYLES)
+@pytest.mark.usefixtures("prepared_fonts")
 def test_partial_palette_survives_planning_and_rendering(style):
     config = SamplingConfig(train=1, val=0, test=0, pitch_bins=((6, 128, 1),))
     board_request = request(style)

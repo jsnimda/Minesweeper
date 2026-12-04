@@ -45,6 +45,7 @@ def test_work_area_uses_component_boundaries(shell, style):
 
 @pytest.mark.parametrize('style', STYLES)
 @pytest.mark.parametrize('scale,zoom', [(1., 1.25), (1.5, 1.), (1.5, 1.25), (1.4, 1.25), (.2, .2)])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_combined_scale_and_physical_annotations(style, scale, zoom):
     request = scene(style, scale, zoom)
     original = deepcopy(request)
@@ -70,6 +71,7 @@ def test_combined_scale_and_physical_annotations(style, scale, zoom):
     assert len(board['mine_positions']) == 2
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_combination_rounds_once():
     request = scene(scale=1.4, zoom=1.25)
     _, _, annotations = render_scene(request)
@@ -78,6 +80,7 @@ def test_combination_rounds_once():
     assert size != round(round(17 * 1.25) * 1.4)
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_wallpaper_resolution_does_not_depend_on_display_scale():
     request = scene(scale=1.)
     request['windows'] = []
@@ -87,6 +90,7 @@ def test_wallpaper_resolution_does_not_depend_on_display_scale():
     assert first['resolved_wallpaper'] == second['resolved_wallpaper']
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_fitting_preserves_scales_and_nonoverlap():
     request = scene(scale=1.5, zoom=1.25)
     request['screen'].update(width=1000, height=700)
@@ -114,6 +118,7 @@ def test_unusable_work_area_and_impossible_game():
         render_scene(request)
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_application_logical_size_and_frame_are_scaled_once():
     request = scene(scale=1.5)
     request['windows'] = [{'type': 'calculator', 'seed': 3}]
@@ -124,6 +129,7 @@ def test_application_logical_size_and_frame_are_scaled_once():
 
 
 @pytest.mark.parametrize('style', ['modern', 'classic'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_oversized_application_retains_native_size_and_is_clipped(style):
     from synthetic_scenes.desktop_rendering.applications.browser import render_browser
 
@@ -143,6 +149,7 @@ def test_oversized_application_retains_native_size_and_is_clipped(style):
     assert render_scene(request, details=['scene'])[1]['layout'] == resolved['layout']
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_fitting_application_uses_seeded_position():
     request = scene(scale=1.)
     request['windows'] = [{'type': 'calculator', 'seed': 3}]
@@ -154,6 +161,7 @@ def test_fitting_application_uses_seeded_position():
     assert layout['position'] == (rng.randint(left, right-width), rng.randint(top, bottom-height))
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_oversized_application_keeps_random_position_on_fitting_axis():
     request = scene(scale=1.5)
     request['screen'].update(width=1600, height=480)
@@ -166,6 +174,7 @@ def test_oversized_application_keeps_random_position_on_fitting_axis():
     assert layout['position'] == (random.Random(3).randint(left, right-width), top)
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_application_surface_limit_still_applies(monkeypatch):
     from synthetic_scenes.desktop_rendering.applications import browser
 
@@ -180,6 +189,7 @@ def test_application_surface_limit_still_applies(monkeypatch):
         render_scene(request)
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_oversized_application_does_not_change_game_placement_or_annotations():
     request = scene(scale=1.5)
     request['screen'].update(width=640, height=480)
@@ -194,6 +204,7 @@ def test_oversized_application_does_not_change_game_placement_or_annotations():
 
 @pytest.mark.parametrize('shell', ['taskbar', 'dock', 'top_panel'])
 @pytest.mark.parametrize('style', ['modern', 'classic'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_shell_components_are_composed_over_oversized_application(monkeypatch, shell, style):
     from PIL import ImageChops
     from synthetic_scenes.desktop_rendering import screenshot

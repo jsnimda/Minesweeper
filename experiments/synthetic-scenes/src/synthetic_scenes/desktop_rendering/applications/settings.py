@@ -5,6 +5,8 @@ import random
 
 import skia
 
+from ..fonts import desktop_font
+
 from ..scaling import pixels, validate_scale
 
 
@@ -67,14 +69,7 @@ def _line(canvas, x1, y1, x2, y2, color):
 
 
 def _font(size, bold=False):
-    style = (
-        skia.FontStyle.Bold()
-        if bold else skia.FontStyle.Normal()
-    )
-    return skia.Font(
-        skia.Typeface.MakeFromName(None, style),
-        size,
-    )
+    return desktop_font("ui", size, bold=bold)
 
 
 def _text(canvas, value, x, y, size, color, bold=False):

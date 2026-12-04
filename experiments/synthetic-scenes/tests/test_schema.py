@@ -112,6 +112,7 @@ def test_style_specific_options(style, theme):
         SceneSpec.model_validate(scene)
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_requested_scene_is_not_changed_and_layout_is_separate():
     scene = desktop_scene()
     scene['screen'].update(width=320, height=317)
@@ -129,6 +130,7 @@ def test_requested_scene_is_not_changed_and_layout_is_separate():
 
 
 @pytest.mark.parametrize('style', STYLES)
+@pytest.mark.usefixtures("prepared_fonts")
 def test_desktop_window_uses_complete_game_size(style):
     from synthetic_scenes.desktop_rendering.generic_window import window_geometry
     from synthetic_scenes.minesweeper.geometry import measure_game_region, measure_grid, region_layout
@@ -169,6 +171,7 @@ def test_placement_failure_is_distinct_from_invalid_input():
         render_scene(scene)
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_details_are_independent_and_order_insensitive():
     scene = game_scene('grid')
     _, basic, annotations = render_scene(scene)
@@ -196,6 +199,7 @@ def test_custom_wallpaper_category_uses_supplied_assets():
     SceneSpec.model_validate(scene, context={'wallpaper_assets': {'custom': []}})
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_omitted_and_explicit_none_layout_seeds_remain_distinct(monkeypatch):
     import synthetic_scenes.render as renderer
 
@@ -215,6 +219,7 @@ def test_omitted_and_explicit_none_layout_seeds_remain_distinct(monkeypatch):
     assert seeds == ['scene:1', None]
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_appearance_style_default_works_for_desktop_planning():
     scene = desktop_scene()
     del scene['windows'][0]['content']['appearance']['style']
@@ -225,6 +230,7 @@ def test_appearance_style_default_works_for_desktop_planning():
 
 @pytest.mark.parametrize('shell', ['taskbar', 'dock', 'top_panel'])
 @pytest.mark.parametrize('style', ['modern', 'classic'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_retained_desktop_options_and_omitted_accent(shell, style):
     scene = desktop_scene([])
     scene['desktop'].update(shell=shell, style=style)

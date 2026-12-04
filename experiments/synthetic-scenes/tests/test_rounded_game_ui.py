@@ -18,6 +18,7 @@ def test_timer_format(value, expected):
     assert _timer_text(value) == expected
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_regular_font():
     assert resolved_weight(font_for("Nunito", 18, False).getTypeface()) == 400
 
@@ -35,6 +36,7 @@ def test_icon_colors(kind, point, expected):
 
 @pytest.mark.parametrize("rows,columns", [(3, 3), (5, 20), (20, 5), (9, 9), (16, 30), (60, 100)])
 @pytest.mark.parametrize("zoom", [.5, .75, 1., 1.5, 2.])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_pill_layout(rows, columns, zoom):
     grid = measure_grid(rows, columns, "rounded", 8, zoom)
     layout = region_layout(grid, "rounded", effective_cell_size(8, zoom), zoom,
@@ -58,6 +60,7 @@ def test_pill_layout(rows, columns, zoom):
     assert layout["size"] == measure_game_region(rows, columns, "rounded", 8, zoom, remaining=-12, elapsed=3600)
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_long_values_and_board_annotation():
     game = generate_game(rows=3, columns=3, mine_count=1, status="active", progress=.4,
                          elapsed_seconds=36000000, seed=42)
@@ -73,6 +76,7 @@ def test_long_values_and_board_annotation():
                                                for i, v in enumerate(grid_meta["cell_boxes"][0][0]))
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_desktop_fit_with_long_timer_and_gap():
     from synthetic_scenes.desktop_rendering.generic_window import window_geometry
     from synthetic_scenes.render import render_scene

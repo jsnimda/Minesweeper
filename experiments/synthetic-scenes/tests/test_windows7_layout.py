@@ -6,6 +6,7 @@ from synthetic_scenes.minesweeper.geometry import effective_cell_size, measure_g
 
 @pytest.mark.parametrize("rows,columns", [(3, 3), (5, 20), (20, 5), (9, 9), (16, 30), (60, 100)])
 @pytest.mark.parametrize("zoom", [.5, .75, 1.0, 1.5, 2.0])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_windows7_spacing(rows, columns, zoom):
     grid = measure_grid(rows, columns, "windows7", 8, zoom)
     layout = region_layout(grid, "windows7", effective_cell_size(8, zoom), zoom)
@@ -29,6 +30,7 @@ def test_windows7_spacing(rows, columns, zoom):
         assert timer[0] == gx - frame
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_layout_is_independent_of_base_cell_size():
     first = region_layout((240, 240), "windows7", 24, 1.0)
     second = region_layout((240, 240), "windows7", 48, 1.0)
@@ -36,6 +38,7 @@ def test_layout_is_independent_of_base_cell_size():
     assert first["timer"][3] - first["timer"][1] == second["timer"][3] - second["timer"][1]
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_desktop_fitting_preserves_zoom_and_annotations():
     from synthetic_scenes.desktop_rendering.generic_window import window_geometry
     from synthetic_scenes.render import render_scene

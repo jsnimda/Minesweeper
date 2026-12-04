@@ -2,6 +2,8 @@
 
 import skia
 
+from ..fonts import desktop_font
+
 from ..scaling import validate_scale
 from .geometry import component_geometry
 from .icons import draw_app_icon
@@ -56,8 +58,8 @@ def _draw_system_tray(canvas, width, y, height, tray_left, desktop, colors):
     canvas.save()
     canvas.clipRect(skia.Rect.MakeXYWH(clock_left, y, max(0, width - clock_left), height))
     if desktop['style'] == 'modern':
-        font = skia.Font(None, 12)
-        date_font = skia.Font(None, 10)
+        font = desktop_font("ui", 12)
+        date_font = desktop_font("ui", 10)
         date = desktop.get('clock_date', '11/21/2026')
         clock_center = width - 43
         _text(canvas, clock, clock_center - font.measureText(clock) / 2,

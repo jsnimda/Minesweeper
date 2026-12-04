@@ -31,6 +31,7 @@ def test_badges_are_contained_and_symbols_distinct():
 
 @pytest.mark.parametrize("zoom", [.5, .75, 1.0, 1.5, 2.0])
 @pytest.mark.parametrize("theme", ["blue", "green"])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_variant_and_board_symbol_independence(theme, zoom):
     game = generate_game(rows=3, columns=3, mine_count=2, status="lost", progress=.4, seed=42)
     mine, meta = render_game_region(game, style="windows7", theme=theme, cell_size=24, zoom=zoom)

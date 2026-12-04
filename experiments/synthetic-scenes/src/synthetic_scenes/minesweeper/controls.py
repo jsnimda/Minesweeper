@@ -208,5 +208,6 @@ def icon_number(canvas, box, value, kind, style, variant='classic', ink='#ffffff
     else:
         draw_mine(canvas, icon_x, y, h, style, variant)
     tx1, tx2 = (x+h, r) if icon_side == 'left' else (x, r-h)
-    font = font_for('Arial', h*.57, True)
+    from .native_fonts import resolve_native_font
+    font = font_for(resolve_native_font(style)['font_family'], h*.57, True)
     text(canvas, str(value), (tx1+tx2)/2, (y+b)/2, font, ink)

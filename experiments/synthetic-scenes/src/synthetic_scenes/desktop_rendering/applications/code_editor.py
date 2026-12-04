@@ -5,6 +5,8 @@ import random
 
 import skia
 
+from ..fonts import desktop_font
+
 from ..scaling import pixels, validate_scale
 
 
@@ -41,13 +43,7 @@ def _text(
     mono=False,
     bold=False,
 ):
-    family = "monospace" if mono else None
-    style = (
-        skia.FontStyle.Bold()
-        if bold else skia.FontStyle.Normal()
-    )
-    typeface = skia.Typeface.MakeFromName(family, style)
-    font = skia.Font(typeface, size)
+    font = desktop_font("terminal" if mono else "ui", size, bold=bold)
 
     canvas.drawString(
         str(value), x, y, font, _paint(color)
@@ -189,12 +185,7 @@ SYNTAX_COLORS = {
 def _draw_code_line(canvas, tokens, x, y, size=13):
     canvas.save()
 
-    font = skia.Font(
-        skia.Typeface.MakeFromName(
-            "monospace", skia.FontStyle.Normal()
-        ),
-        size,
-    )
+    font = desktop_font("terminal", size)
 
     current_x = x
 

@@ -35,27 +35,27 @@ def _json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def test_sampling_is_seeded_key_order_independent_and_configuration_driven():
+def test_sampling_is_seeded_key_order_independent_and_configuration_driven(font_faces):
     config = _fixed_config(style="windows7", status="active", targeted_fraction=1,
                            target_weights=dict(number_5=0, number_6=0, number_7=0, number_8=1),
                            question_mark_probability=dict(active=1, lost=0),
                            question_mark_count_range=(2, 2))
     reordered = SamplingConfig.from_dict(json.loads(json.dumps(config.to_dict(), sort_keys=True)))
-    first = sample_request(config, "train", 0, 0)
-    assert first == sample_request(reordered, "train", 0, 0)
+    first = sample_request(config, "train", 0, 0, faces=font_faces)
+    assert first == sample_request(reordered, "train", 0, 0, faces=font_faces)
     assert (first.rows, first.columns, first.requested_pitch) == (9, 9, 10)
     assert (first.style, first.status, first.target_category, first.requested_question_marks) == (
         "windows7", "active", "number_8", 2,
     )
-    retry = sample_request(config, "train", 0, 1)
+    retry = sample_request(config, "train", 0, 1, faces=font_faces)
     assert retry.sample_seed == first.sample_seed and retry.game_seed != first.game_seed
-    assert sample_request(config, "val", 0, 0).sample_seed != first.sample_seed
-    assert sample_request(replace(config, seed=43), "train", 0, 0) != first
+    assert sample_request(config, "val", 0, 0, faces=font_faces).sample_seed != first.sample_seed
+    assert sample_request(replace(config, seed=43), "train", 0, 0, faces=font_faces) != first
 
 
 @pytest.mark.parametrize("status", STATUSES)
 @pytest.mark.parametrize("style", STYLES)
-def test_shared_renderer_produces_complete_board_and_exact_labels(style, status):
+def test_shared_renderer_produces_complete_board_and_exact_labels(style, status, prepared_fonts):
     config = _fixed_config(style=style, status=status, pitch_bins=((10, 11, 1),))
     request = replace(sample_request(config, "train", 0, 0), game_seed=42, mine_count=10,
                       requested_pitch=10, elapsed_seconds=0 if status == "new" else 17,
@@ -84,7 +84,7 @@ def test_shared_renderer_produces_complete_board_and_exact_labels(style, status)
         assert np.count_nonzero(encoded.visible == 12) == 1
 
 
-def test_scaled_microsoft_gaps_and_rectangular_raster_preserve_fractional_edges():
+def test_scaled_microsoft_gaps_and_rectangular_raster_preserve_fractional_edges(prepared_fonts):
     config = _fixed_config(style="microsoft", pitch_bins=((6, 11, 1),))
     request = replace(sample_request(config, "train", 0, 0), rows=16, columns=30,
                       requested_pitch=7, game_seed=42)
@@ -102,9 +102,9 @@ def test_scaled_microsoft_gaps_and_rectangular_raster_preserve_fractional_edges(
     validate_annotation(annotation)
 
 
-def test_infeasible_target_and_pitch_reject_in_preflight():
+def test_infeasible_target_and_pitch_reject_in_preflight(font_faces):
     config = _fixed_config(style="microsoft", pitch_bins=((7, 7, 1),))
-    request = sample_request(config, "train", 0, 0)
+    request = sample_request(config, "train", 0, 0, faces=font_faces)
     # 9 tiles with unit gaps have a width of 80. Their scaled width of 62
     # is inside the area budget but the resulting pitch is below 7 pixels.
     with pytest.raises(RejectedAttempt) as error:
@@ -115,7 +115,7 @@ def test_infeasible_target_and_pitch_reject_in_preflight():
     assert error.value.reason == "target_infeasible"
 
 
-def test_target_markers_and_shared_appearance_use_shared_renderer():
+def test_target_markers_and_shared_appearance_use_shared_renderer(prepared_fonts):
     config = _fixed_config(style="google", status="active", targeted_fraction=1,
                            question_mark_probability=dict(active=1, lost=0))
     request = replace(sample_request(config, "train", 0, 0), game_seed=42, mine_count=10,
@@ -136,7 +136,7 @@ def test_target_markers_and_shared_appearance_use_shared_renderer():
     validate_annotation(annotation)
 
 
-def test_marker_count_can_fail_after_canvas_preflight():
+def test_marker_count_can_fail_after_canvas_preflight(prepared_fonts):
     config = _fixed_config(status="lost")
     request = replace(sample_request(config, "train", 0, 0), game_seed=42, mine_count=10,
                       requested_progress=.4, requested_question_marks=71)

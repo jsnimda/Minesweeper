@@ -220,6 +220,10 @@ def _generate_one(task, *, config=SAMPLING_CONFIG, faces=None, assets=None):
             'applications': sum(w['type'] != 'minesweeper' for w in request['windows'])}
 
 
+def _desktop_requested(config, counts):
+    return bool(config['scene_mode'].get('desktop', 0) and any(count for _, count in counts))
+
+
 def _board_splits(config, counts):
     standalone = any(config['scene_mode'].get(mode, 0) for mode in ('game', 'grid'))
     positive_desktop = any(number and weight for number, weight in config['game_count'].items())
@@ -232,7 +236,8 @@ def run_splits(counts, *, seed, workers, png_compression, augment, max_attempts,
     counts = tuple(counts)
     config = resolve_sampling(sampling)
     if fonts is None:
-        fonts = prepare_fonts(config['appearance'], _board_splits(config, counts))
+        fonts = prepare_fonts(config['appearance'], _board_splits(config, counts),
+                              desktop=_desktop_requested(config, counts))
     if assets is None:
         assets = prepare_assets(config) if any(count for _, count in counts) else {}
     excluded = set()
@@ -365,7 +370,8 @@ def _export(root, train, val, test, seed, workers, png_compression, *, augment, 
     write_yolo_config(root, test=bool(test), test_only=bool(test and not train and not val))
     asset_started = perf_counter()
     assets = prepare_assets(sampling) if any(count for _, count in counts) else {}
-    fonts = prepare_fonts(sampling['appearance'], _board_splits(sampling, counts))
+    fonts = prepare_fonts(sampling['appearance'], _board_splits(sampling, counts),
+                          desktop=_desktop_requested(sampling, counts))
     config['provenance']['fonts'] = fonts
     asset_seconds = perf_counter() - asset_started
     provenance_started = perf_counter()

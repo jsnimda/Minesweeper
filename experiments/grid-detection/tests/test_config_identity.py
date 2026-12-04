@@ -27,7 +27,7 @@ def test_font_pool_overrides_are_recorded_in_effective_policy():
                               'font_pool_weights': {'validation': {'validation': 1}}}}
     policy = resolve_sampling(options)['appearance']
     assert policy['font_pool_weights']['validation'] == {'validation': 1}
-    assert policy['font_pool_weights']['training'] == {'training': 1.0}
+    assert policy['font_pool_weights']['training'] == {'shared': 1.0, 'training': 1.0}
 
 
 def test_symbol_policy_overrides_are_recorded():

@@ -120,3 +120,22 @@ def completed_dataset(tmp_path, records, set_targets):
         (sample / "annotation.json").write_text(json.dumps(annotation), encoding="utf-8")
         images[sample_id] = rgb
     return tmp_path, manifest, first, images
+
+
+@pytest.fixture
+def font_faces():
+    """Provide face availability for sampling-only tests."""
+    from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
+    return {
+        family: (False, True)
+        for categories in FONT_FAMILIES.values()
+        for families in categories.values()
+        for family in families
+    }
+
+
+@pytest.fixture(scope="session")
+def prepared_fonts():
+    """Prepare real fonts for tests that render sampled boards."""
+    from synthetic_scenes.assets.fonts.google import download
+    download()

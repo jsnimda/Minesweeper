@@ -18,7 +18,7 @@ def scene():
             'windows': [{'type': 'minesweeper', 'content': game(10)}, {'type': 'minesweeper', 'content': game(11)}]}
 
 
-def test_rejected_multiboard_scene_then_success_no_extra_render(monkeypatch, tmp_path):
+def test_rejected_multiboard_scene_then_success_no_extra_render(monkeypatch, tmp_path, prepared_fonts):
     seen = []; renders = []
     def sample(seed, *, sampling_metadata, **kwargs):
         seen.append(seed)
@@ -77,7 +77,7 @@ def test_attempt_finalization_failure_keeps_dataset_incomplete(monkeypatch, tmp_
     assert config['status'] == 'incomplete' and config['provenance']['source']['commit'] == 'kept'
 
 
-def test_negative_desktop_has_no_board_observations(monkeypatch, tmp_path):
+def test_negative_desktop_has_no_board_observations(monkeypatch, tmp_path, prepared_fonts):
     negative = scene(); negative['windows'] = []
     def sample(seed, *, sampling_metadata, **kwargs):
         sampling_metadata['sampled_cell_sizes'] = []

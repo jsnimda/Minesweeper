@@ -8,6 +8,7 @@ from synthetic_scenes.minesweeper.renderer import render_board, render_game_regi
 
 @pytest.mark.parametrize("rows,columns", [(3, 3), (5, 20), (20, 5), (9, 9), (16, 30), (60, 100)])
 @pytest.mark.parametrize("zoom", [.5, .75, 1., 1.5, 2.])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_toolbar_layout(rows, columns, zoom):
     grid = measure_grid(rows, columns, "google", 8, zoom)
     layout = region_layout(grid, "google", effective_cell_size(8, zoom), zoom)
@@ -28,6 +29,7 @@ def test_toolbar_layout(rows, columns, zoom):
     assert layout["size"] == measure_game_region(rows, columns, "google", 8, zoom)
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_long_counter_expands_toolbar_and_flat_keeps_selector():
     short = region_layout((24, 24), "google", 8)
     long = region_layout((24, 24), "google", 8, remaining=-123456789)
@@ -38,6 +40,7 @@ def test_long_counter_expands_toolbar_and_flat_keeps_selector():
     assert flat["header"] == 36
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_measurement_uses_displayed_value_at_combined_scale():
     zoom = 1.5 * 1.25
     grid = measure_grid(4, 5, "google", 17, zoom)
@@ -46,6 +49,7 @@ def test_measurement_uses_displayed_value_at_combined_scale():
     assert two["size"] == measure_game_region(4, 5, "google", 17, zoom, remaining=2)
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_timer_capacity_and_saturation_have_identical_layouts():
     layouts = [region_layout((24, 24), "google", 8, elapsed=value)
                for value in (0, 999, 10**20)]
@@ -54,6 +58,7 @@ def test_timer_capacity_and_saturation_have_identical_layouts():
 
 
 @pytest.mark.parametrize("remaining,elapsed,expected", [(1, 0, ("1", "0")), (-12, 128, ("-12", "128")), (999, 3600, ("999", "999"))])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_numeric_ink_starts_after_each_icon_gap(monkeypatch, remaining, elapsed, expected):
     import skia
     from synthetic_scenes.minesweeper.regions import google
@@ -78,6 +83,7 @@ def test_numeric_ink_starts_after_each_icon_gap(monkeypatch, remaining, elapsed,
         assert left == pytest.approx(layout[name][0] + layout["icon_size"] + layout["icon_gap"])
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_panel_grid_and_annotations():
     game = generate_game(rows=3, columns=3, mine_count=1, status="new", seed=42)
     grid, grid_meta = render_board(game, style="google", cell_size=24)
@@ -92,6 +98,7 @@ def test_panel_grid_and_annotations():
                                                for i, v in enumerate(grid_meta["cell_boxes"][0][0]))
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_board_palette_does_not_change_toolbar():
     game = generate_game(rows=3, columns=3, mine_count=1, status="new", seed=42)
     default, metadata = render_game_region(game, style="google", cell_size=24)
@@ -106,6 +113,7 @@ def test_board_palette_does_not_change_toolbar():
     ).tobytes()
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_desktop_fitting_with_saturated_timer():
     from synthetic_scenes.desktop_rendering.generic_window import window_geometry
     from synthetic_scenes.render import render_scene

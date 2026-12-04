@@ -9,6 +9,8 @@ from collections.abc import Mapping, Sequence
 
 import skia
 
+from .fonts import desktop_font
+
 from .scaling import pixels, validate_scale
 from .desktop import _palette
 
@@ -48,7 +50,7 @@ def _paint(color: str, alpha: int = 255, *,
 
 
 def _text(canvas, text, x, y, color, size=13):
-    font = skia.Font(None, size)
+    font = desktop_font("ui", size)
     blob = skia.TextBlob(str(text), font)
     canvas.drawTextBlob(blob, x, y, _paint(color))
 

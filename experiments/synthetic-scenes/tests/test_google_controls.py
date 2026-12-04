@@ -17,6 +17,7 @@ def test_timer_format(value, expected):
     assert _timer_text(value) == expected
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_regular_font_weight():
     assert resolved_weight(font_for("Arimo", 18, False).getTypeface()) == 400
 
@@ -47,6 +48,7 @@ def test_icon_colors():
     assert image.getpixel((45, 65)) == (255, 253, 244)
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_board_flag_design_does_not_change_toolbar():
     game = generate_game(rows=9, columns=9, mine_count=10, status="active", progress=.7, seed=42)
     first, meta = render_game_region(game, style="google", cell_size=24, flag_design="classic")

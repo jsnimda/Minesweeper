@@ -39,6 +39,7 @@ def test_invalid_mode_is_rejected():
         render_board(generate_game(), google_boundary_mode='outside')
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_default_is_revealed_side_and_none_or_zero_disables():
     game = generate_game(rows=1, columns=2, mine_count=0)
     cells = np.array([[CellState.HIDDEN, CellState.REVEALED_EMPTY]])
@@ -66,6 +67,7 @@ def test_default_is_revealed_side_and_none_or_zero_disables():
     [[1, 0, 0], [1, 1, 0], [1, 1, 1]],  # turns at both edges
     [[0, 0], [0, 0]], [[1, 1], [1, 1]],
 ])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_boundaries_stay_on_selected_cells_and_leave_annotations_unchanged(mask, mode):
     baseline, reference = render_mask(mask, mode='none')
     image, result = render_mask(mask, mode=mode)
@@ -80,6 +82,7 @@ def test_boundaries_stay_on_selected_cells_and_leave_annotations_unchanged(mask,
         assert changed.any()
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_concave_join_fills_diagonal_corner_without_orthogonal_interface():
     opened = np.array([[False, True], [True, True]])
     assert boundary_rectangles(opened, 1, 1, 16, .125) == [(0, 0, 2, 2)]
@@ -99,7 +102,7 @@ def test_convex_and_diagonal_contacts_do_not_add_unrelated_squares():
     assert boundary_rectangles(diagonal, 0, 0, 16, .125) == [(0, 14, 16, 2), (14, 0, 2, 16)]
 
 
-@pytest.mark.parametrize('values', itertools.product((False, True), repeat=4))
+@pytest.mark.parametrize('values', tuple(itertools.product((False, True), repeat=4)))
 def test_all_two_by_two_vertex_configurations_join_without_protrusions(values):
     mask = np.asarray(values).reshape(2, 2)
     for row in range(2):
@@ -120,6 +123,7 @@ def test_fractional_boundary_width_without_minimum(size, ratio):
     assert boundary_rectangles(opened, 0, 1, size, 0) == []
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_symbols_and_custom_transforms_preserve_annotations():
     game = generate_game(rows=2, columns=3, mine_count=1, status='new', seed=42)
     cells = np.array([[CellState.FLAG, CellState.ONE, CellState.MINE],
@@ -132,6 +136,7 @@ def test_symbols_and_custom_transforms_preserve_annotations():
     assert image.tobytes() != baseline.tobytes()
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_scene_forwarding_uses_scene_details():
     appearance = {'style': 'google', 'google_boundary_mode': 'covered', 'boundary_ratio': .18}
     content = {'rows': 4, 'columns': 5, 'mine_count': 3, 'status': 'active',
@@ -144,6 +149,7 @@ def test_scene_forwarding_uses_scene_details():
 
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'flat', 'rounded'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_other_styles_ignore_google_mode(style):
     game = generate_game(status='active', progress=.4, seed=42)
     original, reference = render_board(game, style=style)

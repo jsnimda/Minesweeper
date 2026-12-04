@@ -3,6 +3,8 @@
 
 import skia
 
+from ..fonts import desktop_font
+
 
 def _color(value: str, alpha: int = 255) -> int:
     """Convert a #RRGGBB color to a Skia color."""
@@ -117,7 +119,7 @@ def _edge_panel(
 
 
 def _text(canvas, value, x, y, color, size=13):
-    font = skia.Font(None, size)
+    font = desktop_font("ui", size)
     blob = skia.TextBlob(str(value), font)
     canvas.drawTextBlob(blob, x, y, _paint(color))
 

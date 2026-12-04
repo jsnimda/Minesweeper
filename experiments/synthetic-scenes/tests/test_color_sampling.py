@@ -141,6 +141,7 @@ def test_default_skips_pair_and_perturbation(monkeypatch):
 
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_sampling_does_not_change_default_renderer(style):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper.board import generate_game
@@ -169,6 +170,7 @@ class ModeRandom(Random):
 
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_default_mode_preserves_every_builtin_theme(style):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper.board import CellState, generate_game

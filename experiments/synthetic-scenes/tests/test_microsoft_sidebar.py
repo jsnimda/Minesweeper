@@ -8,6 +8,7 @@ from synthetic_scenes.minesweeper.renderer import render_board, render_game_regi
 
 @pytest.mark.parametrize("rows,columns", [(3, 3), (5, 20), (20, 5), (9, 9), (16, 30), (60, 100)])
 @pytest.mark.parametrize("zoom", [.5, 1., 1.5, 2.])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_sidebar_geometry(rows, columns, zoom):
     grid = measure_grid(rows, columns, "microsoft", 8, zoom)
     effective = effective_cell_size(8, zoom)
@@ -31,6 +32,7 @@ def test_sidebar_geometry(rows, columns, zoom):
         assert layout[name][2] <= layout["size"][0] and layout[name][3] <= layout["size"][1]
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_long_values_expand_sidebar():
     baseline = region_layout((24, 24), "microsoft", 8)
     extended = region_layout((24, 24), "microsoft", 8, remaining=-123456789)
@@ -38,6 +40,7 @@ def test_long_values_expand_sidebar():
     assert extended["mine_counter"][2] <= extended["size"][0]
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_panel_preserves_standalone_grid_and_annotations():
     game = generate_game(rows=3, columns=3, mine_count=1, status="new", seed=42)
     grid, grid_metadata = render_board(game, style="microsoft", cell_size=24)
@@ -51,6 +54,7 @@ def test_panel_preserves_standalone_grid_and_annotations():
     assert "reset_button" not in metadata["boxes"]
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_rounded_uses_separate_pill_layout():
     layout = region_layout((72, 72), "rounded", 24)
     assert layout["pill_height"] == 32
@@ -58,6 +62,7 @@ def test_rounded_uses_separate_pill_layout():
     assert layout["mine_counter"][2] < layout["timer"][0]
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_desktop_sidebar_fits_without_changing_zoom():
     from synthetic_scenes.desktop_rendering.generic_window import window_geometry
     from synthetic_scenes.render import render_scene

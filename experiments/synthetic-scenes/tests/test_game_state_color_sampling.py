@@ -71,6 +71,7 @@ def test_question_mark_seeded_reproducibility():
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
 @pytest.mark.parametrize('appearance', ['default', 'light', 'dark'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_covered_surface_sampling_and_renderer_fallback(style, appearance, monkeypatch):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper import renderer
@@ -111,6 +112,7 @@ def test_covered_surface_sampling_and_renderer_fallback(style, appearance, monke
 
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_unmodified_default_and_custom_digit_seven_fallback(style, monkeypatch):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper import renderer
@@ -136,6 +138,7 @@ def test_unmodified_default_and_custom_digit_seven_fallback(style, monkeypatch):
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
 @pytest.mark.parametrize('design', ['classic', 'circle', 'shaded', 'flower', 'cartoon_bomb'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_explosion_renderer_geometry_and_default(style, design):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper.board import CellState, generate_game
@@ -157,6 +160,7 @@ def test_explosion_renderer_geometry_and_default(style, design):
 
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_legacy_explosion_renderer_compatibility(style):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper.board import CellState, generate_game
@@ -191,6 +195,7 @@ def test_wrong_flag_cross_geometry_and_order(monkeypatch):
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
 @pytest.mark.parametrize('design', ['classic', 'circle', 'shaded', 'flower', 'cartoon_bomb'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_wrong_flag_renderer_geometry_and_defaults(style, design):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper.board import CellState, generate_game
@@ -215,6 +220,7 @@ def test_wrong_flag_renderer_geometry_and_defaults(style, design):
     (None, None), ('classic', 'classic'), ('triangular', 'classic'), ('rectangular', 'classic'),
     ('swallowtail', 'classic'), ('waving', 'shaded'),
 ])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_windows7_flag_over_mine_rendering_contract(monkeypatch, flag_design, mine_design):
     pytest.importorskip('skia')
     from copy import deepcopy
@@ -280,6 +286,7 @@ def test_windows7_flag_over_mine_rendering_contract(monkeypatch, flag_design, mi
     assert mine_metadata['opened_surfaces'][position[0]][position[1]]
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_windows7_default_flag_matches_explicit_classic():
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper.board import CellState, generate_game

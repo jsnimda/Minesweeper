@@ -110,26 +110,13 @@ def has_bold(family):
 def typeface_for(family, bold=True):
     directory = local_font_path(family)
     if directory is None:
-        style = skia.FontStyle.Bold() if bold else skia.FontStyle.Normal()
-        return skia.Typeface.MakeFromName(family, style)
+        raise ValueError(f"Unknown local font family: {family}")
     weight = 700 if bold else 400
     face = _local_weight(directory, weight)
-    if face is None and bold:
-        face = _local_weight(directory, 400)
     if face is None:
-        raise ValueError(f"{family} does not support Regular weight 400")
+        raise ValueError(f"{family} does not support weight {weight}")
     return face
 
-
-@cache
-def require_builtin_font(bold=True):
-    """Verify the renderer's built-in Arial face without accepting substitution."""
-    face = typeface_for('Arial', bold)
-    expected_weight = 700 if bold else 400
-    if (face is None or face.getFamilyName().casefold() != 'arial'
-            or resolved_weight(face) != expected_weight):
-        raise ValueError(f'Built-in Arial weight {expected_weight} is unavailable without substitution')
-    return face
 
 
 def resolved_weight(face):

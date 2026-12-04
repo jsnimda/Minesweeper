@@ -20,6 +20,7 @@ def fixture(rows=2, columns=3):
     return game, cells
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_flat_default_matches_previous_operations(monkeypatch):
     game, cells = fixture()
     image, reference = render_board(game, style='flat', cell_size=13, visible_cells=cells)
@@ -63,6 +64,7 @@ def test_invalid_geometry(options):
         render_board(generate_game(), **options)
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_flat_variation_preserves_geometry_and_annotations():
     game, cells = fixture()
     image, reference = render_board(game, style='flat', visible_cells=cells)
@@ -72,6 +74,7 @@ def test_flat_variation_preserves_geometry_and_annotations():
     assert result['style_parameters']['gap'] == 0 and result['style_parameters']['pitch'] == 32
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_rounded_default_matches_previous_operations(monkeypatch):
     game, cells = fixture()
     image, reference = render_board(game, style='rounded', cell_size=13, visible_cells=cells)
@@ -103,6 +106,7 @@ def test_rounded_fractional_radius(monkeypatch, size, ratio, opened):
 
 @pytest.mark.parametrize('gap_ratio', [.03, .08, .20])
 @pytest.mark.parametrize('size,zoom', [(8, 1.), (17, 1.25), (32, 1.)])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_rounded_gap_geometry_and_panel(gap_ratio, size, zoom):
     game, cells = fixture()
     effective = max(8, round(size*zoom))
@@ -126,6 +130,7 @@ def test_rounded_gap_geometry_and_panel(gap_ratio, size, zoom):
     assert panel.getpixel((gx + effective // 2, gy + effective // 2)) == image.getpixel((effective // 2, effective // 2))
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_rounded_panel_uses_custom_pitch_for_counter_capacity():
     game = generate_game(rows=9, columns=9, mine_count=0, status='new', seed=42)
     image, meta = render_game_region(game, style='rounded', cell_size=8, rounded_gap_ratio=1.)
@@ -141,6 +146,7 @@ def test_rounded_panel_uses_custom_pitch_for_counter_capacity():
     assert expanded['mine_counter'][2] < expanded['timer'][0]
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_rounded_radius_and_independent_content_preserve_annotations():
     game, cells = fixture()
     options = dict(style='rounded', visible_cells=cells, flag_design='classic', mine_design='classic',
@@ -154,6 +160,7 @@ def test_rounded_radius_and_independent_content_preserve_annotations():
 @pytest.mark.parametrize('mode', ['grid', 'game', 'desktop'])
 @pytest.mark.parametrize('style,changes', [('flat', {'flat_border_ratio': .08}),
                                          ('rounded', {'rounded_gap_ratio': .2, 'rounded_radius_ratio': .25})])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_scene_forwarding_and_scaled_geometry(mode, style, changes):
     appearance = {'style': style, 'cell_size': 17, 'zoom': 1.25, **changes}
     content = {'rows': 4, 'columns': 5, 'mine_count': 2, 'status': 'active',
@@ -183,6 +190,7 @@ def test_scene_forwarding_and_scaled_geometry(mode, style, changes):
 
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_other_styles_ignore_flat_and_rounded_options(style):
     game, cells = fixture()
     image, reference = render_board(game, style=style, visible_cells=cells, microsoft_gap_ratio=.2)
@@ -196,6 +204,7 @@ def test_other_styles_ignore_flat_and_rounded_options(style):
     ({'covered': '#626262', 'revealed': '#2c2c2c'}, (0x21, 0x21, 0x21)),
     ({'covered': '#2c2c2c', 'revealed': '#626262'}, (0x21, 0x21, 0x21)),
 ])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_rounded_gap_pixels_use_context_background(palette, expected):
     game = generate_game(rows=1, columns=2, mine_count=0, status='new', seed=42)
     cells = np.array([[CellState.HIDDEN, CellState.REVEALED_EMPTY]])

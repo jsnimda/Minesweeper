@@ -5,6 +5,8 @@ import random
 
 import skia
 
+from ..fonts import desktop_font
+
 from ..scaling import pixels, validate_scale
 
 
@@ -238,7 +240,7 @@ def render_terminal(
         colors["accent"], 2,
     )
 
-    ui_font = skia.Font(None, 12)
+    ui_font = desktop_font("ui", 12)
 
     _text(
         canvas, "Terminal",
@@ -249,7 +251,7 @@ def render_terminal(
     _text(
         canvas, "+",
         206, 27,
-        skia.Font(None, 17),
+        desktop_font("ui", 17),
         colors["muted"],
     )
 
@@ -273,13 +275,7 @@ def render_terminal(
     left = 19
     top = toolbar_h + 29
 
-    monospace = skia.Font(
-        skia.Typeface.MakeFromName(
-            "monospace",
-            skia.FontStyle.Normal(),
-        ),
-        font_size,
-    )
+    monospace = desktop_font("terminal", font_size)
 
     canvas.save()
     canvas.clipRect(

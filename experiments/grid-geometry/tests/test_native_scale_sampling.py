@@ -86,10 +86,10 @@ def test_invalid_budget_configuration(budget):
 
 
 @pytest.mark.parametrize('negative_kind,desktop_fraction', [(None, 0.), (None, 1.), ('negative', 1.), ('hard_negative', 1.)])
-def test_neutral_sampling_is_reproducible(negative_kind, desktop_fraction):
+def test_neutral_sampling_is_reproducible(negative_kind, desktop_fraction, font_faces):
     def sample():
         rng = random.Random(117)
-        game = None if negative_kind else sampler._game(rng, 'complete', 12., (384, 384))[0]
+        game = None if negative_kind else sampler._game(rng, 'complete', 12., (384, 384), faces=font_faces)[0]
         scene = sampler._scene(rng, game, negative_kind, desktop_fraction)
         return scene
 
@@ -99,9 +99,9 @@ def test_neutral_sampling_is_reproducible(negative_kind, desktop_fraction):
 
 
 @pytest.mark.parametrize('negative_kind', [None, 'negative', 'hard_negative'])
-def test_desktop_scale_and_game_zoom(negative_kind):
+def test_desktop_scale_and_game_zoom(negative_kind, font_faces):
     rng = random.Random(7)
-    game = None if negative_kind else sampler._game(rng, 'complete', 12., (384, 384), game_zoom={1.25: 1})[0]
+    game = None if negative_kind else sampler._game(rng, 'complete', 12., (384, 384), game_zoom={1.25: 1}, faces=font_faces)[0]
     if game:
         game.update(rows=9, columns=9, mine_count=10)
     scene = sampler._scene(rng, game, negative_kind, 1., display_scale={1.5: 1})
@@ -111,7 +111,7 @@ def test_desktop_scale_and_game_zoom(negative_kind):
     SceneSpec.model_validate(scene)
 
 
-def test_standalone_does_not_sample_display_scale(monkeypatch):
+def test_standalone_does_not_sample_display_scale(monkeypatch, font_faces):
     calls = []
     original = sampler._sample_scale
 
@@ -121,12 +121,13 @@ def test_standalone_does_not_sample_display_scale(monkeypatch):
 
     monkeypatch.setattr(sampler, '_sample_scale', capture)
     rng = random.Random(19)
-    game, _ = sampler._game(rng, 'complete', 12., (384, 384), game_zoom={1.25: 1})
+    game, _ = sampler._game(rng, 'complete', 12., (384, 384), game_zoom={1.25: 1}, faces=font_faces)
     scene = sampler._scene(rng, game, desktop_fraction=0., display_scale={1.5: 1})
     assert scene['mode'] == 'game' and 'screen' not in scene
     assert calls == [{1.25: 1}] and game['appearance']['zoom'] == 1.25
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_standalone_budget_measures_full_game_and_preserves_fields():
     game = _game(40, 1.5)
     original = deepcopy(game)
@@ -145,6 +146,7 @@ def test_standalone_budget_measures_full_game_and_preserves_fields():
     assert game == original
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_budget_accounts_for_header_and_margins():
     game = _game(40, 1.25)
     grid_width, grid_height = measure_grid(5, 5, 'microsoft', 40, 1.25)
@@ -156,6 +158,7 @@ def test_budget_accounts_for_header_and_margins():
     assert game['appearance']['cell_size'] < 40
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_budget_failure_retries_without_rendering(monkeypatch, tmp_path):
     import synthetic_scenes.render as rendering
 
@@ -179,6 +182,7 @@ def test_budget_failure_retries_without_rendering(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize('desktop', [False, True])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_scaled_native_and_transformed_metadata(monkeypatch, tmp_path, desktop):
     game = _game(90 if desktop else 40, 1.25, rows=9 if desktop else 5, columns=9 if desktop else 5)
     monkeypatch.setattr(generator, '_game', lambda *args, **kwargs: (deepcopy(game), 'hidden'))
@@ -214,6 +218,7 @@ def test_scaled_native_and_transformed_metadata(monkeypatch, tmp_path, desktop):
     assert sample.metadata['geometry']['pitch_x'] == pytest.approx(12.)
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_disabled_budget_never_fits(monkeypatch, tmp_path):
     monkeypatch.setattr(generator, '_game', lambda *args, **kwargs: (_game(), 'hidden'))
     monkeypatch.setattr(generator, '_scene', _small_scene)
@@ -223,6 +228,7 @@ def test_disabled_budget_never_fits(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize('negative_kind', ['negative', 'hard_negative'])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_negative_metadata_retains_display_scale(monkeypatch, tmp_path, negative_kind):
     def negative_scene(rng, game, kind, desktop_fraction, *, display_scale, desktop_appearance):
         return _small_scene(rng, game, negative_kind, desktop_fraction, display_scale=display_scale)
@@ -235,6 +241,7 @@ def test_negative_metadata_retains_display_scale(monkeypatch, tmp_path, negative
     assert record['sampled_cell_size'] is None and record['requested_zoom'] is None
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_context_desktop_remains_neutral(monkeypatch, tmp_path):
     import synthetic_scenes.render as rendering
 
@@ -276,6 +283,7 @@ def test_desktop_style_policy_and_valid_sources():
         assert desktop == sampler._desktop(random.Random(seed))
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_attempt_diagnostics_preserve_objective_and_render_count(monkeypatch, tmp_path):
     import synthetic_scenes.render as rendering
     sampled = []; calls = []
@@ -303,6 +311,7 @@ def test_attempt_diagnostics_preserve_objective_and_render_count(monkeypatch, tm
     assert output['record']['requested_pitch'] == sampled[0][1]
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_identity_conflict_is_one_rejected_source_attempt(monkeypatch, tmp_path):
     import synthetic_scenes.render as rendering
     monkeypatch.setattr(generator, '_game', lambda *args, **kwargs: (_game(), 'hidden'))
@@ -325,6 +334,7 @@ def test_identity_conflict_is_one_rejected_source_attempt(monkeypatch, tmp_path)
     assert diagnostics['attempted'] == 2 and diagnostics['accepted'] == 1
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_budget_fitting_failure_is_counted_without_extra_render(monkeypatch, tmp_path):
     import synthetic_scenes.render as rendering
     monkeypatch.setattr(generator, '_game', lambda *args, **kwargs: (_game(), 'hidden'))
@@ -351,6 +361,7 @@ def test_budget_fitting_failure_is_counted_without_extra_render(monkeypatch, tmp
     assert diag['fitting_observations']['standalone_budget_fitted_no'] == 1
 
 
+@pytest.mark.usefixtures("prepared_fonts")
 def test_crop_failure_has_one_terminal_rejection(monkeypatch, tmp_path):
     monkeypatch.setattr(generator, '_game', lambda *args, **kwargs: (_game(), 'hidden'))
     monkeypatch.setattr(generator, '_scene', _small_scene)

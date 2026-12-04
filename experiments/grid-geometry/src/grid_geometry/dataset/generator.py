@@ -488,7 +488,11 @@ def _export(root, config, *, overall_started):
     _write_json(root / 'config.json', metadata)
     asset_started = perf_counter()
     splits = [split for split in ('train', 'val', 'test') if getattr(config, split) and config.negative_fraction < 1]
-    fonts = prepare_fonts(config.appearance, splits)
+    desktop = bool((config.train or config.val or config.test) and (
+        config.negative_fraction > 0 or config.desktop_fraction > 0
+        or config.context_weights.get('desktop', 0) > 0
+    ))
+    fonts = prepare_fonts(config.appearance, splits, desktop=desktop)
     provenance['fonts'] = fonts
     asset_seconds = perf_counter() - asset_started
     _write_json(root / 'config.json', metadata)

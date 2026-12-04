@@ -25,6 +25,7 @@ def desktop(style, shell):
 @pytest.mark.parametrize("scale", SCALES)
 @pytest.mark.parametrize("style", STYLES)
 @pytest.mark.parametrize("shell", ["taskbar", "dock", "top_panel"])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_desktop_component_geometry_and_surface(scale, style, shell):
     size = (1600, 1000)
     config = desktop(style, shell)
@@ -54,6 +55,7 @@ def test_desktop_component_geometry_and_surface(scale, style, shell):
 @pytest.mark.parametrize("style", STYLES)
 @pytest.mark.parametrize("shell", ["taskbar", "dock", "top_panel"])
 @pytest.mark.parametrize("menu", [(), ("File", "Edit")])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_frame_geometry_preserves_content(scale, style, shell, menu):
     content_size = (320, 240)
     window_size, offset = window_geometry(content_size, menu, style=style, scale=scale)
@@ -80,6 +82,7 @@ def test_frame_geometry_preserves_content(scale, style, shell, menu):
 @pytest.mark.parametrize("name", ["browser", "calculator", "code_editor", "document_editor",
                                    "file_manager", "media_viewer", "other_puzzle", "presentation",
                                    "settings", "spreadsheet", "sudoku", "terminal"])
+@pytest.mark.usefixtures("prepared_fonts")
 def test_applications_scale_once(scale, name):
     module = importlib.import_module(f"synthetic_scenes.desktop_rendering.applications.{name}")
     render = getattr(module, f"render_{name}")
