@@ -10,6 +10,7 @@ from ..paths import ASSET_DIR
 
 
 REPO_URL = "https://github.com/DenverCoder1/minimalistic-wallpaper-collection.git"
+REVISION = "effdb1a978de508c5a967520b0456769d8604669"
 
 CATALOG_PATH = "api/generated/images.json"
 SOURCE = ASSET_DIR / "sources" / "minimalistic-wallpaper-collection"
@@ -20,7 +21,7 @@ RASTER = {".png", ".jpg", ".jpeg", ".webp"}
 
 
 def catalog() -> list[dict]:
-    clone_repository(REPO_URL, SOURCE)
+    clone_repository(REPO_URL, SOURCE, revision=REVISION)
 
     metadata = SOURCE / CATALOG_PATH
 
@@ -53,7 +54,7 @@ def download(
     seed: int = 42,
 ) -> None:
     marker = DESTINATION / ".complete"
-    configuration = f"{count}:{seed}"
+    configuration = f"{count}:{seed}:{REVISION}"
 
     if marker.is_file() and marker.read_text() == configuration:
         return

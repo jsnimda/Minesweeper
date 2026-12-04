@@ -15,8 +15,10 @@ def run_git(*args: str) -> None:
 def clone_repository(
     repo: str,
     destination: Path,
+    revision: str | None = None,
 ) -> None:
-    if not (destination / ".git").exists():
+    cached = (destination / ".git").exists()
+    if not cached:
         destination.parent.mkdir(parents=True, exist_ok=True)
 
         print(f"Cloning {repo}...", flush=True)
@@ -29,6 +31,20 @@ def clone_repository(
             repo,
             str(destination),
         )
+
+        if revision is not None:
+            run_git("-C", str(destination), "sparse-checkout", "init", "--no-cone")
+
+    if revision is not None:
+        if cached:
+            head = subprocess.run(
+                ["git", "-C", str(destination), "rev-parse", "--verify", "HEAD"],
+                capture_output=True, text=True,
+            )
+            if head.returncode == 0 and head.stdout.strip() == revision:
+                return
+        run_git("-C", str(destination), "fetch", "--quiet", "--depth", "1", "origin", revision)
+        run_git("-C", str(destination), "checkout", "--quiet", "--detach", "FETCH_HEAD")
 
 
 def sparse_checkout(
