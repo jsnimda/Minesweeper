@@ -9,6 +9,7 @@ import math
 import skia
 
 from ..colors import relative_luminance
+from ..defaults import WINDOWS7_COVERED_SHADOW, WINDOWS7_LIGHTING_STYLE
 from ..drawing import color, gradient, mix, rect, rounded_rect
 from ..windows7_color import (
     COVERED_DARK_MIX, COVERED_LIGHT_MIX, REVEALED_DARK_MIX, REVEALED_LIGHT_MIX,
@@ -132,7 +133,7 @@ def revealed_gradient_colors(tone, highlight=1.0):
     return mix(tone, '#ffffff', .23 * highlight), tone
 
 
-def _opened(canvas, x, y, s, palette, light, neighbors, *, covered_shadow=True, highlight=1.0):
+def _opened(canvas, x, y, s, palette, light, neighbors, *, covered_shadow=WINDOWS7_COVERED_SHADOW, highlight=1.0):
     tone = mix(palette['opened_dark'], palette['opened_light'], light)
     opened_edge = palette.get('opened_edge')
     edge = palette['edge'] if opened_edge is None else opened_edge
@@ -150,7 +151,7 @@ def _opened(canvas, x, y, s, palette, light, neighbors, *, covered_shadow=True, 
 
 
 def draw_surface(canvas, x, y, s, opened, row, col, theme, neighbors, *, palette=None,
-                 rows=1, columns=1, covered_shadow=True, lighting_style='banded',
+                 rows=1, columns=1, covered_shadow=WINDOWS7_COVERED_SHADOW, lighting_style=WINDOWS7_LIGHTING_STYLE,
                  highlight_multipliers=(1.0, 1.0)):
     if palette is None:
         palette = THEMES[theme]

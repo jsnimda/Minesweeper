@@ -7,6 +7,7 @@ from typing import Annotated, Literal, NotRequired, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, ValidationInfo, field_validator, model_validator
 
+from .minesweeper import defaults
 from .minesweeper.geometry import validate_region_padding_scale, validate_zoom
 from .minesweeper.palette import BoardPalette, RGB
 from .minesweeper.native_fonts import NATIVE_FONT_DEFAULTS, resolve_native_font
@@ -86,7 +87,7 @@ class WallpaperSpec(SceneModel):
 class GameAppearance(SceneModel):
     style: GameStyle = 'classic'
     region_background: RGB | None = None
-    region_padding_scale: StrictFloat = 1.0
+    region_padding_scale: StrictFloat = defaults.REGION_PADDING_SCALE
 
     @field_validator("region_padding_scale", mode="before")
     @classmethod
@@ -112,23 +113,23 @@ class GameAppearance(SceneModel):
     digit_palette: tuple[StrictStr, StrictStr, StrictStr, StrictStr, StrictStr, StrictStr, StrictStr, StrictStr] | None = None
     palette_override: BoardPalette | None = None
     # The renderer ignores boundary_ratio for non-Google styles.
-    boundary_ratio: Annotated[StrictFloat, Field(ge=0, le=.25)] = .08
-    google_boundary_mode: Literal['none', 'revealed', 'covered'] = 'revealed'
+    boundary_ratio: Annotated[StrictFloat, Field(ge=0, le=.25)] = defaults.BOUNDARY_RATIO
+    google_boundary_mode: Literal['none', 'revealed', 'covered'] = defaults.GOOGLE_BOUNDARY_MODE
     # Classic surface geometry is ignored by other styles.
-    classic_bevel_ratio: Annotated[StrictFloat, Field(ge=0, lt=.5, allow_inf_nan=False)] = .125
-    classic_border_ratio: Annotated[StrictFloat, Field(ge=0, le=1, allow_inf_nan=False)] = .0625
-    classic_border_orientation: Literal['top_left', 'bottom_right'] = 'top_left'
+    classic_bevel_ratio: Annotated[StrictFloat, Field(ge=0, lt=.5, allow_inf_nan=False)] = defaults.CLASSIC_BEVEL_RATIO
+    classic_border_ratio: Annotated[StrictFloat, Field(ge=0, le=1, allow_inf_nan=False)] = defaults.CLASSIC_BORDER_RATIO
+    classic_border_orientation: Literal['top_left', 'bottom_right'] = defaults.CLASSIC_BORDER_ORIENTATION
     # Windows 7 surface options are ignored by other styles.
-    windows7_covered_shadow: StrictBool = True
-    windows7_lighting_style: Literal['banded', 'linear', 'uniform', 'single_band', 'radial'] = 'banded'
+    windows7_covered_shadow: StrictBool = defaults.WINDOWS7_COVERED_SHADOW
+    windows7_lighting_style: Literal['banded', 'linear', 'uniform', 'single_band', 'radial'] = defaults.WINDOWS7_LIGHTING_STYLE
     # Microsoft surface options are ignored by other styles.
-    microsoft_gap_ratio: Annotated[StrictFloat, Field(ge=0, le=1, allow_inf_nan=False)] = .09
-    microsoft_elevation: StrictBool = False
-    microsoft_elevation_ratio: Annotated[StrictFloat, Field(ge=0, lt=.5, allow_inf_nan=False)] = .05
+    microsoft_gap_ratio: Annotated[StrictFloat, Field(ge=0, le=1, allow_inf_nan=False)] = defaults.MICROSOFT_GAP_RATIO
+    microsoft_elevation: StrictBool = defaults.MICROSOFT_ELEVATION
+    microsoft_elevation_ratio: Annotated[StrictFloat, Field(ge=0, lt=.5, allow_inf_nan=False)] = defaults.MICROSOFT_ELEVATION_RATIO
     # Flat and Rounded surface options are ignored by other styles.
-    flat_border_ratio: Annotated[StrictFloat, Field(gt=0, lt=1, allow_inf_nan=False)] = .025
-    rounded_gap_ratio: Annotated[StrictFloat, Field(gt=0, le=1, allow_inf_nan=False)] = .08
-    rounded_radius_ratio: Annotated[StrictFloat, Field(gt=0, le=.5, allow_inf_nan=False)] = .12
+    flat_border_ratio: Annotated[StrictFloat, Field(gt=0, lt=1, allow_inf_nan=False)] = defaults.FLAT_BORDER_RATIO
+    rounded_gap_ratio: Annotated[StrictFloat, Field(gt=0, le=1, allow_inf_nan=False)] = defaults.ROUNDED_GAP_RATIO
+    rounded_radius_ratio: Annotated[StrictFloat, Field(gt=0, le=.5, allow_inf_nan=False)] = defaults.ROUNDED_RADIUS_RATIO
     mine_variant: Literal['classic', 'flower'] = 'classic'
 
     flag_design: Literal["classic", "triangular", "rectangular", "swallowtail", "waving"] | None = None

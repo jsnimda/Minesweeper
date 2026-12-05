@@ -1,9 +1,10 @@
 """Minimal square cells with a thin shared grid."""
 
+from ..defaults import FLAT_BORDER_RATIO
 from ..drawing import mix, rect
 from ..colors import relative_luminance
 
-BORDER_RATIO = 0.025
+BORDER_RATIO = FLAT_BORDER_RATIO
 THEMES = {"default": ("#969696", "#E2E2E2", "#777777")}
 
 

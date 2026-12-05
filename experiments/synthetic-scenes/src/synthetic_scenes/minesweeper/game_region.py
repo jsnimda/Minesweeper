@@ -6,12 +6,13 @@ from pydantic import TypeAdapter
 from .palette import RGB
 
 from ..image_conversion import image_to_pillow
+from .defaults import REGION_PADDING_SCALE
 from .geometry import displayed_elapsed, region_layout, validate_region_padding_scale
 from .regions import STYLES
 from .renderer import render_board
 
 
-def render_game_region(game, *, native=False, region_background=None, region_padding_scale=1.0, **board_options):
+def render_game_region(game, *, native=False, region_background=None, region_padding_scale=REGION_PADDING_SCALE, **board_options):
     """Render a game panel (excluding OS chrome) and region-local annotations."""
     validate_region_padding_scale(region_padding_scale)
     if region_background is not None:

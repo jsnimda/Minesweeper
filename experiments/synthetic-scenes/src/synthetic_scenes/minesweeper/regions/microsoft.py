@@ -4,6 +4,7 @@ import math
 import skia
 
 from ..drawing import color, rect
+from ..defaults import REGION_PADDING_SCALE
 from ..geometry import cell_gap, scaled_measurement
 from . import box
 from .backgrounds import resolve_background
@@ -11,7 +12,7 @@ from .microsoft_face import draw_face
 from .microsoft_controls import draw_row, format_timer, numeric_font
 
 
-def layout(grid_size, cell_size, zoom=1.0, *, tile_gap=None, remaining=0, elapsed=0, region_padding_scale=1.0):
+def layout(grid_size, cell_size, zoom=1.0, *, tile_gap=None, remaining=0, elapsed=0, region_padding_scale=REGION_PADDING_SCALE):
     gw, gh = grid_size
     padding = scaled_measurement(16, zoom)
     board_padding = scaled_measurement(16 * region_padding_scale, zoom)

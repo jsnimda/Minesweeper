@@ -4,6 +4,7 @@ import math
 from ..controls import _display_text, _display_width, classic_bevel, digital, smiley
 from ..drawing import color
 from ..styles.classic import THEMES
+from ..defaults import REGION_PADDING_SCALE
 from ..geometry import scaled_measurement
 from . import box
 from .backgrounds import resolve_background
@@ -12,7 +13,7 @@ UI_REFERENCE = 24
 _STRUCTURAL_BEVEL_THICKNESS = 4.5
 
 
-def layout(grid_size, cell_size, zoom=1.0, *, remaining=0, elapsed=0, region_padding_scale=1.0):
+def layout(grid_size, cell_size, zoom=1.0, *, remaining=0, elapsed=0, region_padding_scale=REGION_PADDING_SCALE):
     gw, gh = grid_size
     slots = len(_display_text(remaining))
     timer_slots = len(_display_text(elapsed))

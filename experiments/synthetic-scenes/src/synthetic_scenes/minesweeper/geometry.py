@@ -2,7 +2,7 @@
 import math
 
 
-ROUNDED_GAP_RATIO = 0.08
+from .defaults import MICROSOFT_GAP_RATIO, REGION_PADDING_SCALE, ROUNDED_GAP_RATIO
 REGION_PADDING_SCALE_RANGE = (0.5, 2.0)
 
 
@@ -44,7 +44,7 @@ def effective_cell_size(cell_size, zoom=1.0):
     return scaled_measurement(cell_size, zoom, minimum=8)
 
 
-def cell_gap(style: str, cell_size: int, *, microsoft_gap_ratio: float = .09,
+def cell_gap(style: str, cell_size: int, *, microsoft_gap_ratio: float = MICROSOFT_GAP_RATIO,
              rounded_gap_ratio: float = ROUNDED_GAP_RATIO) -> int:
     if style == 'microsoft':
         return max(1, round(cell_size * microsoft_gap_ratio))
@@ -54,7 +54,7 @@ def cell_gap(style: str, cell_size: int, *, microsoft_gap_ratio: float = .09,
 
 
 def measure_grid(rows, columns, style='classic', cell_size=32, zoom=1.0, *,
-                 microsoft_gap_ratio=.09, rounded_gap_ratio=ROUNDED_GAP_RATIO):
+                 microsoft_gap_ratio=MICROSOFT_GAP_RATIO, rounded_gap_ratio=ROUNDED_GAP_RATIO):
     cell_size = effective_cell_size(cell_size, zoom)
     if rows < 1 or columns < 1 or cell_size < 8:
         raise ValueError('Invalid grid dimensions or tile size')
@@ -67,7 +67,7 @@ def measure_grid(rows, columns, style='classic', cell_size=32, zoom=1.0, *,
 
 
 def region_layout(grid_size, style, cell_size, zoom=1.0, *, tile_gap=None, remaining=0, elapsed=0,
-                  region_padding_scale=1.0):
+                  region_padding_scale=REGION_PADDING_SCALE):
     """Return the exact panel dimensions and half-open control coordinates."""
     from .regions import STYLES
     if style not in STYLES:
@@ -89,8 +89,8 @@ def region_layout(grid_size, style, cell_size, zoom=1.0, *, tile_gap=None, remai
 
 
 def measure_game_region(rows, columns, style='classic', cell_size=32, zoom=1.0, *,
-                        microsoft_gap_ratio=.09, rounded_gap_ratio=ROUNDED_GAP_RATIO, remaining=0, elapsed=0,
-                        region_padding_scale=1.0):
+                        microsoft_gap_ratio=MICROSOFT_GAP_RATIO, rounded_gap_ratio=ROUNDED_GAP_RATIO, remaining=0, elapsed=0,
+                        region_padding_scale=REGION_PADDING_SCALE):
     effective = effective_cell_size(cell_size, zoom)
     grid_size = measure_grid(rows, columns, style, effective, microsoft_gap_ratio=microsoft_gap_ratio,
                              rounded_gap_ratio=rounded_gap_ratio)

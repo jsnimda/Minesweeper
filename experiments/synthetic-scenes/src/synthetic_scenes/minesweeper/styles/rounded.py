@@ -1,9 +1,10 @@
 """Solid rounded tiles separated by a physical board-background gap."""
 
+from ..defaults import ROUNDED_RADIUS_RATIO
 from ..drawing import color, mix, rounded_rect
 from ..colors import relative_luminance
 
-CORNER_RADIUS_RATIO = 0.12
+CORNER_RADIUS_RATIO = ROUNDED_RADIUS_RATIO
 THEMES = {"default": ("#8FA5BA", "#F9FAFB", "#DCE2E8")}
 
 

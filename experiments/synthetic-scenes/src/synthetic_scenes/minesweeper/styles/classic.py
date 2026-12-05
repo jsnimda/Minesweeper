@@ -1,7 +1,8 @@
+from ..defaults import CLASSIC_BEVEL_RATIO, CLASSIC_BORDER_RATIO, CLASSIC_BORDER_ORIENTATION
 from ..drawing import mix, rect, polygon
 
-BEVEL_RATIO = .125
-BORDER_RATIO = .0625
+BEVEL_RATIO = CLASSIC_BEVEL_RATIO
+BORDER_RATIO = CLASSIC_BORDER_RATIO
 THEMES = {
     'default': ('#c6c6c6','#ffffff','#808080'),
     'blue': ('#b8c9dc','#eaf3ff','#6c829e'),
@@ -22,7 +23,7 @@ def resolve_palette(override):
 
 def draw_surface(canvas, x, y, s, opened, row, col, theme, neighbors, *, palette=None,
                  bevel_ratio=BEVEL_RATIO, border_ratio=BORDER_RATIO,
-                 border_orientation='top_left'):
+                 border_orientation=CLASSIC_BORDER_ORIENTATION):
     if palette is None:
         face, highlight, shadow = THEMES[theme]
     elif opened:

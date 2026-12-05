@@ -6,6 +6,7 @@ import skia
 
 from ..image_conversion import image_to_pillow
 from .board import CellState, get_visible_cells
+from . import defaults
 from .geometry import cell_gap, effective_cell_size, measure_grid
 from .drawing import font_for, font_text, line, rect
 from .digit_palettes import (
@@ -135,20 +136,20 @@ def render_board(
     digit_palette=None,
     palette_override=None,
     region_background=None,
-    region_padding_scale=1.0,
-    boundary_ratio=.08,
-    google_boundary_mode='revealed',
-    classic_bevel_ratio=.125,
-    classic_border_ratio=.0625,
-    classic_border_orientation='top_left',
-    windows7_covered_shadow=True,
-    windows7_lighting_style='banded',
-    microsoft_gap_ratio=.09,
-    microsoft_elevation=False,
-    microsoft_elevation_ratio=.05,
-    flat_border_ratio=.025,
-    rounded_gap_ratio=.08,
-    rounded_radius_ratio=.12,
+    region_padding_scale=defaults.REGION_PADDING_SCALE,
+    boundary_ratio=defaults.BOUNDARY_RATIO,
+    google_boundary_mode=defaults.GOOGLE_BOUNDARY_MODE,
+    classic_bevel_ratio=defaults.CLASSIC_BEVEL_RATIO,
+    classic_border_ratio=defaults.CLASSIC_BORDER_RATIO,
+    classic_border_orientation=defaults.CLASSIC_BORDER_ORIENTATION,
+    windows7_covered_shadow=defaults.WINDOWS7_COVERED_SHADOW,
+    windows7_lighting_style=defaults.WINDOWS7_LIGHTING_STYLE,
+    microsoft_gap_ratio=defaults.MICROSOFT_GAP_RATIO,
+    microsoft_elevation=defaults.MICROSOFT_ELEVATION,
+    microsoft_elevation_ratio=defaults.MICROSOFT_ELEVATION_RATIO,
+    flat_border_ratio=defaults.FLAT_BORDER_RATIO,
+    rounded_gap_ratio=defaults.ROUNDED_GAP_RATIO,
+    rounded_radius_ratio=defaults.ROUNDED_RADIUS_RATIO,
     mine_variant='classic',
     flag_design=None,
     flag_base=None,

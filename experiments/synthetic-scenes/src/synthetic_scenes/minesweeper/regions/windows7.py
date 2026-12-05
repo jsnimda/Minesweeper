@@ -5,6 +5,7 @@ import skia
 
 from ..drawing import color, font_for, text
 from ..drawing import rect
+from ..defaults import REGION_PADDING_SCALE
 from ..geometry import scaled_measurement
 from . import box, digit_slots
 from .backgrounds import resolve_background
@@ -109,7 +110,7 @@ def _draw_grid_frame(canvas, grid_origin, grid_size, zoom, theme, custom=None):
         rect(canvas, gx - inset, gy - inset, gw + 2 * inset, gh + 2 * inset, shade)
 
 
-def layout(grid_size, cell_size, zoom=1.0, *, region_padding_scale=1.0):
+def layout(grid_size, cell_size, zoom=1.0, *, region_padding_scale=REGION_PADDING_SCALE):
     gw, gh = grid_size
     s = UI_REFERENCE * zoom
     side_padding = scaled_measurement(16 * region_padding_scale, zoom)
