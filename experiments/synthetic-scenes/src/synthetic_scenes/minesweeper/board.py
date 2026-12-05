@@ -357,3 +357,212 @@ def get_visible_cells(game: dict) -> np.ndarray:
         if game["triggered_mine"] is not None:
             cells[game["triggered_mine"]] = CellState.EXPLODED_MINE
     return cells
+
+
+def _neighbor_counts(mask: np.ndarray) -> np.ndarray:
+    """Count true neighboring cells without wrapping at board edges."""
+    rows, columns = mask.shape
+    padded = np.pad(mask.astype(np.int8), 1)
+    counts = np.zeros(mask.shape, dtype=np.int8)
+    for dr in range(3):
+        for dc in range(3):
+            if (dr, dc) != (1, 1):
+                counts += padded[dr:dr + rows, dc:dc + columns]
+    return counts
+
+
+def _balanced_minefield(rows: int, columns: int, mine_count: int, rng: random.Random) -> np.ndarray:
+    """Place compatible rare-digit neighborhoods, then fill the mine budget."""
+    size = rows * columns
+    # 0 is unassigned, 1 is reserved safe, -1 is a mine.
+    assignment = np.zeros((rows, columns), dtype=np.int8)
+    adjacent = np.zeros((rows, columns), dtype=np.int8)
+    selected = np.zeros((rows, columns), dtype=bool)
+    occurrences = [0] * 9
+    remaining = mine_count
+    unassigned = size
+
+    def neighbors(p):
+        r, c = divmod(int(p), columns)
+        return [rr * columns + cc
+                for rr in range(max(0, r - 1), min(rows, r + 2))
+                for cc in range(max(0, c - 1), min(columns, c + 2))
+                if (rr, cc) != (r, c)]
+
+    flat_assignment = assignment.ravel()
+    flat_adjacent = adjacent.ravel()
+    while remaining:
+        free = _neighbor_counts(assignment == 0)
+        consumed = free.astype(np.int16) + (assignment == 0)
+        eligible = (assignment != -1) & ~selected
+        candidates = {}
+        for digit in range(5, 9):
+            needed = digit - adjacent.astype(np.int16)
+            feasible = (eligible & (needed >= 0) & (needed <= free)
+                        & (needed <= remaining)
+                        & (remaining - needed <= unassigned - consumed)
+                        & ((needed > 0) | (consumed > 0)))
+            positions = np.flatnonzero(feasible)
+            if positions.size:
+                candidates[digit] = positions
+        if not candidates:
+            break
+        minimum = min(occurrences[d] for d in candidates)
+        digit = rng.choice([d for d in candidates if occurrences[d] == minimum])
+        positions = candidates[digit]
+        p = int(rng.choice(positions.tolist()))
+        selected.flat[p] = True
+        neighborhood = neighbors(p)
+        free_neighbors = [q for q in neighborhood if flat_assignment[q] == 0]
+        new_mines = rng.sample(free_neighbors, digit - int(flat_adjacent[p]))
+        for q in new_mines:
+            old = int(flat_adjacent[q])
+            if old:
+                occurrences[old] -= 1
+            flat_assignment[q] = -1
+            unassigned -= 1
+            remaining -= 1
+            for n in neighbors(q):
+                if flat_assignment[n] != -1:
+                    old = int(flat_adjacent[n])
+                    if old:
+                        occurrences[old] -= 1
+                    flat_adjacent[n] += 1
+                    occurrences[old + 1] += 1
+        for q in [p, *neighborhood]:
+            if flat_assignment[q] == 0:
+                flat_assignment[q] = 1
+                unassigned -= 1
+
+    free = np.flatnonzero(flat_assignment == 0).tolist()
+    flat_assignment[rng.sample(free, remaining)] = -1
+    mines = assignment == -1
+    board = _neighbor_counts(mines)
+    board[mines] = -1
+    return board
+
+
+def _balanced_reveal(board: np.ndarray, progress: float, rng: random.Random) -> np.ndarray:
+    """Reveal balanced numbered cells, then flood empty regions without winning."""
+    revealed = np.zeros(board.shape, dtype=bool)
+    total = int(np.count_nonzero(board != -1))
+    target = max(1, round(total * progress))
+    positions = [list(map(tuple, np.argwhere(board == digit))) for digit in range(1, 9)]
+    for cells in positions:
+        rng.shuffle(cells)
+    counts = [0] * 8
+    revealed_count = 0
+    while revealed_count < target and revealed_count < total - 1:
+        eligible = [d for d, cells in enumerate(positions) if cells]
+        if not eligible:
+            break
+        minimum = min(counts[d] for d in eligible)
+        digit = rng.choice([d for d in eligible if counts[d] == minimum])
+        p = positions[digit].pop()
+        revealed[p] = True
+        counts[digit] += 1
+        revealed_count += 1
+
+    if revealed_count < target and revealed_count < total - 1:
+        empty_positions = list(map(tuple, np.argwhere(board == 0)))
+        rng.shuffle(empty_positions)
+        for p in empty_positions:
+            if revealed[p]:
+                continue
+            region = reveal_region(board, *p)
+            new_cells = region & ~revealed
+            added = int(np.count_nonzero(new_cells))
+            if revealed_count + added == total:
+                # Every remaining empty cell is in this same flood region.
+                break
+            revealed |= new_cells
+            revealed_count += added
+            if revealed_count >= target:
+                break
+    return revealed
+
+
+def generate_balanced_game(
+    rows: int = 9,
+    columns: int = 9,
+    mine_count: int = 10,
+    status: str = "new",
+    progress: float = 0.0,
+    seed: int = 42,
+    elapsed_seconds: int = 0,
+) -> dict:
+    """Generate a valid game with best-effort digit and visible-class balance."""
+    if rows <= 0 or columns <= 0 or not 0 <= mine_count < rows * columns:
+        raise ValueError("Invalid board dimensions or mine count")
+    if status not in {"new", "active", "won", "lost"}:
+        raise ValueError(f"Unsupported status: {status}")
+    if not 0.0 <= progress <= 1.0:
+        raise ValueError("Progress must be between 0 and 1")
+    if status == "active" and not 0.0 < progress < 1.0:
+        raise ValueError("Active games require progress between 0 and 1")
+    if status == "lost" and mine_count == 0:
+        raise ValueError("Cannot lose a game without mines")
+    if (isinstance(elapsed_seconds, (bool, np.bool_)) or
+            not isinstance(elapsed_seconds, (int, np.integer)) or elapsed_seconds < 0):
+        raise ValueError("Elapsed seconds must be a nonnegative integer")
+    if status == "new" and elapsed_seconds != 0:
+        raise ValueError("New games must have zero elapsed seconds")
+
+    rng = random.Random(seed)
+    board = _balanced_minefield(rows, columns, mine_count, rng)
+    revealed = np.zeros(board.shape, dtype=bool)
+    flags = np.zeros(board.shape, dtype=bool)
+    markers = np.zeros(board.shape, dtype=bool)
+    triggered = None
+    if status == "won":
+        revealed = board != -1
+        flags = board == -1
+    elif status in {"active", "lost"}:
+        revealed = _balanced_reveal(board, progress, rng)
+        if status == "active" and not np.any(revealed):
+            raise ValueError("Could not generate an active game without completing the board")
+        mines = list(map(tuple, np.argwhere(board == -1)))
+        rng.shuffle(mines)
+        if status == "lost":
+            triggered = mines.pop()
+            # Randomize which side receives the odd mine.
+            flag_count = len(mines) // 2 + (len(mines) % 2 and rng.randrange(2))
+            for p in mines[:flag_count]:
+                flags[p] = True
+            covered = list(map(tuple, np.argwhere((board != -1) & ~revealed)))
+            rng.shuffle(covered)
+            counts = [len(covered) // 3] * 3
+            for i in rng.sample(range(3), len(covered) % 3):
+                counts[i] += 1
+            for p in covered[:counts[1]]:
+                flags[p] = True
+            for p in covered[counts[1]:counts[1] + counts[2]]:
+                markers[p] = True
+        else:
+            covered = list(map(tuple, np.argwhere(~revealed)))
+            # Minimize the spread of hidden, flag and question counts subject
+            # to flags being on mines. Randomly resolve equally good splits.
+            n = len(covered)
+            splits = []
+            best = n + 1
+            for f in range(min(len(mines), n) + 1):
+                for q in {(n - f) // 2, (n - f + 1) // 2}:
+                    h = n - f - q
+                    spread = max(h, f, q) - min(h, f, q)
+                    if spread < best:
+                        best, splits = spread, []
+                    if spread == best:
+                        splits.append((f, q))
+            f, q = rng.choice(splits)
+            for p in mines[:f]:
+                flags[p] = True
+            eligible = [p for p in covered if not flags[p]]
+            for p in rng.sample(eligible, q):
+                markers[p] = True
+    return {
+        "generation_mode": "balanced", "target_number": None,
+        "target_position": None, "seed": seed, "board": board,
+        "revealed": revealed, "flags": flags, "question_marks": markers,
+        "status": status, "triggered_mine": triggered,
+        "elapsed_seconds": int(elapsed_seconds),
+    }
