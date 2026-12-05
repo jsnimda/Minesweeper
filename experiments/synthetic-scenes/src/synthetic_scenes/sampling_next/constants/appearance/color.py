@@ -1,58 +1,56 @@
-# Provisional color modes and perturbation.
-
-COLORS_ENABLED = True
+# Constrained palette defaults for future Mixed appearance sampling.
+# Canonical Default appearance does not use these settings.
 
 COLOR_MODE_WEIGHTS = {
-    "default": 30,
-    "predefined": 70,
-}
-
-COLOR_THEME_WEIGHTS = {
     "light": 80,
     "dark": 20,
 }
 
-DIGIT_COLOR_MODE_WEIGHTS = {
-    "conventional": 40,
-    "monochrome": 30,
-    "multicolor": 30,
+# OKLCH lightness and inclusive chroma upper bounds (lower bound is zero).
+SURFACE_LIGHTNESS_RANGES = {
+    "light": (0.55, 1.00),
+    "dark": (0.00, 0.50),
 }
 
-CONVENTIONAL_DIGIT_SOURCE_WEIGHTS = {
-    "style_specific": 50,
-    "shared": 50,
+SURFACE_COLORFULNESS_DISTRIBUTION = {
+    "neutral": {
+        "weight": 30,
+        "max_chroma": {
+            "light": 0.02,
+            "dark": 0.02,
+        },
+    },
+    "subtle": {
+        "weight": 50,
+        "max_chroma": {
+            "light": 0.08,
+            "dark": 0.06,
+        },
+    },
+    "colorful": {
+        "weight": 15,
+        "max_chroma": {
+            "light": 0.15,
+            "dark": 0.12,
+        },
+    },
+    "vibrant": {
+        "weight": 5,
+        "max_chroma": {
+            "light": 0.25,
+            "dark": 0.20,
+        },
+    },
 }
 
-FLAG_COLOR_MODE_WEIGHTS = {
-    "conventional": 40,
-    "monochrome": 30,
-    "two_color": 30,
-}
+# OKLCH lightness and chroma; hue is in degrees.
+FOREGROUND_LIGHTNESS_RANGE = (0.00, 1.00)
+FOREGROUND_CHROMA_RANGE = (0.00, 0.25)
+COLOR_HUE_RANGE = (0.00, 360.00)
 
-MINE_COLOR_MODE_WEIGHTS = {
-    "conventional": 50,
-    "custom": 50,
-}
-
-QUESTION_MARK_COLOR_MODE_WEIGHTS = {
-    "conventional": 50,
-    "custom": 50,
-}
-
-EXPLODED_COLOR_MODE_WEIGHTS = {
-    "conventional": 70,
-    "custom": 30,
-}
-
-WRONG_FLAG_CROSS_COLOR_MODE_WEIGHTS = {
-    "conventional": 70,
-    "custom": 30,
-}
-
-COLOR_PERTURBATION_PROBABILITY = 0.50
-
-COLOR_HUE_OFFSET_RANGE = (-20.00, 20.00)
-
-COLOR_SATURATION_MULTIPLIER_RANGE = (0.80, 1.20)
-
-COLOR_LIGHTNESS_OFFSET_RANGE = (-0.05, 0.05)
+# Minimum luminance contrast ratios.
+MIN_BACKGROUND_SURFACE_CONTRAST = 1.50
+MIN_SURFACE_CONTRAST = 1.50
+MIN_GEOMETRY_ASSISTED_SURFACE_CONTRAST = 1.20
+MIN_FOREGROUND_CONTRAST = 2.00
+CHALLENGING_FOREGROUND_MIN_CONTRAST = 1.50
