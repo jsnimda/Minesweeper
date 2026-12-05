@@ -24,6 +24,7 @@ def sample_game_content(rng, *, policy: SamplingPolicy, board_count, split, face
         "status": gameplay["status"],
         "progress": gameplay["progress"],
         "elapsed_seconds": gameplay["elapsed_seconds"],
+        "generation_mode": gameplay["generation_mode"],
         "seed": rng.getrandbits(64),
         "appearance": fields,
     }
@@ -32,6 +33,7 @@ def sample_game_content(rng, *, policy: SamplingPolicy, board_count, split, face
         "metadata": {
             "board": board,
             "gameplay_category": gameplay["category"],
+            "generation_mode": gameplay["generation_mode"],
             "appearance": appearance["metadata"],
         },
     }

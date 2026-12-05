@@ -57,7 +57,7 @@ def test_invalid_policies():
 
 def test_lost_game_and_density_override():
     game = GameplayPolicy(progress_category_weights={"finished": 1}, finished_status_weights={"lost": 1}, lost_progress_range=(0.4, 0.4), elapsed_seconds_range=(12, 12))
-    assert sample_gameplay(Random(3), policy=game) == {"category": "finished", "status": "lost", "progress": 0.4, "elapsed_seconds": 12}
+    assert sample_gameplay(Random(3), policy=game) == {"category": "finished", "status": "lost", "progress": 0.4, "elapsed_seconds": 12, "generation_mode": "normal"}
     board = BoardPolicy(mine_density_range=(0.2, 0.2))
     assert sample_mine_count(Random(3), rows=10, columns=10, branch="variable", policy=board) == 20
 
@@ -80,3 +80,33 @@ def test_variable_dimensions_exclude_one_cell_boards():
         outcomes.add((rows, columns))
     assert (1, 2) in outcomes or (2, 1) in outcomes
     assert (2, 2) in outcomes
+
+
+@pytest.mark.parametrize("mode", ["normal", "balanced"])
+def test_gameplay_mode_roundtrip_and_legacy_snapshot(mode):
+    policy = GameplayPolicy(generation_mode=mode)
+    assert GameplayPolicy.from_dict(json.loads(json.dumps(policy.to_dict()))) == policy
+    assert policy.to_dict()["generation_mode"] == mode
+    old = GameplayPolicy().to_dict()
+    del old["generation_mode"]
+    saved = json.loads(json.dumps(old))
+    restored = GameplayPolicy.from_dict(saved)
+    assert restored.generation_mode == "normal"
+    assert json.loads(json.dumps(restored.to_dict())) == saved
+    assert "generation_mode" not in saved
+
+
+@pytest.mark.parametrize("mode", ["targeted", "other", None, 1, []])
+def test_invalid_gameplay_generation_mode(mode):
+    with pytest.raises(ValueError, match="generation_mode"):
+        GameplayPolicy(generation_mode=mode)
+
+
+def test_generation_mode_does_not_change_gameplay_random_draws():
+    normal_rng, balanced_rng = Random(29), Random(29)
+    normal = sample_gameplay(normal_rng, policy=GameplayPolicy())
+    balanced = sample_gameplay(balanced_rng, policy=GameplayPolicy(generation_mode="balanced"))
+    assert normal.pop("generation_mode") == "normal"
+    assert balanced.pop("generation_mode") == "balanced"
+    assert normal == balanced
+    assert normal_rng.getstate() == balanced_rng.getstate()

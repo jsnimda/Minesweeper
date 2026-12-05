@@ -190,7 +190,7 @@ class GameContent(SceneModel):
     seed: Seed
     appearance: GameAppearance
     elapsed_seconds: Annotated[StrictInt, Field(ge=0)] = 0
-    generation_mode: Literal['normal', 'targeted'] = 'normal'
+    generation_mode: Literal['normal', 'targeted', 'balanced'] = 'normal'
     target_number: Annotated[StrictInt, Field(ge=1, le=8)] | None = None
     question_mark_count: Annotated[StrictInt, Field(ge=0)] = 0
 
@@ -209,6 +209,8 @@ class GameContent(SceneModel):
             raise ValueError('a lost game requires at least one mine')
         if self.status == 'new' and self.elapsed_seconds != 0:
             raise ValueError('new games must have zero elapsed seconds')
+        if self.generation_mode == 'balanced' and self.question_mark_count:
+            raise ValueError('balanced generation determines its own question marks')
         if self.question_mark_count and self.status not in {'active', 'lost'}:
             raise ValueError('question marks require an active or lost game')
         return self

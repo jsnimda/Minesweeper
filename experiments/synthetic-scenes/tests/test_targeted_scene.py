@@ -23,7 +23,8 @@ def scene(mode='game'):
 
 @pytest.mark.parametrize('fields', [{}, {'generation_mode': 'normal', 'target_number': None},
     {'generation_mode': 'targeted', 'target_number': 1},
-    {'generation_mode': 'targeted', 'target_number': 8}])
+    {'generation_mode': 'targeted', 'target_number': 8},
+    {'generation_mode': 'balanced'}])
 def test_generation_schema_accepts_valid_fields(fields):
     request = scene()
     request['windows'][0]['content'].update(fields)
@@ -38,6 +39,8 @@ def test_generation_schema_accepts_valid_fields(fields):
     {'generation_mode': 'targeted'}, {'target_number': 1},
     *({'generation_mode': 'targeted', 'target_number': value} for value in (0, -1, 9, True, 1.0, '1')),
     {'generation_mode': 'other'},
+    {'generation_mode': 'balanced', 'target_number': 1},
+    {'generation_mode': 'balanced', 'question_mark_count': 1},
     {'generation_mode': 'targeted', 'target_number': 1, 'status': 'new', 'progress': 0.},
 ])
 def test_generation_schema_rejects_invalid_fields(fields):
@@ -138,3 +141,22 @@ def test_explicit_normal_is_identical_to_omitted_defaults():
     assert annotations1 == annotations2
     assert resolved1['layout'] == resolved2['layout']
     assert resolved1['windows'] == omitted['windows'] and resolved2['windows'] == explicit['windows']
+
+
+@pytest.mark.parametrize('mode', ['game', 'grid', 'desktop'])
+@pytest.mark.usefixtures("prepared_fonts")
+def test_balanced_scene_annotations_and_layout(mode):
+    request = scene(mode)
+    request['windows'][0]['content']['generation_mode'] = 'balanced'
+    original = deepcopy(request)
+    image, resolved, annotations = render_scene(request, details=('scene', 'cell', 'mine'))
+    board = annotations['boards'][0]
+    assert board['generation_mode'] == 'balanced'
+    assert board['target_number'] is None and board['target_position'] is None
+    assert len(board['mine_positions']) == 10
+    assert resolved['windows'][0]['content']['generation_mode'] == 'balanced'
+    assert image.width > 0 and image.height > 0
+    assert request == original
+    expected = generate_game(status='active', progress=.4, seed=42, mode='balanced')
+    assert set(map(tuple, board['mine_positions'])) == set(map(tuple, np.argwhere(expected['board'] == -1)))
+    assert board['cell_states'] == get_visible_cells(expected).tolist()

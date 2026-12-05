@@ -14,8 +14,11 @@ class GameplayPolicy:
     finished_status_weights: dict = field(default_factory=lambda: dict(defaults.FINISHED_STATUS_WEIGHTS))
     lost_progress_range: tuple = defaults.LOST_PROGRESS_RANGE
     elapsed_seconds_range: tuple = defaults.ELAPSED_SECONDS_RANGE
+    generation_mode: str = "normal"
 
     def __post_init__(self):
+        if not isinstance(self.generation_mode, str) or self.generation_mode not in ("normal", "balanced"):
+            raise ValueError("Invalid gameplay generation_mode")
         for name in ("progress_category_weights", "progress_ranges", "finished_status_weights"):
             object.__setattr__(self, name, deepcopy(getattr(self, name)))
         validate_weights(self.progress_category_weights, set(defaults.PROGRESS_CATEGORY_WEIGHTS), "progress_category_weights")
@@ -34,8 +37,15 @@ class GameplayPolicy:
         object.__setattr__(self, "elapsed_seconds_range", tuple(bounds))
 
     def to_dict(self):
-        return asdict(self)
+        data = asdict(self)
+        if not getattr(self, "_serialize_generation_mode", True):
+            data.pop("generation_mode")
+        return data
 
     @classmethod
     def from_dict(cls, data):
-        return cls(**deepcopy(data))
+        policy = cls(**deepcopy(data))
+        # Preserve the field omission in historical policy snapshots.
+        if "generation_mode" not in data:
+            object.__setattr__(policy, "_serialize_generation_mode", False)
+        return policy

@@ -214,7 +214,8 @@ def render_scene(specification: dict, *, details=(), wallpaper_assets=None) -> t
     valid desktop that cannot be packed raises PlacementError. The requested
     scene is copied into the resolved result only when 'scene' is selected.
 
-    Game generation defaults to normal. Set generation_mode='targeted' and
+    Game generation defaults to normal. Set generation_mode='balanced' for
+    balanced games, or set generation_mode='targeted' and
     target_number=1..8 for an active, won, or lost game to guarantee that the
     designated number is visible. Progress is approximate and the mine count is
     preserved. Invalid fields raise ValidationError; infeasible target boards

@@ -80,3 +80,36 @@ def test_invalid_extent_is_rejected_before_rng_and_appearance(monkeypatch):
     with pytest.raises(ValueError, match="resampling"):
         sample_scene(rng, mode="game", policy=policy, split="train", faces=None, extent=True)
     assert rng.getstate() == before
+
+
+def test_legacy_policy_roundtrip_preserves_saved_snapshot():
+    snapshot = json.loads(json.dumps(configured().to_dict()))
+    snapshot["gameplay"].pop("generation_mode")
+    before = deepcopy(snapshot)
+    restored = SamplingPolicy.from_dict(snapshot)
+    assert restored.gameplay.generation_mode == "normal"
+    assert json.loads(json.dumps(restored.to_dict())) == before
+    assert snapshot == before
+
+
+@pytest.mark.parametrize("mode", ["game", "grid", "desktop"])
+def test_generation_mode_propagates_without_random_draws(mode):
+    normal = configured()
+    balanced = SamplingPolicy(appearance=normal.appearance, board=normal.board,
+                              gameplay={"progress_category_weights": {"hidden": 1},
+                                        "generation_mode": "balanced"},
+                              game_ui=normal.game_ui, desktop=normal.desktop,
+                              capture=normal.capture)
+    normal_rng, balanced_rng = Random(14), Random(14)
+    a = sample_scene(normal_rng, mode=mode, policy=normal, split="train", faces=None)
+    b = sample_scene(balanced_rng, mode=mode, policy=balanced, split="train", faces=None)
+    assert normal_rng.getstate() == balanced_rng.getstate()
+    for result, expected in ((a, "normal"), (b, "balanced")):
+        assert result["scene"]["windows"][0]["content"]["generation_mode"] == expected
+        assert result["metadata"]["games"][0]["generation_mode"] == expected
+        SceneSpec.model_validate(result["scene"])
+    a["scene"]["windows"][0]["content"].pop("generation_mode")
+    b["scene"]["windows"][0]["content"].pop("generation_mode")
+    a["metadata"]["games"][0].pop("generation_mode")
+    b["metadata"]["games"][0].pop("generation_mode")
+    assert a == b

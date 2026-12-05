@@ -205,6 +205,14 @@ def generate_game(
     if status == "new" and elapsed_seconds != 0:
         raise ValueError("New games must have zero elapsed seconds")
 
+    if mode == "balanced":
+        if target_number is not None or question_mark_count:
+            raise ValueError("Balanced generation does not accept target_number or question_mark_count")
+        return generate_balanced_game(
+            rows=rows, columns=columns, mine_count=mine_count, status=status,
+            progress=progress, seed=seed, elapsed_seconds=elapsed_seconds,
+        )
+
     rng = random.Random(seed)
 
     if rows <= 0 or columns <= 0 or not 0 <= mine_count < rows * columns:

@@ -188,3 +188,25 @@ def test_incremental_reveal_balances_repeated_classes(monkeypatch):
     revealed = _balanced_reveal(board, 2 / 3, random.Random(11))
     assert int(revealed.sum()) == 6
     assert [int(np.count_nonzero(board[revealed] == d)) for d in (1, 2, 3)] == [2, 2, 2]
+
+
+def test_generate_game_balanced_dispatch_matches_direct_generation():
+    from synthetic_scenes.minesweeper.board import generate_game
+
+    args = dict(rows=9, columns=9, mine_count=10, status="active", progress=.4,
+                seed=123, elapsed_seconds=50)
+    direct = generate_balanced_game(**args)
+    dispatched = generate_game(**args, mode="balanced")
+    for key in ("board", "revealed", "flags", "question_marks"):
+        assert np.array_equal(direct[key], dispatched[key])
+    assert dispatched["generation_mode"] == "balanced"
+    assert np.count_nonzero(dispatched["board"] == -1) == args["mine_count"]
+    assert direct["triggered_mine"] == dispatched["triggered_mine"]
+
+
+@pytest.mark.parametrize("kwargs", [{"target_number": 3}, {"question_mark_count": 1}])
+def test_balanced_dispatch_rejects_incompatible_arguments(kwargs):
+    from synthetic_scenes.minesweeper.board import generate_game
+
+    with pytest.raises(ValueError):
+        generate_game(status="active", progress=.4, mode="balanced", **kwargs)
