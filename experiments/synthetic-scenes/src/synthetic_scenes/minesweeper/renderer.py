@@ -184,14 +184,13 @@ def render_board(
     geometry and lighting. Digit overrides retain their existing precedence.
     The question mark follows digit 7 ink unless explicitly overridden.
 
-    Independent designs enable their symbol transforms. Native symbols ignore
-    transforms, except Windows 7 native flags, which use flag base and transforms.
+    Native and independently selected symbols both support transformations and
+    compatible flag bases.
     An explicit mine design takes precedence over the native mine variant.
     Style-specific surface options affect only their named styles. Region
     background and padding are ignored by grid rendering; Google and Flat
     game-region layouts ignore the padding multiplier.
 
-    Selecting an independent flag or mine design enables its appearance options.
     Scale is the longest ink dimension as a fraction of cell pitch before distortion.
     Rotation is clockwise in degrees after flip and distortion.
     Displacement uses cell pitch and positive values move right or down.
@@ -258,41 +257,48 @@ def render_board(
     pitch = size + gap
     width, height = measure_grid(rows, columns, style, size, microsoft_gap_ratio=microsoft_gap_ratio,
                                  rounded_gap_ratio=rounded_gap_ratio)
-    flag_options = {}
-    if flag_design is not None or style == 'windows7':
-        flag_options = dict(
-            design=flag_design, base=flag_base,
-            scale=flag_scale, sx=flag_sx, sy=flag_sy, flip=flag_flip,
-            dx=flag_dx, dy=flag_dy, rotation=flag_rotation,
-        )
-    mine_options = {}
-    if mine_design is not None:
-        mine_options = dict(
-            design=mine_design,
-            scale=mine_scale, sx=mine_sx, sy=mine_sy, flip=mine_flip,
-            dx=mine_dx, dy=mine_dy, rotation=mine_rotation,
-        )
+    flag_options = dict(
+        design=flag_design, base=flag_base,
+        scale=flag_scale, sx=flag_sx, sy=flag_sy, flip=flag_flip,
+        dx=flag_dx, dy=flag_dy, rotation=flag_rotation,
+    )
+    mine_options = dict(
+        design=mine_design,
+        scale=mine_scale, sx=mine_sx, sy=mine_sy, flip=mine_flip,
+        dx=mine_dx, dy=mine_dy, rotation=mine_rotation,
+    )
+    flag_transformed = (flag_scale, flag_sx, flag_sy, flag_flip, flag_rotation, flag_dx, flag_dy) != (
+        defaults.FLAG_SCALE, defaults.FLAG_SX, defaults.FLAG_SY, defaults.FLAG_FLIP,
+        defaults.FLAG_ROTATION, defaults.FLAG_DX, defaults.FLAG_DY,
+    )
+    mine_transformed = (mine_scale, mine_sx, mine_sy, mine_flip, mine_rotation, mine_dx, mine_dy) != (
+        defaults.MINE_SCALE, defaults.MINE_SX, defaults.MINE_SY, defaults.MINE_FLIP,
+        defaults.MINE_ROTATION, defaults.MINE_DX, defaults.MINE_DY,
+    )
+    record_flag = flag_design is not None or style == "windows7" or flag_base is not None or flag_transformed
+    record_mine = mine_design is not None or mine_transformed
     symbol_parameters = {
-        **{f"flag_{name}": value for name, value in flag_options.items()},
-        **{f"mine_{name}": value for name, value in mine_options.items()},
+        **({f"flag_{name}": value for name, value in flag_options.items()} if record_flag else {}),
+        **({f"mine_{name}": value for name, value in mine_options.items()} if record_mine else {}),
     }
-    if flag_options:
-        flag_options["pitch"] = pitch
-    if mine_options:
-        mine_options["pitch"] = pitch
-
     flag_resolution = resolve_flag(
         style, fill=symbols.get("flag_fill"), ink=symbols.get("flag_ink"),
-        design=flag_options.get("design"), base=flag_options.get("base"),
+        design=flag_design, base=flag_base,
     )
     mine_resolution = resolve_mine(
-        style, mine_variant, body=symbols.get("mine_body"), design=mine_options.get("design"),
+        style, mine_variant, body=symbols.get("mine_body"), design=mine_design,
     )
     resolved_symbols = {
-        "flag": {**flag_resolution, **{key: value for key, value in flag_options.items()
-                                        if key not in ("design", "base")}},
-        "mine": {**mine_resolution, **{key: value for key, value in mine_options.items()
-                                        if key != "design"}},
+        "flag": {
+            **flag_resolution,
+            **{key: value for key, value in flag_options.items() if key not in ("design", "base")},
+            "pitch": pitch,
+        },
+        "mine": {
+            **mine_resolution,
+            **{key: value for key, value in mine_options.items() if key != "design"},
+            "pitch": pitch,
+        },
     }
 
     surface = skia.Surface(width, height)
@@ -314,10 +320,12 @@ def render_board(
             symbols, font_sx, font_sy, font_dx, font_dy, resolved=resolved_symbols,
         )
 
-    # Finish all tile surfaces first when independent symbols can overhang a tile.
-    independent_symbols = bool(mine_options or (
-        flag_options and (flag_design is not None or (cells == CellState.FLAG).any())
-    ))
+    # Preserve the established independent-symbol pass and Windows 7 flag ordering.
+    # Native transforms can also carry ink into a neighboring cell.
+    two_pass_drawing = (
+        mine_design is not None or flag_design is not None or mine_transformed or flag_transformed
+        or (style == "windows7" and (cells == CellState.FLAG).any())
+    )
     elevate = style == 'microsoft' and microsoft_elevation
     for row in range(rows):
         for col in range(columns):
@@ -365,10 +373,10 @@ def render_board(
                 if style == 'microsoft' and state == CellState.FLAG:
                     microsoft.draw_flag_surface(canvas, x, y, size, palette=surfaces,
                                                 draw_outline=not elevate)
-                if not independent_symbols:
+                if not two_pass_drawing:
                     draw_content(row, col, state)
 
-    if independent_symbols:
+    if two_pass_drawing:
         for row in range(rows):
             for col in range(columns):
                 transform = (_elevated_cell(canvas, col*pitch, row*pitch, size,
@@ -405,7 +413,8 @@ def render_board(
         "font_dx": font_dx,
         "font_dy": font_dy,
         'digit_palette': list(palette),
-        'mine_variant': mine_variant,
+        'mine_variant': (mine_variant if style != 'windows7' or mine_design is None else
+                         'flower' if mine_resolution['design'] == 'flower' else 'classic'),
         **symbol_parameters,
     }
     if style == 'google':
