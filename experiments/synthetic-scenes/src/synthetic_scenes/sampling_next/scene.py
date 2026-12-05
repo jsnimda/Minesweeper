@@ -8,7 +8,7 @@ from synthetic_scenes.sampling_next.gameplay import sample_gameplay
 from synthetic_scenes.sampling_next.policy import SamplingPolicy
 
 
-def sample_game_content(rng, *, policy: SamplingPolicy, board_count, split, faces,
+def sample_game_content(rng, *, policy: SamplingPolicy, board_count, split, faces=None,
                         min_dimension=None, max_dimension=None):
     """Return renderer content and separate sampling provenance."""
     board = sample_board(rng, board_count=board_count, policy=policy.board,
@@ -37,7 +37,7 @@ def sample_game_content(rng, *, policy: SamplingPolicy, board_count, split, face
     }
 
 
-def sample_scene(rng, *, mode, policy: SamplingPolicy, split, faces, min_dimension=None,
+def sample_scene(rng, *, mode, policy: SamplingPolicy, split, faces=None, min_dimension=None,
                  max_dimension=None, extent=False):
     """Sample a scene request, capture parameters, and their provenance."""
     if mode not in ("desktop", "game", "grid"):

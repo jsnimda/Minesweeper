@@ -23,17 +23,13 @@ def visualize_samples(records, positives, destination, seed=42):
         choose(label, (max if maximum else min)(values, key=key) if values else None)
 
     for r in rng.sample(records, min(2, len(records))): choose("random", r)
-    for category in ("complete", "interior", "side", "corner", "negative", "hard_negative"):
+    for category in ("positive", "negative", "hard_negative"):
         choose(category, first(lambda r: r.get("category") == category))
     extreme("small pitch", positives, lambda r: r.get("effective_pitch_x"))
     extreme("large pitch", positives, lambda r: r.get("effective_pitch_x"), maximum=True)
     extreme("low grid coverage", positives, lambda r: r.get("grid_coverage_fraction"))
-    for state, predicate in (("upsampling", lambda v: v > 1 + 1e-9), ("downsampling", lambda v: v < 1 - 1e-9)):
-        choose(state, first(lambda r: any(predicate(v) for v in ((r.get("transform") or {}).get("scale_x"), (r.get("transform") or {}).get("scale_y")) if v is not None)))
-    for context in ("procedural", "desktop"):
-        choose(context + " fill", first(lambda r: r.get("background_visible") and r.get("context_type") == context))
-    choose("source fitting", first(lambda r: r.get("sampled_cell_size") is not None and r.get("resolved_cell_size") is not None and r["sampled_cell_size"] > r["resolved_cell_size"]))
-    choose("standalone budget reduction", first(lambda r: r.get("scene_mode") == "game" and r.get("sampled_cell_size") is not None and r.get("requested_cell_size") is not None and r["sampled_cell_size"] > r["requested_cell_size"]))
+    choose("downsampling", first(lambda r: (r.get("preprocessing") or {}).get("nominal_scale", 1) < 1))
+    choose("truncated board", first(lambda r: any((r.get("preprocessing") or {}).get("truncated_sides", {}).values())))
 
     datasets = {}
     for item in selected.values():
@@ -74,5 +70,6 @@ def visualize_samples(records, positives, destination, seed=42):
         details = f" | pitch=({pitch[0]:.2f}, {pitch[1]:.2f})" if all(v is not None for v in pitch) else ""
         coverage = r.get("grid_coverage_fraction")
         if coverage is not None: details += f" | coverage={coverage:.1%}"
-        fig.suptitle(f"{split}/{r['sample_id']} | {r.get('category')} | {r.get('style')}{details}", fontsize=10)
+        style = ((r.get('source') or {}).get('native_board') or {}).get('style', r.get('style'))
+        fig.suptitle(f"{split}/{r['sample_id']} | {r.get('category')} | {style}{details}", fontsize=10)
         plt.show()

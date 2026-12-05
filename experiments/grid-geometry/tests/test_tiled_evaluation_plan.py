@@ -1,20 +1,20 @@
 """Planning tests do not render or load any model or dataset."""
 from collections import Counter
+from pathlib import Path
 
 import pytest
 
-from grid_geometry.dataset.tiled_evaluation_plan import CATEGORIES, PlanConfig, plan
+from grid_geometry.dataset.tiled_evaluation_plan import CATEGORIES, PlanConfig, plan as shared_plan
 
 
 @pytest.fixture(autouse=True)
-def prepared_faces(monkeypatch):
-    from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
-    from synthetic_scenes.sampling.minesweeper import appearance_sampling
+def available_local_faces(monkeypatch):
+    from synthetic_scenes.sampling_next.appearance import font
+    monkeypatch.setattr(font, 'local_typeface_for', lambda family, bold: object())
 
-    faces = {family: (False, True) for pool in FONT_FAMILIES.values()
-             for families in pool.values() for family in families}
-    monkeypatch.setattr(appearance_sampling, 'prepare_fonts',
-                        lambda policy, splits: {'supported_bold': faces})
+
+def plan(config):
+    return shared_plan(config)
 
 
 @pytest.mark.parametrize('split, expected', [
@@ -59,6 +59,11 @@ def test_board_requests_and_partial_crop_intent():
         if category in ('negative', 'hard_negative'):
             assert scene['mode'] == 'desktop'
             assert all(w['type'] != 'minesweeper' for w in scene['windows'])
+            if category == 'hard_negative':
+                app = sample['designated_application']
+                assert app['type'] in ('spreadsheet', 'sudoku', 'other_puzzle')
+                assert app['window_index'] == len(scene['windows']) - 1
+                assert scene['windows'][-1]['type'] == app['type']
             continue
         game = next(w['content'] for w in scene['windows'] if w['type'] == 'minesweeper')
         assert 0 < game['mine_count'] < game['rows'] * game['columns']
@@ -79,6 +84,29 @@ def test_board_requests_and_partial_crop_intent():
         else:
             assert sample['crop_intent']['clipping'] is None
         assert sample['crop_intent']['margin_pitches'] in (.35, .6, 1., 2.)
+        assert sample['evaluation_overrides']['rows'] == game['rows']
+        assert sample['evaluation_overrides']['columns'] == game['columns']
+
+
+@pytest.mark.parametrize('split,expected', [('smoke', 'val'), ('development', 'val'), ('test', 'test')])
+def test_font_split_is_forwarded(monkeypatch, split, expected):
+    import synthetic_scenes.sampling_next.scene as scene
+    original = scene.sample_game_content
+    observed = []
+    def sample(*args, **kwargs):
+        observed.append(kwargs['split'])
+        return original(*args, **kwargs)
+    monkeypatch.setattr(scene, 'sample_game_content', sample)
+    counts = dict(zip(CATEGORIES, (0, 1, 0, 0, 0)))
+    samples = shared_plan(PlanConfig(split, counts=counts))
+    assert observed == [expected] and samples[0]['font_split'] == expected
+
+
+def test_planner_has_no_legacy_sampling_dependency():
+    from grid_geometry.dataset import tiled_evaluation_plan
+    text = Path(tiled_evaluation_plan.__file__).read_text()
+    assert 'from .sampler' not in text
+    assert 'synthetic_scenes.sampling.' not in text
 
 
 @pytest.mark.parametrize('kwargs', [

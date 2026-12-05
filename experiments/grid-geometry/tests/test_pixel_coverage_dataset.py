@@ -58,12 +58,8 @@ def test_modes_preserve_other_targets_and_masks():
 @pytest.mark.parametrize('geom', [geometry((1.25, -.25, 5.75, 3.25)), None])
 def test_fractions_match_selected_dense_targets(mode, geom):
     size = (7, 5)
-    known_box = (1.25, .5, 6.25, 4.5)
-    x = np.arange(size[0]) + .5; y = np.arange(size[1]) + .5
-    known = ((x[None, :] >= known_box[0]) & (x[None, :] < known_box[2]) &
-             (y[:, None] >= known_box[1]) & (y[:, None] < known_box[3]))
-    target, phase, occ_mask = phase_targets(size, geom, known_mask=known, occupancy_mode=mode)
-    fractions = sample_fractions(size, known_box, geom, .25, mode)
+    target, phase, occ_mask = phase_targets(size, geom, occupancy_mode=mode)
+    fractions = sample_fractions(size, geom, .25, mode)
     assert fractions['grid_occupancy_fraction'] == pytest.approx((target[4] * occ_mask).mean(), abs=1e-7)
     if geom is not None:
         assert fractions['phase_supervision_fraction'] == pytest.approx(phase.mean())
@@ -94,44 +90,3 @@ def test_mode_config_and_loader_compatibility(tmp_path):
     config['occupancy_target_mode'] = 'invalid'; path.write_text(json.dumps(config))
     with pytest.raises(ValueError, match='occupancy target mode'):
         PhaseDataset(root, 'train')
-
-
-@pytest.mark.parametrize('category', ['complete', 'side'])
-def test_native_generation_modes_preserve_observations_and_statistics(tmp_path, category):
-    roots = [tmp_path / 'smooth', tmp_path / 'coverage']
-    for root, mode in zip(roots, ('smooth', 'pixel_coverage')):
-        # 5 * 6.5 + the sampler's 30-pixel complete margin fits in 64 pixels;
-        # a side crop requires at least ceil(64 / 6.5) + 2 cells per axis.
-        config = GenerationConfig(train=3, val=0, test=0, input_size=(64, 64), seed=42,
-                                  pitch_bins=((6.5, 6.5, 1.),), negative_fraction=0.,
-                                  anisotropic_fraction=0.,
-                                  categories={name: int(name == category) for name in ('complete', 'interior', 'side', 'corner')},
-                                  workers=1, progress=False, occupancy_target_mode=mode)
-        generate_dataset(root, config)
-        assert json.loads((root / 'config.json').read_text())['occupancy_target_mode'] == mode
-        stats = json.loads((root / 'statistics.json').read_text())
-        assert stats['occupancy_target_mode'] == mode
-        ds = PhaseDataset(root, 'train')
-        fractions = []
-        for i in range(len(ds)):
-            sample = ds.load_sample(i)
-            assert sample.metadata['category'] == category
-            assert sample.metadata['complete'] is (category == 'complete')
-            assert sample.metadata['known_box'] == [0, 0, 64, 64] and sample.occupancy_mask.all()
-            assert sample.metadata['grid_occupancy_fraction'] == pytest.approx(
-                (sample.targets[4] * sample.occupancy_mask).mean().item(), abs=1e-6)
-            if sample.metadata['board_id'] is not None:
-                fractions.append(sample.metadata['grid_occupancy_fraction'])
-        summary = stats['splits']['train']['sampling_fractions']['overall']['grid_occupancy_fraction_quantiles']
-        if fractions:
-            assert summary['median'] == pytest.approx(np.median(fractions))
-        assert inspect_dataset(root)['split_counts']['train'] == 3
-    smooth, coverage = (PhaseDataset(root, 'train') for root in roots)
-    for i, name in enumerate(smooth.names):
-        a, b = smooth.load_sample(i), coverage.load_sample(i)
-        assert (roots[0] / 'train' / f'{name}.png').read_bytes() == (roots[1] / 'train' / f'{name}.png').read_bytes()
-        am, bm = dict(a.metadata), dict(b.metadata)
-        am.pop('grid_occupancy_fraction'); bm.pop('grid_occupancy_fraction')
-        assert am == bm
-        assert torch.equal(a.targets[:4], b.targets[:4])
-        assert torch.equal(a.phase_mask, b.phase_mask) and torch.equal(a.occupancy_mask, b.occupancy_mask)

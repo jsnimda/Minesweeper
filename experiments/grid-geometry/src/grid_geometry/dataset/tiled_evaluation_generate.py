@@ -93,18 +93,21 @@ def read_excluded_ids(paths):
     return result
 
 
-def generate(config, output, *, exclude_identity_paths=(), renderer=None):
+def generate(config, output, *, policy=None, exclude_identity_paths=(), renderer=None):
     """Render plans into a new directory; publish manifest only on success.
 
     Failed runs retain their directory for inspection but never publish a
     manifest. Existing directories are never reused. No inference is performed.
     """
-    from .generator import _geometry
+    from synthetic_scenes.sampling_next.policy import SamplingPolicy
+    from .positive_preprocessing import rendered_geometry
+    from .source import _application_bounds
+    policy = SamplingPolicy() if policy is None else policy
     if renderer is None:
         from synthetic_scenes.render import render_scene
         renderer = render_scene
     excluded = read_excluded_ids(exclude_identity_paths)
-    plans = plan(config)
+    plans = plan(config, policy=policy)
     output = Path(output)
     output.mkdir(parents=True, exist_ok=False)
     images = output / 'images'
@@ -117,7 +120,14 @@ def generate(config, output, *, exclude_identity_paths=(), renderer=None):
             if not re.fullmatch(r'[A-Za-z0-9_-]+', sample_id) or sample_id in seen_ids:
                 raise ValueError('invalid or duplicate sample identity')
             seen_ids.add(sample_id)
-            image, resolved, annotations = renderer(sample['scene'], details=('scene',), wallpaper_assets={})
+            if sample['category'] == 'hard_negative':
+                designated = sample['designated_application']
+                windows = sample['scene']['windows']
+                if (sample['scene']['mode'] != 'desktop' or designated['type'] not in ('spreadsheet', 'sudoku', 'other_puzzle')
+                        or designated['window_index'] != len(windows) - 1 or not windows
+                        or windows[-1]['type'] != designated['type'] or windows[-1]['seed'] != designated['seed']):
+                    raise ValueError('invalid designated hard-negative application')
+            image, resolved, annotations = renderer(sample['scene'], details=('scene',))
             width, height = image.size
             if min(width, height) < 2 or tuple(annotations['size']) != (width, height):
                 raise ValueError('invalid image dimensions or annotation size')
@@ -131,6 +141,11 @@ def generate(config, output, *, exclude_identity_paths=(), renderer=None):
             if negative:
                 crop = [0, 0, width, height]
                 complete = None
+                if sample['category'] == 'hard_negative':
+                    app = _application_bounds(sample['designated_application'], sample['scene'], resolved, image.size, (1., 1.))
+                    visible = app['native_visible_bounds']
+                    if visible[2] - visible[0] < 16 or visible[3] - visible[1] < 16:
+                        raise ValueError('designated hard-negative application is not sufficiently visible')
             else:
                 board = boards[0]
                 board_id = board['board_id']
@@ -142,7 +157,7 @@ def generate(config, output, *, exclude_identity_paths=(), renderer=None):
                 dimensions = [board['rows'], board['columns']]
                 if any(type(v) is not int or v <= 0 for v in dimensions):
                     raise ValueError('invalid rendered board dimensions')
-                geometry = _geometry(board)
+                geometry = rendered_geometry(board)
                 left, top, right, bottom = geometry.visible_box
                 gap = board['style_parameters']['gap']
                 if (not math.isfinite(gap) or gap < 0
@@ -157,14 +172,15 @@ def generate(config, output, *, exclude_identity_paths=(), renderer=None):
                             'category': sample['category'], 'complete': complete,
                             'geometry': asdict(geometry) if geometry else None,
                             'board_dimensions': dimensions, 'board_id': board_id,
-                            'image_size': [width, height], 'known_box': [0, 0, width, height], 'crop_box': crop})
+                            'image_size': [width, height], 'crop_box': crop})
             provenance.append({'sample_id': sample_id, 'plan': sample, 'resolved_scene': resolved,
-                               'board_id': board_id})
+                               'board_id': board_id,
+                               'designated_application': app if sample['category'] == 'hard_negative' else None})
         except Exception as exc:
             raise RuntimeError(f'failed to generate {sample_id}: {exc}') from exc
-    metadata = {'version': 1, 'planner_config': asdict(config), 'planning_split': config.split,
+    metadata = {'version': 2, 'planner_config': asdict(config), 'planning_split': config.split,
                 'evaluator_split': evaluation_split, 'excluded_identity_sources': [str(p) for p in exclude_identity_paths],
-                'samples': provenance}
+                'excluded_board_ids': sorted(excluded), 'sampling_policy': policy.to_dict(), 'samples': provenance}
     (output / 'generation.json').write_text(json.dumps(metadata, indent=2, allow_nan=False), encoding='utf-8')
     # Publish only a completely written manifest; a failed write leaves the
     # temporary name rather than a completed-looking manifest.

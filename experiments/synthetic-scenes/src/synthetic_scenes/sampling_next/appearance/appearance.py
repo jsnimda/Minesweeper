@@ -17,10 +17,10 @@ def _hex(rgb):
     return "#{:02x}{:02x}{:02x}".format(*rgb)
 
 
-def sample_appearance(rng: Random, *, split, faces, policy: AppearancePolicy):
+def sample_appearance(rng: Random, *, split, faces=None, policy: AppearancePolicy):
     """Return ``appearance`` renderer fields and JSON-serializable ``metadata``.
 
-    ``faces`` is the prepared family-to-supported-bold mapping. Cell size and
+    ``faces`` optionally overrides local family-to-supported-bold resolution. Cell size and
     zoom are runtime inputs and should be added to the appearance by the caller.
     """
     if not isinstance(rng, Random):

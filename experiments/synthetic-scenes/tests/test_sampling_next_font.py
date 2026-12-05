@@ -1,4 +1,4 @@
-"""Font sampling uses the inventory and explicitly prepared face availability."""
+"""Font sampling uses the inventory and locally resolved or supplied faces."""
 from random import Random
 
 import pytest
@@ -84,3 +84,39 @@ def test_unprepared_or_invalid_faces_fail():
 def test_invalid_policy(kwargs):
     with pytest.raises(ValueError):
         FontPolicy(**kwargs)
+
+
+@pytest.mark.parametrize("available,expected", [((False,), False), ((True,), True), ((False, True), True)])
+def test_local_face_resolution_preserves_weight_choices(monkeypatch, available, expected):
+    from synthetic_scenes.sampling_next.appearance import font
+    calls = []
+    def resolve(family, bold):
+        calls.append((family, bold))
+        return object() if bold in available else None
+    monkeypatch.setattr(font, "local_typeface_for", resolve)
+    policy = FontPolicy(font_category_weights={"sans_serif": 1}, font_bold_probability=1)
+    result = sample_font(Random(2), mode="mixed", split="train", policy=policy)
+    assert result["bold"] is expected
+    assert calls == [(result["font_family"], False), (result["font_family"], True)]
+    explicit = faces_for("training", weights=available)
+    assert result == sample_font(Random(2), mode="mixed", split="train", faces=explicit, policy=policy)
+
+
+def test_missing_local_faces_fail_without_fallback(monkeypatch):
+    from synthetic_scenes.sampling_next.appearance import font
+    monkeypatch.setattr(font, "local_typeface_for", lambda family, bold: None)
+    with pytest.raises(ValueError, match="No supported regular or bold face"):
+        sample_font(Random(2), mode="mixed", split="train", policy=FontPolicy())
+
+
+@pytest.mark.parametrize("split,pool", [("train", "training"), ("val", "validation"), ("test", "test")])
+def test_local_resolution_uses_split_pool_and_is_deterministic(monkeypatch, split, pool):
+    from synthetic_scenes.sampling_next.appearance import font
+    monkeypatch.setattr(font, "local_typeface_for", lambda family, bold: object())
+    policy = FontPolicy(font_category_weights={"sans_serif": 1})
+    def draw():
+        rng = Random(23)
+        return [sample_font(rng, mode="mixed", split=split, policy=policy) for _ in range(20)]
+    first = draw()
+    assert first == draw()
+    assert all(item["font_family"] in faces_for(pool) for item in first)

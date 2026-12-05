@@ -29,11 +29,11 @@ def test_detection_manifest_excludes_all_boards(tmp_path):
 def board(identity='board-a'):
     return {'board_id': identity, 'rows': 5, 'columns': 8,
             'boxes': {'grid': (20.5, 10.5, 100.5, 60.5)},
-            'style_parameters': {'pitch': 10., 'gap': 0.}}
+            'style_parameters': {'pitch': 10., 'pitch_x': 10., 'pitch_y': 10., 'gap': 0.}}
 
 
-def fake_renderer(scene, *, details, wallpaper_assets):
-    assert details == ('scene',) and wallpaper_assets == {}
+def fake_renderer(scene, *, details):
+    assert details == ('scene',)
     boards = [] if scene['name'] == 'negative' else [board()]
     return Image.new('RGB', (120, 80)), {'mode': 'mock'}, {'size': (120, 80), 'boards': boards}
 
@@ -52,7 +52,7 @@ def test_crop_complete_partial_clamping():
 def test_manifest_native_geometry_and_negative(monkeypatch, tmp_path):
     from grid_geometry.dataset import tiled_evaluation_generate as module
     plans = [fake_plan(), fake_plan('partial', 'partial', 'interior'), fake_plan('negative', 'negative')]
-    monkeypatch.setattr(module, 'plan', lambda config: plans)
+    monkeypatch.setattr(module, 'plan', lambda config, **kwargs: plans)
     def renderer(scene, **kwargs):
         image, resolved, annotations = fake_renderer(scene, **kwargs)
         if scene['name'] == 'partial': annotations['boards'][0]['board_id'] = 'board-b'
@@ -62,6 +62,7 @@ def test_manifest_native_geometry_and_negative(monkeypatch, tmp_path):
     samples = json.loads(path.read_text())['samples']
     first, partial, negative = samples
     assert first['split'] == 'val' and first['geometry']['visible_box'] == [20.5, 10.5, 100.5, 60.5]
+    assert 'known_box' not in first
     assert first['board_dimensions'] == [5, 8] and first['geometry']['pitch_x'] == 10.
     assert crop_bounds(first, (120, 80), 0) == tuple(first['crop_box'])
     assert partial['complete'] is False and partial['geometry'] == first['geometry']
@@ -69,11 +70,43 @@ def test_manifest_native_geometry_and_negative(monkeypatch, tmp_path):
     with Image.open(root / first['image']) as image:
         assert image.size == (120, 80) and image.format == 'PNG'
     assert json.loads((root / 'generation.json').read_text())['samples'][0]['plan'] == plans[0]
+    assert json.loads((root / 'generation.json').read_text())['version'] == 2
+
+
+def test_native_geometry_preserves_half_gap(monkeypatch, tmp_path):
+    from grid_geometry.dataset import tiled_evaluation_generate as module
+    monkeypatch.setattr(module, 'plan', lambda config, **kwargs: [fake_plan()])
+    def renderer(scene, **kwargs):
+        item = board()
+        item['boxes']['grid'] = (20.5, 10.5, 98.5, 58.5)
+        item['style_parameters']['gap'] = 2.
+        return Image.new('RGB', (120, 80)), {}, {'size': (120, 80), 'boards': [item]}
+    path = generate(PlanConfig('smoke'), tmp_path / 'gap', renderer=renderer)
+    geometry = json.loads(path.read_text())['samples'][0]['geometry']
+    assert geometry == {'origin_x': 19.5, 'origin_y': 9.5, 'pitch_x': 10., 'pitch_y': 10.,
+                        'visible_box': [20.5, 10.5, 98.5, 58.5]}
+
+
+def test_hard_negative_records_visible_application(monkeypatch, tmp_path):
+    from grid_geometry.dataset import tiled_evaluation_generate as module
+    sample = fake_plan('hard_negative', 'hard')
+    sample['scene'] = {'mode': 'desktop', 'screen': {'scale': 1},
+                       'desktop': {'shell': 'taskbar', 'style': 'modern', 'show_taskbar': False},
+                       'windows': [{'type': 'sudoku', 'seed': 7}]}
+    sample['designated_application'] = {'type': 'sudoku', 'seed': 7, 'window_index': 0,
+                                        'original_window_index': None, 'modification': 'inserted'}
+    monkeypatch.setattr(module, 'plan', lambda config, **kwargs: [sample])
+    def renderer(scene, **kwargs):
+        return Image.new('RGB', (120, 80)), {'layout': [{'index': 0, 'position': (30, 10), 'window_size': (100, 80)}]}, {'size': (120, 80), 'boards': []}
+    path = generate(PlanConfig('test'), tmp_path / 'hard', renderer=renderer)
+    assert json.loads(path.read_text())['samples'][0]['geometry'] is None
+    app = json.loads((path.parent / 'generation.json').read_text())['samples'][0]['designated_application']
+    assert app['native_bounds'] == [30, 10, 130, 90] and app['native_visible_bounds'] == [30, 10, 120, 80]
 
 
 def test_duplicate_boards_and_failure_leave_no_manifest(monkeypatch, tmp_path):
     from grid_geometry.dataset import tiled_evaluation_generate as module
-    monkeypatch.setattr(module, 'plan', lambda config: [fake_plan(), fake_plan(name='second')])
+    monkeypatch.setattr(module, 'plan', lambda config, **kwargs: [fake_plan(), fake_plan(name='second')])
     root = tmp_path / 'data'
     with pytest.raises(RuntimeError, match='second.*duplicate'):
         generate(PlanConfig('smoke'), root, renderer=fake_renderer)
@@ -84,7 +117,7 @@ def test_duplicate_boards_and_failure_leave_no_manifest(monkeypatch, tmp_path):
 
 def test_identity_exclusion_and_bad_annotations(monkeypatch, tmp_path):
     from grid_geometry.dataset import tiled_evaluation_generate as module
-    monkeypatch.setattr(module, 'plan', lambda config: [fake_plan()])
+    monkeypatch.setattr(module, 'plan', lambda config, **kwargs: [fake_plan()])
     exclusion = tmp_path / 'manifest.jsonl'
     exclusion.write_text(json.dumps({'board_id': 'board-a'}) + '\n')
     assert read_excluded_ids([exclusion]) == {'board-a'}
@@ -95,6 +128,6 @@ def test_identity_exclusion_and_bad_annotations(monkeypatch, tmp_path):
     with pytest.raises(RuntimeError, match='sample.*renderer failure'):
         generate(PlanConfig('test'), tmp_path / 'broken', renderer=broken)
     assert not (tmp_path / 'broken' / 'manifest.json').exists()
-    monkeypatch.setattr(module, 'plan', lambda config: [fake_plan('negative')])
+    monkeypatch.setattr(module, 'plan', lambda config, **kwargs: [fake_plan('negative')])
     with pytest.raises(RuntimeError, match='sample.*number of target boards'):
         generate(PlanConfig('test'), tmp_path / 'bad-negative', renderer=fake_renderer)

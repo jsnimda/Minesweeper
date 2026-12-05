@@ -1,5 +1,6 @@
-"""Sample font overrides using prepared face availability."""
+"""Sample font overrides using local face availability."""
 from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
+from synthetic_scenes.minesweeper.fonts import local_typeface_for
 from synthetic_scenes.sampling_next.constants.appearance.font import FONT_POOL_ELIGIBILITY
 from synthetic_scenes.sampling_next.policies.appearance.font import FontPolicy
 from synthetic_scenes.sampling_next.utils import choose
@@ -8,12 +9,8 @@ from synthetic_scenes.sampling_next.utils import choose
 _SPLITS = {"train": "training", "val": "validation", "test": "test"}
 
 
-def sample_font(rng, *, mode, split, faces, policy: FontPolicy):
-    """Sample renderer overrides; faces maps family names to supported bold booleans.
-
-    Prepare face availability before sampling, for example with the existing font
-    preparation workflow's ``supported_bold`` mapping.
-    """
+def sample_font(rng, *, mode, split, faces=None, policy: FontPolicy):
+    """Sample overrides using local faces or an explicit supported-weight mapping."""
     if mode not in ("default", "mixed"):
         raise ValueError(f"Unknown appearance mode: {mode}")
     if split not in _SPLITS:
@@ -26,10 +23,15 @@ def sample_font(rng, *, mode, split, faces, policy: FontPolicy):
     if not families:
         raise ValueError(f"No eligible {category} fonts for {split}")
     family = rng.choice(families)
-    try:
-        weights = faces[family]
-    except (KeyError, TypeError) as exc:
-        raise ValueError(f"Missing prepared faces for {family}") from exc
+    if faces is None:
+        weights = tuple(bold for bold in (False, True) if local_typeface_for(family, bold) is not None)
+        if not weights:
+            raise ValueError(f"No supported regular or bold face for {family}")
+    else:
+        try:
+            weights = faces[family]
+        except (KeyError, TypeError) as exc:
+            raise ValueError(f"Missing prepared faces for {family}") from exc
     if (not isinstance(weights, (tuple, list)) or not weights
             or any(type(weight) is not bool for weight in weights)
             or len(set(weights)) != len(weights)):

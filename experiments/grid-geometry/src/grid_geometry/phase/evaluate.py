@@ -33,7 +33,13 @@ def boundary_record(metadata, hypothesis):
     line selection; localization is measured to the nearest allowed side target.
     """
     g = PhaseGeometry(**metadata['geometry'])
-    targets = equivalent_boundaries(g, metadata['board_dimensions'], metadata['known_box'])
+    size = metadata.get('final_size')
+    known = metadata.get('known_box')
+    if known is None:
+        if size is None:
+            raise ValueError('sample requires known_box or final_size')
+        known = (0, 0, *size)
+    targets = equivalent_boundaries(g, metadata['board_dimensions'], known)
     predicted = ((hypothesis.x.origin, hypothesis.y.origin, hypothesis.x.end, hypothesis.y.end)
                  if hypothesis else (None,) * 4)
     origins = (g.origin_x, g.origin_y, g.origin_x, g.origin_y)

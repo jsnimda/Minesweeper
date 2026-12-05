@@ -1,571 +1,219 @@
-"""Generate compact scale-controlled samples using synthetic-scenes render_scene.
-
-Run with synthetic-scenes available in the generation environment. Rendering
-imports are lazy; loading exported samples does not depend on synthetic-scenes.
-"""
+"""Export one inference-aligned geometry observation per independent source."""
 from collections import Counter
-from copy import deepcopy
 from dataclasses import asdict
-import math
-from synthetic_scenes.generation import (
-    excluded_boards, export_directory, verify_split, worker_pool, write_json as _write_json, write_jsonl_record,
-)
 from pathlib import Path
+import math
 import random
 import tempfile
 from time import perf_counter
 
-import numpy as np
-from PIL import Image
+from synthetic_scenes.attempt_statistics import AttemptCounters, board_factors, summaries
+from synthetic_scenes.generation import excluded_boards, export_directory, verify_split, worker_pool, write_json, write_jsonl_record
+from synthetic_scenes.provenance import canonical_fingerprint, run_provenance
+from synthetic_scenes.render import PlacementError
+from synthetic_scenes.sampling import sample_attempt_seed
 
-from synthetic_scenes.sampling.capture import sample_capture
-from synthetic_scenes.sampling.minesweeper.appearance_sampling import prepare_fonts
-from synthetic_scenes.provenance import canonical_fingerprint
-from synthetic_scenes.sampling import MINE_DENSITY, sample_attempt_seed
-from .targets import OCCUPANCY_MODES, PhaseGeometry
-
-
-from .sampling_config import CATEGORIES, GenerationConfig, SOURCE_CELL_SIZE
-from . import sampler as source_sampler
-from .sampler import _choice, _game, _desktop, _scene
+from ..phase.adaptive_recognition import AdaptiveSettings
+from ..phase.decoder import DecoderSettings
+from .negative_preprocessing import preprocess_negative
+from .positive_preprocessing import preprocess_positive, rendered_geometry
+from .sampling_config import GenerationConfig
+from .source import choose_negative_objective, effective_source_policy, generate_source
+from .source_rejection import SourceRejected
 from .statistics import AcceptedStatistics
-from synthetic_scenes.attempt_statistics import AttemptCounters, NOT_APPLICABLE, board_factors, fixed_bucket, summaries
-from synthetic_scenes.dataset_statistics import BINS
+from .targets import phase_targets
 
-GENERATOR_REVISION = 3
-STANDALONE_MINIMUM_CELL_SIZE = 12
-NEGATIVE_KINDS = ('negative', 'hard_negative')
-FILL_APPLICATIONS = ('browser', 'spreadsheet', 'sudoku', 'other_puzzle')
-FILL_DISPLAY_SCALE = 1.0
+GENERATOR_REVISION = 4
 
 
-def _crop_axis(rng, low, high, span, mode, edge=None, source_length=None, prefer_source=False):
-    if mode == 'complete':
-        lower, upper = high - span + 5, low - 5
-    elif mode == 'inside':
-        lower, upper = low + 1, high - span - 1
-    elif mode == 'edge' and edge == 'low':
-        lower, upper = low - .30 * span, low - .08 * span
-    elif mode == 'edge' and edge == 'high':
-        lower, upper = high - .92 * span, high - .70 * span
-    else:
-        raise ValueError('unknown crop axis mode')
-    if lower > upper:
-        raise ValueError('infeasible crop interval')
-    if prefer_source and source_length is not None:
-        # Use the intersection when possible; otherwise choose the legal point
-        # closest to a crop fully contained in the rendered source.
-        source_low, source_high = sorted((0., source_length - span))
-        overlap_low, overlap_high = max(lower, source_low), min(upper, source_high)
-        if overlap_low <= overlap_high:
-            lower, upper = overlap_low, overlap_high
-        elif upper < source_low:
-            lower = upper
+def sample_fractions(size, geometry, transition_ratio, occupancy_target_mode='smooth'):
+    """Measure the actual phase and occupancy target fractions over the canvas."""
+    targets, phase, occupancy = phase_targets(size, geometry, transition_ratio=transition_ratio,
+                                               occupancy_mode=occupancy_target_mode)
+    coverage = float(phase.mean()) if geometry is not None else None
+    return {'grid_coverage_fraction': coverage, 'phase_supervision_fraction': coverage,
+            'grid_occupancy_fraction': float((targets[4] * occupancy).mean())}
+
+
+def _reject_padding_occupancy(image_size, geometry, preprocessing, transition_ratio, mode):
+    """Reject a soft target whose positive support would reach black padding."""
+    crop = preprocessing['requested_crop']
+    tile = preprocessing['selected_tile_box']
+    scales = preprocessing['actual_scale']
+    box = geometry.visible_box
+    for axis, (length, pitch) in enumerate(zip(image_size, (geometry.pitch_x, geometry.pitch_y))):
+        scale = scales[axis]
+        real_start = max(0., -crop[axis] * scale - tile[axis])
+        real_end = min(tile[axis + 2] - tile[axis], (length - crop[axis]) * scale - tile[axis])
+        start, end = box[axis], box[axis + 2]
+        if mode == 'smooth':
+            low, high = start - pitch * transition_ratio / 2, end + pitch * transition_ratio / 2
+            first, last = math.floor(low - .5) + 1, math.ceil(high - .5) - 1
         else:
-            upper = lower
-    return rng.uniform(lower, upper)
+            first, last = math.floor(start), math.ceil(end) - 1
+        first = max(0, first)
+        last = min(AdaptiveSettings().tile_size[axis] - 1, last)
+        if first <= last and (first + .5 < real_start or last + .5 >= real_end):
+            raise SourceRejected('occupancy target reaches artificial padding')
 
 
-def _crop_box(rng, box, spans, category, source_size=None, prefer_source=False):
-    left, top, right, bottom = box
-    sw, sh = spans
-    if category == 'complete':
-        modes = ('complete', 'complete')
-    elif category == 'interior':
-        modes = ('inside', 'inside')
-    elif category == 'side':
-        modes = ('edge', 'inside') if rng.random() < .5 else ('inside', 'edge')
-    else:
-        modes = ('edge', 'edge')
-    source_width, source_height = source_size if source_size else (None, None)
-    x = _crop_axis(rng, left, right, sw, modes[0], rng.choice(('low', 'high')), source_width, prefer_source)
-    y = _crop_axis(rng, top, bottom, sh, modes[1], rng.choice(('low', 'high')), source_height, prefer_source)
-    return (x, y, x + sw, y + sh)
-
-
-def _geometry(board):
-    left, top, right, bottom = board['boxes']['grid']
-    parameters = board['style_parameters']
-    pitch = parameters['pitch']
-    gap = parameters['gap']
-    # Renderer internal boundaries bisect gaps; extend that ideal lattice to
-    # the first and last slots instead of using clipped visible outer edges.
-    return PhaseGeometry(left - gap / 2, top - gap / 2, pitch, pitch, (left, top, right, bottom))
-
-
-def _fit_standalone_game(game, budget):
-    """Fit native game content by reducing only its sampled base cell size."""
-    from synthetic_scenes.render import fit_standalone
-    fit_standalone(game, 'game', budget, STANDALONE_MINIMUM_CELL_SIZE)
-
-
-def _pitch_bin(pitch, bins):
-    for low, high, _ in bins:
-        if low <= pitch <= high:
-            return f'{low:g}-{high:g}'
-    return 'outside'
-
-
-def sample_fractions(size, known_box, geometry, transition_ratio, occupancy_target_mode='smooth'):
-    """Pixel-center supervision and selected occupancy sums using 1-D arrays.
-
-    Fractions use all image pixels as denominator; occupancy outside known
-    pixels contributes zero to the reported sum.
-    """
-    if occupancy_target_mode not in OCCUPANCY_MODES:
-        raise ValueError('invalid occupancy target mode')
-    width, height = size
-    x = np.arange(width, dtype=np.float32) + .5
-    y = np.arange(height, dtype=np.float32) + .5
-    left, top, right, bottom = known_box
-    x = x[(x >= left) & (x < right)]
-    y = y[(y >= top) & (y < bottom)]
-    total = width * height
-    if geometry is None:
-        return {'phase_supervision_fraction': None, 'grid_coverage_fraction': None,
-                'grid_occupancy_fraction': 0.}
-    left, top, right, bottom = geometry.visible_box
-    dx = np.minimum(x - left, right - x) / geometry.pitch_x
-    dy = np.minimum(y - top, bottom - y) / geometry.pitch_y
-    inside = int(np.count_nonzero(dx >= 0)) * int(np.count_nonzero(dy >= 0))
-    if occupancy_target_mode == 'smooth':
-        # clip(min(dx,dy)) = min(clip(dx),clip(dy)); sorted prefix sums
-        # evaluate the full 2-D occupancy sum without allocating a dense field.
-        fx = np.sort(np.clip(.5 + dx / transition_ratio, 0., 1.).astype(np.float64))
-        fy = np.clip(.5 + dy / transition_ratio, 0., 1.).astype(np.float64)
-        prefix = np.concatenate(([0.], np.cumsum(fx)))
-        positions = np.searchsorted(fx, fy, side='right')
-        occupancy_sum = np.sum(prefix[positions] + (fx.size - positions) * fy)
-    else:
-        px = x.astype(np.float64) - .5
-        py = y.astype(np.float64) - .5
-        fx = np.maximum(0., np.minimum(px + 1., right) - np.maximum(px, left))
-        fy = np.maximum(0., np.minimum(py + 1., bottom) - np.maximum(py, top))
-        occupancy_sum = fx.sum() * fy.sum()
-    coverage = inside / total
-    return {'phase_supervision_fraction': coverage, 'grid_coverage_fraction': coverage,
-            'grid_occupancy_fraction': float(occupancy_sum / total)}
-
-
-def summarize_fractions(records):
-    """Summarize compact per-sample fractions, including empty groups."""
-    def summarize(group):
-        positives = [r for r in group if r['grid_coverage_fraction'] is not None]
-        result = {'samples': len(group), 'positive_samples': len(positives)}
-        for name in ('grid_coverage_fraction', 'phase_supervision_fraction', 'grid_occupancy_fraction'):
-            values = [r[name] for r in positives]
-            result[name + '_quantiles'] = dict(zip(('min', 'p05', 'p25', 'median', 'p75', 'p95', 'max'),
-                (float(v) for v in np.quantile(values, [0, .05, .25, .5, .75, .95, 1])))) if values else None
-        result['positive_fraction_below_coverage'] = {
-            str(threshold): sum(r['grid_coverage_fraction'] < threshold for r in positives) / len(positives) if positives else None
-            for threshold in (.05, .1, .25)}
-        return result
-    result = {'overall': summarize(records), 'by_category': {}, 'by_pitch_bin': {}}
-    for key, output in (('category', 'by_category'), ('actual_pitch_bin_x', 'by_pitch_bin')):
-        for value in sorted({r[key] for r in records if r[key] is not None}):
-            result[output][value] = summarize([r for r in records if r[key] == value])
-    return result
-
-
-def _source_policy(config):
-    """Describe source-defined choices alongside the configurable dataclass."""
-    from synthetic_scenes.wallpaper import PROCEDURAL_SUBTYPE_WEIGHTS
-    return {
-        'positive_fraction': 1 - config.negative_fraction,
-        'negative_kinds_uniform': NEGATIVE_KINDS,
-        'source_cell_size': SOURCE_CELL_SIZE,
-        'large_board_cell_threshold': source_sampler.LARGE_BOARD_CELL_THRESHOLD,
-        'desktop_board_area_limit': source_sampler.DESKTOP_BOARD_AREA_LIMIT,
-        'source_desktop_size': source_sampler.SOURCE_DESKTOP_SIZE,
-        'standalone_minimum_cell_size': STANDALONE_MINIMUM_CELL_SIZE,
-        'appearance': config.appearance,
-        'complete_board_candidates': source_sampler.COMPLETE_BOARD_CANDIDATES,
-        'board_dimension_range': source_sampler.BOARD_DIMENSION_RANGE,
-        'complete_margin_pixels': source_sampler.COMPLETE_MARGIN_PIXELS,
-        'complete_random_candidates': source_sampler.COMPLETE_RANDOM_CANDIDATES,
-        'complete_random_weight': source_sampler.COMPLETE_RANDOM_WEIGHT,
-        'partial_standard_boards': source_sampler.PARTIAL_STANDARD_BOARDS,
-        'partial_standard_probability': source_sampler.PARTIAL_STANDARD_PROBABILITY,
-        'partial_extra_cells': source_sampler.PARTIAL_EXTRA_CELLS,
-        'partial_row_extension': source_sampler.PARTIAL_ROW_EXTENSION,
-        'partial_column_extension': source_sampler.PARTIAL_COLUMN_EXTENSION,
-        'board_selection_algorithm': 'grid_geometry.dataset.sampler._game',
-        'mine_density': MINE_DENSITY, 'progress': source_sampler.GEOMETRY_PROGRESS,
-        'wallpaper': {'category': 'procedural', 'subtype_weights': PROCEDURAL_SUBTYPE_WEIGHTS},
-        'source_application_probability': source_sampler.SOURCE_APPLICATION_PROBABILITY,
-        'source_applications_uniform': source_sampler.SOURCE_APPLICATIONS,
-        'negative_applications_uniform': source_sampler.NEGATIVE_APPLICATIONS,
-        'hard_negative_applications_uniform': source_sampler.HARD_NEGATIVE_APPLICATIONS,
-        'fill': {'desktop_appearance': config.desktop_appearance, 'display_scale': FILL_DISPLAY_SCALE,
-                 'desktop_size': 'output size with renderer minimum 320x240', 'applications_uniform': FILL_APPLICATIONS},
-        'augmentation': config.capture,
-    }
-
-
-def _desktop_metadata(request, resolved):
-    """Compact source/fill desktop information from the actual render."""
-    wallpaper = resolved.get('resolved_wallpaper', {})
-    asset = wallpaper.get('asset')
-    return {'screen': request['screen'], 'appearance': request['desktop'],
-            'applications': [window['type'] for window in request['windows'] if window['type'] != 'minesweeper'],
-            'wallpaper': {'category': wallpaper.get('category'), 'subtype': wallpaper.get('subtype'),
-                          'asset': Path(asset).name if asset else None, 'placement': wallpaper.get('placement')}}
-
-
-def _diagnostic_call(function, *args, **kwargs):
-    """Keep diagnostic ValueErrors out of the existing retryable source path."""
-    try:
-        return function(*args, **kwargs)
-    except ValueError as exc:
-        raise RuntimeError('attempt diagnostics failed') from exc
-
-
-def _generate_one(task, *, config=None, faces=None):
-    """Spawn-safe worker: render, crop and write locally; return compact metadata."""
-    from pydantic import ValidationError
-    from synthetic_scenes.render import PlacementError, render_scene
-
-    if config is None:
-        config = task['config']
+def _generate_one(task, *, config):
     split, index = task['split'], task['index']
     sample_id = f'{index:06d}'
-    seed = config['seed']
-    selection = random.Random(f'{seed}:{split}:{index}:selection')
-    negative = selection.random() < config['negative_fraction']
-    category = _choice(selection, config['categories']) if not negative else selection.choice(NEGATIVE_KINDS)
-    bin_index = selection.choices(range(len(config['pitch_bins'])), weights=[b[2] for b in config['pitch_bins']], k=1)[0]
-    low, high, _ = config['pitch_bins'][bin_index]
-    desired_pitch = selection.uniform(low, high)
-    anisotropy_selected = selection.random() < config['anisotropic_fraction']
-    aspect = selection.uniform(1 - config['anisotropic_max'], 1 + config['anisotropic_max']) if anisotropy_selected else 1.
+    selection_seed = sample_attempt_seed(config.seed, split, index, 0, 'selection')
+    selection = random.Random(selection_seed)
+    objective = (choose_negative_objective(selection) if selection.random() < config.sampling.negative_fraction
+                 else 'positive')
     excluded = excluded_boards(task['excluded_path'])
-    error = None
     retries = Counter()
     attempts = AttemptCounters()
-    objective = {'polarity': 'negative' if negative else 'positive',
-                 'objective_type': category if negative else 'positive',
-                 'negative_kind': category if negative else NOT_APPLICABLE,
-                 'category': NOT_APPLICABLE if negative else category,
-                 'pitch_bin': NOT_APPLICABLE if negative else f'{low:g}-{high:g}',
-                 'desired_pitch': NOT_APPLICABLE if negative else desired_pitch,
-                 'anisotropy_selected': NOT_APPLICABLE if negative else anisotropy_selected,
-                 'anisotropy_ratio': NOT_APPLICABLE if negative else aspect}
-    for attempt in range(config['max_attempts']):
-        rng = random.Random(sample_attempt_seed(seed, split, index, attempt, 'scene'))
-        fields = {'objective_type': objective['objective_type'], 'objective_polarity': objective['polarity'],
-                  'crop_category': objective['category'],
-                  'pitch_bin': objective['pitch_bin'], 'source_mode': None, 'display_scale': None,
-                  'shell': None, 'desktop_style': None, 'color_scheme': None,
-                  'screen_width': None, 'screen_height': None, 'game_zoom': None,
-                  'board_area': None, 'sampled_cell_size': None, 'game_style': None}
-        attempted_boards = []
-        fitting = {}
-        stage = 'sampling'
+    last_error = None
+    for attempt in range(config.max_attempts):
+        attempt_seed = sample_attempt_seed(config.seed, split, index, attempt, 'scene')
+        rng = random.Random(attempt_seed)
+        fields = {'objective_type': objective, 'source_mode': None}
+        boards = []
         try:
-            game, progress_kind = (None, None) if negative else _game(rng, category, desired_pitch, config['input_size'],
-                coverage_exploration_fraction=config['coverage_exploration_fraction'],
-                coverage_preference_exponent=config['coverage_preference_exponent'], game_zoom=config['game_zoom'],
-                appearance_policy=config['appearance'], split=split, faces=faces)
-            sampled_cell_size = game['appearance']['cell_size'] if game else None
-            if game:
-                factors = _diagnostic_call(board_factors, game)
-                factors['effective_native_scale'] = None
-                attempted_boards = [factors]
-                for name in ('game_zoom', 'board_area', 'sampled_cell_size', 'game_style'):
-                    fields[name] = factors[name]
+            image, annotations, provenance = generate_source(rng, split=split, config=config.sampling,
+                objective=objective)
+            fields['source_mode'] = provenance['scene_mode']
+            native_boards = provenance['native_annotations']['boards']
+            games = [w['content'] for w in provenance['fitted_scene']['windows'] if w['type'] == 'minesweeper']
+            if games:
+                boards = [board_factors(games[0])]
+            if provenance['board_ids'] and provenance['board_ids'][0] in excluded:
+                retries['identity_overlap'] += 1
+                attempts.observe(fields, boards, 'rejected', 'identity_overlap')
+                continue
+            if objective == 'positive':
+                tile, geometry, preprocessing = preprocess_positive(image, annotations, provenance, rng)
+                _reject_padding_occupancy(image.size, geometry, preprocessing, config.transition_ratio,
+                                          config.occupancy_target_mode)
             else:
-                for name in ('game_zoom', 'board_area', 'sampled_cell_size', 'game_style'):
-                    fields[name] = NOT_APPLICABLE
-            request = _scene(rng, game, category if negative else None, config['desktop_fraction'],
-                             display_scale=config['display_scale'], desktop_appearance=config['desktop_appearance'])
-            fields['source_mode'] = request['mode']
-            if request['mode'] == 'desktop':
-                screen, desktop = request['screen'], request['desktop']
-                fields.update(display_scale=screen.get('scale', 1.0), shell=desktop['shell'],
-                              desktop_style=desktop['style'], color_scheme=desktop['color_scheme'],
-                              screen_width=_diagnostic_call(fixed_bucket, screen['width'], BINS['dimension']),
-                              screen_height=_diagnostic_call(fixed_bucket, screen['height'], BINS['dimension']))
-            else:
-                for name in ('display_scale', 'shell', 'desktop_style', 'color_scheme', 'screen_width', 'screen_height'):
-                    fields[name] = NOT_APPLICABLE
-            if game:
-                scale = request['screen'].get('scale', 1.0) if request['mode'] == 'desktop' else 1.0
-                zoom = game['appearance'].get('zoom')
-                factors['effective_native_scale'] = zoom * scale if zoom is not None else None
-            if request['mode'] == 'game' and config['standalone_source_budget'] is not None:
-                stage = 'standalone_fitting'
-                _fit_standalone_game(game, config['standalone_source_budget'])
-                fitting['standalone_budget_fitted'] = sampled_cell_size > game['appearance']['cell_size']
-            stage = 'render'
-            image, resolved, annotations = render_scene(request, details=('scene',), wallpaper_assets={})
-            boards = annotations['boards']
-            if game and request['mode'] == 'desktop' and boards:
-                fitting['desktop_placement_fitted'] = boards[0]['requested_cell_size'] > boards[0]['resolved_cell_size']
-            if negative:
-                if boards:
-                    raise ValueError('negative scene unexpectedly contains a grid')
-                # Center on the application window to make hard negatives useful.
-                layout = resolved['layout'][0]
-                px, py = layout['position']
-                ww, wh = layout['window_size']
-                crop_w, crop_h = config['input_size']
-                x = px + ww / 2 - crop_w / 2 + rng.uniform(-30, 30)
-                y = py + wh / 2 - crop_h / 2 + rng.uniform(-30, 30)
-                crop = (x, y, x + crop_w, y + crop_h)
-                source_geometry = target_geometry = None
-                board = None
-            else:
-                if len(boards) != 1:
-                    raise ValueError('expected exactly one board')
-                board = boards[0]
-                if board['board_id'] in excluded:
-                    retries['identity_overlap'] += 1
-                    _diagnostic_call(attempts.observe, fields, attempted_boards, 'rejected', 'identity_overlap', fitting)
-                    continue
-                stage = 'crop'
-                source_geometry = _geometry(board)
-                sx = desired_pitch / source_geometry.pitch_x
-                sy = sx * aspect
-                spans = (config['input_size'][0] / sx, config['input_size'][1] / sy)
-                left, top, right, bottom = source_geometry.visible_box
-                if category == 'complete':
-                    feasible = spans[0] >= right - left + 10 and spans[1] >= bottom - top + 10
-                else:
-                    feasible = right - left > spans[0] + 2 and bottom - top > spans[1] + 2
-                if not feasible:
-                    raise ValueError('requested category cannot fit pitch and board')
-                crop = _crop_box(rng, source_geometry.visible_box, spans, category,
-                    annotations['size'], True)
-                target_geometry = source_geometry.transformed(sx, sy, -crop[0] * sx, -crop[1] * sy)
-                side_count = sum((crop[0] < left < crop[2], crop[0] < right < crop[2],
-                                  crop[1] < top < crop[3], crop[1] < bottom < crop[3]))
-                if side_count != {'complete': 4, 'interior': 0, 'side': 1, 'corner': 2}[category]:
-                    raise ValueError('actual crop category differs from requested category')
-            _diagnostic_call(attempts.observe, fields, attempted_boards, 'accepted', fitting=fitting)
-            break
-        except ValidationError:
-            raise
-        except (PlacementError, ValueError) as exc:
-            error = exc
-            retries['sampling_or_placement'] += 1
-            if stage == 'standalone_fitting': fitting['standalone_fitting_stage_rejected'] = True
-            elif stage == 'crop': fitting['crop_stage_rejected'] = True
-            elif stage == 'render' and fields['source_mode'] == 'desktop' and isinstance(exc, PlacementError):
-                fitting['desktop_render_placement_rejected'] = True
-            attempts.observe(fields, attempted_boards, 'rejected', 'sampling_or_placement', fitting)
+                tile, geometry, preprocessing = preprocess_negative(image, annotations, provenance, rng)
+        except (PlacementError, SourceRejected) as exc:
+            last_error = exc
+            reason = 'placement' if isinstance(exc, PlacementError) else 'observation'
+            retries[reason] += 1
+            attempts.observe(fields, boards, 'rejected', reason)
+            continue
+        attempts.observe(fields, boards, 'accepted')
+        attempts.finish_sample(attempt + 1, {'objective_type': objective,
+                                             'polarity': 'positive' if objective == 'positive' else 'negative'})
+        break
     else:
-        raise RuntimeError(f'could not generate {split}/{sample_id} after {config["max_attempts"]} attempts: {error}') from error
+        raise RuntimeError(f'could not generate {split}/{sample_id} after {config.max_attempts} attempts') from last_error
 
-    attempts.finish_sample(attempt + 1, objective)
-    source_size = image.size
-    source_desktop = _desktop_metadata(request, resolved) if request['mode'] == 'desktop' else None
-    width, height = config['input_size']
-    sx = width / (crop[2] - crop[0]); sy = height / (crop[3] - crop[1])
-    augmentation_rng = random.Random(sample_attempt_seed(seed, split, index, attempt, 'augmentation'))
-    capture = sample_capture(augmentation_rng, config['capture'])
-    resampling = capture.pop('resampling')
-    capture.pop('resize_factor')  # The fractional crop already defines both spatial scales.
-    # Render only the output-sized surroundings. The transformed source is
-    # overlaid with transparency outside its extent, retaining fractional alignment.
-    context_rng = random.Random(sample_attempt_seed(seed, split, index, attempt, 'context'))
-    requested_context = _choice(context_rng, config['context_weights'])
-    context_type = requested_context
-    context_subtype = None
-    fill_desktop = None
-    layer = image.convert('RGBA').transform((width, height), Image.Transform.EXTENT, crop,
-                                             resample=resampling, fillcolor=(0, 0, 0, 0))
-    background_visible = layer.getchannel('A').getextrema()[0] < 255
-    if background_visible:
-        if context_type == 'procedural':
-            from synthetic_scenes.wallpaper import render_procedural_wallpaper, sample_procedural_subtype
-            context_subtype = sample_procedural_subtype(context_rng)
-            background = render_procedural_wallpaper((width, height), context_rng, context_subtype).convert('RGBA')
-        else:
-            context_spec = {'mode': 'desktop', 'seed': context_rng.getrandbits(64),
-                'layout_seed': context_rng.getrandbits(64), 'screen': {'width': max(320, width), 'height': max(240, height), 'scale': FILL_DISPLAY_SCALE},
-                'desktop': _desktop(context_rng, config['desktop_appearance']), 'wallpaper': {'category': 'procedural', 'seed': context_rng.getrandbits(64)},
-                'windows': [{'type': context_rng.choice(FILL_APPLICATIONS),
-                             'seed': context_rng.getrandbits(64)}]}
-            background, fill_resolved, _ = render_scene(context_spec, details=('scene',), wallpaper_assets={})
-            fill_desktop = _desktop_metadata(context_spec, fill_resolved)
-            background = background.crop((0, 0, width, height)).convert('RGBA')
-        image = Image.alpha_composite(background, layer).convert('RGB')
-    else:
-        image = layer.convert('RGB')
-    from synthetic_scenes.augmentation import adjust_image
-    image = adjust_image(image, **capture)
-    # Rendered surroundings are known background.
-    known_box = (0, 0, width, height)
-    geometry_dict = asdict(target_geometry) if target_geometry is not None else None
-    requested_bin = f'{low:g}-{high:g}'
+    board = native_boards[0] if native_boards else None
+    source = {'scene_mode': provenance['scene_mode'], 'native_size': provenance['native_size'],
+              'captured_size': provenance['captured_size'], 'sampling': provenance['sampling'],
+              'capture': provenance['capture_transform'],
+              'desktop': {k: provenance['fitted_scene'].get(k) for k in ('screen', 'desktop', 'wallpaper', 'cleanliness')}
+                         if provenance['scene_mode'] == 'desktop' else None,
+              'applications': [w for w in provenance['fitted_scene']['windows'] if w['type'] != 'minesweeper'],
+              'resolved_wallpaper': provenance['resolved_scene'].get('resolved_wallpaper'),
+              'designated_application': provenance.get('designated_application')}
     if board:
-        box = target_geometry.visible_box
-        truncated_sides = {'left': box[0] < 0, 'top': box[1] < 0,
-                           'right': box[2] > width, 'bottom': box[3] > height}
-        original_ideal_end = [source_geometry.origin_x + board['columns'] * source_geometry.pitch_x,
-                              source_geometry.origin_y + board['rows'] * source_geometry.pitch_y]
-        transformed_ideal_end = [target_geometry.origin_x + board['columns'] * target_geometry.pitch_x,
-                                 target_geometry.origin_y + board['rows'] * target_geometry.pitch_y]
-    else:
-        truncated_sides = original_ideal_end = transformed_ideal_end = None
-    fractions = sample_fractions((width, height), known_box, target_geometry, config['transition_ratio'],
-                                 config['occupancy_target_mode'])
-    metadata = {**fractions, 'sample_id': sample_id, 'index': index, 'split': split, 'seed': seed, 'attempt': attempt,
-                'scene_seed': request['seed'], 'board_id': board['board_id'] if board else None,
-                'game_state_id': board['game_state_id'] if board else None,
-                'style': board['style'] if board else None, 'appearance': board['style_parameters'] if board else None,
-                'theme': board['theme'] if board else None, 'game_progress_category': progress_kind,
-                'game_specification': game,
-                'display_scale': request['screen']['scale'] if request['mode'] == 'desktop' else 1.0,
-                'sampled_cell_size': sampled_cell_size,
-                'requested_cell_size': board['requested_cell_size'] if board else None,
-                'resolved_cell_size': board['resolved_cell_size'] if board else None,
-                'requested_zoom': board['requested_zoom'] if board else None,
-                'requested_display_scale': board['requested_display_scale'] if board else None,
-                'requested_effective_scale': board['requested_effective_scale'] if board else None,
-                'board_dimensions': [board['rows'], board['columns']] if board else None,
-                'original_geometry': asdict(source_geometry) if source_geometry else None,
-                'geometry': geometry_dict, 'original_ideal_end': original_ideal_end,
-                'transformed_ideal_end': transformed_ideal_end, 'crop': crop,
-                'transform': {'scale_x': sx, 'scale_y': sy, 'offset_x': -crop[0] * sx, 'offset_y': -crop[1] * sy},
-                'known_box': known_box, 'requested_category': category, 'category': category,
-                'anisotropy_ratio': aspect if board else None, 'anisotropy_selected': anisotropy_selected if board else None,
-                'source_size': source_size, 'final_size': (width, height),
-                'source_desktop': source_desktop, 'fill_desktop': fill_desktop,
-                'requested_pitch_bin': requested_bin if board else None,
-                'requested_pitch': desired_pitch if board else None,
-                'effective_pitch_x': target_geometry.pitch_x if board else None,
-                'effective_pitch_y': target_geometry.pitch_y if board else None,
-                'actual_pitch_bin_x': _pitch_bin(target_geometry.pitch_x, config['pitch_bins']) if board else None,
-                'actual_pitch_bin_y': _pitch_bin(target_geometry.pitch_y, config['pitch_bins']) if board else None,
-                'complete': category == 'complete' if board else None,
-                'visibility': 'unoccluded' if board else 'no_grid', 'truncated_sides': truncated_sides,
-                'context_type': context_type if background_visible else ('source_desktop' if request['mode'] == 'desktop' else 'source_game'),
-                'requested_context': requested_context,
-                'background_visible': background_visible, 'context_subtype': context_subtype,
-                'scene_mode': request['mode'],
-                'negative_source': request['windows'][0]['type'] if negative else None,
-                'augmentation': {'resampling': resampling.name, **capture},
-                'retries': dict(retries)}
+        source['native_geometry'] = asdict(rendered_geometry(board))
+        source['game'] = games[0]
+        source['requested_game'] = next(w['content'] for w in provenance['requested_scene']['windows']
+                                        if w['type'] == 'minesweeper')
+        source['native_board'] = {k: board.get(k) for k in ('board_id', 'game_state_id', 'rows', 'columns',
+            'style', 'theme', 'status', 'requested_cell_size', 'resolved_cell_size', 'style_parameters')}
+    record = {'sample_id': sample_id, 'split': split, 'objective': objective, 'category': objective,
+              'selection_seed': selection_seed, 'attempt_seed': attempt_seed, 'attempt': attempt,
+              'retries': dict(retries), 'board_id': board['board_id'] if board else None,
+              'board_dimensions': [board['rows'], board['columns']] if board else None,
+              'geometry': asdict(geometry) if geometry else None, 'source': source,
+              'preprocessing': preprocessing, 'final_size': tile.size,
+              'complete': not any(preprocessing['truncated_sides'].values()) if geometry else None,
+              'scene_mode': provenance['scene_mode'],
+              'effective_pitch_x': geometry.pitch_x if geometry else None,
+              'effective_pitch_y': geometry.pitch_y if geometry else None}
+    record.update(sample_fractions(tile.size, geometry, config.transition_ratio,
+                                   config.occupancy_target_mode))
     folder = Path(task['root']) / split
-    image.save(folder / f'{sample_id}.png', compress_level=config['png_compression'])
-    _write_json(folder / f'{sample_id}.json', metadata)
-    if task.get('collect_attempt_diagnostics', False):
-        return {'record': metadata, 'attempt_diagnostics': attempts}
-    return metadata
+    tile.save(folder / f'{sample_id}.png', compress_level=config.png_compression)
+    write_json(folder / f'{sample_id}.json', record)
+    return {'record': record, 'attempt_diagnostics': attempts}
 
 
 def generate_dataset(destination, config=None):
-    """Generate train/val/test with deterministic split-safe board identities.
-
-    The destination must be empty. A failed run keeps an incomplete marker and
-    cannot be silently overwritten. Procedural wallpapers need no asset download.
-    Performance phases cover provenance, sample export and split summaries, and
-    final statistics preparation. Overall time starts at entry and ends before
-    assembling performance and writing statistics; it includes setup between
-    phases. Neither statistics nor the completed configuration write is timed.
-    """
-    config = GenerationConfig() if config is None else GenerationConfig(**asdict(config))
-    overall_started = perf_counter()
+    """Generate an independent source per tile using locally available assets."""
+    config = GenerationConfig() if config is None else GenerationConfig.from_dict(config.to_dict())
+    started = perf_counter()
     with export_directory(destination) as root:
-        return _export(root, config, overall_started=overall_started)
+        return _export(root, config, started=started)
 
 
-def _export(root, config, *, overall_started):
-    settings = asdict(config)
-    from synthetic_scenes.provenance import run_provenance
-    provenance_started = perf_counter()
-    provenance = run_provenance(Path(__file__).resolve().parent, 'grid-geometry')
-    provenance['wallpaper_assets'] = {'status': 'not_applicable', 'reason': 'procedural wallpaper only'}
-    provenance_seconds = perf_counter() - provenance_started
+def _export(root, config, *, started):
+    settings = AdaptiveSettings()
+    decoder = DecoderSettings()
+    inference = {'input_size': settings.tile_size, 'overlap': settings.overlap,
+                 'initial_scale': settings.search.initial_scale, 'scale_multiplier': settings.search.scale_multiplier,
+                 'max_scale_trials': settings.search.max_trials, 'min_pitch': decoder.min_pitch,
+                 'max_pitch': decoder.max_pitch, 'negative_scale_weights': [[1., 80], [.5, 20]]}
     metadata = {'generator': 'phase-grid-v1', 'generator_revision': GENERATOR_REVISION,
-                'experiment': 'grid-geometry', 'dataset_name': root.name,
-                **settings, 'source_policy': deepcopy(_source_policy(config)), 'provenance': provenance,
-                'status': 'incomplete'}
-    semantic = {key: value for key, value in metadata.items()
-                if key not in {"dataset_name", "workers", "progress", "png_compression", "provenance", "status"}}
-    metadata["config_sha256"] = canonical_fingerprint(semantic)
-    _write_json(root / 'config.json', metadata)
-    asset_started = perf_counter()
-    splits = [split for split in ('train', 'val', 'test') if getattr(config, split) and config.negative_fraction < 1]
-    desktop = bool((config.train or config.val or config.test) and (
-        config.negative_fraction > 0 or config.desktop_fraction > 0
-        or config.context_weights.get('desktop', 0) > 0
-    ))
-    fonts = prepare_fonts(config.appearance, splits, desktop=desktop)
-    provenance['fonts'] = fonts
-    asset_seconds = perf_counter() - asset_started
-    _write_json(root / 'config.json', metadata)
+                'experiment': 'grid-geometry', 'dataset_name': root.name, **config.to_dict(),
+                'input_size': settings.tile_size, 'inference_preprocessing': inference,
+                'effective_positive_policy': effective_source_policy(config.sampling, 'positive').to_dict(),
+                'effective_negative_policy': effective_source_policy(config.sampling, 'negative').to_dict(),
+                'provenance': run_provenance(Path(__file__).resolve().parent, 'grid-geometry'), 'status': 'incomplete'}
+    metadata['provenance']['fonts'] = {'resolution': 'local font faces resolved during sampling and rendering'}
+    metadata['provenance']['wallpaper_assets'] = {'resolution': 'shared wallpaper getter'}
+    excluded_fields = {'dataset_name', 'workers', 'progress', 'png_compression', 'provenance', 'status'}
+    metadata['config_sha256'] = canonical_fingerprint({k: v for k, v in metadata.items() if k not in excluded_fields})
+    write_json(root / 'config.json', metadata)
     for split in ('train', 'val', 'test'):
         (root / split).mkdir()
-    started = perf_counter()
+    accepted = AcceptedStatistics()
+    overall, per_split, statistics, ids_by_split = AttemptCounters(), {}, {}, {}
     all_ids = set()
-    ids_by_split = {}
-    statistics = {}
-    accepted = AcceptedStatistics(config.standalone_source_budget)
-    attempt_overall = AttemptCounters()
-    attempt_splits = {}
-    pool = worker_pool(config.workers, _generate_one, config=settings, faces=fonts['supported_bold'])
+    pool = worker_pool(config.workers, _generate_one, config=config)
     with tempfile.TemporaryDirectory(prefix='phase-identities-') as temporary, pool as collect:
         with (root / 'manifest.jsonl').open('w', encoding='utf-8') as manifest:
-            for split, count in (('train', config.train), ('val', config.val), ('test', config.test)):
+            for split in ('train', 'val', 'test'):
+                count = getattr(config, split)
                 exclusion = Path(temporary) / f'{split}.json'
-                _write_json(exclusion, sorted(all_ids))
-                base = {'root': str(root), 'split': split, 'excluded_path': str(exclusion),
-                        'collect_attempt_diagnostics': True}
-                tasks = ({**base, 'index': index} for index in range(count))
-                group = {key: Counter() for key in ('category', 'style', 'requested_pitch_bin', 'actual_pitch_bin_x', 'actual_pitch_bin_y', 'board_dimensions', 'visibility', 'negative_source', 'game_progress_category', 'context_type', 'requested_context')}
-                identities = set(); retries = Counter(); samples = 0
-                fraction_records = []
-                start_split = perf_counter()
-                with collect(tasks, split=split, count=count, unit="sample", progress=config.progress) as results:
-                    for worker_result in results:
-                        record = worker_result['record']
+                write_json(exclusion, sorted(all_ids))
+                tasks = ({'root': str(root), 'split': split, 'index': i, 'excluded_path': str(exclusion)} for i in range(count))
+                identities, retries, objectives = set(), Counter(), Counter()
+                attempt = AttemptCounters()
+                split_start = perf_counter()
+                with collect(tasks, split=split, count=count, unit='sample', progress=config.progress) as results:
+                    for item in results:
+                        record = item['record']
+                        identity = record['board_id']
+                        if identity is not None:
+                            verify_split(all_ids, (identity,))
+                            identities.add(identity)
                         accepted.add(record)
-                        fraction_records.append({key: record[key] for key in ('category', 'actual_pitch_bin_x',
-                            'grid_coverage_fraction', 'phase_supervision_fraction', 'grid_occupancy_fraction')})
-                        board_id = record['board_id']
-                        if board_id is not None:
-                            verify_split(all_ids, (board_id,))
-                            identities.add(board_id)
-                        attempt_overall.merge(worker_result['attempt_diagnostics'])
-                        attempt_splits.setdefault(split, AttemptCounters()).merge(worker_result['attempt_diagnostics'])
-                        for key in group:
-                            if record[key] is not None:
-                                group[key][str(record[key])] += 1
+                        attempt.merge(item['attempt_diagnostics'])
                         retries.update(record['retries'])
-                        samples += 1
+                        objectives[record['objective']] += 1
                         write_jsonl_record(manifest, record, sort_keys=True)
-                elapsed = perf_counter() - start_split
+                elapsed = perf_counter() - split_start
                 ids_by_split[split] = identities
                 all_ids.update(identities)
-                statistics[split] = {'samples': samples, 'positive': sum(group['category'][k] for k in CATEGORIES),
-                    'negative': group['category']['negative'] + group['category']['hard_negative'],
-                    'complete': group['category']['complete'], 'partial': sum(group['category'][k] for k in ('interior', 'side', 'corner')),
-                    **{key: dict(value) for key, value in group.items()}, 'unique_board_ids': len(identities),
-                    'retries': dict(retries), 'sampling_fractions': summarize_fractions(fraction_records), 'duration_seconds': elapsed, 'samples_per_second': samples / elapsed if elapsed else 0.}
-    sample_seconds = perf_counter() - started
-    final_started = perf_counter()
-    overlap = {f'{a}:{b}': len(ids_by_split[a] & ids_by_split[b]) for a, b in (('train', 'val'), ('train', 'test'), ('val', 'test'))}
-    result = {'splits': statistics, 'board_identity_overlap': overlap, 'duration_seconds': perf_counter() - started,
-              'occupancy_target_mode': config.occupancy_target_mode,
-              'accepted': accepted.result({'train': config.train, 'val': config.val, 'test': config.test}),
-              'attempts': summaries(attempt_overall, attempt_splits, ('train', 'val', 'test'),
-                                    unit='one geometry source attempt for a fixed objective')}
-    image_count = sum(split['samples'] for split in statistics.values())
-    final_seconds = perf_counter() - final_started
-    overall_seconds = perf_counter() - overall_started
-    result['performance'] = {
-        'asset_preparation_seconds': asset_seconds,
-        'provenance_collection_seconds': provenance_seconds,
-        'sample_generation_export_seconds': sample_seconds,
-        'final_statistics_metadata_preparation_seconds': final_seconds,
-        'overall_generation_seconds': overall_seconds,
-        'accepted_image_count': image_count,
-        'overall_images_per_second': image_count / overall_seconds if overall_seconds else None,
-        'sample_generation_images_per_second': image_count / sample_seconds if sample_seconds else None,
-    }
-    _write_json(root / 'statistics.json', result)
+                overall.merge(attempt)
+                per_split[split] = attempt
+                statistics[split] = {'samples': sum(objectives.values()), 'objectives': dict(objectives),
+                    'unique_board_ids': len(identities), 'retries': dict(retries), 'duration_seconds': elapsed,
+                    'samples_per_second': sum(objectives.values()) / elapsed if elapsed else 0.}
+    elapsed = perf_counter() - started
+    count = sum(s['samples'] for s in statistics.values())
+    attempt_summary = summaries(overall, per_split, ('train', 'val', 'test'), unit='one source attempt for a fixed objective')
+    attempt_summary['conventions'].pop('objective_histograms', None)
+    for group in (attempt_summary['overall'], *attempt_summary['splits'].values()):
+        group['acceptance_rate'] = group['accepted'] / group['attempted'] if group['attempted'] else None
+    result = {'splits': statistics, 'occupancy_target_mode': config.occupancy_target_mode,
+              'board_identity_overlap': {f'{a}:{b}': len(ids_by_split[a] & ids_by_split[b])
+                  for a, b in (('train', 'val'), ('train', 'test'), ('val', 'test'))},
+              'accepted': accepted.result({s: getattr(config, s) for s in ('train', 'val', 'test')}),
+              'attempts': attempt_summary,
+              'performance': {'overall_generation_seconds': elapsed, 'accepted_image_count': count,
+                              'overall_images_per_second': count / elapsed if elapsed else 0.}}
+    write_json(root / 'statistics.json', result)
     metadata['status'] = 'complete'
-    _write_json(root / 'config.json', metadata)
+    write_json(root / 'config.json', metadata)
     return result
