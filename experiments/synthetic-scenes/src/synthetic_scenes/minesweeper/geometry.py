@@ -72,8 +72,7 @@ def region_layout(grid_size, style, cell_size, zoom=ZOOM, *, tile_gap=None, rema
                   region_padding_scale=REGION_PADDING_SCALE):
     """Return the exact panel dimensions and half-open control coordinates."""
     from .regions import STYLES
-    if style not in STYLES:
-        raise ValueError(f'Unknown style: {style}')
+    validate_style(style)
     validate_zoom(zoom)
     validate_region_padding_scale(region_padding_scale)
     # Tiny zooms retain usable controls and avoid zero-sized drawing primitives.

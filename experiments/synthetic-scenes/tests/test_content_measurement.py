@@ -154,3 +154,30 @@ def test_preflight_requires_reproducible_games_without_reusable_state():
     game = render.game_from_content(spec)
     assert 0 in render.plan_game_windows([(0, spec)], (1000, 800), desktop, 5,
                                          generated_games={0: game})
+
+
+@pytest.mark.parametrize("style", STYLES)
+@pytest.mark.parametrize("cell_details", [False, True])
+@pytest.mark.usefixtures("prepared_fonts")
+def test_game_region_translates_grid_annotations_without_changing_types(style, cell_details):
+    game = generate_game(rows=3, columns=4, mine_count=2, status="new", seed=8)
+    options = {"style": style, "cell_size": 23, "cell_details": cell_details}
+    _, grid = render_board(game, **options)
+    _, region = render_game_region(game, **options)
+    gx, gy = region["grid_origin"]
+    assert all(type(value) is int for value in region["grid_origin"])
+    assert region["coordinate_space"] == "game_region"
+    assert region["boxes"]["grid"] == (gx, gy, gx + grid["boxes"]["grid"][2], gy + grid["boxes"]["grid"][3])
+    assert all(type(value) is int for value in region["boxes"]["grid"])
+    if cell_details:
+        assert region["x_edges"] == [value + gx for value in grid["x_edges"]]
+        assert region["y_edges"] == [value + gy for value in grid["y_edges"]]
+        for old_row, new_row in zip(grid["cell_boxes"], region["cell_boxes"]):
+            for (left, top, right, bottom), box in zip(old_row, new_row):
+                assert box == (left + gx, top + gy, right + gx, bottom + gy)
+                assert all(type(value) is int for value in box)
+        assert all(type(value) is float for value in region["x_edges"] + region["y_edges"])
+    else:
+        assert "cell_boxes" not in region
+        assert "x_edges" not in region
+        assert "y_edges" not in region

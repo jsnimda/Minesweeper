@@ -5,6 +5,7 @@ from pydantic import TypeAdapter
 
 from .palette import RGB
 
+from ..coordinates import transform_board
 from ..image_conversion import image_to_pillow
 from .defaults import REGION_PADDING_SCALE
 from .geometry import displayed_elapsed, region_layout, validate_region_padding_scale
@@ -40,18 +41,18 @@ def render_game_region(game, *, native=False, region_background=None, region_pad
                        metadata['rows'], metadata['columns'], **draw_options)
     if style != "microsoft":
         canvas.drawImage(grid, gx, gy)
-    boxes = {'game_region': (0, 0, width, height),
-             'grid': (gx, gy, gx+grid.width(), gy+grid.height()),
-             'mine_counter': layout['mine_counter'], 'timer': layout['timer']}
+    metadata = transform_board(metadata, sx=1, sy=1, dx=gx, dy=gy)
+    boxes = {
+        'game_region': (0, 0, width, height),
+        'grid': metadata['boxes']['grid'],
+        'mine_counter': layout['mine_counter'],
+        'timer': layout['timer'],
+    }
     if 'reset_button' in layout:
         boxes['reset_button'] = layout['reset_button']
     metadata['boxes'] = boxes
+    # Preserve the integer layout origin even when cell-edge metadata is present.
     metadata['grid_origin'] = (gx, gy)
-    if 'cell_boxes' in metadata:
-        metadata['x_edges'] = [v+gx for v in metadata['x_edges']]
-        metadata['y_edges'] = [v+gy for v in metadata['y_edges']]
-        metadata['cell_boxes'] = [[(x+gx,y+gy,r+gx,b+gy) for x,y,r,b in row]
-                                  for row in metadata['cell_boxes']]
     metadata['coordinate_space'] = 'game_region'
     image = surface.makeImageSnapshot()
     return (image if native else image_to_pillow(image)), metadata
