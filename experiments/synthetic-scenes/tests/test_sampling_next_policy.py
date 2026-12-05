@@ -12,6 +12,7 @@ from synthetic_scenes.sampling_next.appearance.surface import sample_surface
 from synthetic_scenes.sampling_next.constants.appearance import color as defaults
 from synthetic_scenes.sampling_next.policies.appearance.policy import AppearancePolicy
 from synthetic_scenes.sampling_next.policies.appearance.color import ColorPolicy
+from synthetic_scenes.sampling_next.policies.appearance.font import FontPolicy
 from synthetic_scenes.sampling_next.policies.appearance.style import StylePolicy
 from synthetic_scenes.sampling_next.policies.appearance.surface import SurfacePolicy
 
@@ -21,6 +22,14 @@ def test_defaults_and_independent_copies():
     assert first.color.budget == SearchBudget(candidate_pool_size=64, candidate_batch_size=256,
                                                generation_attempts=4096, search_steps=500, pool_retries=3)
     assert first.color.color_mode_weights == defaults.COLOR_MODE_WEIGHTS
+    first.font.font_category_weights["pixel"] = 0
+    assert second.font.font_category_weights["pixel"] == 20
+    font_weights = {"pixel": 1}
+    font_policy = FontPolicy(font_category_weights=font_weights)
+    composed_font = AppearancePolicy(font=font_policy)
+    font_weights["pixel"] = 2
+    font_policy.font_category_weights["pixel"] = 3
+    assert composed_font.font.font_category_weights == {"pixel": 1}
     first.style.board_style_weights["flat"] = 0
     first.color.surface_colorfulness_distribution["neutral"]["max_chroma"]["light"] = .01
     assert second.style.board_style_weights["flat"] == 10
@@ -72,6 +81,7 @@ def test_json_round_trip_preserves_draws(monkeypatch):
     lambda: ColorPolicy(budget=SearchBudget(search_steps=0)),
     lambda: ColorPolicy(surface_colorfulness_distribution={}),
     lambda: AppearancePolicy(style="bad"),
+    lambda: AppearancePolicy(font="bad"),
 ])
 def test_invalid_policy(factory):
     with pytest.raises(ValueError):
@@ -83,6 +93,8 @@ def test_invalid_policy(factory):
     (SurfacePolicy(), "microsoft_elevation_probability", 1),
     (ColorPolicy(), "min_foreground_contrast", 3),
     (AppearancePolicy(), "style", StylePolicy()),
+    (FontPolicy(), "font_bold_probability", 1),
+    (AppearancePolicy(), "font", FontPolicy()),
 ])
 def test_policy_attributes_are_frozen(policy, field, value):
     from dataclasses import FrozenInstanceError

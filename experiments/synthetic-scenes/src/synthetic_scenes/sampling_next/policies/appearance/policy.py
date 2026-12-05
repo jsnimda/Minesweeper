@@ -4,6 +4,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 
 from synthetic_scenes.sampling_next.policies.appearance.color import ColorPolicy
+from synthetic_scenes.sampling_next.policies.appearance.font import FontPolicy
 from synthetic_scenes.sampling_next.policies.appearance.style import StylePolicy
 from synthetic_scenes.sampling_next.policies.appearance.surface import SurfacePolicy
 
@@ -13,9 +14,10 @@ class AppearancePolicy:
     style: StylePolicy = field(default_factory=StylePolicy)
     surface: SurfacePolicy = field(default_factory=SurfacePolicy)
     color: ColorPolicy = field(default_factory=ColorPolicy)
+    font: FontPolicy = field(default_factory=FontPolicy)
 
     def __post_init__(self):
-        for name, cls in (("style", StylePolicy), ("surface", SurfacePolicy), ("color", ColorPolicy)):
+        for name, cls in (("style", StylePolicy), ("surface", SurfacePolicy), ("color", ColorPolicy), ("font", FontPolicy)):
             value = getattr(self, name)
             if isinstance(value, Mapping):
                 value = cls(**value)
