@@ -6,6 +6,7 @@ import skia
 
 from .fonts import local_font_path, typeface_for
 from .flag_palettes import CLASSIC_FLAG
+from .defaults import CLASSIC_FLAG_BASE, CLASSIC_MINE_BODY, FONT_DX, FONT_DY, FONT_SX, FONT_SY
 
 
 def color(value: str):
@@ -88,7 +89,7 @@ def text(canvas, value, cx, cy, font, fill):
 
 
 def font_text(canvas, value, cx, cy, font, fill, cell_size,
-              font_sx=1.0, font_sy=1.0, font_dx=0.0, font_dy=0.0):
+              font_sx=FONT_SX, font_sy=FONT_SY, font_dx=FONT_DX, font_dy=FONT_DY):
     if font_sx == 1.0 and font_sy == 1.0 and font_dx == 0.0 and font_dy == 0.0:
         text(canvas, value, cx, cy, font, fill)
         return
@@ -101,7 +102,7 @@ def font_text(canvas, value, cx, cy, font, fill, cell_size,
         canvas.restore()
 
 
-def flag(canvas, x, y, s, fill=CLASSIC_FLAG[0], ink=CLASSIC_FLAG[1], *, base="trapezium"):
+def flag(canvas, x, y, s, fill=CLASSIC_FLAG[0], ink=CLASSIC_FLAG[1], *, base=CLASSIC_FLAG_BASE):
     pole = [(x + .53*s, y + .22*s), (x + .53*s, y + .77*s)]
     banner = [
         (x + .53*s, y + .19*s),
@@ -128,7 +129,7 @@ def flag(canvas, x, y, s, fill=CLASSIC_FLAG[0], ink=CLASSIC_FLAG[1], *, base="tr
     polygon(canvas, base, ink)
 
 
-def mine(canvas, x, y, s, fill='#202020'):
+def mine(canvas, x, y, s, fill=CLASSIC_MINE_BODY):
     cx = x + s / 2
     cy = y + s / 2
 

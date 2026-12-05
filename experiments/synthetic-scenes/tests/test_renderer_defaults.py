@@ -60,3 +60,46 @@ def test_gap_and_padding_defaults_and_overrides_match_rendering(style, overrides
     assert region.size == measure_game_region(4, 5, style, remaining=3,
                                                region_padding_scale=appearance.region_padding_scale,
                                                **gap_options)
+
+
+def test_general_and_transform_defaults_match_schema_and_renderer():
+    parameters = signature(render_board).parameters
+    for name in ("style", "theme", "cell_size", "zoom", "mine_variant",
+                 "font_sx", "font_sy", "font_dx", "font_dy"):
+        assert GameAppearance.model_fields[name].default == parameters[name].default == getattr(defaults, name.upper())
+    for symbol in ("flag", "mine"):
+        for transform in ("scale", "sx", "sy", "flip", "rotation", "dx", "dy"):
+            name = f"{symbol}_{transform}"
+            assert GameAppearance.model_fields[name].default == parameters[name].default == getattr(defaults, f"{symbol.upper()}_{transform.upper()}")
+
+
+def test_native_default_tables_remain_available_to_existing_consumers():
+    from synthetic_scenes.minesweeper import digit_palettes, flag_palettes, game_state_colors, native_fonts
+
+    assert native_fonts.NATIVE_FONT_DEFAULTS is defaults.NATIVE_FONT_DEFAULTS
+    assert digit_palettes.STYLE_PALETTES is defaults.STYLE_PALETTES
+    assert flag_palettes.MICROSOFT_FLAG is defaults.MICROSOFT_FLAG
+    assert game_state_colors.EXPLODED_FILL == defaults.EXPLODED_FILL
+    assert defaults.NATIVE_FLAG_DESIGNS["microsoft"] == "triangular"
+    assert defaults.MICROSOFT_NATIVE_FLAG_BASE != defaults.MODERN_FLAG_BASE
+    assert defaults.NATIVE_MINE_DESIGNS["windows7"] == "shaded"
+
+
+def test_native_palettes_and_mine_references_are_shared():
+    from synthetic_scenes.minesweeper.mine_colors import shaded_mine_colors
+    from synthetic_scenes.minesweeper.styles import google, microsoft
+
+    for module, name in ((classic_style, "CLASSIC_THEMES"), (flat, "FLAT_THEMES"),
+                         (google, "GOOGLE_THEMES"), (microsoft, "MICROSOFT_THEMES"),
+                         (rounded_style, "ROUNDED_THEMES"), (windows7_style, "WINDOWS7_THEMES")):
+        assert module.THEMES is getattr(defaults, name)
+    assert defaults.WINDOWS7_THEMES["blue"] is defaults.WINDOWS7_THEMES["default"]
+    assert defaults.METAL_MINE_BODY == "#a0a8ae"
+    assert shaded_mine_colors(None)[1][1] == defaults.SHADED_MINE_REFERENCE_BODY == "#8998a8"
+
+
+def test_region_layouts_share_zoom_default():
+    from synthetic_scenes.minesweeper.regions import flat as flat_region, google as google_region
+
+    for module in (classic, flat_region, google_region, microsoft, rounded, windows7):
+        assert signature(module.layout).parameters["zoom"].default == defaults.ZOOM

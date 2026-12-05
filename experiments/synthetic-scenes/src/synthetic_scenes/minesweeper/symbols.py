@@ -5,6 +5,8 @@ from contextlib import contextmanager
 
 import skia
 
+from . import defaults
+
 from .drawing import circle, color, flag, line, mine, mix, polygon, rounded_rect
 from .flag_palettes import CLASSIC_FLAG, GOOGLE_FLAG, MICROSOFT_FLAG, SWALLOWTAIL_FLAG, WAVING_FLAG, INDEPENDENT_FLAG
 from .mine_colors import (
@@ -28,13 +30,15 @@ def _transform(canvas, x, y, size, pitch, scale, sx, sy, flip, dx, dy, rotation)
 
 
 def draw_flag(canvas, x, y, size, style, *, fill=None, ink=None, design=None,
-              base=None, scale=1.0, sx=1.0, sy=1.0, flip=False,
-              dx=0.0, dy=0.0, rotation=0.0, pitch=None):
+              base=None, scale=defaults.FLAG_SCALE, sx=defaults.FLAG_SX, sy=defaults.FLAG_SY, flip=defaults.FLAG_FLIP,
+              dx=defaults.FLAG_DX, dy=defaults.FLAG_DY, rotation=defaults.FLAG_ROTATION, pitch=None):
     native = design is None
     if native:
-        design = 'classic' if style in ('classic', 'windows7') else 'triangular'
+        design = defaults.NATIVE_FLAG_DESIGNS.get(style, "triangular")
     if base is None:
-        base = 'trapezium' if design == 'classic' else ('rounded' if native and style == 'microsoft' else 'none')
+        base = (defaults.CLASSIC_FLAG_BASE if design == "classic" else
+                defaults.MICROSOFT_NATIVE_FLAG_BASE if native and style == "microsoft" else
+                defaults.MODERN_FLAG_BASE)
     if design == 'classic':
         if base not in ('trapezium', 'stepped'):
             raise ValueError(f'Invalid Classic flag base: {base}')
@@ -126,17 +130,12 @@ def _google_mine(canvas, x, y, size, body, *, independent=False):
     circle(canvas, x + .43*size, y + .42*size, .07*size, glint)
 
 
-def draw_mine(canvas, x, y, size, style, variant="classic", *, body=None, design=None,
-              scale=1.0, sx=1.0, sy=1.0, flip=False, dx=0.0, dy=0.0,
-              rotation=0.0, pitch=None):
+def draw_mine(canvas, x, y, size, style, variant=defaults.MINE_VARIANT, *, body=None, design=None,
+              scale=defaults.MINE_SCALE, sx=defaults.MINE_SX, sy=defaults.MINE_SY, flip=defaults.MINE_FLIP, dx=defaults.MINE_DX, dy=defaults.MINE_DY,
+              rotation=defaults.MINE_ROTATION, pitch=None):
     native = design is None
     if native:
-        if style == 'windows7':
-            design = 'flower' if variant == 'flower' else 'shaded'
-        elif style == 'google':
-            design = 'circle'
-        else:
-            design = 'classic'
+        design = "flower" if style == "windows7" and variant == "flower" else defaults.NATIVE_MINE_DESIGNS.get(style, "classic")
     if design not in ('classic', 'circle', 'shaded', 'flower', 'cartoon_bomb'):
         raise ValueError(f'Unknown mine design: {design}')
     with _transform(canvas, x, y, size, size if pitch is None else pitch,

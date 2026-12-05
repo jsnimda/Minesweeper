@@ -1,37 +1,8 @@
 """Native board typography, independent of dataset split and rendering backend."""
 
-NATIVE_FONT_DEFAULTS = {
-    'classic': {
-        'font_family': 'Arimo',
-        'bold': True,
-        'font_scale': .72,
-    },
-    'windows7': {
-        'font_family': 'Open Sans',
-        'bold': False,
-        'font_scale': .72,
-    },
-    'microsoft': {
-        'font_family': 'Inter',
-        'bold': True,
-        'font_scale': .72,
-    },
-    'google': {
-        'font_family': 'Roboto',
-        'bold': True,
-        'font_scale': .72,
-    },
-    'flat': {
-        'font_family': 'Noto Sans',
-        'bold': True,
-        'font_scale': .72,
-    },
-    'rounded': {
-        'font_family': 'Nunito',
-        'bold': True,
-        'font_scale': .72,
-    },
-}
+from .defaults import (
+    NATIVE_FONT_DEFAULTS,
+)
 
 
 def resolve_native_font(style, *, font_family=None, bold=None, font_scale=None):

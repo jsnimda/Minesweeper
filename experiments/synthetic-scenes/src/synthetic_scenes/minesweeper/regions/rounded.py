@@ -3,6 +3,8 @@ import math
 
 import skia
 
+from ..defaults import REGION_BACKGROUND_DEFAULTS, ZOOM
+
 from ..drawing import color, font_for, rounded_rect
 from ..defaults import REGION_PADDING_SCALE
 from ..geometry import scaled_measurement
@@ -15,7 +17,7 @@ def _timer_text(elapsed):
     return f"{minutes}:{seconds:02d}"
 
 
-def layout(grid_size, cell_size, zoom=1.0, *, tile_gap=None, remaining=0, elapsed=0, region_padding_scale=REGION_PADDING_SCALE):
+def layout(grid_size, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elapsed=0, region_padding_scale=REGION_PADDING_SCALE):
     gw, gh = grid_size
     padding = scaled_measurement(12 * region_padding_scale, zoom)
     pill_height = scaled_measurement(32, zoom)
@@ -48,7 +50,7 @@ def layout(grid_size, cell_size, zoom=1.0, *, tile_gap=None, remaining=0, elapse
 
 
 def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, rows, columns, *, region_background=None):
-    canvas.clear(color(region_background if region_background is not None else "#DCE2E8"))
+    canvas.clear(color(region_background if region_background is not None else REGION_BACKGROUND_DEFAULTS["rounded"]))
     font = font_for("Nunito", 18 * layout["zoom"], False)
     for name, value, icon in (("mine_counter", str(remaining), "flag"),
                               ("timer", _timer_text(elapsed), "clock")):

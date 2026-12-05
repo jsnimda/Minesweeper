@@ -4,7 +4,7 @@ import math
 from ..controls import _display_text, _display_width, classic_bevel, digital, smiley
 from ..drawing import color
 from ..styles.classic import THEMES
-from ..defaults import REGION_PADDING_SCALE
+from ..defaults import CLASSIC_REGION_BACKGROUND, REGION_PADDING_SCALE, ZOOM
 from ..geometry import scaled_measurement
 from . import box
 from .backgrounds import resolve_background
@@ -13,7 +13,7 @@ UI_REFERENCE = 24
 _STRUCTURAL_BEVEL_THICKNESS = 4.5
 
 
-def layout(grid_size, cell_size, zoom=1.0, *, remaining=0, elapsed=0, region_padding_scale=REGION_PADDING_SCALE):
+def layout(grid_size, cell_size, zoom=ZOOM, *, remaining=0, elapsed=0, region_padding_scale=REGION_PADDING_SCALE):
     gw, gh = grid_size
     slots = len(_display_text(remaining))
     timer_slots = len(_display_text(elapsed))
@@ -62,8 +62,7 @@ def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, 
     gx,gy = layout['grid_origin']
     gw,gh = grid_size
     colors = (resolve_background("classic", region_background) if region_background is not None else
-              {"surface": "#C0C0C0", "header": "#BDBDBD",
-               "highlight": "#FFFFFF", "shadow": "#808080"})
+              CLASSIC_REGION_BACKGROUND)
     bevel_colors = {"highlight": colors["highlight"], "shadow": colors["shadow"]}
     canvas.clear(color(colors["surface"]))
     thickness = _STRUCTURAL_BEVEL_THICKNESS * layout['zoom']

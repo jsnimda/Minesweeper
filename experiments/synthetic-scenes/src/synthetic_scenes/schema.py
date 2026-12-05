@@ -85,7 +85,7 @@ class WallpaperSpec(SceneModel):
 
 
 class GameAppearance(SceneModel):
-    style: GameStyle = 'classic'
+    style: GameStyle = defaults.STYLE
     region_background: RGB | None = None
     region_padding_scale: StrictFloat = defaults.REGION_PADDING_SCALE
 
@@ -94,9 +94,9 @@ class GameAppearance(SceneModel):
     def check_region_padding_scale(cls, value):
         return validate_region_padding_scale(value)
 
-    theme: StrictStr = 'default'
-    cell_size: Annotated[StrictInt, Field(ge=8)] = 32
-    zoom: StrictFloat = 1.0
+    theme: StrictStr = defaults.THEME
+    cell_size: Annotated[StrictInt, Field(ge=8)] = defaults.CELL_SIZE
+    zoom: StrictFloat = defaults.ZOOM
 
     @field_validator('zoom', mode='before')
     @classmethod
@@ -106,10 +106,10 @@ class GameAppearance(SceneModel):
     font_family: StrictStr | None = None
     font_scale: Annotated[StrictFloat, Field(ge=.3, le=.9)] | None = None
     bold: StrictBool | None = None
-    font_sx: StrictFloat = 1.0
-    font_sy: StrictFloat = 1.0
-    font_dx: StrictFloat = 0.0
-    font_dy: StrictFloat = 0.0
+    font_sx: StrictFloat = defaults.FONT_SX
+    font_sy: StrictFloat = defaults.FONT_SY
+    font_dx: StrictFloat = defaults.FONT_DX
+    font_dy: StrictFloat = defaults.FONT_DY
     digit_palette: tuple[StrictStr, StrictStr, StrictStr, StrictStr, StrictStr, StrictStr, StrictStr, StrictStr] | None = None
     palette_override: BoardPalette | None = None
     # The renderer ignores boundary_ratio for non-Google styles.
@@ -130,32 +130,32 @@ class GameAppearance(SceneModel):
     flat_border_ratio: Annotated[StrictFloat, Field(gt=0, lt=1, allow_inf_nan=False)] = defaults.FLAT_BORDER_RATIO
     rounded_gap_ratio: Annotated[StrictFloat, Field(gt=0, le=1, allow_inf_nan=False)] = defaults.ROUNDED_GAP_RATIO
     rounded_radius_ratio: Annotated[StrictFloat, Field(gt=0, le=.5, allow_inf_nan=False)] = defaults.ROUNDED_RADIUS_RATIO
-    mine_variant: Literal['classic', 'flower'] = 'classic'
+    mine_variant: Literal['classic', 'flower'] = defaults.MINE_VARIANT
 
     flag_design: Literal["classic", "triangular", "rectangular", "swallowtail", "waving"] | None = None
     flag_base: Literal["trapezium", "stepped", "none", "rounded"] | None = None
-    flag_scale: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = 1.0
-    flag_sx: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = 1.0
-    flag_sy: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = 1.0
-    flag_flip: StrictBool = False
-    flag_rotation: Annotated[StrictFloat, Field(allow_inf_nan=False)] = 0.0
-    flag_dx: Annotated[StrictFloat, Field(allow_inf_nan=False)] = 0.0
-    flag_dy: Annotated[StrictFloat, Field(allow_inf_nan=False)] = 0.0
+    flag_scale: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = defaults.FLAG_SCALE
+    flag_sx: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = defaults.FLAG_SX
+    flag_sy: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = defaults.FLAG_SY
+    flag_flip: StrictBool = defaults.FLAG_FLIP
+    flag_rotation: Annotated[StrictFloat, Field(allow_inf_nan=False)] = defaults.FLAG_ROTATION
+    flag_dx: Annotated[StrictFloat, Field(allow_inf_nan=False)] = defaults.FLAG_DX
+    flag_dy: Annotated[StrictFloat, Field(allow_inf_nan=False)] = defaults.FLAG_DY
 
     mine_design: Literal["classic", "circle", "shaded", "flower", "cartoon_bomb"] | None = None
-    mine_scale: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = 1.0
-    mine_sx: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = 1.0
-    mine_sy: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = 1.0
-    mine_flip: StrictBool = False
-    mine_rotation: Annotated[StrictFloat, Field(allow_inf_nan=False)] = 0.0
-    mine_dx: Annotated[StrictFloat, Field(allow_inf_nan=False)] = 0.0
-    mine_dy: Annotated[StrictFloat, Field(allow_inf_nan=False)] = 0.0
+    mine_scale: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = defaults.MINE_SCALE
+    mine_sx: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = defaults.MINE_SX
+    mine_sy: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = defaults.MINE_SY
+    mine_flip: StrictBool = defaults.MINE_FLIP
+    mine_rotation: Annotated[StrictFloat, Field(allow_inf_nan=False)] = defaults.MINE_ROTATION
+    mine_dx: Annotated[StrictFloat, Field(allow_inf_nan=False)] = defaults.MINE_DX
+    mine_dy: Annotated[StrictFloat, Field(allow_inf_nan=False)] = defaults.MINE_DY
 
     @model_validator(mode='before')
     @classmethod
     def resolve_font_defaults(cls, value):
         if isinstance(value, dict):
-            style = value.get('style', 'classic')
+            style = value.get('style', defaults.STYLE)
             if isinstance(style, str) and style in NATIVE_FONT_DEFAULTS:
                 value = dict(value)
                 resolved = resolve_native_font(
@@ -192,7 +192,7 @@ class GameAppearance(SceneModel):
             raise ValueError(f'Unknown theme {self.theme!r} for {self.style}')
         if self.mine_variant == 'flower' and self.style != 'windows7':
             raise ValueError('Flower variant is only supported by windows7')
-        design = self.flag_design or ('classic' if self.style in ('classic', 'windows7') else 'triangular')
+        design = self.flag_design or defaults.NATIVE_FLAG_DESIGNS[self.style]
         if self.flag_base is not None:
             allowed = ('trapezium', 'stepped') if design == 'classic' else ('none', 'rounded')
             if self.flag_base not in allowed:

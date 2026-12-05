@@ -2,14 +2,11 @@
 
 import skia
 
+from ..defaults import GOOGLE_THEMES
 from ..drawing import color, rect, mix
 
 
-THEMES = {
-    'default': (('#aad751', '#a2d149'), ('#e5c29f', '#d7b899')),
-    'blue': (('#80b8de', '#76afd5'), ('#e8e0cf', '#ddd4c2')),
-    'warm': (('#d6a65d', '#cda055'), ('#ece0c5', '#e2d5b9')),
-}
+THEMES = GOOGLE_THEMES
 
 
 def resolve_palette(override):

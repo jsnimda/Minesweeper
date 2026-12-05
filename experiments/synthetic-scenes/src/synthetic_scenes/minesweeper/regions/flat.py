@@ -3,6 +3,8 @@ import math
 
 import skia
 
+from ..defaults import REGION_BACKGROUND_DEFAULTS, ZOOM
+
 from ..drawing import color, font_for
 from ..geometry import scaled_measurement
 from . import box
@@ -13,7 +15,7 @@ def _timer_text(elapsed):
     return str(max(0, int(elapsed))).zfill(3)
 
 
-def layout(grid_size, cell_size, zoom=1.0, *, remaining=0, elapsed=0):
+def layout(grid_size, cell_size, zoom=ZOOM, *, remaining=0, elapsed=0):
     gw, gh = grid_size
     header = scaled_measurement(36, zoom)
     padding = scaled_measurement(12, zoom)
@@ -43,7 +45,7 @@ def layout(grid_size, cell_size, zoom=1.0, *, remaining=0, elapsed=0):
 
 
 def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, rows, columns, *, region_background=None):
-    canvas.clear(color(region_background if region_background is not None else "#292929"))
+    canvas.clear(color(region_background if region_background is not None else REGION_BACKGROUND_DEFAULTS["flat"]))
     font = font_for("Cousine", 16 * layout["zoom"], False)
     for name, value, icon in (("mine_counter", str(remaining), "mine"),
                               ("timer", _timer_text(elapsed), "clock")):

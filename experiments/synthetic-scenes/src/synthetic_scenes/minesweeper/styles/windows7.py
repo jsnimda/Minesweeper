@@ -9,30 +9,14 @@ import math
 import skia
 
 from ..colors import relative_luminance
-from ..defaults import WINDOWS7_COVERED_SHADOW, WINDOWS7_LIGHTING_STYLE
+from ..defaults import WINDOWS7_COVERED_SHADOW, WINDOWS7_LIGHTING_STYLE, WINDOWS7_THEMES
 from ..drawing import color, gradient, mix, rect, rounded_rect
 from ..windows7_color import (
     COVERED_DARK_MIX, COVERED_LIGHT_MIX, REVEALED_DARK_MIX, REVEALED_LIGHT_MIX,
 )
 
 
-THEMES = {
-    'default': {
-        'dark': '#263c9e',
-        'light': '#a8e0ff',
-        'edge': '#192c66',
-        'opened_dark': '#a8b1ce',
-        'opened_light': '#e6f5fa',
-    },
-    'green': {
-        'dark': '#31732e',
-        'light': '#a4ef94',
-        'edge': '#244822',
-        'opened_dark': '#a1cda0',
-        'opened_light': '#edffeb',
-    },
-}
-THEMES['blue'] = THEMES['default']
+THEMES = WINDOWS7_THEMES
 
 
 def lighting(row, col):

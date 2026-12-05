@@ -1,14 +1,9 @@
-from ..defaults import CLASSIC_BEVEL_RATIO, CLASSIC_BORDER_RATIO, CLASSIC_BORDER_ORIENTATION
+from ..defaults import CLASSIC_BEVEL_RATIO, CLASSIC_BORDER_ORIENTATION, CLASSIC_BORDER_RATIO, CLASSIC_THEMES
 from ..drawing import mix, rect, polygon
 
 BEVEL_RATIO = CLASSIC_BEVEL_RATIO
 BORDER_RATIO = CLASSIC_BORDER_RATIO
-THEMES = {
-    'default': ('#c6c6c6','#ffffff','#808080'),
-    'blue': ('#b8c9dc','#eaf3ff','#6c829e'),
-    'green': ('#b9cdb9','#edf9ed','#728b72'),
-    'warm': ('#d5c8b2','#fff5e3','#95836b'),
-}
+THEMES = CLASSIC_THEMES
 
 
 def resolve_palette(override):

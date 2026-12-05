@@ -1,11 +1,11 @@
 """Minimal square cells with a thin shared grid."""
 
-from ..defaults import FLAT_BORDER_RATIO
+from ..defaults import FLAT_BORDER_RATIO, FLAT_THEMES
 from ..drawing import mix, rect
 from ..colors import relative_luminance
 
 BORDER_RATIO = FLAT_BORDER_RATIO
-THEMES = {"default": ("#969696", "#E2E2E2", "#777777")}
+THEMES = FLAT_THEMES
 
 
 def resolve_palette(override):
