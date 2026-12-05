@@ -1,0 +1,65 @@
+"""Scene composition and policy serialization contracts."""
+from copy import deepcopy
+import json
+from random import Random
+
+import pytest
+
+from synthetic_scenes.sampling_next.policy import SamplingPolicy
+from synthetic_scenes.sampling_next.scene import sample_game_content, sample_scene
+from synthetic_scenes.schema import GameContent, SceneSpec
+
+
+def configured(count=1):
+    return SamplingPolicy(appearance={"style": {"appearance_mode_weights": {"default": 1}}},
+                          board={"board_count_weights": {count: 1}, "board_size_weights": {"variable": 1}},
+                          gameplay={"progress_category_weights": {"hidden": 1}},
+                          game_ui={"game_zoom_weights": {1.25: 1}},
+                          desktop={"cleanliness_weights": {"minimal": 1}})
+
+
+def test_policy_roundtrip_and_defensive_copy():
+    original = configured(2)
+    policy = SamplingPolicy(board=original.board, appearance=original.appearance)
+    before = deepcopy(policy)
+    original.board.board_count_weights[2] = 0
+    assert policy == before
+    restored = SamplingPolicy.from_dict(json.loads(json.dumps(policy.to_dict())))
+    assert restored == policy
+    assert sample_scene(Random(4), mode="desktop", policy=policy, split="train", faces=None) == sample_scene(Random(4), mode="desktop", policy=restored, split="train", faces=None)
+
+
+@pytest.mark.parametrize("mode", ["desktop", "game", "grid"])
+def test_scene_modes_schema_and_metadata(mode):
+    policy = configured(2)
+    result = sample_scene(Random(12), mode=mode, policy=policy, split="test", faces=None,
+                          min_dimension=8, max_dimension=20)
+    SceneSpec.model_validate(result["scene"])
+    games = [window["content"] for window in result["scene"]["windows"] if window["type"] == "minesweeper"]
+    assert len(games) == (2 if mode == "desktop" else 1)
+    assert all(8 <= game["rows"] <= 20 and 8 <= game["columns"] <= 20 for game in games)
+    assert all(game["appearance"]["zoom"] == 1.25 for game in games)
+    assert len(result["metadata"]["games"]) == len(games)
+    json.dumps(result["metadata"])
+    if mode != "desktop":
+        assert "desktop" not in result["scene"] and "board_count" not in result["metadata"]
+
+
+def test_zero_board_desktop_and_content():
+    result = sample_scene(Random(3), mode="desktop", policy=configured(0), split="val", faces=None)
+    assert result["metadata"]["board_count"] == 0
+    assert result["scene"]["windows"] == []
+    SceneSpec.model_validate(result["scene"])
+    game = sample_game_content(Random(3), policy=configured(), board_count=1, split="val", faces=None)
+    GameContent.model_validate(game["content"])
+
+
+def test_capture_extent_and_infeasible_dimensions():
+    with pytest.raises(ValueError, match="resize"):
+        sample_scene(Random(3), mode="game", policy=configured(), split="train", faces=None, extent=True)
+    with pytest.raises(ValueError, match="dimensions"):
+        sample_scene(Random(3), mode="grid", policy=configured(), split="train", faces=None, min_dimension=101)
+    policy = SamplingPolicy(appearance={"style": {"appearance_mode_weights": {"default": 1}}},
+                            capture={"resize_range": (1, 1), "resampling_weights": {"BILINEAR": 1}})
+    result = sample_scene(Random(3), mode="game", policy=policy, split="train", faces=None, extent=True)
+    assert result["metadata"]["capture"]["resampling"] == "BILINEAR"
