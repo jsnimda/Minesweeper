@@ -60,3 +60,23 @@ def test_lost_game_and_density_override():
     assert sample_gameplay(Random(3), policy=game) == {"category": "finished", "status": "lost", "progress": 0.4, "elapsed_seconds": 12}
     board = BoardPolicy(mine_density_range=(0.2, 0.2))
     assert sample_mine_count(Random(3), rows=10, columns=10, branch="variable", policy=board) == 20
+
+
+def test_variable_dimensions_exclude_one_cell_boards():
+    policy = BoardPolicy(
+        min_board_dimension=1,
+        board_size_weights={"variable": 1},
+        aspect_ratio_weights={(1.0, 2.0): 1},
+    )
+    with pytest.raises(ValueError, match="dimensions"):
+        sample_dimensions(Random(0), board_count=1, policy=policy, max_dimension=1)
+    outcomes = set()
+    for seed in range(100):
+        result = sample_dimensions(Random(seed), board_count=1, policy=policy, max_dimension=2)
+        rows, columns = result["rows"], result["columns"]
+        assert 1 <= rows <= 2 and 1 <= columns <= 2 and rows * columns >= 2
+        assert 0 < sample_mine_count(Random(seed), rows=rows, columns=columns,
+                                     branch="variable", policy=policy) < rows * columns
+        outcomes.add((rows, columns))
+    assert (1, 2) in outcomes or (2, 1) in outcomes
+    assert (2, 2) in outcomes

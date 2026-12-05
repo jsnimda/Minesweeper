@@ -58,3 +58,13 @@ def test_weighted_choices():
     result = sample_capture(Random(1), policy=policy)
     assert result["parameters"]["blur"] == 2.0
     assert result["parameters"]["jpeg_quality"] is None
+
+
+def test_resampling_order_is_stable_after_sorted_json_roundtrip():
+    policy = CapturePolicy(resampling_weights={"LANCZOS": 2, "NEAREST": 3, "BICUBIC": 1})
+    restored = CapturePolicy.from_dict(json.loads(json.dumps(policy.to_dict(), sort_keys=True)))
+    reordered = CapturePolicy(resampling_weights={"BICUBIC": 1, "NEAREST": 3, "LANCZOS": 2})
+    for seed in range(30):
+        expected = sample_capture(Random(seed), policy=policy)
+        assert sample_capture(Random(seed), policy=restored) == expected
+        assert sample_capture(Random(seed), policy=reordered) == expected

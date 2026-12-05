@@ -21,11 +21,13 @@ def sample_capture(rng, *, policy: CapturePolicy, extent=False):
     def draw(weights):
         return choose(rng, weights, keys=tuple(weights))
 
-    method = draw(policy.resampling_weights)
-    parameters = {"resize_factor": draw_range(policy.resize_range),
-                  "resampling": Image.Resampling[method],
-                  "blur": draw(policy.blur_weights),
-                  "brightness": draw_range(policy.brightness_range),
-                  "contrast": draw_range(policy.contrast_range),
-                  "jpeg_quality": draw(policy.jpeg_quality_weights)}
+    method = choose(rng, policy.resampling_weights)
+    parameters = {
+        "resize_factor": draw_range(policy.resize_range),
+        "resampling": Image.Resampling[method],
+        "blur": draw(policy.blur_weights),
+        "brightness": draw_range(policy.brightness_range),
+        "contrast": draw_range(policy.contrast_range),
+        "jpeg_quality": draw(policy.jpeg_quality_weights),
+    }
     return {"parameters": parameters, "metadata": {**parameters, "resampling": method}}

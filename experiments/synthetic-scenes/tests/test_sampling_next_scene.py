@@ -63,3 +63,20 @@ def test_capture_extent_and_infeasible_dimensions():
                             capture={"resize_range": (1, 1), "resampling_weights": {"BILINEAR": 1}})
     result = sample_scene(Random(3), mode="game", policy=policy, split="train", faces=None, extent=True)
     assert result["metadata"]["capture"]["resampling"] == "BILINEAR"
+
+
+def test_invalid_extent_is_rejected_before_rng_and_appearance(monkeypatch):
+    def unexpected_appearance(*args, **kwargs):
+        pytest.fail("appearance sampling ran before extent validation")
+
+    monkeypatch.setattr("synthetic_scenes.sampling_next.scene.sample_appearance", unexpected_appearance)
+    rng = Random(42)
+    before = rng.getstate()
+    with pytest.raises(ValueError, match="resize"):
+        sample_scene(rng, mode="game", policy=configured(), split="train", faces=None, extent=True)
+    assert rng.getstate() == before
+
+    policy = SamplingPolicy(capture={"resize_range": (1, 1), "resampling_weights": {"LANCZOS": 1}})
+    with pytest.raises(ValueError, match="resampling"):
+        sample_scene(rng, mode="game", policy=policy, split="train", faces=None, extent=True)
+    assert rng.getstate() == before

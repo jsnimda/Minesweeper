@@ -17,11 +17,24 @@ def sample_game_content(rng, *, policy: SamplingPolicy, board_count, split, face
     appearance = sample_appearance(rng, split=split, faces=faces, policy=policy.appearance)
     fields = dict(appearance["appearance"])
     fields.update(cell_size=board["cell_size"], zoom=sample_game_zoom(rng, policy=policy.game_ui))
-    content = {"rows": board["rows"], "columns": board["columns"], "mine_count": board["mine_count"],
-               "status": gameplay["status"], "progress": gameplay["progress"],
-               "elapsed_seconds": gameplay["elapsed_seconds"], "seed": rng.getrandbits(64), "appearance": fields}
-    return {"content": content, "metadata": {"board": board, "gameplay_category": gameplay["category"],
-                                              "appearance": appearance["metadata"]}}
+    content = {
+        "rows": board["rows"],
+        "columns": board["columns"],
+        "mine_count": board["mine_count"],
+        "status": gameplay["status"],
+        "progress": gameplay["progress"],
+        "elapsed_seconds": gameplay["elapsed_seconds"],
+        "seed": rng.getrandbits(64),
+        "appearance": fields,
+    }
+    return {
+        "content": content,
+        "metadata": {
+            "board": board,
+            "gameplay_category": gameplay["category"],
+            "appearance": appearance["metadata"],
+        },
+    }
 
 
 def sample_scene(rng, *, mode, policy: SamplingPolicy, split, faces, min_dimension=None,
@@ -31,7 +44,16 @@ def sample_scene(rng, *, mode, policy: SamplingPolicy, split, faces, min_dimensi
         raise ValueError("Unknown scene mode")
     if split not in ("train", "val", "test"):
         raise ValueError("Unknown split")
-    scene = {"mode": mode, "seed": rng.getrandbits(64), "layout_seed": rng.getrandbits(64), "windows": []}
+    if type(extent) is not bool:
+        raise ValueError("extent must be a boolean")
+    if extent:
+        policy.capture.validate_extent()
+    scene = {
+        "mode": mode,
+        "seed": rng.getrandbits(64),
+        "layout_seed": rng.getrandbits(64),
+        "windows": [],
+    }
     metadata = {"games": []}
     if mode == "desktop":
         desktop = sample_desktop(rng, policy=policy.desktop)

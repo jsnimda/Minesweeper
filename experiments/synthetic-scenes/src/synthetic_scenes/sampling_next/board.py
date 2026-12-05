@@ -18,7 +18,7 @@ def sample_dimensions(rng, *, board_count, policy: BoardPolicy, min_dimension=No
             raise ValueError("Dimension limits must be positive integers")
     low = max(policy.min_board_dimension, min_dimension or 1)
     high = min(policy.max_board_dimension_by_count[board_count], max_dimension or policy.max_board_dimension_by_count[board_count])
-    if low > high:
+    if low > high or high < 2:
         raise ValueError("No valid board dimensions")
     bands = {}
     for (a, b), weight in policy.aspect_ratio_weights.items():
@@ -35,7 +35,7 @@ def sample_dimensions(rng, *, board_count, policy: BoardPolicy, min_dimension=No
         return {"branch": branch, "rows": rows, "columns": columns, "aspect_ratio": None}
     band = choose(rng, bands)
     ratio = rng.uniform(*band)
-    longer = rng.randint(math.ceil(low * ratio), high)
+    longer = rng.randint(max(2, math.ceil(low * ratio)), high)
     shorter = round(longer / ratio)
     rows, columns = (longer, shorter) if rng.random() < policy.portrait_probability else (shorter, longer)
     return {"branch": branch, "rows": rows, "columns": columns, "aspect_ratio": ratio}
