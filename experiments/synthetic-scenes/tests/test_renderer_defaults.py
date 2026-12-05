@@ -83,7 +83,7 @@ def test_native_symbol_defaults_remain_distinct():
     }
     assert defaults.NATIVE_MINE_DEFAULTS["windows7"]["mine_design"] == "shaded"
     assert defaults.WINDOWS7_FLOWER_MINE_DEFAULTS["mine_design"] == "flower"
-    assert defaults.NATIVE_DIGIT_PALETTES["windows7"] == defaults.NATIVE_DIGIT_PALETTES["classic"]
+    assert defaults.NATIVE_DIGIT_PALETTES["windows7"] != defaults.NATIVE_DIGIT_PALETTES["classic"]
 
 
 def test_region_layouts_share_zoom_default():

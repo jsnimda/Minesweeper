@@ -25,7 +25,7 @@ class BranchRandom:
 
 
 @pytest.mark.parametrize("style,expected", [
-    ("classic", NATIVE_DIGIT_PALETTES["classic"]), ("windows7", NATIVE_DIGIT_PALETTES["classic"]),
+    ("classic", NATIVE_DIGIT_PALETTES["classic"]), ("windows7", NATIVE_DIGIT_PALETTES["windows7"]),
     ("microsoft", NATIVE_DIGIT_PALETTES["microsoft"]), ("google", NATIVE_DIGIT_PALETTES["google"]),
     ("flat", NATIVE_DIGIT_PALETTES["flat"]), ("rounded", NATIVE_DIGIT_PALETTES["rounded"]),
 ])
@@ -132,7 +132,7 @@ def test_windows7_theme_digit_colors_unchanged():
     cells = np.arange(1, 9).reshape(1, 8)
     for theme in ("default", "blue", "green"):
         _, meta = render_board(game, style="windows7", theme=theme, visible_cells=cells)
-        assert meta["style_parameters"]["digit_palette"] == list(NATIVE_DIGIT_PALETTES["classic"])
+        assert meta["style_parameters"]["digit_palette"] == list(NATIVE_DIGIT_PALETTES["windows7"])
 
 
 @pytest.mark.parametrize("mode", ["conventional", "monochrome", "multicolor"])

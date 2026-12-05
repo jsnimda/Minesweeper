@@ -83,14 +83,10 @@ NATIVE_FONT_DEFAULTS = {
     },
 }
 
-# Native digit palettes, in digit order. Classic and Windows 7 share a palette.
-NATIVE_CLASSIC_DIGIT_PALETTE = (
-    "#0000ff", "#008000", "#ff0000", "#000080",
-    "#800000", "#008080", "#000000", "#808080",
-)
+# Native digit palettes, in digit order.
 NATIVE_DIGIT_PALETTES = {
-    "classic": NATIVE_CLASSIC_DIGIT_PALETTE,
-    "windows7": NATIVE_CLASSIC_DIGIT_PALETTE,
+    "classic": ("#0000ff", "#008000", "#ff0000", "#000080", "#800000", "#008080", "#000000", "#808080"),
+    "windows7": ("#4356a0", "#24651b", "#b02020", "#000080", "#800000", "#008080", "#000000", "#808080"),
     "microsoft": ("#009db8", "#698323", "#b82759", "#2858a9", "#9e352b", "#007e80", "#303030", "#777777"),
     "google": ("#1976d2", "#388e3c", "#d32f2f", "#7b1fa2", "#ff8f00", "#00838f", "#424242", "#616161"),
     "flat": ("#245bb5", "#287d3c", "#c43131", "#59419b", "#98461e", "#187b81", "#252525", "#626262"),

@@ -98,9 +98,9 @@ def test_perturbation_override_applies_shared_parameters():
     assert color_perturbation.perturb_palette(colors, random.Random(2), policy=policy) == expected
 
 
-def test_all_five_builtin_digit_palettes_are_unchanged():
-    assert builtin_digit_palette('classic') is builtin_digit_palette('windows7')
-    assert len({builtin_digit_palette(style) for style in STYLES}) == 5
+def test_all_six_builtin_digit_palettes_are_distinct():
+    assert builtin_digit_palette("classic") != builtin_digit_palette("windows7")
+    assert len({builtin_digit_palette(style) for style in STYLES}) == 6
 
 
 @pytest.mark.parametrize('options', [

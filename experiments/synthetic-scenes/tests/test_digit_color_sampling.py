@@ -33,6 +33,10 @@ def test_foreground_selection_uses_relative_luminance(monkeypatch):
 def test_curated_palettes_and_renderer_defaults():
     assert DIGIT_COLOR_MODE_WEIGHTS == {'conventional': .4, 'monochrome': .3, 'multicolor': .3}
     assert NATIVE_DIGIT_PALETTES["classic"] == ('#0000ff', '#008000', '#ff0000', '#000080', '#800000', '#008080', '#000000', '#808080')
+    assert NATIVE_DIGIT_PALETTES["windows7"] == (
+        "#4356a0", "#24651b", "#b02020", "#000080",
+        "#800000", "#008080", "#000000", "#808080",
+    )
     assert NATIVE_DIGIT_PALETTES["microsoft"] == ('#009db8', '#698323', '#b82759', '#2858a9', '#9e352b', '#007e80', '#303030', '#777777')
     assert NATIVE_DIGIT_PALETTES["google"] == ('#1976d2', '#388e3c', '#d32f2f', '#7b1fa2', '#ff8f00', '#00838f', '#424242', '#616161')
     assert NATIVE_DIGIT_PALETTES["flat"] == ("#245bb5", "#287d3c", "#c43131", "#59419b", "#98461e", "#187b81", "#252525", "#626262")
