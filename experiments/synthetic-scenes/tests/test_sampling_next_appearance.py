@@ -51,10 +51,13 @@ def test_renderer_schema_and_provenance(style, mode, palette_stub):
     assert policy == before
     assert result["metadata"]["appearance_mode"] == mode
     assert "cell_size" not in result["appearance"] and "zoom" not in result["appearance"]
-    GameAppearance.model_validate({**result["appearance"], "cell_size": 24, "zoom": 1.0})
+    validated = GameAppearance.model_validate({**result["appearance"], "cell_size": 24, "zoom": 1.0})
+    assert ("theme" in result["appearance"]) == (style == "windows7")
+    if style != "windows7":
+        assert validated.theme == "default"
     json.dumps(result)
     if mode == "default":
-        assert set(result["appearance"]) == ({"style", "theme", "mine_variant"} if style == "windows7" else {"style", "theme"})
+        assert set(result["appearance"]) == ({"style", "theme", "mine_variant"} if style == "windows7" else {"style"})
         assert result["metadata"]["color_mode"] is None
         assert not palette_stub
     else:

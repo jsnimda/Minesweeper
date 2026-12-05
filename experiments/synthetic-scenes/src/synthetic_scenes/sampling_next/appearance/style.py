@@ -5,8 +5,10 @@ from synthetic_scenes.sampling_next.utils import choose
 
 
 def sample_style(rng, *, policy: StylePolicy):
-    """Return independently sampled mode and style with a native theme."""
+    """Return mode and style, with a sampled Windows 7 theme when applicable."""
     mode = choose(rng, policy.appearance_mode_weights)
     style = choose(rng, policy.board_style_weights)
-    theme = choose(rng, policy.windows7_theme_weights) if style == "windows7" else "default"
-    return {"mode": mode, "style": style, "theme": theme}
+    selection = {"mode": mode, "style": style}
+    if style == "windows7":
+        selection["theme"] = choose(rng, policy.windows7_theme_weights)
+    return selection

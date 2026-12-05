@@ -69,7 +69,7 @@ def test_style_distributions_and_independence():
             assert abs(sum(item["theme"] == "blue" for item in selected) / len(selected) - .5) < .03
             assert {item["theme"] for item in selected} == {"blue", "green"}
         else:
-            assert all(item["theme"] == "default" for item in selected)
+            assert all("theme" not in item for item in selected)
 
 
 def test_surface_distributions():

@@ -32,7 +32,9 @@ def sample_appearance(rng: Random, *, split, faces, policy: AppearancePolicy):
 
     selection = sample_style(rng, policy=policy.style)
     mode, style = selection["mode"], selection["style"]
-    appearance = {"style": style, "theme": selection["theme"]}
+    appearance = {"style": style}
+    if "theme" in selection:
+        appearance["theme"] = selection["theme"]
     metadata = {"appearance_mode": mode, "color_mode": None, "colorfulness": None}
     if mode == "mixed":
         appearance.update(sample_surface(rng, style=style, mode=mode, policy=policy.surface))
