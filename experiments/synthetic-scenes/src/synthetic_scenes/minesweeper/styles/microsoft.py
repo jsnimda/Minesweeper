@@ -2,10 +2,11 @@
 import skia
 
 from ..drawing import color, mix
-from ..microsoft_color import (
-    COVERED_RIM_MIX, REVEALED_RIM_MIX, COVERED_EDGE_MIX, REVEALED_EDGE_MIX,
-    GAP_MIX, FLAG_TINT_COLOR, FLAG_TINT_MIX, SIDEWALL_MIX,
-)
+
+COVERED_RIM_MIX = 0.22
+COVERED_EDGE_MIX = 0.40
+FLAG_TINT_COLOR = "#ffe78b"
+FLAG_TINT_MIX = 0.35
 
 REVEALED_DEFAULT = ("#ffffff", "#aeb4b9")
 FLAG_DEFAULT = ("#ffe78b", "#dca82c", "#59461b")
@@ -25,12 +26,12 @@ def resolve_palette(override):
         'covered_rim': mix(override.covered, '#000000', COVERED_RIM_MIX),
         'covered_outline': mix(override.covered, '#000000', COVERED_EDGE_MIX),
         'revealed_center': override.revealed,
-        'revealed_rim': mix(override.revealed, '#000000', REVEALED_RIM_MIX),
-        'revealed_outline': mix(override.revealed, '#000000', REVEALED_EDGE_MIX),
+        'revealed_rim': mix(override.revealed, '#000000', .20),
+        'revealed_outline': mix(override.revealed, '#000000', .35),
         'flag_center': flag,
         'flag_rim': mix(flag, '#000000', COVERED_RIM_MIX),
         'flag_outline': mix(flag, '#000000', COVERED_EDGE_MIX),
-        'gap_background': mix(midpoint, '#000000', GAP_MIX),
+        'gap_background': mix(midpoint, '#000000', .65),
     }
 
 
@@ -87,7 +88,7 @@ def draw_elevation_sidewall(canvas, x, y, s, theme, flagged, elevation_ratio, *,
     try:
         canvas.clipRect(skia.Rect.MakeXYWH(x, sidewall_top, s, y+s-sidewall_top))
         canvas.drawRoundRect(skia.Rect.MakeXYWH(x, y, s, s), radius, radius,
-                             skia.Paint(Color=color(mix(edge, '#000000', SIDEWALL_MIX)), AntiAlias=True))
+                             skia.Paint(Color=color(mix(edge, '#000000', .25)), AntiAlias=True))
     finally:
         canvas.restore()
 

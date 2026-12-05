@@ -227,25 +227,23 @@ def render_board(
                                      "rotation": mine_rotation, "dx": mine_dx, "dy": mine_dy})
 
     module = STYLES[style]
-    palette = builtin_digit_palette(style)
+    digit_colors = builtin_digit_palette(style)
     if digit_palette is not None:
-        palette = tuple(digit_palette)
-    if len(palette) != 8:
-        raise ValueError('Expected eight digit colors')
+        digit_colors = tuple(digit_palette)
 
-    override = None
-    surfaces = None
-    symbols = {}
+    primary_override = None
+    surface_palette = None
+    symbol_colors = {}
     windows7_highlights = (1.0, 1.0)
     if palette_override is not None:
-        override = BoardPalette.model_validate(palette_override)
-        symbols = override.symbol_overrides()
-        if override.has_surfaces:
-            surfaces = module.resolve_palette(override)
+        primary_override = BoardPalette.model_validate(palette_override)
+        symbol_colors = primary_override.symbol_overrides()
+        if primary_override.has_surfaces:
+            surface_palette = module.resolve_palette(primary_override)
             if style == 'windows7':
                 windows7_highlights = (
-                    windows7.highlight_multiplier(override.covered),
-                    windows7.highlight_multiplier(override.revealed),
+                    windows7.highlight_multiplier(primary_override.covered),
+                    windows7.highlight_multiplier(primary_override.revealed),
                 )
 
     # Resolve the board's visible state and geometry before drawing.
@@ -282,11 +280,11 @@ def render_board(
         **({f"mine_{name}": value for name, value in mine_options.items()} if record_mine else {}),
     }
     flag_resolution = resolve_flag(
-        style, fill=symbols.get("flag_fill"), ink=symbols.get("flag_ink"),
+        style, fill=symbol_colors.get("flag_fill"), ink=symbol_colors.get("flag_ink"),
         design=flag_design, base=flag_base,
     )
     mine_resolution = resolve_mine(
-        style, mine_variant, body=symbols.get("mine_body"), design=mine_design,
+        style, mine_variant, body=symbol_colors.get("mine_body"), design=mine_design,
     )
     resolved_symbols = {
         "flag": {
@@ -304,7 +302,7 @@ def render_board(
     surface = skia.Surface(width, height)
     canvas = surface.getCanvas()
     background = (skia.ColorTRANSPARENT if _transparent_background and style in ("microsoft", "rounded")
-                  else module.background_color(palette=surfaces) if style in ("microsoft", "rounded")
+                  else module.background_color(palette=surface_palette) if style in ("microsoft", "rounded")
                   else skia.ColorWHITE)
     canvas.clear(background)
     if native_family and local_typeface_for(font_family, bold) is None:
@@ -316,8 +314,8 @@ def render_board(
             style == "windows7" and game["status"] == "lost" and game["board"][row, col] == -1
         )
         _draw_content(
-            canvas, col * pitch, row * pitch, size, state, font, palette, mine_under_flag,
-            symbols, font_sx, font_sy, font_dx, font_dy, resolved=resolved_symbols,
+            canvas, col * pitch, row * pitch, size, state, font, digit_colors, mine_under_flag,
+            symbol_colors, font_sx, font_sy, font_dx, font_dy, resolved=resolved_symbols,
         )
 
     # Preserve the established independent-symbol pass and Windows 7 flag ordering.
@@ -338,7 +336,7 @@ def render_board(
             if elevate and not is_open:
                 microsoft.draw_elevation_sidewall(
                     canvas, x, y, size, theme, state == CellState.FLAG,
-                    microsoft_elevation_ratio, palette=surfaces,
+                    microsoft_elevation_ratio, palette=surface_palette,
                 )
             transform = (_elevated_cell(canvas, x, y, size, microsoft_elevation_ratio, is_open)
                          if elevate else nullcontext())
@@ -346,32 +344,32 @@ def render_board(
                 if style == 'classic':
                     classic.draw_surface(
                         canvas, x, y, size, is_open, row, col, theme, neighbors,
-                        palette=surfaces, bevel_ratio=classic_bevel_ratio,
+                        palette=surface_palette, bevel_ratio=classic_bevel_ratio,
                         border_ratio=classic_border_ratio, border_orientation=classic_border_orientation,
                     )
                 elif style == 'windows7':
                     windows7.draw_surface(
-                        canvas, x, y, size, is_open, row, col, theme, neighbors, palette=surfaces,
+                        canvas, x, y, size, is_open, row, col, theme, neighbors, palette=surface_palette,
                         rows=rows, columns=columns, covered_shadow=windows7_covered_shadow,
                         lighting_style=windows7_lighting_style, highlight_multipliers=windows7_highlights,
                     )
                 elif style == 'microsoft':
                     microsoft.draw_surface(canvas, x, y, size, is_open, row, col, theme, neighbors,
-                                           palette=surfaces, draw_outline=not elevate)
+                                           palette=surface_palette, draw_outline=not elevate)
                 elif style == 'flat':
                     flat.draw_surface(canvas, x, y, size, is_open, row, col, theme, neighbors,
-                                      palette=surfaces, border_ratio=flat_border_ratio)
+                                      palette=surface_palette, border_ratio=flat_border_ratio)
                 elif style == 'rounded':
                     rounded.draw_surface(canvas, x, y, size, is_open, row, col, theme, neighbors,
-                                         palette=surfaces, radius_ratio=rounded_radius_ratio)
+                                         palette=surface_palette, radius_ratio=rounded_radius_ratio)
                 else:
-                    module.draw_surface(canvas, x, y, size, is_open, row, col, theme, neighbors, palette=surfaces)
+                    module.draw_surface(canvas, x, y, size, is_open, row, col, theme, neighbors, palette=surface_palette)
                 if (style == 'google' and google_boundary_mode != 'none' and
                         is_open == (google_boundary_mode == 'revealed')):
                     google.draw_boundary(canvas, x, y, size, theme, opened, row, col,
-                                         boundary_ratio, palette=surfaces)
+                                         boundary_ratio, palette=surface_palette)
                 if style == 'microsoft' and state == CellState.FLAG:
-                    microsoft.draw_flag_surface(canvas, x, y, size, palette=surfaces,
+                    microsoft.draw_flag_surface(canvas, x, y, size, palette=surface_palette,
                                                 draw_outline=not elevate)
                 if not two_pass_drawing:
                     draw_content(row, col, state)
@@ -391,7 +389,7 @@ def render_board(
                 microsoft.draw_elevation_outline(
                     canvas, col*pitch, row*pitch, size, bool(opened[row, col]),
                     int(cells[row, col]) == CellState.FLAG, microsoft_elevation_ratio,
-                    palette=surfaces,
+                    palette=surface_palette,
                 )
 
     # Keep annotations independent of the CNN's eventual label scheme.
@@ -412,19 +410,19 @@ def render_board(
         "font_sy": font_sy,
         "font_dx": font_dx,
         "font_dy": font_dy,
-        'digit_palette': list(palette),
+        'digit_palette': list(digit_colors),
         'mine_variant': (mine_variant if style != 'windows7' or mine_design is None else
                          'flower' if mine_resolution['design'] == 'flower' else 'classic'),
         **symbol_parameters,
     }
     if style == 'google':
         parameters['boundary_ratio'] = boundary_ratio
-    if override is not None:
-        parameters['palette_override'] = override.model_dump(exclude_none=True)
+    if primary_override is not None:
+        parameters['palette_override'] = primary_override.model_dump(exclude_none=True)
         parameters['effective_palette'] = {
-            'surfaces': surfaces,
-            'symbol_overrides': symbols,
-            'question_mark': symbols.get('question_mark', palette[6]),
+            'surfaces': surface_palette,
+            'symbol_overrides': symbol_colors,
+            'question_mark': symbol_colors.get('question_mark', digit_colors[6]),
         }
 
     metadata = {

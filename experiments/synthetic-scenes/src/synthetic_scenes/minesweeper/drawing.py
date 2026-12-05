@@ -4,20 +4,13 @@ import math
 
 import skia
 
+from .colors import _mix_encoded as mix
 from .fonts import local_font_path, typeface_for
 from .defaults import FONT_DX, FONT_DY, FONT_SX, FONT_SY, NATIVE_FLAG_DEFAULTS, NATIVE_MINE_DEFAULTS
 
 
 def color(value: str):
     return skia.Color(*bytes.fromhex(value.lstrip('#')))
-
-
-def mix(a: str, b: str, t: float) -> str:
-    """Blend encoded RGB channels directly, rounding half to even."""
-    first = bytes.fromhex(a.lstrip('#'))
-    second = bytes.fromhex(b.lstrip('#'))
-    channels = [round(x + (y - x) * t) for x, y in zip(first, second)]
-    return '#' + bytes(channels).hex()
 
 
 def rect(canvas, x, y, w, h, fill):

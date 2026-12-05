@@ -11,9 +11,6 @@ import skia
 from ..colors import relative_luminance
 from ..defaults import WINDOWS7_COVERED_SHADOW, WINDOWS7_LIGHTING_STYLE
 from ..drawing import color, gradient, mix, rect, rounded_rect
-from ..windows7_color import (
-    COVERED_DARK_MIX, COVERED_LIGHT_MIX, REVEALED_DARK_MIX, REVEALED_LIGHT_MIX,
-)
 
 
 THEMES = {
@@ -63,11 +60,11 @@ def board_lighting(row, col, rows, columns, style):
 
 def resolve_palette(override):
     return {
-        'dark': mix(override.covered, '#000000', COVERED_DARK_MIX),
-        'light': mix(override.covered, '#ffffff', COVERED_LIGHT_MIX),
+        'dark': mix(override.covered, '#000000', .24),
+        'light': mix(override.covered, '#ffffff', .16),
         'edge': mix(override.covered, '#000000', .40),
-        'opened_dark': mix(override.revealed, '#000000', REVEALED_DARK_MIX),
-        'opened_light': mix(override.revealed, '#ffffff', REVEALED_LIGHT_MIX),
+        'opened_dark': mix(override.revealed, '#000000', .15),
+        'opened_light': mix(override.revealed, '#ffffff', .13),
         'opened_edge': mix(override.revealed, '#000000', .25),
         'glass_shadow': '#000000',
     }

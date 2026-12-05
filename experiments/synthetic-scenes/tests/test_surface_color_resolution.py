@@ -28,7 +28,7 @@ def test_fixed_surface_formulas(covered, revealed):
     from synthetic_scenes.minesweeper.drawing import mix
     from synthetic_scenes.minesweeper.colors import relative_luminance
     from synthetic_scenes.minesweeper.renderer import STYLES
-    from synthetic_scenes.minesweeper.microsoft_color import FLAG_TINT_COLOR
+    from synthetic_scenes.minesweeper.styles.microsoft import FLAG_TINT_COLOR
 
     palette = BoardPalette(covered=covered, revealed=revealed, flag_fill='#123456')
     state = getstate()

@@ -94,8 +94,13 @@ def mix_rgb(source: str, target: str, strength: float) -> str:
     for color in (source, target):
         if not isinstance(color, str) or re.fullmatch(r'#[0-9a-fA-F]{6}', color) is None:
             raise ValueError('Color must be #RRGGBB')
-    source_channels = bytes.fromhex(source[1:])
-    target_channels = bytes.fromhex(target[1:])
+    return _mix_encoded(source, target, strength)
+
+
+def _mix_encoded(source: str, target: str, strength: float) -> str:
+    """Interpolate encoded channels using the renderer's permissive inputs."""
+    source_channels = bytes.fromhex(source.lstrip("#"))
+    target_channels = bytes.fromhex(target.lstrip("#"))
     channels = [round(first + (second - first) * strength)
                 for first, second in zip(source_channels, target_channels)]
-    return '#' + bytes(channels).hex()
+    return "#" + bytes(channels).hex()

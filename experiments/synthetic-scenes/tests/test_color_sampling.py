@@ -222,3 +222,18 @@ def test_rgb_mixing_and_endpoints():
         mix_rgb('#000000', '#ffffff', 1.1)
     with pytest.raises(ValueError):
         mix_rgb('#bad', '#ffffff', 0.5)
+
+
+def test_renderer_and_validated_mixing_share_encoded_rounding():
+    from synthetic_scenes.minesweeper.drawing import mix
+
+    for source, target, strength in (
+        ("#010203", "#000000", .5),
+        ("#123456", "#abcdef", .35),
+        ("#000000", "#ffffff", 1.0),
+    ):
+        assert mix(source, target, strength) == mix_rgb(source, target, strength)
+    # The drawing helper historically also accepts bare hex and extra channels.
+    assert mix("01020304", "00000000", .5) == "#00010202"
+    with pytest.raises(ValueError):
+        mix_rgb("010203", "000000", .5)
