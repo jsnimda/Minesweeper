@@ -182,10 +182,10 @@ def test_wrong_flag_cross_geometry_and_order(monkeypatch):
     from synthetic_scenes.minesweeper.defaults import WRONG_FLAG_CROSS
 
     events = []
-    monkeypatch.setattr(renderer, 'draw_mine', lambda *args, **kwargs: events.append(('mine',)))
+    monkeypatch.setattr(renderer, '_draw_resolved_mine', lambda *args, **kwargs: events.append(('mine',)))
     monkeypatch.setattr(renderer, 'line', lambda canvas, start, end, color, width: events.append((start, end, color, width)))
     renderer._draw_content(None, 10, 20, 40, CellState.WRONG_FLAG, None, ['#000000'] * 8,
-                           False, 'classic', 'classic', {}, 1, 1, 0, 0, {}, {})
+                           False, {}, 1, 1, 0, 0, resolved={'mine': {}, 'flag': {}})
     assert events == [('mine',), ((18, 28), (42, 52), WRONG_FLAG_CROSS, 2.6),
                       ((42, 28), (18, 52), WRONG_FLAG_CROSS, 2.6)]
 
@@ -231,15 +231,15 @@ def test_windows7_flag_over_mine_rendering_contract(monkeypatch, flag_design, mi
     game['flags'][:] = False
     game['flags'][position] = True
     events = []
-    original_flag, original_mine = renderer.draw_flag, renderer.draw_mine
+    original_flag, original_mine = renderer._draw_resolved_flag, renderer._draw_resolved_mine
     def flag(*args, **kwargs):
         events.append(('flag', args[1:3], kwargs))
         return original_flag(*args, **kwargs)
     def mine(*args, **kwargs):
         events.append(('mine', args[1:3], kwargs))
         return original_mine(*args, **kwargs)
-    monkeypatch.setattr(renderer, 'draw_flag', flag)
-    monkeypatch.setattr(renderer, 'draw_mine', mine)
+    monkeypatch.setattr(renderer, '_draw_resolved_flag', flag)
+    monkeypatch.setattr(renderer, '_draw_resolved_mine', mine)
     options = dict(style='windows7', cell_size=40, flag_design=flag_design, mine_design=mine_design)
     if flag_design is not None:
         options.update(flag_dx=.05, flag_rotation=10, mine_dx=-.05, mine_rotation=-10)
@@ -302,14 +302,13 @@ def test_special_states_reuse_finalized_mine_body(monkeypatch):
     from synthetic_scenes.minesweeper.board import CellState
 
     bodies = []
-    monkeypatch.setattr(renderer, 'draw_mine', lambda *args, **kwargs: bodies.append(kwargs['body']))
-    monkeypatch.setattr(renderer, 'draw_flag', lambda *args, **kwargs: None)
+    monkeypatch.setattr(renderer, '_draw_resolved_mine', lambda *args, **kwargs: bodies.append(kwargs['body']))
+    monkeypatch.setattr(renderer, '_draw_resolved_flag', lambda *args, **kwargs: None)
     monkeypatch.setattr(renderer, 'rect', lambda *args, **kwargs: None)
     monkeypatch.setattr(renderer, '_draw_wrong_flag', lambda *args, **kwargs: None)
     for state, under_flag in ((CellState.MINE, False), (CellState.EXPLODED_MINE, False),
                               (CellState.WRONG_FLAG, False), (CellState.FLAG, True)):
         renderer._draw_content(None, 0, 0, 40, state, None, ['#000000'] * 8,
-                               under_flag, 'windows7', 'classic',
-                               {'mine_body': '#234567', 'exploded_fill': '#eeeeee',
-                                'wrong_flag_cross': '#ff0000'}, 1, 1, 0, 0, {}, {})
+                               under_flag, {'exploded_fill': '#eeeeee', 'wrong_flag_cross': '#ff0000'},
+                               1, 1, 0, 0, resolved={'mine': {'body': '#234567'}, 'flag': {}})
     assert bodies == ['#234567'] * 4

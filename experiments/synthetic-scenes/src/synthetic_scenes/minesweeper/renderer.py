@@ -14,7 +14,9 @@ from .digit_palettes import builtin_digit_palette
 from .palette import BoardPalette
 from .native_fonts import resolve_native_font
 from .fonts import local_typeface_for
-from .symbols import draw_flag, draw_mine
+from .symbols import (
+    _draw_resolved_flag, _draw_resolved_mine, resolve_flag, resolve_mine,
+)
 from .styles import classic, flat, google, microsoft, rounded, windows7
 
 
@@ -58,8 +60,7 @@ def _neighbors(opened, row, col):
 
 
 def _draw_content(canvas, x, y, size, state, font, palette, mine_under_flag,
-                  style, mine_variant, symbols, font_sx, font_sy, font_dx, font_dy,
-                  flag_options, mine_options):
+                  symbols, font_sx, font_sy, font_dx, font_dy, *, resolved):
     """Draw symbols independently of the cell surface."""
     if state == CellState.EXPLODED_MINE:
         inset = size * .04
@@ -74,13 +75,10 @@ def _draw_content(canvas, x, y, size, state, font, palette, mine_under_flag,
                   size, font_sx, font_sy, font_dx, font_dy)
     elif state == CellState.FLAG:
         if mine_under_flag:
-            draw_mine(
-                canvas, x, y, size, style, mine_variant, body=symbols.get("mine_body"), **mine_options,
-            )
-        draw_flag(canvas, x, y, size, style, fill=symbols.get("flag_fill"),
-                  ink=symbols.get("flag_ink"), **flag_options)
+            _draw_resolved_mine(canvas, x, y, size, **resolved["mine"])
+        _draw_resolved_flag(canvas, x, y, size, **resolved["flag"])
     elif state in (CellState.MINE, CellState.EXPLODED_MINE, CellState.WRONG_FLAG):
-        draw_mine(canvas, x, y, size, style, mine_variant, body=symbols.get("mine_body"), **mine_options)
+        _draw_resolved_mine(canvas, x, y, size, **resolved["mine"])
         if state == CellState.WRONG_FLAG:
             _draw_wrong_flag(canvas, x, y, size, symbols.get('wrong_flag_cross', defaults.WRONG_FLAG_CROSS))
 
@@ -283,6 +281,20 @@ def render_board(
     if mine_options:
         mine_options["pitch"] = pitch
 
+    flag_resolution = resolve_flag(
+        style, fill=symbols.get("flag_fill"), ink=symbols.get("flag_ink"),
+        design=flag_options.get("design"), base=flag_options.get("base"),
+    )
+    mine_resolution = resolve_mine(
+        style, mine_variant, body=symbols.get("mine_body"), design=mine_options.get("design"),
+    )
+    resolved_symbols = {
+        "flag": {**flag_resolution, **{key: value for key, value in flag_options.items()
+                                        if key not in ("design", "base")}},
+        "mine": {**mine_resolution, **{key: value for key, value in mine_options.items()
+                                        if key != "design"}},
+    }
+
     surface = skia.Surface(width, height)
     canvas = surface.getCanvas()
     background = (skia.ColorTRANSPARENT if _transparent_background and style in ("microsoft", "rounded")
@@ -299,8 +311,7 @@ def render_board(
         )
         _draw_content(
             canvas, col * pitch, row * pitch, size, state, font, palette, mine_under_flag,
-            style, mine_variant, symbols, font_sx, font_sy, font_dx, font_dy,
-            flag_options, mine_options,
+            symbols, font_sx, font_sy, font_dx, font_dy, resolved=resolved_symbols,
         )
 
     # Finish all tile surfaces first when independent symbols can overhang a tile.

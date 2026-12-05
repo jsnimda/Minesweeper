@@ -189,3 +189,76 @@ def test_native_and_independent_shaded_use_same_custom_palette():
     native = _image(draw_mine, style='windows7', body='#476890')
     independent = _image(draw_mine, style='windows7', design='shaded', body='#476890')
     assert native.tobytes() == independent.tobytes()
+
+
+def test_symbol_resolution_preserves_native_and_explicit_fallbacks():
+    from synthetic_scenes.minesweeper.symbols import resolve_flag, resolve_mine
+
+    native = resolve_flag("microsoft")
+    explicit = resolve_flag("microsoft", design="triangular")
+    assert native["base"] == "rounded"
+    assert explicit["base"] == "none"
+    assert native["fill"] != explicit["fill"]
+    assert resolve_flag("microsoft", fill="#123456")["fill"] == "#123456"
+    assert resolve_mine("windows7", "classic")["design"] == "shaded"
+    assert resolve_mine("windows7", "flower")["design"] == "flower"
+    assert resolve_mine("windows7", "flower", design="circle")["design"] == "circle"
+    assert resolve_mine("google")["body"] is None
+    assert resolve_mine("google", design="circle", body="#123456")["body"] == "#123456"
+    assert resolve_mine("google")["native"] is True
+    assert resolve_mine("google", design="circle")["native"] is False
+
+
+@pytest.mark.parametrize("kind,style,options", [
+    ("flag", "microsoft", {}),
+    ("flag", "microsoft", {"design": "triangular", "fill": "#123456"}),
+    ("mine", "windows7", {"variant": "flower"}),
+    ("mine", "google", {"design": "circle", "body": "#123456"}),
+])
+def test_resolved_and_standalone_symbol_drawing_match(kind, style, options):
+    import skia
+    from synthetic_scenes.minesweeper.symbols import (
+        _draw_resolved_flag, _draw_resolved_mine, draw_flag, draw_mine, resolve_flag, resolve_mine,
+    )
+
+    standalone = skia.Surface(96, 96)
+    resolved = skia.Surface(96, 96)
+    for surface in (standalone, resolved):
+        surface.getCanvas().clear(skia.ColorWHITE)
+    if kind == "flag":
+        draw_flag(standalone.getCanvas(), 0, 0, 96, style, **options)
+        _draw_resolved_flag(resolved.getCanvas(), 0, 0, 96, **resolve_flag(style, **options))
+    else:
+        draw_mine(standalone.getCanvas(), 0, 0, 96, style, **options)
+        _draw_resolved_mine(resolved.getCanvas(), 0, 0, 96, **resolve_mine(style, **options))
+    assert standalone.makeImageSnapshot().toarray().tobytes() == resolved.makeImageSnapshot().toarray().tobytes()
+
+
+@pytest.mark.usefixtures("prepared_fonts")
+def test_symbol_resolution_occurs_once_per_board(monkeypatch):
+    import numpy as np
+
+    from synthetic_scenes.minesweeper import renderer
+    from synthetic_scenes.minesweeper.board import CellState, generate_game
+
+    counts = {"flag": 0, "mine": 0}
+    original_flag = renderer.resolve_flag
+    original_mine = renderer.resolve_mine
+
+    def resolve_flag(*args, **kwargs):
+        counts["flag"] += 1
+        return original_flag(*args, **kwargs)
+
+    def resolve_mine(*args, **kwargs):
+        counts["mine"] += 1
+        return original_mine(*args, **kwargs)
+
+    monkeypatch.setattr(renderer, "resolve_flag", resolve_flag)
+    monkeypatch.setattr(renderer, "resolve_mine", resolve_mine)
+    game = generate_game(rows=2, columns=3, mine_count=0, seed=4)
+    cells = np.array([
+        [CellState.FLAG, CellState.FLAG, CellState.MINE],
+        [CellState.MINE, CellState.WRONG_FLAG, CellState.EXPLODED_MINE],
+    ])
+    renderer.render_board(game, visible_cells=cells, flag_design="waving", mine_design="circle")
+    assert counts == {"flag": 1, "mine": 1}

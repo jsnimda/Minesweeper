@@ -24,9 +24,7 @@ def _transform(canvas, x, y, size, pitch, scale, sx, sy, flip, dx, dy, rotation)
         canvas.restore()
 
 
-def draw_flag(canvas, x, y, size, style, *, fill=None, ink=None, design=None,
-              base=None, scale=defaults.FLAG_SCALE, sx=defaults.FLAG_SX, sy=defaults.FLAG_SY, flip=defaults.FLAG_FLIP,
-              dx=defaults.FLAG_DX, dy=defaults.FLAG_DY, rotation=defaults.FLAG_ROTATION, pitch=None):
+def resolve_flag(style, *, fill=None, ink=None, design=None, base=None):
     native = design is None
     native_defaults = defaults.NATIVE_FLAG_DEFAULTS.get(style, defaults.NATIVE_FLAG_DEFAULTS["flat"])
     if native:
@@ -51,6 +49,21 @@ def draw_flag(canvas, x, y, size, style, *, fill=None, ink=None, design=None,
         }
     fill = fill or palette["flag_fill"]
     ink = ink or palette["flag_ink"]
+    return {"design": design, "base": base, "fill": fill, "ink": ink}
+
+
+def draw_flag(canvas, x, y, size, style, *, fill=None, ink=None, design=None,
+              base=None, scale=defaults.FLAG_SCALE, sx=defaults.FLAG_SX, sy=defaults.FLAG_SY, flip=defaults.FLAG_FLIP,
+              dx=defaults.FLAG_DX, dy=defaults.FLAG_DY, rotation=defaults.FLAG_ROTATION, pitch=None):
+    resolved = resolve_flag(style, fill=fill, ink=ink, design=design, base=base)
+    _draw_resolved_flag(canvas, x, y, size, **resolved, scale=scale, sx=sx, sy=sy,
+                        flip=flip, dx=dx, dy=dy, rotation=rotation, pitch=pitch)
+
+
+def _draw_resolved_flag(canvas, x, y, size, *, design, base, fill, ink,
+                        scale=defaults.FLAG_SCALE, sx=defaults.FLAG_SX, sy=defaults.FLAG_SY,
+                        flip=defaults.FLAG_FLIP, dx=defaults.FLAG_DX, dy=defaults.FLAG_DY,
+                        rotation=defaults.FLAG_ROTATION, pitch=None):
     with _transform(canvas, x, y, size, size if pitch is None else pitch,
                     scale, sx, sy, flip, dx, dy, rotation):
         if design == 'classic':
@@ -128,9 +141,7 @@ def _google_mine(canvas, x, y, size, body, *, independent=False):
     circle(canvas, x + .43*size, y + .42*size, .07*size, glint)
 
 
-def draw_mine(canvas, x, y, size, style, variant=defaults.MINE_VARIANT, *, body=None, design=None,
-              scale=defaults.MINE_SCALE, sx=defaults.MINE_SX, sy=defaults.MINE_SY, flip=defaults.MINE_FLIP, dx=defaults.MINE_DX, dy=defaults.MINE_DY,
-              rotation=defaults.MINE_ROTATION, pitch=None):
+def resolve_mine(style, variant=defaults.MINE_VARIANT, *, body=None, design=None):
     native = design is None
     if native:
         native_defaults = (defaults.WINDOWS7_FLOWER_MINE_DEFAULTS if style == "windows7" and variant == "flower"
@@ -138,11 +149,30 @@ def draw_mine(canvas, x, y, size, style, variant=defaults.MINE_VARIANT, *, body=
         design = native_defaults["mine_design"]
     if design not in ('classic', 'circle', 'shaded', 'flower', 'cartoon_bomb'):
         raise ValueError(f'Unknown mine design: {design}')
+    return {
+        "design": design,
+        "body": body,
+        "native": native,
+        "classic_body": native_defaults["mine_body"] if native and design == "classic" else "#202020",
+    }
+
+
+def draw_mine(canvas, x, y, size, style, variant=defaults.MINE_VARIANT, *, body=None, design=None,
+              scale=defaults.MINE_SCALE, sx=defaults.MINE_SX, sy=defaults.MINE_SY, flip=defaults.MINE_FLIP, dx=defaults.MINE_DX, dy=defaults.MINE_DY,
+              rotation=defaults.MINE_ROTATION, pitch=None):
+    resolved = resolve_mine(style, variant, body=body, design=design)
+    _draw_resolved_mine(canvas, x, y, size, **resolved, scale=scale, sx=sx, sy=sy,
+                        flip=flip, dx=dx, dy=dy, rotation=rotation, pitch=pitch)
+
+
+def _draw_resolved_mine(canvas, x, y, size, *, design, body, native, classic_body,
+                        scale=defaults.MINE_SCALE, sx=defaults.MINE_SX, sy=defaults.MINE_SY,
+                        flip=defaults.MINE_FLIP, dx=defaults.MINE_DX, dy=defaults.MINE_DY,
+                        rotation=defaults.MINE_ROTATION, pitch=None):
     with _transform(canvas, x, y, size, size if pitch is None else pitch,
                     scale, sx, sy, flip, dx, dy, rotation):
         if design == 'classic':
-            default = native_defaults["mine_body"] if native else "#202020"
-            mine(canvas, 0, 0, size, fill=body or default)
+            mine(canvas, 0, 0, size, fill=body or classic_body)
         elif design == 'circle':
             _google_mine(canvas, 0, 0, size, body, independent=not native)
         elif design == 'shaded':
