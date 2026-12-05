@@ -2,7 +2,14 @@
 
 import numpy as np
 
-from .math import _linear_to_oklab_components, _oklab_to_linear_components
+from .math import _linear_to_oklab_components, _oklab_to_linear_components, srgb_to_linear
+
+
+# A bytes-backed array cannot be made writeable, including through setflags.
+_LINEAR_RGB_LUT = np.frombuffer(
+    np.array([srgb_to_linear((value / 255.0,) * 3)[0] for value in range(256)], dtype=np.float64).tobytes(),
+    dtype=np.float64,
+)
 
 
 def oklch_to_linear(lch):
@@ -28,11 +35,7 @@ def linear_to_quantized(linear):
 
 
 def quantized_properties(rgb):
-    encoded = rgb.astype(np.float64) / 255.0
-    linear = np.empty_like(encoded)
-    low = encoded <= 0.04045
-    linear[low] = encoded[low] / 12.92
-    linear[~low] = ((encoded[~low] + 0.055) / 1.055) ** 2.4
+    linear = _LINEAR_RGB_LUT[rgb]
     lab = np.stack(_linear_to_oklab_components(*linear.T, np.cbrt), axis=-1)
     luminance = 0.2126 * linear[:, 0] + 0.7152 * linear[:, 1] + 0.0722 * linear[:, 2]
     chroma = np.hypot(lab[:, 1], lab[:, 2])

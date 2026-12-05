@@ -76,7 +76,7 @@ class SearchBudget:
     generation_attempts: int = 4096
     search_steps: int = 50000
     pool_retries: int = 3
-    candidate_batch_size: int = 256
+    candidate_batch_size: int = 512
 
 
 @dataclass(frozen=True)
@@ -235,12 +235,10 @@ def _generate_pool(scope, rng, budget, totals):
             budget.candidate_batch_size,
             budget.generation_attempts - attempts,
         )
-        # Draw each sample in the same hue/lightness/chroma order as the scalar generator.
-        samples = []
-        for _ in range(size):
-            hue = (lo + rng.uniform(0, span)) % 360
-            samples.append((rng.uniform(*scope.lightness), rng.uniform(*scope.chroma), hue))
-        lch = np.asarray(samples)
+        lch = rng.random((size, 3))
+        lch[:, 0] = scope.lightness[0] + lch[:, 0] * (scope.lightness[1] - scope.lightness[0])
+        lch[:, 1] = scope.chroma[0] + lch[:, 1] * (scope.chroma[1] - scope.chroma[0])
+        lch[:, 2] = (lo + lch[:, 2] * span) % 360
         attempts += size
         totals["generated"] += size
         linear = _vector.oklch_to_linear(lch)
@@ -275,7 +273,10 @@ def _filter_domain(constraint, candidate, pool, domain, forward):
 def generate_palette(*, seed, scopes, roles, constraints=(), budget=SearchBudget(), instrumentation=False):
     constraints = tuple(constraints)
     _validate(scopes, roles, constraints, budget)
-    rng = random.Random(seed)
+    # Python's seed handling supports None, integers, floats, strings and bytes.
+    seed_rng = random.Random(seed)
+    candidate_rng = np.random.default_rng(seed_rng.getrandbits(128))
+    search_rng = np.random.default_rng(seed_rng.getrandbits(128))
     totals = dict(pool_attempts=0, generated=0, rejected_gamut=0, rejected_scope=0, search_steps=0, backtracks=0)
     times = dict(candidate_seconds=0.0, search_seconds=0.0, validation_seconds=0.0) if instrumentation else {}
     variables = tuple((name, i) for name, role in roles.items() for i in range(role.count))
@@ -292,7 +293,7 @@ def generate_palette(*, seed, scopes, roles, constraints=(), budget=SearchBudget
         totals["pool_attempts"] += 1
         started = perf_counter() if instrumentation else 0.0
         pools = {
-            name: _generate_pool(scopes[name], rng, budget, totals)
+            name: _generate_pool(scopes[name], candidate_rng, budget, totals)
             for name in dict.fromkeys(role.scope for role in roles.values() if role.fixed is None)
         }
         if instrumentation:
@@ -316,8 +317,7 @@ def generate_palette(*, seed, scopes, roles, constraints=(), budget=SearchBudget
             if totals["search_steps"] >= budget.search_steps:
                 return None
             variable = min(remaining, key=lambda v: len(remaining[v]))
-            choices = list(remaining[variable])
-            rng.shuffle(choices)
+            choices = search_rng.permutation(remaining[variable])
             pool = variable_pools[variable]
             for index in choices:
                 if totals["search_steps"] >= budget.search_steps:
