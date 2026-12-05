@@ -28,26 +28,29 @@ def draw_flag(canvas, x, y, size, style, *, fill=None, ink=None, design=None,
               base=None, scale=defaults.FLAG_SCALE, sx=defaults.FLAG_SX, sy=defaults.FLAG_SY, flip=defaults.FLAG_FLIP,
               dx=defaults.FLAG_DX, dy=defaults.FLAG_DY, rotation=defaults.FLAG_ROTATION, pitch=None):
     native = design is None
+    native_defaults = defaults.NATIVE_FLAG_DEFAULTS.get(style, defaults.NATIVE_FLAG_DEFAULTS["flat"])
     if native:
-        design = defaults.NATIVE_FLAG_DESIGNS.get(style, "triangular")
+        design = native_defaults["flag_design"]
     if base is None:
-        base = (defaults.CLASSIC_FLAG_BASE if design == "classic" else
-                defaults.MICROSOFT_NATIVE_FLAG_BASE if native and style == "microsoft" else
-                defaults.MODERN_FLAG_BASE)
-    if design == 'classic':
-        if base not in ('trapezium', 'stepped'):
-            raise ValueError(f'Invalid Classic flag base: {base}')
-        fill = fill or defaults.CLASSIC_FLAG[0]
-        ink = ink or defaults.CLASSIC_FLAG[1]
+        base = native_defaults["flag_base"] if native else ("trapezium" if design == "classic" else "none")
+    if design == "classic":
+        if base not in ("trapezium", "stepped"):
+            raise ValueError(f"Invalid Classic flag base: {base}")
+        palette = native_defaults if native else {
+            "flag_fill": "#e02020",
+            "flag_ink": "#202020",
+        }
     else:
-        if design not in ('triangular', 'rectangular', 'swallowtail', 'waving'):
-            raise ValueError(f'Unknown flag design: {design}')
-        if base not in ('none', 'rounded'):
-            raise ValueError(f'Invalid modern flag base: {base}')
-        palette = (defaults.GOOGLE_FLAG if native and style == 'google' else defaults.MICROSOFT_FLAG if native
-                   else defaults.SWALLOWTAIL_FLAG if design == 'swallowtail' else defaults.WAVING_FLAG if design == 'waving'
-                   else defaults.INDEPENDENT_FLAG)
-        fill, ink = fill or palette[0], ink or palette[1]
+        if design not in ("triangular", "rectangular", "swallowtail", "waving"):
+            raise ValueError(f"Unknown flag design: {design}")
+        if base not in ("none", "rounded"):
+            raise ValueError(f"Invalid modern flag base: {base}")
+        palette = native_defaults if native else {
+            "flag_fill": "#CC2020" if design == "swallowtail" else "#D92525" if design == "waving" else "#C92E36",
+            "flag_ink": "#202020",
+        }
+    fill = fill or palette["flag_fill"]
+    ink = ink or palette["flag_ink"]
     with _transform(canvas, x, y, size, size if pitch is None else pitch,
                     scale, sx, sy, flip, dx, dy, rotation):
         if design == 'classic':
@@ -120,7 +123,7 @@ def _metal_mine(canvas, x, y, size, body):
 
 
 def _google_mine(canvas, x, y, size, body, *, independent=False):
-    circle(canvas, x + size/2, y + size/2, .25*size, body or defaults.GOOGLE_MINE_BODY)
+    circle(canvas, x + size/2, y + size/2, .25*size, body or ("#414141" if independent else defaults.NATIVE_MINE_DEFAULTS["google"]["mine_body"]))
     glint = '#777777' if body is None else (mix(body, '#ffffff', MINE_DECORATIVE_MIX) if independent else mix(body, '#ffffff', .25))
     circle(canvas, x + .43*size, y + .42*size, .07*size, glint)
 
@@ -130,13 +133,15 @@ def draw_mine(canvas, x, y, size, style, variant=defaults.MINE_VARIANT, *, body=
               rotation=defaults.MINE_ROTATION, pitch=None):
     native = design is None
     if native:
-        design = "flower" if style == "windows7" and variant == "flower" else defaults.NATIVE_MINE_DESIGNS.get(style, "classic")
+        native_defaults = (defaults.WINDOWS7_FLOWER_MINE_DEFAULTS if style == "windows7" and variant == "flower"
+                           else defaults.NATIVE_MINE_DEFAULTS.get(style, defaults.NATIVE_MINE_DEFAULTS["classic"]))
+        design = native_defaults["mine_design"]
     if design not in ('classic', 'circle', 'shaded', 'flower', 'cartoon_bomb'):
         raise ValueError(f'Unknown mine design: {design}')
     with _transform(canvas, x, y, size, size if pitch is None else pitch,
                     scale, sx, sy, flip, dx, dy, rotation):
         if design == 'classic':
-            default = defaults.MICROSOFT_MINE_BODY if native and style == 'microsoft' else defaults.CLASSIC_MINE_BODY
+            default = native_defaults["mine_body"] if native else "#202020"
             mine(canvas, 0, 0, size, fill=body or default)
         elif design == 'circle':
             _google_mine(canvas, 0, 0, size, body, independent=not native)

@@ -192,7 +192,7 @@ class GameAppearance(SceneModel):
             raise ValueError(f'Unknown theme {self.theme!r} for {self.style}')
         if self.mine_variant == 'flower' and self.style != 'windows7':
             raise ValueError('Flower variant is only supported by windows7')
-        design = self.flag_design or defaults.NATIVE_FLAG_DESIGNS[self.style]
+        design = self.flag_design or defaults.NATIVE_FLAG_DEFAULTS[self.style]["flag_design"]
         if self.flag_base is not None:
             allowed = ('trapezium', 'stepped') if design == 'classic' else ('none', 'rounded')
             if self.flag_base not in allowed:

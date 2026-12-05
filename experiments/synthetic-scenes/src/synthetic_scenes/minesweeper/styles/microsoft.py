@@ -1,20 +1,20 @@
 """Procedural approximation of Microsoft Minesweeper Modern theme."""
 import skia
 
-from ..defaults import (
-    MICROSOFT_BOARD_BACKGROUND, MICROSOFT_FLAG_DEFAULT, MICROSOFT_REVEALED_DEFAULT,
-    MICROSOFT_THEMES, MICROSOFT_TILE_OUTLINE,
-)
 from ..drawing import color, mix
 from ..microsoft_color import (
     COVERED_RIM_MIX, REVEALED_RIM_MIX, COVERED_EDGE_MIX, REVEALED_EDGE_MIX,
     GAP_MIX, FLAG_TINT_COLOR, FLAG_TINT_MIX, SIDEWALL_MIX,
 )
 
-REVEALED_DEFAULT = MICROSOFT_REVEALED_DEFAULT
-FLAG_DEFAULT = MICROSOFT_FLAG_DEFAULT
+REVEALED_DEFAULT = ("#ffffff", "#aeb4b9")
+FLAG_DEFAULT = ("#ffe78b", "#dca82c", "#59461b")
 
-THEMES = MICROSOFT_THEMES
+THEMES = {
+    "default": ("#8ce4ff", "#379ee7"),
+    "blue": ("#a8ddff", "#507dca"),
+    "warm": ("#ffe0a0", "#c58a43"),
+}
 
 
 def resolve_palette(override):
@@ -35,7 +35,7 @@ def resolve_palette(override):
 
 
 def background_color(*, palette=None):
-    return color(MICROSOFT_BOARD_BACKGROUND if palette is None else palette['gap_background'])
+    return color("#30363c" if palette is None else palette['gap_background'])
 
 
 def _tile(canvas, x, y, s, center, edge, outline, *, draw_outline=True):
@@ -57,7 +57,7 @@ def draw_surface(canvas, x, y, s, opened, row, col, theme, neighbors, *, palette
                  draw_outline=True):
     if palette is None:
         center, edge = REVEALED_DEFAULT if opened else THEMES[theme]
-        outline = MICROSOFT_TILE_OUTLINE
+        outline = "#171b20"
     else:
         role = 'revealed' if opened else 'covered'
         center, edge, outline = (palette[f'{role}_{part}'] for part in ('center', 'rim', 'outline'))
@@ -95,7 +95,7 @@ def draw_elevation_sidewall(canvas, x, y, s, theme, flagged, elevation_ratio, *,
 def draw_elevation_outline(canvas, x, y, s, opened, flagged, elevation_ratio, *, palette=None):
     """Outline the visible tile in unscaled coordinates, after surface and content."""
     if palette is None:
-        outline = '#59461b' if flagged else MICROSOFT_TILE_OUTLINE
+        outline = '#59461b' if flagged else "#171b20"
     else:
         role = 'flag' if flagged else 'revealed' if opened else 'covered'
         outline = palette[f'{role}_outline']

@@ -5,7 +5,7 @@ import math
 import skia
 
 from .fonts import local_font_path, typeface_for
-from .defaults import CLASSIC_FLAG, CLASSIC_FLAG_BASE, CLASSIC_MINE_BODY, FONT_DX, FONT_DY, FONT_SX, FONT_SY
+from .defaults import FONT_DX, FONT_DY, FONT_SX, FONT_SY, NATIVE_FLAG_DEFAULTS, NATIVE_MINE_DEFAULTS
 
 
 def color(value: str):
@@ -101,7 +101,7 @@ def font_text(canvas, value, cx, cy, font, fill, cell_size,
         canvas.restore()
 
 
-def flag(canvas, x, y, s, fill=CLASSIC_FLAG[0], ink=CLASSIC_FLAG[1], *, base=CLASSIC_FLAG_BASE):
+def flag(canvas, x, y, s, fill=NATIVE_FLAG_DEFAULTS["classic"]["flag_fill"], ink=NATIVE_FLAG_DEFAULTS["classic"]["flag_ink"], *, base=NATIVE_FLAG_DEFAULTS["classic"]["flag_base"]):
     pole = [(x + .53*s, y + .22*s), (x + .53*s, y + .77*s)]
     banner = [
         (x + .53*s, y + .19*s),
@@ -128,7 +128,7 @@ def flag(canvas, x, y, s, fill=CLASSIC_FLAG[0], ink=CLASSIC_FLAG[1], *, base=CLA
     polygon(canvas, base, ink)
 
 
-def mine(canvas, x, y, s, fill=CLASSIC_MINE_BODY):
+def mine(canvas, x, y, s, fill=NATIVE_MINE_DEFAULTS["classic"]["mine_body"]):
     cx = x + s / 2
     cy = y + s / 2
 

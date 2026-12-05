@@ -4,7 +4,7 @@ import math
 import skia
 
 from ..drawing import color, rect
-from ..defaults import MICROSOFT_REGION_BACKGROUND, REGION_PADDING_SCALE, ZOOM
+from ..defaults import REGION_PADDING_SCALE, ZOOM
 from ..geometry import cell_gap, scaled_measurement
 from . import box
 from .backgrounds import resolve_background
@@ -62,7 +62,10 @@ def layout(grid_size, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elaps
 
 def _draw_ambient(canvas, width, height, region_background=None):
     colors = (resolve_background("microsoft", region_background) if region_background is not None else
-              MICROSOFT_REGION_BACKGROUND)
+              {
+                  "center": "#424B5C",
+                  "edge": "#262A35",
+              })
     shader = skia.GradientShader.MakeRadial(
         skia.Point(.30 * width, .20 * height), .90 * max(width, height),
         [color(colors["center"]), color(colors["edge"])], [0.0, 1.0],

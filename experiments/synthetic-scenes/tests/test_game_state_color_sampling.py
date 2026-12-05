@@ -7,9 +7,7 @@ import pytest
 
 from synthetic_scenes.minesweeper.colors import limit_foreground_luminance
 from synthetic_scenes.minesweeper.color_palettes import DARK_COLORS, LIGHT_COLORS
-from synthetic_scenes.minesweeper.defaults import (
-    DIGIT_COLORS, FLAT_COLORS, GOOGLE_COLORS, MICROSOFT_COLORS, ROUNDED_COLORS,
-)
+from synthetic_scenes.minesweeper.defaults import NATIVE_DIGIT_PALETTES
 from synthetic_scenes.sampling.minesweeper.game_state_color_sampling import (
     CONVENTIONAL_QUESTION_MARK_COLORS, LIGHT_CONVENTIONAL_QUESTION_MARK_COLORS,
     QUESTION_MARK_COLOR_MODE_WEIGHTS, sample_question_mark_color,
@@ -19,7 +17,7 @@ from synthetic_scenes.sampling.minesweeper.game_state_color_sampling import (
 def test_question_mark_constants():
     assert QUESTION_MARK_COLOR_MODE_WEIGHTS == {'conventional': .5, 'custom': .5}
     assert CONVENTIONAL_QUESTION_MARK_COLORS == (
-        DIGIT_COLORS[6], MICROSOFT_COLORS[6], GOOGLE_COLORS[6], FLAT_COLORS[6], ROUNDED_COLORS[6],
+        NATIVE_DIGIT_PALETTES["classic"][6], NATIVE_DIGIT_PALETTES["microsoft"][6], NATIVE_DIGIT_PALETTES["google"][6], NATIVE_DIGIT_PALETTES["flat"][6], NATIVE_DIGIT_PALETTES["rounded"][6],
     )
     assert CONVENTIONAL_QUESTION_MARK_COLORS == ("#000000", "#303030", "#424242", "#252525", "#40566b")
     assert LIGHT_CONVENTIONAL_QUESTION_MARK_COLORS == ('#ffffff', '#eeeeee', '#dcdcdc')
@@ -117,7 +115,6 @@ def test_unmodified_default_and_custom_digit_seven_fallback(style, monkeypatch):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper import renderer
     from synthetic_scenes.minesweeper.board import CellState, generate_game
-    from synthetic_scenes.minesweeper.defaults import STYLE_PALETTES
 
     game = generate_game(rows=1, columns=2, mine_count=0, seed=42)
     cells = np.array([[CellState.HIDDEN, CellState.QUESTION_MARK]])
@@ -130,7 +127,7 @@ def test_unmodified_default_and_custom_digit_seven_fallback(style, monkeypatch):
     baseline, before = renderer.render_board(game, style=style, visible_cells=cells)
     unchanged, after = renderer.render_board(game, style=style, visible_cells=cells, palette_override=None)
     assert baseline.tobytes() == unchanged.tobytes() and before == after
-    assert inks == [STYLE_PALETTES.get(style, DIGIT_COLORS)[6]] * 2
+    assert inks == [NATIVE_DIGIT_PALETTES[style][6]] * 2
     inks.clear()
     renderer.render_board(game, style=style, visible_cells=cells, digit_palette=['#123456'] * 8)
     assert inks == ['#123456']

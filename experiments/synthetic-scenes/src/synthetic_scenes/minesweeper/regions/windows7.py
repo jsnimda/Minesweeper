@@ -5,7 +5,7 @@ import skia
 
 from ..drawing import color, font_for, text
 from ..drawing import rect
-from ..defaults import REGION_PADDING_SCALE, WINDOWS7_REGION_BACKGROUNDS, WINDOWS7_REGION_FRAMES, ZOOM
+from ..defaults import REGION_PADDING_SCALE, ZOOM
 from ..geometry import scaled_measurement
 from . import box, digit_slots
 from .backgrounds import resolve_background
@@ -60,8 +60,14 @@ def _draw_display(canvas, bounds, value, theme):
 
 
 
-_BACKGROUND_COLORS = WINDOWS7_REGION_BACKGROUNDS
-_FRAME_COLORS = WINDOWS7_REGION_FRAMES
+_BACKGROUND_COLORS = {
+    "blue": ("#D4DFE6", "#C2CFDB", "#B6C4D4"),
+    "green": ("#D9E5D7", "#C8D8C5", "#B8CBB5"),
+}
+_FRAME_COLORS = {
+    "blue": ("#BAC8D5", "#52677E", "#172C49"),
+    "green": ("#C0CEC0", "#607760", "#263D2C"),
+}
 
 
 def _draw_background(canvas, width, height, theme, custom=None):

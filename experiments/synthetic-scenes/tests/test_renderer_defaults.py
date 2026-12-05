@@ -74,22 +74,16 @@ def test_general_and_transform_defaults_match_schema_and_renderer():
 
 
 def test_native_symbol_defaults_remain_distinct():
-    assert defaults.NATIVE_FLAG_DESIGNS["microsoft"] == "triangular"
-    assert defaults.MICROSOFT_NATIVE_FLAG_BASE != defaults.MODERN_FLAG_BASE
-    assert defaults.NATIVE_MINE_DESIGNS["windows7"] == "shaded"
-
-
-def test_native_palettes_and_mine_references_are_shared():
-    from synthetic_scenes.minesweeper.mine_colors import shaded_mine_colors
-    from synthetic_scenes.minesweeper.styles import google, microsoft
-
-    for module, name in ((classic_style, "CLASSIC_THEMES"), (flat, "FLAT_THEMES"),
-                         (google, "GOOGLE_THEMES"), (microsoft, "MICROSOFT_THEMES"),
-                         (rounded_style, "ROUNDED_THEMES"), (windows7_style, "WINDOWS7_THEMES")):
-        assert module.THEMES is getattr(defaults, name)
-    assert defaults.WINDOWS7_THEMES["blue"] is defaults.WINDOWS7_THEMES["default"]
-    assert defaults.METAL_MINE_BODY == "#a0a8ae"
-    assert shaded_mine_colors(None)[1][1] == defaults.SHADED_MINE_REFERENCE_BODY == "#8998a8"
+    flag = defaults.NATIVE_FLAG_DEFAULTS["microsoft"]
+    assert flag == {
+        "flag_design": "triangular",
+        "flag_base": "rounded",
+        "flag_fill": "#c82738",
+        "flag_ink": "#343b44",
+    }
+    assert defaults.NATIVE_MINE_DEFAULTS["windows7"]["mine_design"] == "shaded"
+    assert defaults.WINDOWS7_FLOWER_MINE_DEFAULTS["mine_design"] == "flower"
+    assert defaults.NATIVE_DIGIT_PALETTES["windows7"] == defaults.NATIVE_DIGIT_PALETTES["classic"]
 
 
 def test_region_layouts_share_zoom_default():

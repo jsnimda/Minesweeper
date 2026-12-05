@@ -1,6 +1,5 @@
 """Shared explicit mine colors and existing conventional body references."""
 
-from . import defaults
 from .colors import mix_rgb
 
 
@@ -11,7 +10,7 @@ FLOWER_PETAL_EDGE_MIX = 0.22
 
 def shaded_mine_colors(body: str | None) -> tuple[str, tuple[str, str, str, str]]:
     """Shift the silver-blue reference palette by the configured body color."""
-    reference_body = defaults.SHADED_MINE_REFERENCE_BODY
+    reference_body = "#8998a8"
     references = ('#65717e', '#c9d5df', reference_body, '#475564', '#252f3a')
     if body is None:
         return references[0], references[1:]

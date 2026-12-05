@@ -8,9 +8,7 @@ import pytest
 from synthetic_scenes.sampling.minesweeper import digit_color_sampling as sampling
 from synthetic_scenes.minesweeper.board import generate_game
 from synthetic_scenes.minesweeper.colors import limit_foreground_luminance, relative_luminance
-from synthetic_scenes.minesweeper.defaults import (
-    DIGIT_COLORS, FLAT_COLORS, GOOGLE_COLORS, MICROSOFT_COLORS, ROUNDED_COLORS,
-)
+from synthetic_scenes.minesweeper.defaults import NATIVE_DIGIT_PALETTES
 from synthetic_scenes.minesweeper.digit_palettes import builtin_digit_palette
 from synthetic_scenes.minesweeper.renderer import STYLES, render_board
 from synthetic_scenes.schema import GameAppearance
@@ -27,9 +25,9 @@ class BranchRandom:
 
 
 @pytest.mark.parametrize("style,expected", [
-    ("classic", DIGIT_COLORS), ("windows7", DIGIT_COLORS),
-    ("microsoft", MICROSOFT_COLORS), ("google", GOOGLE_COLORS),
-    ("flat", FLAT_COLORS), ("rounded", ROUNDED_COLORS),
+    ("classic", NATIVE_DIGIT_PALETTES["classic"]), ("windows7", NATIVE_DIGIT_PALETTES["classic"]),
+    ("microsoft", NATIVE_DIGIT_PALETTES["microsoft"]), ("google", NATIVE_DIGIT_PALETTES["google"]),
+    ("flat", NATIVE_DIGIT_PALETTES["flat"]), ("rounded", NATIVE_DIGIT_PALETTES["rounded"]),
 ])
 def test_authoritative_palette(style, expected):
     assert builtin_digit_palette(style) is expected
@@ -134,7 +132,7 @@ def test_windows7_theme_digit_colors_unchanged():
     cells = np.arange(1, 9).reshape(1, 8)
     for theme in ("default", "blue", "green"):
         _, meta = render_board(game, style="windows7", theme=theme, visible_cells=cells)
-        assert meta["style_parameters"]["digit_palette"] == list(DIGIT_COLORS)
+        assert meta["style_parameters"]["digit_palette"] == list(NATIVE_DIGIT_PALETTES["classic"])
 
 
 @pytest.mark.parametrize("mode", ["conventional", "monochrome", "multicolor"])

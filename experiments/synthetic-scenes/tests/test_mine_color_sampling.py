@@ -10,7 +10,7 @@ from synthetic_scenes.sampling.minesweeper.mine_color_sampling import (
     MINE_COLOR_MODE_WEIGHTS, DARK_CONVENTIONAL_MINE_COLORS, LIGHT_CONVENTIONAL_MINE_COLORS,
     MINE_DESIGNS, sample_mine_color,
 )
-from synthetic_scenes.minesweeper.defaults import CONVENTIONAL_MINE_COLORS
+from synthetic_scenes.sampling.minesweeper.mine_color_sampling import CONVENTIONAL_MINE_COLORS
 from synthetic_scenes.minesweeper.mine_colors import MINE_DECORATIVE_MIX, shaded_mine_colors, flower_petal_edge
 
 

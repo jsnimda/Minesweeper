@@ -6,14 +6,16 @@ from synthetic_scenes.minesweeper.colors import foreground_colors, limit_foregro
 from .color_sampling import _weighted_choice
 from synthetic_scenes.minesweeper.color_palettes import LIGHT_COLORS
 from .color_perturbation import perturb_color
-from synthetic_scenes.minesweeper.defaults import DIGIT_COLORS, FLAT_COLORS, GOOGLE_COLORS, MICROSOFT_COLORS, ROUNDED_COLORS
+from synthetic_scenes.minesweeper.defaults import NATIVE_DIGIT_PALETTES
 
 
 QUESTION_MARK_COLOR_MODE_WEIGHTS = {'conventional': 0.50, 'custom': 0.50}
 
 # The renderer falls back to digit 7 of its selected digit palette.
 CONVENTIONAL_QUESTION_MARK_COLORS = tuple(dict.fromkeys((
-    DIGIT_COLORS[6], MICROSOFT_COLORS[6], GOOGLE_COLORS[6], FLAT_COLORS[6], ROUNDED_COLORS[6],
+    NATIVE_DIGIT_PALETTES["classic"][6], NATIVE_DIGIT_PALETTES["microsoft"][6],
+    NATIVE_DIGIT_PALETTES["google"][6], NATIVE_DIGIT_PALETTES["flat"][6],
+    NATIVE_DIGIT_PALETTES["rounded"][6],
 )))
 LIGHT_CONVENTIONAL_QUESTION_MARK_COLORS = ('#ffffff', '#eeeeee', '#dcdcdc')
 

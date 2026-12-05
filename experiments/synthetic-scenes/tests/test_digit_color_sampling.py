@@ -12,9 +12,7 @@ from synthetic_scenes.sampling.minesweeper.digit_color_sampling import (
     sample_digit_palette,
     sample_conventional_digit_palette, sample_monochrome_digit_palette, sample_multicolor_digit_palette,
 )
-from synthetic_scenes.minesweeper.defaults import (
-    DIGIT_COLORS, FLAT_COLORS, GOOGLE_COLORS, MICROSOFT_COLORS, ROUNDED_COLORS,
-)
+from synthetic_scenes.minesweeper.defaults import NATIVE_DIGIT_PALETTES
 
 
 def test_foreground_selection_uses_relative_luminance(monkeypatch):
@@ -34,11 +32,11 @@ def test_foreground_selection_uses_relative_luminance(monkeypatch):
 
 def test_curated_palettes_and_renderer_defaults():
     assert DIGIT_COLOR_MODE_WEIGHTS == {'conventional': .4, 'monochrome': .3, 'multicolor': .3}
-    assert DIGIT_COLORS == ('#0000ff', '#008000', '#ff0000', '#000080', '#800000', '#008080', '#000000', '#808080')
-    assert MICROSOFT_COLORS == ('#009db8', '#698323', '#b82759', '#2858a9', '#9e352b', '#007e80', '#303030', '#777777')
-    assert GOOGLE_COLORS == ('#1976d2', '#388e3c', '#d32f2f', '#7b1fa2', '#ff8f00', '#00838f', '#424242', '#616161')
-    assert FLAT_COLORS == ("#245bb5", "#287d3c", "#c43131", "#59419b", "#98461e", "#187b81", "#252525", "#626262")
-    assert ROUNDED_COLORS == ("#4275b8", "#45945c", "#d95555", "#8060ad", "#c17c38", "#32949b", "#40566b", "#788898")
+    assert NATIVE_DIGIT_PALETTES["classic"] == ('#0000ff', '#008000', '#ff0000', '#000080', '#800000', '#008080', '#000000', '#808080')
+    assert NATIVE_DIGIT_PALETTES["microsoft"] == ('#009db8', '#698323', '#b82759', '#2858a9', '#9e352b', '#007e80', '#303030', '#777777')
+    assert NATIVE_DIGIT_PALETTES["google"] == ('#1976d2', '#388e3c', '#d32f2f', '#7b1fa2', '#ff8f00', '#00838f', '#424242', '#616161')
+    assert NATIVE_DIGIT_PALETTES["flat"] == ("#245bb5", "#287d3c", "#c43131", "#59419b", "#98461e", "#187b81", "#252525", "#626262")
+    assert NATIVE_DIGIT_PALETTES["rounded"] == ("#4275b8", "#45945c", "#d95555", "#8060ad", "#c17c38", "#32949b", "#40566b", "#788898")
     for group in (DARK_CONVENTIONAL_DIGIT_PALETTES, LIGHT_CONVENTIONAL_DIGIT_PALETTES):
         assert len(group) == 3 and len(set(group)) == 3
         assert all(len(palette) == 8 for palette in group)

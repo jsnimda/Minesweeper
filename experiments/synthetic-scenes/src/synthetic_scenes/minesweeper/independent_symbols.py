@@ -4,7 +4,7 @@ import math
 
 import skia
 
-from .defaults import CARTOON_MINE_ACCENT, CARTOON_MINE_BODY, FLOWER_MINE_BODY
+from .defaults import WINDOWS7_FLOWER_MINE_DEFAULTS
 
 from .drawing import circle, color, line, mix, rounded_rect
 from .mine_colors import MINE_DECORATIVE_MIX, flower_petal_edge
@@ -14,7 +14,7 @@ _FLOWER_RADIUS = .39
 
 def draw_flower(canvas, x, y, size, body):
     cx, cy = x + size/2, y + size/2
-    petal = color(FLOWER_MINE_BODY if body is None else body)
+    petal = color(WINDOWS7_FLOWER_MINE_DEFAULTS["mine_body"] if body is None else body)
     edge = '#c8d3db' if body is None else flower_petal_edge(body)
     for index in range(8):
         angle = index * math.tau / 8
@@ -36,17 +36,17 @@ def draw_cartoon_bomb(canvas, x, y, size, body):
     try:
         canvas.translate(x, y)
         canvas.scale(size / 96, size / 96)
-        circle(canvas, 43, 54, 25, body or CARTOON_MINE_BODY)
+        circle(canvas, 43, 54, 25, body or "#222222")
         canvas.save()
         canvas.translate(54, 30)
         canvas.rotate(25)
         canvas.translate(-54, -30)
-        rounded_rect(canvas, 48, 25, 13, 9, 2, body or CARTOON_MINE_ACCENT)
+        rounded_rect(canvas, 48, 25, 13, 9, 2, body or "#333333")
         canvas.restore()
         fuse = skia.Path()
         fuse.moveTo(56, 27)
         fuse.quadTo(65, 10, 76, 22)
-        paint = skia.Paint(Color=color(body or CARTOON_MINE_ACCENT), AntiAlias=True,
+        paint = skia.Paint(Color=color(body or "#333333"), AntiAlias=True,
                            Style=skia.Paint.kStroke_Style, StrokeWidth=4,
                            StrokeCap=skia.Paint.kRound_Cap, StrokeJoin=skia.Paint.kRound_Join)
         canvas.drawPath(fuse, paint)
