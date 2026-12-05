@@ -118,3 +118,24 @@ def test_explicit_flower_preserves_non_windows7_variant_metadata(style):
     _, metadata = renderer.render_board(game, style=style, mine_design="flower")
     assert metadata["style_parameters"]["mine_variant"] == "classic"
     assert metadata["style_parameters"]["mine_design"] == "flower"
+
+
+@pytest.mark.parametrize("style", ["classic", "windows7", "microsoft", "google", "flat", "rounded"])
+@pytest.mark.usefixtures("prepared_fonts")
+def test_surface_dispatch_only_measures_windows7_opened_neighbors(monkeypatch, style):
+    game = generate_game(rows=1, columns=2, mine_count=0, seed=7)
+    cells = np.array([[CellState.HIDDEN, 0]])
+    calls = []
+    original = renderer._neighbors
+
+    def neighbors(opened, row, col):
+        calls.append((row, col))
+        return original(opened, row, col)
+
+    monkeypatch.setattr(renderer, "_neighbors", neighbors)
+    renderer.render_board(game, style=style, visible_cells=cells)
+    assert calls == ([(0, 1)] if style == "windows7" else [])
+    if style == "windows7":
+        calls.clear()
+        renderer.render_board(game, style=style, visible_cells=cells, windows7_covered_shadow=False)
+        assert calls == []

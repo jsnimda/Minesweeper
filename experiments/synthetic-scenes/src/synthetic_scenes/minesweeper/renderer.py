@@ -325,13 +325,32 @@ def render_board(
         or (style == "windows7" and (cells == CellState.FLAG).any())
     )
     elevate = style == 'microsoft' and microsoft_elevation
+    surface_options = {"palette": surface_palette}
+    if style == "classic":
+        surface_options.update(
+            bevel_ratio=classic_bevel_ratio,
+            border_ratio=classic_border_ratio,
+            border_orientation=classic_border_orientation,
+        )
+    elif style == "windows7":
+        surface_options.update(
+            rows=rows, columns=columns, covered_shadow=windows7_covered_shadow,
+            lighting_style=windows7_lighting_style, highlight_multipliers=windows7_highlights,
+        )
+    elif style == "microsoft":
+        surface_options["draw_outline"] = not elevate
+    elif style == "flat":
+        surface_options["border_ratio"] = flat_border_ratio
+    elif style == "rounded":
+        surface_options["radius_ratio"] = rounded_radius_ratio
     for row in range(rows):
         for col in range(columns):
             x = col*pitch
             y = row*pitch
             state = int(cells[row, col])
             is_open = bool(opened[row, col])
-            neighbors = _neighbors(opened, row, col)
+            neighbors = (_neighbors(opened, row, col)
+                         if style == "windows7" and is_open and windows7_covered_shadow else {})
 
             if elevate and not is_open:
                 microsoft.draw_elevation_sidewall(
@@ -341,29 +360,9 @@ def render_board(
             transform = (_elevated_cell(canvas, x, y, size, microsoft_elevation_ratio, is_open)
                          if elevate else nullcontext())
             with transform:
-                if style == 'classic':
-                    classic.draw_surface(
-                        canvas, x, y, size, is_open, row, col, theme, neighbors,
-                        palette=surface_palette, bevel_ratio=classic_bevel_ratio,
-                        border_ratio=classic_border_ratio, border_orientation=classic_border_orientation,
-                    )
-                elif style == 'windows7':
-                    windows7.draw_surface(
-                        canvas, x, y, size, is_open, row, col, theme, neighbors, palette=surface_palette,
-                        rows=rows, columns=columns, covered_shadow=windows7_covered_shadow,
-                        lighting_style=windows7_lighting_style, highlight_multipliers=windows7_highlights,
-                    )
-                elif style == 'microsoft':
-                    microsoft.draw_surface(canvas, x, y, size, is_open, row, col, theme, neighbors,
-                                           palette=surface_palette, draw_outline=not elevate)
-                elif style == 'flat':
-                    flat.draw_surface(canvas, x, y, size, is_open, row, col, theme, neighbors,
-                                      palette=surface_palette, border_ratio=flat_border_ratio)
-                elif style == 'rounded':
-                    rounded.draw_surface(canvas, x, y, size, is_open, row, col, theme, neighbors,
-                                         palette=surface_palette, radius_ratio=rounded_radius_ratio)
-                else:
-                    module.draw_surface(canvas, x, y, size, is_open, row, col, theme, neighbors, palette=surface_palette)
+                module.draw_surface(
+                    canvas, x, y, size, is_open, row, col, theme, neighbors, **surface_options,
+                )
                 if (style == 'google' and google_boundary_mode != 'none' and
                         is_open == (google_boundary_mode == 'revealed')):
                     google.draw_boundary(canvas, x, y, size, theme, opened, row, col,
