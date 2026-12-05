@@ -1,0 +1,26 @@
+"""Composed appearance sampling policy."""
+from collections.abc import Mapping
+from copy import deepcopy
+from dataclasses import dataclass, field
+
+from synthetic_scenes.sampling_next.policies.appearance.color import ColorPolicy
+from synthetic_scenes.sampling_next.policies.appearance.style import StylePolicy
+from synthetic_scenes.sampling_next.policies.appearance.surface import SurfacePolicy
+
+
+@dataclass(frozen=True)
+class AppearancePolicy:
+    style: StylePolicy = field(default_factory=StylePolicy)
+    surface: SurfacePolicy = field(default_factory=SurfacePolicy)
+    color: ColorPolicy = field(default_factory=ColorPolicy)
+
+    def __post_init__(self):
+        for name, cls in (("style", StylePolicy), ("surface", SurfacePolicy), ("color", ColorPolicy)):
+            value = getattr(self, name)
+            if isinstance(value, Mapping):
+                value = cls(**value)
+            elif isinstance(value, cls):
+                value = deepcopy(value)
+            else:
+                raise ValueError(f"Invalid {name} policy")
+            object.__setattr__(self, name, value)

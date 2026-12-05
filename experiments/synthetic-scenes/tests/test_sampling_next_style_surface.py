@@ -8,7 +8,12 @@ from synthetic_scenes.sampling_next.appearance.surface import sample_surface
 from synthetic_scenes.sampling_next.constants.appearance import style as style_policy
 from synthetic_scenes.sampling_next.constants.appearance import surface as policy
 from synthetic_scenes.schema import GameAppearance
+from synthetic_scenes.sampling_next.policies.appearance.style import StylePolicy
+from synthetic_scenes.sampling_next.policies.appearance.surface import SurfacePolicy
 
+
+STYLE_POLICY = StylePolicy()
+SURFACE_POLICY = SurfacePolicy()
 
 FIELDS = {
     "classic": {"classic_bevel_ratio", "classic_border_ratio", "classic_border_orientation"},
@@ -34,11 +39,11 @@ RANGES = {
 def test_surface_modes_and_schema(style):
     rng = Random(42)
     before = rng.getstate()
-    assert sample_surface(rng, style=style, mode="default") == {}
+    assert sample_surface(rng, style=style, mode="default", policy=SURFACE_POLICY) == {}
     assert rng.getstate() == before
     seen = set()
     for _ in range(500):
-        values = sample_surface(rng, style=style, mode="mixed")
+        values = sample_surface(rng, style=style, mode="mixed", policy=SURFACE_POLICY)
         assert values.keys() <= FIELDS[style]
         assert "mine_variant" not in values
         assert "microsoft_elevation_ratio" not in values or values["microsoft_elevation"]
@@ -52,7 +57,7 @@ def test_surface_modes_and_schema(style):
 
 def test_style_distributions_and_independence():
     rng = Random(31415)
-    samples = [sample_style(rng) for _ in range(20000)]
+    samples = [sample_style(rng, policy=STYLE_POLICY) for _ in range(20000)]
     modes = Counter(item["mode"] for item in samples)
     styles = Counter(item["style"] for item in samples)
     assert abs(modes["default"] / len(samples) - .15) < .02
@@ -69,7 +74,7 @@ def test_style_distributions_and_independence():
 
 def test_surface_distributions():
     rng = Random(123)
-    samples = {style: [sample_surface(rng, style=style, mode="mixed") for _ in range(10000)] for style in FIELDS}
+    samples = {style: [sample_surface(rng, style=style, mode="mixed", policy=SURFACE_POLICY) for _ in range(10000)] for style in FIELDS}
     for style, fields in FIELDS.items():
         for field in fields & RANGES.keys() - {"microsoft_elevation_ratio"}:
             assert abs(sum(field in item for item in samples[style]) / 10000 - .5) < .025
@@ -91,11 +96,11 @@ def test_surface_distributions():
 def test_reproducibility_and_invalid_inputs():
     def draw(seed):
         rng = Random(seed)
-        return [(selection := sample_style(rng), sample_surface(rng, style=selection["style"], mode=selection["mode"])) for _ in range(100)]
+        return [(selection := sample_style(rng, policy=STYLE_POLICY), sample_surface(rng, style=selection["style"], mode=selection["mode"], policy=SURFACE_POLICY)) for _ in range(100)]
 
     assert draw(9) == draw(9)
     assert draw(9) != draw(10)
     with pytest.raises(ValueError):
-        sample_surface(Random(1), style="unknown", mode="default")
+        sample_surface(Random(1), style="unknown", mode="default", policy=SURFACE_POLICY)
     with pytest.raises(ValueError):
-        sample_surface(Random(1), style="classic", mode="unknown")
+        sample_surface(Random(1), style="classic", mode="unknown", policy=SURFACE_POLICY)

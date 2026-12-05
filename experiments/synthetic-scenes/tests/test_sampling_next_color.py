@@ -14,11 +14,12 @@ from synthetic_scenes.color.palette import (
 )
 from synthetic_scenes.sampling_next.appearance import color
 from synthetic_scenes.sampling_next.constants.appearance import color as defaults
+from synthetic_scenes.sampling_next.policies.appearance.color import ColorPolicy
 
 
 @pytest.mark.parametrize("mode", ["light", "dark"])
 def test_complete_palette_constraints_and_scopes(mode):
-    result = color.sample_color_palette(
+    result = color.sample_color_palette(policy=ColorPolicy(),
         rng=Random(42),
         style="classic",
         mode=mode,
@@ -53,7 +54,7 @@ def test_complete_palette_constraints_and_scopes(mode):
         measurement.passed and measurement.value >= defaults.MIN_FOREGROUND_CONTRAST
         for measurement in cross_measurements.values()
     )
-    scopes = color.build_color_scopes(mode=mode, colorfulness="neutral")
+    scopes = color.build_color_scopes(mode=mode, colorfulness="neutral", policy=ColorPolicy())
     for role, colors in result.colors.items():
         scope = scopes["surface" if role in ("background", "covered", "revealed") else "foreground"]
         assert all(scope_contains(scope, rgb) for rgb in colors)
@@ -67,8 +68,8 @@ def test_complete_palette_constraints_and_scopes(mode):
 def test_deterministic_sampling_and_preserved_defaults():
     original_distribution = deepcopy(defaults.SURFACE_COLORFULNESS_DISTRIBUTION)
     original_ranges = deepcopy(defaults.SURFACE_LIGHTNESS_RANGES)
-    first = color.sample_color_palette(rng=Random(7), style="flat", mode="light")
-    second = color.sample_color_palette(rng=Random(7), style="flat", mode="light")
+    first = color.sample_color_palette(policy=ColorPolicy(), rng=Random(7), style="flat", mode="light")
+    second = color.sample_color_palette(policy=ColorPolicy(), rng=Random(7), style="flat", mode="light")
     assert first == second
     assert defaults.SURFACE_COLORFULNESS_DISTRIBUTION == original_distribution
     assert defaults.SURFACE_LIGHTNESS_RANGES == original_ranges
@@ -100,17 +101,19 @@ def test_overrides_and_single_generator_call(monkeypatch):
         style="windows7",
         mode="dark",
         colorfulness="custom",
-        budget=budget,
-        surface_colorfulness_distribution=custom_distribution,
-        surface_lightness_ranges={"dark": (0.1, 0.4)},
-        foreground_lightness_range=(0.2, 0.9),
-        foreground_chroma_range=(0.01, 0.2),
-        hue_range=(10.0, 200.0),
-        min_background_surface_contrast=1.1,
-        min_surface_contrast=1.2,
-        min_foreground_contrast=1.3,
-        min_background_revealed_contrast=1.4,
-        min_digit_distance=0.05,
+        policy=ColorPolicy(
+            budget=budget,
+            surface_colorfulness_distribution=custom_distribution,
+            surface_lightness_ranges={"light": (0.55, 1.0), "dark": (0.1, 0.4)},
+            foreground_lightness_range=(0.2, 0.9),
+            foreground_chroma_range=(0.01, 0.2),
+            hue_range=(10.0, 200.0),
+            min_background_surface_contrast=1.1,
+            min_surface_contrast=1.2,
+            min_foreground_contrast=1.3,
+            min_background_revealed_contrast=1.4,
+            min_digit_distance=0.05,
+        ),
     )
     assert len(calls) == 1
     call = calls[0]
@@ -146,15 +149,15 @@ def test_policy_selection_and_failure_propagation(monkeypatch):
 
     monkeypatch.setattr(color, "generate_palette", fail)
     distribution = {
-        "off": {"weight": 0, "max_chroma": {"light": 0.01}},
-        "chosen": {"weight": 3, "max_chroma": {"light": 0.07}},
+        "off": {"weight": 0, "max_chroma": {"light": 0.01, "dark": 0.01}},
+        "chosen": {"weight": 3, "max_chroma": {"light": 0.07, "dark": 0.07}},
     }
     with pytest.raises(SearchExhausted) as caught:
         color.sample_color_palette(
             rng=Random(3),
             style="google",
             mode="light",
-            surface_colorfulness_distribution=distribution,
+            policy=ColorPolicy(surface_colorfulness_distribution=distribution),
         )
     assert caught.value is failure
     assert len(calls) == 1
@@ -170,7 +173,7 @@ def test_style_validation_and_default_parameters(style, monkeypatch):
         return SimpleNamespace(colors={}, measurements=(), diagnostics=Diagnostics(1, 0, 0, 0, 0, 0))
 
     monkeypatch.setattr(color, "generate_palette", fake_generate)
-    result = color.sample_color_palette(
+    result = color.sample_color_palette(policy=ColorPolicy(),
         rng=Random(0),
         style=style,
         mode="light",
@@ -189,13 +192,13 @@ def test_style_validation_and_default_parameters(style, monkeypatch):
 
 def test_invalid_options_are_rejected():
     with pytest.raises(ValueError):
-        color.sample_color_palette(rng=Random(0), style="unknown", mode="light")
+        color.sample_color_palette(policy=ColorPolicy(), rng=Random(0), style="unknown", mode="light")
     with pytest.raises(ValueError):
-        color.sample_color_palette(rng=Random(0), style="classic", mode="unknown")
+        color.sample_color_palette(policy=ColorPolicy(), rng=Random(0), style="classic", mode="unknown")
     with pytest.raises(ValueError):
-        color.sample_color_palette(rng=Random(0), style="classic", mode="light", colorfulness="unknown")
+        color.sample_color_palette(policy=ColorPolicy(), rng=Random(0), style="classic", mode="light", colorfulness="unknown")
     with pytest.raises(ValueError):
-        color.sample_color_palette(rng=Random(0), style="classic", mode="light", surface_colorfulness_distribution={})
+        ColorPolicy(surface_colorfulness_distribution={})
 
 
 def test_mixed_default_search_budget(monkeypatch):
@@ -206,7 +209,7 @@ def test_mixed_default_search_budget(monkeypatch):
         return SimpleNamespace(colors={}, measurements=(), diagnostics=Diagnostics(1, 0, 0, 0, 0, 0))
 
     monkeypatch.setattr(color, "generate_palette", fake_generate)
-    color.sample_color_palette(rng=Random(0), style="classic", mode="light", colorfulness="neutral")
+    color.sample_color_palette(policy=ColorPolicy(), rng=Random(0), style="classic", mode="light", colorfulness="neutral")
     assert calls[0]["budget"] == SearchBudget(
         candidate_pool_size=64,
         candidate_batch_size=256,

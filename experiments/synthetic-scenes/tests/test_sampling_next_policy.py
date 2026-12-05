@@ -1,0 +1,112 @@
+from dataclasses import asdict
+import json
+from random import Random
+from types import SimpleNamespace
+
+import pytest
+
+from synthetic_scenes.color.palette import Diagnostics, SearchBudget
+from synthetic_scenes.sampling_next.appearance import color
+from synthetic_scenes.sampling_next.appearance.style import sample_style
+from synthetic_scenes.sampling_next.appearance.surface import sample_surface
+from synthetic_scenes.sampling_next.constants.appearance import color as defaults
+from synthetic_scenes.sampling_next.policies.appearance.policy import AppearancePolicy
+from synthetic_scenes.sampling_next.policies.appearance.color import ColorPolicy
+from synthetic_scenes.sampling_next.policies.appearance.style import StylePolicy
+from synthetic_scenes.sampling_next.policies.appearance.surface import SurfacePolicy
+
+
+def test_defaults_and_independent_copies():
+    first, second = AppearancePolicy(), AppearancePolicy()
+    assert first.color.budget == SearchBudget(candidate_pool_size=64, candidate_batch_size=256,
+                                               generation_attempts=4096, search_steps=500, pool_retries=3)
+    assert first.color.color_mode_weights == defaults.COLOR_MODE_WEIGHTS
+    first.style.board_style_weights["flat"] = 0
+    first.color.surface_colorfulness_distribution["neutral"]["max_chroma"]["light"] = .01
+    assert second.style.board_style_weights["flat"] == 10
+    assert second.color.surface_colorfulness_distribution["neutral"]["max_chroma"]["light"] == .02
+    weights = {"classic": 1}
+    policy = StylePolicy(board_style_weights=weights)
+    weights["classic"] = 2
+    assert policy.board_style_weights["classic"] == 1
+    supplied = ColorPolicy()
+    composed = AppearancePolicy(color=supplied)
+    supplied.color_mode_weights["light"] = 0
+    assert composed.color.color_mode_weights["light"] == 80
+
+
+def test_overrides_are_used():
+    style = StylePolicy(appearance_mode_weights={"mixed": 1}, board_style_weights={"windows7": 1},
+                        windows7_theme_weights={"green": 1})
+    assert sample_style(Random(1), policy=style) == {"mode": "mixed", "style": "windows7", "theme": "green"}
+    surface = SurfacePolicy(microsoft_elevation_probability=1, microsoft_elevation_variation_probability=1,
+                            microsoft_elevation_ratio_range=(.07, .07), microsoft_gap_variation_probability=0)
+    assert sample_surface(Random(2), style="microsoft", mode="mixed", policy=surface) == {
+        "microsoft_elevation": True, "microsoft_elevation_ratio": .07}
+    assert sample_surface(Random(2), style="microsoft", mode="default", policy=surface) == {}
+
+
+def test_json_round_trip_preserves_draws(monkeypatch):
+    original = AppearancePolicy()
+    restored = AppearancePolicy(**json.loads(json.dumps(asdict(original), sort_keys=True)))
+    assert asdict(original) == asdict(restored)
+    def generate(**kwargs):
+        return SimpleNamespace(colors={}, measurements=(), diagnostics=Diagnostics(1, 0, 0, 0, 0, 0))
+    monkeypatch.setattr(color, "generate_palette", generate)
+    def draw(policy):
+        rng = Random(14)
+        return [(sample_style(rng, policy=policy.style),
+                 color.sample_color_palette(rng=rng, style="classic", mode="light", policy=policy.color).colorfulness)
+                for _ in range(100)]
+    assert draw(original) == draw(restored)
+
+
+@pytest.mark.parametrize("factory", [
+    lambda: StylePolicy(board_style_weights={"unknown": 1}),
+    lambda: StylePolicy(appearance_mode_weights={"default": 0}),
+    lambda: SurfacePolicy(flat_border_variation_probability=1.1),
+    lambda: SurfacePolicy(flat_border_ratio_range=(0, .1)),
+    lambda: ColorPolicy(color_mode_weights={"other": 1}),
+    lambda: ColorPolicy(foreground_lightness_range=(.9, .1)),
+    lambda: ColorPolicy(min_foreground_contrast=22),
+    lambda: ColorPolicy(budget=SearchBudget(search_steps=0)),
+    lambda: ColorPolicy(surface_colorfulness_distribution={}),
+    lambda: AppearancePolicy(style="bad"),
+])
+def test_invalid_policy(factory):
+    with pytest.raises(ValueError):
+        factory()
+
+
+@pytest.mark.parametrize("policy, field, value", [
+    (StylePolicy(), "board_style_weights", {"flat": 1}),
+    (SurfacePolicy(), "microsoft_elevation_probability", 1),
+    (ColorPolicy(), "min_foreground_contrast", 3),
+    (AppearancePolicy(), "style", StylePolicy()),
+])
+def test_policy_attributes_are_frozen(policy, field, value):
+    from dataclasses import FrozenInstanceError
+
+    with pytest.raises(FrozenInstanceError):
+        setattr(policy, field, value)
+
+
+def test_replace_validates_and_copies_customizations():
+    from dataclasses import replace
+
+    original = AppearancePolicy()
+    weights = {"flat": 1}
+    updated_style = replace(original.style, board_style_weights=weights)
+    updated = replace(original, style=updated_style)
+    weights["flat"] = 2
+    updated_style.board_style_weights["flat"] = 3
+    assert updated.style.board_style_weights == {"flat": 1}
+    assert original.style.board_style_weights["flat"] == 10
+    assert replace(original.surface, rounded_gap_ratio_range=[.1, .2]).rounded_gap_ratio_range == (.1, .2)
+    assert replace(original.color, min_digit_distance=.05).min_digit_distance == .05
+    with pytest.raises(ValueError):
+        replace(original.surface, microsoft_elevation_probability=2)
+    with pytest.raises(ValueError):
+        replace(original.color, min_foreground_contrast=22)
+    with pytest.raises(ValueError):
+        replace(original.style, board_style_weights={"unknown": 1})
