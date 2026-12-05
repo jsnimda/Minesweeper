@@ -18,6 +18,7 @@ from .coordinates import intersects, transform_board
 from .desktop_rendering.generic_window import window_geometry, window_size
 from .image_conversion import image_to_pillow, pillow_to_image
 from .desktop_rendering.screenshot import WindowLayer, _work_area, compose_screenshot
+from .minesweeper import defaults as minesweeper_defaults
 from .minesweeper.board import generate_game, get_visible_cells
 from .minesweeper.geometry import displayed_elapsed, measure_grid, measure_game_region
 from .minesweeper.renderer import render_board, render_game_region
@@ -101,8 +102,8 @@ def measure_content(spec, cell, mode, *, remaining=None, display_scale=1.0, elap
     if mode not in ('grid', 'game'):
         raise ValueError(f'Unknown content mode: {mode}')
     appearance = spec['appearance']
-    args = (spec['rows'], spec['columns'], appearance.get('style', 'classic'), cell,
-            _drawing_scale(appearance.get('zoom', 1.), display_scale))
+    args = (spec['rows'], spec['columns'], appearance.get('style', minesweeper_defaults.STYLE), cell,
+            _drawing_scale(appearance.get('zoom', minesweeper_defaults.ZOOM), display_scale))
     gaps = {key: appearance[key] for key in ('microsoft_gap_ratio', 'rounded_gap_ratio') if key in appearance}
     if mode == 'grid':
         return measure_grid(*args, **gaps)
@@ -115,8 +116,8 @@ def measure_content(spec, cell, mode, *, remaining=None, display_scale=1.0, elap
         elapsed = spec.get('elapsed_seconds', 0)
     return measure_game_region(
         *args, **gaps, remaining=remaining,
-        elapsed=displayed_elapsed(appearance.get('style', 'classic'), elapsed),
-        region_padding_scale=appearance.get('region_padding_scale', 1.))
+        elapsed=displayed_elapsed(appearance.get('style', minesweeper_defaults.STYLE), elapsed),
+        region_padding_scale=appearance.get('region_padding_scale', minesweeper_defaults.REGION_PADDING_SCALE))
 
 
 def fit_standalone(spec, mode, budget, minimum):
@@ -124,7 +125,7 @@ def fit_standalone(spec, mode, budget, minimum):
     appearance = spec['appearance']
     if mode not in ('grid', 'game'):
         raise ValueError(f'Unknown content mode: {mode}')
-    requested = appearance.get('cell_size', 32)
+    requested = appearance.get('cell_size', minesweeper_defaults.CELL_SIZE)
     if mode == 'game' and spec['seed'] is None:
         raise ValueError('Standalone fitting requires a reproducible game seed')
     game = game_from_content(spec) if mode == 'game' else None
@@ -163,7 +164,7 @@ def plan_game_windows(games, size, desktop, seed, scale=1.0, *, generated_games=
     for attempt in range(60):
         items = []
         for index, spec in games:
-            requested = spec.get('appearance', {}).get('cell_size', 32)
+            requested = spec.get('appearance', {}).get('cell_size', minesweeper_defaults.CELL_SIZE)
             if requested < 8:
                 raise ValueError('cell_size must be at least 8')
             cell = round(requested + (min(12, requested)-requested)*attempt/59)
@@ -293,21 +294,21 @@ def render_scene(specification: dict, *, details=(), wallpaper_assets=None) -> t
             if scene_details:
                 resolved['layout'].append({'index': index, 'position': position, 'window_size': (w, h)})
     else:
-        plan = {games[0][0]: {'cell_size': games[0][1].get('appearance', {}).get('cell_size', 32)}}
+        plan = {games[0][0]: {'cell_size': games[0][1].get('appearance', {}).get('cell_size', minesweeper_defaults.CELL_SIZE)}}
         board_info = []
 
     for index, game_spec in games:
         game = generated_games[index]
         options = dict(game_spec['appearance'])
         options['cell_size'] = plan[index]['cell_size']
-        options['zoom'] = _drawing_scale(game_spec['appearance'].get('zoom', 1.0), display_scale)
+        options['zoom'] = _drawing_scale(game_spec['appearance'].get('zoom', minesweeper_defaults.ZOOM), display_scale)
         options['cell_details'] = cell_details
         visible = get_visible_cells(game)
         content, metadata = (render_board if mode == 'grid' else render_game_region)(
             game, native=True, visible_cells=visible, **options)
-        metadata['requested_cell_size'] = game_spec['appearance'].get('cell_size', 32)
+        metadata['requested_cell_size'] = game_spec['appearance'].get('cell_size', minesweeper_defaults.CELL_SIZE)
         metadata['resolved_cell_size'] = plan[index]['cell_size']
-        metadata['requested_zoom'] = game_spec['appearance'].get('zoom', 1.0)
+        metadata['requested_zoom'] = game_spec['appearance'].get('zoom', minesweeper_defaults.ZOOM)
         metadata['requested_display_scale'] = display_scale
         metadata['requested_effective_scale'] = metadata['requested_zoom'] * display_scale
         if game_spec.get('question_mark_count', 0):

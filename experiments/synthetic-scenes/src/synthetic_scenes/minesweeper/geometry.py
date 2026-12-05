@@ -3,6 +3,8 @@ import math
 
 
 from .defaults import CELL_SIZE, MICROSOFT_GAP_RATIO, REGION_PADDING_SCALE, ROUNDED_GAP_RATIO, STYLE, ZOOM
+from .validation import validate_gap_ratios, validate_style
+
 REGION_PADDING_SCALE_RANGE = (0.5, 2.0)
 
 
@@ -46,6 +48,8 @@ def effective_cell_size(cell_size, zoom=ZOOM):
 
 def cell_gap(style: str, cell_size: int, *, microsoft_gap_ratio: float = MICROSOFT_GAP_RATIO,
              rounded_gap_ratio: float = ROUNDED_GAP_RATIO) -> int:
+    validate_style(style)
+    validate_gap_ratios(microsoft_gap_ratio, rounded_gap_ratio)
     if style == 'microsoft':
         return max(1, round(cell_size * microsoft_gap_ratio))
     if style == 'rounded':
@@ -58,8 +62,6 @@ def measure_grid(rows, columns, style=STYLE, cell_size=CELL_SIZE, zoom=ZOOM, *,
     cell_size = effective_cell_size(cell_size, zoom)
     if rows < 1 or columns < 1 or cell_size < 8:
         raise ValueError('Invalid grid dimensions or tile size')
-    if style not in ('classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'):
-        raise ValueError(f'Unknown style: {style}')
     gap = cell_gap(style, cell_size, microsoft_gap_ratio=microsoft_gap_ratio,
                    rounded_gap_ratio=rounded_gap_ratio)
     pitch = cell_size + gap

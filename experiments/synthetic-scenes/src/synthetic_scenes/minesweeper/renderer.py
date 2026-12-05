@@ -7,6 +7,7 @@ import skia
 from ..image_conversion import image_to_pillow
 from .board import CellState, get_visible_cells
 from . import defaults
+from .validation import validate_digit_palette, validate_style, validate_surface_options, validate_symbols
 from .geometry import cell_gap, effective_cell_size, measure_grid
 from .drawing import font_for, font_text, line, rect
 from .digit_palettes import builtin_digit_palette
@@ -185,11 +186,19 @@ def render_board(
     geometry and lighting. Digit overrides retain their existing precedence.
     The question mark follows digit 7 ink unless explicitly overridden.
 
+    Independent designs enable their symbol transforms. Native symbols ignore
+    transforms, except Windows 7 native flags, which use flag base and transforms.
+    An explicit mine design takes precedence over the native mine variant.
+    Style-specific surface options affect only their named styles. Region
+    background and padding are ignored by grid rendering; Google and Flat
+    game-region layouts ignore the padding multiplier.
+
     Selecting an independent flag or mine design enables its appearance options.
     Scale is the longest ink dimension as a fraction of cell pitch before distortion.
     Rotation is clockwise in degrees after flip and distortion.
     Displacement uses cell pitch and positive values move right or down.
     """
+    validate_style(style, theme)
     native_family = font_family is None
     resolved_font = resolve_native_font(style, font_family=font_family, bold=bold, font_scale=font_scale)
     font_family = resolved_font['font_family']
@@ -197,42 +206,30 @@ def render_board(
     bold = resolved_font['bold']
     size = effective_cell_size(cell_size, zoom)
     if not .3 <= font_scale <= .9:
-        raise ValueError('font_scale must be between .3 and .9')
-    if not 0 <= boundary_ratio <= .25:
-        raise ValueError('boundary_ratio must be between 0 and .25')
-    if google_boundary_mode not in ('none', 'revealed', 'covered'):
-        raise ValueError('Unknown Google boundary mode')
-    if not 0 <= classic_bevel_ratio < .5:
-        raise ValueError('classic_bevel_ratio must be at least 0 and less than .5')
-    if not 0 <= classic_border_ratio <= 1:
-        raise ValueError('classic_border_ratio must be between 0 and 1')
-    if classic_border_orientation not in ('top_left', 'bottom_right'):
-        raise ValueError('Unknown classic border orientation')
-    if type(windows7_covered_shadow) is not bool:
-        raise ValueError('windows7_covered_shadow must be a boolean')
-    if windows7_lighting_style not in ('banded', 'linear', 'uniform', 'single_band', 'radial'):
-        raise ValueError('Unknown Windows 7 lighting style')
-    if not 0 <= microsoft_gap_ratio <= 1:
-        raise ValueError('microsoft_gap_ratio must be between 0 and 1')
-    if type(microsoft_elevation) is not bool:
-        raise ValueError('microsoft_elevation must be a boolean')
-    if not 0 <= microsoft_elevation_ratio < .5:
-        raise ValueError('microsoft_elevation_ratio must be at least 0 and less than .5')
-    if type(flat_border_ratio) not in (int, float) or not 0 < flat_border_ratio < 1:
-        raise ValueError('flat_border_ratio must be positive and less than 1')
-    if type(rounded_gap_ratio) not in (int, float) or not 0 < rounded_gap_ratio <= 1:
-        raise ValueError('rounded_gap_ratio must be positive and at most 1')
-    if type(rounded_radius_ratio) not in (int, float) or not 0 < rounded_radius_ratio <= .5:
-        raise ValueError('rounded_radius_ratio must be positive and at most .5')
-
-    if mine_variant not in ('classic', 'flower'):
-        raise ValueError('Unknown mine variant')
-    if mine_variant == 'flower' and style != 'windows7':
-        raise ValueError('Flower variant is only supported by windows7')
+        raise ValueError("font_scale must be between .3 and .9")
+    validate_surface_options(
+        boundary_ratio=boundary_ratio,
+        google_boundary_mode=google_boundary_mode,
+        classic_bevel_ratio=classic_bevel_ratio,
+        classic_border_ratio=classic_border_ratio,
+        classic_border_orientation=classic_border_orientation,
+        windows7_covered_shadow=windows7_covered_shadow,
+        windows7_lighting_style=windows7_lighting_style,
+        microsoft_gap_ratio=microsoft_gap_ratio,
+        microsoft_elevation=microsoft_elevation,
+        microsoft_elevation_ratio=microsoft_elevation_ratio,
+        flat_border_ratio=flat_border_ratio,
+        rounded_gap_ratio=rounded_gap_ratio,
+        rounded_radius_ratio=rounded_radius_ratio,
+    )
+    validate_digit_palette(digit_palette)
+    validate_symbols(style, flag_design, flag_base, mine_design, mine_variant,
+                     flag_transform={"scale": flag_scale, "sx": flag_sx, "sy": flag_sy, "flip": flag_flip,
+                                     "rotation": flag_rotation, "dx": flag_dx, "dy": flag_dy},
+                     mine_transform={"scale": mine_scale, "sx": mine_sx, "sy": mine_sy, "flip": mine_flip,
+                                     "rotation": mine_rotation, "dx": mine_dx, "dy": mine_dy})
 
     module = STYLES[style]
-    if theme not in module.THEMES:
-        raise ValueError(f'Unknown theme {theme!r} for {style}')
     palette = builtin_digit_palette(style)
     if digit_palette is not None:
         palette = tuple(digit_palette)
@@ -245,7 +242,6 @@ def render_board(
     windows7_highlights = (1.0, 1.0)
     if palette_override is not None:
         override = BoardPalette.model_validate(palette_override)
-        override.validate_style(style)
         symbols = override.symbol_overrides()
         if override.has_surfaces:
             surfaces = module.resolve_palette(override)

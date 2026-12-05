@@ -11,6 +11,7 @@ from .minesweeper import defaults
 from .minesweeper.geometry import validate_region_padding_scale, validate_zoom
 from .minesweeper.palette import BoardPalette, RGB
 from .minesweeper.native_fonts import resolve_native_font
+from .minesweeper.validation import validate_digit_palette, validate_style, validate_symbol_compatibility
 
 
 Seed = StrictInt | StrictFloat | StrictStr | bytes | bytearray | None
@@ -168,37 +169,15 @@ class GameAppearance(SceneModel):
     @field_validator('digit_palette')
     @classmethod
     def check_digit_palette(cls, value):
-        if value is not None:
-            for color in value:
-                try:
-                    channels = bytes.fromhex(color.lstrip('#'))
-                except ValueError:
-                    raise ValueError('digit palette colors must be hexadecimal') from None
-                if len(channels) not in (3, 4):
-                    raise ValueError('digit palette colors must have three or four channels')
+        validate_digit_palette(value)
         return value
 
     @model_validator(mode='after')
     def check_style_options(self):
-        themes = {
-            'classic': {'default', 'blue', 'green', 'warm'},
-            'windows7': {'default', 'blue', 'green'},
-            'microsoft': {'default', 'blue', 'warm'},
-            'google': {'default', 'blue', 'warm'},
-            'flat': {'default'},
-            'rounded': {'default'},
-        }
-        if self.theme not in themes[self.style]:
-            raise ValueError(f'Unknown theme {self.theme!r} for {self.style}')
-        if self.mine_variant == 'flower' and self.style != 'windows7':
-            raise ValueError('Flower variant is only supported by windows7')
-        design = self.flag_design or defaults.NATIVE_FLAG_DEFAULTS[self.style]["flag_design"]
-        if self.flag_base is not None:
-            allowed = ('trapezium', 'stepped') if design == 'classic' else ('none', 'rounded')
-            if self.flag_base not in allowed:
-                raise ValueError(f'Invalid base {self.flag_base!r} for flag design {design!r}')
-        if self.palette_override is not None:
-            self.palette_override.validate_style(self.style)
+        validate_style(self.style, self.theme)
+        validate_symbol_compatibility(
+            self.style, self.flag_design, self.flag_base, self.mine_design, self.mine_variant,
+        )
         return self
 
 

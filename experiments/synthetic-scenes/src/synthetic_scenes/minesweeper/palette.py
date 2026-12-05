@@ -4,6 +4,8 @@ from typing import Annotated
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictStr, model_validator
 
+from .validation import validate_style
+
 
 RGB = Annotated[StrictStr, Field(pattern=r'^#[0-9a-fA-F]{6}$'), AfterValidator(str.lower)]
 
@@ -38,8 +40,7 @@ class BoardPalette(BaseModel):
         return self.covered is not None
 
     def validate_style(self, style: str) -> None:
-        if style not in ('classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'):
-            raise ValueError(f'Unknown style: {style}')
+        validate_style(style)
 
     def symbol_overrides(self) -> dict[str, str]:
         return self.model_dump(
