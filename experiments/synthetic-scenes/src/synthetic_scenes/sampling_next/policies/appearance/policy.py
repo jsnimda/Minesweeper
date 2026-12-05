@@ -7,6 +7,7 @@ from synthetic_scenes.sampling_next.policies.appearance.color import ColorPolicy
 from synthetic_scenes.sampling_next.policies.appearance.font import FontPolicy
 from synthetic_scenes.sampling_next.policies.appearance.flag import FlagPolicy
 from synthetic_scenes.sampling_next.policies.appearance.mine import MinePolicy
+from synthetic_scenes.sampling_next.policies.appearance.padding import PaddingPolicy
 from synthetic_scenes.sampling_next.policies.appearance.style import StylePolicy
 from synthetic_scenes.sampling_next.policies.appearance.surface import SurfacePolicy
 
@@ -19,10 +20,11 @@ class AppearancePolicy:
     font: FontPolicy = field(default_factory=FontPolicy)
     flag: FlagPolicy = field(default_factory=FlagPolicy)
     mine: MinePolicy = field(default_factory=MinePolicy)
+    padding: PaddingPolicy = field(default_factory=PaddingPolicy)
 
     def __post_init__(self):
         for name, cls in (("style", StylePolicy), ("surface", SurfacePolicy), ("color", ColorPolicy), ("font", FontPolicy),
-                          ("flag", FlagPolicy), ("mine", MinePolicy)):
+                          ("flag", FlagPolicy), ("mine", MinePolicy), ("padding", PaddingPolicy)):
             value = getattr(self, name)
             if isinstance(value, Mapping):
                 value = cls(**value)
