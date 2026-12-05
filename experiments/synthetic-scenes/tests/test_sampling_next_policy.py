@@ -7,12 +7,16 @@ import pytest
 
 from synthetic_scenes.color.palette import Diagnostics, SearchBudget
 from synthetic_scenes.sampling_next.appearance import color
+from synthetic_scenes.sampling_next.appearance.flag import sample_flag
+from synthetic_scenes.sampling_next.appearance.mine import sample_mine
 from synthetic_scenes.sampling_next.appearance.style import sample_style
 from synthetic_scenes.sampling_next.appearance.surface import sample_surface
 from synthetic_scenes.sampling_next.constants.appearance import color as defaults
 from synthetic_scenes.sampling_next.policies.appearance.policy import AppearancePolicy
 from synthetic_scenes.sampling_next.policies.appearance.color import ColorPolicy
 from synthetic_scenes.sampling_next.policies.appearance.font import FontPolicy
+from synthetic_scenes.sampling_next.policies.appearance.flag import FlagPolicy
+from synthetic_scenes.sampling_next.policies.appearance.mine import MinePolicy
 from synthetic_scenes.sampling_next.policies.appearance.style import StylePolicy
 from synthetic_scenes.sampling_next.policies.appearance.surface import SurfacePolicy
 
@@ -22,6 +26,15 @@ def test_defaults_and_independent_copies():
     assert first.color.budget == SearchBudget(candidate_pool_size=64, candidate_batch_size=256,
                                                generation_attempts=4096, search_steps=500, pool_retries=3)
     assert first.color.color_mode_weights == defaults.COLOR_MODE_WEIGHTS
+    for component, field, choice in (("flag", "flag_design_weights", "classic"), ("mine", "mine_design_weights", "classic")):
+        weights = {choice: 1}
+        component_policy = (FlagPolicy if component == "flag" else MinePolicy)(**{field: weights})
+        composed = AppearancePolicy(**{component: component_policy})
+        weights[choice] = 2
+        getattr(component_policy, field)[choice] = 3
+        assert getattr(getattr(composed, component), field) == {choice: 1}
+        getattr(getattr(first, component), field)[choice] = 0
+        assert getattr(getattr(second, component), field)[choice] > 0
     first.font.font_category_weights["pixel"] = 0
     assert second.font.font_category_weights["pixel"] == 20
     font_weights = {"pixel": 1}
@@ -65,6 +78,8 @@ def test_json_round_trip_preserves_draws(monkeypatch):
     def draw(policy):
         rng = Random(14)
         return [(sample_style(rng, policy=policy.style),
+                 sample_flag(rng, style="windows7", mode="mixed", policy=policy.flag),
+                 sample_mine(rng, style="windows7", mode="mixed", policy=policy.mine),
                  color.sample_color_palette(rng=rng, style="classic", mode="light", policy=policy.color).colorfulness)
                 for _ in range(100)]
     assert draw(original) == draw(restored)
@@ -82,6 +97,8 @@ def test_json_round_trip_preserves_draws(monkeypatch):
     lambda: ColorPolicy(surface_colorfulness_distribution={}),
     lambda: AppearancePolicy(style="bad"),
     lambda: AppearancePolicy(font="bad"),
+    lambda: AppearancePolicy(flag="bad"),
+    lambda: AppearancePolicy(mine="bad"),
 ])
 def test_invalid_policy(factory):
     with pytest.raises(ValueError):
@@ -94,6 +111,10 @@ def test_invalid_policy(factory):
     (ColorPolicy(), "min_foreground_contrast", 3),
     (AppearancePolicy(), "style", StylePolicy()),
     (FontPolicy(), "font_bold_probability", 1),
+    (FlagPolicy(), "flag_flip_probability", 1),
+    (MinePolicy(), "mine_flip_probability", 1),
+    (AppearancePolicy(), "flag", FlagPolicy()),
+    (AppearancePolicy(), "mine", MinePolicy()),
     (AppearancePolicy(), "font", FontPolicy()),
 ])
 def test_policy_attributes_are_frozen(policy, field, value):
