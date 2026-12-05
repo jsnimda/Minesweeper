@@ -76,7 +76,7 @@ def test_deterministic_sampling_and_preserved_defaults():
 
 def test_overrides_and_single_generator_call(monkeypatch):
     calls = []
-    diagnostics = Diagnostics(1, 0, 0, 0, 0, 0, 0)
+    diagnostics = Diagnostics(1, 0, 0, 0, 0, 0)
 
     def fake_generate(**kwargs):
         calls.append(kwargs)
@@ -137,7 +137,7 @@ def test_overrides_and_single_generator_call(monkeypatch):
 
 
 def test_policy_selection_and_failure_propagation(monkeypatch):
-    failure = SearchExhausted("exhausted", Diagnostics(1, 1, 0, 0, 0, 0, 0))
+    failure = SearchExhausted("exhausted", Diagnostics(1, 1, 0, 0, 0, 0))
     calls = []
 
     def fail(**kwargs):
@@ -167,7 +167,7 @@ def test_style_validation_and_default_parameters(style, monkeypatch):
 
     def fake_generate(**kwargs):
         calls.append(kwargs)
-        return SimpleNamespace(colors={}, measurements=(), diagnostics=Diagnostics(1, 0, 0, 0, 0, 0, 0))
+        return SimpleNamespace(colors={}, measurements=(), diagnostics=Diagnostics(1, 0, 0, 0, 0, 0))
 
     monkeypatch.setattr(color, "generate_palette", fake_generate)
     result = color.sample_color_palette(
