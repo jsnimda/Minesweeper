@@ -8,7 +8,6 @@ from grid_detection.dataset import generator, sampler
 from synthetic_scenes.render import measure_content, render_scene
 from synthetic_scenes.schema import SceneSpec
 
-
 def _game(cell_size=20, zoom=1.25, style='microsoft', seed=10):
     return {'rows': 4, 'columns': 5, 'mine_count': 2, 'status': 'new',
             'progress': 0., 'seed': seed, 'appearance': {
@@ -38,155 +37,14 @@ def _budget_for(game, cell):
 def _generate(monkeypatch, tmp_path, request, sampled_sizes, *, augment=False):
     def fixed_scene(seed, *, sampling_metadata, **kwargs):
         sampling_metadata['sampled_cell_sizes'] = sampled_sizes
+        sampling_metadata['games'] = [{'appearance': {'appearance_mode': 'default'}, 'board': {'branch': 'variable'}, 'gameplay_category': 'hidden'} for _ in sampled_sizes]
+        sampling_metadata['capture'] = {'resize_factor': 0.75}
+        from PIL import Image
+        sampling_metadata['capture_parameters'] = {'resize_factor': 0.75, 'resampling': Image.Resampling.LANCZOS, 'blur': 0., 'brightness': 1., 'contrast': 1., 'jpeg_quality': None}
         return deepcopy(request)
 
     monkeypatch.setattr(generator, 'sample_scene', fixed_scene)
     return generator._generate_one(_task(tmp_path, augment=augment))['record']
-
-
-def test_singleton_scale_does_not_consume_rng():
-    rng = random.Random(5)
-    assert sampler.sample_scale(rng, {0.75: 0, 1.0: 2}) == 1.0
-
-
-@pytest.mark.parametrize('weights', [
-    {}, {0.: 1}, {-1.: 1}, {float('inf'): 1}, {float('nan'): 1},
-    {True: 1}, {'1': 1}, {1.: -1}, {1.: 0}, {1.: float('inf')},
-    {1.: float('nan')}, {1.: '1'}, {1.: True},
-])
-def test_invalid_scale_distributions(weights):
-    with pytest.raises(ValueError):
-        sampler.sample_scale(random.Random(1), weights)
-
-
-def test_unused_scale_configuration_is_still_validated(monkeypatch):
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'scene_mode', {'grid': 1})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'display_scale', {})
-    with pytest.raises(ValueError):
-        sampler.sample_scene(1)
-
-
-@pytest.mark.parametrize('mode', ['desktop', 'game', 'grid'])
-def test_neutral_scales_do_not_change_seeded_decisions(monkeypatch, mode, font_faces, request):
-    if mode == 'game':
-        request.getfixturevalue('prepared_fonts')
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'scene_mode', {mode: 1})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'game_zoom', {1.0: 1})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'display_scale', {1.0: 1})
-    if mode == 'desktop':
-        monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'game_count', {0: 1})
-        monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'wallpaper_type', {'procedural': 1})
-    actual = sampler.sample_scene(113, faces=font_faces)
-    # Bypassing singleton scale draws must leave the other decisions unchanged.
-    monkeypatch.setattr(sampler, 'sample_scale', lambda rng, weights: 1.0)
-    baseline = sampler.sample_scene(113, faces=font_faces)
-    assert actual == baseline
-    assert all(w['content']['appearance']['zoom'] == 1.0 for w in actual['windows']
-               if w['type'] == 'minesweeper')
-    if mode == 'desktop':
-        assert actual['screen']['scale'] == 1.0
-    else:
-        assert 'screen' not in actual
-    SceneSpec.model_validate(actual)
-
-
-@pytest.mark.parametrize('mode', ['desktop', 'game', 'grid'])
-def test_scale_fields_by_scene_mode(monkeypatch, mode, font_faces, request):
-    if mode != 'grid':
-        request.getfixturevalue('prepared_fonts')
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'scene_mode', {mode: 1})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'game_zoom', {1.25: 1})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'display_scale', {1.5: 1})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'game_count', {1: 1})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'wallpaper_type', {'procedural': 1})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'board_size',
-                        {'small': {'weight': 1, 'size': (5, 5), 'mines': 3}})
-    request = sampler.sample_scene(19, faces=font_faces)
-    assert request['windows'][0]['content']['appearance']['zoom'] == 1.25
-    if mode == 'desktop':
-        assert request['screen']['scale'] == 1.5
-    else:
-        assert 'screen' not in request
-    SceneSpec.model_validate(request)
-
-
-def test_standalone_does_not_sample_display_scale(monkeypatch, font_faces):
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'scene_mode', {'grid': 1})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'board_size',
-                        {'small': {'weight': 1, 'size': (5, 5), 'mines': 3}})
-    calls = []
-    original = sampler.sample_scale
-
-    def capture(rng, weights):
-        calls.append(weights)
-        return original(rng, weights)
-
-    monkeypatch.setattr(sampler, 'sample_scale', capture)
-    sampler.sample_scene(19, faces=font_faces)
-    assert len(calls) == 1 and calls[0] is sampler.SAMPLING_CONFIG['game_zoom']
-
-
-@pytest.mark.usefixtures("prepared_fonts")
-def test_scene_captures_standalone_size_before_fitting(monkeypatch):
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'scene_mode', {'game': 1})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'standalone_image_budget',
-                        _budget_for(_game(64, 2.0), 20))
-    monkeypatch.setattr(sampler, 'sample_game', lambda rng, **kwargs: _game(64, 2.0))
-    metadata = {}
-    request = sampler.sample_scene(5, sampling_metadata=metadata)
-    assert metadata['sampled_cell_sizes'] == [64]
-    fitted_game = request['windows'][0]['content']
-    fitted = fitted_game['appearance']['cell_size']
-    assert fitted < 64
-    width, height = measure_content(fitted_game, fitted, 'game')
-    budget = sampler.SAMPLING_CONFIG['standalone_image_budget']
-    assert max(width, height) <= budget['max_dimension'] and width * height <= budget['max_pixels']
-    width, height = measure_content(fitted_game, fitted + 1, 'game')
-    assert max(width, height) > budget['max_dimension'] or width * height > budget['max_pixels']
-    assert request['windows'][0]['content']['appearance']['zoom'] == 2.0
-
-
-def test_desktop_precheck_and_renderer_share_scales(monkeypatch, prepared_fonts):
-    import synthetic_scenes.render as rendering
-
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'scene_mode', {'desktop': 1})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'game_count', {2: 1})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'game_zoom', {1.25: 1, .75: 1})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'display_scale', {1.5: 1})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'board_size',
-                        {'small': {'weight': 1, 'size': (5, 5), 'mines': 3}})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'cell_size',
-                        {'small': {'weight': 1, 'range': (12, 12)}})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'resolution',
-                        {'fixed': {'weight': 1, 'options': [(800, 600)]}})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'cleanliness', {'minimal': 1})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'wallpaper_type', {'procedural': 1})
-    original_sample_scale = sampler.sample_scale
-    zooms = iter((1.25, 0.75))
-
-    def controlled_scale(rng, weights):
-        if weights is sampler.SAMPLING_CONFIG['game_zoom']:
-            return next(zooms)
-        return original_sample_scale(rng, weights)
-
-    calls = []
-    planner = rendering.plan_game_windows
-
-    def capture(*args, **kwargs):
-        result = planner(*args, **kwargs)
-        calls.append((deepcopy(args), result, 'generated_games' in kwargs))
-        return result
-
-    monkeypatch.setattr(sampler, 'sample_scale', controlled_scale)
-    monkeypatch.setattr(sampler, 'plan_game_windows', capture)
-    monkeypatch.setattr(rendering, 'plan_game_windows', capture)
-    request = sampler.sample_scene(7)
-    _, _, annotations = render_scene(request, wallpaper_assets={})
-    assert calls[0][:2] == calls[1][:2]
-    assert not calls[0][2] and calls[1][2]
-    assert calls[0][0][-1] == 1.5
-    assert [b['requested_zoom'] for b in annotations['boards']] == [1.25, .75]
-    assert all(b['requested_display_scale'] == 1.5 for b in annotations['boards'])
 
 
 @pytest.mark.usefixtures("prepared_fonts")
@@ -197,17 +55,6 @@ def test_negative_desktop_manifest(monkeypatch, tmp_path):
     assert record['negative'] and record['board_count'] == 0
     assert record['native_size'] == record['final_size'] == (800, 600)
     assert 'resolved_scene' not in record
-
-
-def test_negative_desktop_samples_display_scale(monkeypatch):
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'scene_mode', {'desktop': 1})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'game_count', {0: 1})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'display_scale', {1.5: 1})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'cleanliness', {'minimal': 1})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'wallpaper_type', {'procedural': 1})
-    request = sampler.sample_scene(5)
-    assert request['screen']['scale'] == 1.5
-    assert not request['windows']
 
 
 @pytest.mark.usefixtures("prepared_fonts")
@@ -238,11 +85,11 @@ def test_native_metadata_and_augmentation_for_multiple_boards(monkeypatch, tmp_p
 
 @pytest.mark.usefixtures("prepared_fonts")
 def test_standalone_fitting_preserves_sampled_size_in_manifest(monkeypatch, tmp_path):
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'standalone_image_budget',
-                        _budget_for(_game(64, 2.0), 20))
+    budget = _budget_for(_game(64, 2.0), 20)
     game = _game(64, 2.0)
     original = deepcopy(game)
-    sampler._fit_standalone_game(game, 'game')
+    from synthetic_scenes.render import fit_standalone
+    fit_standalone(game, 'game', budget, 8)
     assert game['appearance']['cell_size'] < 64
     assert game['appearance']['zoom'] == original['appearance']['zoom']
     assert (game['rows'], game['columns'], game['mine_count']) == (4, 5, 2)
@@ -265,51 +112,35 @@ def test_desktop_fitting_preserves_scales_and_original_size(monkeypatch, tmp_pat
     assert board['requested_zoom'] == 1.25 and board['requested_display_scale'] == 1.5
 
 
-def test_desktop_style_policy_and_valid_requests():
-    config = sampler.SAMPLING_CONFIG
-    assert config['shell'] == {'taskbar': 60, 'dock': 25, 'top_panel': 15}
-    assert config['shell_styles'] == {
-        'taskbar': {'modern': 75, 'classic': 25},
-        'dock': {'modern': 95, 'classic': 5},
-        'top_panel': {'modern': 80, 'classic': 20},
-    }
-    assert 'taskbar_layout' not in config
-    for seed in range(100):
-        desktop = sampler.sample_desktop(random.Random(seed))
-        assert desktop['style'] in config['shell_styles'][desktop['shell']]
-        assert 'taskbar_layout' not in desktop
-        request = _desktop()
-        request['desktop'] = desktop
-        SceneSpec.model_validate(request)
-        assert desktop == sampler.sample_desktop(random.Random(seed))
+def test_standalone_sampler_fits_without_changing_board(monkeypatch):
+    from grid_detection.dataset.sampling_config import DetectionSamplingConfig
+    game = _game(64, 2.0)
+    original = deepcopy(game)
+    budget = _budget_for(game, 20)
+    sampled = {'scene': {'mode': 'game', 'seed': 5, 'windows': [{'type': 'minesweeper', 'content': game}]},
+               'capture': {}, 'metadata': {'games': [{'board': {'branch': 'variable'}}], 'capture': {}}}
+    monkeypatch.setattr(sampler, 'sample_shared_scene', lambda *args, **kwargs: sampled)
+    metadata = {}
+    request = sampler.sample_scene(5, config=DetectionSamplingConfig(scene_mode={'game': 1},
+                                    standalone_image_budget=budget), sampling_metadata=metadata)
+    fitted = request['windows'][0]['content']
+    assert metadata['sampled_cell_sizes'] == [64]
+    assert fitted['appearance']['cell_size'] < 64
+    assert fitted['appearance']['zoom'] == 2.0
+    assert (fitted['rows'], fitted['columns'], fitted['mine_count']) == (original['rows'], original['columns'], original['mine_count'])
+    width, height = measure_content(fitted, fitted['appearance']['cell_size'], 'game')
+    assert max(width, height) <= budget['max_dimension'] and width * height <= budget['max_pixels']
 
 
-def test_dock_visibility_precheck_matches_rendered_placement(monkeypatch, prepared_fonts):
-    import synthetic_scenes.render as rendering
-
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'scene_mode', {'desktop': 1})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'game_count', {1: 1})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'board_size',
-                        {'small': {'weight': 1, 'size': (5, 5), 'mines': 3}})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'cell_size', {'small': {'weight': 1, 'range': (12, 12)}})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'resolution', {'fixed': {'weight': 1, 'options': [(640, 480)]}})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'display_scale', {1.5: 1})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'cleanliness', {'minimal': 1})
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'wallpaper_type', {'procedural': 1})
-    monkeypatch.setattr(sampler, 'sample_desktop', lambda rng, config: {
-        'shell': 'dock', 'style': 'modern', 'color_scheme': 'light',
-        'show_dock': False, 'show_status_bar': True, 'dock_height': 120})
-    plans = []
-    original = rendering.plan_game_windows
-
-    def capture(*args, **kwargs):
-        result = original(*args, **kwargs)
-        plans.append(result)
-        return result
-
-    monkeypatch.setattr(sampler, 'plan_game_windows', capture)
-    monkeypatch.setattr(rendering, 'plan_game_windows', capture)
-    request = sampler.sample_scene(7)
-    _, _, annotations = render_scene(request, wallpaper_assets={})
-    assert plans[0] == plans[1]
-    assert annotations['boards'][0]['window_box'] == plans[0][0]['box']
+@pytest.mark.usefixtures('prepared_fonts')
+def test_augmentation_uses_capture_from_sampled_scene(monkeypatch, tmp_path):
+    from synthetic_scenes.augmentation import augment_scene
+    calls = []
+    def capture(image, annotations, **parameters):
+        calls.append(parameters)
+        return augment_scene(image, annotations, **parameters)
+    monkeypatch.setattr(generator, 'augment_scene', capture)
+    result = _generate(monkeypatch, tmp_path, _desktop([_game()]), [20], augment=True)
+    assert len(calls) == 1 and calls[0]['resize_factor'] == .75
+    assert result['sampling_capture']['resize_factor'] == .75
+    assert result['augmentation']['resize_factor'] == .75

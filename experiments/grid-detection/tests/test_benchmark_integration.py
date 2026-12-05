@@ -2,6 +2,8 @@ import pytest
 
 from grid_detection import benchmark as module
 from grid_detection.dataset.generator import _validate_parameters
+from synthetic_scenes.sampling_next.policy import SamplingPolicy
+from synthetic_scenes.sampling_next.policies.board import BoardPolicy
 
 
 @pytest.mark.parametrize('mode', ['render', 'encode', 'export'])
@@ -18,9 +20,9 @@ def test_benchmark_propagates_sampling_and_prepares_assets_once(monkeypatch, mod
     monkeypatch.setattr(module, 'run_splits', fake_run)
     monkeypatch.setattr(module, 'generate_dataset', fake_run)
     result = module.benchmark(mode=mode, scenes=1, progress=False,
-                              sampling={'appearance': {'board_style_weights': {'flat': 1}}})
+                              sampling=SamplingPolicy(board=BoardPolicy(board_count_weights={0: 1})))
     run = next(call[1] for call in calls if call[0] == 'run')
-    assert run['sampling']['appearance']['board_style_weights'] == {'flat': 1}
+    assert run['sampling'].policy.board.board_count_weights == {0: 1}
     if mode == 'export':
         assert [call[0] for call in calls] == ['run']
         assert not result['assets_prepared_before_timing']

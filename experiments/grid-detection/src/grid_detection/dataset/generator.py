@@ -7,38 +7,78 @@ from synthetic_scenes.generation import (
     excluded_boards, export_directory, verify_split, worker_pool, write_json as _write_json, write_jsonl_record,
 )
 from pathlib import Path
-import random
 import tempfile
 from time import perf_counter, time_ns
 
 from synthetic_scenes.assets.wallpapers.getters import get_wallpapers
 from synthetic_scenes.augmentation import augment_scene
-from synthetic_scenes.sampling.capture import sample_capture
 from synthetic_scenes.render import PlacementError, render_scene
 from synthetic_scenes.minesweeper.styles import THEMES
 from synthetic_scenes.provenance import asset_inventory, canonical_fingerprint, run_provenance
-from synthetic_scenes.sampling.minesweeper.appearance_sampling import prepare_fonts
-from synthetic_scenes.sampling import sample_attempt_seed
+from .seeding import sample_attempt_seed
 from synthetic_scenes.wallpaper import PROCEDURAL_SUBTYPE_WEIGHTS
 from synthetic_scenes.attempt_statistics import AttemptCounters, NOT_APPLICABLE, board_factors, fixed_bucket, summaries
 from synthetic_scenes.dataset_statistics import BINS
 from .sampler import resolve_sampling, sample_scene
 from .config_identity import POLICY_FIELDS
-from .sampling_config import SAMPLING_CONFIG
 from .yolo import YOLO_CLASSES, write_yolo_config, yolo_lines
 from .statistics import AcceptedStatistics
 
 
-GENERATOR_REVISION = 8
+GENERATOR_REVISION = 9
 
 
-def prepare_assets(config=SAMPLING_CONFIG):
-    """Resolve assets in the parent, before starting spawned workers."""
-    weights = config['wallpaper_type']
-    if config['scene_mode'].get('desktop', 0) <= 0:
+def prepare_assets(config):
+    """Resolve the complete common wallpaper pool in the parent process."""
+    if not config.scene_mode.get('desktop', 0):
         return {}
     return {category: tuple(str(path) for path in get_wallpapers(category))
-            for category in ('artwork', 'photographs') if weights.get(category, 0) > 0}
+            for category in ('artwork', 'photographs')}
+
+
+def prepare_fonts(config, splits, *, desktop=False):
+    """Prepare the eligible font faces before workers start."""
+    from synthetic_scenes.assets.fonts import google
+    from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
+    from synthetic_scenes.desktop_rendering.fonts import DESKTOP_FONT_FAMILIES
+    from synthetic_scenes.minesweeper.fonts import local_font_path, local_typeface_for
+    from synthetic_scenes.minesweeper.native_fonts import resolve_native_font
+    from synthetic_scenes.sampling_next.constants.appearance.font import FONT_POOL_ELIGIBILITY
+
+    appearance = config.policy.appearance
+    names = set()
+    if splits and appearance.style.appearance_mode_weights.get('mixed', 0):
+        for split in splits:
+            for pool in FONT_POOL_ELIGIBILITY[{'train': 'training', 'val': 'validation', 'test': 'test'}[split]]:
+                for category, weight in appearance.font.font_category_weights.items():
+                    if weight:
+                        names.update(FONT_FAMILIES[pool].get(category, {}))
+    native = {}
+    if splits and appearance.style.appearance_mode_weights.get('default', 0):
+        native = {style: resolve_native_font(style) for style, weight in
+                  appearance.style.board_style_weights.items() if weight}
+        names.update(font['font_family'] for font in native.values())
+    if desktop:
+        names.update(DESKTOP_FONT_FAMILIES.values())
+    if names:
+        google.download()
+    faces = {name: tuple(bold for bold in (False, True) if local_typeface_for(name, bold) is not None)
+             for name in sorted(names)}
+    if any(not weights for weights in faces.values()):
+        raise ValueError('A required font has no supported face')
+    for font in native.values():
+        if font['bold'] not in faces[font['font_family']]:
+            raise ValueError(f"Native font weight unavailable for {font['font_family']!r}")
+    for name in DESKTOP_FONT_FAMILIES.values() if desktop else ():
+        if set(faces[name]) != {False, True}:
+            raise ValueError(f'Desktop font {name!r} requires regular and bold faces')
+    files = {name: sorted(path for path in local_font_path(name).rglob('*')
+                          if path.suffix.lower() in ('.ttf', '.otf') and 'italic' not in path.name.lower())
+             for name in faces}
+    return {'resolution': 'prepared local upright faces at supported 400/700 weights',
+            'split_pools': {split: FONT_POOL_ELIGIBILITY[{'train': 'training', 'val': 'validation', 'test': 'test'}[split]]
+                            for split in splits},
+            'supported_bold': faces, 'builtin_font': native or None, 'inventory': asset_inventory(files) if files else {'status': 'not_applicable'}}
 
 
 def _attempt_observations(metadata, request):
@@ -69,20 +109,24 @@ def _attempt_observations(metadata, request):
     fields = {'scene_mode': mode, 'game_count': data.get('game_count'),
               'composition': ('negative' if data['game_count'] == 0 else 'positive') if data.get('game_count') is not None else None}
     for name in desktop_fields:
-        fields[name] = NOT_APPLICABLE if mode in ('game', 'grid') else data.get(name)
+        fields[name] = NOT_APPLICABLE if mode == 'game' else data.get(name)
     for axis in ('screen_width', 'screen_height'):
-        fields[axis] = NOT_APPLICABLE if mode in ('game', 'grid') else fixed_bucket(data.get(axis), BINS['dimension'])
+        fields[axis] = NOT_APPLICABLE if mode == 'game' else fixed_bucket(data.get(axis), BINS['dimension'])
     boards = []
-    for game in data.get('boards', []):
+    for index, game in enumerate(data.get('boards', [])):
         factors = board_factors(game)
+        provenance = metadata.get('games', [])[index] if index < len(metadata.get('games', [])) else {}
+        factors.update(board_branch=provenance.get('board', {}).get('branch'),
+                       gameplay_category=provenance.get('gameplay_category'),
+                       **provenance.get('appearance', {}))
         zoom = game.get('appearance', {}).get('zoom')
-        scale = 1.0 if mode in ('game', 'grid') else data.get('display_scale')
+        scale = 1.0 if mode == 'game' else data.get('display_scale')
         factors['effective_native_scale'] = zoom * scale if zoom is not None and scale is not None else None
         boards.append(factors)
     return fields, boards
 
 
-def _generate_one(task, *, config=SAMPLING_CONFIG, faces=None, assets=None):
+def _generate_one(task, *, config=None, faces=None, assets=None):
     """Render one accepted scene and optionally encode/export in this process."""
     started = perf_counter()
     phases = dict(sampling=0.0, rendering=0.0, capture=0.0, export=0.0)
@@ -112,13 +156,13 @@ def _generate_one(task, *, config=SAMPLING_CONFIG, faces=None, assets=None):
             retries['placement_retries'] += 1
             last_error = exc
             fields, boards = _attempt_observations(sampling_metadata, request)
-            if request is None and fields['scene_mode'] in ('game', 'grid'):
+            if request is None and fields['scene_mode'] == 'game':
                 fitting['standalone_budget_infeasible'] = True
             elif request is None and fields['scene_mode'] == 'desktop':
                 fitting['desktop_precheck_rejected'] = True
             attempts.observe(fields, boards, 'rejected', 'placement_retries', fitting)
             continue
-        if request['mode'] in ('game', 'grid') and 'sampled_cell_sizes' in sampling_metadata:
+        if request['mode'] == 'game' and 'sampled_cell_sizes' in sampling_metadata:
             games = [w['content'] for w in request['windows'] if w['type'] == 'minesweeper']
             fitting['standalone_budget_fitted'] = any(
                 size > game['appearance']['cell_size'] for size, game in zip(
@@ -142,8 +186,7 @@ def _generate_one(task, *, config=SAMPLING_CONFIG, faces=None, assets=None):
     native_boxes = [board['boxes']['grid'] for board in annotations['boards']]
     if task['augment']:
         phase_started = perf_counter()
-        rng = random.Random(sample_attempt_seed(seed, split, index, attempt, 'augmentation'))
-        image, annotations = augment_scene(image, annotations, **sample_capture(rng, config["capture"]))
+        image, annotations = augment_scene(image, annotations, **sampling_metadata['capture_parameters'])
         phases['capture'] += perf_counter() - phase_started
     name = f'{index:06d}'
     mode = task['mode']
@@ -178,16 +221,17 @@ def _generate_one(task, *, config=SAMPLING_CONFIG, faces=None, assets=None):
               'label': f'labels/{split}/{name}.txt', 'scene_seed': scene_seed,
               'board_ids': board_ids, 'attempt': attempt,
               'scene_mode': request['mode'], 'board_count': len(board_ids), 'negative': not board_ids,
-              'augmentation_enabled': task['augment'],
+              'augmentation_enabled': task['augment'], 'sampling_capture': sampling_metadata['capture'],
               'native_size': native_size, 'final_size': image.size, 'desktop': desktop,
               'display_scale': request['screen']['scale'] if request['mode'] == 'desktop' else 1.0,
               'boards': []}
     game_specs = [w['content'] for w in request['windows'] if w['type'] == 'minesweeper']
-    for board, native_box, game, sampled_cell_size in zip(
-        annotations['boards'], native_boxes, game_specs, sampling_metadata['sampled_cell_sizes'], strict=True
+    for board, native_box, game, sampled_cell_size, provenance in zip(
+        annotations['boards'], native_boxes, game_specs, sampling_metadata['sampled_cell_sizes'], sampling_metadata['games'], strict=True
     ):
         parameters = board['style_parameters']
         record['boards'].append({
+            'sampling': provenance,
             'board_id': board['board_id'],
             'game_state_id': board['game_state_id'], 'rows': board['rows'], 'columns': board['columns'],
             'mine_count': game['mine_count'], 'status': board['status'], 'style': board['style'], 'theme': board['theme'],
@@ -221,12 +265,12 @@ def _generate_one(task, *, config=SAMPLING_CONFIG, faces=None, assets=None):
 
 
 def _desktop_requested(config, counts):
-    return bool(config['scene_mode'].get('desktop', 0) and any(count for _, count in counts))
+    return bool(config.scene_mode.get('desktop', 0) and any(count for _, count in counts))
 
 
 def _board_splits(config, counts):
-    standalone = any(config['scene_mode'].get(mode, 0) for mode in ('game', 'grid'))
-    positive_desktop = any(number and weight for number, weight in config['game_count'].items())
+    standalone = bool(config.scene_mode.get('game', 0))
+    positive_desktop = config.scene_mode.get('desktop', 0) and any(number and weight for number, weight in config.policy.board.board_count_weights.items())
     return [split for split, count in counts if count and (standalone or positive_desktop)]
 
 
@@ -236,7 +280,7 @@ def run_splits(counts, *, seed, workers, png_compression, augment, max_attempts,
     counts = tuple(counts)
     config = resolve_sampling(sampling)
     if fonts is None:
-        fonts = prepare_fonts(config['appearance'], _board_splits(config, counts),
+        fonts = prepare_fonts(config, _board_splits(config, counts),
                               desktop=_desktop_requested(config, counts))
     if assets is None:
         assets = prepare_assets(config) if any(count for _, count in counts) else {}
@@ -344,8 +388,6 @@ def generate_dataset(destination, train=100, val=20, test=0, seed=42, workers=1,
 def _export(root, train, val, test, seed, workers, png_compression, *, augment, max_attempts,
             scene_details, progress, sampling, overall_started):
     counts = [('train', train), ('val', val)] + ([('test', test)] if test else [])
-    scale_policy = sampling['display_scale']
-    display_kind = 'conditional_by_resolution' if any(isinstance(value, dict) for value in scale_policy.values()) else 'global'
     provenance_started = perf_counter()
     provenance = run_provenance(Path(__file__).resolve().parent, 'grid-detection')
     provenance_seconds = perf_counter() - provenance_started
@@ -353,11 +395,11 @@ def _export(root, train, val, test, seed, workers, png_compression, *, augment, 
               'generator_revision': GENERATOR_REVISION, 'train': train, 'val': val, 'test': test,
               'seed': seed, 'workers': workers, 'png_compression': png_compression,
               'augment': augment, 'max_attempts': max_attempts, 'scene_details': scene_details, 'progress': progress,
-              'sampling_scope': deepcopy(sampling), 'classes': YOLO_CLASSES,
-              'source_policy': {'display_scale_policy': display_kind, 'themes': deepcopy(THEMES),
+              'sampling_scope': sampling.to_dict(), 'classes': YOLO_CLASSES,
+              'source_policy': {'display_scale_policy': 'conditional_by_resolution', 'themes': deepcopy(THEMES),
                   'procedural_wallpaper_subtype_weights': deepcopy(PROCEDURAL_SUBTYPE_WEIGHTS),
-                  'capture_augmentation': sampling['capture'],
-                  'standalone_minimum_cell_size': min(g['range'][0] for g in sampling['cell_size'].values()),
+                  'capture_augmentation': sampling.policy.capture.to_dict(),
+                  'standalone_minimum_cell_size': min(g['range'][0] for g in sampling.policy.board.cell_size_distribution.values()),
                   'negative_scene_policy': 'desktop game_count zero'},
               'provenance': provenance,
               'status': 'incomplete'}
@@ -370,7 +412,7 @@ def _export(root, train, val, test, seed, workers, png_compression, *, augment, 
     write_yolo_config(root, test=bool(test), test_only=bool(test and not train and not val))
     asset_started = perf_counter()
     assets = prepare_assets(sampling) if any(count for _, count in counts) else {}
-    fonts = prepare_fonts(sampling['appearance'], _board_splits(sampling, counts),
+    fonts = prepare_fonts(sampling, _board_splits(sampling, counts),
                           desktop=_desktop_requested(sampling, counts))
     config['provenance']['fonts'] = fonts
     asset_seconds = perf_counter() - asset_started
@@ -378,8 +420,7 @@ def _export(root, train, val, test, seed, workers, png_compression, *, augment, 
     if assets:
         config['provenance']['wallpaper_assets'] = asset_inventory(assets)
     else:
-        active = sampling['scene_mode'].get('desktop', 0) > 0 and any(
-            sampling['wallpaper_type'].get(category, 0) > 0 for category in ('artwork', 'photographs'))
+        active = sampling.scene_mode.get('desktop', 0) > 0
         config['provenance']['wallpaper_assets'] = {'status': 'not_collected_no_samples' if active else 'not_applicable'}
     provenance_seconds += perf_counter() - provenance_started
     _write_json(root / 'config.json', config)

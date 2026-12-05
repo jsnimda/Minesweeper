@@ -69,7 +69,7 @@ def test_processing_breakdown_uses_total_worker_time():
     assert all(fraction is None for _, _, fraction in processing_breakdown([]))
 
 
-@pytest.mark.parametrize('revision', [7, 8])
+@pytest.mark.parametrize('revision', [7, 8, 9])
 def test_rejected_seeds_reconstructed_and_validated(revision):
     from grid_detection.dataset.analysis import rejected_seed_examples
     metadata = {'seed': 42, 'generator_revision': revision}
@@ -200,3 +200,25 @@ def test_pair_selection_is_deterministic_distinct_and_uses_local_random_state():
     assert select_color_pairs(list(reversed(rows)))[1] == selected
     assert ('#ffffff', '#000000') in selected and ('#808080', '#808080') in selected
     assert select_color_pairs(rows, 100)[0] == 42 and len(select_color_pairs(rows, 100)[1]) == 24
+
+
+def test_new_policy_sampling_categories_and_capture_weights():
+    from grid_detection.dataset.analysis import sampling_category_data, capture_distributions, desktop_board_counts
+    metadata = {'augment': True, 'sampling_scope': {'policy': {
+        'board': {'board_count_weights': [[0, 3], [2, 1]], 'board_size_weights': {'variable': 2}},
+        'appearance': {'style': {'appearance_mode_weights': {'mixed': 1}},
+                       'color': {'color_mode_weights': {'light': 1}, 'surface_colorfulness_distribution': {'muted': {'weight': 1}}}},
+        'gameplay': {'progress_category_weights': {'hidden': 1}},
+        'capture': {'blur_weights': [[0, 3], [0.5, 1]], 'jpeg_quality_weights': [[None, 1]],
+                    'resampling_weights': {'LANCZOS': 1}, 'resize_range': [1, 1]}}}}
+    records = [{'scene_mode': 'desktop', 'board_count': 2, 'boards': [
+        {'sampling': {'board': {'branch': 'variable'}, 'appearance': {'appearance_mode': 'mixed',
+                        'color_mode': 'light', 'colorfulness': 'muted'}, 'gameplay_category': 'hidden'}}]}]
+    stats = {'attempts': {'overall': {'boards_by_containing_attempt_outcome': {
+        'board_branch': {'variable': {'attempted': 2, 'accepted': 1, 'rejected': 1}}}}}}
+    rows = sampling_category_data(metadata, stats, records)
+    branch = next(row for row in rows if row[0].startswith('Board branch'))
+    assert branch[1:] == ({'variable': 2}, {'variable': 2}, {'variable': 1})
+    assert desktop_board_counts(metadata, records)[0] == {'0': 3, '2': 1}
+    assert capture_distributions(metadata, [])[1]['blur'][0] == {'0.0': 3, '0.5': 1}
+    assert sampling_category_data({'sampling_scope': {'appearance': {}}}, {}, records) == []

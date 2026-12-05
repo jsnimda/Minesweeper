@@ -7,6 +7,8 @@ def test_multiboard_normalized_geometry_and_split_aggregation():
     stats = AcceptedStatistics()
     base = {'style': 'classic', 'theme': 'default', 'status': 'new', 'rows': 9, 'columns': 9,
             'appearance': {'font_family': 'Requested'}, 'resolved_appearance': {'font_family': 'Resolved'},
+            'sampling': {'appearance': {'appearance_mode': 'mixed', 'color_mode': 'light', 'colorfulness': 'muted'},
+                         'board': {'branch': 'variable'}, 'gameplay_category': 'hidden'},
             'mine_count': 10, 'sampled_cell_size': 20, 'requested_cell_size': 20,
             'resolved_cell_size': 20, 'requested_zoom': 1., 'requested_display_scale': 1.,
             'requested_effective_scale': 1., 'pitch_x': 20, 'pitch_y': 20}
@@ -27,6 +29,9 @@ def test_multiboard_normalized_geometry_and_split_aggregation():
     result = stats.result({'train': 1, 'val': 2, 'test': 0})
     overall = result['overall']; totals = overall['totals']
     assert totals['images'] == 3 and totals['boards'] == 3 and totals['negative_images'] == 1
+    assert overall['categorical']['sampled_appearance_mode']['counts'] == {'mixed': 3}
+    assert overall['categorical']['sampled_board_branch']['counts'] == {'variable': 3}
+    assert overall['categorical']['sampled_gameplay_category']['counts'] == {'hidden': 3}
     assert totals['source_desktops'] == 2 and totals['negative_image_rate'] == pytest.approx(1/3)
     assert overall['numerical']['grid_normalized_area']['mean'] == pytest.approx((.1 + .25 + 1)/3)
     assert overall['categorical']['source_desktops_application_type']['counts']['browser'] == 4
@@ -71,13 +76,14 @@ def test_statistics_failure_does_not_complete_config(monkeypatch, tmp_path):
     assert config['status'] == 'incomplete' and config['provenance']['source']['commit'] == 'unchanged'
 
 
-def test_sampling_metadata_does_not_change_seeded_scene(monkeypatch):
+def test_sampling_metadata_does_not_change_seeded_scene():
     from grid_detection.dataset import sampler
-    config = sampler.SAMPLING_CONFIG
-    monkeypatch.setitem(config, 'scene_mode', {'desktop': 1})
-    monkeypatch.setitem(config, 'game_count', {0: 1})
-    monkeypatch.setitem(config, 'wallpaper_type', {'procedural': 1})
+    from grid_detection.dataset.sampling_config import DetectionSamplingConfig
+    from synthetic_scenes.sampling_next.policy import SamplingPolicy
+    from synthetic_scenes.sampling_next.policies.board import BoardPolicy
+    config = DetectionSamplingConfig(policy=SamplingPolicy(board=BoardPolicy(board_count_weights={0: 1})),
+                                     scene_mode={'desktop': 1})
     metadata = {}
-    scene = sampler.sample_scene(9, sampling_metadata=metadata)
-    assert scene == sampler.sample_scene(9)
-    assert metadata['resolution_group'] in config['resolution']
+    scene = sampler.sample_scene(9, config=config, sampling_metadata=metadata)
+    assert scene == sampler.sample_scene(9, config=config)
+    assert metadata['resolution_group'] in config.policy.desktop.resolution_options

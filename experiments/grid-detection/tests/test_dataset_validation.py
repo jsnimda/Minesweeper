@@ -225,3 +225,28 @@ def test_load_relocated_run_end_to_end(dataset):
     (local / 'data.yaml').write_text(yaml.safe_dump(descriptor))
     with pytest.raises(ValueError, match='val path'):
         load_saved_run(runs, 'chosen', data_dir=data_dir)
+
+
+def test_revision_nine_fingerprint_uses_saved_policy(dataset):
+    from grid_detection.dataset.config_identity import POLICY_FIELDS, saved_fingerprint
+    from grid_detection.dataset.sampling_config import DetectionSamplingConfig
+    path = dataset / 'config.json'
+    config = json.loads(path.read_text())
+    config.update(generator_revision=9, seed=42, png_compression=1, augment=True, max_attempts=20,
+                  scene_details=False, sampling_scope=DetectionSamplingConfig().to_dict(), source_policy={})
+    config['config_sha256'] = saved_fingerprint(config, POLICY_FIELDS)
+    path.write_text(json.dumps(config))
+    assert validate_saved_dataset(dataset)['sampling_scope'] == json.loads(json.dumps(config['sampling_scope']))
+    config['sampling_scope']['scene_mode']['game'] = 99
+    path.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match='config_sha256'):
+        validate_saved_dataset(dataset)
+
+
+def test_historical_grid_only_sample_remains_readable(dataset):
+    path = dataset / 'manifest.jsonl'
+    records = [json.loads(line) for line in path.read_text().splitlines()]
+    records[0]['scene_mode'] = 'grid'
+    path.write_text(''.join(json.dumps(record) + '\n' for record in records))
+    config, loaded = validate_dataset(dataset)
+    assert config['generator_revision'] == 7 and loaded[0]['scene_mode'] == 'grid'

@@ -8,10 +8,9 @@ from pathlib import Path
 import tempfile
 from time import perf_counter
 
-from synthetic_scenes.sampling.minesweeper.appearance_sampling import prepare_fonts
 
 from .dataset.generator import (_board_splits, _desktop_requested, _validate_parameters,
-                                generate_dataset, prepare_assets, run_splits)
+                                generate_dataset, prepare_assets, prepare_fonts, run_splits)
 from .dataset.sampler import resolve_sampling
 
 
@@ -22,7 +21,7 @@ def benchmark(*, mode='render', scenes=20, seed=42, workers=1,
     _validate_parameters(scenes, 0, 0, seed, workers, png_compression, max_attempts)
     sampling = resolve_sampling(sampling)
     assets = prepare_assets(sampling) if scenes and mode != 'export' else {}
-    fonts = (prepare_fonts(sampling['appearance'], _board_splits(sampling, [('train', scenes)]),
+    fonts = (prepare_fonts(sampling, _board_splits(sampling, [('train', scenes)]),
                            desktop=_desktop_requested(sampling, [('train', scenes)]))
              if mode != 'export' else None)
     with tempfile.TemporaryDirectory(prefix='yolo-benchmark-') as temp:

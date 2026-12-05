@@ -1,31 +1,40 @@
-"""Detection capture configuration uses the shared resolved policy."""
-from copy import deepcopy
-import random
-
-from PIL import Image
+"""Capture uses the shared policy and one draw per scene."""
 import pytest
-
+from synthetic_scenes.sampling_next.policy import SamplingPolicy
+from synthetic_scenes.sampling_next.policies.capture import CapturePolicy
+from grid_detection.dataset.sampling_config import DetectionSamplingConfig
 from grid_detection.dataset.sampler import resolve_sampling
-from grid_detection.dataset.sampling_config import SAMPLING_CONFIG
-from synthetic_scenes.sampling.capture import sample_capture
 
 
-def test_detection_capture_defaults_and_overrides():
-    options = {'capture': {'resize_range': (.75, .75), 'resampling': ('BICUBIC',),
-                           'brightness_range': (.8, .8), 'jpeg_quality_choices': (80,)}}
-    before = deepcopy(options)
-    policy = resolve_sampling(options)['capture']
-    sample = sample_capture(random.Random(9), policy)
-    assert sample['resize_factor'] == .75 and sample['resampling'] == Image.Resampling.BICUBIC
-    assert sample['brightness'] == .8 and sample['jpeg_quality'] == 80
-    assert policy['blur_choices'] == SAMPLING_CONFIG['capture']['blur_choices']
-    assert options == before
+def test_capture_defaults_and_customization():
+    capture = CapturePolicy(resize_range=(0.5, 0.5), blur_weights={0: 1})
+    policy = SamplingPolicy(capture=capture)
+    assert resolve_sampling(policy).policy.capture == capture
+    assert DetectionSamplingConfig().policy.capture == CapturePolicy()
 
 
-@pytest.mark.parametrize('capture', [
-    {'resize_range': (0., 1.)}, {'contrast_range': (float('inf'), float('inf'))},
-    {'resampling': ('unknown',)}, {'jpeg_quality_choices': (False,)},
-])
-def test_invalid_detection_capture_rejected(capture):
+@pytest.mark.parametrize('options', [dict(resize_range=(0, 1)), dict(blur_weights={-1: 1}),
+                                     dict(resampling_weights={'unknown': 1})])
+def test_invalid_capture_rejected(options):
     with pytest.raises(ValueError):
-        resolve_sampling({'capture': capture})
+        CapturePolicy(**options)
+
+
+def test_capture_transforms_yolo_supervision_without_rounding():
+    from PIL import Image
+    from synthetic_scenes.augmentation import augment_scene
+    from grid_detection.dataset.yolo import YOLO_CLASSES, yolo_lines
+    image = Image.new('RGB', (101, 77))
+    boxes = {'game_region': (1.5, 2.5, 100., 76.), 'grid': (10.5, 15.25, 90.5, 70.25),
+             'mine_counter': (12., 3., 22., 10.), 'reset_button': (40., 3., 50., 10.),
+             'timer': (72., 3., 82., 10.)}
+    annotations = {'size': image.size, 'boards': [{'boxes': boxes}]}
+    output, transformed = augment_scene(image, annotations, resize_factor=.65)
+    sx, sy = output.width / image.width, output.height / image.height
+    for name, box in boxes.items():
+        assert transformed['boards'][0]['boxes'][name] == pytest.approx(
+            tuple(value * (sx if i % 2 == 0 else sy) for i, value in enumerate(box)))
+    labels = yolo_lines(transformed)
+    assert [int(line.split()[0]) for line in labels] == list(range(len(YOLO_CLASSES)))
+    assert labels == yolo_lines(annotations)
+    assert yolo_lines({'size': image.size, 'boards': []}) == []

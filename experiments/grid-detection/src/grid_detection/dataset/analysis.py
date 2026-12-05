@@ -8,7 +8,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
-from synthetic_scenes.sampling import sample_attempt_seed
+from .seeding import sample_attempt_seed
 from synthetic_scenes.minesweeper.colors import relative_luminance, mix_rgb
 from grid_detection.dataset.yolo import YOLO_CLASSES
 from grid_detection.notebook_display import show_table
@@ -172,8 +172,9 @@ def _finish(fig):
 
 def desktop_board_counts(metadata, records):
     """Return saved desktop policy and accepted desktop counts, never all-scene attempts."""
-    policy = metadata.get('sampling_scope', {}).get('game_count', {})
-    configured = {str(k): v for k, v in policy.items()} if isinstance(policy, dict) else {}
+    scope = metadata.get('sampling_scope', {})
+    policy = scope.get('policy', {}).get('board', {}).get('board_count_weights', scope.get('game_count', {}))
+    configured = {str(k): v for k, v in (policy.items() if isinstance(policy, dict) else policy)}
     desktop = [r for r in records if r.get('scene_mode') == 'desktop' and type(r.get('board_count')) is int]
     accepted = dict(Counter(str(r['board_count']) for r in desktop))
     if desktop:
@@ -195,7 +196,7 @@ def plot_scene_composition(metadata, statistics, records):
               ('Board count', {}, attempted('game_count'), cat('board_count_per_image')),
               ('Board count (desktop only)', desktop_configured, {}, desktop_accepted),
               ('Desktop resolution', {}, {}, cat('source_desktops_resolution')),
-              ('Wallpaper category (desktop only)', scope.get('wallpaper_type', {}), {}, Counter((r.get('desktop') or {}).get('wallpaper', {}).get('category') for r in records if (r.get('desktop') or {}).get('wallpaper', {}).get('category')))]
+              ('Wallpaper category (desktop only)', scope.get('policy', {}).get('desktop', {}).get('wallpaper_type_weights', scope.get('wallpaper_type', {})), {}, Counter((r.get('desktop') or {}).get('wallpaper', {}).get('category') for r in records if (r.get('desktop') or {}).get('wallpaper', {}).get('category')))]
     for ax, (title, configured, attempted_counts, observed) in zip(axes.flat, charts):
         _bars(ax, title, [('Configured', configured), ('Attempted', attempted_counts), ('Accepted', observed)])
     for ax in axes.flat[len(charts):]: ax.axis('off')
@@ -254,7 +255,9 @@ def _appearance_counts(groups, phase, field):
 
 def categorical_policy_data(metadata, statistics, records):
     """Return compatible sampling-policy series and separate overall resolved series."""
-    scope = metadata.get('sampling_scope', {}).get('appearance', {})
+    saved = metadata.get('sampling_scope', {})
+    new_scope = saved.get('policy', {}).get('appearance')
+    scope = saved.get('appearance', {})
     overrides = scope.get('overrides') or {}
     groups = statistics.get('attempts', {}).get('overall', {}).get('appearance', {}).get('groups', [])
     boards = [b for r in records for b in r.get('boards', [])]
@@ -280,8 +283,11 @@ def categorical_policy_data(metadata, statistics, records):
                            if (b.get('resolved_appearance') or {}).get(field) is not None)
         if field == 'style': resolved = Counter(str(b['style']) for b in eligible if b.get('style') is not None)
         configured = scope.get(policy, {}) if policy and field not in overrides else {}
+        if new_scope is not None:
+            component = {'style': 'style', 'flag_design': 'flag', 'mine_design': 'mine', 'mine_variant': 'mine'}.get(field)
+            configured = new_scope.get(component, {}).get(policy, {}) if component else {}
         if field == 'bold':
-            p = scope.get('font_bold_probability')
+            p = new_scope.get('font', {}).get('font_bold_probability') if new_scope is not None else scope.get('font_bold_probability')
             configured = {'true': p, 'false': 1-p} if type(p) in (int, float) and field not in overrides and faces else {}
         # Variant and bold attempts cannot be conditioned on style/family from aggregates.
         attempted = _appearance_counts(groups, 'sampled', field) if field in ('style', 'flag_design', 'mine_design') and field not in overrides else {}
@@ -342,8 +348,54 @@ RESOLVED_TITLES = ('Resolved board style', 'Resolved flag design', 'Resolved min
                    'Resolved Windows 7 mine variant', 'Resolved font weight')
 
 
+def sampling_category_data(metadata, statistics, records):
+    """Compare saved policy weights with attempted and accepted board samples.
+
+    Board-size weights are conditional on feasible dimensions; color-mode weights
+    are conditional on mixed appearance. No legacy category is inferred.
+    """
+    policy = metadata.get('sampling_scope', {}).get('policy')
+    if not isinstance(policy, dict):
+        return []
+    appearance = policy.get('appearance', {})
+    board_policy = policy.get('board', {})
+    attempts = statistics.get('attempts', {}).get('overall', {}).get('boards_by_containing_attempt_outcome', {})
+    boards = [b.get('sampling', {}) for r in records for b in r.get('boards', [])]
+    fields = (
+        ('Appearance mode', 'appearance_mode', appearance.get('style', {}).get('appearance_mode_weights', {}), 'appearance'),
+        ('Color mode (mixed appearance)', 'color_mode', appearance.get('color', {}).get('color_mode_weights', {}), 'appearance'),
+        ('Colorfulness (mixed appearance)', 'colorfulness', {k: v['weight'] for k, v in appearance.get('color', {}).get('surface_colorfulness_distribution', {}).items()}, 'appearance'),
+        ('Board branch (subject to dimension limits)', 'board_branch', board_policy.get('board_size_weights', {}), 'board'),
+        ('Gameplay category', 'gameplay_category', policy.get('gameplay', {}).get('progress_category_weights', {}), None),
+    )
+    result = []
+    for title, field, configured, section in fields:
+        attempt = {str(k): v['attempted'] for k, v in attempts.get(field, {}).items() if 'attempted' in v}
+        key = 'branch' if field == 'board_branch' else field
+        accepted = Counter(str((item.get(section, {}) if section else item).get(key)) for item in boards
+                           if (item.get(section, {}) if section else item).get(key) is not None)
+        result.append((title, configured, attempt, accepted))
+    return result
+
+
+def plot_sampling_categories(metadata, statistics, records):
+    rows = sampling_category_data(metadata, statistics, records)
+    if not rows:
+        return
+    fig, axes = plt.subplots(math.ceil(len(rows) / 2), 2, figsize=(16, 4 * math.ceil(len(rows) / 2)), squeeze=False)
+    for ax, (title, configured, attempted, accepted) in zip(axes.flat, rows):
+        _bars(ax, title, [('Configured', configured), ('Attempted', attempted), ('Accepted', accepted)])
+    for ax in axes.flat[len(rows):]:
+        ax.axis('off')
+    _finish(fig)
+
+
 def plot_visual_appearance(metadata, statistics, records):
-    scope = metadata.get('sampling_scope', {}).get('appearance', {})
+    if isinstance(metadata.get('sampling_scope', {}).get('policy'), dict):
+        plot_sampling_categories(metadata, statistics, records)
+    saved_scope = metadata.get('sampling_scope', {})
+    scope = saved_scope.get('appearance', {})
+    components = saved_scope.get('policy', {}).get('appearance', {})
     boards = [(r, b) for r in records for b in r.get('boards', [])]
     policies = categorical_policy_data(metadata, statistics, records)
     orders = [categorical_order(configured, attempted, requested, resolved, overall)
@@ -384,7 +436,10 @@ def plot_visual_appearance(metadata, statistics, records):
             bucket_counts = _appearance_counts(attempts, 'sampled', field) if condition is None and field not in (scope.get('overrides') or {}) else {}
             attempted_rows.extend(attempted_bucket_rows(field, bucket_counts))
             range_key = 'google_boundary_ratio_range' if field == 'boundary_ratio' else field + '_range'
-            support = scope.get(range_key)
+            component = ('font' if field.startswith('font_') else 'flag' if field.startswith('flag_')
+                         else 'mine' if field.startswith('mine_') else 'padding' if field.startswith('region_')
+                         else 'surface')
+            support = components.get(component, {}).get(range_key) if components else scope.get(range_key)
             edges, series = histogram_comparison(exact, bucket_counts, support)
             for label, (percent, count) in series.items():
                 ax.stairs(percent, edges, label=f'{label} (n={count})')
@@ -404,14 +459,19 @@ def plot_visual_appearance(metadata, statistics, records):
 
 
 def capture_distributions(metadata, records):
-    capture = metadata.get('sampling_scope', {}).get('capture', {})
+    scope = metadata.get('sampling_scope', {})
+    capture = scope.get('policy', {}).get('capture', scope.get('capture', {}))
     augmentation = [r.get('augmentation') or {} for r in records if r.get('augmentation_enabled') is True]
     eligible = metadata.get('augment') is True or bool(augmentation)
     result = {}
     for field, key in (('jpeg_quality', 'jpeg_quality_choices'), ('resampling', 'resampling'), ('blur', 'blur_choices')):
         choices = capture.get(key) if eligible else None
+        new_key = {'jpeg_quality': 'jpeg_quality_weights', 'resampling': 'resampling_weights', 'blur': 'blur_weights'}[field]
+        weights = capture.get(new_key) if eligible else None
         normalize = (lambda value: str(float(value))) if field == 'blur' else str
-        configured = Counter(normalize(value) for value in choices) if isinstance(choices, (list, tuple)) else {}
+        configured = ({normalize(value): weight for value, weight in (weights.items() if isinstance(weights, dict) else weights)}
+                      if isinstance(weights, (dict, list)) else
+                      Counter(normalize(value) for value in choices) if isinstance(choices, (list, tuple)) else {})
         observed = Counter(normalize(row[field]) for row in augmentation if field in row)
         result[field] = (configured, observed)
     ranges = {field: capture.get(key) if eligible else None for field, key in
@@ -420,7 +480,7 @@ def capture_distributions(metadata, records):
 
 
 def plot_capture_appearance(metadata, statistics, records):
-    show_table('Configured capture policy', ('Setting', 'Value'), [(k, str(v)) for k, v in metadata.get('sampling_scope', {}).get('capture', {}).items()])
+    show_table('Configured capture policy', ('Setting', 'Value'), [(k, str(v)) for k, v in metadata.get('sampling_scope', {}).get('policy', {}).get('capture', metadata.get('sampling_scope', {}).get('capture', {})).items()])
     augmentation, distributions, ranges = capture_distributions(metadata, records)
     fig, axes = plt.subplots(2, 3, figsize=(15, 8))
     for ax, field in zip(axes.flat[:3], ('jpeg_quality', 'resampling', 'blur')):
@@ -475,7 +535,7 @@ def rejected_seed_examples(metadata, records, limit=10):
     """Reconstruct seeds only when revision and saved accepted seeds confirm the scheme."""
     if type(limit) is not int or limit < 0: raise ValueError('Rejection example limit must be nonnegative')
     seed = metadata.get('seed')
-    if metadata.get('generator_revision') not in (7, 8) or type(seed) is not int or seed < 0:
+    if metadata.get('generator_revision') not in (7, 8, 9) or type(seed) is not int or seed < 0:
         return None, []
     counts = [metadata.get(split) for split in ('train', 'val', 'test')]
     if all(type(count) is int and count >= 0 for count in counts) and sum(counts) != len(records):

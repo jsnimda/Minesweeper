@@ -89,6 +89,11 @@ class AcceptedStatistics:
                 summary.num('augmentation_scale_x', augmentation['actual_scale'][0], 'scale')
                 summary.num('augmentation_scale_y', augmentation['actual_scale'][1], 'scale')
         for board in boards:
+            sampling = board.get('sampling', {})
+            for key in ('appearance_mode', 'color_mode', 'colorfulness'):
+                summary.cat('sampled_' + key, sampling.get('appearance', {}).get(key))
+            summary.cat('sampled_board_branch', sampling.get('board', {}).get('branch'))
+            summary.cat('sampled_gameplay_category', sampling.get('gameplay_category'))
             summary.appearance.observe(board.get('appearance'), phase='requested', outcome='accepted', unit='board')
             summary.appearance.observe(board.get('resolved_appearance'), phase='resolved', outcome='accepted', unit='board')
             summary.board(board, mode, (desktop or {}).get('resolution_group'))

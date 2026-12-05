@@ -9,7 +9,7 @@ import yaml
 from grid_detection.dataset.yolo import YOLO_CLASSES
 
 SPLITS = ("train", "val", "test")
-SUPPORTED_REVISIONS = (7, 8)
+SUPPORTED_REVISIONS = (7, 8, 9)
 
 
 def validate_saved_dataset(root):
@@ -24,12 +24,12 @@ def validate_saved_dataset(root):
     revision = config.get("generator_revision")
     if type(revision) is not int or revision not in SUPPORTED_REVISIONS:
         raise ValueError("Unsupported generator_revision")
-    if revision == 8:
+    if revision in (8, 9):
         from .config_identity import LEGACY_POLICY_FIELDS, POLICY_FIELDS, saved_fingerprint
         digest = config.get("config_sha256")
         valid = (set(POLICY_FIELDS) <= config.keys()
                  and digest == saved_fingerprint(config, POLICY_FIELDS))
-        if not valid and set(LEGACY_POLICY_FIELDS) <= config.keys():
+        if revision == 8 and not valid and set(LEGACY_POLICY_FIELDS) <= config.keys():
             valid = digest == saved_fingerprint(config, LEGACY_POLICY_FIELDS)
         if not valid:
             raise ValueError("Invalid detection config_sha256")

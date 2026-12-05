@@ -24,6 +24,8 @@ def test_rejected_multiboard_scene_then_success_no_extra_render(monkeypatch, tmp
         seen.append(seed)
         games = [game(10), game(11)]
         sampling_metadata['sampled_cell_sizes'] = [16, 16]
+        sampling_metadata['games'] = [{'board': {'branch': 'variable'}, 'appearance': {'appearance_mode': 'default'}, 'gameplay_category': 'hidden'} for _ in games]
+        sampling_metadata['capture'] = {}
         sampling_metadata['resolution_group'] = 'retro'
         sampling_metadata['attempt'] = {'scene_mode': 'desktop', 'game_count': 2, 'resolution_group': 'retro',
             'screen_width': 800, 'screen_height': 600, 'display_scale': 1., 'shell': 'taskbar',
@@ -52,6 +54,8 @@ def test_rejected_multiboard_scene_then_success_no_extra_render(monkeypatch, tmp
     assert diagnostics['by']['resolution_group']['retro']['rejected'] == 1
     assert diagnostics['boards_by_containing_attempt_outcome']['game_zoom']['1.0']['rejected'] == 2
     assert diagnostics['rejection_reasons'] == {'placement_retries': 1}
+    assert diagnostics['fitting_observations']['desktop_precheck_rejected_yes'] == 1
+    assert diagnostics['boards_by_containing_attempt_outcome']['board_branch']['variable']['rejected'] == 2
 
 
 def test_incomplete_attempt_fields_are_not_invented():
@@ -81,6 +85,8 @@ def test_negative_desktop_has_no_board_observations(monkeypatch, tmp_path, prepa
     negative = scene(); negative['windows'] = []
     def sample(seed, *, sampling_metadata, **kwargs):
         sampling_metadata['sampled_cell_sizes'] = []
+        sampling_metadata['games'] = []
+        sampling_metadata['capture'] = {}
         sampling_metadata['resolution_group'] = 'retro'
         return deepcopy(negative)
     monkeypatch.setattr(generator, 'sample_scene', sample)
@@ -93,3 +99,28 @@ def test_negative_desktop_has_no_board_observations(monkeypatch, tmp_path, prepa
     assert diagnostics['rejected'] == diagnostics['board_observations'] == 0
     assert diagnostics['by']['composition']['negative']['accepted'] == 1
     assert diagnostics['attempts_per_sample']['first_attempt'] == 1
+
+
+def test_split_exclusion_retries_without_changing_attempt_seeds(monkeypatch, tmp_path, prepared_fonts):
+    first = scene()
+    second = scene()
+    for index, window in enumerate(second['windows']):
+        window['content']['seed'] = 300 + index
+    _, _, annotations = generator.render_scene(first, details=('scene',), wallpaper_assets={})
+    excluded = tmp_path / 'excluded.json'
+    excluded.write_text(json.dumps([annotations['boards'][0]['board_id']]))
+    calls = []
+    def sample(seed, *, sampling_metadata, **kwargs):
+        calls.append(seed)
+        sampling_metadata.update(sampled_cell_sizes=[16, 16], capture={}, games=[
+            {'board': {'branch': 'variable'}, 'gameplay_category': 'hidden',
+             'appearance': {'appearance_mode': 'default'}} for _ in range(2)])
+        return deepcopy(first if len(calls) == 1 else second)
+    monkeypatch.setattr(generator, 'sample_scene', sample)
+    task = {'split': 'val', 'index': 2, 'seed': 42, 'excluded_path': str(excluded),
+            'max_attempts': 3, 'scene_details': False, 'augment': False, 'mode': 'render'}
+    output = generator._generate_one(task)
+    assert calls == ['42:val:2:0:scene', '42:val:2:1:scene']
+    assert output['retries']['minefield_overlap_retries'] == 1
+    assert annotations['boards'][0]['board_id'] not in output['record']['board_ids']
+    assert output['attempt_diagnostics'].result()['rejection_reasons'] == {'minefield_overlap_retries': 1}

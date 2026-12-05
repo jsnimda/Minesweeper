@@ -5,16 +5,16 @@ import pytest
 from pydantic import ValidationError
 
 from grid_detection.dataset import generator
-from grid_detection.dataset.sampler import sample_game
+from grid_detection.dataset.sampler import sample_scene
+from grid_detection.dataset.sampling_config import DetectionSamplingConfig
 from synthetic_scenes.schema import SceneSpec
 
 
-def test_sampled_game_appearance_matches_public_schema(font_faces):
-    rng = random.Random(42)
-    for _ in range(100):
-        game = sample_game(rng, faces=font_faces)
-        SceneSpec.model_validate({'mode': 'game', 'seed': 'sample:42',
-                                  'windows': [{'type': 'minesweeper', 'content': game}]})
+def test_sampled_game_appearance_matches_public_schema(font_faces, prepared_fonts):
+    config = DetectionSamplingConfig(scene_mode={'game': 1})
+    for seed in range(100):
+        scene = sample_scene(seed, config=config, faces=font_faces)
+        SceneSpec.model_validate(scene)
 
 
 def test_generator_does_not_retry_invalid_scene(tmp_path, monkeypatch):
@@ -58,12 +58,11 @@ def test_standalone_budget_accounts_for_game_zoom(monkeypatch):
     from grid_detection.dataset import sampler
     from synthetic_scenes.minesweeper.geometry import measure_game_region
 
-    monkeypatch.setitem(sampler.SAMPLING_CONFIG, 'standalone_image_budget',
-                        {'max_dimension': 400, 'max_pixels': 160000})
     game = {'rows': 4, 'columns': 5, 'mine_count': 3, 'status': 'new', 'progress': 0., 'seed': 42, 'appearance': {
         'style': 'classic', 'cell_size': 64, 'zoom': 2.0,
     }}
-    sampler._fit_standalone_game(game, 'game')
+    from synthetic_scenes.render import fit_standalone
+    fit_standalone(game, 'game', {'max_dimension': 400, 'max_pixels': 160000}, 8)
     cell = game['appearance']['cell_size']
     assert cell < 64 and game['appearance']['zoom'] == 2.0
     width, height = measure_game_region(4, 5, 'classic', cell, 2.0)
