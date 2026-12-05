@@ -6,13 +6,8 @@ from contextlib import contextmanager
 import skia
 
 from . import defaults
-
 from .drawing import circle, color, flag, line, mine, mix, polygon, rounded_rect
-from .flag_palettes import CLASSIC_FLAG, GOOGLE_FLAG, MICROSOFT_FLAG, SWALLOWTAIL_FLAG, WAVING_FLAG, INDEPENDENT_FLAG
-from .mine_colors import (
-    CLASSIC_MINE_BODY, MICROSOFT_MINE_BODY, GOOGLE_MINE_BODY,
-    MINE_DECORATIVE_MIX, shaded_mine_colors,
-)
+from .mine_colors import MINE_DECORATIVE_MIX, shaded_mine_colors
 from .independent_symbols import draw_cartoon_bomb, draw_flower
 
 
@@ -42,16 +37,16 @@ def draw_flag(canvas, x, y, size, style, *, fill=None, ink=None, design=None,
     if design == 'classic':
         if base not in ('trapezium', 'stepped'):
             raise ValueError(f'Invalid Classic flag base: {base}')
-        fill = fill or CLASSIC_FLAG[0]
-        ink = ink or CLASSIC_FLAG[1]
+        fill = fill or defaults.CLASSIC_FLAG[0]
+        ink = ink or defaults.CLASSIC_FLAG[1]
     else:
         if design not in ('triangular', 'rectangular', 'swallowtail', 'waving'):
             raise ValueError(f'Unknown flag design: {design}')
         if base not in ('none', 'rounded'):
             raise ValueError(f'Invalid modern flag base: {base}')
-        palette = (GOOGLE_FLAG if native and style == 'google' else MICROSOFT_FLAG if native
-                   else SWALLOWTAIL_FLAG if design == 'swallowtail' else WAVING_FLAG if design == 'waving'
-                   else INDEPENDENT_FLAG)
+        palette = (defaults.GOOGLE_FLAG if native and style == 'google' else defaults.MICROSOFT_FLAG if native
+                   else defaults.SWALLOWTAIL_FLAG if design == 'swallowtail' else defaults.WAVING_FLAG if design == 'waving'
+                   else defaults.INDEPENDENT_FLAG)
         fill, ink = fill or palette[0], ink or palette[1]
     with _transform(canvas, x, y, size, size if pitch is None else pitch,
                     scale, sx, sy, flip, dx, dy, rotation):
@@ -125,7 +120,7 @@ def _metal_mine(canvas, x, y, size, body):
 
 
 def _google_mine(canvas, x, y, size, body, *, independent=False):
-    circle(canvas, x + size/2, y + size/2, .25*size, body or GOOGLE_MINE_BODY)
+    circle(canvas, x + size/2, y + size/2, .25*size, body or defaults.GOOGLE_MINE_BODY)
     glint = '#777777' if body is None else (mix(body, '#ffffff', MINE_DECORATIVE_MIX) if independent else mix(body, '#ffffff', .25))
     circle(canvas, x + .43*size, y + .42*size, .07*size, glint)
 
@@ -141,7 +136,7 @@ def draw_mine(canvas, x, y, size, style, variant=defaults.MINE_VARIANT, *, body=
     with _transform(canvas, x, y, size, size if pitch is None else pitch,
                     scale, sx, sy, flip, dx, dy, rotation):
         if design == 'classic':
-            default = MICROSOFT_MINE_BODY if native and style == 'microsoft' else CLASSIC_MINE_BODY
+            default = defaults.MICROSOFT_MINE_BODY if native and style == 'microsoft' else defaults.CLASSIC_MINE_BODY
             mine(canvas, 0, 0, size, fill=body or default)
         elif design == 'circle':
             _google_mine(canvas, 0, 0, size, body, independent=not native)

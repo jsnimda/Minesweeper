@@ -12,7 +12,7 @@ from synthetic_scenes.sampling.minesweeper.digit_color_sampling import (
     sample_digit_palette,
     sample_conventional_digit_palette, sample_monochrome_digit_palette, sample_multicolor_digit_palette,
 )
-from synthetic_scenes.minesweeper.digit_palettes import (
+from synthetic_scenes.minesweeper.defaults import (
     DIGIT_COLORS, FLAT_COLORS, GOOGLE_COLORS, MICROSOFT_COLORS, ROUNDED_COLORS,
 )
 

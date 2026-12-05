@@ -10,7 +10,7 @@ from .color_perturbation import perturb_color
 
 
 MINE_COLOR_MODE_WEIGHTS = {'conventional': 0.50, 'custom': 0.50}
-# Sampling-only sources; legacy renderer references remain in mine_colors.
+# Sampling-only sources; renderer references remain in defaults.
 DARK_CONVENTIONAL_MINE_COLORS = ('#202020', '#49515b', '#414141', '#222222', '#26313a', '#333333')
 LIGHT_CONVENTIONAL_MINE_COLORS = ('#ffffff', '#eeeeee', '#dcdcdc', '#dfe3e8')
 MINE_DESIGNS = ('classic', 'circle', 'shaded', 'flower', 'cartoon_bomb')

@@ -6,7 +6,7 @@ from synthetic_scenes.minesweeper.colors import foreground_colors, limit_foregro
 from .color_sampling import _weighted_choice
 from synthetic_scenes.minesweeper.color_palettes import LIGHT_COLORS
 from .color_perturbation import perturb_color
-from synthetic_scenes.minesweeper.digit_palettes import DIGIT_COLORS, FLAT_COLORS, GOOGLE_COLORS, MICROSOFT_COLORS, ROUNDED_COLORS
+from synthetic_scenes.minesweeper.defaults import DIGIT_COLORS, FLAT_COLORS, GOOGLE_COLORS, MICROSOFT_COLORS, ROUNDED_COLORS
 
 
 QUESTION_MARK_COLOR_MODE_WEIGHTS = {'conventional': 0.50, 'custom': 0.50}

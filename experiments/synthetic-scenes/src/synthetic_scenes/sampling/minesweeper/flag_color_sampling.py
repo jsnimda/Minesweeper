@@ -10,7 +10,7 @@ from .color_perturbation import perturb_color, perturb_palette
 
 FLAG_COLOR_MODE_WEIGHTS = {'conventional': 0.40, 'monochrome': 0.30, 'two_color': 0.30}
 
-# Sampling-only variants; renderer palettes in flag_palettes remain unchanged.
+# Sampling-only variants; renderer palettes in defaults remain unchanged.
 DARK_CONVENTIONAL_FLAG_PALETTES = (
     ('#982b35', '#202020'), ('#92232d', '#304f70'), ('#952a24', '#61221e'),
     ('#982638', '#343b42'), ('#8d2020', '#202020'), ('#942525', '#202020'),

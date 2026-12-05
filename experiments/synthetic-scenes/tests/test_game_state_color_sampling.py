@@ -7,7 +7,7 @@ import pytest
 
 from synthetic_scenes.minesweeper.colors import limit_foreground_luminance
 from synthetic_scenes.minesweeper.color_palettes import DARK_COLORS, LIGHT_COLORS
-from synthetic_scenes.minesweeper.digit_palettes import (
+from synthetic_scenes.minesweeper.defaults import (
     DIGIT_COLORS, FLAT_COLORS, GOOGLE_COLORS, MICROSOFT_COLORS, ROUNDED_COLORS,
 )
 from synthetic_scenes.sampling.minesweeper.game_state_color_sampling import (
@@ -117,7 +117,7 @@ def test_unmodified_default_and_custom_digit_seven_fallback(style, monkeypatch):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper import renderer
     from synthetic_scenes.minesweeper.board import CellState, generate_game
-    from synthetic_scenes.minesweeper.digit_palettes import STYLE_PALETTES
+    from synthetic_scenes.minesweeper.defaults import STYLE_PALETTES
 
     game = generate_game(rows=1, columns=2, mine_count=0, seed=42)
     cells = np.array([[CellState.HIDDEN, CellState.QUESTION_MARK]])
@@ -182,7 +182,7 @@ def test_wrong_flag_cross_geometry_and_order(monkeypatch):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper import renderer
     from synthetic_scenes.minesweeper.board import CellState
-    from synthetic_scenes.minesweeper.game_state_colors import WRONG_FLAG_CROSS
+    from synthetic_scenes.minesweeper.defaults import WRONG_FLAG_CROSS
 
     events = []
     monkeypatch.setattr(renderer, 'draw_mine', lambda *args, **kwargs: events.append(('mine',)))

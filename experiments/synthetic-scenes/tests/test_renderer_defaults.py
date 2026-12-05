@@ -73,13 +73,7 @@ def test_general_and_transform_defaults_match_schema_and_renderer():
             assert GameAppearance.model_fields[name].default == parameters[name].default == getattr(defaults, f"{symbol.upper()}_{transform.upper()}")
 
 
-def test_native_default_tables_remain_available_to_existing_consumers():
-    from synthetic_scenes.minesweeper import digit_palettes, flag_palettes, game_state_colors, native_fonts
-
-    assert native_fonts.NATIVE_FONT_DEFAULTS is defaults.NATIVE_FONT_DEFAULTS
-    assert digit_palettes.STYLE_PALETTES is defaults.STYLE_PALETTES
-    assert flag_palettes.MICROSOFT_FLAG is defaults.MICROSOFT_FLAG
-    assert game_state_colors.EXPLODED_FILL == defaults.EXPLODED_FILL
+def test_native_symbol_defaults_remain_distinct():
     assert defaults.NATIVE_FLAG_DESIGNS["microsoft"] == "triangular"
     assert defaults.MICROSOFT_NATIVE_FLAG_BASE != defaults.MODERN_FLAG_BASE
     assert defaults.NATIVE_MINE_DESIGNS["windows7"] == "shaded"

@@ -5,8 +5,7 @@ import math
 import skia
 
 from .fonts import local_font_path, typeface_for
-from .flag_palettes import CLASSIC_FLAG
-from .defaults import CLASSIC_FLAG_BASE, CLASSIC_MINE_BODY, FONT_DX, FONT_DY, FONT_SX, FONT_SY
+from .defaults import CLASSIC_FLAG, CLASSIC_FLAG_BASE, CLASSIC_MINE_BODY, FONT_DX, FONT_DY, FONT_SX, FONT_SY
 
 
 def color(value: str):

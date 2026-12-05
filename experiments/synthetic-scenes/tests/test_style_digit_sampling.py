@@ -8,9 +8,10 @@ import pytest
 from synthetic_scenes.sampling.minesweeper import digit_color_sampling as sampling
 from synthetic_scenes.minesweeper.board import generate_game
 from synthetic_scenes.minesweeper.colors import limit_foreground_luminance, relative_luminance
-from synthetic_scenes.minesweeper.digit_palettes import (
-    DIGIT_COLORS, FLAT_COLORS, GOOGLE_COLORS, MICROSOFT_COLORS, ROUNDED_COLORS, builtin_digit_palette,
+from synthetic_scenes.minesweeper.defaults import (
+    DIGIT_COLORS, FLAT_COLORS, GOOGLE_COLORS, MICROSOFT_COLORS, ROUNDED_COLORS,
 )
+from synthetic_scenes.minesweeper.digit_palettes import builtin_digit_palette
 from synthetic_scenes.minesweeper.renderer import STYLES, render_board
 from synthetic_scenes.schema import GameAppearance
 

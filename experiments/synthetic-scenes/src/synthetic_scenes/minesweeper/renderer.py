@@ -9,13 +9,10 @@ from .board import CellState, get_visible_cells
 from . import defaults
 from .geometry import cell_gap, effective_cell_size, measure_grid
 from .drawing import font_for, font_text, line, rect
-from .digit_palettes import (
-    DIGIT_COLORS, MICROSOFT_COLORS, GOOGLE_COLORS, STYLE_PALETTES, builtin_digit_palette,
-)
+from .digit_palettes import builtin_digit_palette
 from .palette import BoardPalette
 from .native_fonts import resolve_native_font
 from .fonts import local_typeface_for
-from .game_state_colors import EXPLODED_FILL, WRONG_FLAG_CROSS
 from .symbols import draw_flag, draw_mine
 from .styles import classic, flat, google, microsoft, rounded, windows7
 
@@ -66,7 +63,7 @@ def _draw_content(canvas, x, y, size, state, font, palette, mine_under_flag,
     if state == CellState.EXPLODED_MINE:
         inset = size * .04
         rect(canvas, x + inset, y + inset, size - 2*inset, size - 2*inset,
-             symbols.get('exploded_fill', EXPLODED_FILL))
+             symbols.get('exploded_fill', defaults.EXPLODED_FILL))
 
     if 1 <= state <= 8:
         font_text(canvas, str(state), x + size/2, y + size/2, font, palette[state - 1],
@@ -84,7 +81,7 @@ def _draw_content(canvas, x, y, size, state, font, palette, mine_under_flag,
     elif state in (CellState.MINE, CellState.EXPLODED_MINE, CellState.WRONG_FLAG):
         draw_mine(canvas, x, y, size, style, mine_variant, body=symbols.get("mine_body"), **mine_options)
         if state == CellState.WRONG_FLAG:
-            _draw_wrong_flag(canvas, x, y, size, symbols.get('wrong_flag_cross', WRONG_FLAG_CROSS))
+            _draw_wrong_flag(canvas, x, y, size, symbols.get('wrong_flag_cross', defaults.WRONG_FLAG_CROSS))
 
 
 def _draw_wrong_flag(canvas, x, y, size, ink):

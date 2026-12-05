@@ -4,7 +4,8 @@ import random
 import pytest
 
 from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
-from synthetic_scenes.minesweeper.native_fonts import NATIVE_FONT_DEFAULTS, resolve_native_font
+from synthetic_scenes.minesweeper.defaults import NATIVE_FONT_DEFAULTS
+from synthetic_scenes.minesweeper.native_fonts import resolve_native_font
 from synthetic_scenes.sampling.minesweeper import appearance_sampling
 from synthetic_scenes.schema import GameAppearance
 
