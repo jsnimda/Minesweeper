@@ -6,7 +6,7 @@ from PIL import Image
 import pytest
 
 from cell_recognition.dataset.sampling_config import preset
-from cell_recognition.dataset.schema import EVALUATION_POLICY, SCHEMA_VERSION, config_fingerprint, label_contract
+from cell_recognition.dataset.schema import EVALUATION_POLICY, LEGACY_EXPORT_SCHEMA_VERSION, config_fingerprint, label_contract
 from cell_recognition.labels import encode_cell_targets
 
 
@@ -15,7 +15,7 @@ def records(set_targets):
     config = preset("smoke")
     digest = config_fingerprint(config)
     manifest = {
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": LEGACY_EXPORT_SCHEMA_VERSION,
         "dataset_name": "smoke",
         "evaluation_policy": EVALUATION_POLICY,
         "labels": label_contract(),
@@ -32,7 +32,7 @@ def records(set_targets):
     opened[0][0] = True
     edges = [0] + [(index * 20 - 1) * 187 / 178 for index in range(1, 9)] + [187]
     annotation = {
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": LEGACY_EXPORT_SCHEMA_VERSION,
         "split": "train",
         "sample_id": "000000",
         "config_sha256": digest,

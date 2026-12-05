@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from dataclasses import dataclass
+import math
 
 import numpy as np
 import torch
@@ -14,6 +15,10 @@ from .labels import VISIBLE_CLASSES
 
 _CLASS_COUNT = len(VISIBLE_CLASSES)
 _NUMBERED_IDS = tuple(VISIBLE_CLASSES.index(name) for name in VISIBLE_CLASSES[1:9])
+_ACTUAL_PITCH_RANGES = (
+    (8, "<8 px"), (12, "[8, 12) px"), (20, "[12, 20) px"),
+    (32, "[20, 32) px"), (48, "[32, 48) px"), (math.inf, "≥48 px"),
+)
 
 
 def _ratio(numerator: int | float, denominator: int) -> float | None:
@@ -156,10 +161,32 @@ class _BoardTotals:
 
 def _strata(metadata: BoardMetadata) -> dict[str, str]:
     numbered = int(np.count_nonzero(np.isin(metadata.visible, _NUMBERED_IDS)))
+    version = metadata.annotation["schema_version"]
+    if version in (1, 2):
+        appearance_and_pitch = {
+            "appearance_policy": metadata.provenance["appearance_policy"],
+            "pitch_bin": str(metadata.provenance["pitch_bin"]),
+        }
+    elif version == 3:
+        sampling = metadata.provenance["sampling"]["games"][0]
+        appearance = sampling["appearance"]["appearance_mode"]
+        if appearance not in ("default", "mixed"):
+            raise ValueError("Invalid schema 3 appearance mode")
+        pitch = metadata.provenance["final_pitch"]
+        if (not isinstance(pitch, (list, tuple)) or len(pitch) != 2
+                or any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0
+                       for value in pitch)):
+            raise ValueError("Invalid schema 3 final pitch")
+        actual = min(pitch)
+        appearance_and_pitch = {
+            "appearance_mode": appearance,
+            "actual_pitch_range_px": next(name for upper, name in _ACTUAL_PITCH_RANGES if actual < upper),
+        }
+    else:
+        raise ValueError(f"Unsupported dataset schema version: {version!r}")
     return {
         "style": metadata.rendering["style"],
-        "appearance_policy": metadata.provenance["appearance_policy"],
-        "pitch_bin": str(metadata.provenance["pitch_bin"]),
+        **appearance_and_pitch,
         "status": metadata.annotation["source"]["status"],
         "numbered_proportion": _progress_bin(numbered / metadata.visible.size),
         "numbered_presence": "has_numbered_cells" if numbered else "no_numbered_cells",

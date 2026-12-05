@@ -1,7 +1,9 @@
 """Independent, read-only validation of a published board collection."""
 
 from collections import defaultdict
+from copy import deepcopy
 import json
+import math
 from numbers import Integral
 from pathlib import Path
 
@@ -143,6 +145,98 @@ def _compare_generation_report(root, report, split_stats, complete_annotations):
     return result
 
 
+def _compare_generation_report_v3(root, report, manifest, split_stats, complete_annotations):
+    result = {'status': 'invalid', 'compared_fields': [], 'mismatches': [],
+              'not_reconstructible': ['individual rejection reasons', 'elapsed generation time']}
+    path = root / 'generation_report.json'
+    try:
+        recorded = _read_json(path)
+        json.dumps(recorded, allow_nan=False)
+        if type(recorded) is not dict:
+            raise ValueError('generation report must be an object')
+    except (OSError, ValueError, TypeError) as exc:
+        report['errors'].append(_diagnostic('generation_report', exc))
+        return result
+
+    def compare(path, expected):
+        name = '.'.join(path)
+        result['compared_fields'].append(name)
+        value = recorded
+        for part in path:
+            if not isinstance(value, dict) or part not in value:
+                value = None
+                break
+            value = value[part]
+        if json.dumps(value, sort_keys=True) != json.dumps(expected, sort_keys=True):
+            result['mismatches'].append({'field': name, 'expected': expected, 'recorded': value})
+            report['errors'].append(_diagnostic('generation_report', f'{name} differs from stored dataset records'))
+
+    def error(message):
+        report['errors'].append(_diagnostic('generation_report', message))
+        result['mismatches'].append({'field': 'accounting', 'message': message})
+
+    for key, expected in (('schema_version', 3), ('status', 'complete'),
+                          ('dataset_name', manifest['dataset_name']), ('config_sha256', manifest['config_sha256']),
+                          ('generator_revision', manifest['provenance']['generator_revision']), ('failure', None)):
+        compare((key,), expected)
+    totals = {'requested_boards': 0, 'exported_boards': 0, 'attempts': 0, 'rejections': 0}
+    for split, stats in split_stats.items():
+        entry = recorded.get('splits', {}).get(split) if isinstance(recorded.get('splits'), dict) else None
+        if not isinstance(entry, dict):
+            error(f'missing {split} accounting')
+            continue
+        requested = manifest['generation_config'][split]
+        exported = stats.visible.boards
+        compare(('splits', split, 'requested_boards'), requested)
+        if split in complete_annotations:
+            for key, value in (('exported_boards', exported),
+                               ('attempts', stats.attempts), ('rejections', stats.attempts - exported)):
+                compare(('splits', split, key), value)
+            compare(('splits', split, 'statistics'), stats.summary(extraction_requested=False))
+        for key in totals:
+            value = entry.get(key)
+            if type(value) is not int or value < 0:
+                error(f'invalid {split} {key}')
+            else:
+                totals[key] += value
+        reasons = entry.get('rejection_reasons')
+        if (not isinstance(reasons, dict) or any(type(k) is not str or not k or type(v) is not int or v <= 0
+                                                   for k, v in reasons.items())
+                or sum(reasons.values()) != entry.get('rejections')):
+            error(f'invalid {split} rejection accounting')
+        if (type(entry.get('attempts')) is int and type(entry.get('rejections')) is int
+                and type(entry.get('exported_boards')) is int
+                and entry['attempts'] != entry['rejections'] + entry['exported_boards']):
+            error(f'inconsistent {split} attempt accounting')
+        duration, rate = entry.get('duration_seconds'), entry.get('boards_per_second')
+        if (type(duration) not in (int, float) or not math.isfinite(duration) or duration < 0
+                or type(rate) not in (int, float) or not math.isfinite(rate) or rate < 0
+                or type(entry.get('exported_boards')) is not int or entry['exported_boards'] < 0
+                or not math.isclose(rate, entry.get('exported_boards', 0) / duration if duration else 0., rel_tol=1e-9)):
+            error(f'invalid {split} timing')
+    for key, value in totals.items():
+        compare(('totals', key), value)
+    duration = recorded.get('totals', {}).get('duration_seconds') if isinstance(recorded.get('totals'), dict) else None
+    rate = recorded.get('totals', {}).get('boards_per_second') if isinstance(recorded.get('totals'), dict) else None
+    if (type(duration) not in (int, float) or not math.isfinite(duration) or duration < 0
+            or type(rate) not in (int, float) or not math.isfinite(rate) or rate < 0
+            or not math.isclose(rate, totals['exported_boards'] / duration if duration else 0., rel_tol=1e-9)):
+        error('invalid overall timing')
+    if len(complete_annotations) == len(SPLITS):
+        overall = deepcopy(report['statistics'])
+        overall['supervision']['extraction'] = None
+        compare(('statistics',), overall)
+        boards = totals['exported_boards']
+        for kind, plural in (('board', 'boards'), ('game_state', 'game_states')):
+            unique = report['identities'][kind]['unique']
+            compare(('identities', f'unique_{plural}'), unique)
+            compare(('identities', f'accepted_duplicate_{plural}'), boards - unique)
+        compare(('identities', 'cross_split_isolated'), not report['identities']['board']['cross_split_overlaps']
+                and not report['identities']['game_state']['cross_split_overlaps'])
+    result['status'] = 'mismatch' if result['mismatches'] else 'matched' if len(complete_annotations) == len(SPLITS) else 'partial'
+    return result
+
+
 def _validate_samples(root, manifest, config, report, level_index, height, width):
     overall = DatasetStatistics()
     split_stats = {split: DatasetStatistics() for split in SPLITS}
@@ -267,7 +361,9 @@ def validate_dataset(
     split_stats, complete_annotations = _validate_samples(
         root, manifest, config, report, level_index, output_height, output_width,
     )
-    report["generation_report"] = _compare_generation_report(root, report, split_stats, complete_annotations)
+    report["generation_report"] = (_compare_generation_report_v3(root, report, manifest, split_stats, complete_annotations)
+                                   if manifest['schema_version'] == 3
+                                   else _compare_generation_report(root, report, split_stats, complete_annotations))
     report["checks"]["generation_report"] = report["generation_report"]["status"] != "missing"
     for split, stats in [(None, report["statistics"]),
                          *((name, result["statistics"]) for name, result in report["splits"].items())]:

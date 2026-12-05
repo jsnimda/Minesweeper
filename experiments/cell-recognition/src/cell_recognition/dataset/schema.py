@@ -1,4 +1,4 @@
-"""JSON contract for complete synthetic board observations, versions 1 and 2.
+"""JSON contract for complete synthetic board observations, versions 1–3.
 
 Store dataset.json at the root and each observation as RGB image.png plus
 annotation.json under <split>/<sample_id>/. IDs are zero-based decimal
@@ -41,7 +41,9 @@ from .sampling_config import (
 )
 
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+LEGACY_EXPORT_SCHEMA_VERSION = 2
+SCHEMA3_GENERATOR_REVISION = "cell-recognition-board-export-v4"
 EVALUATION_POLICY = "synthetic_board_identity"
 INCOMPLETE_MARKER = "_INCOMPLETE"
 
@@ -57,7 +59,11 @@ def label_contract() -> dict:
 
 
 def config_fingerprint(config: SamplingConfig) -> str:
-    """Hash the JSON policy without requiring the generation package at runtime."""
+    """Hash semantic settings without requiring the generation package at runtime.
+
+    Historical configurations retain their original complete-snapshot hash.
+    Schema 3 follows geometry by excluding execution-only settings.
+    """
     def unique_pairs(pairs):
         result = {}
         for key, value in pairs:
@@ -66,7 +72,12 @@ def config_fingerprint(config: SamplingConfig) -> str:
             result[key] = value
         return result
 
-    normalized = json.loads(json.dumps(config.to_dict(), allow_nan=False), object_pairs_hook=unique_pairs)
+    snapshot = config.to_dict()
+    if set(snapshot) == {"train", "val", "test", "seed", "workers", "png_compression", "max_attempts",
+                         "progress", "standalone_source_budget", "sampling"}:
+        snapshot = {key: value for key, value in snapshot.items()
+                    if key not in {"workers", "progress", "png_compression"}}
+    normalized = json.loads(json.dumps(snapshot, allow_nan=False), object_pairs_hook=unique_pairs)
     payload = json.dumps(normalized, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return sha256(payload.encode("utf-8")).hexdigest()
 
@@ -102,7 +113,7 @@ def _size(values, name):
 
 def _version(record):
     _integer(record["schema_version"], "schema_version", 1)
-    if record["schema_version"] not in (1, SCHEMA_VERSION):
+    if record["schema_version"] not in (1, 2, 3):
         raise ValueError("unsupported dataset schema version")
 
 
@@ -118,9 +129,12 @@ def _identity(value, pattern, name):
 
 def validate_manifest(manifest: dict) -> SamplingConfig:
     """Validate dataset.json and return its effective sampling configuration."""
-    _fields(manifest, "schema_version dataset_name evaluation_policy labels sampling_config "
-            "config_sha256 provenance", "dataset manifest")
+    if type(manifest) is not dict or "schema_version" not in manifest:
+        raise ValueError("dataset manifest must contain schema_version")
     _version(manifest)
+    config_field = "generation_config" if manifest["schema_version"] == 3 else "sampling_config"
+    _fields(manifest, f"schema_version dataset_name evaluation_policy labels {config_field} "
+            "config_sha256 provenance", "dataset manifest")
     _text(manifest["dataset_name"], "dataset_name")
     if manifest["evaluation_policy"] != EVALUATION_POLICY:
         raise ValueError("unsupported evaluation policy")
@@ -133,13 +147,19 @@ def validate_manifest(manifest: dict) -> SamplingConfig:
             "dataset provenance")
     for name in ("generator_revision", "renderer_revision", "source_revision"):
         _text(provenance[name], name)
+    if manifest['schema_version'] == 3 and provenance['generator_revision'] != SCHEMA3_GENERATOR_REVISION:
+        raise ValueError('schema 3 requires the current generator revision')
     if type(provenance["environment"]) is not dict or not provenance["environment"]:
         raise ValueError("environment must describe the generation environment")
 
-    config_type = LegacySamplingConfig if manifest["schema_version"] == 1 else SamplingConfig
-    config = config_type.from_dict(manifest["sampling_config"])
+    if manifest["schema_version"] == 3:
+        from .schema_v3 import SavedGenerationConfig
+        config = SavedGenerationConfig(manifest[config_field])
+    else:
+        config_type = LegacySamplingConfig if manifest["schema_version"] == 1 else SamplingConfig
+        config = config_type.from_dict(manifest[config_field])
     if manifest["config_sha256"] != config_fingerprint(config):
-        raise ValueError("config_sha256 does not match sampling_config")
+        raise ValueError(f"config_sha256 does not match {config_field}")
     return config
 
 
@@ -205,7 +225,7 @@ def _source(source, version):
             or any(type(color) is not str or not re.fullmatch(r"#?(?:[a-fA-F0-9]{6}|[a-fA-F0-9]{8})", color)
                    for color in palette)):
         raise ValueError("digit_palette must contain eight hexadecimal colors")
-    if version == 2 and rendering['mode'] == 'grid':
+    if version in (2, 3) and rendering['mode'] == 'grid':
         native_width, native_height = rendering['native_size']
         gap = params['gap']
         for axis, count, native, final, pitch, cell in (
@@ -434,4 +454,8 @@ def validate_annotation(annotation: dict, *, manifest: dict | None = None) -> No
     source = annotation["source"]
     shape, final_pitch = _source(source, annotation['schema_version'])
     states = _targets(source, annotation["targets"], shape)
-    _sampling(annotation["provenance"], source, states, final_pitch, config, annotation["schema_version"])
+    if annotation["schema_version"] == 3:
+        from .schema_v3 import validate_provenance
+        validate_provenance(annotation, states, final_pitch, config)
+    else:
+        _sampling(annotation["provenance"], source, states, final_pitch, config, annotation["schema_version"])

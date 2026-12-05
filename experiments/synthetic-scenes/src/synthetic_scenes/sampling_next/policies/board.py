@@ -17,6 +17,7 @@ class BoardPolicy:
     aspect_ratio_weights: dict = field(default_factory=lambda: dict(defaults.ASPECT_RATIO_WEIGHTS))
     portrait_probability: float = defaults.PORTRAIT_PROBABILITY
     mine_density_range: tuple = defaults.MINE_DENSITY_RANGE
+    use_standard_mine_counts: bool = True
     cell_size_distribution: dict = field(default_factory=lambda: deepcopy(defaults.CELL_SIZE_DISTRIBUTION))
 
     def __post_init__(self):
@@ -35,6 +36,8 @@ class BoardPolicy:
                 raise ValueError("Invalid aspect ratio band")
         validate_weights(self.aspect_ratio_weights, set(self.aspect_ratio_weights), "aspect_ratio_weights")
         _number(self.portrait_probability, "portrait_probability", 0, 1)
+        if type(self.use_standard_mine_counts) is not bool:
+            raise ValueError("use_standard_mine_counts must be a boolean")
         density = _range(self.mine_density_range, "mine_density_range", 1)
         if not 0 < density[0] <= density[1] < 1:
             raise ValueError("Invalid mine density")
@@ -52,6 +55,8 @@ class BoardPolicy:
 
     def to_dict(self):
         data = asdict(self)
+        if not getattr(self, "_serialize_use_standard_mine_counts", True):
+            data.pop("use_standard_mine_counts")
         for name in ("board_count_weights", "max_board_dimension_by_count", "aspect_ratio_weights"):
             data[name] = [[list(k) if isinstance(k, tuple) else k, v] for k, v in data[name].items()]
         return data
@@ -61,4 +66,7 @@ class BoardPolicy:
         data = deepcopy(data)
         for name in ("board_count_weights", "max_board_dimension_by_count", "aspect_ratio_weights"):
             data[name] = {(tuple(k) if isinstance(k, list) else k): v for k, v in data[name]}
-        return cls(**data)
+        policy = cls(**data)
+        if "use_standard_mine_counts" not in data:
+            object.__setattr__(policy, "_serialize_use_standard_mine_counts", False)
+        return policy

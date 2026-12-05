@@ -1,121 +1,148 @@
+"""Schema 3 exporter orchestration and worker determinism."""
+from copy import deepcopy
 from dataclasses import replace
 import json
-from pathlib import Path
 
+from PIL import Image
 import pytest
 
-pytest.importorskip("synthetic_scenes")
+pytest.importorskip('synthetic_scenes')
 
 from cell_recognition.dataset import validate_dataset
 from cell_recognition.dataset import generator
-from cell_recognition.dataset.sampling_config import preset
-from cell_recognition.dataset.schema import config_fingerprint
-import synthetic_scenes.generation as generation
+from cell_recognition.dataset.generation_config import GenerationConfig
+from cell_recognition.dataset.source import SourceRejected
+from test_schema_v3 import record_v3
 
 
-def test_spawned_generation_matches_sequential_export(tmp_path):
-    config = preset("smoke", train=3, val=2, test=1, seed=42)
-    sequential = tmp_path / "one"
-    parallel = tmp_path / "two"
-    first = generator.generate_dataset(sequential, config, workers=1, progress=False)
-    second = generator.generate_dataset(parallel, config, workers=2, progress=False)
-    assert first["execution"] == {"workers": 1, "progress": False}
-    assert second["execution"] == {"workers": 2, "progress": False}
-    assert {k: v for k, v in first.items() if k != "execution"} == {
-        k: v for k, v in second.items() if k != "execution"
-    }
-    assert first["config_sha256"] == second["config_sha256"] == config_fingerprint(config)
-    for split in ("train", "val", "test"):
-        count = getattr(config, split)
-        assert sorted(p.name for p in (parallel / split).iterdir()) == [
-            f"{index:06d}" for index in range(count)
-        ]
-        for index in range(count):
-            for filename in ("image.png", "annotation.json"):
-                relative = f"{split}/{index:06d}/{filename}"
-                assert (sequential / relative).read_bytes() == (parallel / relative).read_bytes()
-    for root in (sequential, parallel):
-        result = validate_dataset(root, level="extraction")
-        assert result["valid"]
-        assert result["generation_report"]["status"] == "matched"
-        assert not result["identities"]["board"]["cross_split_overlaps"]
-    assert not (parallel / generator.INCOMPLETE_MARKER).exists()
+def _local_config(**overrides):
+    config = GenerationConfig(train=2, val=1, test=0, progress=False)
+    policy = config.sampling
+    board = replace(policy.board, board_size_weights={'beginner': 1})
+    gameplay = replace(policy.gameplay, progress_category_weights={'finished': 1},
+                       finished_status_weights={'won': 1})
+    style = replace(policy.appearance.style, appearance_mode_weights={'default': 1},
+                    board_style_weights={'classic': 1})
+    appearance = replace(policy.appearance, style=style)
+    return replace(config, sampling=replace(policy, board=board, gameplay=gameplay, appearance=appearance), **overrides)
 
 
-@pytest.mark.parametrize("workers", [0, -1, True, False, 1.0, "2"])
-def test_invalid_worker_count_is_rejected_before_publication(tmp_path, workers):
-    root = tmp_path / "dataset"
-    with pytest.raises(ValueError, match="workers must be a positive integer"):
-        generator.generate_dataset(root, "smoke", workers=workers, progress=False)
-    assert not root.exists()
+def test_spawned_and_sequential_export_match(tmp_path):
+    config = _local_config()
+    roots = (tmp_path / 'one', tmp_path / 'two')
+    first = generator.generate_dataset(roots[0], config)
+    second = generator.generate_dataset(roots[1], replace(config, workers=2))
+    assert first['config_sha256'] == second['config_sha256']
+    for split in ('train', 'val', 'test'):
+        for index in range(getattr(config, split)):
+            for name in ('image.png', 'annotation.json'):
+                path = f'{split}/{index:06d}/{name}'
+                assert (roots[0] / path).read_bytes() == (roots[1] / path).read_bytes()
+    for root in roots:
+        report = validate_dataset(root, level='extraction')
+        assert report['valid'] and report['generation_report']['status'] == 'matched'
+        assert not (root / generator.INCOMPLETE_MARKER).exists()
 
 
-def test_default_generation_is_sequential_and_progress_can_be_disabled(tmp_path, monkeypatch):
-    def unexpected_pool(*args, **kwargs):
-        pytest.fail("one worker must execute in the caller")
-
-    monkeypatch.setattr(generation, "ProcessPoolExecutor", unexpected_pool)
-    config = preset("smoke", train=1, val=0, test=0)
-    report = generator.generate_dataset(tmp_path / "one", config, progress=False)
-    assert report["execution"] == {"workers": 1, "progress": False}
-    assert report["config_sha256"] == config_fingerprint(config)
-    with pytest.raises(ValueError, match="progress must be a boolean"):
-        generator.generate_dataset(tmp_path / "invalid", config, progress=1)
-
-
-def test_parallel_retry_exhaustion_preserves_failure_accounting(tmp_path):
-    config = preset("smoke", train=2, val=0, test=0)
-    config = replace(config, limits=replace(config.limits, max_width=1), max_attempts_per_sample=2)
-    root = tmp_path / "failed"
-    with pytest.raises(generator.GenerationExhaustedError, match="train/000000 exhausted 2 attempts"):
-        generator.generate_dataset(root, config, workers=2, progress=False)
+def test_bounded_retry_failure_and_incomplete_marker(tmp_path, monkeypatch):
+    def reject(**kwargs):
+        raise SourceRejected('source_fit', 'too large')
+    monkeypatch.setattr(generator, 'generate_source', reject)
+    root = tmp_path / 'failed'
+    config = _local_config(train=1, val=0, max_attempts=2)
+    with pytest.raises(generator.GenerationExhaustedError):
+        generator.generate_dataset(root, config)
     report = json.loads((root / generator.REPORT_NAME).read_text())
-    assert (root / generator.INCOMPLETE_MARKER).exists()
-    assert not (root / "dataset.json").exists()
-    assert report["failure"]["sample_id"] == "000000"
-    assert report["splits"]["train"]["attempts"] == 2
-    assert report["splits"]["train"]["rejections"] == 2
-    assert "collected results only" in report["failure"]["accounting"]
-
-
-def test_splits_wait_for_prior_results_and_use_accepted_exclusions(tmp_path, monkeypatch):
-    generate = generator._generate_one
-    snapshots = []
-
-    def inspect(task, *, root, config, manifest):
-        split = task["split"]
-        snapshot = json.loads(Path(task["excluded_path"]).read_text())
-        if split == "val":
-            assert (Path(root) / "train" / "000000" / "annotation.json").is_file()
-        snapshots.append((split, snapshot))
-        return generate(task, root=root, config=config, manifest=manifest)
-
-    monkeypatch.setattr(generator, "_generate_one", inspect)
-    config = preset("smoke", train=1, val=1, test=0)
-    report = generator.generate_dataset(tmp_path / "ordered", config, progress=False)
-    assert snapshots[0] == ("train", {})
-    assert snapshots[1][0] == "val" and len(snapshots[1][1]) == 1
-    assert report["totals"]["exported_boards"] == 2
-
-
-def test_spawned_worker_exception_propagates(tmp_path):
-    task = {"split": "train", "index": 0, "excluded_path": str(tmp_path / "missing-exclusion.json")}
-    with generation.worker_pool(2, generator._generate_one, root=str(tmp_path),
-                                config=preset("smoke"), manifest={"config_sha256": "unused"}) as collect:
-        with pytest.raises(FileNotFoundError, match="missing-exclusion"):
-            with collect([task], split="train", count=1, unit="board", progress=False) as results:
-                list(results)
-
-
-def test_font_preparation_failure_keeps_dataset_incomplete(tmp_path, monkeypatch):
-    def fail(*args, **kwargs):
-        raise ValueError('font inventory unavailable')
-
-    monkeypatch.setattr(generator, 'prepare_fonts', fail)
-    root = tmp_path / 'missing-fonts'
-    with pytest.raises(ValueError, match='font inventory unavailable'):
-        generator.generate_dataset(root, preset('smoke', train=1, val=0, test=0), progress=False)
     assert (root / generator.INCOMPLETE_MARKER).exists()
     assert not (root / 'dataset.json').exists()
+    assert report['splits']['train']['attempts'] == 2
+    assert report['splits']['train']['rejection_reasons'] == {'source_fit': 2}
+    assert report['failure']['sample_id'] == '000000'
+
+
+def test_unexpected_error_is_not_rejected(tmp_path, monkeypatch):
+    def fail(**kwargs):
+        raise RuntimeError('unexpected implementation error')
+    monkeypatch.setattr(generator, 'generate_source', fail)
+    root = tmp_path / 'failed'
+    with pytest.raises(RuntimeError, match='unexpected implementation error'):
+        generator.generate_dataset(root, _local_config(train=1, val=0))
     report = json.loads((root / generator.REPORT_NAME).read_text())
-    assert report['status'] == 'failed' and report['failure']['type'] == 'ValueError'
+    assert report['splits']['train']['attempts'] == 1
+    assert report['splits']['train']['rejections'] == 0
+    assert (root / generator.INCOMPLETE_MARKER).exists()
+
+
+def test_retry_export_report_and_corruption(tmp_path, monkeypatch, record_v3):
+    _, original = record_v3
+    calls = []
+    def sample(**kwargs):
+        calls.append(kwargs['attempt'])
+        if kwargs['attempt'] == 0:
+            raise SourceRejected('source_fit', 'retry')
+        return Image.new('RGB', (187, 187)), {}, {}
+    def annotation(image, annotations, provenance, *, split, sample_id, config_sha256, attempt):
+        result = deepcopy(original)
+        result['config_sha256'] = config_sha256
+        result['provenance']['attempt'] = attempt
+        result['provenance']['attempt_seed'] = f'42:{split}:0:{attempt}:scene'
+        return result
+    monkeypatch.setattr(generator, 'generate_source', sample)
+    monkeypatch.setattr(generator, 'build_annotation', annotation)
+    root = tmp_path / 'ok'
+    config = GenerationConfig(train=1, val=0, test=0, progress=False)
+    summary = generator.generate_dataset(root, config)
+    assert calls == [0, 1]
+    assert summary['schema_version'] == 3
+    assert summary['splits']['train']['rejection_reasons'] == {'source_fit': 1}
+    result = validate_dataset(root, level='extraction')
+    assert result['valid'] and result['generation_report']['status'] == 'matched'
+    assert result['statistics']['cells'] == 81
+    assert result['statistics']['supervision']['visible']['counts']['five'] == 1
+    path = root / generator.REPORT_NAME
+    saved = json.loads(path.read_text())
+    saved['splits']['train']['attempts'] += 1
+    path.write_text(json.dumps(saved))
+    result = validate_dataset(root)
+    assert not result['valid'] and result['generation_report']['status'] == 'mismatch'
+    saved['splits']['train']['attempts'] -= 1
+    saved['statistics']['supervision']['visible']['counts']['five'] = 0
+    path.write_text(json.dumps(saved))
+    result = validate_dataset(root)
+    assert not result['valid'] and result['generation_report']['status'] == 'mismatch'
+    path.unlink()
+    assert not validate_dataset(root)['valid']
+
+
+def test_destination_safety_and_config_interface(tmp_path):
+    root = tmp_path / 'occupied'
+    root.mkdir()
+    (root / 'keep').write_text('keep')
+    with pytest.raises(FileExistsError):
+        generator.generate_dataset(root, _local_config())
+    with pytest.raises(TypeError):
+        generator.generate_dataset(tmp_path / 'invalid', 'smoke')
+    assert (root / 'keep').read_text() == 'keep'
+
+
+def test_cross_split_identity_is_retried(tmp_path, monkeypatch, record_v3):
+    _, original = record_v3
+    def sample(**kwargs):
+        return Image.new('RGB', (187, 187)), {}, kwargs
+    def annotation(image, annotations, provenance, *, split, sample_id, config_sha256, attempt):
+        result = deepcopy(original)
+        result.update(split=split, sample_id=sample_id, config_sha256=config_sha256)
+        result['provenance']['attempt'] = attempt
+        result['provenance']['attempt_seed'] = f'42:{split}:0:{attempt}:scene'
+        if split == 'val' and attempt:
+            result['source']['board_id'] = 'board-' + 'c' * 64
+            result['source']['game_state_id'] = 'state-' + 'd' * 64
+        return result
+    monkeypatch.setattr(generator, 'generate_source', sample)
+    monkeypatch.setattr(generator, 'build_annotation', annotation)
+    config = GenerationConfig(train=1, val=1, test=0, progress=False)
+    root = tmp_path / 'identity'
+    summary = generator.generate_dataset(root, config)
+    assert summary['splits']['val']['rejection_reasons'] == {'cross_split_board': 1}
+    report = validate_dataset(root, level='metadata')
+    assert report['valid'] and not report['identities']['board']['cross_split_overlaps']

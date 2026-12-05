@@ -144,7 +144,7 @@ def test_invalid_publication_is_reported_without_visiting_samples(completed_data
     elif problem == "incomplete":
         (root / INCOMPLETE_MARKER).touch()
     else:
-        manifest.update({"schema_version": 3} if problem == "version" else {"config_sha256": "f" * 64})
+        manifest.update({"schema_version": 4} if problem == "version" else {"config_sha256": "f" * 64})
         _write(root / "dataset.json", manifest)
     report = validate_dataset(root, level="extraction")
     assert not report["valid"] and message in report["errors"][0]["message"]

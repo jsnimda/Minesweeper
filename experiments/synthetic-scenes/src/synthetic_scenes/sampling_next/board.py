@@ -47,8 +47,9 @@ def sample_mine_count(rng, *, rows, columns, branch, policy: BoardPolicy):
     if branch in defaults.STANDARD_BOARD_SIZES:
         if (rows, columns) != defaults.STANDARD_BOARD_SIZES[branch]:
             raise ValueError("Standard branch dimensions do not match")
-        return defaults.STANDARD_BOARD_MINE_COUNTS[branch]
-    if branch != "variable":
+        if policy.use_standard_mine_counts:
+            return defaults.STANDARD_BOARD_MINE_COUNTS[branch]
+    elif branch != "variable":
         raise ValueError("Unknown board branch")
     area = rows * columns
     return max(1, min(area - 1, round(area * rng.uniform(*policy.mine_density_range))))

@@ -1,3 +1,4 @@
+from copy import deepcopy
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -11,7 +12,7 @@ from cell_recognition.data import TorchBoardSample, TorchBoardDataset, collate_b
 from cell_recognition.dataset import BoardDataset
 from cell_recognition.dataset.loader import BoardMetadata
 from cell_recognition.labels import SURFACE_IGNORE_INDEX, VISIBLE_CLASSES
-from cell_recognition.metrics import VisibleMetricsAccumulator
+from cell_recognition.metrics import VisibleMetricsAccumulator, _strata
 from cell_recognition.comparison import ComparisonCollector, compare_predictions
 from cell_recognition.models import IndependentCellCNN
 from cell_recognition.training import (
@@ -60,7 +61,7 @@ def _board(sample_id, targets, *, valid=None, split="val", style="microsoft",
     cells = visible.size
     metadata = BoardMetadata(
         {
-            "sample_id": sample_id, "split": split,
+            "schema_version": 2, "sample_id": sample_id, "split": split,
             "source": {
                 "board_id": f"board-{sample_id}", "game_state_id": f"state-{sample_id}",
                 "status": status, "rendering": {"style": style},
@@ -84,6 +85,90 @@ def _board(sample_id, targets, *, valid=None, split="val", style="microsoft",
 def _model():
     seed_training(42)
     return nn.Sequential(nn.Flatten(), nn.Linear(3, CLASSES))
+
+
+def _schema3_board(sample_id="s3", *, appearance="mixed", pitch=(12., 20.)):
+    board = _board(sample_id, [[HIDDEN, EMPTY, ONE]], valid=[True, True, False])
+    annotation = deepcopy(board.metadata.annotation)
+    annotation["schema_version"] = 3
+    annotation["provenance"] = {
+        "sampling": {"games": [{"appearance": {"appearance_mode": appearance}}]},
+        "final_pitch": list(pitch),
+    }
+    return replace(board, metadata=replace(board.metadata, annotation=annotation))
+
+
+@pytest.mark.parametrize("pitch,expected", [
+    (7.999, "<8 px"), (8., "[8, 12) px"), (11.999, "[8, 12) px"),
+    (12., "[12, 20) px"), (19.999, "[12, 20) px"),
+    (20., "[20, 32) px"), (31.999, "[20, 32) px"),
+    (32., "[32, 48) px"), (47.999, "[32, 48) px"), (48., "≥48 px"),
+])
+@pytest.mark.parametrize("appearance", ["default", "mixed"])
+def test_schema3_pitch_boundaries_use_smaller_axis(pitch, expected, appearance):
+    first = _schema3_board(appearance=appearance, pitch=(100., pitch))
+    second = _schema3_board(appearance=appearance, pitch=(pitch, 100.))
+    for board in (first, second):
+        groups = _strata(board.metadata)
+        assert groups["appearance_mode"] == appearance
+        assert groups["actual_pitch_range_px"] == expected
+        assert "pitch_bin" not in groups and "appearance_policy" not in groups
+        assert groups["status"] == "active" and groups["style"] == "microsoft"
+        assert groups["numbered_presence"] == "has_numbered_cells"
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_historical_strata_keep_original_names(version):
+    board = _board("old", [[HIDDEN]], policy="strong", pitch=5)
+    board.metadata.annotation["schema_version"] = version
+    groups = _strata(board.metadata)
+    assert groups["appearance_policy"] == "strong" and groups["pitch_bin"] == "5"
+    assert "actual_pitch_range_px" not in groups and "appearance_mode" not in groups
+
+
+def test_schema3_does_not_hide_missing_or_invalid_metadata():
+    board = _schema3_board()
+    del board.metadata.annotation["provenance"]["final_pitch"]
+    with pytest.raises(KeyError, match="final_pitch"):
+        _strata(board.metadata)
+    board = _schema3_board()
+    del board.metadata.annotation["provenance"]["sampling"]
+    with pytest.raises(KeyError, match="sampling"):
+        _strata(board.metadata)
+    for pitch in ((0, 1), (float("nan"), 1), (True, 1)):
+        with pytest.raises(ValueError, match="pitch"):
+            _strata(_schema3_board(pitch=pitch).metadata)
+    with pytest.raises(ValueError, match="appearance"):
+        _strata(_schema3_board(appearance="unknown").metadata)
+
+
+def test_schema3_strata_do_not_change_metrics_or_validity_mask():
+    new = _schema3_board()
+    old = _board("old", [[HIDDEN, EMPTY, ONE]], valid=[True, True, False])
+    predictions = torch.tensor([HIDDEN, HIDDEN, ONE])
+    accumulators = []
+    for board in (old, new):
+        accumulator = VisibleMetricsAccumulator(record_boards=True)
+        accumulator.update(collate_boards([board]), predictions)
+        accumulators.append(accumulator)
+    assert accumulators[0].classification() == accumulators[1].classification()
+    assert accumulators[0].board_metrics() == accumulators[1].board_metrics()
+    assert accumulators[1].board_metrics().supervised_cells == 2
+    assert accumulators[1].stratified()["actual_pitch_range_px"]["[12, 20) px"].boards == 1
+
+
+def test_schema3_training_validation_and_comparison_consumers():
+    board = _schema3_board(appearance="default", pitch=(8., 17.))
+    batch = collate_boards([board])
+    model = _model()
+    collector = ComparisonCollector()
+    evaluation = evaluate_epoch(model, [batch], device="cpu", predictions_callback=collector)
+    assert evaluation.strata["appearance_mode"]["default"].boards == 1
+    assert evaluation.strata["actual_pitch_range_px"]["[8, 12) px"].boards == 1
+    assert compare_predictions(collector.boards, collector.boards).both_correct + compare_predictions(
+        collector.boards, collector.boards).both_incorrect == evaluation.supervised_cells
+    history = fit(model, [batch], [batch], device="cpu", epochs=1, progress=None)
+    assert history[0].validation.strata["appearance_mode"]["default"].boards == 1
 
 
 def test_visible_cross_entropy_selects_only_extraction_valid_cells():

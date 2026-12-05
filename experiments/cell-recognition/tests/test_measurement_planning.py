@@ -3,13 +3,24 @@ from dataclasses import replace
 
 import pytest
 
-from cell_recognition.dataset.generator import _render_board
 from cell_recognition.dataset.sampler import BoardRequest, RejectedAttempt, plan_render
 from cell_recognition.dataset.sampling_config import SamplingConfig, SourceLimits
 from synthetic_scenes.minesweeper.geometry import cell_gap, measure_grid
+from synthetic_scenes.render import render_scene
 
 
 STYLES = ('classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded')
+
+
+def _render(request, plan):
+    content = {'rows': request.rows, 'columns': request.columns, 'mine_count': request.mine_count,
+               'status': request.status, 'progress': request.requested_progress, 'seed': request.game_seed,
+               'elapsed_seconds': request.elapsed_seconds,
+               'appearance': {**request.appearance, 'cell_size': plan.cell_size}}
+    image, _, annotations = render_scene({'mode': 'grid', 'seed': request.scene_seed,
+                                          'windows': [{'type': 'minesweeper', 'content': content}]},
+                                         details=('cell',))
+    return image, annotations['boards'][0]
 
 
 def request(style):
@@ -34,7 +45,7 @@ def test_planned_grid_matches_native_renderer(style):
     pitch = plan.cell_size + cell_gap(style, plan.cell_size, **gaps)
     assert plan.final_pitch == tuple(pitch * (final / native)
                                      for final, native in zip(plan.final_size, plan.native_size))
-    image, board = _render_board(board_request, plan)
+    image, board = _render(board_request, plan)
     assert image.size == plan.native_size
     assert board['requested_cell_size'] == board['resolved_cell_size'] == plan.cell_size
 
@@ -46,7 +57,7 @@ def test_partial_palette_survives_planning_and_rendering(style):
     board_request = request(style)
     board_request.appearance['palette_override'] = {'mine_body': '#123456'}
     plan = plan_render(board_request, config)
-    _, board = _render_board(board_request, plan)
+    _, board = _render(board_request, plan)
     parameters = board['style_parameters']
     assert parameters['palette_override'] == {'mine_body': '#123456'}
     assert parameters['effective_palette']['symbol_overrides']['mine_body'] == '#123456'

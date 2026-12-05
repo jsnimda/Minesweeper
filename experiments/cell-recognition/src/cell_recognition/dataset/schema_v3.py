@@ -1,0 +1,329 @@
+"""Schema 3 construction and saved-data validation without renderer imports."""
+from copy import deepcopy
+import math
+
+import numpy as np
+
+from ..labels import encode_cell_targets
+from .schema import _fields, _integer, _number, _size, source_pitch
+
+
+class SavedGenerationConfig:
+    """Validate the saved envelope without reimplementing shared policy classes."""
+
+    def __init__(self, data):
+        _fields(data, 'train val test seed workers png_compression max_attempts progress '
+                'standalone_source_budget sampling', 'generation_config')
+        self._data = deepcopy(data)
+        for name in ('train', 'val', 'test', 'seed'):
+            _integer(data[name], name)
+            setattr(self, name, data[name])
+        for name in ('workers', 'max_attempts'):
+            _integer(data[name], name, 1)
+        _integer(data['png_compression'], 'png_compression')
+        if data['png_compression'] > 9 or type(data['progress']) is not bool:
+            raise ValueError('Invalid generation execution settings')
+        budget = data['standalone_source_budget']
+        _fields(budget, 'max_dimension max_pixels', 'standalone_source_budget')
+        for name in budget:
+            _integer(budget[name], name, 1)
+        policy = data['sampling']
+        _fields(policy, 'appearance board gameplay game_ui desktop capture', 'sampling policy')
+        if any(type(value) is not dict for value in policy.values()):
+            raise ValueError('Invalid saved sampling policy')
+        try:
+            board, gameplay, capture = policy['board'], policy['gameplay'], policy['capture']
+            for name in ('board_size_weights', 'max_board_dimension_by_count', 'min_board_dimension',
+                         'aspect_ratio_weights', 'portrait_probability', 'mine_density_range', 'cell_size_distribution'):
+                board[name]
+            for name in ('progress_category_weights', 'progress_ranges', 'finished_status_weights',
+                         'lost_progress_range', 'elapsed_seconds_range'):
+                gameplay[name]
+            for name in ('resize_range', 'brightness_range', 'contrast_range', 'blur_weights',
+                         'jpeg_quality_weights', 'resampling_weights'):
+                capture[name]
+            style = policy['appearance']['style']
+            for name in ('board_style_weights', 'appearance_mode_weights', 'windows7_theme_weights'):
+                if type(style[name]) is not dict:
+                    raise ValueError('Invalid saved appearance weights')
+            if not isinstance(policy['game_ui']['game_zoom_weights'], (list, tuple)):
+                raise ValueError('Invalid saved game zoom weights')
+            if type(board.get('use_standard_mine_counts', True)) is not bool:
+                raise ValueError('Invalid standard mine count flag')
+            for bounds in (board['mine_density_range'], gameplay['lost_progress_range'],
+                           gameplay['elapsed_seconds_range'], capture['resize_range'],
+                           capture['brightness_range'], capture['contrast_range']):
+                if not isinstance(bounds, (list, tuple)) or len(bounds) != 2:
+                    raise ValueError('Invalid saved policy range')
+                for value in bounds:
+                    _number(value, 'policy range')
+                if bounds[0] > bounds[1]:
+                    raise ValueError('Invalid saved policy range')
+        except (KeyError, TypeError) as exc:
+            raise ValueError(f'Incomplete saved sampling policy: {exc}') from exc
+
+    def to_dict(self):
+        return deepcopy(self._data)
+
+
+def build_annotation(image, annotations, provenance, *, split, sample_id, config_sha256, attempt):
+    """Build a schema 3 record from a completed source-generation attempt."""
+    from .schema import SCHEMA_VERSION
+    board, = annotations['boards']
+    states, opened = board['cell_states'], board['opened_surfaces']
+    targets = encode_cell_targets(states, opened_surfaces=opened)
+    game = provenance['fitted_scene']['windows'][0]['content']
+    rows, columns, mines = board['rows'], board['columns'], game['mine_count']
+    width, height = image.size
+    if (not _close(board['x_edges'][0], 0) or not _close(board['x_edges'][-1], width)
+            or not _close(board['y_edges'][0], 0) or not _close(board['y_edges'][-1], height)
+            or any(not _close(a, b) for a, b in zip(board['boxes']['grid'], (0, 0, width, height), strict=True))):
+        raise ValueError('source grid must span the captured image')
+    x_edges = [0., *board['x_edges'][1:-1], float(width)]
+    y_edges = [0., *board['y_edges'][1:-1], float(height)]
+    visible = targets.visible
+    return {
+        'schema_version': SCHEMA_VERSION, 'split': split, 'sample_id': sample_id,
+        'config_sha256': config_sha256,
+        'source': {'board_id': board['board_id'], 'game_state_id': board['game_state_id'],
+                   'status': board['status'], 'rows': rows, 'columns': columns,
+                   'image_size': [width, height], 'x_edges': x_edges, 'y_edges': y_edges,
+                   'cell_states': deepcopy(states), 'opened_surfaces': deepcopy(opened),
+                   'rendering': {'mode': 'grid', 'renderer': board['renderer'], 'style': board['style'],
+                                 'theme': board['theme'], 'native_size': list(provenance['native_size']),
+                                 'style_parameters': deepcopy(board['style_parameters'])}},
+        'targets': {'surface': targets.surface.tolist(), 'content': targets.content.tolist(),
+                    'surface_valid': targets.surface_valid.tolist()},
+        'provenance': {'attempt': attempt, 'attempt_seed': provenance['attempt_seed'],
+                       'requested_scene': deepcopy(provenance['requested_scene']),
+                       'fitted_scene': deepcopy(provenance['fitted_scene']),
+                       'resolved_scene': deepcopy(provenance['resolved_scene']),
+                       'sampling': deepcopy(provenance['sampling']),
+                       'capture_transform': deepcopy(provenance['capture_transform']),
+                       'final_pitch': list(provenance['final_pitch']),
+                       'requested_progress': provenance['requested_progress'],
+                       'realized_progress': provenance['realized_progress'],
+                       'mine_count': mines, 'mine_density': mines / (rows * columns),
+                       'generation_mode': board['generation_mode'], 'elapsed_seconds': game['elapsed_seconds'],
+                       'revealed_count': int(np.count_nonzero(visible <= 8)),
+                       'flag_count': int(np.count_nonzero(np.isin(visible, (10, 13)))),
+                       'visible_question_marks': int(np.count_nonzero(visible == 14))},
+    }
+
+
+def _close(a, b):
+    _number(a, 'numeric provenance')
+    _number(b, 'numeric provenance')
+    return math.isclose(a, b, rel_tol=0, abs_tol=1e-7)
+
+
+def _range(value, bounds, name):
+    _number(value, name)
+    if len(bounds) != 2 or not bounds[0] <= value <= bounds[1]:
+        raise ValueError(f'{name} outside saved policy')
+
+
+def _enabled(weights, key, name):
+    if type(weights) is not dict or type(weights.get(key)) not in (int, float) or weights[key] <= 0:
+        raise ValueError(f'{name} disabled by saved policy')
+
+
+def _size_budget(size, budget):
+    width, height = _size(size, 'source size')
+    if max(width, height) > budget['max_dimension'] or width * height > budget['max_pixels']:
+        raise ValueError('source exceeds image budget')
+
+
+def validate_provenance(annotation, states, final_pitch, config):
+    """Validate saved evidence only; never regenerate or replay a sampled game."""
+    try:
+        _validate_provenance(annotation, states, final_pitch, config)
+    except (KeyError, IndexError, TypeError, OverflowError, ZeroDivisionError) as exc:
+        raise ValueError(f'Invalid schema 3 provenance or saved policy: {exc}') from exc
+
+
+def _validate_provenance(annotation, states, final_pitch, config):
+    source, p = annotation['source'], annotation['provenance']
+    _fields(p, 'attempt attempt_seed requested_scene fitted_scene resolved_scene sampling capture_transform '
+            'final_pitch requested_progress realized_progress mine_count mine_density generation_mode '
+            'elapsed_seconds revealed_count flag_count visible_question_marks', 'schema 3 provenance')
+    _integer(p['attempt'], 'attempt')
+    for name in ('mine_count', 'elapsed_seconds', 'revealed_count', 'flag_count', 'visible_question_marks'):
+        _integer(p[name], name)
+    if source['opened_surfaces'] is None or source['rendering']['mode'] != 'grid':
+        raise ValueError('schema 3 requires grid mode and opened surfaces')
+    width, height = source['image_size']
+    if source['x_edges'][0] != 0 or source['y_edges'][0] != 0 or source['x_edges'][-1] != width or source['y_edges'][-1] != height:
+        raise ValueError('grid must span the captured image')
+    native = source['rendering']['native_size']
+    capture = p['capture_transform']
+    _fields(capture, 'resize_factor actual_scale brightness contrast blur jpeg_quality resampling', 'capture_transform')
+    factor = capture['resize_factor']
+    _number(factor, 'resize_factor')
+    if factor <= 0 or tuple(max(1, round(n * factor)) for n in native) != (width, height):
+        raise ValueError('capture dimensions disagree with resize factor')
+    if len(capture['actual_scale']) != 2 or any(not _close(a, b) for a, b in zip(capture['actual_scale'], (width/native[0], height/native[1]), strict=True)):
+        raise ValueError('capture actual_scale disagrees with raster dimensions')
+    if len(p['final_pitch']) != 2 or any(not _close(a, b) for a, b in zip(p['final_pitch'], final_pitch, strict=True)):
+        raise ValueError('final_pitch disagrees with renderer geometry')
+    requested, fitted, resolved = (p[name] for name in ('requested_scene', 'fitted_scene', 'resolved_scene'))
+    for scene in (requested, fitted, resolved):
+        if scene['mode'] != 'grid' or len(scene['windows']) != 1 or scene['windows'][0]['type'] != 'minesweeper':
+            raise ValueError('scene must contain one grid board')
+    if {k: v for k, v in resolved.items() if k != 'layout'} != fitted:
+        raise ValueError('resolved scene disagrees with fitted scene')
+    layout = resolved['layout']
+    if (len(layout) != 1 or layout[0]['index'] != 0
+            or tuple(layout[0]['content_size']) != tuple(native)
+            or layout[0]['cell_size'] != fitted['windows'][0]['content']['appearance']['cell_size']):
+        raise ValueError('resolved layout disagrees with native render')
+    before, game = requested['windows'][0]['content'], fitted['windows'][0]['content']
+    comparable = deepcopy(requested)
+    comparable['windows'][0]['content']['appearance']['cell_size'] = game['appearance']['cell_size']
+    if comparable != fitted or game['appearance']['cell_size'] > before['appearance']['cell_size']:
+        raise ValueError('fitting may only reduce cell size')
+    if (game['rows'], game['columns'], game['status'], game['mine_count'], game['generation_mode'], game['elapsed_seconds']) != (
+            source['rows'], source['columns'], source['status'], p['mine_count'], p['generation_mode'], p['elapsed_seconds']):
+        raise ValueError('game request disagrees with board provenance')
+    rendering = source['rendering']
+    appearance = game['appearance']
+    if (appearance['style'] != rendering['style'] or appearance.get('theme', 'default') != rendering['theme']
+            or appearance['cell_size'] != rendering['style_parameters']['base_cell_size']
+            or not _close(appearance['zoom'], rendering['style_parameters']['zoom'])):
+        raise ValueError('fitted appearance disagrees with renderer')
+    if not _close(game['progress'], p['requested_progress']):
+        raise ValueError('requested progress disagrees with game')
+    area, mines = states.size, p['mine_count']
+    if not 0 < mines < area or not _close(p['mine_density'], mines / area):
+        raise ValueError('invalid mine count or density')
+    revealed = int(np.count_nonzero(states <= 8))
+    flags = int(np.count_nonzero(np.isin(states, (10, 13))))
+    marks = int(np.count_nonzero(states == 14))
+    safe = area - mines
+    if ((revealed, flags, marks) != (p['revealed_count'], p['flag_count'], p['visible_question_marks'])
+            or revealed > safe or not _close(p['realized_progress'], revealed / safe)):
+        raise ValueError('visible counts or realized progress disagree with cells')
+    status = source['status']
+    if ((status == 'new' and (revealed != 0 or np.any(states != 9) or p['elapsed_seconds'] != 0))
+            or (status == 'active' and not 0 < revealed < safe)
+            or (status == 'won' and revealed != safe)
+            or (status == 'lost' and np.count_nonzero(states == 12) != 1)):
+        raise ValueError('visible cells disagree with game status')
+    if p['generation_mode'] == 'balanced':
+        if status == 'active' and np.any(np.isin(states, (11, 12, 13))):
+            raise ValueError('active game displays a lost-game cell')
+        if status == 'won' and np.count_nonzero(states == 10) != mines:
+            raise ValueError('won game must display flags on all mines')
+    if config is None:
+        return
+    data = config.to_dict()
+    for size in (native, (width, height)):
+        _size_budget(size, data['standalone_source_budget'])
+    expected_seed = f"{data['seed']}:{annotation['split']}:{int(annotation['sample_id'])}:{p['attempt']}:scene"
+    if p['attempt_seed'] != expected_seed or p['attempt'] >= data['max_attempts']:
+        raise ValueError('invalid attempt seed or attempt number')
+    _matches_policy(p, source, data['sampling'], game, before)
+
+
+def _matches_policy(p, source, policy, game, before):
+    sampling = p['sampling']
+    if len(sampling['games']) != 1:
+        raise ValueError('expected one sampling record')
+    sampled = sampling['games'][0]
+    board, board_policy = sampled['board'], policy['board']
+    branch = board['branch']
+    _enabled(board_policy['board_size_weights'], branch, 'board branch')
+    rows, columns = source['rows'], source['columns']
+    if (board['rows'], board['columns'], board['mine_count']) != (rows, columns, p['mine_count']):
+        raise ValueError('sampled board differs from game')
+    dimensions = {'beginner': (9, 9), 'intermediate': (16, 16), 'expert': (16, 30)}
+    counts = {'beginner': 10, 'intermediate': 40, 'expert': 99}
+    if branch in dimensions and (rows, columns) != dimensions[branch]:
+        raise ValueError('standard board dimensions disagree with branch')
+    if branch not in (*dimensions, 'variable'):
+        raise ValueError('invalid board branch')
+    maximum = dict(board_policy['max_board_dimension_by_count'])[1]
+    if not all(board_policy['min_board_dimension'] <= n <= maximum for n in (rows, columns)):
+        raise ValueError('board dimensions outside saved policy')
+    ratio = board['aspect_ratio']
+    if branch == 'variable':
+        _number(ratio, 'aspect_ratio')
+        longer, shorter = max(rows, columns), min(rows, columns)
+        if (ratio <= 0 or round(longer / ratio) != shorter
+                or not any(weight > 0 and lo <= ratio <= min(hi, maximum / board_policy['min_board_dimension'])
+                           for (lo, hi), weight in board_policy['aspect_ratio_weights'])):
+            raise ValueError('sampled aspect ratio disagrees with policy or dimensions')
+        portrait = board_policy['portrait_probability']
+        if (rows > columns and portrait == 0) or (columns > rows and portrait == 1):
+            raise ValueError('board orientation disabled by policy')
+    elif ratio is not None:
+        raise ValueError('standard board cannot have an aspect ratio draw')
+    area, mines = rows * columns, p['mine_count']
+    if branch in dimensions and board_policy.get('use_standard_mine_counts', True):
+        if mines != counts[branch]:
+            raise ValueError('standard board mine count disagrees with policy')
+    else:
+        lo, hi = board_policy['mine_density_range']
+        min_count = max(1, min(area - 1, round(area * lo)))
+        max_count = max(1, min(area - 1, round(area * hi)))
+        if not min_count <= mines <= max_count:
+            raise ValueError('mine count outside rounded density range')
+    cell = board_policy['cell_size_distribution'][board['cell_size_category']]
+    if cell['weight'] <= 0 or not cell['range'][0] <= board['cell_size'] <= cell['range'][1]:
+        raise ValueError('sampled cell size outside policy')
+    if board['cell_size'] != before['appearance']['cell_size']:
+        raise ValueError('sampled cell size disagrees with request')
+    minimum = min(entry['range'][0] for entry in board_policy['cell_size_distribution'].values())
+    if not min(minimum, board['cell_size']) <= game['appearance']['cell_size'] <= board['cell_size']:
+        raise ValueError('fitted cell size is outside shared fitting limits')
+    gameplay = policy['gameplay']
+    category = sampled['gameplay_category']
+    _enabled(gameplay['progress_category_weights'], category, 'gameplay category')
+    status = source['status']
+    if category == 'hidden':
+        if status != 'new' or p['requested_progress'] != 0:
+            raise ValueError('hidden category requires a new game')
+    elif category == 'finished':
+        if status not in ('won', 'lost'):
+            raise ValueError('finished category requires won or lost')
+        _enabled(gameplay['finished_status_weights'], status, 'finished status')
+        if status == 'won' and p['requested_progress'] != 1:
+            raise ValueError('won game requires complete requested progress')
+        if status == 'lost':
+            _range(p['requested_progress'], gameplay['lost_progress_range'], 'lost progress')
+    else:
+        if status != 'active':
+            raise ValueError('progress category requires an active game')
+        _range(p['requested_progress'], gameplay['progress_ranges'][category], 'active progress')
+    if p['generation_mode'] != gameplay.get('generation_mode', 'normal') or sampled['generation_mode'] != p['generation_mode']:
+        raise ValueError('generation mode disagrees with policy')
+    if status != 'new':
+        _range(p['elapsed_seconds'], gameplay['elapsed_seconds_range'], 'elapsed seconds')
+    style_policy = policy['appearance']['style']
+    _enabled(style_policy['board_style_weights'], source['rendering']['style'], 'board style')
+    _enabled(style_policy['appearance_mode_weights'], sampled['appearance']['appearance_mode'], 'appearance mode')
+    if source['rendering']['style'] == 'windows7':
+        _enabled(style_policy['windows7_theme_weights'], source['rendering']['theme'], 'theme')
+    parameters = source['rendering']['style_parameters']
+    for key in ('font_family', 'font_scale', 'bold', 'font_sx', 'font_sy', 'font_dx', 'font_dy'):
+        if key in game['appearance'] and game['appearance'][key] != parameters[key]:
+            raise ValueError(f'rendered {key} disagrees with appearance request')
+    if sampled['appearance']['appearance_mode'] == 'mixed':
+        font_policy = policy['appearance']['font']
+        for key in ('font_scale', 'font_sx', 'font_sy', 'font_dx', 'font_dy'):
+            if key in game['appearance']:
+                _range(game['appearance'][key], font_policy[key + '_range'], key)
+    zoom = game['appearance']['zoom']
+    if not any(_close(zoom, key) and weight > 0 for key, weight in policy['game_ui']['game_zoom_weights']):
+        raise ValueError('game zoom disabled by policy')
+    capture = p['capture_transform']
+    cp = policy['capture']
+    for field, bounds in (('resize_factor', 'resize_range'), ('brightness', 'brightness_range'), ('contrast', 'contrast_range')):
+        _range(capture[field], cp[bounds], field)
+    for field, weights in (('blur', 'blur_weights'), ('jpeg_quality', 'jpeg_quality_weights')):
+        if not any(value == capture[field] and weight > 0 for value, weight in cp[weights]):
+            raise ValueError(f'{field} disabled by policy')
+    _enabled(cp['resampling_weights'], capture['resampling'], 'resampling')
+    sampled_capture = sampling['capture']
+    if any(sampled_capture[name] != capture[name] for name in ('resize_factor', 'brightness', 'contrast', 'blur', 'jpeg_quality', 'resampling')):
+        raise ValueError('capture sampling disagrees with transform')
