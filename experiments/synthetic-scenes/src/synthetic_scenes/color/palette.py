@@ -72,7 +72,7 @@ class ColorDistance:
 
 @dataclass(frozen=True)
 class SearchBudget:
-    pool_size: int = 256
+    candidate_pool_size: int = 256
     generation_attempts: int = 4096
     search_steps: int = 50000
     pool_retries: int = 3
@@ -152,7 +152,7 @@ def _validate(scopes, roles, constraints, budget):
                     raise InvalidConfiguration(f"Invalid fixed RGB: {name}")
                 if not scope_contains(scopes[role.scope], rgb):
                     raise IncompatibleConstraints(f"Fixed color outside scope: {name}")
-    for value in (budget.pool_size, budget.generation_attempts, budget.search_steps, budget.candidate_batch_size):
+    for value in (budget.candidate_pool_size, budget.generation_attempts, budget.search_steps, budget.candidate_batch_size):
         if type(value) is not int or value < 1:
             raise InvalidConfiguration("Budgets must be positive integers")
     if type(budget.pool_retries) is not int or budget.pool_retries < 0:
@@ -230,7 +230,7 @@ def _generate_pool(scope, rng, budget, totals):
     attempts = 0
     lo, hi = scope.hue
     span = (hi - lo) % 360 if (lo, hi) != (0, 360) else 360
-    while accepted < budget.pool_size and attempts < budget.generation_attempts:
+    while accepted < budget.candidate_pool_size and attempts < budget.generation_attempts:
         size = min(
             budget.candidate_batch_size,
             budget.generation_attempts - attempts,
@@ -248,7 +248,7 @@ def _generate_pool(scope, rng, budget, totals):
         lab, quantized_lch, luminance = _vector.quantized_properties(rgb)
         valid = _vector.scope_mask(scope, quantized_lch)
         totals["rejected_scope"] += int(len(rgb) - np.count_nonzero(valid))
-        indices = np.flatnonzero(valid)[:budget.pool_size - accepted]
+        indices = np.flatnonzero(valid)[:budget.candidate_pool_size - accepted]
         rgb_parts.append(rgb[indices])
         lab_parts.append(lab[indices])
         luminance_parts.append(luminance[indices])

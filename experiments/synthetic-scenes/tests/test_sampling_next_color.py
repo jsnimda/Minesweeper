@@ -83,7 +83,7 @@ def test_overrides_and_single_generator_call(monkeypatch):
         return SimpleNamespace(colors={}, measurements=(), diagnostics=diagnostics)
 
     monkeypatch.setattr(color, "generate_palette", fake_generate)
-    budget = SearchBudget(pool_size=5)
+    budget = SearchBudget(candidate_pool_size=5)
     custom_distribution = {
         "custom": {
             "weight": 1,
@@ -196,3 +196,21 @@ def test_invalid_options_are_rejected():
         color.sample_color_palette(rng=Random(0), style="classic", mode="light", colorfulness="unknown")
     with pytest.raises(ValueError):
         color.sample_color_palette(rng=Random(0), style="classic", mode="light", surface_colorfulness_distribution={})
+
+
+def test_mixed_default_search_budget(monkeypatch):
+    calls = []
+
+    def fake_generate(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(colors={}, measurements=(), diagnostics=Diagnostics(1, 0, 0, 0, 0, 0))
+
+    monkeypatch.setattr(color, "generate_palette", fake_generate)
+    color.sample_color_palette(rng=Random(0), style="classic", mode="light", colorfulness="neutral")
+    assert calls[0]["budget"] == SearchBudget(
+        candidate_pool_size=64,
+        candidate_batch_size=256,
+        generation_attempts=4096,
+        search_steps=500,
+        pool_retries=3,
+    )

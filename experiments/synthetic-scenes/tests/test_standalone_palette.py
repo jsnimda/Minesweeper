@@ -82,7 +82,7 @@ def test_invalid_incompatible_and_exhausted():
     with pytest.raises(IncompatibleConstraints):
         generate_palette(seed=0, scopes=scopes, roles=roles, constraints=[Contrast("a", "a", 2)])
     with pytest.raises(SearchExhausted) as error:
-        generate_palette(seed=0, scopes=scopes, roles={"a": ColorRole("any", 2)}, constraints=[ColorDistance(within="a", min_distance=10)], budget=SearchBudget(pool_size=2, generation_attempts=100, search_steps=100, pool_retries=0))
+        generate_palette(seed=0, scopes=scopes, roles={"a": ColorRole("any", 2)}, constraints=[ColorDistance(within="a", min_distance=10)], budget=SearchBudget(candidate_pool_size=2, generation_attempts=100, search_steps=100, pool_retries=0))
     assert error.value.diagnostics.backtracks > 0
     assert error.value.diagnostics.pool_attempts == 1
 
@@ -148,7 +148,7 @@ def test_backtracking_recovers_from_a_bad_first_candidate(monkeypatch):
             "second": ColorRole("any"),
         },
         constraints=[ColorDistance("first", "second", min_distance=0.7)],
-        budget=SearchBudget(pool_size=3, generation_attempts=3, pool_retries=0),
+        budget=SearchBudget(candidate_pool_size=3, generation_attempts=3, pool_retries=0),
     )
     assert result.diagnostics.backtracks > 0
     assert result.colors["first"] == ((0, 0, 0),)
@@ -206,7 +206,7 @@ def test_duplicate_samples_are_retained_and_distinct_indices_can_match(monkeypat
         seed=5,
         scopes={"gray": scope},
         roles={"pair": ColorRole("gray", count=2)},
-        budget=SearchBudget(pool_size=2, generation_attempts=2, pool_retries=0, candidate_batch_size=1),
+        budget=SearchBudget(candidate_pool_size=2, generation_attempts=2, pool_retries=0, candidate_batch_size=1),
     )
     assert result.colors["pair"][0] == result.colors["pair"][1]
     assert result.diagnostics.generated == 2
@@ -216,14 +216,14 @@ def test_duplicate_samples_are_retained_and_distinct_indices_can_match(monkeypat
             scopes={"gray": scope},
             roles={"pair": ColorRole("gray", count=2)},
             constraints=[ColorDistance(within="pair", min_distance=0.01)],
-            budget=SearchBudget(pool_size=2, generation_attempts=2, pool_retries=0),
+            budget=SearchBudget(candidate_pool_size=2, generation_attempts=2, pool_retries=0),
         )
     with pytest.raises(SearchExhausted):
         generate_palette(
             seed=5,
             scopes={"gray": scope},
             roles={"pair": ColorRole("gray", count=2)},
-            budget=SearchBudget(pool_size=1, generation_attempts=2, pool_retries=0),
+            budget=SearchBudget(candidate_pool_size=1, generation_attempts=2, pool_retries=0),
         )
 
 
@@ -242,13 +242,13 @@ def test_candidate_batch_order_and_partial_generation_budget(monkeypatch):
     monkeypatch.setattr(palette._vector, "oklch_to_linear", record)
     totals = {"generated": 0, "rejected_gamut": 0, "rejected_scope": 0}
     scope = ColorScope(lightness=(0.5, 0.5), chroma=(0.0, 0.0))
-    pool = palette._generate_pool(scope, np.random.default_rng(1), SearchBudget(pool_size=5, generation_attempts=3, candidate_batch_size=2), totals)
+    pool = palette._generate_pool(scope, np.random.default_rng(1), SearchBudget(candidate_pool_size=5, generation_attempts=3, candidate_batch_size=2), totals)
     assert [len(batch) for batch in seen] == [2, 1]
     assert totals["generated"] == 3
     assert len(pool.rgb) <= 3
     seen.clear()
     other_totals = {"generated": 0, "rejected_gamut": 0, "rejected_scope": 0}
-    other = palette._generate_pool(scope, np.random.default_rng(1), SearchBudget(pool_size=5, generation_attempts=3, candidate_batch_size=3), other_totals)
+    other = palette._generate_pool(scope, np.random.default_rng(1), SearchBudget(candidate_pool_size=5, generation_attempts=3, candidate_batch_size=3), other_totals)
     assert np.array_equal(pool.rgb, other.rgb)
     assert totals == other_totals
 
@@ -271,7 +271,7 @@ def test_candidate_index_restored_after_backtracking(monkeypatch):
         scopes={"any": ColorScope()},
         roles={"first": ColorRole("any"), "second": ColorRole("any")},
         constraints=[ColorDistance("first", "second", min_distance=0.7)],
-        budget=SearchBudget(pool_size=3, pool_retries=0),
+        budget=SearchBudget(candidate_pool_size=3, pool_retries=0),
     )
     assert result.diagnostics.backtracks > 0
     assert result.colors["first"] == ((0, 0, 0),)
@@ -284,7 +284,7 @@ def test_pool_shortage_retries_without_claiming_incompatibility():
             seed=2,
             scopes={"any": ColorScope()},
             roles={"colors": ColorRole("any", count=3)},
-            budget=SearchBudget(pool_size=2, generation_attempts=2, pool_retries=1),
+            budget=SearchBudget(candidate_pool_size=2, generation_attempts=2, pool_retries=1),
         )
     assert error.value.diagnostics.pool_attempts == 2
     assert error.value.diagnostics.generated == 4
@@ -305,7 +305,7 @@ def test_batch_size_can_exceed_pool_size(monkeypatch):
     totals = {"generated": 0, "rejected_gamut": 0, "rejected_scope": 0}
     palette._generate_pool(
         ColorScope(), np.random.default_rng(2),
-        SearchBudget(pool_size=2, generation_attempts=5, candidate_batch_size=5),
+        SearchBudget(candidate_pool_size=2, generation_attempts=5, candidate_batch_size=5),
         totals,
     )
     assert sizes == [5]
@@ -348,7 +348,7 @@ def test_bulk_candidate_sampling_scales_scopes(monkeypatch, hue_range, expected_
     palette._generate_pool(
         ColorScope(lightness=(0.2, 0.6), chroma=(0.01, 0.05), hue=hue_range),
         CandidateGenerator(),
-        SearchBudget(pool_size=3, generation_attempts=3, candidate_batch_size=3),
+        SearchBudget(candidate_pool_size=3, generation_attempts=3, candidate_batch_size=3),
         {"generated": 0, "rejected_gamut": 0, "rejected_scope": 0},
     )
     assert observed[0][:, 0] == pytest.approx([0.2, 0.4, 0.5])
@@ -362,7 +362,7 @@ def test_supported_seed_types_are_reproducible(seed):
         "seed": seed,
         "scopes": {"any": ColorScope()},
         "roles": {"color": ColorRole("any")},
-        "budget": SearchBudget(pool_size=8, generation_attempts=64, pool_retries=0),
+        "budget": SearchBudget(candidate_pool_size=8, generation_attempts=64, pool_retries=0),
     }
     assert generate_palette(**options) == generate_palette(**options)
 
@@ -392,7 +392,7 @@ def test_one_numpy_generator_is_shared_between_scopes_and_batches(monkeypatch):
         seed=42,
         scopes={"one": ColorScope(), "two": ColorScope()},
         roles={"a": ColorRole("one"), "b": ColorRole("two")},
-        budget=SearchBudget(pool_size=2, generation_attempts=32, candidate_batch_size=2),
+        budget=SearchBudget(candidate_pool_size=2, generation_attempts=32, candidate_batch_size=2),
     )
     assert len(created) == 2
     assert created[0] is not created[1]
@@ -498,8 +498,17 @@ def test_search_candidate_order_is_a_numpy_permutation(monkeypatch):
         seed=11,
         scopes={"any": ColorScope()},
         roles={"colors": ColorRole("any", count=3)},
-        budget=SearchBudget(pool_size=8, generation_attempts=64, pool_retries=0),
+        budget=SearchBudget(candidate_pool_size=8, generation_attempts=64, pool_retries=0),
     )
     assert calls
     assert all(sorted(before) == sorted(after) and len(after) == len(set(after)) for before, after in calls)
     assert len(calls[1][0]) == len(calls[0][0]) - 1
+
+
+def test_standalone_default_search_budget():
+    budget = SearchBudget()
+    assert budget.candidate_pool_size == 256
+    assert budget.candidate_batch_size == 512
+    assert budget.generation_attempts == 4096
+    assert budget.search_steps == 50000
+    assert budget.pool_retries == 3
