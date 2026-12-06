@@ -19,7 +19,7 @@ from .desktop_rendering.generic_window import window_geometry, window_size
 from .image_conversion import image_to_pillow, pillow_to_image
 from .desktop_rendering.screenshot import WindowLayer, _work_area, compose_screenshot
 from .minesweeper import defaults as minesweeper_defaults
-from .minesweeper.board import generate_game, get_visible_cells
+from .minesweeper.board import CellState, generate_game, get_visible_cells
 from .minesweeper.geometry import displayed_elapsed, measure_grid, measure_game_region
 from .minesweeper.renderer import render_board, render_game_region
 from .wallpaper import render_procedural_wallpaper, sample_procedural_subtype
@@ -90,6 +90,7 @@ def game_from_content(spec):
         mode=spec.get('generation_mode', 'normal'),
         target_number=spec.get('target_number'),
         question_mark_count=spec.get('question_mark_count', 0),
+        question_mark_limit=spec.get('question_mark_limit', 0),
     )
 
 
@@ -222,7 +223,8 @@ def render_scene(specification: dict, *, details=(), wallpaper_assets=None) -> t
     raise ValueError. Board annotations include generation_mode, target_number,
     and the board-relative target_position.
     Set question_mark_count on active or lost games to request an exact number
-    of covered question marks. Infeasible counts raise ValueError.
+    of covered question marks. Infeasible counts raise ValueError. Use
+    question_mark_limit for up to that many eligible markers instead.
     """
     if isinstance(details, (str, bytes)) or not isinstance(details, Collection):
         raise ValueError('details must be a collection of detail names')
@@ -314,6 +316,9 @@ def render_scene(specification: dict, *, details=(), wallpaper_assets=None) -> t
         metadata['requested_effective_scale'] = metadata['requested_zoom'] * display_scale
         if game_spec.get('question_mark_count', 0):
             metadata['question_mark_count'] = game_spec['question_mark_count']
+        if game_spec.get('question_mark_limit', 0):
+            metadata['question_mark_limit'] = game_spec['question_mark_limit']
+            metadata['question_mark_count'] = int((visible == CellState.QUESTION_MARK).sum())
         board = game['board']
         metadata['board_id'] = 'board-' + sha256(json.dumps(board.shape).encode('ascii') + board.tobytes()).hexdigest()
         metadata['game_state_id'] = 'state-' + sha256(metadata['board_id'].encode() + game['status'].encode() + str(game['elapsed_seconds']).encode() + visible.tobytes()).hexdigest()

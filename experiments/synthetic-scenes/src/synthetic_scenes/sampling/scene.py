@@ -28,6 +28,8 @@ def sample_game_content(rng, *, policy: SamplingPolicy, board_count, split, face
         "seed": rng.getrandbits(64),
         "appearance": fields,
     }
+    if "question_mark_limit" in gameplay:
+        content["question_mark_limit"] = gameplay["question_mark_limit"]
     return {
         "content": content,
         "metadata": {

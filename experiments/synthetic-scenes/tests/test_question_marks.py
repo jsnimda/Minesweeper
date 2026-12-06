@@ -92,3 +92,41 @@ def test_question_mark_count_must_be_a_nonnegative_integer(count):
 def test_infeasible_question_mark_count_is_rejected():
     with pytest.raises(ValueError, match='Not enough covered'):
         generate_game(status='active', progress=.4, question_mark_count=82)
+
+
+@pytest.mark.parametrize("status", ["active", "lost"])
+def test_best_effort_marker_limits(status):
+    settings = {"status": status, "progress": 0.4, "seed": 42}
+    baseline = generate_game(**settings)
+    eligible = ~baseline["revealed"] & ~baseline["flags"]
+    if status == "lost":
+        eligible &= baseline["board"] != -1
+    available = int(eligible.sum())
+    assert available > 1
+    for limit in (1, available + 1):
+        game = generate_game(**settings, question_mark_limit=limit)
+        repeat = generate_game(**settings, question_mark_limit=limit)
+        markers = game["question_marks"]
+        assert int(markers.sum()) == min(limit, available)
+        assert np.all(eligible[markers])
+        np.testing.assert_array_equal(markers, repeat["question_marks"])
+
+
+def test_best_effort_with_no_eligible_cells(monkeypatch):
+    monkeypatch.setattr("synthetic_scenes.minesweeper.board.simulate_progress",
+                        lambda board, progress, rng, **kwargs: board != -1)
+    game = generate_game(status="lost", progress=0.4, question_mark_limit=3)
+    assert not game["question_marks"].any()
+
+
+@pytest.mark.parametrize("value", [-1, 1.0, True])
+def test_invalid_marker_limit(value):
+    with pytest.raises(ValueError, match="question_mark_limit"):
+        generate_game(status="active", progress=0.4, question_mark_limit=value)
+
+
+def test_marker_requests_are_mutually_exclusive_and_balanced_rejects_them():
+    with pytest.raises(ValueError, match="mutually exclusive"):
+        generate_game(status="active", progress=0.4, question_mark_count=1, question_mark_limit=1)
+    with pytest.raises(ValueError, match="Balanced"):
+        generate_game(status="active", progress=0.4, mode="balanced", question_mark_limit=1)

@@ -30,16 +30,19 @@ def test_measurement_matches_rendering_for_each_style(style, mode):
     assert image.size == render.measure_content(spec, 24, mode)
 
 
-def test_logical_game_fields_are_forwarded_once(monkeypatch):
+@pytest.mark.parametrize("marker_request, count, limit", [
+    ({"question_mark_count": 1}, 1, 0),
+    ({"question_mark_limit": 3}, 0, 3),
+])
+def test_logical_game_fields_are_forwarded_once(monkeypatch, marker_request, count, limit):
     calls = []
     monkeypatch.setattr(render, 'generate_game', lambda **kwargs: calls.append(kwargs) or 'game')
     spec = content('classic') | {'status': 'active', 'progress': .4, 'elapsed_seconds': 1234,
-                                 'generation_mode': 'targeted', 'target_number': 2,
-                                 'question_mark_count': 1}
+                                 'generation_mode': 'targeted', 'target_number': 2} | marker_request
     assert render.game_from_content(spec) == 'game'
     assert calls == [dict(rows=4, columns=5, mine_count=3, status='active', progress=.4,
                           seed=4, elapsed_seconds=1234, mode='targeted', target_number=2,
-                          question_mark_count=1)]
+                          question_mark_count=count, question_mark_limit=limit)]
 
 
 @pytest.mark.usefixtures("prepared_fonts")

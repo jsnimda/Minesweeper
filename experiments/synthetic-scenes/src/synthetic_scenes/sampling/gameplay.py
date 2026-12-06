@@ -16,5 +16,9 @@ def sample_gameplay(rng, *, policy: GameplayPolicy):
         else:
             progress = rng.uniform(*policy.progress_ranges[category])
         elapsed = rng.randint(*policy.elapsed_seconds_range)
-    return {"category": category, "status": status, "progress": progress, "elapsed_seconds": elapsed,
-            "generation_mode": policy.generation_mode}
+    result = {"category": category, "status": status, "progress": progress, "elapsed_seconds": elapsed,
+              "generation_mode": policy.generation_mode}
+    if policy.generation_mode == "normal" and status in ("active", "lost"):
+        if rng.random() < policy.question_mark_probability:
+            result["question_mark_limit"] = rng.randint(*policy.question_mark_count_range)
+    return result

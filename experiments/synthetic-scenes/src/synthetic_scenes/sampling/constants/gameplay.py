@@ -3,11 +3,11 @@
 # Progress and finished status.
 
 PROGRESS_CATEGORY_WEIGHTS = {
-    "hidden": 20,
+    "hidden": 15,
     "early": 25,
     "mid": 30,
     "late": 20,
-    "finished": 5,
+    "finished": 10,
 }
 
 PROGRESS_RANGES = {
@@ -21,8 +21,9 @@ FINISHED_STATUS_WEIGHTS = {
     "lost": 60,
 }
 
-LOST_PROGRESS_RANGE = (0.20, 0.95)
+LOST_PROGRESS_RANGE = (0.05, 0.95)
 
 ELAPSED_SECONDS_RANGE = (1, 999)
 
-# Question marks: the shared sampler has no general-purpose probability or count defaults.
+QUESTION_MARK_PROBABILITY = 0.10
+QUESTION_MARK_COUNT_RANGE = (1, 3)

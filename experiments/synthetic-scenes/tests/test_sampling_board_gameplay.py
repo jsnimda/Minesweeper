@@ -57,7 +57,7 @@ def test_invalid_policies():
 
 
 def test_lost_game_and_density_override():
-    game = GameplayPolicy(progress_category_weights={"finished": 1}, finished_status_weights={"lost": 1}, lost_progress_range=(0.4, 0.4), elapsed_seconds_range=(12, 12))
+    game = GameplayPolicy(progress_category_weights={"finished": 1}, finished_status_weights={"lost": 1}, lost_progress_range=(0.4, 0.4), elapsed_seconds_range=(12, 12), question_mark_probability=0)
     assert sample_gameplay(Random(3), policy=game) == {"category": "finished", "status": "lost", "progress": 0.4, "elapsed_seconds": 12, "generation_mode": "normal"}
     board = BoardPolicy(mine_density_range=(0.2, 0.2))
     assert sample_mine_count(Random(3), rows=10, columns=10, branch="variable", policy=board) == 20
@@ -104,14 +104,63 @@ def test_invalid_gameplay_generation_mode(mode):
         GameplayPolicy(generation_mode=mode)
 
 
-def test_generation_mode_does_not_change_gameplay_random_draws():
+def test_balanced_generation_does_not_sample_markers():
     normal_rng, balanced_rng = Random(29), Random(29)
-    normal = sample_gameplay(normal_rng, policy=GameplayPolicy())
-    balanced = sample_gameplay(balanced_rng, policy=GameplayPolicy(generation_mode="balanced"))
+    settings = {"progress_category_weights": {"mid": 1}, "question_mark_probability": 1}
+    normal = sample_gameplay(normal_rng, policy=GameplayPolicy(**settings))
+    balanced = sample_gameplay(balanced_rng, policy=GameplayPolicy(generation_mode="balanced", **settings))
     assert normal.pop("generation_mode") == "normal"
     assert balanced.pop("generation_mode") == "balanced"
+    assert normal.pop("question_mark_limit") in (1, 2, 3)
     assert normal == balanced
-    assert normal_rng.getstate() == balanced_rng.getstate()
+    assert normal_rng.getstate() != balanced_rng.getstate()
+
+
+def test_gameplay_defaults_and_historical_snapshot():
+    policy = GameplayPolicy()
+    assert policy.progress_category_weights == {"hidden": 15, "early": 25, "mid": 30, "late": 20, "finished": 10}
+    assert policy.lost_progress_range == (0.05, 0.95)
+    snapshot = policy.to_dict()
+    snapshot.pop("question_mark_probability")
+    snapshot.pop("question_mark_count_range")
+    restored = GameplayPolicy.from_dict(json.loads(json.dumps(snapshot)))
+    assert restored.question_mark_probability == 0
+    assert restored != policy
+    assert json.loads(json.dumps(restored.to_dict())) == json.loads(json.dumps(snapshot))
+
+
+@pytest.mark.parametrize("value", [-0.1, 1.1, float("nan"), float("inf"), True, "0.5"])
+def test_invalid_marker_probability(value):
+    with pytest.raises(ValueError, match="question_mark_probability"):
+        GameplayPolicy(question_mark_probability=value)
+
+
+@pytest.mark.parametrize("value", [(0, 1), (2, 1), (1, 2.0), (True, 2), (1,), "1,3"])
+def test_invalid_marker_count_range(value):
+    with pytest.raises(ValueError, match="question_mark_count_range"):
+        GameplayPolicy(question_mark_count_range=value)
+
+
+@pytest.mark.parametrize("category,finished,status", [
+    ("hidden", "won", "new"), ("mid", "won", "active"),
+    ("finished", "won", "won"), ("finished", "lost", "lost"),
+])
+@pytest.mark.parametrize("probability", [0, 1])
+def test_marker_sampling_by_status(category, finished, status, probability):
+    policy = GameplayPolicy(progress_category_weights={category: 1}, finished_status_weights={finished: 1},
+                            question_mark_probability=probability, question_mark_count_range=(3, 3))
+    result = sample_gameplay(Random(10), policy=policy)
+    assert result == sample_gameplay(Random(10), policy=policy)
+    assert result["status"] == status
+    assert result.get("question_mark_limit", 0) == (3 if probability and status in ("active", "lost") else 0)
+
+
+def test_balanced_marker_settings_do_not_change_random_state():
+    settings = {"generation_mode": "balanced", "progress_category_weights": {"mid": 1}}
+    a, b = Random(7), Random(7)
+    assert sample_gameplay(a, policy=GameplayPolicy(**settings, question_mark_probability=0)) == sample_gameplay(
+        b, policy=GameplayPolicy(**settings, question_mark_probability=1, question_mark_count_range=(5, 5)))
+    assert a.getstate() == b.getstate()
 
 
 def test_default_dimension_distribution_and_density():

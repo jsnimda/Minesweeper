@@ -68,14 +68,29 @@ def test_scene_identity_tracks_markers_and_disabled_render_is_unchanged():
     assert image.tobytes() == repeat_image.tobytes()
 
 
+@pytest.mark.usefixtures("prepared_fonts")
+def test_best_effort_request_and_realized_metadata():
+    _, resolved, board = _render(question_mark_limit=1000)
+    assert resolved["windows"][0]["content"]["question_mark_limit"] == 1000
+    assert board["question_mark_limit"] == 1000
+    assert board["question_mark_count"] == int((np.array(board["cell_states"]) == CellState.QUESTION_MARK).sum())
+    assert board["question_mark_count"] < 1000
+
+
 @pytest.mark.parametrize('changes', [
     {'question_mark_count': True},
     {'question_mark_count': -1},
     {'question_mark_count': 1, 'status': 'new', 'progress': 0.0},
     {'question_mark_count': 1, 'status': 'won'},
+    {'question_mark_limit': True},
+    {'question_mark_limit': -1},
+    {'question_mark_limit': 1, 'status': 'new', 'progress': 0.0},
+    {'question_mark_limit': 1, 'status': 'won'},
+    {'question_mark_limit': 1, 'generation_mode': 'balanced'},
+    {'question_mark_limit': 1, 'question_mark_count': 1},
 ])
 def test_invalid_question_mark_scene_requests_fail_schema_validation(changes):
-    with pytest.raises(ValidationError, match='question_mark_count|question marks'):
+    with pytest.raises(ValidationError, match='question_mark_count|question_mark_limit|question marks'):
         _render(**changes)
 
 

@@ -165,8 +165,9 @@ def generate_game(
     *, mode: str = "normal",
     target_number: int | None = None,
     question_mark_count: int = 0,
+    question_mark_limit: int = 0,
 ) -> dict:
-    """Generate a game with an optional exact number of visible question marks.
+    """Generate a game with an exact count or a best-effort marker limit.
 
     Active and lost games can place markers on cells that remain covered and
     unflagged. In lost games this excludes all mines. New games are untouched
@@ -175,11 +176,12 @@ def generate_game(
     if status not in {"new", "active", "won", "lost"}:
         raise ValueError(f"Unsupported status: {status}")
 
-    if (isinstance(question_mark_count, (bool, np.bool_))
-            or not isinstance(question_mark_count, (int, np.integer))
-            or question_mark_count < 0):
-        raise ValueError("question_mark_count must be a nonnegative integer")
-    if question_mark_count and status not in {"active", "lost"}:
+    for name, value in (("question_mark_count", question_mark_count), ("question_mark_limit", question_mark_limit)):
+        if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)) or value < 0:
+            raise ValueError(f"{name} must be a nonnegative integer")
+    if question_mark_count and question_mark_limit:
+        raise ValueError("question_mark_count and question_mark_limit are mutually exclusive")
+    if (question_mark_count or question_mark_limit) and status not in {"active", "lost"}:
         raise ValueError("Question marks require an active or lost game")
 
     if not 0.0 <= progress <= 1.0:
@@ -206,8 +208,8 @@ def generate_game(
         raise ValueError("New games must have zero elapsed seconds")
 
     if mode == "balanced":
-        if target_number is not None or question_mark_count:
-            raise ValueError("Balanced generation does not accept target_number or question_mark_count")
+        if target_number is not None or question_mark_count or question_mark_limit:
+            raise ValueError("Balanced generation does not accept target_number or question mark requests")
         return generate_balanced_game(
             rows=rows, columns=columns, mine_count=mine_count, status=status,
             progress=progress, seed=seed, elapsed_seconds=elapsed_seconds,
@@ -305,14 +307,15 @@ def generate_game(
         "triggered_mine": triggered_mine,
         "elapsed_seconds": int(elapsed_seconds),
     }
-    if question_mark_count:
+    if question_mark_count or question_mark_limit:
         eligible = ~revealed & ~flags
         if status == "lost":
             eligible &= board != -1
         positions = np.argwhere(eligible)
         if question_mark_count > len(positions):
             raise ValueError("Not enough covered, unflagged cells for question_mark_count")
-        indices = rng.sample(range(len(positions)), int(question_mark_count))
+        count = int(question_mark_count or min(question_mark_limit, len(positions)))
+        indices = rng.sample(range(len(positions)), count)
         markers = np.zeros(board.shape, dtype=bool)
         rows_marked, columns_marked = positions[indices].T
         markers[rows_marked, columns_marked] = True

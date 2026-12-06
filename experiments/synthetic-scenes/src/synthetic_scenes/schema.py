@@ -193,6 +193,7 @@ class GameContent(SceneModel):
     generation_mode: Literal['normal', 'targeted', 'balanced'] = 'normal'
     target_number: Annotated[StrictInt, Field(ge=1, le=8)] | None = None
     question_mark_count: Annotated[StrictInt, Field(ge=0)] = 0
+    question_mark_limit: Annotated[StrictInt, Field(ge=0)] = 0
 
     @model_validator(mode='after')
     def check_game(self):
@@ -209,9 +210,11 @@ class GameContent(SceneModel):
             raise ValueError('a lost game requires at least one mine')
         if self.status == 'new' and self.elapsed_seconds != 0:
             raise ValueError('new games must have zero elapsed seconds')
-        if self.generation_mode == 'balanced' and self.question_mark_count:
+        if self.question_mark_count and self.question_mark_limit:
+            raise ValueError('question_mark_count and question_mark_limit are mutually exclusive')
+        if self.generation_mode == 'balanced' and (self.question_mark_count or self.question_mark_limit):
             raise ValueError('balanced generation determines its own question marks')
-        if self.question_mark_count and self.status not in {'active', 'lost'}:
+        if (self.question_mark_count or self.question_mark_limit) and self.status not in {'active', 'lost'}:
             raise ValueError('question marks require an active or lost game')
         return self
 
@@ -310,6 +313,7 @@ class BoardAnnotation(TypedDict):
     # Microsoft flag overlays do not change the covered surface category.
     opened_surfaces: NotRequired[list[list[bool]]]
     question_mark_count: NotRequired[int]
+    question_mark_limit: NotRequired[int]
     mine_positions: NotRequired[list[tuple[int, int]]]
 
 

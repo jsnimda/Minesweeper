@@ -54,6 +54,16 @@ def test_zero_board_desktop_and_content():
     GameContent.model_validate(game["content"])
 
 
+def test_sampled_marker_limit_propagates_to_scene_content():
+    base = configured()
+    policy = SamplingPolicy(board=base.board, appearance=base.appearance, game_ui=base.game_ui,
+                            gameplay={"progress_category_weights": {"mid": 1},
+                                      "question_mark_probability": 1, "question_mark_count_range": (3, 3)})
+    result = sample_game_content(Random(3), policy=policy, board_count=1, split="val", faces=None)
+    assert result["content"]["question_mark_limit"] == 3
+    assert GameContent.model_validate(result["content"]).question_mark_limit == 3
+
+
 def test_capture_extent_and_infeasible_dimensions():
     with pytest.raises(ValueError, match="resize"):
         sample_scene(Random(3), mode="game", policy=configured(), split="train", faces=None, extent=True)
