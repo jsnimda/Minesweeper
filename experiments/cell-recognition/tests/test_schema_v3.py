@@ -10,7 +10,7 @@ import pytest
 from cell_recognition.dataset.generation_config import GenerationConfig
 from cell_recognition.dataset.loader import BoardDataset
 from cell_recognition.dataset.schema import config_fingerprint, validate_annotation, validate_manifest
-from cell_recognition.dataset.schema_v3 import build_annotation
+from cell_recognition.dataset.schema_v3 import SavedGenerationConfig, build_annotation
 from cell_recognition.labels import encode_cell_targets
 
 
@@ -174,3 +174,54 @@ from cell_recognition.dataset.loader import BoardDataset
 assert BoardDataset(sys.argv[1], "train")[0].extract().extraction.valid.all()
 '''
     subprocess.run([sys.executable, '-c', script, str(tmp_path)], check=True)
+
+
+@pytest.mark.parametrize('probability,native,resize_range,allowed', [
+    (None, False, [1.04, 1.06], True), (None, True, [1.04, 1.06], False),
+    (0, True, [1.04, 1.06], True), (0, False, [1.04, 1.06], False),
+    (1, True, [1.04, 1.06], False), (1, False, [1.04, 1.06], True),
+    (.5, True, [1.04, 1.06], True), (.5, False, [1.04, 1.06], True),
+    (None, False, [.7, .8], False), (1, False, [.7, .8], False),
+    (.5, False, [.7, .8], False),
+])
+def test_saved_capture_resize_branches(record_v3, probability, native, resize_range, allowed):
+    manifest, annotation = record_v3
+    capture_policy = manifest['generation_config']['sampling']['capture']
+    if native:
+        source = annotation['source']
+        source['image_size'] = [178, 178]
+        edges = [0., *(float(index * 20 - 1) for index in range(1, 9)), 178.]
+        source['x_edges'] = edges.copy()
+        source['y_edges'] = edges.copy()
+        provenance = annotation['provenance']
+        provenance['capture_transform']['resize_factor'] = 1.
+        provenance['capture_transform']['actual_scale'] = [1., 1.]
+        provenance['sampling']['capture']['resize_factor'] = 1.
+        provenance['final_pitch'] = [20., 20.]
+
+    # Check all other contracts with a policy that permits both fixture captures.
+    capture_policy.update(resize_probability=.5, resize_range=[1.04, 1.06])
+    manifest['config_sha256'] = config_fingerprint(_Snapshot(manifest['generation_config']))
+    annotation['config_sha256'] = manifest['config_sha256']
+    validate_annotation(annotation, manifest=manifest)
+
+    capture_policy['resize_range'] = resize_range
+    if probability is None:
+        capture_policy.pop('resize_probability')
+    else:
+        capture_policy['resize_probability'] = probability
+    manifest['config_sha256'] = config_fingerprint(_Snapshot(manifest['generation_config']))
+    annotation['config_sha256'] = manifest['config_sha256']
+    if allowed:
+        validate_annotation(annotation, manifest=manifest)
+    else:
+        with pytest.raises(ValueError, match='resize_factor'):
+            validate_annotation(annotation, manifest=manifest)
+
+
+@pytest.mark.parametrize('probability', [True, -.1, 1.1, float('nan'), '0.5'])
+def test_saved_capture_rejects_invalid_probability(record_v3, probability):
+    manifest, _ = record_v3
+    manifest['generation_config']['sampling']['capture']['resize_probability'] = probability
+    with pytest.raises(ValueError, match='resize_probability'):
+        SavedGenerationConfig(manifest['generation_config'])

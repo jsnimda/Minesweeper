@@ -5,12 +5,13 @@ import math
 from PIL import Image
 
 from synthetic_scenes.sampling.constants import capture as defaults
-from synthetic_scenes.sampling.policies.utils import _finite_range
+from synthetic_scenes.sampling.policies.utils import _finite_range, _number
 from synthetic_scenes.sampling.utils import validate_weights
 
 
 @dataclass(frozen=True)
 class CapturePolicy:
+    resize_probability: float = defaults.RESIZE_PROBABILITY
     resize_range: tuple = defaults.RESIZE_RANGE
     resampling_weights: dict = field(default_factory=lambda: dict(defaults.RESAMPLING_WEIGHTS))
     blur_weights: dict = field(default_factory=lambda: dict(defaults.BLUR_WEIGHTS))
@@ -19,6 +20,7 @@ class CapturePolicy:
     contrast_range: tuple = defaults.CONTRAST_RANGE
 
     def __post_init__(self):
+        _number(self.resize_probability, "resize_probability", 0, 1)
         for name in ("resize_range", "brightness_range", "contrast_range"):
             bounds = _finite_range(getattr(self, name), name)
             if bounds[0] < 0 or (name == "resize_range" and bounds[0] == 0):
@@ -37,13 +39,14 @@ class CapturePolicy:
 
     def validate_extent(self):
         """Reject settings incompatible with a fixed-extent spatial transform."""
-        if self.resize_range != (1.0, 1.0):
+        if self.resize_probability != 0 and self.resize_range != (1.0, 1.0):
             raise ValueError("Fixed extent requires a resize factor of 1")
         if not set(self.resampling_weights) <= {"NEAREST", "BILINEAR", "BICUBIC"}:
             raise ValueError("Unsupported fixed-extent resampling method")
 
     def to_dict(self):
-        return {"resize_range": list(self.resize_range),
+        return {"resize_probability": self.resize_probability,
+                "resize_range": list(self.resize_range),
                 "resampling_weights": dict(self.resampling_weights),
                 "blur_weights": [[key, value] for key, value in self.blur_weights.items()],
                 "jpeg_quality_weights": [[key, value] for key, value in self.jpeg_quality_weights.items()],
@@ -53,6 +56,7 @@ class CapturePolicy:
     @classmethod
     def from_dict(cls, data):
         data = dict(data)
+        data.setdefault("resize_probability", 1.0)
         for name in ("blur_weights", "jpeg_quality_weights"):
             data[name] = dict(data[name])
         return cls(**data)

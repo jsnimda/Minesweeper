@@ -7,14 +7,14 @@ from grid_detection.dataset.sampler import resolve_sampling
 
 
 def test_capture_defaults_and_customization():
-    capture = CapturePolicy(resize_range=(0.5, 0.5), blur_weights={0: 1})
+    capture = CapturePolicy(resize_probability=1, resize_range=(0.5, 0.5), blur_weights={0: 1})
     policy = SamplingPolicy(capture=capture)
     assert resolve_sampling(policy).policy.capture == capture
     assert DetectionSamplingConfig().policy.capture == CapturePolicy()
 
 
 @pytest.mark.parametrize('options', [dict(resize_range=(0, 1)), dict(blur_weights={-1: 1}),
-                                     dict(resampling_weights={'unknown': 1})])
+                                     dict(resampling_weights={'unknown': 1}), dict(resize_probability=True)])
 def test_invalid_capture_rejected(options):
     with pytest.raises(ValueError):
         CapturePolicy(**options)

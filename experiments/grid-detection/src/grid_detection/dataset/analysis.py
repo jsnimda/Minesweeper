@@ -474,8 +474,23 @@ def capture_distributions(metadata, records):
                       Counter(normalize(value) for value in choices) if isinstance(choices, (list, tuple)) else {})
         observed = Counter(normalize(row[field]) for row in augmentation if field in row)
         result[field] = (configured, observed)
+    status, applied = Counter(), Counter()
+    for row in augmentation:
+        scale = row.get('actual_scale')
+        if (not isinstance(scale, (list, tuple)) or len(scale) != 2
+                or any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0 for value in scale)):
+            status['unavailable'] += 1
+        elif scale[0] == 1 and scale[1] == 1:
+            status['native'] += 1
+        else:
+            status['resized'] += 1
+            if 'resampling' in row:
+                applied[str(row['resampling'])] += 1
+    result['resize_status'] = ({}, status)
+    result['resampling_applied'] = ({}, applied)
     ranges = {field: capture.get(key) if eligible else None for field, key in
               (('resize_factor', 'resize_range'), ('brightness', 'brightness_range'), ('contrast', 'contrast_range'))}
+    ranges['resize_probability'] = capture.get('resize_probability', 1.0) if eligible and capture else None
     return augmentation, result, ranges
 
 
@@ -485,14 +500,19 @@ def plot_capture_appearance(metadata, statistics, records):
     fig, axes = plt.subplots(2, 3, figsize=(15, 8))
     for ax, field in zip(axes.flat[:3], ('jpeg_quality', 'resampling', 'blur')):
         weights, observed = distributions[field]
-        _bars(ax, field + (' (Gaussian radius, pixels)' if field == 'blur' else '') + ' (accepted augmented scenes)', [('Configured', weights), ('Accepted', observed)], numeric_order=field == 'blur')
+        label = 'Sampled' if field == 'resampling' else 'Accepted'
+        _bars(ax, field + (' (Gaussian radius, pixels)' if field == 'blur' else '') + ' (accepted augmented scenes)', [('Configured', weights), (label, observed)], numeric_order=field == 'blur')
     for ax, field in zip(axes.flat[3:], ('resize_factor', 'brightness', 'contrast')):
         _hist(ax, field + ' (accepted augmented scenes)', [a.get(field) for a in augmentation], field)
         support = ranges[field]
         if isinstance(support, (list, tuple)) and len(support) == 2:
-            ax.axvspan(*support, color='gray', alpha=.12, label='Configured range')
+            ax.axvspan(*support, color='gray', alpha=.12, label='Configured range (conditional on resize)' if field == 'resize_factor' else 'Configured range')
             ax.legend(fontsize=7)
     _finish(fig)
+    print(f"Configured resize probability: {ranges['resize_probability']}")
+    show_table('Observed capture resizing', ('Status', 'Count'), list(distributions['resize_status'][1].items()))
+    show_table('Applied resampling methods (resized captures)', ('Method', 'Count'), list(distributions['resampling_applied'][1].items()))
+    print('Applied resampling is unavailable when actual scales are missing; sampled methods are shown separately.')
     print('Capture is sampled after scene acceptance, so rejected-attempt capture distributions are unavailable.')
 
 

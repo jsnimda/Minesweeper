@@ -23,7 +23,7 @@ def sample_capture(rng, *, policy: CapturePolicy, extent=False):
 
     method = choose(rng, policy.resampling_weights)
     parameters = {
-        "resize_factor": draw_range(policy.resize_range),
+        "resize_factor": draw_range(policy.resize_range) if rng.random() < policy.resize_probability else 1.0,
         "resampling": Image.Resampling[method],
         "blur": draw(policy.blur_weights),
         "brightness": draw_range(policy.brightness_range),

@@ -222,3 +222,22 @@ def test_new_policy_sampling_categories_and_capture_weights():
     assert desktop_board_counts(metadata, records)[0] == {'0': 3, '2': 1}
     assert capture_distributions(metadata, [])[1]['blur'][0] == {'0.0': 3, '0.5': 1}
     assert sampling_category_data({'sampling_scope': {'appearance': {}}}, {}, records) == []
+
+
+def test_capture_sampling_and_applied_resampling_are_distinct():
+    from grid_detection.dataset.analysis import capture_distributions
+    metadata = {'augment': True, 'sampling_scope': {'policy': {'capture': {
+        'resize_probability': .5, 'resampling_weights': {'LANCZOS': 1, 'BICUBIC': 1},
+        'resize_range': [.5, .8]}}}}
+    records = [
+        {'augmentation_enabled': True, 'augmentation': {'resampling': 'LANCZOS', 'actual_scale': [1., 1.]}},
+        {'augmentation_enabled': True, 'augmentation': {'resampling': 'BICUBIC', 'actual_scale': [.8, .81]}},
+        {'augmentation_enabled': True, 'augmentation': {'resampling': 'LANCZOS'}},
+    ]
+    _, distributions, ranges = capture_distributions(metadata, records)
+    assert ranges['resize_probability'] == .5
+    assert distributions['resampling'][1] == {'LANCZOS': 2, 'BICUBIC': 1}
+    assert distributions['resize_status'][1] == {'native': 1, 'resized': 1, 'unavailable': 1}
+    assert distributions['resampling_applied'][1] == {'BICUBIC': 1}
+    del metadata['sampling_scope']['policy']['capture']['resize_probability']
+    assert capture_distributions(metadata, records)[2]['resize_probability'] == 1.0

@@ -52,7 +52,7 @@ def test_effective_policy_preserves_custom_settings(objective, count):
     base = SamplingPolicy()
     board = replace(base.board, portrait_probability=.7, board_count_weights={2: 1},
                     cell_size_distribution={'custom': {'weight': 1, 'range': (19, 25)}})
-    policy = replace(base, board=board, capture=replace(base.capture, resize_range=(.8, 1.2)))
+    policy = replace(base, board=board, capture=replace(base.capture, resize_probability=.25, resize_range=(.8, 1.2)))
     config = GeometrySamplingConfig(policy=policy)
     before = config.policy.to_dict()
     effective = source.effective_source_policy(config, objective)

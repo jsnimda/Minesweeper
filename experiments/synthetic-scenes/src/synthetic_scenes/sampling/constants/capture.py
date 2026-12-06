@@ -2,10 +2,15 @@
 
 # Capture augmentation.
 
+RESIZE_PROBABILITY = 0.50
+
 RESIZE_RANGE = (0.65, 1.25)
 
 RESAMPLING_WEIGHTS = {
-    "LANCZOS": 100,
+    "LANCZOS": 60,
+    "BICUBIC": 25,
+    "BILINEAR": 10,
+    "NEAREST": 5,
 }
 
 BLUR_WEIGHTS = {
@@ -13,9 +18,9 @@ BLUR_WEIGHTS = {
 }
 
 JPEG_QUALITY_WEIGHTS = {
-    None: 50,
-    85: 25,
-    95: 25,
+    None: 70,
+    85: 10,
+    95: 20,
 }
 
 BRIGHTNESS_RANGE = (1.00, 1.00)

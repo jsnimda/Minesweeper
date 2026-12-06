@@ -42,6 +42,11 @@ class SavedGenerationConfig:
             for name in ('resize_range', 'brightness_range', 'contrast_range', 'blur_weights',
                          'jpeg_quality_weights', 'resampling_weights'):
                 capture[name]
+            if 'resize_probability' in capture:
+                probability = capture['resize_probability']
+                _number(probability, 'resize_probability')
+                if not 0 <= probability <= 1:
+                    raise ValueError('Invalid resize_probability')
             style = policy['appearance']['style']
             for name in ('board_style_weights', 'appearance_mode_weights', 'windows7_theme_weights'):
                 if type(style[name]) is not dict:
@@ -318,7 +323,14 @@ def _matches_policy(p, source, policy, game, before):
         raise ValueError('game zoom disabled by policy')
     capture = p['capture_transform']
     cp = policy['capture']
-    for field, bounds in (('resize_factor', 'resize_range'), ('brightness', 'brightness_range'), ('contrast', 'contrast_range')):
+    probability = cp.get('resize_probability', 1.0)
+    factor = capture['resize_factor']
+    if probability == 0:
+        if factor != 1:
+            raise ValueError('resize_factor must be 1 when resizing is disabled')
+    elif probability == 1 or factor != 1:
+        _range(factor, cp['resize_range'], 'resize_factor')
+    for field, bounds in (('brightness', 'brightness_range'), ('contrast', 'contrast_range')):
         _range(capture[field], cp[bounds], field)
     for field, weights in (('blur', 'blur_weights'), ('jpeg_quality', 'jpeg_quality_weights')):
         if not any(value == capture[field] and weight > 0 for value, weight in cp[weights]):
