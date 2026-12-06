@@ -4,7 +4,7 @@ import skia
 from ..drawing import color, rect
 
 
-def draw_icon(canvas, bounds, kind):
+def draw_icon(canvas, bounds, kind, *, foreground="#EEEEEE"):
     x, y, right, bottom = bounds
     size = min(right - x, bottom - y)
     canvas.save()
@@ -18,11 +18,11 @@ def draw_icon(canvas, bounds, kind):
             for index in range(8):
                 canvas.save()
                 canvas.rotate(index * 45, 60, 60)
-                rect(canvas, 54, 16, 12, 24, "#EEEEEE")
+                rect(canvas, 54, 16, 12, 24, foreground)
                 canvas.restore()
-            canvas.drawCircle(60, 60, 30, skia.Paint(Color=color("#EEEEEE"), AntiAlias=True))
+            canvas.drawCircle(60, 60, 30, skia.Paint(Color=color(foreground), AntiAlias=True))
         elif kind == "clock":
-            paint = skia.Paint(Color=color("#EEEEEE"), AntiAlias=True,
+            paint = skia.Paint(Color=color(foreground), AntiAlias=True,
                                Style=skia.Paint.kStroke_Style, StrokeWidth=7,
                                StrokeCap=skia.Paint.kSquare_Cap, StrokeJoin=skia.Paint.kMiter_Join)
             canvas.drawCircle(60, 60, 38, paint)

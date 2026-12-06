@@ -94,7 +94,7 @@ def test_flat_cutout_and_rounded_pills(background):
     cutout_center = (x + int(icon_size * 48 / 120), y + int(icon_size * 48 / 120))
     mine_center = (x + icon_size // 2, y + icon_size // 2)
     assert flat.getpixel(cutout_center)[:3] == tuple(bytes.fromhex(background[1:]))
-    assert flat.getpixel(mine_center)[:3] == (238, 238, 238)
+    assert flat.getpixel(mine_center)[:3] == (0, 0, 0)
 
     rounded, metadata = render_game_region(game, style="rounded", cell_size=24, region_background=background)
     x, y, right, bottom = metadata["boxes"]["mine_counter"]

@@ -22,6 +22,21 @@ def hex_contrast_ratio(first: str, second: str) -> float:
     return contrast_ratio(hex_to_rgb(first), hex_to_rgb(second))
 
 
+def readable_foreground(
+    foreground: str,
+    background: str,
+    minimum_contrast: float = 4.5,
+) -> str:
+    """Preserve a readable foreground or select a contrasting fallback."""
+    if hex_contrast_ratio(foreground, background) >= minimum_contrast:
+        return foreground
+
+    return max(
+        ("#000000", "#FFFFFF"),
+        key=lambda color: hex_contrast_ratio(color, background),
+    )
+
+
 def mix_rgb(source: str, target: str, strength: float) -> str:
     """Mix encoded sRGB channels, rounding to 8-bit RGB as the renderer does."""
     if not 0 <= strength <= 1:

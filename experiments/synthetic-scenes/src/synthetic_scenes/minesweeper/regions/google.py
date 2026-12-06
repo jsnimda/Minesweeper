@@ -3,6 +3,7 @@ import math
 
 import skia
 
+from ...color.hex import readable_foreground
 from ..defaults import REGION_BACKGROUND_DEFAULTS, ZOOM
 
 from ..drawing import color, font_for
@@ -49,7 +50,9 @@ def layout(grid_size, cell_size, zoom=ZOOM, *, remaining=0, elapsed=0):
 
 
 def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, rows, columns, *, region_background=None):
-    canvas.clear(color(region_background if region_background is not None else REGION_BACKGROUND_DEFAULTS["google"]))
+    background = region_background if region_background is not None else REGION_BACKGROUND_DEFAULTS["google"]
+    foreground = readable_foreground("#FFFFFF", background)
+    canvas.clear(color(background))
     font = font_for("Arimo", 18 * layout["zoom"], False)
     icon_size = layout["icon_size"]
     gap = layout["icon_gap"]
@@ -62,4 +65,4 @@ def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, 
         text_x = x + icon_size + gap - bounds.left()
         baseline = (y + bottom - bounds.top() - bounds.bottom()) / 2
         canvas.drawString(value, text_x, baseline, font,
-                          skia.Paint(Color=color("#FFFFFF"), AntiAlias=True))
+                          skia.Paint(Color=color(foreground), AntiAlias=True))

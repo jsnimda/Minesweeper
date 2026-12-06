@@ -34,6 +34,53 @@ def test_mine_cutout_is_transparent(background):
     assert image.getpixel((60, 20)) == (238, 238, 238)
 
 
+def test_custom_mine_foreground_keeps_cutout_transparent():
+    surface = skia.Surface(120, 120)
+    surface.getCanvas().clear(color("#ffffff"))
+    draw_icon(surface.getCanvas(), (0, 0, 120, 120), "mine", foreground="#000000")
+    image = image_to_pillow(surface.makeImageSnapshot())
+    assert image.getpixel((48, 48)) == (255, 255, 255)
+    assert image.getpixel((60, 60)) == (0, 0, 0)
+    assert image.getpixel((60, 20)) == (0, 0, 0)
+
+
+@pytest.mark.parametrize("foreground,expected", [("#EEEEEE", (238, 238, 238)),
+                                                   ("#000000", (0, 0, 0))])
+def test_clock_foreground(foreground, expected):
+    surface = skia.Surface(120, 120)
+    surface.getCanvas().clear(color("#ffffff"))
+    draw_icon(surface.getCanvas(), (0, 0, 120, 120), "clock", foreground=foreground)
+    image = image_to_pillow(surface.makeImageSnapshot())
+    assert image.getpixel((60, 22)) == expected
+
+
+@pytest.mark.parametrize("background,expected", [(None, "#EEEEEE"), ("#ffffff", "#000000"),
+                                                 ("#101010", "#EEEEEE")])
+@pytest.mark.usefixtures("prepared_fonts")
+def test_header_uses_same_foreground_for_text_and_icons(monkeypatch, background, expected):
+    from synthetic_scenes.minesweeper.regions import flat
+
+    text_colors = []
+    icons = []
+
+    class Canvas:
+        def clear(self, *args):
+            pass
+
+        def drawString(self, value, x, y, font, paint):
+            text_colors.append(paint.getColor())
+
+    def capture_icon(canvas, bounds, kind, *, foreground):
+        icons.append((kind, foreground))
+
+    monkeypatch.setattr(flat, "draw_icon", capture_icon)
+    layout = region_layout((24, 24), "flat", 8)
+    flat.draw(Canvas(), layout, (24, 24), "default", "classic", "active", 1, 0, 3, 3,
+              region_background=background)
+    assert text_colors == [color(expected), color(expected)]
+    assert icons == [("mine", expected), ("clock", expected)]
+
+
 @pytest.mark.parametrize("rows,columns", [(3, 3), (5, 20), (20, 5), (9, 9), (16, 30), (60, 100)])
 @pytest.mark.parametrize("zoom", [.5, .75, 1., 1.5, 2.])
 @pytest.mark.usefixtures("prepared_fonts")

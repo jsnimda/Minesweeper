@@ -3,6 +3,7 @@ import math
 
 import skia
 
+from ...color.hex import readable_foreground
 from ..defaults import REGION_BACKGROUND_DEFAULTS, ZOOM
 
 from ..drawing import color, font_for
@@ -45,16 +46,18 @@ def layout(grid_size, cell_size, zoom=ZOOM, *, remaining=0, elapsed=0):
 
 
 def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, rows, columns, *, region_background=None):
-    canvas.clear(color(region_background if region_background is not None else REGION_BACKGROUND_DEFAULTS["flat"]))
+    background = region_background if region_background is not None else REGION_BACKGROUND_DEFAULTS["flat"]
+    foreground = readable_foreground("#EEEEEE", background)
+    canvas.clear(color(background))
     font = font_for("Cousine", 16 * layout["zoom"], False)
     for name, value, icon in (("mine_counter", str(remaining), "mine"),
                               ("timer", _timer_text(elapsed), "clock")):
         x, y, right, bottom = layout[name]
         size = layout["icon_size"]
-        draw_icon(canvas, (x, y, x + size, bottom), icon)
+        draw_icon(canvas, (x, y, x + size, bottom), icon, foreground=foreground)
         bounds = skia.Rect()
         font.measureText(value, bounds=bounds)
         text_x = x + size + layout["icon_gap"] - bounds.left()
         baseline = (y + bottom - bounds.top() - bounds.bottom()) / 2
         canvas.drawString(value, text_x, baseline, font,
-                          skia.Paint(Color=color("#EEEEEE"), AntiAlias=True))
+                          skia.Paint(Color=color(foreground), AntiAlias=True))

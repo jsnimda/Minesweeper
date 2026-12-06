@@ -83,6 +83,43 @@ def test_numeric_ink_starts_after_each_icon_gap(monkeypatch, remaining, elapsed,
         assert left == pytest.approx(layout[name][0] + layout["icon_size"] + layout["icon_gap"])
 
 
+@pytest.mark.parametrize("background,expected", [(None, "#FFFFFF"), ("#ffffff", "#000000"),
+                                                 ("#101010", "#FFFFFF")])
+@pytest.mark.usefixtures("prepared_fonts")
+def test_toolbar_foreground_and_colored_icons(monkeypatch, background, expected):
+    from synthetic_scenes.minesweeper.drawing import color
+    from synthetic_scenes.minesweeper.regions import google
+
+    captured = []
+    icons = []
+
+    class Canvas:
+        def clear(self, *args):
+            pass
+
+        def drawString(self, value, x, y, font, paint):
+            captured.append(paint.getColor())
+
+    monkeypatch.setattr(google, "draw_icon", lambda canvas, bounds, kind: icons.append(kind))
+    layout = region_layout((24, 24), "google", 8)
+    google.draw(Canvas(), layout, (24, 24), "default", "classic", "active", 1, 0, 3, 3,
+                region_background=background)
+    assert captured == [color(expected), color(expected)]
+    assert icons == ["flag", "stopwatch"]
+
+
+@pytest.mark.parametrize("background", [None, "#ffffff"])
+@pytest.mark.usefixtures("prepared_fonts")
+def test_colored_icons_remain_visible_in_toolbar(background):
+    game = generate_game(rows=3, columns=3, mine_count=1, status="new", seed=42)
+    image, metadata = render_game_region(game, style="google", cell_size=24, zoom=5,
+                                         region_background=background)
+    for name, expected in (("mine_counter", (244, 81, 30)), ("timer", (251, 192, 45))):
+        x, y, _, bottom = metadata["boxes"][name]
+        icon = image.crop((x, y, x + bottom - y, bottom)).convert("RGB")
+        assert expected in icon.getdata()
+
+
 @pytest.mark.usefixtures("prepared_fonts")
 def test_panel_grid_and_annotations():
     game = generate_game(rows=3, columns=3, mine_count=1, status="new", seed=42)
