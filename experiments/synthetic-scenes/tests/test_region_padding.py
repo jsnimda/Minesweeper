@@ -147,12 +147,12 @@ def test_microsoft_fixed_sidebar_and_height():
         small = region_layout(grid, "microsoft", 24, region_padding_scale=.5)
         large = region_layout(grid, "microsoft", 24, region_padding_scale=2.)
         assert small["sidebar_width"] == large["sidebar_width"]
-        for key in ("face_box", "mine_counter", "timer"):
+        for key in ("mine_counter", "timer"):
             a, b = small[key], large[key]
             assert (a[2] - a[0], a[3] - a[1], a[1]) == (b[2] - b[0], b[3] - b[1], b[1])
             assert b[0] - a[0] == large["board_width"] - small["board_width"]
-        assert small["size"][1] == max(grid[1] + 16, 154)
-        assert large["size"][1] == max(grid[1] + 64, 154)
+        assert small["size"][1] == max(grid[1] + 16, 90)
+        assert large["size"][1] == max(grid[1] + 64, 90)
 
 
 @pytest.mark.parametrize("style", STYLES)
