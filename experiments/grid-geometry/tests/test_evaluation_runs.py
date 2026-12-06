@@ -104,3 +104,31 @@ def test_outdated_report_version_is_preserved_and_rejected(evaluation_run):
         evaluation_runs.evaluate_run(run, device="cpu")
     assert "report_version" not in json.loads(path.read_text())
     assert calls == ["val", "test"]
+
+
+def test_named_evaluation_selects_last_and_reuses(evaluation_run, tmp_path):
+    run, calls = evaluation_run
+    run.training_dataset_identity = "training identity"
+    last = tmp_path / "last.pt"
+    last.write_bytes(b"last weights")
+    destination = tmp_path / "evaluations" / "independent"
+    evaluation_runs.evaluate_run(run, device="cpu", evaluation_root=destination, checkpoint_path=last)
+    metadata = json.loads((destination / "val" / "metadata.json").read_text())
+    assert metadata["settings"]["checkpoint_sha256"] == evaluation_runs.file_hash(last)
+    assert metadata["settings"]["training_dataset_identity"] == "training identity"
+    evaluation_runs.evaluate_run(run, device="cpu", evaluation_root=destination, checkpoint_path=last)
+    assert calls == ["val", "test"]
+    last.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="different evaluation name"):
+        evaluation_runs.evaluate_run(run, device="cpu", evaluation_root=destination, checkpoint_path=last)
+    assert not (run.directory / "evaluation").exists()
+
+
+def test_named_incomplete_evaluation_is_preserved(evaluation_run, tmp_path):
+    run, calls = evaluation_run
+    run.training_dataset_identity = "training identity"
+    destination = tmp_path / "evaluations" / "incomplete"
+    (destination / "val").mkdir(parents=True)
+    with pytest.raises(ValueError, match="different evaluation name"):
+        evaluation_runs.evaluate_run(run, device="cpu", evaluation_root=destination)
+    assert calls == []

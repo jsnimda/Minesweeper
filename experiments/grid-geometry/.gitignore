@@ -13,3 +13,5 @@
 *.pt
 *.pth
 *.safetensors
+
+/evaluations/

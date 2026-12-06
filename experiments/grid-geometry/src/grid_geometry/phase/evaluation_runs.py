@@ -21,7 +21,7 @@ def inventory(paths, root):
 
 
 def read_completed(destination, expected, required):
-    hint = (f"Preserve the existing directory by moving it elsewhere, then rerun: {destination}")
+    hint = (f"Preserve the existing directory by moving it elsewhere, or choose a different evaluation name: {destination}")
     try:
         metadata = json.loads((destination / "metadata.json").read_text())
         result = json.loads((destination / "report.json").read_text())
@@ -34,12 +34,15 @@ def read_completed(destination, expected, required):
         raise ValueError(f"Incomplete, legacy, or incompatible evaluation at {destination}. {hint}") from error
 
 
-def evaluate_run(run, *, device, limit=None, seed=42):
+def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, checkpoint_path=None):
     """Evaluate or reuse both saved splits for a loaded training run."""
-    best_path, saved_root = run.best_path, run.dataset_root
-    if limit is not None and limit <= 0:
+    best_path, saved_root = checkpoint_path or run.best_path, run.dataset_root
+    if limit is not None and (type(limit) is not int or limit <= 0):
         raise ValueError("limit must be positive or None")
-    evaluation_root = run.directory / "evaluation"
+    evaluation_root = Path(evaluation_root) if evaluation_root is not None else run.directory / "evaluation"
+    if evaluation_root != run.directory / "evaluation" and evaluation_root.exists():
+        if any(not (evaluation_root / split).is_dir() for split in ("val", "test")):
+            raise ValueError(f"Incomplete evaluation at {evaluation_root}; preserve it and choose a different evaluation name")
     reports = {}
     for split in ("val", "test"):
         destination = evaluation_root / split
@@ -51,15 +54,18 @@ def evaluate_run(run, *, device, limit=None, seed=42):
                     "evaluator_sha256": file_hash(Path(__file__).with_name("evaluate.py")),
                     "metrics_sha256": file_hash(Path(__file__).with_name("metrics.py")),
                     "equivalent_boundaries_sha256": file_hash(Path(__file__).parents[1] / "dataset" / "equivalent_boundaries.py")}
+        if evaluation_root != run.directory / "evaluation":
+            expected["checkpoint"] = str(best_path)
+            expected["training_dataset_identity"] = run.training_dataset_identity
         if destination.exists():
             report = read_completed(destination, expected, ("records", "sample_ids", "target_metrics", "geometry", "global_geometry_single_crop"))
             if (report.get("report_version") != REPORT_VERSION or report.get("split") != split or not isinstance(report["records"], list)
                     or not isinstance(report["sample_ids"], list)
                     or not all(k in report.get("target_metrics", {}).get("all", {}).get("occupancy_confusion", {}) for k in ("tp", "fp", "fn", "tn"))
                     or len(report["records"]) != len(report["sample_ids"])
-                    or any(not isinstance(r, dict) or "global" not in r or "local_accepted" not in r["global"]
+                    or any(not isinstance(r, dict) or not isinstance(r.get("global"), dict) or "local_accepted" not in r["global"]
                            or (r.get("positive") and "equivalent_boundaries" not in r) for r in report["records"])):
-                raise ValueError(f"Incomplete evaluation report at {destination}; preserve it by moving the directory elsewhere before rerunning")
+                raise ValueError(f"Incomplete evaluation report at {destination}; preserve it by moving the directory elsewhere or choose a different evaluation name")
             print(f"Loaded evaluation: {destination}")
         else:
             destination.mkdir(parents=True, exist_ok=False)

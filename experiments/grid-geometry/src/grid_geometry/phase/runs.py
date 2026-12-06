@@ -106,3 +106,59 @@ def load_saved_run(runs_dir, run_name):
     }
     return SavedRun(directory, last_path, best_path, state, best_state, config, root,
                     dataset_config, history, outcomes)
+
+
+def load_evaluation_run(runs_dir, run_name, dataset_root, checkpoint="best"):
+    """Load a selected original-model checkpoint against an independent dataset."""
+    from ..dataset.loader import PhaseDataset
+    from .architectures import load_checkpoint_model
+    from .model import MODEL_ID
+
+    _directory_name(run_name, "run")
+    if checkpoint not in ("best", "last"):
+        raise ValueError("checkpoint must be 'best' or 'last'")
+    directory = (Path(runs_dir) / run_name).resolve()
+    last_path, best_path = directory / "last.pt", directory / "best.pt"
+    if not last_path.is_file():
+        raise FileNotFoundError(last_path)
+    selected_path = directory / f"{checkpoint}.pt"
+    if not selected_path.is_file():
+        raise FileNotFoundError(selected_path)
+    state = torch.load(last_path, map_location="cpu", weights_only=False)
+    selected = state if checkpoint == "last" else torch.load(selected_path, map_location="cpu", weights_only=False)
+    config = state.get("config")
+    if not isinstance(config, dict) or not config.get("dataset_root"):
+        raise ValueError("Saved checkpoint lacks dataset configuration")
+    identity = state.get("dataset_identity")
+    if not isinstance(identity, str) or not identity or selected.get("dataset_identity") != identity:
+        raise ValueError("Checkpoint training dataset identity is missing or inconsistent")
+    spec = checkpoint_spec(state)
+    if checkpoint_spec(selected) != spec:
+        raise ValueError("Selected and last checkpoints have different architectures")
+    if spec[0] != MODEL_ID:
+        raise ValueError("Standalone evaluation requires PhaseGridUNet; PhaseGridUNetV2 is unsupported")
+    model = load_checkpoint_model(selected)
+    root = Path(dataset_root).resolve()
+    dataset_config = validate_saved_dataset(root)
+    if tuple(dataset_config.get("input_size", ())) != (384, 384):
+        raise ValueError("This workflow requires the model-compatible 384 x 384 input size")
+    for split in ("val", "test"):
+        PhaseDataset(root, split, require_nonempty=True)
+    return SavedEvaluationRun(directory, last_path, best_path, selected_path, state, selected,
+                              config, root, dataset_config, identity, dataset_identity(root), model)
+
+
+@dataclass
+class SavedEvaluationRun:
+    directory: Path
+    last_path: Path
+    best_path: Path
+    checkpoint_path: Path
+    state: dict
+    selected_state: dict
+    config: dict
+    dataset_root: Path
+    dataset_config: dict
+    training_dataset_identity: str
+    evaluation_dataset_identity: str
+    model: object

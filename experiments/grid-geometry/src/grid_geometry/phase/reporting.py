@@ -70,3 +70,14 @@ def plot_matrices(matrices, row_labels, column_labels, title):
     fig.suptitle(title)
     fig.tight_layout()
     plt.show()
+
+
+def grouped_recognition(records, metadata, key):
+    """Group saved decisions with each metric's own eligible denominator."""
+    groups = {}
+    for record in records:
+        value = key(metadata[record["sample_id"]])
+        label = str(value) if value is not None else "Unavailable"
+        groups.setdefault(label, []).append(record)
+    return {label: {"samples": len(group), "counts": recognition_counts(group)}
+            for label, group in sorted(groups.items())}
