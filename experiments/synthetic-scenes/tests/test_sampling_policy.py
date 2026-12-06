@@ -19,6 +19,7 @@ from synthetic_scenes.sampling.policies.appearance.flag import FlagPolicy
 from synthetic_scenes.sampling.policies.appearance.mine import MinePolicy
 from synthetic_scenes.sampling.policies.appearance.style import StylePolicy
 from synthetic_scenes.sampling.policies.appearance.surface import SurfacePolicy
+from synthetic_scenes.sampling.policy import SamplingPolicy
 
 
 def test_defaults_and_independent_copies():
@@ -83,6 +84,22 @@ def test_json_round_trip_preserves_draws(monkeypatch):
                  color.sample_color_palette(rng=rng, style="classic", mode="light", policy=policy.color).colorfulness)
                 for _ in range(100)]
     assert draw(original) == draw(restored)
+
+
+@pytest.mark.parametrize("minimum", [None, 1.75])
+def test_saved_background_revealed_contrast_round_trip(minimum):
+    snapshot = SamplingPolicy().to_dict()
+    snapshot["appearance"]["color"]["min_background_revealed_contrast"] = minimum
+    saved = json.loads(json.dumps(snapshot))
+    restored = SamplingPolicy.from_dict(saved)
+    assert restored.appearance.color.min_background_revealed_contrast == minimum
+    assert json.loads(json.dumps(restored.to_dict())) == saved
+    constraints = color.build_color_constraints(mode="light", policy=restored.appearance.color)
+    matches = [c for c in constraints if getattr(c, "first", None) == "background"
+               and getattr(c, "second", None) == "revealed"]
+    assert len(matches) == (0 if minimum is None else 1)
+    if minimum is not None:
+        assert matches[0].min_ratio == minimum
 
 
 @pytest.mark.parametrize("factory", [

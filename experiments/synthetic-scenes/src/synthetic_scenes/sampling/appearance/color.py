@@ -53,7 +53,7 @@ def build_color_scopes(*, mode, colorfulness, policy: ColorPolicy):
 
 
 def build_color_constraints(*, mode, policy: ColorPolicy):
-    """Construct semantic constraints; optional constraints are disabled by default."""
+    """Construct semantic constraints, including enabled optional constraints."""
     if mode not in ("light", "dark"):
         raise ValueError(f"Unknown color mode: {mode}")
     constraints = [

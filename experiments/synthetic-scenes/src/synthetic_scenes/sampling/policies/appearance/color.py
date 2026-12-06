@@ -21,7 +21,7 @@ class ColorPolicy:
     min_background_surface_contrast: float = color.MIN_BACKGROUND_SURFACE_CONTRAST
     min_surface_contrast: float = color.MIN_SURFACE_CONTRAST
     min_foreground_contrast: float = color.MIN_FOREGROUND_CONTRAST
-    min_background_revealed_contrast: float | None = None
+    min_background_revealed_contrast: float | None = color.MIN_BACKGROUND_REVEALED_CONTRAST
     min_digit_distance: float | None = None
     budget: SearchBudget = field(default_factory=lambda: SearchBudget(candidate_pool_size=64, candidate_batch_size=256, generation_attempts=4096, search_steps=500, pool_retries=3))
 

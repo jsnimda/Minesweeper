@@ -4,9 +4,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from synthetic_scenes.color.math import relative_luminance
+from synthetic_scenes.color.math import contrast_ratio, relative_luminance
 from synthetic_scenes.color.palette import (
     ColorDistance,
+    Contrast,
     Diagnostics,
     SearchBudget,
     SearchExhausted,
@@ -18,16 +19,17 @@ from synthetic_scenes.sampling.policies.appearance.color import ColorPolicy
 
 
 @pytest.mark.parametrize("mode", ["light", "dark"])
-def test_complete_palette_constraints_and_scopes(mode):
+@pytest.mark.parametrize("colorfulness", ["neutral", "subtle", "colorful", "vibrant"])
+def test_complete_palette_constraints_and_scopes(mode, colorfulness):
     result = color.sample_color_palette(policy=ColorPolicy(),
         rng=Random(42),
         style="classic",
         mode=mode,
-        colorfulness="neutral",
+        colorfulness=colorfulness,
     )
     assert result.style == "classic"
     assert result.mode == mode
-    assert result.colorfulness == "neutral"
+    assert result.colorfulness == colorfulness
     assert set(result.colors) == {
         "background",
         "covered",
@@ -43,7 +45,7 @@ def test_complete_palette_constraints_and_scopes(mode):
     assert len(result.colors["digit"]) == 8
     assert sum(map(len, result.colors.values())) == 17
     assert all(measurement.passed for measurement in result.measurements)
-    assert len(result.measurements) == 17
+    assert len(result.measurements) == 18
     cross_measurements = {
         measurement.second[0]: measurement
         for measurement in result.measurements
@@ -54,13 +56,20 @@ def test_complete_palette_constraints_and_scopes(mode):
         measurement.passed and measurement.value >= defaults.MIN_FOREGROUND_CONTRAST
         for measurement in cross_measurements.values()
     )
-    scopes = color.build_color_scopes(mode=mode, colorfulness="neutral", policy=ColorPolicy())
+    scopes = color.build_color_scopes(mode=mode, colorfulness=colorfulness, policy=ColorPolicy())
     for role, colors in result.colors.items():
         scope = scopes["surface" if role in ("background", "covered", "revealed") else "foreground"]
         assert all(scope_contains(scope, rgb) for rgb in colors)
     covered = relative_luminance(tuple(c / 255 for c in result.colors["covered"][0]))
     revealed = relative_luminance(tuple(c / 255 for c in result.colors["revealed"][0]))
     assert (revealed > covered) if mode == "light" else (covered > revealed)
+    surfaces = {
+        role: tuple(c / 255 for c in result.colors[role][0])
+        for role in ("background", "covered", "revealed")
+    }
+    assert contrast_ratio(surfaces["background"], surfaces["covered"]) >= defaults.MIN_BACKGROUND_SURFACE_CONTRAST
+    assert contrast_ratio(surfaces["background"], surfaces["revealed"]) >= defaults.MIN_BACKGROUND_REVEALED_CONTRAST
+    assert contrast_ratio(surfaces["covered"], surfaces["revealed"]) >= defaults.MIN_SURFACE_CONTRAST
     with pytest.raises(TypeError):
         result.colors["digit"] = ()
 
@@ -183,11 +192,30 @@ def test_style_validation_and_default_parameters(style, monkeypatch):
     assert calls[0]["scopes"]["surface"].lightness == defaults.SURFACE_LIGHTNESS_RANGES["light"]
     assert calls[0]["scopes"]["surface"].chroma == (0.0, 0.08)
     assert calls[0]["scopes"]["foreground"].chroma == defaults.FOREGROUND_CHROMA_RANGE
-    assert len(calls[0]["constraints"]) == 10
+    assert len(calls[0]["constraints"]) == 11
     assert calls[0]["constraints"][0].min_ratio == defaults.MIN_BACKGROUND_SURFACE_CONTRAST
     assert calls[0]["constraints"][1].min_ratio == defaults.MIN_SURFACE_CONTRAST
     assert calls[0]["constraints"][2].min_ratio == defaults.MIN_FOREGROUND_CONTRAST
     assert not any(isinstance(c, ColorDistance) for c in calls[0]["constraints"])
+
+
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_surface_constraints_and_optional_background_revealed(mode):
+    policy = ColorPolicy()
+    assert policy.min_background_revealed_contrast == defaults.MIN_BACKGROUND_REVEALED_CONTRAST
+    assert policy.min_digit_distance is None
+    constraints = color.build_color_constraints(mode=mode, policy=policy)
+    assert constraints[0] == Contrast("background", "covered", min_ratio=defaults.MIN_BACKGROUND_SURFACE_CONTRAST)
+    assert constraints[1] == Contrast(
+        lighter="revealed" if mode == "light" else "covered",
+        darker="covered" if mode == "light" else "revealed",
+        min_ratio=defaults.MIN_SURFACE_CONTRAST,
+    )
+    assert constraints[-1] == Contrast("background", "revealed", min_ratio=defaults.MIN_BACKGROUND_REVEALED_CONTRAST)
+    assert color.build_color_constraints(mode=mode, policy=ColorPolicy(min_background_revealed_contrast=None)) == constraints[:-1]
+    custom = color.build_color_constraints(mode=mode, policy=ColorPolicy(min_background_revealed_contrast=2.0))
+    assert custom[:-1] == constraints[:-1]
+    assert custom[-1] == Contrast("background", "revealed", min_ratio=2.0)
 
 
 def test_invalid_options_are_rejected():
