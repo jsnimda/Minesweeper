@@ -40,6 +40,11 @@ class ScreenSpec(SceneModel):
         return validate_zoom(value)
 
 
+def validate_desktop_style(desktop):
+    if desktop["style"] == "classic" and desktop["shell"] != "taskbar":
+        raise ValueError("Classic desktop style requires the taskbar shell")
+
+
 class DesktopSpec(SceneModel):
     shell: Literal['taskbar', 'dock', 'top_panel']
     style: Literal['modern', 'classic']
@@ -52,6 +57,11 @@ class DesktopSpec(SceneModel):
     show_status_bar: StrictBool = True
     show_top_panel: StrictBool = True
     dock_height: Annotated[StrictInt, Field(ge=32, le=120)] = 74
+
+    @model_validator(mode="after")
+    def check_shell_style(self):
+        validate_desktop_style({"shell": self.shell, "style": self.style})
+        return self
 
     @field_validator('accent_color')
     @classmethod

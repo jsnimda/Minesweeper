@@ -19,7 +19,7 @@ class DesktopPolicy:
     resolution_options: dict = _default(d.RESOLUTION_OPTIONS)
     display_scale_weights_by_category: dict = _default(d.DISPLAY_SCALE_WEIGHTS_BY_CATEGORY)
     shell_weights: dict = _default(d.SHELL_WEIGHTS)
-    shell_style_weights_by_shell: dict = _default(d.SHELL_STYLE_WEIGHTS_BY_SHELL)
+    taskbar_style_weights: dict = _default(d.TASKBAR_STYLE_WEIGHTS)
     color_scheme_weights_by_style: dict = _default(d.COLOR_SCHEME_WEIGHTS_BY_STYLE)
     component_visibility_probabilities: dict = _default(d.COMPONENT_VISIBILITY_PROBABILITIES)
     dock_height_weights: dict = _default(d.DOCK_HEIGHT_WEIGHTS)
@@ -36,9 +36,9 @@ class DesktopPolicy:
     def __post_init__(self):
         for name in self.__dataclass_fields__:
             object.__setattr__(self, name, deepcopy(getattr(self, name)))
-        for name, allowed in (("shell_weights", d.SHELL_WEIGHTS), ("dock_height_weights", d.DOCK_HEIGHT_WEIGHTS), ("wallpaper_type_weights", d.WALLPAPER_TYPE_WEIGHTS), ("wallpaper_placement_weights", d.WALLPAPER_PLACEMENT_WEIGHTS), ("cleanliness_weights", d.CLEANLINESS_WEIGHTS), ("application_type_weights", d.APPLICATION_TYPE_WEIGHTS)):
+        for name, allowed in (("shell_weights", d.SHELL_WEIGHTS), ("taskbar_style_weights", d.TASKBAR_STYLE_WEIGHTS), ("dock_height_weights", d.DOCK_HEIGHT_WEIGHTS), ("wallpaper_type_weights", d.WALLPAPER_TYPE_WEIGHTS), ("wallpaper_placement_weights", d.WALLPAPER_PLACEMENT_WEIGHTS), ("cleanliness_weights", d.CLEANLINESS_WEIGHTS), ("application_type_weights", d.APPLICATION_TYPE_WEIGHTS)):
             validate_weights(getattr(self, name), set(allowed), name)
-        for name, defaults, allowed in (("shell_style_weights_by_shell", d.SHELL_STYLE_WEIGHTS_BY_SHELL, {"modern", "classic"}), ("color_scheme_weights_by_style", d.COLOR_SCHEME_WEIGHTS_BY_STYLE, None), ("custom_accent_weights_by_style", d.CUSTOM_ACCENT_WEIGHTS_BY_STYLE, {True, False}), ("extra_window_count_weights_by_cleanliness", d.EXTRA_WINDOW_COUNT_WEIGHTS_BY_CLEANLINESS, None)):
+        for name, defaults, allowed in (("color_scheme_weights_by_style", d.COLOR_SCHEME_WEIGHTS_BY_STYLE, None), ("custom_accent_weights_by_style", d.CUSTOM_ACCENT_WEIGHTS_BY_STYLE, {True, False}), ("extra_window_count_weights_by_cleanliness", d.EXTRA_WINDOW_COUNT_WEIGHTS_BY_CLEANLINESS, None)):
             groups = getattr(self, name)
             if set(groups) != set(defaults):
                 raise ValueError(f"Invalid {name} groups")

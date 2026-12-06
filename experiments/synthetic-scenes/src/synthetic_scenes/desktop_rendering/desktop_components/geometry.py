@@ -1,5 +1,6 @@
 """Physical boundaries and native layout of desktop shell components."""
 
+from ...schema import validate_desktop_style
 from ..scaling import pixels, validate_scale
 
 
@@ -39,6 +40,7 @@ def dock_layout(size, desktop, scale=1.0):
 
 
 def component_geometry(size, desktop, scale=1.0):
+    validate_desktop_style(desktop)
     scale = validate_scale(scale)
     width, height = size
     shell = desktop['shell']

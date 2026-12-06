@@ -23,8 +23,7 @@ def desktop(style, shell):
 
 
 @pytest.mark.parametrize("scale", SCALES)
-@pytest.mark.parametrize("style", STYLES)
-@pytest.mark.parametrize("shell", ["taskbar", "dock", "top_panel"])
+@pytest.mark.parametrize("shell,style", [('taskbar', 'modern'), ('taskbar', 'classic'), ('dock', 'modern'), ('top_panel', 'modern')])
 @pytest.mark.usefixtures("prepared_fonts")
 def test_desktop_component_geometry_and_surface(scale, style, shell):
     size = (1600, 1000)
@@ -52,8 +51,7 @@ def test_desktop_component_geometry_and_surface(scale, style, shell):
 
 
 @pytest.mark.parametrize("scale", SCALES)
-@pytest.mark.parametrize("style", STYLES)
-@pytest.mark.parametrize("shell", ["taskbar", "dock", "top_panel"])
+@pytest.mark.parametrize("shell,style", [('taskbar', 'modern'), ('taskbar', 'classic'), ('dock', 'modern'), ('top_panel', 'modern')])
 @pytest.mark.parametrize("menu", [(), ("File", "Edit")])
 @pytest.mark.usefixtures("prepared_fonts")
 def test_frame_geometry_preserves_content(scale, style, shell, menu):

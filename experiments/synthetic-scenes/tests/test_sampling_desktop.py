@@ -9,7 +9,7 @@ from synthetic_scenes.sampling.constants.desktop import (
     RESOLUTION_CATEGORY_WEIGHTS,
     RESOLUTION_OPTIONS,
 )
-from synthetic_scenes.sampling.desktop import sample_applications, sample_desktop, sample_resolution, sample_visibility, sample_wallpaper
+from synthetic_scenes.sampling.desktop import sample_applications, sample_desktop, sample_resolution, sample_shell, sample_visibility, sample_wallpaper
 from synthetic_scenes.sampling.game_ui import sample_game_zoom
 from synthetic_scenes.sampling.policies.desktop import DesktopPolicy
 from synthetic_scenes.sampling.policies.game_ui import GameUIPolicy
@@ -155,3 +155,44 @@ def test_scale_policy_rejects_incomplete_or_invalid_categories():
     with pytest.raises(ValueError):
         DesktopPolicy(resolution_options={"custom": ()}, display_scale_weights_by_category={"custom": {1.0: 1}},
                       resolution_category_weights={"custom": 1})
+
+
+@pytest.mark.parametrize("shell", ["dock", "top_panel"])
+def test_non_taskbar_shells_always_sample_modern(shell):
+    policy = DesktopPolicy(shell_weights={shell: 1}, taskbar_style_weights={"classic": 1})
+    assert all(sample_shell(Random(seed), policy=policy)["style"] == "modern" for seed in range(50))
+
+
+def test_taskbar_style_weights_and_roundtrip():
+    policy = DesktopPolicy(shell_weights={"taskbar": 1})
+    other = DesktopPolicy()
+    assert policy.taskbar_style_weights is not other.taskbar_style_weights
+    rng = Random(17)
+    assert {sample_shell(rng, policy=policy)["style"] for _ in range(100)} == {"modern", "classic"}
+    weights = {"classic": 1}
+    custom = DesktopPolicy(shell_weights={"taskbar": 1}, taskbar_style_weights=weights)
+    weights["classic"] = 0
+    assert sample_shell(Random(1), policy=custom)["style"] == "classic"
+    assert DesktopPolicy.from_dict(json.loads(json.dumps(custom.to_dict()))) == custom
+    assert "shell_style_weights_by_shell" not in custom.to_dict()
+    with pytest.raises(ValueError):
+        DesktopPolicy(taskbar_style_weights={"other": 1})
+
+
+@pytest.mark.parametrize("shell", ["dock", "top_panel"])
+def test_non_taskbar_sampling_skips_style_draw(monkeypatch, shell):
+    from synthetic_scenes.sampling import desktop as sampler
+
+    policy = DesktopPolicy(shell_weights={shell: 1})
+    calls = []
+    original = sampler.choose
+
+    def record(rng, weights):
+        calls.append(weights)
+        return original(rng, weights)
+
+    monkeypatch.setattr(sampler, "choose", record)
+    sampler.sample_shell(Random(1), policy=policy)
+    assert len(calls) == 2
+    assert calls[0] is policy.shell_weights
+    assert calls[1] is policy.color_scheme_weights_by_style["modern"]

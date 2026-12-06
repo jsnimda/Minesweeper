@@ -96,15 +96,15 @@ def _edge_panel(
     """Draw a full-width, edge-attached desktop panel."""
     canvas = surface.getCanvas()
     x, y, w, h = rect
-    style = desktop["style"]
+    classic = desktop["shell"] == "taskbar" and desktop["style"] == "classic"
 
     canvas.drawRect(
         skia.Rect.MakeXYWH(x, y, w, h),
-        _paint(colors["surface"], 255 if style == "classic" else 225),
+        _paint(colors["surface"], 255 if classic else 225),
     )
 
     # Classic omits the extra separating line.
-    if style != "classic":
+    if not classic:
         line_y = y if y > 0 else y + h - 1
 
         canvas.drawLine(

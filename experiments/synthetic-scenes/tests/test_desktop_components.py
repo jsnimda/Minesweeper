@@ -49,10 +49,8 @@ def test_taskbar_hides_icons_before_squeezing_them():
         assert len(_taskbar_layout(160, style)[2]) < len(_taskbar_layout(800, style)[2])
 
 
-@pytest.mark.parametrize('shell', ['taskbar', 'dock', 'top_panel'])
-@pytest.mark.parametrize('style,scheme', [('modern', 'light'), ('modern', 'dark'),
-                                          ('classic', 'default'), ('classic', 'light'),
-                                          ('classic', 'dark')])
+@pytest.mark.parametrize('shell,style', [('taskbar', 'modern'), ('taskbar', 'classic'), ('dock', 'modern'), ('top_panel', 'modern')])
+@pytest.mark.parametrize('scheme', ['default', 'light', 'dark'])
 @pytest.mark.parametrize('scale', [.75, 1., 1.25, 1.5, 2.])
 @pytest.mark.usefixtures("prepared_fonts")
 def test_components_keep_physical_geometry(shell, style, scheme, scale):
@@ -78,8 +76,7 @@ def test_components_keep_physical_geometry(shell, style, scheme, scale):
     assert (surface.width(), surface.height()) == size
 
 
-@pytest.mark.parametrize('shell', ['taskbar', 'dock', 'top_panel'])
-@pytest.mark.parametrize('style', ['modern', 'classic'])
+@pytest.mark.parametrize('shell,style', [('taskbar', 'modern'), ('taskbar', 'classic'), ('dock', 'modern'), ('top_panel', 'modern')])
 @pytest.mark.parametrize('scale', [1., 2., 4., 10.])
 @pytest.mark.usefixtures("prepared_fonts")
 def test_constrained_screens_render_without_invalid_geometry(shell, style, scale):
@@ -102,7 +99,7 @@ def test_narrow_panel_omits_labels_and_indicators(monkeypatch, shell):
     size = (320, 240)
     surface = skia.Surface(*size)
     draw_desktop(surface, skia.Surface(*size).makeImageSnapshot(), size,
-                 desktop('classic', shell, 'dark'), scale=2.)
+                 desktop('modern', shell, 'dark'), scale=2.)
     assert texts == ['12:34']
     assert not indicators
 

@@ -6,10 +6,12 @@ from pydantic import ValidationError
 
 skia = pytest.importorskip('skia')
 
-from synthetic_scenes.desktop_rendering.desktop import draw_desktop
+from synthetic_scenes.desktop_rendering.desktop import draw_desktop, draw_desktop_components, render_desktop
 from synthetic_scenes.desktop_rendering.desktop_components.geometry import component_geometry, dock_layout
 from synthetic_scenes.desktop_rendering.scaling import pixels
-from synthetic_scenes.desktop_rendering.screenshot import _work_area
+from synthetic_scenes.desktop_rendering.screenshot import _work_area, compose_screenshot
+from synthetic_scenes.desktop_rendering.generic_window import draw_generic_window
+from PIL import Image
 from synthetic_scenes.image_conversion import image_to_pillow
 from synthetic_scenes.render import PlacementError, plan_game_windows, render_scene
 from synthetic_scenes.schema import DesktopSpec
@@ -246,3 +248,24 @@ def test_extreme_scale_uses_minimal_clipped_dock():
     assert layout['box'][0] == 0 and layout['box'][2] == size[0]
     assert len(layout['icons']) == 1
     assert layout['icon_size'] > size[0]
+
+
+@pytest.mark.parametrize('shell', ['dock', 'top_panel'])
+def test_direct_desktop_entry_points_reject_classic(shell):
+    size = (320, 240)
+    config = desktop(shell, style='classic', show_dock=False, show_status_bar=False, show_top_panel=False)
+    surface = skia.Surface(*size)
+    wallpaper = skia.Surface(*size).makeImageSnapshot()
+    operations = (
+        lambda: component_geometry(size, config),
+        lambda: _work_area(size, config),
+        lambda: draw_desktop(surface, wallpaper, size, config),
+        lambda: draw_desktop_components(surface, size, config),
+        lambda: render_desktop(Image.new('RGB', size), size, config),
+        lambda: compose_screenshot(wallpaper, size, config, []),
+        lambda: draw_generic_window(surface, (0, 0), wallpaper, {}, 'Test', desktop=config),
+        lambda: plan_game_windows([], size, config, 1),
+    )
+    for operation in operations:
+        with pytest.raises(ValueError, match='Classic desktop style requires'):
+            operation()

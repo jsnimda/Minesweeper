@@ -202,8 +202,7 @@ def test_oversized_application_does_not_change_game_placement_or_annotations():
     assert together['boards'] == alone['boards']
 
 
-@pytest.mark.parametrize('shell', ['taskbar', 'dock', 'top_panel'])
-@pytest.mark.parametrize('style', ['modern', 'classic'])
+@pytest.mark.parametrize('shell,style', [('taskbar', 'modern'), ('taskbar', 'classic'), ('dock', 'modern'), ('top_panel', 'modern')])
 @pytest.mark.usefixtures("prepared_fonts")
 def test_shell_components_are_composed_over_oversized_application(monkeypatch, shell, style):
     from PIL import ImageChops

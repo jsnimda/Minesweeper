@@ -8,6 +8,7 @@ Application windows are handled separately.
 import skia
 from PIL import Image, ImageOps
 
+from ..schema import validate_desktop_style
 from ..image_conversion import image_to_pillow, pillow_to_image
 
 from .desktop_components.geometry import component_geometry
@@ -70,6 +71,7 @@ def draw_desktop(
     scale: float = 1.0,
 ) -> None:
     """Draw the desktop on an existing Skia surface."""
+    validate_desktop_style(desktop)
     w, h = size
     if w < 320 or h < 240:
         raise ValueError("Desktop resolution is too small")
@@ -98,8 +100,8 @@ def draw_desktop_components(
     if shell not in {"taskbar", "dock", "top_panel"}:
         raise ValueError(f"Unsupported shell: {shell}")
 
-    colors = _component_palette(desktop)
     geometry = component_geometry(size, desktop, scale)
+    colors = _component_palette(desktop)
 
     if shell == "taskbar" and "taskbar" in geometry:
         _draw_taskbar(surface, size, desktop, colors, scale=scale)

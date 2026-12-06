@@ -228,8 +228,7 @@ def test_appearance_style_default_works_for_desktop_planning():
     assert 'style' not in resolved['windows'][0]['content']['appearance']
 
 
-@pytest.mark.parametrize('shell', ['taskbar', 'dock', 'top_panel'])
-@pytest.mark.parametrize('style', ['modern', 'classic'])
+@pytest.mark.parametrize('shell,style', [('taskbar', 'modern'), ('taskbar', 'classic'), ('dock', 'modern'), ('top_panel', 'modern')])
 @pytest.mark.usefixtures("prepared_fonts")
 def test_retained_desktop_options_and_omitted_accent(shell, style):
     scene = desktop_scene([])
@@ -257,4 +256,14 @@ def test_retired_desktop_options_are_rejected(field, value):
     with pytest.raises(ValidationError):
         SceneSpec.model_validate(scene)
     with pytest.raises(ValidationError):
+        render_scene(scene)
+
+
+@pytest.mark.parametrize('shell', ['dock', 'top_panel'])
+def test_classic_requires_taskbar(shell):
+    scene = desktop_scene([])
+    scene['desktop'].update(shell=shell, style='classic')
+    with pytest.raises(ValidationError, match='Classic desktop style requires'):
+        SceneSpec.model_validate(scene)
+    with pytest.raises(ValidationError, match='Classic desktop style requires'):
         render_scene(scene)

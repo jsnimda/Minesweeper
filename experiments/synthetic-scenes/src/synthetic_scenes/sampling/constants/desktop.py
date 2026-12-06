@@ -99,19 +99,9 @@ SHELL_WEIGHTS = {
     "top_panel": 15,
 }
 
-SHELL_STYLE_WEIGHTS_BY_SHELL = {
-    "taskbar": {
-        "modern": 75,
-        "classic": 25,
-    },
-    "dock": {
-        "modern": 95,
-        "classic": 5,
-    },
-    "top_panel": {
-        "modern": 80,
-        "classic": 20,
-    },
+TASKBAR_STYLE_WEIGHTS = {
+    "modern": 75,
+    "classic": 25,
 }
 
 COLOR_SCHEME_WEIGHTS_BY_STYLE = {

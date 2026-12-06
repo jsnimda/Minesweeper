@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 
 import skia
 
+from ..schema import validate_desktop_style
 from .fonts import desktop_font
 
 from .scaling import pixels, validate_scale
@@ -154,6 +155,7 @@ def draw_generic_window(
     """Draw a window and translate content-local boxes to physical pixels."""
     if desktop is None:
         raise ValueError("desktop configuration is required")
+    validate_desktop_style(desktop)
     for name, (x0, y0, x1, y1) in content_boxes.items():
         if not (0 <= x0 < x1 <= content_image.width()
                 and 0 <= y0 < y1 <= content_image.height()):

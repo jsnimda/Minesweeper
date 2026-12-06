@@ -24,7 +24,7 @@ def _draw_dock(surface, size, desktop, colors, scale=1.0):
     if 'status_bar' in geometry:
         status_height = geometry['status_bar'][3] / scale
         _glass_panel(surface, (0, 0, width, status_height), radius=0, blur=9,
-                     tint=colors['surface'], opacity=205 if desktop['style'] == 'modern' else 145)
+                     tint=colors['surface'], opacity=205)
         draw_panel_content(canvas, width, status_height, desktop, colors)
 
     if 'dock' in geometry:
@@ -34,7 +34,7 @@ def _draw_dock(surface, size, desktop, colors, scale=1.0):
         dock_width, dock_height = (right - left) / scale, (bottom - top) / scale
         ratio = layout['ratio']
         _glass_panel(surface, (x, y, dock_width, dock_height), radius=18 * ratio, blur=16,
-                     tint=colors['surface'], opacity=185 if desktop['style'] == 'modern' else 125)
+                     tint=colors['surface'], opacity=185)
         canvas.save()
         canvas.clipRect(skia.Rect.MakeXYWH(x, y, dock_width, dock_height))
         for i, ((icon_left, icon_top, icon_right, _), kind) in enumerate(zip(layout['icons'], DOCK_ICONS)):

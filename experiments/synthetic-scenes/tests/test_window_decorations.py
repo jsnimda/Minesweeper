@@ -24,8 +24,7 @@ def patterned(size):
     return image
 
 
-@pytest.mark.parametrize('style', ['modern', 'classic'])
-@pytest.mark.parametrize('shell', ['taskbar', 'dock', 'top_panel'])
+@pytest.mark.parametrize('shell,style', [('taskbar', 'modern'), ('taskbar', 'classic'), ('dock', 'modern'), ('top_panel', 'modern')])
 @pytest.mark.parametrize('scheme', ['light', 'dark'])
 @pytest.mark.parametrize('scale', [.75, 1., 1.25, 1.5, 2.])
 @pytest.mark.parametrize('menu', [(), ('File', 'An unusually long menu label', 'Help')])
@@ -63,8 +62,7 @@ def test_transparent_content_composites_over_window_body(scheme, body):
     assert actual.tobytes() == image_to_pillow(expected.makeImageSnapshot()).tobytes()
 
 
-@pytest.mark.parametrize('style', ['modern', 'classic'])
-@pytest.mark.parametrize('shell', ['taskbar', 'dock', 'top_panel'])
+@pytest.mark.parametrize('shell,style', [('taskbar', 'modern'), ('taskbar', 'classic'), ('dock', 'modern'), ('top_panel', 'modern')])
 @pytest.mark.parametrize('width', [1, 12, 24, 32, 48, 80, 180])
 def test_caption_layout_is_bounded_and_nonoverlapping(style, shell, width):
     height = 32 if style == 'classic' else 40
@@ -90,7 +88,7 @@ def test_default_and_light_match_and_dark_differs(style):
         size, _ = window_geometry((100, 40), style=style)
         surface = skia.Surface(*size)
         surface.getCanvas().clear(skia.ColorWHITE)
-        draw_generic_window(surface, (0, 0), content, {}, 'Test', desktop=desktop(style, 'dock', scheme))
+        draw_generic_window(surface, (0, 0), content, {}, 'Test', desktop=desktop(style, 'taskbar', scheme))
         outputs.append(image_to_pillow(surface.makeImageSnapshot()).getpixel((5, 10)))
     assert outputs[0] == outputs[1] and outputs[2] != outputs[1]
 

@@ -15,7 +15,7 @@ def sample_resolution(rng, *, policy: DesktopPolicy):
 
 def sample_shell(rng, *, policy: DesktopPolicy):
     shell = choose(rng, policy.shell_weights)
-    style = choose(rng, policy.shell_style_weights_by_shell[shell])
+    style = choose(rng, policy.taskbar_style_weights) if shell == "taskbar" else "modern"
     scheme = choose(rng, policy.color_scheme_weights_by_style[style])
     return {"shell": shell, "style": style, "color_scheme": scheme}
 
