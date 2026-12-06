@@ -241,3 +241,45 @@ def test_capture_sampling_and_applied_resampling_are_distinct():
     assert distributions['resampling_applied'][1] == {'BICUBIC': 1}
     del metadata['sampling_scope']['policy']['capture']['resize_probability']
     assert capture_distributions(metadata, records)[2]['resize_probability'] == 1.0
+
+
+def test_elevation_eligibility_uses_recorded_flags():
+    from grid_detection.dataset.analysis import elevation_eligible
+    board = {'style': 'microsoft', 'appearance': {'microsoft_elevation_ratio': .2}}
+    assert elevation_eligible(board)
+    assert not elevation_eligible({**board, 'resolved_appearance': {'microsoft_elevation': False}})
+    assert not elevation_eligible({**board, 'appearance': {'microsoft_elevation': False}})
+    assert elevation_eligible({**board, 'appearance': {'microsoft_elevation': True}})
+    assert not elevation_eligible({**board, 'style': 'classic'})
+
+
+def test_padding_mixed_denominator_and_historical_unknowns():
+    from grid_detection.dataset.analysis import padding_summary
+    policy = {'padding_variation_probability': .5, 'region_padding_scale_range': [.5, 2]}
+    metadata = {'sampling_scope': {'policy': {'appearance': {'padding': policy}}}}
+    def board(mode, appearance):
+        return {'style': 'google', 'sampling': {'appearance': {'appearance_mode': mode}}, 'appearance': appearance}
+    records = [{'boards': [board('mixed', {}), board('mixed', {'region_padding_scale': None}),
+                            board('mixed', {'region_padding_scale': 1.}), board('default', {})]}]
+    rows, scales, probability, bounds = padding_summary(metadata, records)
+    assert rows['google'] == {'native': 2, 'custom': 1}
+    assert scales == [1.] and probability == .5 and bounds == [.5, 2]
+    assert padding_summary({}, records)[0]['google'] == {'unavailable': 2, 'custom': 1}
+
+
+def test_primary_palettes_pair_per_board_and_use_saved_thresholds():
+    from grid_detection.dataset.analysis import primary_color_observations, primary_contrast_data
+    records = [{'image': 'x', 'boards': [
+        {'style': 'microsoft', 'sampling': {'appearance': {'color_mode': 'light', 'colorfulness': 'subtle'}},
+         'appearance': {'region_background': '#000000', 'palette_override': {'covered': '#777777', 'revealed': '#ffffff', 'flag_fill': '#000000'}, 'digit_palette': ['#000000', '#777777']}},
+        {'appearance': {'region_background': '#ffffff', 'palette_override': {'revealed': '#000000'}}}]}]
+    observations = primary_color_observations(records)
+    assert observations[0]['background'] == '#000000' and observations[1]['covered'] is None
+    meta = {'sampling_scope': {'policy': {'appearance': {'color': {'min_surface_contrast': 3., 'min_background_revealed_contrast': None, 'min_foreground_contrast': 2.}}}}}
+    rows = {r[0]: r for r in primary_contrast_data(meta, records)}
+    assert len(rows['Covered / revealed'][1]) == 1 and rows['Covered / revealed'][2] == 3.
+    assert rows['Covered / revealed'][4:] == (1, 0)
+    assert rows['Background / revealed'][2:4] == (None, None)
+    assert len(rows['Digits / revealed'][1]) == 1
+    assert rows['Flag ink / covered'][1] == []
+    assert primary_contrast_data({}, records)[0][2:4] == (None, None)

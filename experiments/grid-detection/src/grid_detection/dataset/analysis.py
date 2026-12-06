@@ -9,7 +9,9 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
 from .seeding import sample_attempt_seed
-from synthetic_scenes.color.hex import hex_relative_luminance, mix_rgb
+from synthetic_scenes.color.hex import hex_relative_luminance, hex_contrast_ratio, hex_to_rgb, mix_rgb
+from synthetic_scenes.color.math import srgb_to_oklab, oklab_to_oklch
+from statistics import median
 from grid_detection.dataset.yolo import YOLO_CLASSES
 from grid_detection.notebook_display import show_table
 
@@ -390,13 +392,15 @@ def plot_sampling_categories(metadata, statistics, records):
     _finish(fig)
 
 
-def plot_visual_appearance(metadata, statistics, records):
-    if isinstance(metadata.get('sampling_scope', {}).get('policy'), dict):
+def plot_visual_appearance(metadata, statistics, records, section="distribution"):
+    if section == 'distribution' and isinstance(metadata.get('sampling_scope', {}).get('policy'), dict):
         plot_sampling_categories(metadata, statistics, records)
     saved_scope = metadata.get('sampling_scope', {})
     scope = saved_scope.get('appearance', {})
     components = saved_scope.get('policy', {}).get('appearance', {})
     boards = [(r, b) for r in records for b in r.get('boards', [])]
+    if section != "distribution":
+        return plot_appearance_geometry(metadata, statistics, records, section)
     policies = categorical_policy_data(metadata, statistics, records)
     orders = [categorical_order(configured, attempted, requested, resolved, overall)
               for _, configured, attempted, requested, resolved, overall in policies]
@@ -415,12 +419,20 @@ def plot_visual_appearance(metadata, statistics, records):
     individual = min(len(families), 11 if len(families) > 12 else 12)
     show_table('Resolved font family coverage', ('Distinct observed', 'Individually displayed', 'Distinct grouped into other'), [(len(families), individual, len(families)-individual)])
     print('Unobserved families are not evidence that a font is unavailable. Resolved fields are shown only where recorded; built-in designs may be absent.')
+
+
+def plot_appearance_geometry(metadata, statistics, records, section):
+    saved_scope = metadata.get('sampling_scope', {})
+    scope = saved_scope.get('appearance', {})
+    components = saved_scope.get('policy', {}).get('appearance', {})
+    boards = [(r, b) for r in records for b in r.get('boards', [])]
     attempts = statistics.get('attempts', {}).get('overall', {}).get('appearance', {}).get('groups', [])
     attempted_rows = []
     specs = [
-        ('Font and symbol geometry', [('font_scale', None), ('font_sx', None), ('font_sy', None), ('flag_scale', None), ('mine_scale', None), ('region_padding_scale', 'region')]),
+        ('Font and symbol geometry', [('font_scale', None), ('font_sx', None), ('font_sy', None), ('flag_scale', None), ('mine_scale', None)]),
         ('Board surface geometry', [('classic_bevel_ratio', 'classic'), ('classic_border_ratio', 'classic'), ('microsoft_gap_ratio', 'microsoft'), ('rounded_gap_ratio', 'rounded'), ('rounded_radius_ratio', 'rounded'), ('boundary_ratio', 'google'), ('flat_border_ratio', 'flat'), ('microsoft_elevation_ratio', 'microsoft_elevated')])]
     for title, fields in specs:
+        if section != title: continue
         fig, axes = plt.subplots(math.ceil(len(fields)/3), 3, figsize=(16, 4*math.ceil(len(fields)/3)), squeeze=False)
         for ax, (field, condition) in zip(axes.flat, fields):
             eligible = []
@@ -428,7 +440,7 @@ def plot_visual_appearance(metadata, statistics, records):
                 style = board.get('style'); requested = board.get('appearance') or {}
                 if field not in requested: continue
                 if condition == 'region' and record.get('scene_mode') not in ('game', 'desktop'): continue
-                if condition == 'microsoft_elevated' and (style != 'microsoft' or requested.get('microsoft_elevation') is not True): continue
+                if condition == 'microsoft_elevated' and not elevation_eligible(board): continue
                 if condition in ('classic', 'microsoft', 'rounded', 'google', 'flat') and style != condition: continue
                 eligible.append(board)
             exact = {'Accepted requested': [(b.get('appearance') or {}).get(field) for b in eligible],
@@ -455,8 +467,165 @@ def plot_visual_appearance(metadata, statistics, records):
         show_table('Attempted continuous appearance buckets', ('Parameter', 'Saved bucket', 'Count', '% of attempted observations'), attempted_rows)
     else:
         print('Attempted continuous appearance buckets are unavailable.')
-    plot_color_diversity(records)
 
+
+
+def elevation_eligible(board):
+    if board.get('style') != 'microsoft':
+        return False
+    requested = board.get('appearance') or {}
+    resolved = board.get('resolved_appearance') or {}
+    return requested.get('microsoft_elevation') is not False and resolved.get('microsoft_elevation') is not False
+
+
+def padding_summary(metadata, records):
+    """Count only recorded Mixed boards; unknown historical conventions stay unavailable."""
+    scope = metadata.get('sampling_scope', {})
+    policy = scope.get('policy', {}).get('appearance', {}).get('padding', {})
+    probability = policy.get('padding_variation_probability')
+    current = isinstance(policy, dict) and 'padding_variation_probability' in policy
+    rows = {style: Counter() for style in ('classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded')}
+    scales = []
+    for record in records:
+        for board in record.get('boards', []):
+            style = board.get('style')
+            if style not in rows or (board.get('sampling') or {}).get('appearance', {}).get('appearance_mode') != 'mixed':
+                continue
+            appearance = board.get('appearance')
+            value = appearance.get('region_padding_scale') if isinstance(appearance, dict) else None
+            if type(value) in (int, float) and math.isfinite(value):
+                rows[style]['custom'] += 1
+                scales.append(value)
+            elif isinstance(appearance, dict) and current and value is None:
+                rows[style]['native'] += 1
+            else:
+                rows[style]['unavailable'] += 1
+    return rows, scales, probability if current else None, policy.get('region_padding_scale_range')
+
+
+def plot_region_padding(metadata, records):
+    rows, scales, probability, bounds = padding_summary(metadata, records)
+    table = []
+    for style, counts in rows.items():
+        n = sum(counts.values())
+        table.append((style, n, *(f"{counts[k]} ({100*counts[k]/n:.1f}%)" if n else '0 (—)' for k in ('native', 'custom', 'unavailable')),
+                      f'{100*probability:.1f}%' if type(probability) in (int, float) else 'Unavailable'))
+    show_table('Padding on Mixed boards', ('Style', 'Mixed boards', 'Native', 'Custom', 'Unavailable', 'Saved variation probability'), table)
+    unknown_mode = sum(1 for record in records for board in record.get('boards', [])
+                       if (board.get('sampling') or {}).get('appearance', {}).get('appearance_mode') not in ('mixed', 'default'))
+    print(f'Boards with unavailable appearance mode: {unknown_mode}; their Mixed eligibility cannot be determined.')
+    print('Native Google and Flat padding has zero exterior padding under the current policy. An explicit 1.0 is custom; missing historical conventions are unavailable. Probability applies to eligible Mixed boards.')
+    fig, ax = plt.subplots(figsize=(7, 4)); _hist(ax, 'Explicit padding overrides', scales, 'Padding scale')
+    if isinstance(bounds, (list, tuple)) and len(bounds) == 2: ax.axvspan(*bounds, color='gray', alpha=.12, label='Saved variation range'); ax.legend()
+    _finish(fig)
+
+
+def _primary_hex(value):
+    try:
+        hex_to_rgb(value)
+    except (ValueError, TypeError):
+        return None
+    return value.lower()
+
+
+def primary_color_observations(records):
+    result = []
+    for record in records:
+        for index, board in enumerate(record.get('boards', [])):
+            appearance = board.get('appearance') or {}
+            palette = appearance.get('palette_override') or {}
+            if not isinstance(palette, dict): palette = {}
+            sampling = (board.get('sampling') or {}).get('appearance') or {}
+            roles = {role: _primary_hex(palette.get(role)) for role in ('covered', 'revealed', 'flag_fill', 'flag_ink', 'mine_body', 'question_mark', 'exploded_fill', 'wrong_flag_cross')}
+            digits = appearance.get('digit_palette')
+            roles['digits'] = [_primary_hex(x) for x in digits] if isinstance(digits, (list, tuple)) else []
+            result.append({'identity': (record.get('image'), index, board.get('board_id')), 'mode': sampling.get('color_mode'), 'colorfulness': sampling.get('colorfulness'), 'background': _primary_hex(appearance.get('region_background')), **roles})
+    return result
+
+
+CONTRAST_RELATIONSHIPS = (
+    ('Background / covered', 'background', 'covered', 'min_background_surface_contrast'),
+    ('Background / revealed', 'background', 'revealed', 'min_background_revealed_contrast'),
+    ('Covered / revealed', 'covered', 'revealed', 'min_surface_contrast'),
+    ('Digits / revealed', 'digits', 'revealed', 'min_foreground_contrast'),
+    ('Flag fill / covered', 'flag_fill', 'covered', 'min_foreground_contrast'),
+    ('Flag ink / covered', 'flag_ink', 'covered', 'min_foreground_contrast'),
+    ('Mine body / revealed', 'mine_body', 'revealed', 'min_foreground_contrast'),
+    ('Question mark / covered', 'question_mark', 'covered', 'min_foreground_contrast'),
+    ('Mine body / exploded fill', 'mine_body', 'exploded_fill', 'min_foreground_contrast'),
+    ('Wrong-flag cross / revealed', 'wrong_flag_cross', 'revealed', 'min_foreground_contrast'),
+    ('Wrong-flag cross / mine body', 'wrong_flag_cross', 'mine_body', 'min_foreground_contrast'),
+)
+
+
+def primary_contrast_data(metadata, records):
+    policy = metadata.get('sampling_scope', {}).get('policy', {}).get('appearance', {}).get('color', {})
+    observations = primary_color_observations(records)
+    result = []
+    for title, first, second, key in CONTRAST_RELATIONSHIPS:
+        values = []; directional = 0; directional_available = 0
+        for row in observations:
+            a, b = row[first], row[second]
+            if first == 'digits':
+                if not a or any(x is None for x in a): continue
+                a = a if b else []
+            else: a = [a] if a and b else []
+            if not a: continue
+            values.append(min(hex_contrast_ratio(x, b) for x in a))
+            if first == 'covered' and row['mode'] in ('light', 'dark'):
+                directional_available += 1
+                covered, revealed = hex_relative_luminance(row['covered']), hex_relative_luminance(row['revealed'])
+                directional += int(revealed < covered if row['mode'] == 'light' else covered < revealed)
+        threshold = policy.get(key)
+        if type(threshold) not in (int, float) or not math.isfinite(threshold): threshold = None
+        result.append((title, values, threshold, sum(v < threshold for v in values) if threshold is not None else None, directional_available, directional))
+    return result
+
+
+def plot_primary_contrast(metadata, records):
+    rows = primary_contrast_data(metadata, records)
+    show_table('Sampled primary palette contrast', ('Relationship', 'Available palettes', 'Minimum', 'Median', 'Saved threshold', 'Below threshold', 'Direction checked', 'Wrong direction'),
+               [(title, len(values), round(min(values), 3) if values else None, round(median(values), 3) if values else None, threshold, below, checked, wrong) for title, values, threshold, below, checked, wrong in rows])
+    fig, axes = plt.subplots(4, 3, figsize=(16, 14))
+    for ax, (title, values, threshold, _, _, _) in zip(axes.flat, rows):
+        _hist(ax, title, values, 'Contrast ratio')
+        if threshold is not None: ax.axvline(threshold, color='red', linestyle='--', label='Saved threshold'); ax.legend(fontsize=7)
+    axes.flat[-1].axis('off'); _finish(fig)
+    print('Thresholds are production constraints only when recorded in the saved color policy; absent or disabled thresholds are observational. Direction is checked only when the saved color mode is available.')
+
+
+def plot_primary_diversity(metadata, records):
+    observations = primary_color_observations(records)
+    policy = metadata.get('sampling_scope', {}).get('policy', {}).get('appearance', {}).get('color', {})
+    grouped = defaultdict(list)
+    for row in observations:
+        for role in ('background', 'covered', 'revealed'):
+            color = row[role]
+            if color:
+                l, c, h = oklab_to_oklch(srgb_to_oklab(hex_to_rgb(color)))
+                grouped[(row['mode'] or 'unavailable', row['colorfulness'] or 'unavailable')].append((l, c, h, hex_relative_luminance(color)))
+    fig, axes = plt.subplots(2, 2, figsize=(14, 9))
+    for ax, index, title in zip(axes.flat, range(4), ('OKLCH lightness', 'OKLCH chroma', 'OKLCH hue', 'Relative luminance')):
+        for (mode, category), values in sorted(grouped.items()):
+            ax.hist([v[index] for v in values], bins=20, histtype='step', label=f'{mode} / {category} (n={len(values)})')
+        ax.set(title=title, ylabel='Count')
+        if grouped: ax.legend(fontsize=6)
+        else: ax.text(.5, .5, 'Unavailable', transform=ax.transAxes, ha='center')
+    _finish(fig)
+    scope_rows = []
+    for (mode, category), values in sorted(grouped.items()):
+        limits = policy.get('surface_colorfulness_distribution', {}).get(category, {}).get('max_chroma', {})
+        scope_rows.append((mode, category, len(values), policy.get('surface_lightness_ranges', {}).get(mode), limits.get(mode), policy.get('hue_range')))
+    show_table('Saved primary color scopes', ('Mode', 'Colorfulness', 'Colors', 'Lightness range', 'Maximum chroma', 'Hue range'), scope_rows)
+    print('Colorfulness categories set chroma upper limits, not guaranteed saturation. Colors are quantized sRGB recordings; missing scopes remain unavailable.')
+    total, selected = select_color_pairs(observations)
+    print(f'Distinct sampled covered / revealed pairs: {total}; displaying {len(selected)} qualitative examples.')
+    if selected:
+        fig, axes = plt.subplots(math.ceil(len(selected)/6), 6, figsize=(15, 2.2*math.ceil(len(selected)/6)), squeeze=False)
+        for ax, (covered, revealed) in zip(axes.flat, selected):
+            ax.add_patch(Rectangle((0, 0), .5, 1, facecolor=covered)); ax.add_patch(Rectangle((.5, 0), .5, 1, facecolor=revealed)); ax.set(xlim=(0, 1), ylim=(0, 1), title=f'{covered} / {revealed}'); ax.axis('off')
+        for ax in axes.flat[len(selected):]: ax.axis('off')
+        _finish(fig)
 
 def capture_distributions(metadata, records):
     scope = metadata.get('sampling_scope', {})
