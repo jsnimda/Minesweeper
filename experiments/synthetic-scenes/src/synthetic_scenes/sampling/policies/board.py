@@ -14,6 +14,7 @@ class BoardPolicy:
     min_board_dimension: int = defaults.MIN_BOARD_DIMENSION
     max_board_dimension_by_count: dict = field(default_factory=lambda: dict(defaults.MAX_BOARD_DIMENSION_BY_COUNT))
     board_size_weights: dict = field(default_factory=lambda: dict(defaults.BOARD_SIZE_WEIGHTS))
+    board_dimension_distribution: dict = field(default_factory=lambda: deepcopy(defaults.BOARD_DIMENSION_DISTRIBUTION))
     aspect_ratio_weights: dict = field(default_factory=lambda: dict(defaults.ASPECT_RATIO_WEIGHTS))
     portrait_probability: float = defaults.PORTRAIT_PROBABILITY
     mine_density_range: tuple = defaults.MINE_DENSITY_RANGE
@@ -21,7 +22,7 @@ class BoardPolicy:
     cell_size_distribution: dict = field(default_factory=lambda: deepcopy(defaults.CELL_SIZE_DISTRIBUTION))
 
     def __post_init__(self):
-        for name in ("board_count_weights", "max_board_dimension_by_count", "board_size_weights", "aspect_ratio_weights", "cell_size_distribution"):
+        for name in ("board_count_weights", "max_board_dimension_by_count", "board_size_weights", "aspect_ratio_weights", "board_dimension_distribution", "cell_size_distribution"):
             object.__setattr__(self, name, deepcopy(getattr(self, name)))
         validate_weights(self.board_count_weights, set(defaults.BOARD_COUNT_WEIGHTS), "board_count_weights")
         if any(type(k) is not int for k in self.board_count_weights):
@@ -42,6 +43,25 @@ class BoardPolicy:
         if not 0 < density[0] <= density[1] < 1:
             raise ValueError("Invalid mine density")
         object.__setattr__(self, "mine_density_range", density)
+        if not isinstance(self.board_dimension_distribution, dict):
+            raise ValueError("Invalid board dimension distribution")
+        dimension_weights = {}
+        dimension_ranges = []
+        for name, item in self.board_dimension_distribution.items():
+            if not isinstance(name, str) or not isinstance(item, dict) or set(item) != {"weight", "range"}:
+                raise ValueError("Invalid board dimension distribution")
+            bounds = item["range"]
+            if (not isinstance(bounds, (list, tuple)) or len(bounds) != 2
+                    or any(type(value) is not int or value < 1 for value in bounds)
+                    or bounds[0] > bounds[1]):
+                raise ValueError("Invalid board dimension range")
+            item["range"] = tuple(bounds)
+            dimension_ranges.append(item["range"])
+            dimension_weights[name] = item["weight"]
+        validate_weights(dimension_weights, set(dimension_weights), "board_dimension_distribution")
+        dimension_ranges.sort()
+        if any(first[1] >= second[0] for first, second in zip(dimension_ranges, dimension_ranges[1:])):
+            raise ValueError("Board dimension ranges must not overlap")
         weights = {}
         for name, item in self.cell_size_distribution.items():
             if not isinstance(name, str) or not isinstance(item, dict) or set(item) != {"weight", "range"}:
@@ -64,6 +84,8 @@ class BoardPolicy:
     @classmethod
     def from_dict(cls, data):
         data = deepcopy(data)
+        if "board_dimension_distribution" not in data:
+            raise ValueError("Historical board policy lacks board_dimension_distribution; generation replay is unsupported")
         for name in ("board_count_weights", "max_board_dimension_by_count", "aspect_ratio_weights"):
             data[name] = {(tuple(k) if isinstance(k, list) else k): v for k, v in data[name]}
         policy = cls(**data)

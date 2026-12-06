@@ -20,9 +20,14 @@ def sample_dimensions(rng, *, board_count, policy: BoardPolicy, min_dimension=No
     high = min(policy.max_board_dimension_by_count[board_count], max_dimension or policy.max_board_dimension_by_count[board_count])
     if low > high or high < 2:
         raise ValueError("No valid board dimensions")
+    supported_maximum = max(
+        (min(high, item["range"][1]) for item in policy.board_dimension_distribution.values()
+         if item["weight"] > 0 and max(2, low, item["range"][0]) <= min(high, item["range"][1])),
+        default=0,
+    )
     bands = {}
     for (a, b), weight in policy.aspect_ratio_weights.items():
-        upper = min(b, high / low)
+        upper = min(b, supported_maximum / low)
         if a <= upper and weight > 0:
             bands[(a, upper)] = bands.get((a, upper), 0) + weight
     eligible = {name: weight for name, weight in policy.board_size_weights.items() if weight > 0 and (
@@ -35,7 +40,22 @@ def sample_dimensions(rng, *, board_count, policy: BoardPolicy, min_dimension=No
         return {"branch": branch, "rows": rows, "columns": columns, "aspect_ratio": None}
     band = choose(rng, bands)
     ratio = rng.uniform(*band)
-    longer = rng.randint(max(2, math.ceil(low * ratio)), high)
+    minimum = max(2, math.ceil(low * ratio))
+    available = {}
+    weights = {}
+    for name, item in policy.board_dimension_distribution.items():
+        range_low, range_high = item["range"]
+        available_low = max(range_low, minimum)
+        available_high = min(range_high, high)
+        available_count = max(0, available_high - available_low + 1)
+        effective_weight = item["weight"] * available_count / (range_high - range_low + 1)
+        if effective_weight > 0:
+            available[name] = (available_low, available_high)
+            weights[name] = effective_weight
+    if not weights:
+        raise ValueError("No valid board size outcome")
+    category = choose(rng, weights)
+    longer = rng.randint(*available[category])
     shorter = round(longer / ratio)
     rows, columns = (longer, shorter) if rng.random() < policy.portrait_probability else (shorter, longer)
     return {"branch": branch, "rows": rows, "columns": columns, "aspect_ratio": ratio}

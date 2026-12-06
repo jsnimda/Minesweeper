@@ -4,6 +4,7 @@ from random import Random
 
 import pytest
 
+from synthetic_scenes.sampling.constants.board import BOARD_DIMENSION_DISTRIBUTION, MINE_DENSITY_RANGE
 from synthetic_scenes.sampling.board import sample_board, sample_board_count, sample_dimensions, sample_mine_count
 from synthetic_scenes.sampling.gameplay import sample_gameplay
 from synthetic_scenes.sampling.policies.board import BoardPolicy
@@ -65,6 +66,7 @@ def test_lost_game_and_density_override():
 def test_variable_dimensions_exclude_one_cell_boards():
     policy = BoardPolicy(
         min_board_dimension=1,
+        board_dimension_distribution={"tiny": {"weight": 1, "range": (1, 2)}},
         board_size_weights={"variable": 1},
         aspect_ratio_weights={(1.0, 2.0): 1},
     )
@@ -110,3 +112,144 @@ def test_generation_mode_does_not_change_gameplay_random_draws():
     assert balanced.pop("generation_mode") == "balanced"
     assert normal == balanced
     assert normal_rng.getstate() == balanced_rng.getstate()
+
+
+def test_default_dimension_distribution_and_density():
+    assert BOARD_DIMENSION_DISTRIBUTION == {
+        "small": {
+            "weight": 40,
+            "range": (5, 19),
+        },
+        "normal": {
+            "weight": 35,
+            "range": (20, 39),
+        },
+        "large": {
+            "weight": 20,
+            "range": (40, 69),
+        },
+        "extra_large": {
+            "weight": 5,
+            "range": (70, 100),
+        },
+    }
+    assert BoardPolicy().mine_density_range == MINE_DENSITY_RANGE == (0.10, 0.25)
+    for branch, rows, columns, mines in (
+        ("beginner", 9, 9, 10),
+        ("intermediate", 16, 16, 40),
+        ("expert", 16, 30, 99),
+    ):
+        assert sample_mine_count(Random(7), rows=rows, columns=columns, branch=branch, policy=BoardPolicy()) == mines
+
+
+@pytest.mark.parametrize("bounds", [(5, 19), (20, 39), (40, 69), (70, 100), (101, 120)])
+def test_custom_dimension_ranges_and_limits(bounds):
+    policy = BoardPolicy(
+        board_size_weights={"variable": 1},
+        board_dimension_distribution={"chosen": {"weight": 1, "range": bounds}},
+        aspect_ratio_weights={(1.0, 1.0): 1},
+        max_board_dimension_by_count={1: 120, 2: 60, 3: 40, 4: 30},
+    )
+    for seed in range(10):
+        result = sample_dimensions(Random(seed), board_count=1, policy=policy)
+        assert bounds[0] <= result["rows"] == result["columns"] <= bounds[1]
+    if bounds[0] <= 30:
+        result = sample_dimensions(Random(9), board_count=4, policy=policy)
+        assert max(result["rows"], result["columns"]) <= 30
+    else:
+        with pytest.raises(ValueError, match="outcome"):
+            sample_dimensions(Random(9), board_count=4, policy=policy)
+
+
+@pytest.mark.parametrize("board_count,limit", [(1, 100), (2, 60), (3, 40), (4, 30)])
+def test_variable_dimensions_respect_each_board_count_limit(board_count, limit):
+    policy = BoardPolicy(board_size_weights={"variable": 1})
+    for seed in range(20):
+        result = sample_dimensions(Random(seed), board_count=board_count, policy=policy)
+        assert 5 <= min(result["rows"], result["columns"]) <= max(result["rows"], result["columns"]) <= limit
+
+
+def test_truncated_category_weights_and_aspect_feasibility(monkeypatch):
+    from synthetic_scenes.sampling import board as sampler
+
+    calls = []
+    def choose_first(rng, weights):
+        calls.append(dict(weights))
+        return next(iter(weights))
+    monkeypatch.setattr(sampler, "choose", choose_first)
+    policy = BoardPolicy(
+        board_size_weights={"variable": 1},
+        aspect_ratio_weights={(1.0, 1.0): 1, (3.0, 4.0): 1},
+        portrait_probability=0,
+    )
+    result = sample_dimensions(Random(3), board_count=1, policy=policy, min_dimension=10, max_dimension=25)
+    assert calls[1] == {(1.0, 1.0): 1}
+    assert calls[2] == pytest.approx({"small": 40 * 10 / 15, "normal": 35 * 6 / 20})
+    assert 10 <= result["rows"] <= result["columns"] <= 25
+
+
+def test_restricted_dimension_support_and_no_outcome():
+    policy = BoardPolicy(
+        board_size_weights={"variable": 1, "beginner": 1},
+        board_dimension_distribution={
+            "short": {
+                "weight": 1,
+                "range": (5, 6),
+            },
+            "disabled": {
+                "weight": 0,
+                "range": (20, 30),
+            },
+        },
+        aspect_ratio_weights={(2.0, 3.0): 1},
+    )
+    result = sample_dimensions(Random(1), board_count=1, policy=policy)
+    assert (result["branch"], result["rows"], result["columns"]) == ("beginner", 9, 9)
+    variable = BoardPolicy(
+        board_size_weights={"variable": 1},
+        board_dimension_distribution={
+            "short": {
+                "weight": 1,
+                "range": (5, 6),
+            },
+            "disabled": {
+                "weight": 0,
+                "range": (20, 30),
+            },
+        },
+        aspect_ratio_weights={(2.0, 3.0): 1},
+    )
+    with pytest.raises(ValueError, match="outcome"):
+        sample_dimensions(Random(1), board_count=1, policy=variable)
+
+
+@pytest.mark.parametrize("distribution", [
+    {},
+    {"bad": {"weight": 0, "range": (5, 6)}},
+    {"bad": {"weight": -1, "range": (5, 6)}},
+    {"bad": {"weight": float("nan"), "range": (5, 6)}},
+    {"bad": {"weight": 1, "range": (0, 6)}},
+    {"bad": {"weight": 1, "range": (6, 5)}},
+    {"bad": {"weight": 1, "range": (5, 6.0)}},
+    {"bad": {"weight": 1}},
+    {1: {"weight": 1, "range": (5, 6)}},
+    {"a": {"weight": 1, "range": (5, 8)}, "b": {"weight": 0, "range": (8, 10)}},
+])
+def test_invalid_dimension_distribution(distribution):
+    with pytest.raises(ValueError):
+        BoardPolicy(board_dimension_distribution=distribution)
+
+
+def test_dimension_policy_copy_json_and_historical_replay():
+    distribution = {"custom": {"weight": 1, "range": [3, 12]}}
+    board = BoardPolicy(board_dimension_distribution=distribution)
+    distribution["custom"]["range"][0] = 7
+    assert board.board_dimension_distribution["custom"]["range"] == (3, 12)
+    assert BoardPolicy.from_dict(json.loads(json.dumps(board.to_dict()))) == board
+    from synthetic_scenes.sampling.policy import SamplingPolicy
+    policy = SamplingPolicy(board=board)
+    assert SamplingPolicy.from_dict(json.loads(json.dumps(policy.to_dict()))) == policy
+    old = policy.to_dict()
+    del old["board"]["board_dimension_distribution"]
+    with pytest.raises(ValueError, match="replay"):
+        SamplingPolicy.from_dict(old)

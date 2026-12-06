@@ -26,6 +26,25 @@ BOARD_SIZE_WEIGHTS = {
     "variable": 85,
 }
 
+BOARD_DIMENSION_DISTRIBUTION = {
+    "small": {
+        "weight": 40,
+        "range": (5, 19),
+    },
+    "normal": {
+        "weight": 35,
+        "range": (20, 39),
+    },
+    "large": {
+        "weight": 20,
+        "range": (40, 69),
+    },
+    "extra_large": {
+        "weight": 5,
+        "range": (70, 100),
+    },
+}
+
 STANDARD_BOARD_SIZES = {
     "beginner": (9, 9),
     "intermediate": (16, 16),
@@ -47,7 +66,7 @@ ASPECT_RATIO_WEIGHTS = {
 
 PORTRAIT_PROBABILITY = 0.50
 
-MINE_DENSITY_RANGE = (0.12, 0.20)
+MINE_DENSITY_RANGE = (0.10, 0.25)
 
 # Logical cell sizes, before display scaling and capture.
 
