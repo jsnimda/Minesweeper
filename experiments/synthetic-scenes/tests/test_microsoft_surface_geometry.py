@@ -40,12 +40,12 @@ def test_default_compatibility(monkeypatch):
         canvas.drawRoundRect(inner, max(0., radius-inset), max(0., radius-inset), paint)
     monkeypatch.setattr(microsoft, '_tile', legacy_tile)
     explicit, result = render_board(game, style='microsoft', visible_cells=cells,
-                                    microsoft_gap_ratio=.09, microsoft_elevation=False,
+                                    microsoft_gap_ratio=.05, microsoft_elevation=False,
                                     microsoft_elevation_ratio=.05)
     assert explicit.tobytes() == image.tobytes()
     assert result == metadata
-    assert image.size == (102, 67)  # 32-pixel cells, 3-pixel gaps
-    assert metadata['style_parameters']['gap'] == 3
+    assert image.size == (100, 66)  # 32-pixel cells, 2-pixel gaps
+    assert metadata['style_parameters']['gap'] == 2
 
 
 @pytest.mark.usefixtures("prepared_fonts")
@@ -220,7 +220,7 @@ def test_surface_and_independent_content_share_cell_transform(monkeypatch):
     def record_content(canvas, x, y, size, state, *args, **kwargs):
         events.append('content')
         matrix = canvas.getTotalMatrix()
-        transforms['content'][(round(y/35), round(x/35))] = (matrix.getScaleY(), matrix.getTranslateY())
+        transforms['content'][(round(y/34), round(x/34))] = (matrix.getScaleY(), matrix.getTranslateY())
         return original_content(canvas, x, y, size, state, *args, **kwargs)
 
     def record_sidewall(canvas, x, y, s, theme, flagged, ratio, **kwargs):
@@ -244,11 +244,11 @@ def test_surface_and_independent_content_share_cell_transform(monkeypatch):
     for row in range(2):
         for col in range(3):
             opened = meta['opened_surfaces'][row][col]
-            expected_y = row*35*.08 + (32*.08 if opened else 0)
+            expected_y = row*34*.08 + (32*.08 if opened else 0)
             expected = (.92, expected_y)
             assert transforms['surface'][(row, col)] == pytest.approx(expected)
             assert transforms['content'][(row, col)] == pytest.approx(expected)
-    assert sidewalls == [(0, 0, False), (35, 0, True), (35, 35, False)]
+    assert sidewalls == [(0, 0, False), (34, 0, True), (34, 34, False)]
     assert len(outlines) == 6
     assert all(scale == pytest.approx(1.) and offset == pytest.approx(0.)
                for _, _, _, _, scale, offset in outlines)

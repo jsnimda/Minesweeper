@@ -8,7 +8,7 @@ from synthetic_scenes.minesweeper.renderer import render_board, STYLES
 @pytest.mark.usefixtures("prepared_fonts")
 def test_render(style):
     image, meta = render_board(generate_game(status='active',progress=.4),style=style,cell_size=32)
-    gap = {'classic': 0, 'windows7': 0, 'microsoft': 3, 'google': 0, 'flat': 0, 'rounded': 3}[style]
+    gap = {'classic': 0, 'windows7': 0, 'microsoft': 2, 'google': 0, 'flat': 0, 'rounded': 3}[style]
     expected = 9 * 32 + 8 * gap
     assert image.size==(expected,expected)
     assert meta['boxes']['grid']==(0,0,expected,expected)
