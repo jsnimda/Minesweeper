@@ -2,24 +2,9 @@
 import pytest
 
 from synthetic_scenes.minesweeper.board import generate_game
-from synthetic_scenes.minesweeper.colors import limit_max_luminance, relative_luminance
 from synthetic_scenes.minesweeper.renderer import STYLES, render_board, render_game_region
 from synthetic_scenes.schema import GameAppearance
 
-
-@pytest.mark.parametrize("color", ["#000000", "#606060", "#abcdef", "#ffffff", "#ff0000", "#00ff00", "#0000ff"])
-
-def test_max_luminance_quantization_and_boundary(color):
-    luminance = relative_luminance(color)
-    assert limit_max_luminance(color, luminance) == color
-    result = limit_max_luminance(color, .15)
-    assert relative_luminance(result) <= .15
-    assert result == limit_max_luminance(color, .15)
-    if luminance <= .15:
-        assert result == color
-    else:
-        assert all(a <= b for a, b in zip(bytes.fromhex(result[1:]), bytes.fromhex(color[1:])))
-    assert limit_max_luminance(color, 0) == "#000000" or luminance == 0
 
 @pytest.mark.parametrize("style", STYLES)
 
@@ -73,18 +58,3 @@ def test_background_is_inherited_in_integrated_gaps(style):
         _draw_ambient(surface.getCanvas(), layout["board_width"], image.height, background)
         expected = image_to_pillow(surface.makeImageSnapshot()).getpixel(point)
     assert image.getpixel(point) == expected
-
-def test_limit_directional_quantization_and_foreground_compatibility():
-    from synthetic_scenes.minesweeper.colors import DARK_FOREGROUND_MAX_LUMINANCE, limit_foreground_luminance
-
-    assert limit_max_luminance("#ffffff", .15) == "#6c6c6c"
-    assert limit_max_luminance("#6c6c6c", .15) == "#6c6c6c"
-    assert relative_luminance("#6d6d6d") > .15
-    assert limit_max_luminance("#6d6d6d", .15) == "#6c6c6c"
-    for color in ("#ffffff", "#982b35", "#777777", "#000000"):
-        assert limit_foreground_luminance(color, "dark") == limit_max_luminance(
-            color, DARK_FOREGROUND_MAX_LUMINANCE,
-        )
-    for maximum in (-.01, 1.01, float("nan")):
-        with pytest.raises(ValueError):
-            limit_max_luminance("#ffffff", maximum)

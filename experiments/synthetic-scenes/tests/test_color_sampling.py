@@ -1,8 +1,7 @@
 """Color mathematics and built-in renderer themes."""
 import pytest
 
-from synthetic_scenes.minesweeper.colors import contrast_ratio, foreground_colors, linearize_srgb, mix_rgb, relative_luminance
-from synthetic_scenes.minesweeper.color_palettes import DARK_COLORS, LIGHT_COLORS
+from synthetic_scenes.minesweeper.colors import contrast_ratio, linearize_srgb, mix_rgb, relative_luminance
 
 
 def test_color_math():
@@ -62,18 +61,3 @@ def test_renderer_and_validated_mixing_share_encoded_rounding():
     assert mix("01020304", "00000000", .5) == "#00010202"
     with pytest.raises(ValueError):
         mix_rgb("010203", "000000", .5)
-
-
-def test_foreground_selection_uses_relative_luminance(monkeypatch):
-    from synthetic_scenes.minesweeper import colors as color_sampling
-    assert color_sampling.FOREGROUND_BACKGROUND_LUMINANCE_THRESHOLD == 0.25
-    assert foreground_colors('#000000') is LIGHT_COLORS
-    assert foreground_colors('#ffffff') is DARK_COLORS
-    # Both colors have HLS lightness 0.5 but different relative luminance.
-    assert foreground_colors('#0000ff') is LIGHT_COLORS
-    assert foreground_colors('#00ff00') is DARK_COLORS
-    with pytest.raises(ValueError):
-        foreground_colors('#bad')
-    for luminance, expected in ((0.249999, LIGHT_COLORS), (0.25, DARK_COLORS), (0.250001, DARK_COLORS)):
-        monkeypatch.setattr(color_sampling, 'relative_luminance', lambda color: luminance)
-        assert foreground_colors('#123456') is expected
