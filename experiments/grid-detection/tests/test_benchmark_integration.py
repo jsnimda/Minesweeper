@@ -2,8 +2,8 @@ import pytest
 
 from grid_detection import benchmark as module
 from grid_detection.dataset.generator import _validate_parameters
-from synthetic_scenes.sampling_next.policy import SamplingPolicy
-from synthetic_scenes.sampling_next.policies.board import BoardPolicy
+from synthetic_scenes.sampling.policy import SamplingPolicy
+from synthetic_scenes.sampling.policies.board import BoardPolicy
 
 
 @pytest.mark.parametrize('mode', ['render', 'encode', 'export'])

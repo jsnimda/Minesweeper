@@ -43,7 +43,7 @@ def prepare_fonts(config, splits, *, desktop=False):
     from synthetic_scenes.desktop_rendering.fonts import DESKTOP_FONT_FAMILIES
     from synthetic_scenes.minesweeper.fonts import local_font_path, local_typeface_for
     from synthetic_scenes.minesweeper.native_fonts import resolve_native_font
-    from synthetic_scenes.sampling_next.constants.appearance.font import FONT_POOL_ELIGIBILITY
+    from synthetic_scenes.sampling.constants.appearance.font import FONT_POOL_ELIGIBILITY
 
     appearance = config.policy.appearance
     names = set()

@@ -101,7 +101,7 @@ def test_version_two_validation_uses_saved_plan_without_sampling(tmp_path, monke
         'rows': 5, 'columns': 5, 'appearance': {'cell_size': 20, 'zoom': 1.}}}]}
     planned['evaluation_overrides'] = {'rows': 5, 'columns': 5, 'cell_size': 20}
     write()
-    import synthetic_scenes.sampling_next.scene as scene
+    import synthetic_scenes.sampling.scene as scene
     monkeypatch.setattr(scene, 'sample_game_content', lambda *args, **kwargs: pytest.fail('sampling during validation'))
     assert validator.validate(root)['status'] == 'valid'
     metadata['excluded_board_ids'] = ['board-1']; write()

@@ -9,7 +9,7 @@ from grid_geometry.dataset.tiled_evaluation_plan import CATEGORIES, PlanConfig, 
 
 @pytest.fixture(autouse=True)
 def available_local_faces(monkeypatch):
-    from synthetic_scenes.sampling_next.appearance import font
+    from synthetic_scenes.sampling.appearance import font
     monkeypatch.setattr(font, 'local_typeface_for', lambda family, bold: object())
 
 
@@ -90,7 +90,7 @@ def test_board_requests_and_partial_crop_intent():
 
 @pytest.mark.parametrize('split,expected', [('smoke', 'val'), ('development', 'val'), ('test', 'test')])
 def test_font_split_is_forwarded(monkeypatch, split, expected):
-    import synthetic_scenes.sampling_next.scene as scene
+    import synthetic_scenes.sampling.scene as scene
     original = scene.sample_game_content
     observed = []
     def sample(*args, **kwargs):
@@ -106,7 +106,7 @@ def test_planner_has_no_legacy_sampling_dependency():
     from grid_geometry.dataset import tiled_evaluation_plan
     text = Path(tiled_evaluation_plan.__file__).read_text()
     assert 'from .sampler' not in text
-    assert 'synthetic_scenes.sampling.' not in text
+    assert 'synthetic_scenes.sampling.minesweeper' not in text
 
 
 @pytest.mark.parametrize('kwargs', [

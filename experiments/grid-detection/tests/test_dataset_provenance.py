@@ -36,7 +36,7 @@ def test_snapshot_and_completion(monkeypatch, tmp_path):
     assert performance['asset_preparation_seconds'] >= 0
     assert performance['overall_generation_seconds'] >= performance['sample_generation_export_seconds']
     assert performance['sample_generation_images_per_second'] == 0
-    from synthetic_scenes.sampling_next.policy import SamplingPolicy
+    from synthetic_scenes.sampling.policy import SamplingPolicy
     assert result['sampling_scope']['policy'] == json.loads(json.dumps(SamplingPolicy().to_dict()))
     assert result['source_policy']['display_scale_policy'] == 'conditional_by_resolution'
     assert result['source_policy']['capture_augmentation'] == result['sampling_scope']['policy']['capture']
@@ -45,8 +45,8 @@ def test_snapshot_and_completion(monkeypatch, tmp_path):
 
 
 def test_wallpaper_preparation_keeps_common_pool_for_procedural_policy(monkeypatch, tmp_path):
-    from synthetic_scenes.sampling_next.policy import SamplingPolicy
-    from synthetic_scenes.sampling_next.policies.desktop import DesktopPolicy
+    from synthetic_scenes.sampling.policy import SamplingPolicy
+    from synthetic_scenes.sampling.policies.desktop import DesktopPolicy
     from grid_detection.dataset.sampling_config import DetectionSamplingConfig
     wallpaper = tmp_path / 'wallpaper.png'; wallpaper.write_bytes(b'fixture')
     calls = []

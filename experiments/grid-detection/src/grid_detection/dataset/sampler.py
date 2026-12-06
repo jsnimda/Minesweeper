@@ -3,9 +3,9 @@ from copy import deepcopy
 import random
 
 from synthetic_scenes.render import fit_standalone, plan_game_windows
-from synthetic_scenes.sampling_next.scene import sample_scene as sample_shared_scene
-from synthetic_scenes.sampling_next.utils import choose
-from synthetic_scenes.sampling_next.policy import SamplingPolicy
+from synthetic_scenes.sampling.scene import sample_scene as sample_shared_scene
+from synthetic_scenes.sampling.utils import choose
+from synthetic_scenes.sampling.policy import SamplingPolicy
 
 from .sampling_config import DetectionSamplingConfig
 

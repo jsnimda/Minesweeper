@@ -79,8 +79,8 @@ def test_statistics_failure_does_not_complete_config(monkeypatch, tmp_path):
 def test_sampling_metadata_does_not_change_seeded_scene():
     from grid_detection.dataset import sampler
     from grid_detection.dataset.sampling_config import DetectionSamplingConfig
-    from synthetic_scenes.sampling_next.policy import SamplingPolicy
-    from synthetic_scenes.sampling_next.policies.board import BoardPolicy
+    from synthetic_scenes.sampling.policy import SamplingPolicy
+    from synthetic_scenes.sampling.policies.board import BoardPolicy
     config = DetectionSamplingConfig(policy=SamplingPolicy(board=BoardPolicy(board_count_weights={0: 1})),
                                      scene_mode={'desktop': 1})
     metadata = {}

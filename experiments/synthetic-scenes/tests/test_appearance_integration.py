@@ -14,7 +14,7 @@ STYLES = ('classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded')
 @pytest.mark.usefixtures("prepared_fonts")
 
 def test_renderer_does_not_sample_appearance_or_consume_global_randomness(style, monkeypatch):
-    from synthetic_scenes.sampling_next.appearance import appearance
+    from synthetic_scenes.sampling.appearance import appearance
 
     monkeypatch.setattr(appearance, "sample_appearance", lambda *args, **kwargs: pytest.fail("appearance sampled"))
     game = generate_game(rows=3, columns=3, mine_count=1, status='new', seed=5)

@@ -5,8 +5,8 @@ from dataclasses import replace
 from synthetic_scenes.augmentation import augment_scene
 from synthetic_scenes.desktop_rendering.screenshot import _work_area
 from synthetic_scenes.render import fit_standalone, plan_game_windows, render_scene
-from synthetic_scenes.sampling_next.scene import sample_scene
-from synthetic_scenes.sampling_next.utils import choose
+from synthetic_scenes.sampling.scene import sample_scene
+from synthetic_scenes.sampling.utils import choose
 
 from .sampling_config import GeometrySamplingConfig
 from .source_rejection import SourceRejected

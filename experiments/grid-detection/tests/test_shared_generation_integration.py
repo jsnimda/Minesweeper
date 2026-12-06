@@ -3,11 +3,11 @@ import random
 import pytest
 from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
 from synthetic_scenes.generation import worker_pool
-from synthetic_scenes.sampling_next.scene import sample_game_content
-from synthetic_scenes.sampling_next.policy import SamplingPolicy
-from synthetic_scenes.sampling_next.policies.appearance.policy import AppearancePolicy
-from synthetic_scenes.sampling_next.policies.appearance.style import StylePolicy
-from synthetic_scenes.sampling_next.policies.appearance.font import FontPolicy
+from synthetic_scenes.sampling.scene import sample_game_content
+from synthetic_scenes.sampling.policy import SamplingPolicy
+from synthetic_scenes.sampling.policies.appearance.policy import AppearancePolicy
+from synthetic_scenes.sampling.policies.appearance.style import StylePolicy
+from synthetic_scenes.sampling.policies.appearance.font import FontPolicy
 
 STYLES = ('classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded')
 

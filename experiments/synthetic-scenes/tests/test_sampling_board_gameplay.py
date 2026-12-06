@@ -1,0 +1,112 @@
+"""Board and gameplay sampling contracts."""
+import json
+from random import Random
+
+import pytest
+
+from synthetic_scenes.sampling.board import sample_board, sample_board_count, sample_dimensions, sample_mine_count
+from synthetic_scenes.sampling.gameplay import sample_gameplay
+from synthetic_scenes.sampling.policies.board import BoardPolicy
+from synthetic_scenes.sampling.policies.gameplay import GameplayPolicy
+
+
+def test_policy_json_roundtrip_and_copy():
+    weights = {1: 1}
+    board = BoardPolicy(board_count_weights=weights)
+    weights[1] = 0
+    assert BoardPolicy.from_dict(json.loads(json.dumps(board.to_dict()))) == board
+    game = GameplayPolicy()
+    assert GameplayPolicy.from_dict(json.loads(json.dumps(game.to_dict()))) == game
+
+
+def test_board_limits_identity_and_reproducibility():
+    policy = BoardPolicy(board_size_weights={"variable": 1}, portrait_probability=0)
+    first = sample_board(Random(4), board_count=4, policy=policy, min_dimension=9, max_dimension=20)
+    assert first == sample_board(Random(4), board_count=4, policy=policy, min_dimension=9, max_dimension=20)
+    assert first["branch"] == "variable" and 9 <= first["rows"] <= first["columns"] <= 20
+    assert 0 < first["mine_count"] < first["rows"] * first["columns"]
+    assert first["cell_size_category"] in policy.cell_size_distribution
+    with pytest.raises(ValueError):
+        sample_dimensions(Random(1), board_count=4, policy=policy, min_dimension=31)
+    assert sample_mine_count(Random(1), rows=9, columns=9, branch="beginner", policy=policy) == 10
+
+
+def test_standard_and_constrained_selection():
+    policy = BoardPolicy(board_size_weights={"beginner": 1, "expert": 1})
+    result = sample_board(Random(1), board_count=1, policy=policy, max_dimension=10)
+    assert (result["branch"], result["rows"], result["columns"], result["mine_count"]) == ("beginner", 9, 9, 10)
+    assert sample_board_count(Random(1), policy=BoardPolicy(board_count_weights={0: 1})) == 0
+
+
+@pytest.mark.parametrize("category,status", [("hidden", "new"), ("early", "active"), ("mid", "active"), ("late", "active"), ("finished", "won")])
+def test_gameplay_categories(category, status):
+    policy = GameplayPolicy(progress_category_weights={category: 1}, finished_status_weights={"won": 1})
+    result = sample_gameplay(Random(7), policy=policy)
+    assert result == sample_gameplay(Random(7), policy=policy)
+    assert result["status"] == status
+    assert result["elapsed_seconds"] == 0 if status == "new" else result["elapsed_seconds"] >= 1
+    assert result["progress"] == 1 if status == "won" else result["progress"] < 1
+
+
+def test_invalid_policies():
+    with pytest.raises(ValueError):
+        BoardPolicy(aspect_ratio_weights={(0.5, 1.0): 1})
+    with pytest.raises(ValueError):
+        GameplayPolicy(progress_ranges={"early": (0, 1), "mid": (0, 1), "late": (0, 1)})
+
+
+def test_lost_game_and_density_override():
+    game = GameplayPolicy(progress_category_weights={"finished": 1}, finished_status_weights={"lost": 1}, lost_progress_range=(0.4, 0.4), elapsed_seconds_range=(12, 12))
+    assert sample_gameplay(Random(3), policy=game) == {"category": "finished", "status": "lost", "progress": 0.4, "elapsed_seconds": 12, "generation_mode": "normal"}
+    board = BoardPolicy(mine_density_range=(0.2, 0.2))
+    assert sample_mine_count(Random(3), rows=10, columns=10, branch="variable", policy=board) == 20
+
+
+def test_variable_dimensions_exclude_one_cell_boards():
+    policy = BoardPolicy(
+        min_board_dimension=1,
+        board_size_weights={"variable": 1},
+        aspect_ratio_weights={(1.0, 2.0): 1},
+    )
+    with pytest.raises(ValueError, match="dimensions"):
+        sample_dimensions(Random(0), board_count=1, policy=policy, max_dimension=1)
+    outcomes = set()
+    for seed in range(100):
+        result = sample_dimensions(Random(seed), board_count=1, policy=policy, max_dimension=2)
+        rows, columns = result["rows"], result["columns"]
+        assert 1 <= rows <= 2 and 1 <= columns <= 2 and rows * columns >= 2
+        assert 0 < sample_mine_count(Random(seed), rows=rows, columns=columns,
+                                     branch="variable", policy=policy) < rows * columns
+        outcomes.add((rows, columns))
+    assert (1, 2) in outcomes or (2, 1) in outcomes
+    assert (2, 2) in outcomes
+
+
+@pytest.mark.parametrize("mode", ["normal", "balanced"])
+def test_gameplay_mode_roundtrip_and_legacy_snapshot(mode):
+    policy = GameplayPolicy(generation_mode=mode)
+    assert GameplayPolicy.from_dict(json.loads(json.dumps(policy.to_dict()))) == policy
+    assert policy.to_dict()["generation_mode"] == mode
+    old = GameplayPolicy().to_dict()
+    del old["generation_mode"]
+    saved = json.loads(json.dumps(old))
+    restored = GameplayPolicy.from_dict(saved)
+    assert restored.generation_mode == "normal"
+    assert json.loads(json.dumps(restored.to_dict())) == saved
+    assert "generation_mode" not in saved
+
+
+@pytest.mark.parametrize("mode", ["targeted", "other", None, 1, []])
+def test_invalid_gameplay_generation_mode(mode):
+    with pytest.raises(ValueError, match="generation_mode"):
+        GameplayPolicy(generation_mode=mode)
+
+
+def test_generation_mode_does_not_change_gameplay_random_draws():
+    normal_rng, balanced_rng = Random(29), Random(29)
+    normal = sample_gameplay(normal_rng, policy=GameplayPolicy())
+    balanced = sample_gameplay(balanced_rng, policy=GameplayPolicy(generation_mode="balanced"))
+    assert normal.pop("generation_mode") == "normal"
+    assert balanced.pop("generation_mode") == "balanced"
+    assert normal == balanced
+    assert normal_rng.getstate() == balanced_rng.getstate()

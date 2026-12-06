@@ -1,0 +1,72 @@
+"""Validated policy for board sampling."""
+from copy import deepcopy
+from dataclasses import asdict, dataclass, field
+import math
+
+from synthetic_scenes.sampling.constants import board as defaults
+from synthetic_scenes.sampling.utils import validate_weights
+from synthetic_scenes.sampling.policies.utils import _number, _range
+
+
+@dataclass(frozen=True)
+class BoardPolicy:
+    board_count_weights: dict = field(default_factory=lambda: dict(defaults.BOARD_COUNT_WEIGHTS))
+    min_board_dimension: int = defaults.MIN_BOARD_DIMENSION
+    max_board_dimension_by_count: dict = field(default_factory=lambda: dict(defaults.MAX_BOARD_DIMENSION_BY_COUNT))
+    board_size_weights: dict = field(default_factory=lambda: dict(defaults.BOARD_SIZE_WEIGHTS))
+    aspect_ratio_weights: dict = field(default_factory=lambda: dict(defaults.ASPECT_RATIO_WEIGHTS))
+    portrait_probability: float = defaults.PORTRAIT_PROBABILITY
+    mine_density_range: tuple = defaults.MINE_DENSITY_RANGE
+    use_standard_mine_counts: bool = True
+    cell_size_distribution: dict = field(default_factory=lambda: deepcopy(defaults.CELL_SIZE_DISTRIBUTION))
+
+    def __post_init__(self):
+        for name in ("board_count_weights", "max_board_dimension_by_count", "board_size_weights", "aspect_ratio_weights", "cell_size_distribution"):
+            object.__setattr__(self, name, deepcopy(getattr(self, name)))
+        validate_weights(self.board_count_weights, set(defaults.BOARD_COUNT_WEIGHTS), "board_count_weights")
+        if any(type(k) is not int for k in self.board_count_weights):
+            raise ValueError("Invalid board count")
+        if type(self.min_board_dimension) is not int or self.min_board_dimension < 1:
+            raise ValueError("Invalid minimum dimension")
+        if set(self.max_board_dimension_by_count) != set(defaults.MAX_BOARD_DIMENSION_BY_COUNT) or any(type(k) is not int or type(v) is not int or v < self.min_board_dimension for k, v in self.max_board_dimension_by_count.items()):
+            raise ValueError("Invalid maximum dimensions")
+        validate_weights(self.board_size_weights, set(defaults.BOARD_SIZE_WEIGHTS), "board_size_weights")
+        for band in self.aspect_ratio_weights:
+            if not isinstance(band, tuple) or len(band) != 2 or any(type(x) not in (int, float) or not math.isfinite(x) for x in band) or not 1 <= band[0] <= band[1]:
+                raise ValueError("Invalid aspect ratio band")
+        validate_weights(self.aspect_ratio_weights, set(self.aspect_ratio_weights), "aspect_ratio_weights")
+        _number(self.portrait_probability, "portrait_probability", 0, 1)
+        if type(self.use_standard_mine_counts) is not bool:
+            raise ValueError("use_standard_mine_counts must be a boolean")
+        density = _range(self.mine_density_range, "mine_density_range", 1)
+        if not 0 < density[0] <= density[1] < 1:
+            raise ValueError("Invalid mine density")
+        object.__setattr__(self, "mine_density_range", density)
+        weights = {}
+        for name, item in self.cell_size_distribution.items():
+            if not isinstance(name, str) or not isinstance(item, dict) or set(item) != {"weight", "range"}:
+                raise ValueError("Invalid cell size distribution")
+            bounds = item["range"]
+            if not isinstance(bounds, (list, tuple)) or len(bounds) != 2 or any(type(x) is not int or x < 8 for x in bounds) or bounds[0] > bounds[1]:
+                raise ValueError("Invalid cell size range")
+            item["range"] = tuple(bounds)
+            weights[name] = item["weight"]
+        validate_weights(weights, set(weights), "cell_size_distribution")
+
+    def to_dict(self):
+        data = asdict(self)
+        if not getattr(self, "_serialize_use_standard_mine_counts", True):
+            data.pop("use_standard_mine_counts")
+        for name in ("board_count_weights", "max_board_dimension_by_count", "aspect_ratio_weights"):
+            data[name] = [[list(k) if isinstance(k, tuple) else k, v] for k, v in data[name].items()]
+        return data
+
+    @classmethod
+    def from_dict(cls, data):
+        data = deepcopy(data)
+        for name in ("board_count_weights", "max_board_dimension_by_count", "aspect_ratio_weights"):
+            data[name] = {(tuple(k) if isinstance(k, list) else k): v for k, v in data[name]}
+        policy = cls(**data)
+        if "use_standard_mine_counts" not in data:
+            object.__setattr__(policy, "_serialize_use_standard_mine_counts", False)
+        return policy

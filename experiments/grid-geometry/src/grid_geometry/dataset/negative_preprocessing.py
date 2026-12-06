@@ -1,7 +1,7 @@
 """Prepare a single ordinary or application-focused negative observation."""
 import math
 
-from synthetic_scenes.sampling_next.utils import choose
+from synthetic_scenes.sampling.utils import choose
 
 from ..phase.adaptive_recognition import AdaptiveSettings
 from ..phase.observation_planning import prepare_observations

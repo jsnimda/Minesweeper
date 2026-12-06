@@ -5,8 +5,8 @@ import pytest
 
 from grid_detection.dataset import generator, sampler
 from grid_detection.dataset.sampling_config import DetectionSamplingConfig
-from synthetic_scenes.sampling_next.policy import SamplingPolicy
-from synthetic_scenes.sampling_next.policies.board import BoardPolicy
+from synthetic_scenes.sampling.policy import SamplingPolicy
+from synthetic_scenes.sampling.policies.board import BoardPolicy
 
 
 def test_detection_defaults_use_shared_policies():
@@ -66,9 +66,9 @@ def test_parent_font_preparation_respects_split_eligibility(monkeypatch, tmp_pat
     from synthetic_scenes.assets.fonts import google
     from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
     from synthetic_scenes.minesweeper import fonts
-    from synthetic_scenes.sampling_next.policies.appearance.policy import AppearancePolicy
-    from synthetic_scenes.sampling_next.policies.appearance.style import StylePolicy
-    from synthetic_scenes.sampling_next.policies.appearance.font import FontPolicy
+    from synthetic_scenes.sampling.policies.appearance.policy import AppearancePolicy
+    from synthetic_scenes.sampling.policies.appearance.style import StylePolicy
+    from synthetic_scenes.sampling.policies.appearance.font import FontPolicy
     monkeypatch.setattr(google, 'download', lambda: None)
     monkeypatch.setattr(fonts, 'local_typeface_for', lambda family, bold: object())
     monkeypatch.setattr(fonts, 'local_font_path', lambda family: tmp_path)

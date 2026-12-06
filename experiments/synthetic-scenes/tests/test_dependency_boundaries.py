@@ -22,8 +22,8 @@ def test_board_rendering_does_not_import_sampling():
 
 def test_capture_sampling_is_separate_from_transformations():
     transform = ast.parse((ROOT / 'augmentation.py').read_text(encoding='utf-8'))
-    capture = ast.parse((ROOT / 'sampling_next' / 'capture.py').read_text(encoding='utf-8'))
-    policy = ast.parse((ROOT / 'sampling_next' / 'policies' / 'capture.py').read_text(encoding='utf-8'))
+    capture = ast.parse((ROOT / 'sampling' / 'capture.py').read_text(encoding='utf-8'))
+    policy = ast.parse((ROOT / 'sampling' / 'policies' / 'capture.py').read_text(encoding='utf-8'))
     names = lambda tree: {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
     classes = lambda tree: {node.name for node in tree.body if isinstance(node, ast.ClassDef)}
     assert {'augment_scene', 'adjust_image'} <= names(transform)

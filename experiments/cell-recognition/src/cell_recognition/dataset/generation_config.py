@@ -2,9 +2,9 @@
 from copy import deepcopy
 from dataclasses import dataclass, field, fields
 
-from synthetic_scenes.sampling_next.policy import SamplingPolicy
-from synthetic_scenes.sampling_next.policies.board import BoardPolicy
-from synthetic_scenes.sampling_next.policies.gameplay import GameplayPolicy
+from synthetic_scenes.sampling.policy import SamplingPolicy
+from synthetic_scenes.sampling.policies.board import BoardPolicy
+from synthetic_scenes.sampling.policies.gameplay import GameplayPolicy
 
 from .constants import PRESETS, SPLITS
 

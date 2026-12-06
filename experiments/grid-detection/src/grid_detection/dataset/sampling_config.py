@@ -2,8 +2,8 @@
 from dataclasses import dataclass, field
 from copy import deepcopy
 
-from synthetic_scenes.sampling_next.policy import SamplingPolicy
-from synthetic_scenes.sampling_next.utils import validate_weights
+from synthetic_scenes.sampling.policy import SamplingPolicy
+from synthetic_scenes.sampling.utils import validate_weights
 
 
 @dataclass(frozen=True)

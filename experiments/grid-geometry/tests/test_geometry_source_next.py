@@ -9,7 +9,7 @@ import pytest
 
 from grid_geometry.dataset import source
 from grid_geometry.dataset.sampling_config import GeometrySamplingConfig
-from synthetic_scenes.sampling_next.policy import SamplingPolicy
+from synthetic_scenes.sampling.policy import SamplingPolicy
 
 
 def test_config_defaults_round_trip_and_copies():

@@ -99,7 +99,7 @@ def generate(config, output, *, policy=None, exclude_identity_paths=(), renderer
     Failed runs retain their directory for inspection but never publish a
     manifest. Existing directories are never reused. No inference is performed.
     """
-    from synthetic_scenes.sampling_next.policy import SamplingPolicy
+    from synthetic_scenes.sampling.policy import SamplingPolicy
     from .positive_preprocessing import rendered_geometry
     from .source import _application_bounds
     policy = SamplingPolicy() if policy is None else policy

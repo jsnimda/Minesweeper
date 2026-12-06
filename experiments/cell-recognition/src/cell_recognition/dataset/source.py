@@ -6,7 +6,7 @@ import random
 from synthetic_scenes.augmentation import augment_scene
 from synthetic_scenes.render import PlacementError, fit_standalone, measure_content, render_scene
 from synthetic_scenes.generation import sample_attempt_seed
-from synthetic_scenes.sampling_next.scene import sample_scene
+from synthetic_scenes.sampling.scene import sample_scene
 
 from .generation_config import GenerationConfig
 from .constants import SPLITS

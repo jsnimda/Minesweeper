@@ -1,7 +1,7 @@
 """Capture uses the shared policy and one draw per scene."""
 import pytest
-from synthetic_scenes.sampling_next.policy import SamplingPolicy
-from synthetic_scenes.sampling_next.policies.capture import CapturePolicy
+from synthetic_scenes.sampling.policy import SamplingPolicy
+from synthetic_scenes.sampling.policies.capture import CapturePolicy
 from grid_detection.dataset.sampling_config import DetectionSamplingConfig
 from grid_detection.dataset.sampler import resolve_sampling
 

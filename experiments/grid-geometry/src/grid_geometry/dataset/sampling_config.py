@@ -3,8 +3,8 @@ from dataclasses import dataclass, field, fields
 from copy import deepcopy
 import math
 
-from synthetic_scenes.sampling_next.policy import SamplingPolicy
-from synthetic_scenes.sampling_next.utils import validate_weights
+from synthetic_scenes.sampling.policy import SamplingPolicy
+from synthetic_scenes.sampling.utils import validate_weights
 
 from .targets import OCCUPANCY_MODES
 

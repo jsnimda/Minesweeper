@@ -6,10 +6,10 @@ import pytest
 
 from cell_recognition.dataset.generation_config import GenerationConfig, default_sampling_policy, preset
 from synthetic_scenes.provenance import canonical_fingerprint
-from synthetic_scenes.sampling_next.board import sample_mine_count
-from synthetic_scenes.sampling_next.policy import SamplingPolicy
-from synthetic_scenes.sampling_next.policies.board import BoardPolicy
-from synthetic_scenes.sampling_next.policies.gameplay import GameplayPolicy
+from synthetic_scenes.sampling.board import sample_mine_count
+from synthetic_scenes.sampling.policy import SamplingPolicy
+from synthetic_scenes.sampling.policies.board import BoardPolicy
+from synthetic_scenes.sampling.policies.gameplay import GameplayPolicy
 
 
 def test_default_policy_overrides_only_requested_settings():

@@ -47,10 +47,10 @@ def plan(config: PlanConfig, *, policy=None):
 
     Shared samplers resolve locally available font faces as needed.
     """
-    from synthetic_scenes.sampling_next.desktop import sample_desktop
-    from synthetic_scenes.sampling_next.policy import SamplingPolicy
-    from synthetic_scenes.sampling_next.scene import sample_game_content
-    from synthetic_scenes.sampling_next.utils import choose
+    from synthetic_scenes.sampling.desktop import sample_desktop
+    from synthetic_scenes.sampling.policy import SamplingPolicy
+    from synthetic_scenes.sampling.scene import sample_game_content
+    from synthetic_scenes.sampling.utils import choose
     from .source import _designate_application
 
     if not isinstance(config, PlanConfig):

@@ -1,9 +1,9 @@
 """Policy configuration snapshots preserve all component settings."""
 import json
-from synthetic_scenes.sampling_next.policy import SamplingPolicy
-from synthetic_scenes.sampling_next.policies.appearance.policy import AppearancePolicy
-from synthetic_scenes.sampling_next.policies.appearance.style import StylePolicy
-from synthetic_scenes.sampling_next.policies.board import BoardPolicy
+from synthetic_scenes.sampling.policy import SamplingPolicy
+from synthetic_scenes.sampling.policies.appearance.policy import AppearancePolicy
+from synthetic_scenes.sampling.policies.appearance.style import StylePolicy
+from synthetic_scenes.sampling.policies.board import BoardPolicy
 from grid_detection.dataset.sampler import resolve_sampling
 from grid_detection.dataset.sampling_config import DetectionSamplingConfig
 
