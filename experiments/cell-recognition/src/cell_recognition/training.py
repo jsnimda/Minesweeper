@@ -151,6 +151,7 @@ class DetailedPredictions:
     surface: Tensor | None = None
     content: Tensor | None = None
     invalid_mass: Tensor | None = None
+    confidence: Tensor | None = None
 
 
 def _forward_batch(model: nn.Module, batch: PackedBoardBatch, device: torch.device) -> Tensor | DualHeadOutput:
@@ -197,6 +198,7 @@ def _run_epoch(
     epoch: int,
     predictions_callback: Callable[[PackedBoardBatch, Tensor], None] | None = None,
     progress_bar=None,
+    detailed_callback: Callable[[PackedBoardBatch, DetailedPredictions], None] | None = None,
 ) -> EpochMetrics:
     training = optimizer is not None
     mode = "training" if training else "evaluation"
@@ -293,6 +295,21 @@ def _run_epoch(
                 progress_bar.update(1)
             if predictions_callback is not None:
                 predictions_callback(batch, predictions)
+            if detailed_callback is not None:
+                if dual:
+                    confidence = decoded.conditional_visible_probabilities.gather(
+                        1, decoded.visible_predictions[:, None],
+                    ).squeeze(1).to(dtype=torch.float32).cpu()
+                    details = DetailedPredictions(
+                        predictions, torch.from_numpy(sp), torch.from_numpy(cp),
+                        decoded.invalid_mass.to(dtype=torch.float32).cpu(), confidence,
+                    )
+                else:
+                    confidence = output.detach().softmax(dim=1).gather(
+                        1, predictions.to(output.device)[:, None],
+                    ).squeeze(1).cpu()
+                    details = DetailedPredictions(predictions, confidence=confidence)
+                detailed_callback(batch, details)
         except (ValueError, FloatingPointError) as exc:
             samples = ", ".join(f"{m.split}/{m.sample_id}" for m in batch.metadata)
             raise type(exc)(f"{exc} in {mode} epoch {epoch}, batch {count} ({samples})") from exc
@@ -349,14 +366,17 @@ def evaluate_epoch(
     device: str | torch.device,
     epoch: int = 1,
     predictions_callback: Callable[[PackedBoardBatch, Tensor], None] | None = None,
+    detailed_callback: Callable[[PackedBoardBatch, DetailedPredictions], None] | None = None,
     total_epochs: int | None = None,
 ) -> EpochMetrics:
     """Evaluate batches in loader order. Retain board identities and scalar counts."""
     with torch.inference_mode():
         if total_epochs is not None:
             with tqdm(total=_batch_total(batches), desc=f"validation epoch {epoch}/{total_epochs}", unit="batch") as bar:
-                return _run_epoch(model, batches, select_device(device), None, epoch, predictions_callback, bar)
-        return _run_epoch(model, batches, select_device(device), None, epoch, predictions_callback)
+                return _run_epoch(model, batches, select_device(device), None, epoch, predictions_callback, bar,
+                                  detailed_callback)
+        return _run_epoch(model, batches, select_device(device), None, epoch, predictions_callback,
+                          detailed_callback=detailed_callback)
 
 
 @dataclass(frozen=True)
