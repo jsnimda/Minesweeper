@@ -8,7 +8,7 @@ import math
 
 import skia
 
-from ...color.hex import hex_relative_luminance
+from ...color.hex import adjust_lightness, hex_relative_luminance
 from ..defaults import WINDOWS7_COVERED_SHADOW, WINDOWS7_LIGHTING_STYLE
 from ..drawing import color, gradient, mix, rect, rounded_rect
 
@@ -135,7 +135,8 @@ def _opened(canvas, x, y, s, palette, light, neighbors, *, covered_shadow=WINDOW
     opened_edge = palette.get('opened_edge')
     edge = palette['edge'] if opened_edge is None else opened_edge
     rect(canvas, x, y, s, s, mix(edge, tone, .62) if opened_edge is None else opened_edge)
-    rect(canvas, x+.026*s, y+.026*s, .948*s, .948*s, mix(tone, '#ffffff', .65 * highlight))
+    rim = mix(tone, '#ffffff', .65 * highlight) if opened_edge is None else adjust_lightness(tone, 0.08)
+    rect(canvas, x+.026*s, y+.026*s, .948*s, .948*s, rim)
     gradient(canvas, x+.075*s, y+.075*s, .85*s, .85*s,
              *revealed_gradient_colors(tone, highlight))
     # Only covered neighbors cast a shadow; not the outer board edge.

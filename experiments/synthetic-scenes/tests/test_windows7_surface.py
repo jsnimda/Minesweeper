@@ -28,7 +28,9 @@ def test_default_matches_solid_shadow_reference(monkeypatch, palette):
         opened_edge = palette.get('opened_edge')
         edge = palette['edge'] if opened_edge is None else opened_edge
         windows7.rect(canvas, x, y, s, s, windows7.mix(edge, tone, .62) if opened_edge is None else opened_edge)
-        windows7.rect(canvas, x+.026*s, y+.026*s, .948*s, .948*s, windows7.mix(tone, '#ffffff', .65))
+        rim = (windows7.mix(tone, '#ffffff', .65) if opened_edge is None
+               else windows7.adjust_lightness(tone, .08))
+        windows7.rect(canvas, x+.026*s, y+.026*s, .948*s, .948*s, rim)
         windows7.gradient(canvas, x+.075*s, y+.075*s, .85*s, .85*s,
                           windows7.mix(tone, '#ffffff', .23), tone)
         if neighbors.get('top_covered', False):
@@ -217,7 +219,7 @@ def test_custom_highlight_multiplier_uses_relative_luminance():
     assert windows7.highlight_multiplier('#eeeeee') == 1.0
 
 
-def test_revealed_frame_and_gradient_apply_custom_highlight(monkeypatch):
+def test_custom_revealed_frame_and_gradient(monkeypatch):
     calls = []
     for name in ('rect', 'gradient'):
         monkeypatch.setattr(windows7, name, lambda *args, _name=name: calls.append((_name, args)))
@@ -226,10 +228,26 @@ def test_revealed_frame_and_gradient_apply_custom_highlight(monkeypatch):
     multiplier = windows7.highlight_multiplier('#242424')
     windows7._opened(None, 0, 0, 32, palette, .5, {}, covered_shadow=False, highlight=multiplier)
     tone = windows7.mix('#303030', '#505050', .5)
-    assert calls[1][1][5] == windows7.mix(tone, '#ffffff', .65 * multiplier)
+    assert calls[1][1][5] == windows7.adjust_lightness(tone, .08)
     assert calls[2][1][5] == windows7.mix(tone, '#ffffff', .23 * multiplier)
-    assert calls[1][1][5] != windows7.mix(tone, '#ffffff', .65)
+    assert calls[2][1][6] == tone
     assert calls[0][1][5] == palette['opened_edge']
+    first = calls[:]
+    calls.clear()
+    windows7._opened(None, 0, 0, 32, palette, .5, {}, covered_shadow=False, highlight=multiplier)
+    assert calls == first
+
+
+@pytest.mark.parametrize('theme', ['default', 'blue', 'green'])
+def test_builtin_revealed_rim_uses_original_mix(monkeypatch, theme):
+    calls = []
+    for name in ('rect', 'gradient'):
+        monkeypatch.setattr(windows7, name, lambda *args, _name=name: calls.append((_name, args)))
+    palette = windows7.THEMES[theme]
+    windows7._opened(None, 0, 0, 32, palette, .5, {}, covered_shadow=False)
+    tone = windows7.mix(palette['opened_dark'], palette['opened_light'], .5)
+    assert calls[1][1][5] == windows7.mix(tone, '#ffffff', .65)
+    assert calls[2][1][6] == tone
 
 
 @pytest.mark.parametrize('lighting_style', LIGHTS)
