@@ -29,11 +29,17 @@ def test_default_policy_overrides_only_requested_settings():
         assert getattr(policy, name) == getattr(shared, name)
 
 
-@pytest.mark.parametrize("name,counts", [("smoke", (40, 12, 12)), ("development", (4000, 500, 500)),
-                                           ("extended", (20000, 2500, 2500))])
-def test_presets(name, counts):
+@pytest.mark.parametrize("name,counts,seed", [
+    ("smoke", (40, 12, 12), 42),
+    ("development", (4000, 500, 500), 43),
+    ("extended", (20000, 2500, 2500), 45),
+    ("evaluation_only", (0, 0, 1000), 44),
+])
+def test_presets(name, counts, seed):
     config = preset(name, seed=7)
     assert (config.train, config.val, config.test, config.seed) == (*counts, 7)
+    assert preset(name).seed == seed
+    assert preset(name, seed=None).seed == seed
 
 
 def test_generation_roundtrip_and_detached_values():

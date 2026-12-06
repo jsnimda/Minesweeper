@@ -6,7 +6,7 @@ from synthetic_scenes.sampling.policy import SamplingPolicy
 from synthetic_scenes.sampling.policies.board import BoardPolicy
 from synthetic_scenes.sampling.policies.gameplay import GameplayPolicy
 
-from .constants import PRESETS, SPLITS
+from .constants import PRESETS, PRESET_SEEDS, SPLITS
 
 
 def default_sampling_policy() -> SamplingPolicy:
@@ -70,4 +70,7 @@ def preset(name: str, **overrides) -> GenerationConfig:
     """Build a new-generation configuration for a named dataset size."""
     if name not in PRESETS:
         raise ValueError(f"unknown dataset preset: {name!r}")
-    return GenerationConfig(**(dict(zip(SPLITS, PRESETS[name], strict=True)) | overrides))
+    values = dict(zip(SPLITS, PRESETS[name], strict=True)) | {"seed": PRESET_SEEDS[name]} | overrides
+    if values["seed"] is None:
+        values["seed"] = PRESET_SEEDS[name]
+    return GenerationConfig(**values)

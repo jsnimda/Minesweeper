@@ -8,7 +8,7 @@ import pytest
 
 pytest.importorskip('synthetic_scenes')
 
-from cell_recognition.dataset import validate_dataset
+from cell_recognition.dataset import BoardDataset, validate_dataset
 from cell_recognition.dataset import generator
 from cell_recognition.dataset.generation_config import GenerationConfig
 from cell_recognition.dataset.source import SourceRejected
@@ -112,6 +112,41 @@ def test_retry_export_report_and_corruption(tmp_path, monkeypatch, record_v3):
     assert not result['valid'] and result['generation_report']['status'] == 'mismatch'
     path.unlink()
     assert not validate_dataset(root)['valid']
+
+
+def test_test_only_export_and_empty_split_validation(tmp_path, monkeypatch, record_v3):
+    _, original = record_v3
+
+    def sample(**kwargs):
+        return Image.new("RGB", (187, 187)), {}, {}
+
+    def annotation(image, annotations, provenance, *, split, sample_id, config_sha256, attempt):
+        result = deepcopy(original)
+        result.update(split=split, sample_id=sample_id, config_sha256=config_sha256)
+        result["provenance"]["attempt"] = attempt
+        result["provenance"]["attempt_seed"] = f"42:{split}:0:{attempt}:scene"
+        return result
+
+    monkeypatch.setattr(generator, "generate_source", sample)
+    monkeypatch.setattr(generator, "build_annotation", annotation)
+    root = tmp_path / "test-only"
+    config = GenerationConfig(train=0, val=0, test=1, progress=False)
+    summary = generator.generate_dataset(root, config)
+    for split in ("train", "val"):
+        assert (root / split).is_dir()
+        assert len(BoardDataset(root, split)) == 0
+        assert summary["splits"][split]["requested_boards"] == 0
+        assert summary["splits"][split]["exported_boards"] == 0
+    report = validate_dataset(root, level="images")
+    assert report["valid"] and report["generation_report"]["status"] == "matched"
+    assert report["splits"]["test"]["annotations_validated"] == 1
+    assert report["splits"]["val"]["statistics"]["supervision"]["visible"]["proportions"]["hidden"] is None
+    assert not any(item["split"] in ("train", "val") for item in report["warnings"])
+    (root / "train").rmdir()
+    assert not validate_dataset(root)["valid"]
+    (root / "train").mkdir()
+    (root / "test" / "000000" / "image.png").unlink()
+    assert not validate_dataset(root)["valid"]
 
 
 def test_destination_safety_and_config_interface(tmp_path):

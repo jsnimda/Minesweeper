@@ -12,6 +12,7 @@ __pycache__/
 /runs/
 /checkpoints/
 /outputs/
+/evaluations/
 *.ckpt
 *.pt
 *.pth
