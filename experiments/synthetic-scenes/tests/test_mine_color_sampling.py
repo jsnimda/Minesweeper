@@ -1,7 +1,7 @@
 """Mine renderer color helpers and geometry."""
 import pytest
 
-from synthetic_scenes.minesweeper.colors import contrast_ratio, mix_rgb
+from synthetic_scenes.color.hex import hex_contrast_ratio, mix_rgb
 from synthetic_scenes.minesweeper.mine_colors import MINE_DECORATIVE_MIX, shaded_mine_colors, flower_petal_edge
 
 MINE_DESIGNS = ('classic', 'circle', 'shaded', 'flower', 'cartoon_bomb')
@@ -12,7 +12,7 @@ def test_decorative_and_structural_derivations():
     assert shaded_mine_colors('#8998a8') == shaded_mine_colors(None)
     assert shaded_mine_colors('#808080')[1][1] == '#808080'
     assert flower_petal_edge('#808080') == '#646464'
-    assert contrast_ratio('#000000', '#ffffff') == 21
+    assert hex_contrast_ratio('#000000', '#ffffff') == 21
 
 def test_circle_legacy_and_independent_glints(monkeypatch):
     pytest.importorskip('skia')

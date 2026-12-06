@@ -26,7 +26,7 @@ def test_public_palette_has_only_primary_and_symbol_colors():
 def test_fixed_surface_formulas(covered, revealed):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper.drawing import mix
-    from synthetic_scenes.minesweeper.colors import relative_luminance
+    from synthetic_scenes.color.hex import hex_relative_luminance
     from synthetic_scenes.minesweeper.renderer import STYLES
     from synthetic_scenes.minesweeper.styles.microsoft import FLAG_TINT_COLOR
 
@@ -60,7 +60,7 @@ def test_fixed_surface_formulas(covered, revealed):
     assert google['covered'] == [covered, mix(covered, '#000000', .08)]
     assert google['revealed'] == [revealed, mix(revealed, '#000000', .08)]
     assert google['boundary'] == mix(google['covered'][1], '#000000', .20)
-    darker = min((covered, revealed), key=relative_luminance)
+    darker = min((covered, revealed), key=hex_relative_luminance)
     edge = mix(darker, '#000000', .25)
     assert resolved['flat']['covered_edge'] == resolved['flat']['revealed_edge'] == edge
     assert resolved['rounded']['gap_background'] == edge

@@ -4,7 +4,7 @@ import math
 
 import skia
 
-from .colors import _mix_encoded as mix
+from ..color.hex import _mix_encoded as mix
 from .fonts import local_font_path, typeface_for
 from .defaults import FONT_DX, FONT_DY, FONT_SX, FONT_SY, NATIVE_FLAG_DEFAULTS, NATIVE_MINE_DEFAULTS
 

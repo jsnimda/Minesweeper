@@ -9,7 +9,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
 from .seeding import sample_attempt_seed
-from synthetic_scenes.minesweeper.colors import relative_luminance, mix_rgb
+from synthetic_scenes.color.hex import hex_relative_luminance, mix_rgb
 from grid_detection.dataset.yolo import YOLO_CLASSES
 from grid_detection.notebook_display import show_table
 
@@ -25,7 +25,7 @@ def color_components(value):
     else: return None
     h, saturation, _ = colorsys.rgb_to_hsv(*rgb)
     encoded = '#' + ''.join(f'{round(v*255):02x}' for v in rgb)
-    return (None if saturation < .05 else h * 360, relative_luminance(encoded))
+    return (None if saturation < .05 else h * 360, hex_relative_luminance(encoded))
 
 
 def color_observations(records):
@@ -70,7 +70,7 @@ def select_color_pairs(observations, limit=24):
     pairs = sorted({(r['covered'], r['revealed']) for r in observations if r.get('covered') and r.get('revealed')})
     negative, positive, equal = [], [], []
     for pair in pairs:
-        delta = relative_luminance(pair[0]) - relative_luminance(pair[1])
+        delta = hex_relative_luminance(pair[0]) - hex_relative_luminance(pair[1])
         (negative if delta < 0 else positive if delta > 0 else equal).append(pair)
     rng = random.Random(42)
     for group in (negative, positive, equal): rng.shuffle(group)

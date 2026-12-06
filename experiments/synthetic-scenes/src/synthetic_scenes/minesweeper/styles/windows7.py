@@ -8,7 +8,7 @@ import math
 
 import skia
 
-from ..colors import relative_luminance
+from ...color.hex import hex_relative_luminance
 from ..defaults import WINDOWS7_COVERED_SHADOW, WINDOWS7_LIGHTING_STYLE
 from ..drawing import color, gradient, mix, rect, rounded_rect
 
@@ -72,7 +72,7 @@ def resolve_palette(override):
 
 def highlight_multiplier(primary: str) -> float:
     """Attenuate white glass highlights according to primary luminance."""
-    return min(1.0, 0.25 + 2.5 * relative_luminance(primary))
+    return min(1.0, 0.25 + 2.5 * hex_relative_luminance(primary))
 
 
 def covered_glass_colors(tone, shadow='#141c37', highlight=1.0):

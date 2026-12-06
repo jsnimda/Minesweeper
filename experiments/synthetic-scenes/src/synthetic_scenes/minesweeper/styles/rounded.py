@@ -2,7 +2,7 @@
 
 from ..defaults import ROUNDED_RADIUS_RATIO
 from ..drawing import color, mix, rounded_rect
-from ..colors import relative_luminance
+from ...color.hex import hex_relative_luminance
 
 CORNER_RADIUS_RATIO = ROUNDED_RADIUS_RATIO
 THEMES = {
@@ -11,7 +11,7 @@ THEMES = {
 
 
 def resolve_palette(override):
-    darker = min((override.covered, override.revealed), key=relative_luminance)
+    darker = min((override.covered, override.revealed), key=hex_relative_luminance)
     return {
         "covered": override.covered,
         "revealed": override.revealed,

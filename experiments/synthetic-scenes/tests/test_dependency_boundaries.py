@@ -8,7 +8,9 @@ ROOT = Path(__file__).resolve().parents[1] / 'src' / 'synthetic_scenes'
 
 def test_board_rendering_does_not_import_sampling():
     paths = [ROOT / 'augmentation.py', ROOT / 'minesweeper' / 'renderer.py',
-             ROOT / 'minesweeper' / 'colors.py', ROOT / 'minesweeper' / 'mine_colors.py',
+             ROOT / 'color' / 'math.py', ROOT / 'color' / 'hex.py',
+             ROOT / 'minesweeper' / 'drawing.py',
+             ROOT / 'minesweeper' / 'mine_colors.py',
              *(ROOT / 'minesweeper' / 'styles').glob('*.py')]
     for path in paths:
         tree = ast.parse(path.read_text(encoding='utf-8'))

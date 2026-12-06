@@ -2,7 +2,7 @@
 
 from ..defaults import FLAT_BORDER_RATIO
 from ..drawing import mix, rect
-from ..colors import relative_luminance
+from ...color.hex import hex_relative_luminance
 
 BORDER_RATIO = FLAT_BORDER_RATIO
 THEMES = {
@@ -11,7 +11,7 @@ THEMES = {
 
 
 def resolve_palette(override):
-    darker = min((override.covered, override.revealed), key=relative_luminance)
+    darker = min((override.covered, override.revealed), key=hex_relative_luminance)
     edge = mix(darker, "#000000", .25)
     return {
         "covered": override.covered,

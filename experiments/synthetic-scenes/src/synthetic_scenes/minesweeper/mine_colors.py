@@ -1,6 +1,6 @@
 """Shared explicit mine colors and existing conventional body references."""
 
-from .colors import mix_rgb
+from ..color.hex import mix_rgb
 
 
 
