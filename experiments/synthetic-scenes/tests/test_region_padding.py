@@ -14,7 +14,8 @@ from synthetic_scenes.schema import GameAppearance
 @pytest.mark.parametrize("value", [.5, .75, 1, 1.5, 2.0])
 def test_valid_padding_scale(value):
     assert GameAppearance(region_padding_scale=value).model_dump()["region_padding_scale"] == value
-    assert GameAppearance().region_padding_scale == 1.0
+    assert GameAppearance().region_padding_scale is None
+    assert GameAppearance(region_padding_scale=None).region_padding_scale is None
 
 
 @pytest.mark.parametrize("value", [.49, 2.01, float("inf"), float("nan"), True, "1", 10**500])
@@ -32,8 +33,11 @@ def test_invalid_padding_scale(value):
 def test_defaults_and_board_independence(style):
     game = generate_game(rows=3, columns=3, mine_count=1, status="new", seed=42)
     base, meta = render_game_region(game, style=style, cell_size=24)
-    default, default_meta = render_game_region(game, style=style, cell_size=24, region_padding_scale=1.0)
+    default, default_meta = render_game_region(game, style=style, cell_size=24, region_padding_scale=None)
     assert base.tobytes() == default.tobytes() and meta == default_meta
+    if style not in ("google", "flat"):
+        nominal, nominal_meta = render_game_region(game, style=style, cell_size=24, region_padding_scale=1.0)
+        assert base.tobytes() == nominal.tobytes() and meta == nominal_meta
     grid, grid_meta = render_board(game, style=style, cell_size=24)
     other, other_meta = render_board(game, style=style, cell_size=24, region_padding_scale=2.0)
     assert grid.tobytes() == other.tobytes() and grid_meta == other_meta
@@ -68,14 +72,53 @@ def test_layout_padding_and_measurement(style, nominal, scale, zoom, request):
 
 
 @pytest.mark.parametrize("style", ["google", "flat"])
+@pytest.mark.parametrize("scale", [.5, 1., 2.])
+@pytest.mark.parametrize("zoom", [.2, 1., 1.25, 2.])
+@pytest.mark.parametrize("columns", [2, 20])
+@pytest.mark.parametrize("background", [None, "#8098af"])
 @pytest.mark.usefixtures("prepared_fonts")
-def test_flush_styles_are_exact_noops(style):
-    game = generate_game(rows=2, columns=2, mine_count=1, status="new", seed=42)
-    images = [render_game_region(game, style=style, cell_size=8, region_padding_scale=value)
-              for value in (.5, 1., 2.)]
-    for image, meta in images[1:]:
-        assert image.tobytes() == images[0][0].tobytes()
-        assert meta == images[0][1]
+def test_exterior_padding_translates_unchanged_content(style, scale, zoom, columns, background):
+    from synthetic_scenes.minesweeper.defaults import REGION_BACKGROUND_DEFAULTS
+
+    game = generate_game(rows=2, columns=columns, mine_count=1, status="new", seed=42)
+    options = dict(style=style, cell_size=16, zoom=zoom, region_background=background, cell_details=True)
+    base, original = render_game_region(game, **options)
+    padded, translated = render_game_region(game, region_padding_scale=scale, **options)
+    pad = max(1, round(12 * scale * max(.25, zoom)))
+    assert padded.size == (base.width + 2 * pad, base.height + 2 * pad)
+    assert padded.size == measure_game_region(2, columns, style, 16, zoom, remaining=1,
+                                               region_padding_scale=scale)
+    assert padded.crop((pad, pad, pad + base.width, pad + base.height)).tobytes() == base.tobytes()
+    assert translated["grid_origin"] == tuple(v + pad for v in original["grid_origin"])
+    for axis in ("x_edges", "y_edges"):
+        assert translated[axis] == [value + pad for value in original[axis]]
+        assert all(type(a) is type(b) for a, b in zip(original[axis], translated[axis]))
+    for name in ("grid", "mine_counter", "timer"):
+        assert translated["boxes"][name] == tuple(v + pad for v in original["boxes"][name])
+    for row, new_row in zip(original["cell_boxes"], translated["cell_boxes"]):
+        for old, new in zip(row, new_row):
+            assert new == tuple(v + pad for v in old)
+    expected = background or REGION_BACKGROUND_DEFAULTS[style]
+    rgb = tuple(bytes.fromhex(expected.lstrip("#")))
+    for bounds in ((0, 0, padded.width, pad), (0, padded.height - pad, padded.width, padded.height),
+                   (0, pad, pad, padded.height - pad),
+                   (padded.width - pad, pad, padded.width, padded.height - pad)):
+        assert padded.crop(bounds).getcolors() == [(padded.crop(bounds).width * padded.crop(bounds).height, rgb)]
+
+
+@pytest.mark.parametrize("style", ["google", "flat"])
+@pytest.mark.usefixtures("prepared_fonts")
+def test_padding_preserves_wide_controls_and_alignment(style):
+    options = dict(remaining=-1234567, elapsed=1234567)
+    base = region_layout((16, 32), style, 16, 1.25, **options)
+    padded = region_layout((16, 32), style, 16, 1.25, region_padding_scale=2., **options)
+    pad = round(12 * 2 * 1.25)
+    assert base["minimum_width"] > 16
+    assert padded["size"] == tuple(v + 2 * pad for v in base["size"])
+    for key in ("mine_counter", "timer", "grid_origin"):
+        assert padded[key] == tuple(v + pad for v in base[key])
+    for key in ("header", "minimum_width", "icon_size", "icon_gap"):
+        assert padded[key] == base[key]
 
 
 @pytest.mark.parametrize("style", STYLES)
@@ -125,7 +168,7 @@ def test_narrow_board_control_capacity(style):
 
 
 @pytest.mark.parametrize("mode", ["grid", "game", "desktop"])
-@pytest.mark.parametrize("style", ["classic", "microsoft", "rounded"])
+@pytest.mark.parametrize("style", ["classic", "microsoft", "google", "flat", "rounded"])
 @pytest.mark.usefixtures("prepared_fonts")
 def test_scene_forwarding_and_desktop_fitting(mode, style):
     request = {"mode": mode, "seed": 7, "windows": [{"type": "minesweeper", "content": {
@@ -245,3 +288,17 @@ def test_desktop_fitting_uses_custom_padding():
         region_x + gx, region_y + gy,
         region_x + gx + physical_cell, region_y + gy + physical_cell,
     )
+
+
+@pytest.mark.parametrize('style', STYLES)
+@pytest.mark.parametrize('override', [{}, {'region_padding_scale': None}, {'region_padding_scale': 1.25}])
+@pytest.mark.usefixtures('prepared_fonts')
+def test_serialized_appearance_preserves_padding_measurement(style, override):
+    appearance = GameAppearance(style=style, cell_size=24, **override)
+    serialized = appearance.model_dump_json(exclude_unset=True)
+    restored = GameAppearance.model_validate_json(serialized).model_dump(exclude_unset=True)
+    assert ('region_padding_scale' in restored) == bool(override)
+    game = generate_game(rows=3, columns=4, mine_count=1, status='new', seed=42)
+    image, _ = render_game_region(game, **restored)
+    assert image.size == measure_game_region(3, 4, style, 24, remaining=1,
+                                              region_padding_scale=restored.get('region_padding_scale'))

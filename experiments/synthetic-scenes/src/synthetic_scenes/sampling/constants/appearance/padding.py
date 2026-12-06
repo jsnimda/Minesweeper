@@ -5,4 +5,4 @@ from synthetic_scenes.minesweeper.geometry import REGION_PADDING_SCALE_RANGE as 
 
 PADDING_VARIATION_PROBABILITY = 0.50
 
-PADDING_ENABLED_STYLES = ("classic", "windows7", "microsoft", "rounded")
+PADDING_ENABLED_STYLES = ("classic", "windows7", "microsoft", "google", "flat", "rounded")

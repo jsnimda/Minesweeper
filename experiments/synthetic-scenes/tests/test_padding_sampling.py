@@ -7,7 +7,7 @@ from synthetic_scenes.minesweeper.renderer import render_board, render_game_regi
 from synthetic_scenes.schema import GameAppearance
 
 
-@pytest.mark.parametrize("style", ["classic", "windows7", "microsoft", "rounded"])
+@pytest.mark.parametrize("style", ["classic", "windows7", "microsoft", "google", "flat", "rounded"])
 
 @pytest.mark.usefixtures("prepared_fonts")
 

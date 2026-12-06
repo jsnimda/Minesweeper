@@ -69,16 +69,20 @@ def measure_grid(rows, columns, style=STYLE, cell_size=CELL_SIZE, zoom=ZOOM, *,
 
 
 def region_layout(grid_size, style, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elapsed=0,
-                  region_padding_scale=REGION_PADDING_SCALE):
+                  region_padding_scale=None):
     """Return the exact panel dimensions and half-open control coordinates."""
     from .regions import STYLES
     validate_style(style)
     validate_zoom(zoom)
-    validate_region_padding_scale(region_padding_scale)
+    if region_padding_scale is not None:
+        validate_region_padding_scale(region_padding_scale)
     # Tiny zooms retain usable controls and avoid zero-sized drawing primitives.
     effective_zoom = max(0.25, zoom)
     if style in ('google', 'flat'):
-        return STYLES[style].layout(grid_size, cell_size, effective_zoom, remaining=remaining, elapsed=elapsed)
+        return STYLES[style].layout(grid_size, cell_size, effective_zoom, remaining=remaining, elapsed=elapsed,
+                                    region_padding_scale=region_padding_scale)
+    if region_padding_scale is None:
+        region_padding_scale = REGION_PADDING_SCALE
     if style == 'classic':
         return STYLES[style].layout(grid_size, cell_size, effective_zoom, remaining=remaining, elapsed=elapsed,
                                     region_padding_scale=region_padding_scale)
@@ -91,7 +95,7 @@ def region_layout(grid_size, style, cell_size, zoom=ZOOM, *, tile_gap=None, rema
 
 def measure_game_region(rows, columns, style=STYLE, cell_size=CELL_SIZE, zoom=ZOOM, *,
                         microsoft_gap_ratio=MICROSOFT_GAP_RATIO, rounded_gap_ratio=ROUNDED_GAP_RATIO, remaining=0, elapsed=0,
-                        region_padding_scale=REGION_PADDING_SCALE):
+                        region_padding_scale=None):
     effective = effective_cell_size(cell_size, zoom)
     grid_size = measure_grid(rows, columns, style, effective, microsoft_gap_ratio=microsoft_gap_ratio,
                              rounded_gap_ratio=rounded_gap_ratio)

@@ -12,7 +12,7 @@ from synthetic_scenes.sampling.policies.appearance.policy import AppearancePolic
 from synthetic_scenes.schema import GameAppearance
 
 
-@pytest.mark.parametrize("style", ["classic", "windows7", "microsoft", "rounded"])
+@pytest.mark.parametrize("style", ["classic", "windows7", "microsoft", "google", "flat", "rounded"])
 def test_supported_styles_and_overrides(style):
     policy = PaddingPolicy(padding_variation_probability=1, region_padding_scale_range=[1.25, 1.25])
     assert policy.region_padding_scale_range == (1.25, 1.25)
@@ -21,7 +21,7 @@ def test_supported_styles_and_overrides(style):
     GameAppearance.model_validate({"style": style, **result})
 
 
-@pytest.mark.parametrize("style", ["google", "flat", "unknown"])
+@pytest.mark.parametrize("style", ["unknown"])
 def test_unsupported_styles_delegate_without_random_draw(style):
     rng = Random(1)
     state = rng.getstate()
@@ -29,20 +29,22 @@ def test_unsupported_styles_delegate_without_random_draw(style):
     assert rng.getstate() == state
 
 
-def test_default_and_zero_probability_delegate():
+@pytest.mark.parametrize("style", padding.PADDING_ENABLED_STYLES)
+def test_default_and_zero_probability_delegate(style):
     rng = Random(4)
     state = rng.getstate()
-    assert sample_padding(rng, style="classic", mode="default", policy=PaddingPolicy()) == {}
+    assert sample_padding(rng, style=style, mode="default", policy=PaddingPolicy()) == {}
     assert rng.getstate() == state
-    assert sample_padding(rng, style="classic", mode="mixed", policy=PaddingPolicy(padding_variation_probability=0)) == {}
+    assert sample_padding(rng, style=style, mode="mixed", policy=PaddingPolicy(padding_variation_probability=0)) == {}
     with pytest.raises(ValueError, match="mode"):
         sample_padding(rng, style="classic", mode="unknown", policy=PaddingPolicy())
 
 
-def test_distributions_and_seeded_reproducibility():
+@pytest.mark.parametrize("style", padding.PADDING_ENABLED_STYLES)
+def test_distributions_and_seeded_reproducibility(style):
     def draw(seed, policy):
         rng = Random(seed)
-        return [sample_padding(rng, style="classic", mode="mixed", policy=policy) for _ in range(6000)]
+        return [sample_padding(rng, style=style, mode="mixed", policy=policy) for _ in range(6000)]
     policy = PaddingPolicy()
     results = draw(47, policy)
     assert results == draw(47, policy)
@@ -62,6 +64,7 @@ def test_distributions_and_seeded_reproducibility():
     {"padding_variation_probability": True}, {"padding_variation_probability": -0.1},
     {"padding_variation_probability": 1.1}, {"padding_variation_probability": float("nan")}, {"region_padding_scale_range": (2, .5)},
     {"region_padding_scale_range": (.49, 1)}, {"region_padding_scale_range": (1, 2.01)},
+    {"region_padding_scale_range": (None, 1)}, {"region_padding_scale_range": (1, None)},
     {"region_padding_scale_range": (float("nan"), 1)}, {"region_padding_scale_range": (True, 1)},
     {"region_padding_scale_range": [1]}, {"region_padding_scale_range": "bad"},
 ])

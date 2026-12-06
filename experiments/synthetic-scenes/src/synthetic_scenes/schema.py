@@ -98,12 +98,12 @@ class WallpaperSpec(SceneModel):
 class GameAppearance(SceneModel):
     style: GameStyle = defaults.STYLE
     region_background: RGB | None = None
-    region_padding_scale: StrictFloat = defaults.REGION_PADDING_SCALE
+    region_padding_scale: StrictFloat | None = None
 
     @field_validator("region_padding_scale", mode="before")
     @classmethod
     def check_region_padding_scale(cls, value):
-        return validate_region_padding_scale(value)
+        return None if value is None else validate_region_padding_scale(value)
 
     theme: StrictStr = defaults.THEME
     cell_size: Annotated[StrictInt, Field(ge=8)] = defaults.CELL_SIZE

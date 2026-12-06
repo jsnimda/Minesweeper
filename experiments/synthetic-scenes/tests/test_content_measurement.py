@@ -184,3 +184,52 @@ def test_game_region_translates_grid_annotations_without_changing_types(style, c
         assert "cell_boxes" not in region
         assert "x_edges" not in region
         assert "y_edges" not in region
+
+
+@pytest.mark.parametrize('style', ['google', 'flat'])
+@pytest.mark.usefixtures('prepared_fonts')
+def test_fitting_includes_exterior_padding(style):
+    spec = content(style)
+    spec['appearance']['region_padding_scale'] = 2.0
+    spec['appearance']['cell_size'] = 48
+    target = render.measure_content(spec, 24, 'game')
+    budget = {'max_dimension': max(target), 'max_pixels': target[0] * target[1]}
+    expected = max(cell for cell in range(8, 49)
+                   if (lambda size: max(size) <= budget['max_dimension']
+                       and size[0] * size[1] <= budget['max_pixels'])(
+                           render.measure_content(spec, cell, 'game')))
+    render.fit_standalone(spec, 'game', budget, 8)
+    assert spec['appearance']['cell_size'] == expected < 48
+    image, _ = render_game_region(render.game_from_content(spec), **spec['appearance'])
+    assert image.size == render.measure_content(spec, expected, 'game')
+
+    # Give the unpadded requested window an exact work area. The padded
+    # window must shrink, while its minimum-size counterpart still fits.
+    desktop = {'shell': 'taskbar', 'style': 'modern', 'color_scheme': 'light',
+               'show_taskbar': False}
+    spec['appearance']['cell_size'] = 48
+    unpadded = deepcopy(spec)
+    del unpadded['appearance']['region_padding_scale']
+    game = render.game_from_content(spec)
+    scale = 1.25
+    def window_for(request, cell):
+        content_size = render.measure_content(request, cell, 'game', remaining=render._counter(game),
+                                              elapsed=game['elapsed_seconds'], display_scale=scale)
+        return render.window_size(content_size, style='modern', scale=scale)
+
+    work_size = window_for(unpadded, 48)
+    padded_requested = window_for(spec, 48)
+    padded_minimum = window_for(spec, 12)
+    assert all(a <= b for a, b in zip(padded_minimum, work_size))
+    assert any(a > b for a, b in zip(padded_requested, work_size))
+    assert render._work_area(work_size, desktop, scale) == (0, 0, *work_size)
+    plain_plan = render.plan_game_windows([(0, unpadded)], work_size, desktop, 5, scale,
+                                          generated_games={0: game})
+    assert plain_plan[0]['cell_size'] == 48
+    plan = render.plan_game_windows([(0, spec)], work_size, desktop, 5, scale,
+                                    generated_games={0: game})
+    cell = plan[0]['cell_size']
+    assert 12 <= cell < 48
+    x, y, right, bottom = plan[0]['box']
+    assert (right - x, bottom - y) == window_for(spec, cell)
+    assert 0 <= x < right <= work_size[0] and 0 <= y < bottom <= work_size[1]

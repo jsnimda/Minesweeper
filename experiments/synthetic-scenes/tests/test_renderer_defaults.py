@@ -18,7 +18,7 @@ def test_schema_and_renderer_share_appearance_defaults():
     assert defaults.WINDOWS7_COVERED_SHADOW is True
     parameters = signature(render_board).parameters
     for name in (
-        'region_padding_scale', 'boundary_ratio', 'google_boundary_mode',
+        'boundary_ratio', 'google_boundary_mode',
         'classic_bevel_ratio', 'classic_border_ratio', 'classic_border_orientation',
         'windows7_covered_shadow', 'windows7_lighting_style', 'microsoft_gap_ratio',
         'microsoft_elevation', 'microsoft_elevation_ratio', 'flat_border_ratio',
@@ -32,8 +32,10 @@ def test_geometry_and_style_signatures_share_defaults():
         parameters = signature(function).parameters
         assert parameters['microsoft_gap_ratio'].default == defaults.MICROSOFT_GAP_RATIO
         assert parameters['rounded_gap_ratio'].default == defaults.ROUNDED_GAP_RATIO
-    for function in (region_layout, measure_game_region, render_game_region,
-                     classic.layout, microsoft.layout, rounded.layout, windows7.layout):
+    assert GameAppearance.model_fields["region_padding_scale"].default is None
+    for function in (render_board, region_layout, measure_game_region, render_game_region):
+        assert signature(function).parameters["region_padding_scale"].default is None
+    for function in (classic.layout, microsoft.layout, rounded.layout, windows7.layout):
         assert signature(function).parameters['region_padding_scale'].default == defaults.REGION_PADDING_SCALE
     for function, field, expected in (
         (classic_style.draw_surface, 'bevel_ratio', defaults.CLASSIC_BEVEL_RATIO),

@@ -16,7 +16,7 @@ def _timer_text(elapsed):
     return str(max(0, int(elapsed))).zfill(3)
 
 
-def layout(grid_size, cell_size, zoom=ZOOM, *, remaining=0, elapsed=0):
+def layout(grid_size, cell_size, zoom=ZOOM, *, remaining=0, elapsed=0, region_padding_scale=None):
     gw, gh = grid_size
     header = scaled_measurement(36, zoom)
     padding = scaled_measurement(12, zoom)
@@ -36,12 +36,14 @@ def layout(grid_size, cell_size, zoom=ZOOM, *, remaining=0, elapsed=0):
     width = max(gw, minimum_width)
     y = (header - icon_size) // 2
     gx = (width - gw) // 2
+    outer = 0 if region_padding_scale is None else scaled_measurement(12 * region_padding_scale, zoom)
     return {
-        "size": (width, header + gh), "grid_origin": (gx, header),
+        "size": (width + 2 * outer, header + gh + 2 * outer),
+        "grid_origin": (gx + outer, header + outer),
         "header": header, "minimum_width": minimum_width, "zoom": zoom,
         "icon_size": icon_size, "icon_gap": icon_gap, "separation": separation,
-        "mine_counter": box(padding, y, counter_width, icon_size),
-        "timer": box(width - padding - timer_width, y, timer_width, icon_size),
+        "mine_counter": box(padding + outer, y + outer, counter_width, icon_size),
+        "timer": box(width - padding - timer_width + outer, y + outer, timer_width, icon_size),
     }
 
 
