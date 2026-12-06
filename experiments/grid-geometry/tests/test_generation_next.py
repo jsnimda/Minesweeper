@@ -191,3 +191,39 @@ def test_negative_export_and_validation(monkeypatch, tmp_path, objective):
     sample = PhaseDataset(root, 'train').load_sample(0)
     assert sample.metadata['objective'] == objective and sample.occupancy_mask.all()
     assert not sample.targets.any() and not sample.phase_mask.any()
+
+
+def test_evaluation_only_generation_preserves_empty_split_statistics(monkeypatch, tmp_path):
+    from grid_geometry.dataset.validation import validate_dataset
+
+    monkeypatch.setattr(generator, '_generate_one', fake_worker)
+    root = tmp_path / 'evaluation_only'
+    settings = config(train=0, val=0, test=1, seed=44)
+    result = generator.generate_dataset(root, settings)
+    assert all((root / split).is_dir() for split in ('train', 'val', 'test'))
+    assert result['splits']['train']['samples'] == result['splits']['val']['samples'] == 0
+    assert result['splits']['test']['samples'] == 1
+    for split in ('train', 'val'):
+        assert result['attempts']['splits'][split]['attempted'] == 0
+        assert result['attempts']['splits'][split]['acceptance_rate'] is None
+        assert result['accepted']['splits'][split]['totals']['images'] == 0
+    assert validate_dataset(root)['split_counts'] == {'train': 0, 'val': 0, 'test': 1}
+    with pytest.raises(ValueError, match='nonempty train, val and test'):
+        validate_training_dataset(root)
+    with pytest.raises(FileExistsError):
+        generator.generate_dataset(root, settings)
+
+
+def test_notebook_evaluation_only_preset_and_saved_preview_seed():
+    import ast
+    notebook = json.loads((Path(__file__).resolve().parents[1] / 'notebooks' / '03_dataset_v2.ipynb').read_text())
+    cells = [''.join(cell['source']) for cell in notebook['cells'] if cell['cell_type'] == 'code']
+    tree = ast.parse(next(cell for cell in cells if 'PRESETS = {' in cell))
+    presets = next(ast.literal_eval(node.value) for node in tree.body
+                   if isinstance(node, ast.Assign) and len(node.targets) == 1
+                   and isinstance(node.targets[0], ast.Name) and node.targets[0].id == 'PRESETS')
+    assert presets['evaluation_only'] == {'train': 0, 'val': 0, 'test': 1000, 'seed': 44}
+    assert presets['smoke']['seed'] == 42
+    assert presets['development']['seed'] == 43
+    assert any('random.Random(metadata["seed"])' in cell for cell in cells)
+    assert any('validate_dataset(destination)' in cell for cell in cells)

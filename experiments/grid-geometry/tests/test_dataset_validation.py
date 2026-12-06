@@ -121,3 +121,33 @@ def test_cross_split_board_isolation(dataset):
     write_records(dataset, records)
     with pytest.raises(ValueError, match='identity overlap'):
         validate_training_dataset(dataset)
+
+
+def test_evaluation_only_integrity_and_training_readiness(dataset):
+    from grid_geometry.dataset.validation import validate_dataset
+
+    config_path = dataset / 'config.json'
+    config = json.loads(config_path.read_text())
+    for split in ('train', 'val'):
+        config[split] = 0
+        for path in (dataset / split).iterdir():
+            path.unlink()
+    config_path.write_text(json.dumps(config))
+    records = [json.loads(line) for line in (dataset / 'manifest.jsonl').read_text().splitlines()]
+    write_records(dataset, [r for r in records if r['split'] == 'test'])
+    (dataset / 'statistics.json').write_text(json.dumps({'accepted': {'overall': {'totals': {'images': 1}}}}))
+    assert validate_dataset(dataset)['split_counts'] == {'train': 0, 'val': 0, 'test': 1}
+    with pytest.raises(ValueError, match='nonempty train, val and test'):
+        validate_training_dataset(dataset)
+    (dataset / 'val').rmdir()
+    with pytest.raises(ValueError, match='missing required split'):
+        validate_dataset(dataset)
+
+
+def test_unexpectedly_empty_split_fails_integrity(dataset):
+    from grid_geometry.dataset.validation import validate_dataset
+
+    for path in (dataset / 'val').iterdir():
+        path.unlink()
+    with pytest.raises(ValueError, match='sample count'):
+        validate_dataset(dataset)

@@ -126,35 +126,111 @@ def test_missing_checkpoint_and_dataset_config(saved_run):
         runs.load_saved_run(root_dir, "run")
 
 
+def configure_v2_evaluation(saved_run, monkeypatch):
+    from grid_geometry.phase.architectures import V2_MODEL_ID
+
+    _, _, _, last, best = saved_run
+    parameters = {"max_relative_distance": 23}
+    for state in (last, best):
+        state["model_id"] = V2_MODEL_ID
+        state["architecture_parameters"] = dict(parameters)
+    last["config"].update(architecture=V2_MODEL_ID, architecture_parameters=dict(parameters))
+    monkeypatch.setattr(runs, "validate_saved_dataset", lambda path: {
+        "input_size": [384, 384],
+        "occupancy_target_mode": "pixel_coverage",
+    })
+    monkeypatch.setattr(runs, "validate_dataset", lambda path: {
+        "split_counts": {"train": 0, "val": 0, "test": 1},
+    })
+
+
 @pytest.mark.parametrize("checkpoint", ["best", "last"])
 def test_independent_evaluation_dataset(saved_run, monkeypatch, checkpoint):
     from grid_geometry.phase import architectures
+
+    configure_v2_evaluation(saved_run, monkeypatch)
     root_dir, root, _, last, best = saved_run
     selected_root = root.parent / "independent"
     selected_root.mkdir()
     last["config"]["dataset_root"] = str(root / "no-longer-present")
-    monkeypatch.setattr(architectures, "load_checkpoint_model", lambda state: "strict model")
-    monkeypatch.setattr("grid_geometry.dataset.loader.PhaseDataset", lambda *args, **kwargs: object())
+    selected = best if checkpoint == "best" else last
+    selected["model"] = {"saved": "weights"}
+    calls = []
+    class Model:
+        def load_state_dict(self, state, *, strict):
+            calls.append((state, strict))
+    monkeypatch.setattr(architectures, "create_model", lambda name, parameters: calls.append((name, parameters)) or Model())
     monkeypatch.setattr(runs, "dataset_identity", lambda path: "independent identity")
     run = runs.load_evaluation_run(root_dir, "run", selected_root, checkpoint)
     assert run.dataset_root == selected_root.resolve()
-    assert run.selected_state is (best if checkpoint == "best" else last)
+    assert run.selected_state is selected
     assert run.training_dataset_identity == "identity"
     assert run.evaluation_dataset_identity == "independent identity"
     assert run.checkpoint_path.name == checkpoint + ".pt"
+    assert calls == [("PhaseGridUNetV2", {"max_relative_distance": 23}), ({"saved": "weights"}, True)]
 
 
-def test_evaluation_rejects_bad_size_and_v2(saved_run, monkeypatch):
+def test_evaluation_rejects_original_model(saved_run):
+    root_dir, root, _, _, _ = saved_run
+    with pytest.raises(ValueError, match="requires PhaseGridUNetV2"):
+        runs.load_evaluation_run(root_dir, "run", root)
+
+
+@pytest.mark.parametrize("config,match", [
+    ({"input_size": [256, 256], "occupancy_target_mode": "pixel_coverage"}, "384"),
+    ({"input_size": [384, 384], "occupancy_target_mode": "smooth"}, "pixel_coverage"),
+    ({"input_size": [384, 384]}, "pixel_coverage"),
+])
+def test_evaluation_rejects_incompatible_dataset(saved_run, monkeypatch, config, match):
     from grid_geometry.phase import architectures
-    root_dir, root, _, last, best = saved_run
+
+    configure_v2_evaluation(saved_run, monkeypatch)
+    root_dir, root, _, _, _ = saved_run
     monkeypatch.setattr(architectures, "load_checkpoint_model", lambda state: object())
-    monkeypatch.setattr(runs, "validate_saved_dataset", lambda path: {"input_size": [256, 256]})
-    with pytest.raises(ValueError, match="384"):
+    monkeypatch.setattr(runs, "validate_saved_dataset", lambda path: config)
+    with pytest.raises(ValueError, match=match):
         runs.load_evaluation_run(root_dir, "run", root)
-    for state in (last, best):
-        state["model_id"] = "PhaseGridUNetV2"
-        state["architecture_parameters"] = {"max_relative_distance": 47}
-    last["config"]["architecture"] = "PhaseGridUNetV2"
-    last["config"]["architecture_parameters"] = {"max_relative_distance": 47}
-    with pytest.raises(ValueError, match="PhaseGridUNetV2"):
+
+
+def test_evaluation_requires_an_available_split(saved_run, monkeypatch):
+    from grid_geometry.phase import architectures
+
+    configure_v2_evaluation(saved_run, monkeypatch)
+    root_dir, root, _, _, _ = saved_run
+    monkeypatch.setattr(architectures, "load_checkpoint_model", lambda state: object())
+    monkeypatch.setattr(runs, "validate_dataset", lambda path: {"split_counts": {"train": 0, "val": 0, "test": 0}})
+    with pytest.raises(ValueError, match="no nonempty validation or test"):
         runs.load_evaluation_run(root_dir, "run", root)
+
+
+def test_v2_evaluation_rejects_incompatible_representation(saved_run, monkeypatch):
+    configure_v2_evaluation(saved_run, monkeypatch)
+    root_dir, root, _, _, best = saved_run
+    best["representation_id"] = "incompatible"
+    with pytest.raises(ValueError, match="representation"):
+        runs.load_evaluation_run(root_dir, "run", root)
+
+
+def test_v2_evaluation_propagates_strict_state_loading_errors(saved_run, monkeypatch):
+    from grid_geometry.phase import architectures
+
+    configure_v2_evaluation(saved_run, monkeypatch)
+    root_dir, root, _, _, best = saved_run
+    best["model"] = {"unexpected": "weights"}
+    class Model:
+        def load_state_dict(self, state, *, strict):
+            assert strict is True
+            raise RuntimeError("incompatible state")
+    monkeypatch.setattr(architectures, "create_model", lambda *args: Model())
+    with pytest.raises(RuntimeError, match="incompatible state"):
+        runs.load_evaluation_run(root_dir, "run", root)
+
+
+def test_standalone_v2_notebook_preset_names():
+    notebook = json.loads((Path(__file__).resolve().parents[1] / 'notebooks' / '05_evaluate.ipynb').read_text())
+    sources = [''.join(cell['source']) for cell in notebook['cells']]
+    config = next(source for source in sources if 'EVALUATION_NAME =' in source)
+    assert 'PRESET = "smoke"' in config
+    assert 'RUN_NAME = f"{PRESET}_v2"' in config
+    assert 'DATASET_NAME = f"{PRESET}_pixel_coverage"' in config
+    assert any('evaluation_only_pixel_coverage' in source for source in sources)

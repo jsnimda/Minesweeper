@@ -52,7 +52,9 @@ def plot_matrices(matrices, row_labels, column_labels, title):
     import numpy as np
     import matplotlib.pyplot as plt
 
-    fig, axes = plt.subplots(1, 2, figsize=(9, 3.5), squeeze=False)
+    if not matrices:
+        raise ValueError("at least one matrix is required")
+    fig, axes = plt.subplots(1, len(matrices), figsize=(4.5 * len(matrices), 3.5), squeeze=False)
     for ax, (split, counts) in zip(axes[0], matrices.items()):
         values = np.array(counts, dtype=int)
         totals = values.sum(axis=1)

@@ -34,17 +34,21 @@ def read_completed(destination, expected, required):
         raise ValueError(f"Incomplete, legacy, or incompatible evaluation at {destination}. {hint}") from error
 
 
-def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, checkpoint_path=None):
-    """Evaluate or reuse both saved splits for a loaded training run."""
+def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, checkpoint_path=None, splits=("val", "test")):
+    """Evaluate or reuse the requested nonempty splits for a loaded run."""
+    splits = tuple(splits)
+    if not splits or len(set(splits)) != len(splits) or any(s not in ("val", "test") for s in splits):
+        raise ValueError("splits must contain distinct validation or test splits")
     best_path, saved_root = checkpoint_path or run.best_path, run.dataset_root
     if limit is not None and (type(limit) is not int or limit <= 0):
         raise ValueError("limit must be positive or None")
     evaluation_root = Path(evaluation_root) if evaluation_root is not None else run.directory / "evaluation"
     if evaluation_root != run.directory / "evaluation" and evaluation_root.exists():
-        if any(not (evaluation_root / split).is_dir() for split in ("val", "test")):
+        if (any(not (evaluation_root / split).is_dir() for split in splits)
+                or any((evaluation_root / split).exists() for split in ("val", "test") if split not in splits)):
             raise ValueError(f"Incomplete evaluation at {evaluation_root}; preserve it and choose a different evaluation name")
     reports = {}
-    for split in ("val", "test"):
+    for split in splits:
         destination = evaluation_root / split
         expected = {"schema": 3, "checkpoint_sha256": file_hash(best_path),
                     "dataset_root": str(saved_root), "dataset_identity": dataset_identity(saved_root),

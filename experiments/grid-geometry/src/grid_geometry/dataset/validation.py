@@ -49,15 +49,13 @@ def validate_saved_dataset(root):
     return metadata
 
 
-def validate_training_dataset(root):
-    """Inspect samples and check manifest metadata and saved generation statistics."""
+def validate_dataset(root):
+    """Validate a completed dataset, including intentionally empty splits."""
     destination = Path(root)
     metadata = validate_saved_dataset(destination)
     if tuple(metadata["input_size"]) != (384, 384):
         raise ValueError("This workflow requires the model-compatible 384 x 384 input size")
     verification = inspect_dataset(destination)
-    if any(verification["split_counts"][split] == 0 for split in SPLITS):
-        raise ValueError("The complete workflow requires nonempty train, val and test splits")
     statistics = json.loads((destination / "statistics.json").read_text())
     with (destination / "manifest.jsonl").open() as manifest:
         records = [json.loads(line) for line in manifest if line.strip()]
@@ -227,3 +225,11 @@ def _validate_new_record(record, config):
         value = record.get(key)
         if value is not None and (type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1):
             raise ValueError(f'invalid {key}')
+
+
+def validate_training_dataset(root):
+    """Require full integrity and nonempty splits for training."""
+    verification = validate_dataset(root)
+    if any(verification["split_counts"][split] == 0 for split in SPLITS):
+        raise ValueError("The complete workflow requires nonempty train, val and test splits")
+    return verification

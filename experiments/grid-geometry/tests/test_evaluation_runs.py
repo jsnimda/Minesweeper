@@ -132,3 +132,26 @@ def test_named_incomplete_evaluation_is_preserved(evaluation_run, tmp_path):
     with pytest.raises(ValueError, match="different evaluation name"):
         evaluation_runs.evaluate_run(run, device="cpu", evaluation_root=destination)
     assert calls == []
+
+
+def test_named_test_only_evaluation_reuse(evaluation_run, tmp_path):
+    run, calls = evaluation_run
+    run.training_dataset_identity = "training identity"
+    destination = tmp_path / "evaluations" / "test_only"
+    first = evaluation_runs.evaluate_run(run, device="cpu", evaluation_root=destination, splits=("test",))
+    assert list(first) == ["test"]
+    assert calls == ["test"]
+    assert not (destination / "val").exists()
+    assert evaluation_runs.evaluate_run(run, device="cpu", evaluation_root=destination, splits=("test",)) == first
+    assert calls == ["test"]
+    with pytest.raises(ValueError, match="different evaluation name"):
+        evaluation_runs.evaluate_run(run, device="cpu", evaluation_root=destination)
+    assert calls == ["test"]
+
+
+@pytest.mark.parametrize("splits", [(), ("train",), ("test", "test")])
+def test_invalid_evaluation_splits(evaluation_run, splits):
+    run, calls = evaluation_run
+    with pytest.raises(ValueError, match="splits"):
+        evaluation_runs.evaluate_run(run, device="cpu", splits=splits)
+    assert calls == []

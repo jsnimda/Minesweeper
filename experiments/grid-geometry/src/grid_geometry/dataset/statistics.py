@@ -50,7 +50,9 @@ class _Summary:
             if 'pitch' in name: return 'pitch'
             if 'fraction' in name: return 'fraction'
             return 'scale'
-        return {'totals': dict(self.totals), 'categories': {k: dict(v) for k, v in self.categories.items()},
+        totals = dict(self.totals)
+        totals.setdefault('images', 0)
+        return {'totals': totals, 'categories': {k: dict(v) for k, v in self.categories.items()},
                 'numeric': {k: numeric_summary(v, BINS[kind(k)]) for k, v in self.values.items()},
                 'appearance': self.appearance.result()}
 

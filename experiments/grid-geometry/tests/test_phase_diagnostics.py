@@ -36,3 +36,19 @@ def test_group_denominators_and_missing_metadata():
     assert item["samples"] == 3
     assert item["counts"]["Local lattice recall"] == (1, 2)
     assert item["counts"]["Complete board recall"] == (1, 1)
+
+
+def test_notebook_handles_test_only_reports_and_unavailable_diagnostics():
+    import json
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / 'notebooks' / '05_evaluate.ipynb'
+    notebook = json.loads(path.read_text())
+    cells = [''.join(cell['source']) for cell in notebook['cells'] if cell['cell_type'] == 'code']
+    evaluation = next(cell for cell in cells if 'reports = evaluate_run(' in cell)
+    diagnostic = next(cell for cell in cells if 'gallery = DiagnosticGallery(' in cell)
+    assert 'splits=splits_to_compare' in evaluation
+    assert 'DIAGNOSTIC_SPLIT not in splits_to_compare' in evaluation
+    assert 'DIAGNOSTIC_SPLIT not in reports' in diagnostic
+    assert 'reports[DIAGNOSTIC_SPLIT]["records"]' in diagnostic
+    assert all('reports["val"]' not in cell for cell in cells)

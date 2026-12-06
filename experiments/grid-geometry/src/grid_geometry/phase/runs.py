@@ -6,7 +6,7 @@ from pathlib import Path
 
 import torch
 
-from ..dataset.validation import validate_saved_dataset, validate_training_dataset
+from ..dataset.validation import validate_dataset, validate_saved_dataset, validate_training_dataset
 from .architectures import checkpoint_spec
 from .train import Config, dataset_identity
 
@@ -109,10 +109,8 @@ def load_saved_run(runs_dir, run_name):
 
 
 def load_evaluation_run(runs_dir, run_name, dataset_root, checkpoint="best"):
-    """Load a selected original-model checkpoint against an independent dataset."""
-    from ..dataset.loader import PhaseDataset
-    from .architectures import load_checkpoint_model
-    from .model import MODEL_ID
+    """Load a V2 checkpoint against an independent pixel-coverage dataset."""
+    from .architectures import V2_MODEL_ID, load_checkpoint_model
 
     _directory_name(run_name, "run")
     if checkpoint not in ("best", "last"):
@@ -135,15 +133,18 @@ def load_evaluation_run(runs_dir, run_name, dataset_root, checkpoint="best"):
     spec = checkpoint_spec(state)
     if checkpoint_spec(selected) != spec:
         raise ValueError("Selected and last checkpoints have different architectures")
-    if spec[0] != MODEL_ID:
-        raise ValueError("Standalone evaluation requires PhaseGridUNet; PhaseGridUNetV2 is unsupported")
+    if spec[0] != V2_MODEL_ID:
+        raise ValueError("Standalone evaluation requires PhaseGridUNetV2")
     model = load_checkpoint_model(selected)
     root = Path(dataset_root).resolve()
     dataset_config = validate_saved_dataset(root)
     if tuple(dataset_config.get("input_size", ())) != (384, 384):
         raise ValueError("This workflow requires the model-compatible 384 x 384 input size")
-    for split in ("val", "test"):
-        PhaseDataset(root, split, require_nonempty=True)
+    if dataset_config.get("occupancy_target_mode") != "pixel_coverage":
+        raise ValueError("Standalone V2 evaluation requires pixel_coverage occupancy targets")
+    verification = validate_dataset(root)
+    if not any(verification["split_counts"][split] for split in ("val", "test")):
+        raise ValueError("Evaluation dataset has no nonempty validation or test split")
     return SavedEvaluationRun(directory, last_path, best_path, selected_path, state, selected,
                               config, root, dataset_config, identity, dataset_identity(root), model)
 

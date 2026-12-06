@@ -49,3 +49,15 @@ def test_occupancy_confusion_uses_mask_and_inclusive_threshold():
     assert occupancy_matrix({'target_metrics': result}) == [[1, 1], [1, 1]]
     assert result['all']['occupancy_pixels'] == 4
     assert result['all']['iou'] == 1 / 3
+
+
+def test_single_split_matrix_plot(monkeypatch):
+    import matplotlib.pyplot as plt
+    from grid_geometry.phase.reporting import plot_matrices
+
+    shown = []
+    monkeypatch.setattr(plt, 'show', lambda: shown.append(True))
+    plot_matrices({'Test': [[1, 0], [0, 1]]}, ('A', 'B'), ('A', 'B'), 'Test')
+    assert shown == [True]
+    assert len(plt.gcf().axes) == 1
+    plt.close('all')
