@@ -1,8 +1,9 @@
+from dataclasses import replace
 import json
 
 import pytest
 
-from cell_recognition.dataset.sampling_config import SourceLimits, preset
+from cell_recognition.dataset.sampling_config import SourceLimits
 from cell_recognition.dataset.schema import config_fingerprint, validate_annotation, validate_manifest
 
 
@@ -131,9 +132,9 @@ def test_manifest_rejects_reordered_classes(records):
         validate_manifest(manifest)
 
 
-def test_manifest_resource_limits_apply_to_native_and_final_canvases(records):
+def test_manifest_resource_limits_apply_to_native_and_final_canvases(records, historical_config):
     manifest, annotation = records
-    config = preset("smoke", limits=SourceLimits(max_width=186))
+    config = replace(historical_config, limits=SourceLimits(max_width=186))
     manifest.update(sampling_config=config.to_dict(), config_sha256=config_fingerprint(config))
     annotation["config_sha256"] = manifest["config_sha256"]
     with pytest.raises(ValueError, match="exceeds source limits"):

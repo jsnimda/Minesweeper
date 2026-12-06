@@ -1,18 +1,27 @@
 from copy import deepcopy
+from dataclasses import replace
+from pathlib import Path
 import json
 
 import numpy as np
 from PIL import Image
 import pytest
 
-from cell_recognition.dataset.sampling_config import preset
+from cell_recognition.dataset.sampling_config import SamplingConfig
 from cell_recognition.dataset.schema import EVALUATION_POLICY, LEGACY_EXPORT_SCHEMA_VERSION, config_fingerprint, label_contract
 from cell_recognition.labels import encode_cell_targets
 
 
 @pytest.fixture
-def records(set_targets):
-    config = preset("smoke")
+def historical_config():
+    """Schema 2 policy saved by the historical smoke_shared_v2 dataset."""
+    path = Path(__file__).parent / "fixtures" / "schema2_sampling.json"
+    return SamplingConfig.from_dict(json.loads(path.read_text(encoding="utf-8")))
+
+
+@pytest.fixture
+def records(set_targets, historical_config):
+    config = historical_config
     digest = config_fingerprint(config)
     manifest = {
         "schema_version": LEGACY_EXPORT_SCHEMA_VERSION,
@@ -78,9 +87,9 @@ def set_targets():
 
 
 @pytest.fixture
-def completed_dataset(tmp_path, records, set_targets):
+def completed_dataset(tmp_path, records, set_targets, historical_config):
     manifest, first = records
-    config = preset("smoke", train=2, val=0, test=0)
+    config = replace(historical_config, train=2, val=0, test=0)
     digest = config_fingerprint(config)
     manifest.update(sampling_config=config.to_dict(), config_sha256=digest)
     first["config_sha256"] = digest
@@ -120,22 +129,3 @@ def completed_dataset(tmp_path, records, set_targets):
         (sample / "annotation.json").write_text(json.dumps(annotation), encoding="utf-8")
         images[sample_id] = rgb
     return tmp_path, manifest, first, images
-
-
-@pytest.fixture
-def font_faces():
-    """Provide face availability for sampling-only tests."""
-    from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
-    return {
-        family: (False, True)
-        for categories in FONT_FAMILIES.values()
-        for families in categories.values()
-        for family in families
-    }
-
-
-@pytest.fixture(scope="session")
-def prepared_fonts():
-    """Prepare real fonts for tests that render sampled boards."""
-    from synthetic_scenes.assets.fonts.google import download
-    download()

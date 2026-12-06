@@ -35,8 +35,9 @@ from ..labels import (
     CONTENT_CLASSES, SURFACE_CLASSES, SURFACE_IGNORE_INDEX, VISIBLE_CLASSES,
     encode_cell_targets,
 )
+from .constants import SPLITS
 from .sampling_config import (
-    BOARD_RANGES, PROGRESS_RANGES, SPLITS, STATUSES,
+    BOARD_RANGES, PROGRESS_RANGES, STATUSES,
     TARGET_NUMBERS, THEMES, LEGACY_STYLES, LegacySamplingConfig, SamplingConfig,
 )
 

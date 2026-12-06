@@ -6,7 +6,7 @@ from synthetic_scenes.sampling_next.policy import SamplingPolicy
 from synthetic_scenes.sampling_next.policies.board import BoardPolicy
 from synthetic_scenes.sampling_next.policies.gameplay import GameplayPolicy
 
-from .sampling_config import PRESETS, SPLITS
+from .constants import PRESETS, SPLITS
 
 
 def default_sampling_policy() -> SamplingPolicy:

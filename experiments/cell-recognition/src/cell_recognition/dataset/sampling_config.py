@@ -1,27 +1,11 @@
-"""Requested sampling policy for complete synthetic boards.
-
-Draw row and column counts independently and uniformly within their selected
-inclusive ranges. Choose a final nominal lattice pitch uniformly from the
-selected inclusive integer bin. Use the renderer's internal tile-repeat
-pitch (including gaps), then a uniform whole-image scale where needed. Use
-actual integer raster sizes to transform edge coordinates and check final
-pitch on both axes. Raster rounding can differ by axis; this is distinct
-from fitting a board by intentional stretching.
-
-Measure actual native and final canvases before allocating them. Reject
-infeasible attempts and redraw, with a bounded attempt budget. Report
-attempted, rejected and accepted distributions: the accepted mix is
-conditioned on feasibility. Traverse categories in their declared constant
-order when sampling so reordering JSON keys cannot change a seeded run.
-"""
+"""Read and validate historical schema 1 and 2 sampling snapshots."""
 
 from collections.abc import Mapping
 from copy import deepcopy
-from dataclasses import InitVar, asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields
 import math
 
 
-SPLITS = ("train", "val", "test")
 LEGACY_STYLES = ("classic", "windows7", "microsoft", "google")
 STYLES = (*LEGACY_STYLES, "flat", "rounded")
 THEMES = {
@@ -49,8 +33,7 @@ PITCH_BINS = (
     (32, 47, .20), (48, 64, .15), (65, 128, .05),
 )
 PROGRESS_RANGES = {"early": (.01, .20), "middle": (.20, .60), "late": (.60, .95)}
-PRESETS = {"smoke": (40, 12, 12), "development": (4000, 500, 500),
-           "extended": (20000, 2500, 2500)}
+
 
 
 def _probability(value):
@@ -114,19 +97,7 @@ class StrongPaletteConfig:
 
 @dataclass(frozen=True)
 class BoardSamplingConfig:
-    """Board sampling settings shared by all presets.
-
-    The target fraction is unconditional. Allocate it across non-new statuses
-    with probability fraction / (1 - P(new)), without changing status weights.
-    If all boards are new, the only permitted target fraction is zero.
-    Active progress uses half-open bins, with the final upper endpoint included.
-    Lost progress is sampled separately. Both are renderer request parameters.
-    A mine density draw becomes a rounded integer mine count with at least
-    one mine and one safe cell. Reject infeasible targeted requests.
-
-    Request markers only on configured active/lost boards. Reject and record
-    infeasible counts instead of silently dropping or reducing a request.
-    """
+    """Validate board settings recorded in historical snapshots."""
 
     train: int = 40
     val: int = 12
@@ -262,28 +233,20 @@ class LegacySamplingConfig(BoardSamplingConfig):
 
 @dataclass(frozen=True)
 class SamplingConfig(BoardSamplingConfig):
-    """Task policy plus a detached, fully resolved shared GameAppearance policy."""
+    """Reader for a schema 2 snapshot with a saved appearance policy."""
 
     appearance: dict = field(default_factory=dict)
-    stored: InitVar[bool] = False
 
-    def __post_init__(self, stored):
+    def __post_init__(self):
         super().__post_init__()
-        if stored:
-            # Loading supervision requires only the stored policy and numeric labels.
-            # Rendering-specific policy validation is repeated at generator entry.
-            if not isinstance(self.appearance, dict):
-                raise ValueError("Expected stored appearance policy")
-            weights = self.appearance.get("board_style_weights")
-            if (not isinstance(weights, dict) or not weights or set(weights) - set(STYLES)
-                    or any(type(w) not in (float, int) or not math.isfinite(w) or w < 0 for w in weights.values())
-                    or not sum(weights.values()) or not isinstance(self.appearance.get("overrides"), dict)):
-                raise ValueError("Invalid stored appearance policy")
-            policy = deepcopy(self.appearance)
-        else:
-            from synthetic_scenes.sampling.minesweeper.appearance_sampling import resolve_appearance_policy
-            policy = resolve_appearance_policy(self.appearance)
-        object.__setattr__(self, "appearance", policy)
+        if not isinstance(self.appearance, dict):
+            raise ValueError("Expected stored appearance policy")
+        weights = self.appearance.get("board_style_weights")
+        if (not isinstance(weights, dict) or not weights or set(weights) - set(STYLES)
+                or any(type(w) not in (float, int) or not math.isfinite(w) or w < 0 for w in weights.values())
+                or not sum(weights.values()) or not isinstance(self.appearance.get("overrides"), dict)):
+            raise ValueError("Invalid stored appearance policy")
+        object.__setattr__(self, "appearance", deepcopy(self.appearance))
 
     @classmethod
     def from_dict(cls, values):
@@ -293,12 +256,4 @@ class SamplingConfig(BoardSamplingConfig):
         if not isinstance(options["limits"], dict) or set(options["limits"]) != {f.name for f in fields(SourceLimits)}:
             raise ValueError("limits fields must match SourceLimits")
         options["limits"] = SourceLimits(**options["limits"])
-        return cls(**options, stored=True)
-
-
-def preset(name: str, **overrides) -> SamplingConfig:
-    """Build a named preset with optional explicit policy or count overrides."""
-    if name not in PRESETS:
-        raise ValueError(f"unknown dataset preset: {name!r}")
-    counts = dict(zip(SPLITS, PRESETS[name], strict=True))
-    return SamplingConfig(**(counts | overrides))
+        return cls(**options)

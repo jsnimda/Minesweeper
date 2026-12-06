@@ -5,7 +5,7 @@ from time import perf_counter
 import numpy as np
 
 from .loader import BoardMetadata
-from .sampling_config import SPLITS
+from .constants import SPLITS
 from .statistics import DatasetStatistics
 
 

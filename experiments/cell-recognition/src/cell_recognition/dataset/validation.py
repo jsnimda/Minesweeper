@@ -12,7 +12,7 @@ import numpy as np
 from .loader import (
     InvalidBoardExtraction, _load_board, _load_metadata, _open_dataset, _read_json, _split_inventory,
 )
-from .sampling_config import SPLITS
+from .constants import SPLITS
 from .statistics import DatasetStatistics
 
 

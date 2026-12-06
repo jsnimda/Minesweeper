@@ -10,7 +10,7 @@ from synthetic_scenes.provenance import run_provenance
 
 from .generation_config import GenerationConfig
 from .generation_report_next import GenerationReport
-from .sampling_config import SPLITS
+from .constants import SPLITS
 from .schema import (EVALUATION_POLICY, INCOMPLETE_MARKER, SCHEMA_VERSION, SCHEMA3_GENERATOR_REVISION, config_fingerprint,
                      label_contract, validate_annotation, validate_manifest)
 from .schema_v3 import build_annotation

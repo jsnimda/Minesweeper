@@ -1,64 +1,22 @@
 import json
+from dataclasses import replace
 
 import pytest
 
 from cell_recognition.dataset.sampling_config import (
-    LegacySamplingConfig, SamplingConfig, SourceLimits, StrongPaletteConfig, preset,
+    LegacySamplingConfig, SamplingConfig, SourceLimits, StrongPaletteConfig,
 )
 from cell_recognition.dataset.schema import config_fingerprint
 
 
-def test_default_sampling_policy():
-    config = SamplingConfig()
-    assert config.seed == 42
-    assert config.board_weights == dict(
-        beginner=.20, intermediate=.20, expert=.20, random_small=.15,
-        random_medium=.20, random_large=.05,
-    )
-    assert list(config.dimensions.values()) == [
-        ((9, 9), (9, 9)), ((16, 16), (16, 16)), ((16, 16), (30, 30)),
-        ((5, 12), (5, 12)), ((13, 24), (13, 24)), ((25, 60), (25, 60)),
-    ]
-    assert config.pitch_bins == (
-        (6, 11, .10), (12, 19, .20), (20, 31, .30),
-        (32, 47, .20), (48, 64, .15), (65, 128, .05),
-    )
-    assert config.status_weights == dict(new=.05, active=.60, won=.10, lost=.25)
-    assert config.active_progress_ranges == dict(
-        early=(.01, .20), middle=(.20, .60), late=(.60, .95),
-    )
-    assert set(config.active_progress_weights.values()) == {1 / 3}
-    assert config.appearance['board_style_weights'] == dict(
-        classic=.20, windows7=.20, microsoft=.20, google=.20, flat=.10, rounded=.10)
-    assert config.appearance['custom_probability'] == 1.0
-    assert config.targeted_fraction == .20
-    assert config.target_weights == dict.fromkeys(("number_5", "number_6", "number_7", "number_8"), .25)
-    assert config.question_mark_probability == dict(active=.15, lost=.10)
-    assert config.question_mark_count_range == (1, 3)
-
-
-@pytest.mark.parametrize("name, counts", [
-    ("smoke", (40, 12, 12)), ("development", (4000, 500, 500)),
-    ("extended", (20000, 2500, 2500)),
-])
-def test_presets_use_the_same_policy(name, counts):
-    config = preset(name, seed=7)
-    assert config.seed == 7
-    assert (config.train, config.val, config.test) == counts
-    assert config.to_dict() == SamplingConfig(train=counts[0], val=counts[1], test=counts[2], seed=7).to_dict()
-
-
-def test_config_serialization_and_fingerprint():
-    config = preset("development")
-    data = json.loads(json.dumps(config.to_dict(), sort_keys=True))
+def test_historical_config_serialization_and_fingerprint(historical_config):
+    data = json.loads(json.dumps(historical_config.to_dict(), sort_keys=True))
     restored = SamplingConfig.from_dict(data)
-    assert config_fingerprint(restored) == config_fingerprint(config)
-    assert config_fingerprint(preset("development", seed=43)) != config_fingerprint(config)
+    assert config_fingerprint(restored) == config_fingerprint(historical_config)
+    assert config_fingerprint(replace(restored, seed=43)) != config_fingerprint(restored)
     data.pop("seed")
     with pytest.raises(ValueError, match="complete schema"):
         SamplingConfig.from_dict(data)
-    with pytest.raises(ValueError, match="unknown dataset preset"):
-        preset("unknown")
 
 
 @pytest.mark.parametrize("overrides, message", [
@@ -72,22 +30,22 @@ def test_config_serialization_and_fingerprint():
     ({"pitch_bins": ((6, 11, .5), (11, 19, .5))}, "disjoint"),
     ({"pitch_bins": ((8, 6, 1),)}, "ordered pair"),
     ({"pitch_bins": ((6, 11, float("nan")),)}, "probabilities"),
-    ({"appearance": {"board_style_weights": {"unknown": 1}}}, "choices"),
-    ({"appearance": {"board_style_weights": {"classic": -1}}}, "weights"),
-    ({"dimensions": SamplingConfig().dimensions | {"random_small": ((12, 5), (5, 12))}}, "ordered pair"),
-    ({"dimensions": SamplingConfig().dimensions | {"beginner": ((8, 9), (9, 9))}}, "fixed"),
+    ({"appearance": {"board_style_weights": {"unknown": 1}, "overrides": {}}}, "stored appearance"),
+    ({"appearance": {"board_style_weights": {"classic": -1}, "overrides": {}}}, "stored appearance"),
+    ({"dimensions": LegacySamplingConfig().dimensions | {"random_small": ((12, 5), (5, 12))}}, "ordered pair"),
+    ({"dimensions": LegacySamplingConfig().dimensions | {"beginner": ((8, 9), (9, 9))}}, "fixed"),
     ({"active_progress_ranges": dict(early=(.01, .21), middle=(.20, .60), late=(.60, .95))}, "disjoint"),
     ({"lost_progress_range": (1.0, .2)}, "increasing"),
-    ({"appearance": {"custom_probability": 1.1}}, "probability"),
+    ({"appearance": {}}, "stored appearance"),
     ({"targeted_fraction": .96}, "non-new"),
     ({"target_weights": {"wrong_flag": 1}}, "supported targeted"),
     ({"question_mark_probability": {"active": .1, "lost": .1, "won": .1}}, "active and lost"),
     ({"question_mark_probability": {"active": 1.1, "lost": 0}}, "active and lost"),
     ({"question_mark_count_range": (0, 3)}, "positive integers"),
 ])
-def test_invalid_sampling_policies_are_rejected(overrides, message):
+def test_invalid_sampling_policies_are_rejected(historical_config, overrides, message):
     with pytest.raises(ValueError, match=message):
-        SamplingConfig(**overrides)
+        replace(historical_config, **overrides)
 
 
 @pytest.mark.parametrize("limits", [

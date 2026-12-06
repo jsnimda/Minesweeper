@@ -11,7 +11,7 @@ from numpy.typing import NDArray
 from PIL import Image
 
 from ..extraction import CellExtraction, extract_cells
-from .sampling_config import SPLITS
+from .constants import SPLITS
 from .schema import INCOMPLETE_MARKER, validate_annotation, validate_manifest
 
 

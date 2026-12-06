@@ -9,7 +9,7 @@ from synthetic_scenes.sampling import sample_attempt_seed
 from synthetic_scenes.sampling_next.scene import sample_scene
 
 from .generation_config import GenerationConfig
-from .sampling_config import SPLITS
+from .constants import SPLITS
 
 
 class SourceRejected(ValueError):

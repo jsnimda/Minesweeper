@@ -13,7 +13,7 @@ from cell_recognition.checkpoints import load_model_from_checkpoint, read_checkp
 from cell_recognition.config import TrainingConfig, load_config
 from cell_recognition.data import TorchBoardDataset
 from cell_recognition.dataset import BoardDataset
-from cell_recognition.dataset.sampling_config import SamplingConfig, preset
+from cell_recognition.dataset.sampling_config import SamplingConfig
 from cell_recognition.dataset.schema import config_fingerprint
 from cell_recognition.experiment import run_experiment
 from cell_recognition.models import IndependentCellCNN
@@ -30,14 +30,14 @@ def _write(path, data):
 
 
 @pytest.fixture
-def experiment_config(completed_dataset):
+def experiment_config(completed_dataset, historical_config):
     # Reuse validated fixture boards and give this test run a separate validation split.
     root, manifest, _, _ = completed_dataset
     source = root / "source"
     source.mkdir()
     for name in ("train", "val", "test"):
         (root / name).rename(source / name)
-    config = preset("smoke", train=2, val=1, test=0)
+    config = replace(historical_config, train=2, val=1, test=0)
     fingerprint = config_fingerprint(config)
     manifest.update(sampling_config=config.to_dict(), config_sha256=fingerprint)
     _write(source / "dataset.json", manifest)

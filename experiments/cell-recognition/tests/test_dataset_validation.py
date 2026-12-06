@@ -10,7 +10,7 @@ import pytest
 from cell_recognition.dataset import validate_dataset
 from cell_recognition.dataset import loader
 from cell_recognition.dataset.generation_report import GenerationReport
-from cell_recognition.dataset.sampling_config import LegacySamplingConfig, preset
+from cell_recognition.dataset.sampling_config import LegacySamplingConfig
 from cell_recognition.dataset.schema import INCOMPLETE_MARKER, config_fingerprint, validate_manifest
 from cell_recognition.labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES
 
@@ -228,9 +228,9 @@ def test_within_split_observation_duplicates_are_allowed(completed_dataset):
     assert report["statistics"]["visible_board_coverage"]["five"] == 2
 
 
-def test_cross_split_board_and_game_state_overlaps_are_integrity_errors(completed_dataset):
+def test_cross_split_board_and_game_state_overlaps_are_integrity_errors(completed_dataset, historical_config):
     root, manifest, first, _ = completed_dataset
-    config = preset("smoke", train=1, val=1, test=0)
+    config = replace(historical_config, train=1, val=1, test=0)
     digest = config_fingerprint(config)
     manifest.update(sampling_config=config.to_dict(), config_sha256=digest)
     _write(root / "dataset.json", manifest)

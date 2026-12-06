@@ -9,7 +9,8 @@ from collections import Counter, defaultdict
 import numpy as np
 
 from ..labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES
-from .sampling_config import SPLITS, SamplingConfig
+from .constants import SPLITS
+from .sampling_config import SamplingConfig
 
 
 def _progress_bin(value):
