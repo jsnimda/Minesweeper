@@ -87,3 +87,40 @@ def test_renderer_and_validated_mixing_share_encoded_rounding():
     assert mix("01020304", "00000000", .5) == "#00010202"
     with pytest.raises(ValueError):
         mix_rgb("010203", "000000", .5)
+
+
+@pytest.mark.parametrize("color", ["#202020", "#808080", "#eeeeee", "#ff0000", "#007fff", "#00ff40"])
+@pytest.mark.parametrize("delta", [-.15, -.06, .12, .15])
+def test_adjust_lightness_tracks_clamped_oklab_target(color, delta):
+    from synthetic_scenes.color.hex import adjust_lightness
+    from synthetic_scenes.color.math import srgb_to_oklab
+
+    original = srgb_to_oklab(hex_to_rgb(color))[0]
+    target = max(0., min(1., original + delta))
+    result = adjust_lightness(color, delta)
+    achieved = srgb_to_oklab(hex_to_rgb(result))[0]
+    assert achieved == pytest.approx(target, abs=.01)
+    assert adjust_lightness(color, delta) == result
+    endpoint = "#ffffff" if delta > 0 else "#000000"
+    for step in range(1001):
+        candidate = mix_rgb(color, endpoint, step / 1000)
+        candidate_lightness = srgb_to_oklab(hex_to_rgb(candidate))[0]
+        assert abs(achieved - target) <= abs(candidate_lightness - target) + 1e-12
+
+
+def test_adjust_lightness_endpoints_and_validation():
+    from synthetic_scenes.color.hex import adjust_lightness
+
+    assert adjust_lightness("#ABCDEF", 0) == "#ABCDEF"
+    assert adjust_lightness("#000000", -.5) == "#000000"
+    assert adjust_lightness("#ffffff", .5) == "#ffffff"
+    assert adjust_lightness("#808080", 2.) == "#ffffff"
+    assert adjust_lightness("#808080", -2.) == "#000000"
+    assert adjust_lightness("#000000", 1.) == "#ffffff"
+    assert adjust_lightness("#ffffff", -1.) == "#000000"
+    for invalid in ("red", "#123", "#12345678", None):
+        with pytest.raises(ValueError):
+            adjust_lightness(invalid, 0.)
+    for delta in (float("nan"), float("inf"), -float("inf")):
+        with pytest.raises(ValueError):
+            adjust_lightness("#808080", delta)

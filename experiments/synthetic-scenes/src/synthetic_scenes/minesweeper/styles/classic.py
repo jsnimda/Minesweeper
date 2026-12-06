@@ -1,5 +1,6 @@
+from ...color.hex import adjust_lightness
 from ..defaults import CLASSIC_BEVEL_RATIO, CLASSIC_BORDER_ORIENTATION, CLASSIC_BORDER_RATIO
-from ..drawing import mix, rect, polygon
+from ..drawing import rect, polygon
 
 BEVEL_RATIO = CLASSIC_BEVEL_RATIO
 BORDER_RATIO = CLASSIC_BORDER_RATIO
@@ -13,11 +14,11 @@ THEMES = {
 
 def resolve_palette(override):
     return {
-        'covered_face': override.covered,
-        'covered_highlight': mix(override.covered, '#ffffff', .45),
-        'covered_edge': mix(override.covered, '#000000', .35),
-        'revealed_face': override.revealed,
-        'revealed_edge': mix(override.revealed, '#000000', .25),
+        "covered_face": override.covered,
+        "covered_highlight": adjust_lightness(override.covered, 0.15),
+        "covered_edge": adjust_lightness(override.covered, -0.15),
+        "revealed_face": override.revealed,
+        "revealed_edge": adjust_lightness(override.revealed, -0.06),
     }
 
 

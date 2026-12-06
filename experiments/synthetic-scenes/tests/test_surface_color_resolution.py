@@ -26,7 +26,8 @@ def test_public_palette_has_only_primary_and_symbol_colors():
 def test_fixed_surface_formulas(covered, revealed):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper.drawing import mix
-    from synthetic_scenes.color.hex import hex_relative_luminance
+    from synthetic_scenes.color.hex import adjust_lightness, hex_relative_luminance, hex_to_rgb
+    from synthetic_scenes.color.math import srgb_to_oklab
     from synthetic_scenes.minesweeper.renderer import STYLES
     from synthetic_scenes.minesweeper.styles.microsoft import FLAG_TINT_COLOR
 
@@ -36,9 +37,17 @@ def test_fixed_surface_formulas(covered, revealed):
     assert getstate() == state
     assert resolved == {style: module.resolve_palette(palette) for style, module in STYLES.items()}
     classic = resolved['classic']
-    assert classic['covered_highlight'] == mix(covered, '#ffffff', .45)
-    assert classic['covered_edge'] == mix(covered, '#000000', .35)
-    assert classic['revealed_edge'] == mix(revealed, '#000000', .25)
+    assert classic['covered_face'] == covered
+    assert classic['revealed_face'] == revealed
+    for key, primary, delta in (
+        ('covered_highlight', covered, .15),
+        ('covered_edge', covered, -.15),
+        ('revealed_edge', revealed, -.06),
+    ):
+        assert classic[key] == adjust_lightness(primary, delta)
+        initial = srgb_to_oklab(hex_to_rgb(primary))[0]
+        target = max(0., min(1., initial + delta))
+        assert srgb_to_oklab(hex_to_rgb(classic[key]))[0] == pytest.approx(target, abs=.035)
     win = resolved['windows7']
     assert win['dark'] == mix(covered, '#000000', .24)
     assert win['light'] == mix(covered, '#ffffff', .16)

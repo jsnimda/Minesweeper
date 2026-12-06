@@ -4,6 +4,8 @@ import copy
 import pytest
 from pydantic import ValidationError
 
+from synthetic_scenes.color.hex import adjust_lightness, hex_to_rgb
+from synthetic_scenes.color.math import srgb_to_oklab
 from synthetic_scenes.minesweeper.board import generate_game
 from synthetic_scenes.minesweeper.regions.backgrounds import resolve_background
 from synthetic_scenes.minesweeper.renderer import STYLES, render_board, render_game_region
@@ -17,8 +19,15 @@ def test_configuration_and_derivation():
     for invalid in ("red", "#123", "#12345678", 123):
         with pytest.raises(ValidationError):
             GameAppearance(region_background=invalid)
-    assert resolve_background("classic", "#8098af") == {
-        "surface": "#8098af", "header": "#7d94ab", "highlight": "#b9c6d3", "shadow": "#536372"}
+    classic = resolve_background("classic", "#8098af")
+    assert classic == {
+        "surface": "#8098af", "header": "#7d94ab",
+        "highlight": adjust_lightness("#8098af", .12),
+        "shadow": adjust_lightness("#8098af", -.12),
+    }
+    initial = srgb_to_oklab(hex_to_rgb(classic["surface"]))[0]
+    assert srgb_to_oklab(hex_to_rgb(classic["highlight"]))[0] == pytest.approx(initial + .12, abs=.01)
+    assert srgb_to_oklab(hex_to_rgb(classic["shadow"]))[0] == pytest.approx(initial - .12, abs=.01)
     assert resolve_background("windows7", "#8098af") == {
         "top": "#acbccb", "middle": "#8098af", "bottom": "#667a8c", "lighting": "#465460",
         "frame_outer": "#99adbf", "frame_middle": "#536372", "frame_inner": "#2d353d"}
