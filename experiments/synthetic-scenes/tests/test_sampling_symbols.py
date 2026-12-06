@@ -14,7 +14,7 @@ from synthetic_scenes.schema import GameAppearance
 
 
 @pytest.mark.parametrize("style", BOARD_STYLE_WEIGHTS)
-def test_default_and_native_delegation(style):
+def test_default_design_delegation(style):
     rng = Random(1)
     state = rng.getstate()
     assert sample_flag(rng, style=style, mode="default", policy=FlagPolicy()) == {}

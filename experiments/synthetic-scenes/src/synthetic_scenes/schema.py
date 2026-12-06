@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, Stri
 from .minesweeper import defaults
 from .minesweeper.geometry import validate_region_padding_scale, validate_zoom
 from .minesweeper.palette import BoardPalette, RGB
-from .minesweeper.native_fonts import resolve_native_font
+from .minesweeper.font_defaults import resolve_font_defaults
 from .minesweeper.validation import validate_digit_palette, validate_style, validate_symbol_compatibility
 
 
@@ -157,9 +157,9 @@ class GameAppearance(SceneModel):
     def resolve_font_defaults(cls, value):
         if isinstance(value, dict):
             style = value.get('style', defaults.STYLE)
-            if isinstance(style, str) and style in defaults.NATIVE_FONT_DEFAULTS:
+            if isinstance(style, str) and style in defaults.FONT_DEFAULTS:
                 value = dict(value)
-                resolved = resolve_native_font(
+                resolved = resolve_font_defaults(
                     style, font_family=value.get('font_family'),
                     bold=value.get('bold'), font_scale=value.get('font_scale'),
                 )

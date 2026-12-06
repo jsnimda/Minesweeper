@@ -7,4 +7,4 @@ def builtin_digit_palette(style: str) -> tuple[str, ...]:
     """Resolve the renderer's built-in number colors; themes share these colors."""
     if style not in ("classic", "windows7", "microsoft", "google", "flat", "rounded"):
         raise ValueError(f"Unknown style: {style}")
-    return defaults.NATIVE_DIGIT_PALETTES[style]
+    return defaults.DIGIT_PALETTE_DEFAULTS[style]

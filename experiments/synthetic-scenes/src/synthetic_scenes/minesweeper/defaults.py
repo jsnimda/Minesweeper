@@ -1,4 +1,4 @@
-"""Dependency-free defaults shared by native renderer entry points."""
+"""Dependency-free defaults shared by renderer entry points."""
 
 # Surface geometry and game-region padding.
 REGION_PADDING_SCALE = 1.0
@@ -49,8 +49,8 @@ MINE_ROTATION = 0.0
 MINE_DX = 0.0
 MINE_DY = 0.0
 
-# Native board fonts.
-NATIVE_FONT_DEFAULTS = {
+# Style-default board fonts.
+FONT_DEFAULTS = {
     "classic": {
         "font_family": "Arimo",
         "bold": True,
@@ -83,8 +83,8 @@ NATIVE_FONT_DEFAULTS = {
     },
 }
 
-# Native digit palettes, in digit order.
-NATIVE_DIGIT_PALETTES = {
+# Style-default digit palettes, in digit order.
+DIGIT_PALETTE_DEFAULTS = {
     "classic": ("#0000ff", "#008000", "#ff0000", "#000080", "#800000", "#008080", "#000000", "#808080"),
     "windows7": ("#4356a0", "#24651b", "#b02020", "#000080", "#800000", "#008080", "#000000", "#808080"),
     "microsoft": ("#009db8", "#698323", "#b82759", "#2858a9", "#9e352b", "#007e80", "#303030", "#777777"),
@@ -93,8 +93,8 @@ NATIVE_DIGIT_PALETTES = {
     "rounded": ("#4275b8", "#45945c", "#d95555", "#8060ad", "#c17c38", "#32949b", "#40566b", "#788898"),
 }
 
-# Native flag appearance by style.
-NATIVE_FLAG_DEFAULTS = {
+# Default flag appearance by style.
+FLAG_DEFAULTS = {
     "classic": {
         "flag_design": "classic",
         "flag_base": "trapezium",
@@ -133,8 +133,8 @@ NATIVE_FLAG_DEFAULTS = {
     },
 }
 
-# Native mine appearance. A shaded body is a gradient, so it has no single default body color.
-NATIVE_MINE_DEFAULTS = {
+# Default mine appearance. A shaded body is a gradient, so it has no single default body color.
+MINE_DEFAULTS = {
     "classic": {
         "mine_design": "classic",
         "mine_body": "#202020",

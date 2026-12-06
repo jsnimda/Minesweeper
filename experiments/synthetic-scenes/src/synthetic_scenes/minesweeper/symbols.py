@@ -1,4 +1,4 @@
-"""Canonical cell-relative symbol geometry for native and independent designs."""
+"""Canonical cell-relative symbol geometry for style-default and independent designs."""
 
 import math
 from contextlib import contextmanager
@@ -25,16 +25,16 @@ def _transform(canvas, x, y, size, pitch, scale, sx, sy, flip, dx, dy, rotation)
 
 
 def resolve_flag(style, *, fill=None, ink=None, design=None, base=None):
-    native = design is None
-    native_defaults = defaults.NATIVE_FLAG_DEFAULTS.get(style, defaults.NATIVE_FLAG_DEFAULTS["flat"])
-    if native:
-        design = native_defaults["flag_design"]
+    uses_default_design = design is None
+    style_defaults = defaults.FLAG_DEFAULTS.get(style, defaults.FLAG_DEFAULTS["flat"])
+    if uses_default_design:
+        design = style_defaults["flag_design"]
     if base is None:
-        base = native_defaults["flag_base"] if native else ("trapezium" if design == "classic" else "none")
+        base = style_defaults["flag_base"] if uses_default_design else ("trapezium" if design == "classic" else "none")
     if design == "classic":
         if base not in ("trapezium", "stepped"):
             raise ValueError(f"Invalid Classic flag base: {base}")
-        palette = native_defaults if native else {
+        palette = style_defaults if uses_default_design else {
             "flag_fill": "#e02020",
             "flag_ink": "#202020",
         }
@@ -43,7 +43,7 @@ def resolve_flag(style, *, fill=None, ink=None, design=None, base=None):
             raise ValueError(f"Unknown flag design: {design}")
         if base not in ("none", "rounded"):
             raise ValueError(f"Invalid modern flag base: {base}")
-        palette = native_defaults if native else {
+        palette = style_defaults if uses_default_design else {
             "flag_fill": "#CC2020" if design == "swallowtail" else "#D92525" if design == "waving" else "#C92E36",
             "flag_ink": "#202020",
         }
@@ -136,24 +136,24 @@ def _metal_mine(canvas, x, y, size, body):
 
 
 def _google_mine(canvas, x, y, size, body, *, independent=False):
-    circle(canvas, x + size/2, y + size/2, .25*size, body or ("#414141" if independent else defaults.NATIVE_MINE_DEFAULTS["google"]["mine_body"]))
+    circle(canvas, x + size/2, y + size/2, .25*size, body or ("#414141" if independent else defaults.MINE_DEFAULTS["google"]["mine_body"]))
     glint = '#777777' if body is None else (mix(body, '#ffffff', MINE_DECORATIVE_MIX) if independent else mix(body, '#ffffff', .25))
     circle(canvas, x + .43*size, y + .42*size, .07*size, glint)
 
 
 def resolve_mine(style, variant=defaults.MINE_VARIANT, *, body=None, design=None):
-    native = design is None
-    if native:
-        native_defaults = (defaults.WINDOWS7_FLOWER_MINE_DEFAULTS if style == "windows7" and variant == "flower"
-                           else defaults.NATIVE_MINE_DEFAULTS.get(style, defaults.NATIVE_MINE_DEFAULTS["classic"]))
-        design = native_defaults["mine_design"]
+    uses_default_design = design is None
+    if uses_default_design:
+        style_defaults = (defaults.WINDOWS7_FLOWER_MINE_DEFAULTS if style == "windows7" and variant == "flower"
+                           else defaults.MINE_DEFAULTS.get(style, defaults.MINE_DEFAULTS["classic"]))
+        design = style_defaults["mine_design"]
     if design not in ('classic', 'circle', 'shaded', 'flower', 'cartoon_bomb'):
         raise ValueError(f'Unknown mine design: {design}')
     return {
         "design": design,
         "body": body,
-        "native": native,
-        "classic_body": native_defaults["mine_body"] if native and design == "classic" else "#202020",
+        "uses_default_design": uses_default_design,
+        "classic_body": style_defaults["mine_body"] if uses_default_design and design == "classic" else "#202020",
     }
 
 
@@ -165,7 +165,7 @@ def draw_mine(canvas, x, y, size, style, variant=defaults.MINE_VARIANT, *, body=
                         flip=flip, dx=dx, dy=dy, rotation=rotation, pitch=pitch)
 
 
-def _draw_resolved_mine(canvas, x, y, size, *, design, body, native, classic_body,
+def _draw_resolved_mine(canvas, x, y, size, *, design, body, uses_default_design, classic_body,
                         scale=defaults.MINE_SCALE, sx=defaults.MINE_SX, sy=defaults.MINE_SY,
                         flip=defaults.MINE_FLIP, dx=defaults.MINE_DX, dy=defaults.MINE_DY,
                         rotation=defaults.MINE_ROTATION, pitch=None):
@@ -174,7 +174,7 @@ def _draw_resolved_mine(canvas, x, y, size, *, design, body, native, classic_bod
         if design == 'classic':
             mine(canvas, 0, 0, size, fill=body or classic_body)
         elif design == 'circle':
-            _google_mine(canvas, 0, 0, size, body, independent=not native)
+            _google_mine(canvas, 0, 0, size, body, independent=not uses_default_design)
         elif design == 'shaded':
             _metal_mine(canvas, 0, 0, size, body)
         elif design == 'flower':

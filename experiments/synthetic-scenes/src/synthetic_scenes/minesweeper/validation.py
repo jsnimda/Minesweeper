@@ -92,7 +92,7 @@ def validate_symbol_compatibility(style, flag_design, flag_base, mine_design, mi
         "classic", "triangular", "rectangular", "swallowtail", "waving",
     ):
         raise ValueError("Unknown flag design")
-    design = flag_design or defaults.NATIVE_FLAG_DEFAULTS[style]["flag_design"]
+    design = flag_design or defaults.FLAG_DEFAULTS[style]["flag_design"]
     allowed_bases = ("trapezium", "stepped") if design == "classic" else ("none", "rounded")
     if flag_base is not None and flag_base not in allowed_bases:
         raise ValueError(f"Invalid base {flag_base!r} for flag design {design!r}")

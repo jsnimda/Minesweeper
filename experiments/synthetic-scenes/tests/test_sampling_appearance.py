@@ -70,7 +70,7 @@ def test_renderer_schema_and_provenance(style, mode, palette_stub):
 
 @pytest.mark.parametrize("theme", ["blue", "green"])
 @pytest.mark.parametrize("variant", ["classic", "flower"])
-def test_windows_native_selections(theme, variant):
+def test_windows_default_selections(theme, variant):
     policy = AppearancePolicy(style={"appearance_mode_weights": {"default": 1},
                                       "board_style_weights": {"windows7": 1},
                                       "windows7_theme_weights": {theme: 1}},

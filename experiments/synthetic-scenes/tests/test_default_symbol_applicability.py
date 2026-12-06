@@ -1,4 +1,4 @@
-"""Native symbol options and Windows 7 mine-design precedence."""
+"""Default symbol options and Windows 7 mine-design precedence."""
 
 import numpy as np
 import pytest
@@ -12,7 +12,7 @@ from synthetic_scenes.schema import GameAppearance
 
 @pytest.mark.parametrize("style", ["classic", "windows7", "microsoft", "google", "flat", "rounded"])
 @pytest.mark.usefixtures("prepared_fonts")
-def test_native_transforms_are_forwarded_and_defaults_unchanged(monkeypatch, style):
+def test_default_transforms_are_forwarded_and_defaults_unchanged(monkeypatch, style):
     game = generate_game(rows=1, columns=2, mine_count=0, seed=3)
     cells = np.array([[CellState.FLAG, CellState.MINE]])
     baseline, metadata = renderer.render_board(game, style=style, visible_cells=cells)
@@ -39,7 +39,7 @@ def test_native_transforms_are_forwarded_and_defaults_unchanged(monkeypatch, sty
     )
     assert seen["flag"]["dx"] == .3
     assert seen["mine"]["scale"] == 1.2
-    assert seen["mine"]["native"] is True
+    assert seen["mine"]["uses_default_design"] is True
     assert changed["style_parameters"]["flag_dx"] == .3
     assert changed["style_parameters"]["mine_scale"] == 1.2
 
@@ -49,7 +49,7 @@ def test_native_transforms_are_forwarded_and_defaults_unchanged(monkeypatch, sty
     ("google", "rounded"), ("flat", "rounded"), ("rounded", "rounded"),
 ])
 @pytest.mark.usefixtures("prepared_fonts")
-def test_native_flag_base_override_and_validation(monkeypatch, style, base):
+def test_default_flag_base_override_and_validation(monkeypatch, style, base):
     game = generate_game(rows=1, columns=1, mine_count=0, seed=5)
     seen = []
     original = renderer._draw_resolved_flag
@@ -89,7 +89,7 @@ def test_windows7_counter_uses_effective_mine_design(monkeypatch, variant, desig
 
 
 @pytest.mark.usefixtures("prepared_fonts")
-def test_native_transform_draws_after_all_surfaces(monkeypatch):
+def test_default_transform_draws_after_all_surfaces(monkeypatch):
     game = generate_game(rows=1, columns=2, mine_count=0, seed=4)
     events = []
     original_surface = renderer.classic.draw_surface

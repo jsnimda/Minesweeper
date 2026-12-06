@@ -1,4 +1,4 @@
-"""Sample appearance mode, board style, and native theme."""
+"""Sample appearance mode, board style, and style theme."""
 
 from synthetic_scenes.sampling.policies.appearance.style import StylePolicy
 from synthetic_scenes.sampling.utils import choose

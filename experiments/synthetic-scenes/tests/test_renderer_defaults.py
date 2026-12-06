@@ -73,17 +73,17 @@ def test_general_and_transform_defaults_match_schema_and_renderer():
             assert GameAppearance.model_fields[name].default == parameters[name].default == getattr(defaults, f"{symbol.upper()}_{transform.upper()}")
 
 
-def test_native_symbol_defaults_remain_distinct():
-    flag = defaults.NATIVE_FLAG_DEFAULTS["microsoft"]
+def test_default_symbol_defaults_remain_distinct():
+    flag = defaults.FLAG_DEFAULTS["microsoft"]
     assert flag == {
         "flag_design": "triangular",
         "flag_base": "rounded",
         "flag_fill": "#c82738",
         "flag_ink": "#343b44",
     }
-    assert defaults.NATIVE_MINE_DEFAULTS["windows7"]["mine_design"] == "shaded"
+    assert defaults.MINE_DEFAULTS["windows7"]["mine_design"] == "shaded"
     assert defaults.WINDOWS7_FLOWER_MINE_DEFAULTS["mine_design"] == "flower"
-    assert defaults.NATIVE_DIGIT_PALETTES["windows7"] != defaults.NATIVE_DIGIT_PALETTES["classic"]
+    assert defaults.DIGIT_PALETTE_DEFAULTS["windows7"] != defaults.DIGIT_PALETTE_DEFAULTS["classic"]
 
 
 def test_region_layouts_share_zoom_default():

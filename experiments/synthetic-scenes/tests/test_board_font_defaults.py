@@ -1,10 +1,10 @@
-"""Native board font defaults, strict local faces, and split-independent preparation."""
+"""Board font defaults, strict local faces, and split-independent preparation."""
 
 import pytest
 
 from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
-from synthetic_scenes.minesweeper.defaults import NATIVE_FONT_DEFAULTS
-from synthetic_scenes.minesweeper.native_fonts import resolve_native_font
+from synthetic_scenes.minesweeper.defaults import FONT_DEFAULTS
+from synthetic_scenes.minesweeper.font_defaults import resolve_font_defaults
 from synthetic_scenes.schema import GameAppearance
 
 
@@ -20,9 +20,9 @@ EXPECTED = {
 
 @pytest.mark.parametrize('style', EXPECTED)
 
-def test_native_defaults_match_schema_and_shared_inventory(style):
+def test_style_defaults_match_schema_and_shared_inventory(style):
     family, bold = EXPECTED[style]
-    assert NATIVE_FONT_DEFAULTS[style] == {'font_family': family, 'bold': bold, 'font_scale': .72}
+    assert FONT_DEFAULTS[style] == {'font_family': family, 'bold': bold, 'font_scale': .72}
     assert family in FONT_FAMILIES['shared']['sans_serif']
     appearance = GameAppearance(style=style)
     assert (appearance.font_family, appearance.bold, appearance.font_scale) == (family, bold, .72)
@@ -31,15 +31,15 @@ def test_native_defaults_match_schema_and_shared_inventory(style):
 
 @pytest.mark.parametrize('style', EXPECTED)
 
-def test_explicit_fields_override_native_defaults(style):
+def test_explicit_fields_override_style_defaults(style):
     appearance = GameAppearance(style=style, font_family='Cousine', bold=False, font_scale=.8)
     assert (appearance.font_family, appearance.bold, appearance.font_scale) == ('Cousine', False, .8)
-    assert resolve_native_font(style, font_family='Cousine')['bold'] == EXPECTED[style][1]
+    assert resolve_font_defaults(style, font_family='Cousine')['bold'] == EXPECTED[style][1]
 
 
 
 
-def test_missing_native_files_raise_without_system_matching(monkeypatch, tmp_path):
+def test_missing_default_files_raise_without_system_matching(monkeypatch, tmp_path):
     from synthetic_scenes.minesweeper import fonts
     monkeypatch.setattr(fonts, 'local_font_path', lambda family: tmp_path / 'missing')
     fonts._local_faces.cache_clear()
@@ -50,7 +50,7 @@ def test_missing_native_files_raise_without_system_matching(monkeypatch, tmp_pat
 
 @pytest.mark.parametrize('style', EXPECTED)
 
-def test_direct_board_metadata_resolves_native_font(style, monkeypatch):
+def test_direct_board_metadata_resolves_default_font(style, monkeypatch):
     import numpy as np
     from synthetic_scenes.minesweeper import renderer
     from synthetic_scenes.minesweeper.board import CellState, generate_game
@@ -64,14 +64,14 @@ def test_direct_board_metadata_resolves_native_font(style, monkeypatch):
 
 
 @pytest.fixture(scope='module')
-def prepared_native_fonts():
+def prepared_font_defaults():
     from synthetic_scenes.assets.fonts.google import download
     download()
 
 
 @pytest.mark.parametrize('style', EXPECTED)
 
-def test_native_local_face_has_requested_weight(style, prepared_native_fonts):
+def test_default_local_face_has_requested_weight(style, prepared_font_defaults):
     from synthetic_scenes.minesweeper.fonts import local_typeface_for, resolved_weight
     family, bold = EXPECTED[style]
     face = local_typeface_for(family, bold)
@@ -80,7 +80,7 @@ def test_native_local_face_has_requested_weight(style, prepared_native_fonts):
     assert resolved_weight(face) == (700 if bold else 400)
 
 
-def test_direct_board_explicit_font_overrides_native(monkeypatch):
+def test_direct_board_explicit_font_overrides_default(monkeypatch):
     import numpy as np
     from synthetic_scenes.minesweeper import renderer
     from synthetic_scenes.minesweeper.board import CellState, generate_game

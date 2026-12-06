@@ -6,7 +6,7 @@ import skia
 
 from ..color.hex import _mix_encoded as mix
 from .fonts import local_font_path, typeface_for
-from .defaults import FONT_DX, FONT_DY, FONT_SX, FONT_SY, NATIVE_FLAG_DEFAULTS, NATIVE_MINE_DEFAULTS
+from .defaults import FONT_DX, FONT_DY, FONT_SX, FONT_SY, FLAG_DEFAULTS, MINE_DEFAULTS
 
 
 def color(value: str):
@@ -94,7 +94,7 @@ def font_text(canvas, value, cx, cy, font, fill, cell_size,
         canvas.restore()
 
 
-def flag(canvas, x, y, s, fill=NATIVE_FLAG_DEFAULTS["classic"]["flag_fill"], ink=NATIVE_FLAG_DEFAULTS["classic"]["flag_ink"], *, base=NATIVE_FLAG_DEFAULTS["classic"]["flag_base"]):
+def flag(canvas, x, y, s, fill=FLAG_DEFAULTS["classic"]["flag_fill"], ink=FLAG_DEFAULTS["classic"]["flag_ink"], *, base=FLAG_DEFAULTS["classic"]["flag_base"]):
     pole = [(x + .53*s, y + .22*s), (x + .53*s, y + .77*s)]
     banner = [
         (x + .53*s, y + .19*s),
@@ -121,7 +121,7 @@ def flag(canvas, x, y, s, fill=NATIVE_FLAG_DEFAULTS["classic"]["flag_fill"], ink
     polygon(canvas, base, ink)
 
 
-def mine(canvas, x, y, s, fill=NATIVE_MINE_DEFAULTS["classic"]["mine_body"]):
+def mine(canvas, x, y, s, fill=MINE_DEFAULTS["classic"]["mine_body"]):
     cx = x + s / 2
     cy = y + s / 2
 

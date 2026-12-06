@@ -1,4 +1,4 @@
-"""Canonical native mappings, relative transforms, and design/base validation."""
+"""Canonical default mappings, relative transforms, and design/base validation."""
 
 import pytest
 
@@ -52,11 +52,11 @@ def _image(draw, **kwargs):
     ('flat', 'triangular', 'none', '#c82738', '#343b44'),
     ('rounded', 'triangular', 'none', '#c82738', '#343b44'),
 ])
-def test_native_flags_share_canonical_geometry(style, design, base, fill, ink):
+def test_default_flags_share_canonical_geometry(style, design, base, fill, ink):
     from synthetic_scenes.minesweeper.symbols import draw_flag
-    native = _image(draw_flag, style=style)
+    default = _image(draw_flag, style=style)
     explicit = _image(draw_flag, style=style, design=design, base=base, fill=fill, ink=ink)
-    assert native.tobytes() == explicit.tobytes()
+    assert default.tobytes() == explicit.tobytes()
 
 
 @pytest.mark.parametrize('style,variant,design,body', [
@@ -68,11 +68,11 @@ def test_native_flags_share_canonical_geometry(style, design, base, fill, ink):
     ('windows7', 'classic', 'shaded', None),
     ('windows7', 'flower', 'flower', None),
 ])
-def test_native_mines_share_canonical_geometry(style, variant, design, body):
+def test_default_mines_share_canonical_geometry(style, variant, design, body):
     from synthetic_scenes.minesweeper.symbols import draw_mine
-    native = _image(draw_mine, style=style, variant=variant)
+    default = _image(draw_mine, style=style, variant=variant)
     explicit = _image(draw_mine, style=style, design=design, body=body)
-    assert native.tobytes() == explicit.tobytes()
+    assert default.tobytes() == explicit.tobytes()
 
 
 @pytest.mark.parametrize('kind', ['flag', 'mine'])
@@ -184,29 +184,29 @@ def test_shaded_mine_geometry_and_draw_order(monkeypatch):
         [skia.ColorSetARGB(242, 255, 255, 255), skia.ColorSetARGB(38, 255, 255, 255)], [0., 1.])
 
 
-def test_native_and_independent_shaded_use_same_custom_palette():
+def test_default_and_independent_shaded_use_same_custom_palette():
     from synthetic_scenes.minesweeper.symbols import draw_mine
-    native = _image(draw_mine, style='windows7', body='#476890')
+    default = _image(draw_mine, style='windows7', body='#476890')
     independent = _image(draw_mine, style='windows7', design='shaded', body='#476890')
-    assert native.tobytes() == independent.tobytes()
+    assert default.tobytes() == independent.tobytes()
 
 
-def test_symbol_resolution_preserves_native_and_explicit_fallbacks():
+def test_symbol_resolution_preserves_default_and_explicit_fallbacks():
     from synthetic_scenes.minesweeper.symbols import resolve_flag, resolve_mine
 
-    native = resolve_flag("microsoft")
+    default = resolve_flag("microsoft")
     explicit = resolve_flag("microsoft", design="triangular")
-    assert native["base"] == "rounded"
+    assert default["base"] == "rounded"
     assert explicit["base"] == "none"
-    assert native["fill"] != explicit["fill"]
+    assert default["fill"] != explicit["fill"]
     assert resolve_flag("microsoft", fill="#123456")["fill"] == "#123456"
     assert resolve_mine("windows7", "classic")["design"] == "shaded"
     assert resolve_mine("windows7", "flower")["design"] == "flower"
     assert resolve_mine("windows7", "flower", design="circle")["design"] == "circle"
     assert resolve_mine("google")["body"] is None
     assert resolve_mine("google", design="circle", body="#123456")["body"] == "#123456"
-    assert resolve_mine("google")["native"] is True
-    assert resolve_mine("google", design="circle")["native"] is False
+    assert resolve_mine("google")["uses_default_design"] is True
+    assert resolve_mine("google", design="circle")["uses_default_design"] is False
 
 
 @pytest.mark.parametrize("kind,style,options", [

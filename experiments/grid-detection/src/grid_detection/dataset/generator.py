@@ -42,7 +42,7 @@ def prepare_fonts(config, splits, *, desktop=False):
     from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
     from synthetic_scenes.desktop_rendering.fonts import DESKTOP_FONT_FAMILIES
     from synthetic_scenes.minesweeper.fonts import local_font_path, local_typeface_for
-    from synthetic_scenes.minesweeper.native_fonts import resolve_native_font
+    from synthetic_scenes.minesweeper.font_defaults import resolve_font_defaults
     from synthetic_scenes.sampling.constants.appearance.font import FONT_POOL_ELIGIBILITY
 
     appearance = config.policy.appearance
@@ -53,11 +53,11 @@ def prepare_fonts(config, splits, *, desktop=False):
                 for category, weight in appearance.font.font_category_weights.items():
                     if weight:
                         names.update(FONT_FAMILIES[pool].get(category, {}))
-    native = {}
+    style_defaults = {}
     if splits and appearance.style.appearance_mode_weights.get('default', 0):
-        native = {style: resolve_native_font(style) for style, weight in
+        style_defaults = {style: resolve_font_defaults(style) for style, weight in
                   appearance.style.board_style_weights.items() if weight}
-        names.update(font['font_family'] for font in native.values())
+        names.update(font['font_family'] for font in style_defaults.values())
     if desktop:
         names.update(DESKTOP_FONT_FAMILIES.values())
     if names:
@@ -66,9 +66,9 @@ def prepare_fonts(config, splits, *, desktop=False):
              for name in sorted(names)}
     if any(not weights for weights in faces.values()):
         raise ValueError('A required font has no supported face')
-    for font in native.values():
+    for font in style_defaults.values():
         if font['bold'] not in faces[font['font_family']]:
-            raise ValueError(f"Native font weight unavailable for {font['font_family']!r}")
+            raise ValueError(f"Default font weight unavailable for {font['font_family']!r}")
     for name in DESKTOP_FONT_FAMILIES.values() if desktop else ():
         if set(faces[name]) != {False, True}:
             raise ValueError(f'Desktop font {name!r} requires regular and bold faces')
@@ -78,7 +78,7 @@ def prepare_fonts(config, splits, *, desktop=False):
     return {'resolution': 'prepared local upright faces at supported 400/700 weights',
             'split_pools': {split: FONT_POOL_ELIGIBILITY[{'train': 'training', 'val': 'validation', 'test': 'test'}[split]]
                             for split in splits},
-            'supported_bold': faces, 'builtin_font': native or None, 'inventory': asset_inventory(files) if files else {'status': 'not_applicable'}}
+            'supported_bold': faces, 'builtin_font': style_defaults or None, 'inventory': asset_inventory(files) if files else {'status': 'not_applicable'}}
 
 
 def _attempt_observations(metadata, request):

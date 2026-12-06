@@ -12,7 +12,7 @@ from .geometry import cell_gap, effective_cell_size, measure_grid
 from .drawing import font_for, font_text, line, rect
 from .digit_palettes import builtin_digit_palette
 from .palette import BoardPalette
-from .native_fonts import resolve_native_font
+from .font_defaults import resolve_font_defaults
 from .fonts import local_typeface_for
 from .symbols import (
     _draw_resolved_flag, _draw_resolved_mine, resolve_flag, resolve_mine,
@@ -184,9 +184,9 @@ def render_board(
     geometry and lighting. Digit overrides retain their existing precedence.
     The question mark follows digit 7 ink unless explicitly overridden.
 
-    Native and independently selected symbols both support transformations and
+    Style-default and independently selected symbols both support transformations and
     compatible flag bases.
-    An explicit mine design takes precedence over the native mine variant.
+    An explicit mine design takes precedence over the style-default mine variant.
     Style-specific surface options affect only their named styles. Region
     background and padding are ignored by grid rendering; Google and Flat
     game-region layouts ignore the padding multiplier.
@@ -196,8 +196,8 @@ def render_board(
     Displacement uses cell pitch and positive values move right or down.
     """
     validate_style(style, theme)
-    native_family = font_family is None
-    resolved_font = resolve_native_font(style, font_family=font_family, bold=bold, font_scale=font_scale)
+    uses_default_font_family = font_family is None
+    resolved_font = resolve_font_defaults(style, font_family=font_family, bold=bold, font_scale=font_scale)
     font_family = resolved_font['font_family']
     font_scale = resolved_font['font_scale']
     bold = resolved_font['bold']
@@ -305,8 +305,8 @@ def render_board(
                   else module.background_color(palette=surface_palette) if style in ("microsoft", "rounded")
                   else skia.ColorWHITE)
     canvas.clear(background)
-    if native_family and local_typeface_for(font_family, bold) is None:
-        raise ValueError(f"Native font {font_family!r} does not support weight {700 if bold else 400}")
+    if uses_default_font_family and local_typeface_for(font_family, bold) is None:
+        raise ValueError(f"Default font {font_family!r} does not support weight {700 if bold else 400}")
     font = font_for(font_family, size*font_scale, bold)
 
     def draw_content(row, col, state):
@@ -319,7 +319,7 @@ def render_board(
         )
 
     # Preserve the established independent-symbol pass and Windows 7 flag ordering.
-    # Native transforms can also carry ink into a neighboring cell.
+    # Default symbol transforms can also carry ink into a neighboring cell.
     two_pass_drawing = (
         mine_design is not None or flag_design is not None or mine_transformed or flag_transformed
         or (style == "windows7" and (cells == CellState.FLAG).any())

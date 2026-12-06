@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from synthetic_scenes.minesweeper.defaults import NATIVE_DIGIT_PALETTES
+from synthetic_scenes.minesweeper.defaults import DIGIT_PALETTE_DEFAULTS
 
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
@@ -69,7 +69,7 @@ def test_unmodified_default_and_custom_digit_seven_fallback(style, monkeypatch):
     baseline, before = renderer.render_board(game, style=style, visible_cells=cells)
     unchanged, after = renderer.render_board(game, style=style, visible_cells=cells, palette_override=None)
     assert baseline.tobytes() == unchanged.tobytes() and before == after
-    assert inks == [NATIVE_DIGIT_PALETTES[style][6]] * 2
+    assert inks == [DIGIT_PALETTE_DEFAULTS[style][6]] * 2
     inks.clear()
     renderer.render_board(game, style=style, visible_cells=cells, digit_palette=['#123456'] * 8)
     assert inks == ['#123456']
