@@ -25,7 +25,7 @@ from .yolo import YOLO_CLASSES, write_yolo_config, yolo_lines
 from .statistics import AcceptedStatistics
 
 
-GENERATOR_REVISION = 9
+GENERATOR_REVISION = 10
 
 
 def prepare_assets(config):
@@ -396,7 +396,8 @@ def _export(root, train, val, test, seed, workers, png_compression, *, augment, 
               'seed': seed, 'workers': workers, 'png_compression': png_compression,
               'augment': augment, 'max_attempts': max_attempts, 'scene_details': scene_details, 'progress': progress,
               'sampling_scope': sampling.to_dict(), 'classes': YOLO_CLASSES,
-              'source_policy': {'display_scale_policy': 'conditional_by_resolution', 'themes': deepcopy(THEMES),
+              'source_policy': {'game_region_annotation': 'classic_full_structural_frame_other_styles_grid_counter_timer_union',
+                  'display_scale_policy': 'conditional_by_resolution', 'themes': deepcopy(THEMES),
                   'procedural_wallpaper_subtype_weights': deepcopy(PROCEDURAL_SUBTYPE_WEIGHTS),
                   'capture_augmentation': sampling.policy.capture.to_dict(),
                   'standalone_minimum_cell_size': min(g['range'][0] for g in sampling.policy.board.cell_size_distribution.values()),

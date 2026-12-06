@@ -65,7 +65,8 @@ def test_combined_scale_and_physical_annotations(style, scale, zoom):
     complete, offset = window_geometry(content_size, style='modern', scale=scale)
     x, y, right, bottom = board['window_box']
     assert (right-x, bottom-y) == complete
-    assert board['boxes']['game_region'] == (x+offset[0], y+offset[1], x+offset[0]+content_size[0], y+offset[1]+content_size[1])
+    assert board['boxes']['game_region'] == ((x+offset[0], y+offset[1], x+offset[0]+content_size[0], y+offset[1]+content_size[1]) if style == 'classic' else
+        tuple((min if i < 2 else max)(board["boxes"][name][i] for name in ("grid", "mine_counter", "timer")) for i in range(4)))
     gx, gy = board['grid_origin']
     assert board['cell_boxes'][0][0] == (gx, gy, gx+parameters['cell_size'], gy+parameters['cell_size'])
     assert len(board['mine_positions']) == 2

@@ -93,7 +93,7 @@ def test_exterior_padding_translates_unchanged_content(style, scale, zoom, colum
     for axis in ("x_edges", "y_edges"):
         assert translated[axis] == [value + pad for value in original[axis]]
         assert all(type(a) is type(b) for a, b in zip(original[axis], translated[axis]))
-    for name in ("grid", "mine_counter", "timer"):
+    for name in ("game_region", "grid", "mine_counter", "timer"):
         assert translated["boxes"][name] == tuple(v + pad for v in original["boxes"][name])
     for row, new_row in zip(original["cell_boxes"], translated["cell_boxes"]):
         for old, new in zip(row, new_row):
@@ -189,8 +189,16 @@ def test_scene_forwarding_and_desktop_fitting(mode, style):
         zoom = 1.25 * (1.25 if mode == "desktop" else 1.)
         expected = measure_game_region(4, 5, style, board["resolved_cell_size"], zoom,
                                        remaining=1, region_padding_scale=1.5)
-        x, y, right, bottom = board["boxes"]["game_region"]
-        assert (right - x, bottom - y) == expected
+        if mode == "game":
+            assert image.size == expected
+        else:
+            from synthetic_scenes.desktop_rendering.generic_window import window_size
+            x, y, right, bottom = board["window_box"]
+            assert (right - x, bottom - y) == window_size(expected, style="modern", scale=1.25)
+        parts = [board["boxes"][name] for name in ("grid", "mine_counter", "timer")]
+        if style != "classic":
+            assert board["boxes"]["game_region"] == tuple(
+                (min if i < 2 else max)(box[i] for box in parts) for i in range(4))
         assert board["cell_boxes"][0][0][:2] == board["grid_origin"]
         assert resolved["layout"]
 
@@ -266,9 +274,7 @@ def test_desktop_fitting_uses_custom_padding():
     assert (right - x, bottom - y) == window_size
     assert work_area[0] <= x < right <= work_area[2]
     assert work_area[1] <= y < bottom <= work_area[3]
-    assert board["boxes"]["game_region"] == (
-        x + offset[0], y + offset[1], x + offset[0] + expected[0], y + offset[1] + expected[1],
-    )
+    assert board["boxes"]["game_region"] == tuple((min if i < 2 else max)(board["boxes"][name][i] for name in ("grid", "mine_counter", "timer")) for i in range(4))
     assert resolved["layout"][0]["box"] == board["window_box"]
 
     grid_size = measure_grid(4, 5, "rounded", cell, zoom)
@@ -276,7 +282,7 @@ def test_desktop_fitting_uses_custom_padding():
     local = region_layout(grid_size, "rounded", physical_cell, zoom,
                           tile_gap=board["style_parameters"]["gap"], remaining=1,
                           region_padding_scale=2.0)
-    region_x, region_y = board["boxes"]["game_region"][:2]
+    region_x, region_y = x + offset[0], y + offset[1]
     for name in ("mine_counter", "timer"):
         assert board["boxes"][name] == tuple(
             coordinate + (region_x if index % 2 == 0 else region_y)
@@ -302,3 +308,35 @@ def test_serialized_appearance_preserves_padding_measurement(style, override):
     image, _ = render_game_region(game, **restored)
     assert image.size == measure_game_region(3, 4, style, 24, remaining=1,
                                               region_padding_scale=restored.get('region_padding_scale'))
+
+
+@pytest.mark.parametrize('style', STYLES)
+@pytest.mark.parametrize('scale', [None, .5, 2.])
+@pytest.mark.parametrize('zoom', [.75, 1.5])
+@pytest.mark.parametrize('columns', [2, 20])
+@pytest.mark.usefixtures('prepared_fonts')
+def test_region_annotation_uses_recognizable_components(style, scale, zoom, columns):
+    game = generate_game(rows=3, columns=columns, mine_count=1, status='new', seed=42)
+    image, metadata = render_game_region(game, style=style, cell_size=16, zoom=zoom,
+                                          region_padding_scale=scale)
+    assert image.size == measure_game_region(3, columns, style, 16, zoom, remaining=1,
+                                              region_padding_scale=scale)
+    boxes = metadata['boxes']
+    components = [boxes[name] for name in ('grid', 'mine_counter', 'timer')]
+    expected = (0, 0, *image.size) if style == 'classic' else tuple(
+        (min if i < 2 else max)(box[i] for box in components) for i in range(4))
+    assert boxes['game_region'] == expected
+    left, top, right, bottom = expected
+    assert 0 <= left < right <= image.width and 0 <= top < bottom <= image.height
+    assert all(left <= x and top <= y and r <= right and b <= bottom
+               for x, y, r, b in components)
+
+
+@pytest.mark.usefixtures('prepared_fonts')
+def test_classic_padding_keeps_complete_structural_frame():
+    game = generate_game(rows=3, columns=3, mine_count=1, status='new', seed=42)
+    small, small_meta = render_game_region(game, style='classic', region_padding_scale=.5)
+    large, large_meta = render_game_region(game, style='classic', region_padding_scale=2.)
+    assert small.size != large.size
+    assert small_meta['boxes']['game_region'] == (0, 0, *small.size)
+    assert large_meta['boxes']['game_region'] == (0, 0, *large.size)

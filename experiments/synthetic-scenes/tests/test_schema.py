@@ -147,7 +147,8 @@ def test_desktop_window_uses_complete_game_size(style):
     window, (ox, oy) = window_geometry(size, style='modern')
     assert (r-x, b-y) == window
     assert board['window_box'] == placement['box']
-    assert board['boxes']['game_region'] == (x+ox, y+oy, x+ox+size[0], y+oy+size[1])
+    assert board['boxes']['game_region'] == ((x+ox, y+oy, x+ox+size[0], y+oy+size[1]) if style == 'classic' else
+        tuple((min if i < 2 else max)(board["boxes"][name][i] for name in ("grid", "mine_counter", "timer")) for i in range(4)))
     layout = region_layout(measure_grid(2, 3, style, 8), style, 8)
     for name in ('grid', 'mine_counter', 'timer'):
         if name == 'grid':

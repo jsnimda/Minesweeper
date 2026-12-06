@@ -321,8 +321,10 @@ def test_scene_forwarding_and_scaling(mode):
     if mode == 'desktop':
         expected = measure_game_region(4, 5, 'microsoft', board['resolved_cell_size'], 1.25*scale,
                                        microsoft_gap_ratio=.2)
-        gx, gy, gr, gb = board['boxes']['game_region']
-        assert (gr-gx, gb-gy) == expected
+        from synthetic_scenes.desktop_rendering.generic_window import window_size
+        x, y, right, bottom = board['window_box']
+        assert (right-x, bottom-y) == window_size(expected, style='modern', scale=scale)
+        assert board['boxes']['game_region'] == tuple((min if i < 2 else max)(board["boxes"][name][i] for name in ("grid", "mine_counter", "timer")) for i in range(4))
 
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'google', 'flat', 'rounded'])

@@ -250,3 +250,20 @@ def test_historical_grid_only_sample_remains_readable(dataset):
     path.write_text(''.join(json.dumps(record) + '\n' for record in records))
     config, loaded = validate_dataset(dataset)
     assert config['generator_revision'] == 7 and loaded[0]['scene_mode'] == 'grid'
+
+
+def test_revision_ten_fingerprint_includes_annotation_policy(dataset):
+    from grid_detection.dataset.config_identity import POLICY_FIELDS, saved_fingerprint
+    from grid_detection.dataset.sampling_config import DetectionSamplingConfig
+    path = dataset / 'config.json'
+    config = json.loads(path.read_text())
+    config.update(generator_revision=10, seed=42, png_compression=1, augment=True, max_attempts=20,
+                  scene_details=False, sampling_scope=DetectionSamplingConfig().to_dict(),
+                  source_policy={'game_region_annotation': 'classic_full_structural_frame_other_styles_grid_counter_timer_union'})
+    config['config_sha256'] = saved_fingerprint(config, POLICY_FIELDS)
+    path.write_text(json.dumps(config))
+    assert validate_saved_dataset(dataset)['source_policy'] == config['source_policy']
+    config['source_policy']['game_region_annotation'] = 'historical_full_raster'
+    path.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match='config_sha256'):
+        validate_saved_dataset(dataset)

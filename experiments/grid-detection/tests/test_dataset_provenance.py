@@ -29,7 +29,7 @@ def test_snapshot_and_completion(monkeypatch, tmp_path):
     generator.generate_dataset(tmp_path / 'dataset', train=0, val=0, workers=3, progress=False)
     result = json.loads((tmp_path / 'dataset' / 'config.json').read_text())
     assert result['experiment'] == 'grid-detection' and result['dataset_name'] == 'dataset'
-    assert result['generator_revision'] == 9 and result['status'] == 'complete'
+    assert result['generator_revision'] == 10 and result['status'] == 'complete'
     assert result['workers'] == 3
     performance = json.loads((tmp_path / 'dataset' / 'statistics.json').read_text())['performance']
     assert performance['accepted_image_count'] == 0
@@ -38,6 +38,7 @@ def test_snapshot_and_completion(monkeypatch, tmp_path):
     assert performance['sample_generation_images_per_second'] == 0
     from synthetic_scenes.sampling.policy import SamplingPolicy
     assert result['sampling_scope']['policy'] == json.loads(json.dumps(SamplingPolicy().to_dict()))
+    assert result['source_policy']['game_region_annotation'] == 'classic_full_structural_frame_other_styles_grid_counter_timer_union'
     assert result['source_policy']['display_scale_policy'] == 'conditional_by_resolution'
     assert result['source_policy']['capture_augmentation'] == result['sampling_scope']['policy']['capture']
     assert result['provenance']['source']['commit'] == 'test' and len(calls) == 1

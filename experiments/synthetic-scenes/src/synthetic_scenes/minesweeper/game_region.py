@@ -60,9 +60,15 @@ def render_game_region(game, *, native=False, region_background=None, region_pad
         canvas.drawImage(image, outer, outer)
         image = surface.makeImageSnapshot()
     metadata = transform_board(metadata, sx=1, sy=1, dx=gx, dy=gy)
+    grid_box = metadata['boxes']['grid']
+    components = (grid_box, layout['mine_counter'], layout['timer'])
+    game_region = (0, 0, width, height) if style == 'classic' else (
+        min(box[0] for box in components), min(box[1] for box in components),
+        max(box[2] for box in components), max(box[3] for box in components),
+    )
     boxes = {
-        'game_region': (0, 0, width, height),
-        'grid': metadata['boxes']['grid'],
+        'game_region': game_region,
+        'grid': grid_box,
         'mine_counter': layout['mine_counter'],
         'timer': layout['timer'],
     }

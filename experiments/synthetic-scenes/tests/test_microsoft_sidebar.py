@@ -86,8 +86,7 @@ def test_desktop_sidebar_fits_without_changing_zoom():
     content = measure_game_region(4, 5, "microsoft", cell, 1.5)
     window, offset = window_geometry(content, style="modern")
     assert (right - x, bottom - y) == window
-    assert board["boxes"]["game_region"] == (x + offset[0], y + offset[1],
-                                               x + offset[0] + content[0], y + offset[1] + content[1])
+    assert board["boxes"]["game_region"] == tuple((min if i < 2 else max)(board["boxes"][name][i] for name in ("grid", "mine_counter", "timer")) for i in range(4))
     gx, gy = board["grid_origin"]
     size = effective_cell_size(cell, 1.5)
     assert board["cell_boxes"][0][0] == (gx, gy, gx + size, gy + size)

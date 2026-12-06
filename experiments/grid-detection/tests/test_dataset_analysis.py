@@ -69,7 +69,7 @@ def test_processing_breakdown_uses_total_worker_time():
     assert all(fraction is None for _, _, fraction in processing_breakdown([]))
 
 
-@pytest.mark.parametrize('revision', [7, 8, 9])
+@pytest.mark.parametrize('revision', [7, 8, 9, 10])
 def test_rejected_seeds_reconstructed_and_validated(revision):
     from grid_detection.dataset.analysis import rejected_seed_examples
     metadata = {'seed': 42, 'generator_revision': revision}

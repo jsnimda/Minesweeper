@@ -34,7 +34,11 @@ def test_game_region(style, status):
         assert image.crop((gx + 8, gy + 8, gx + 24, gy + 24)).tobytes() == grid.crop((8, 8, 24, 24)).tobytes()
     else:
         assert image.crop((gx, gy, right, bottom)).tobytes() == grid.tobytes()
-    assert meta['boxes']['game_region'] == (0, 0, *image.size)
+    parts = [meta['boxes'][name] for name in ('grid', 'mine_counter', 'timer')]
+    expected = (0, 0, *image.size) if style == 'classic' else (
+        min(b[0] for b in parts), min(b[1] for b in parts),
+        max(b[2] for b in parts), max(b[3] for b in parts))
+    assert meta['boxes']['game_region'] == expected
     assert meta['x_edges'] == [x+gx for x in grid_meta['x_edges']]
     assert meta['y_edges'] == [y+gy for y in grid_meta['y_edges']]
     assert meta['cell_boxes'][0][0] == (gx, gy, gx+32, gy+32)

@@ -185,8 +185,10 @@ def test_scene_forwarding_and_scaled_geometry(mode, style, changes):
         remaining = int(np.count_nonzero(game["board"] == -1) - np.count_nonzero(game["flags"]))
         size_expected = measure_game_region(4, 5, style, board['resolved_cell_size'], 1.25*scale,
                                             remaining=remaining, rounded_gap_ratio=changes.get('rounded_gap_ratio', .08))
-        x, y, right, bottom = board['boxes']['game_region']
-        assert (right-x, bottom-y) == size_expected
+        from synthetic_scenes.desktop_rendering.generic_window import window_size
+        x, y, right, bottom = board['window_box']
+        assert (right-x, bottom-y) == window_size(size_expected, style='modern', scale=scale)
+        assert board['boxes']['game_region'] == tuple((min if i < 2 else max)(board["boxes"][name][i] for name in ("grid", "mine_counter", "timer")) for i in range(4))
 
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google'])
