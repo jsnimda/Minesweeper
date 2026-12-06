@@ -17,8 +17,8 @@ SURFACE_POLICY = SurfacePolicy()
 
 FIELDS = {
     "classic": {"classic_bevel_ratio", "classic_border_ratio", "classic_border_orientation"},
-    "windows7": {"windows7_covered_shadow", "windows7_lighting_style"},
-    "microsoft": {"microsoft_gap_ratio", "microsoft_elevation", "microsoft_elevation_ratio"},
+    "windows7": {"windows7_lighting_style"},
+    "microsoft": {"microsoft_gap_ratio", "microsoft_elevation_ratio"},
     "google": {"google_boundary_mode", "boundary_ratio"},
     "flat": {"flat_border_ratio"},
     "rounded": {"rounded_gap_ratio", "rounded_radius_ratio"},
@@ -46,7 +46,7 @@ def test_surface_modes_and_schema(style):
         values = sample_surface(rng, style=style, mode="mixed", policy=SURFACE_POLICY)
         assert values.keys() <= FIELDS[style]
         assert "mine_variant" not in values
-        assert "microsoft_elevation_ratio" not in values or values["microsoft_elevation"]
+        assert "windows7_covered_shadow" not in values and "microsoft_elevation" not in values
         for field in values.keys() & RANGES.keys():
             low, high = RANGES[field]
             assert low <= values[field] <= high
@@ -79,9 +79,7 @@ def test_surface_distributions():
         for field in fields & RANGES.keys() - {"microsoft_elevation_ratio"}:
             assert abs(sum(field in item for item in samples[style]) / 10000 - .5) < .025
     microsoft = samples["microsoft"]
-    elevated = [item for item in microsoft if item["microsoft_elevation"]]
-    assert abs(len(elevated) / 10000 - .5) < .025
-    assert abs(sum("microsoft_elevation_ratio" in item for item in elevated) / len(elevated) - .5) < .03
+    assert abs(sum("microsoft_elevation_ratio" in item for item in microsoft) / len(microsoft) - .5) < .03
     for style, field, weights in (
         ("classic", "classic_border_orientation", policy.CLASSIC_REVEALED_BORDER_WEIGHTS),
         ("windows7", "windows7_lighting_style", policy.WINDOWS7_LIGHTING_STYLE_WEIGHTS),
@@ -90,7 +88,6 @@ def test_surface_distributions():
         counts = Counter(item[field] for item in samples[style])
         for value, weight in weights.items():
             assert abs(counts[value] / 10000 - weight / sum(weights.values())) < .025
-    assert abs(sum(item["windows7_covered_shadow"] for item in samples["windows7"]) / 10000 - .5) < .025
 
 
 def test_reproducibility_and_invalid_inputs():

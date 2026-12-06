@@ -10,7 +10,7 @@ def sample_mine(rng, *, style, mode, policy: MinePolicy):
         raise ValueError(f"Unknown board style: {style}")
     if mode not in ("default", "mixed"):
         raise ValueError(f"Unknown appearance mode: {mode}")
-    if mode == "default" or rng.random() >= policy.independent_mine_probability:
+    if mode == "default":
         return {"mine_variant": choose(rng, policy.windows7_mine_variant_weights)} if style == "windows7" else {}
     values = {"mine_design": choose(rng, policy.mine_design_weights)}
     if rng.random() < policy.mine_distortion_probability:

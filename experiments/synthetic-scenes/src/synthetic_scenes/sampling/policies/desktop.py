@@ -1,4 +1,5 @@
 """Desktop sampling policy with explicit conditional distributions."""
+from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 
@@ -16,7 +17,7 @@ def _default(value):
 class DesktopPolicy:
     resolution_category_weights: dict = _default(d.RESOLUTION_CATEGORY_WEIGHTS)
     resolution_options: dict = _default(d.RESOLUTION_OPTIONS)
-    display_scale_weights_by_resolution: dict = _default(d.DISPLAY_SCALE_WEIGHTS_BY_RESOLUTION)
+    display_scale_weights_by_category: dict = _default(d.DISPLAY_SCALE_WEIGHTS_BY_CATEGORY)
     shell_weights: dict = _default(d.SHELL_WEIGHTS)
     shell_style_weights_by_shell: dict = _default(d.SHELL_STYLE_WEIGHTS_BY_SHELL)
     color_scheme_weights_by_style: dict = _default(d.COLOR_SCHEME_WEIGHTS_BY_STYLE)
@@ -35,9 +36,9 @@ class DesktopPolicy:
     def __post_init__(self):
         for name in self.__dataclass_fields__:
             object.__setattr__(self, name, deepcopy(getattr(self, name)))
-        for name, allowed in (("resolution_category_weights", d.RESOLUTION_CATEGORY_WEIGHTS), ("shell_weights", d.SHELL_WEIGHTS), ("dock_height_weights", d.DOCK_HEIGHT_WEIGHTS), ("wallpaper_type_weights", d.WALLPAPER_TYPE_WEIGHTS), ("wallpaper_placement_weights", d.WALLPAPER_PLACEMENT_WEIGHTS), ("cleanliness_weights", d.CLEANLINESS_WEIGHTS), ("application_type_weights", d.APPLICATION_TYPE_WEIGHTS)):
+        for name, allowed in (("shell_weights", d.SHELL_WEIGHTS), ("dock_height_weights", d.DOCK_HEIGHT_WEIGHTS), ("wallpaper_type_weights", d.WALLPAPER_TYPE_WEIGHTS), ("wallpaper_placement_weights", d.WALLPAPER_PLACEMENT_WEIGHTS), ("cleanliness_weights", d.CLEANLINESS_WEIGHTS), ("application_type_weights", d.APPLICATION_TYPE_WEIGHTS)):
             validate_weights(getattr(self, name), set(allowed), name)
-        for name, defaults, allowed in (("shell_style_weights_by_shell", d.SHELL_STYLE_WEIGHTS_BY_SHELL, {"modern", "classic"}), ("color_scheme_weights_by_style", d.COLOR_SCHEME_WEIGHTS_BY_STYLE, None), ("custom_accent_weights_by_style", d.CUSTOM_ACCENT_WEIGHTS_BY_STYLE, {True, False}), ("extra_window_count_weights_by_cleanliness", d.EXTRA_WINDOW_COUNT_WEIGHTS_BY_CLEANLINESS, None), ("display_scale_weights_by_resolution", d.DISPLAY_SCALE_WEIGHTS_BY_RESOLUTION, None)):
+        for name, defaults, allowed in (("shell_style_weights_by_shell", d.SHELL_STYLE_WEIGHTS_BY_SHELL, {"modern", "classic"}), ("color_scheme_weights_by_style", d.COLOR_SCHEME_WEIGHTS_BY_STYLE, None), ("custom_accent_weights_by_style", d.CUSTOM_ACCENT_WEIGHTS_BY_STYLE, {True, False}), ("extra_window_count_weights_by_cleanliness", d.EXTRA_WINDOW_COUNT_WEIGHTS_BY_CLEANLINESS, None)):
             groups = getattr(self, name)
             if set(groups) != set(defaults):
                 raise ValueError(f"Invalid {name} groups")
@@ -48,14 +49,27 @@ class DesktopPolicy:
                         raise ValueError("Invalid accent choice")
                     if name == "extra_window_count_weights_by_cleanliness" and (type(key) is not int or key < 0):
                         raise ValueError("Invalid application count")
-                    if name == "display_scale_weights_by_resolution":
-                        validate_zoom(key)
-        if set(self.resolution_options) != set(d.RESOLUTION_OPTIONS):
-            raise ValueError("Invalid resolution groups")
+        if not isinstance(self.resolution_options, Mapping) or not isinstance(self.display_scale_weights_by_category, Mapping):
+            raise ValueError("Invalid resolution categories")
+        categories = set(self.resolution_options)
+        if (not categories or any(not isinstance(category, str) or not category for category in categories)
+                or set(self.display_scale_weights_by_category) != categories):
+            raise ValueError("Invalid resolution categories")
+        validate_weights(self.resolution_category_weights, categories, "resolution_category_weights")
         for category, options in self.resolution_options.items():
-            if not options or any(not isinstance(pair, (tuple, list)) or len(pair) != 2 or any(type(x) is not int for x in pair) or pair[0] < 320 or pair[1] < 240 for pair in options):
+            if not isinstance(options, (list, tuple)) or not options or any(
+                not isinstance(pair, (tuple, list)) or len(pair) != 2
+                or any(type(value) is not int for value in pair)
+                or pair[0] < 320 or pair[1] < 240 for pair in options
+            ):
                 raise ValueError("Invalid resolution")
             self.resolution_options[category] = tuple(tuple(pair) for pair in options)
+        for weights in self.display_scale_weights_by_category.values():
+            if not isinstance(weights, Mapping):
+                raise ValueError("Invalid display scale distribution")
+            validate_weights(weights, set(weights), "display_scale_weights_by_category")
+            for scale in weights:
+                validate_zoom(scale)
         if set(self.component_visibility_probabilities) != set(d.COMPONENT_VISIBILITY_PROBABILITIES):
             raise ValueError("Invalid visibility components")
         for value in self.component_visibility_probabilities.values():
@@ -71,13 +85,13 @@ class DesktopPolicy:
 
     def to_dict(self):
         data = asdict(self)
-        for name in ("display_scale_weights_by_resolution", "custom_accent_weights_by_style", "extra_window_count_weights_by_cleanliness"):
+        for name in ("display_scale_weights_by_category", "custom_accent_weights_by_style", "extra_window_count_weights_by_cleanliness"):
             data[name] = {group: list(map(list, weights.items())) for group, weights in data[name].items()}
         return data
 
     @classmethod
     def from_dict(cls, data):
         data = deepcopy(data)
-        for name in ("display_scale_weights_by_resolution", "custom_accent_weights_by_style", "extra_window_count_weights_by_cleanliness"):
+        for name in ("display_scale_weights_by_category", "custom_accent_weights_by_style", "extra_window_count_weights_by_cleanliness"):
             data[name] = {group: dict(weights) for group, weights in data[name].items()}
         return cls(**data)

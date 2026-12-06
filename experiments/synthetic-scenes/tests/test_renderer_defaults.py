@@ -14,6 +14,8 @@ from synthetic_scenes.minesweeper.styles import classic as classic_style, flat, 
 
 
 def test_schema_and_renderer_share_appearance_defaults():
+    assert defaults.MICROSOFT_ELEVATION is True
+    assert defaults.WINDOWS7_COVERED_SHADOW is True
     parameters = signature(render_board).parameters
     for name in (
         'region_padding_scale', 'boundary_ratio', 'google_boundary_mode',

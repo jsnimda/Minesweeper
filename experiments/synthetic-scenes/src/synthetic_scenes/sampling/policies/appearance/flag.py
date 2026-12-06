@@ -11,7 +11,6 @@ class FlagPolicy:
     flag_design_weights: dict[str, float] = field(default_factory=lambda: dict(flag.FLAG_DESIGN_WEIGHTS))
     flag_base_weights: dict[str, float] = field(default_factory=lambda: dict(flag.FLAG_BASE_WEIGHTS))
     modern_flag_base_weights: dict[str, float] = field(default_factory=lambda: dict(flag.MODERN_FLAG_BASE_WEIGHTS))
-    independent_flag_probability: float = flag.INDEPENDENT_FLAG_PROBABILITY
     flag_flip_probability: float = flag.FLAG_FLIP_PROBABILITY
     flag_rotation_probability: float = flag.FLAG_ROTATION_PROBABILITY
     flag_distortion_probability: float = flag.FLAG_DISTORTION_PROBABILITY
@@ -30,7 +29,6 @@ class FlagPolicy:
         object.__setattr__(self, "flag_base_weights", dict(self.flag_base_weights))
         validate_weights(self.modern_flag_base_weights, set(flag.MODERN_FLAG_BASE_WEIGHTS), "modern_flag_base_weights")
         object.__setattr__(self, "modern_flag_base_weights", dict(self.modern_flag_base_weights))
-        _number(self.independent_flag_probability, "independent_flag_probability", 0, 1)
         _number(self.flag_flip_probability, "flag_flip_probability", 0, 1)
         _number(self.flag_rotation_probability, "flag_rotation_probability", 0, 1)
         _number(self.flag_distortion_probability, "flag_distortion_probability", 0, 1)

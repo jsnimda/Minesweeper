@@ -10,7 +10,7 @@ def sample_flag(rng, *, style, mode, policy: FlagPolicy):
         raise ValueError(f"Unknown board style: {style}")
     if mode not in ("default", "mixed"):
         raise ValueError(f"Unknown appearance mode: {mode}")
-    if mode == "default" or rng.random() >= policy.independent_flag_probability:
+    if mode == "default":
         return {}
     values = {"flag_design": choose(rng, policy.flag_design_weights)}
     if rng.random() < policy.flag_distortion_probability:

@@ -26,7 +26,7 @@ def test_default_compatibility(monkeypatch):
     from synthetic_scenes.minesweeper.drawing import color
 
     game, cells = fixture()
-    image, metadata = render_board(game, style='microsoft', visible_cells=cells)
+    image, metadata = render_board(game, style="microsoft", visible_cells=cells, microsoft_elevation=False)
     def legacy_tile(canvas, x, y, s, center, edge, outline, **options):
         radius = s * .08
         outer = skia.Rect.MakeXYWH(x, y, s, s)
@@ -46,6 +46,19 @@ def test_default_compatibility(monkeypatch):
     assert result == metadata
     assert image.size == (102, 67)  # 32-pixel cells, 3-pixel gaps
     assert metadata['style_parameters']['gap'] == 3
+
+
+@pytest.mark.usefixtures("prepared_fonts")
+def test_default_elevation_matches_explicit_and_preserves_measurements():
+    game, cells = fixture()
+    default, metadata = render_board(game, style="microsoft", visible_cells=cells)
+    explicit, explicit_metadata = render_board(game, style="microsoft", visible_cells=cells,
+                                                microsoft_elevation=True)
+    assert default.tobytes() == explicit.tobytes()
+    assert metadata == explicit_metadata
+    assert default.size == measure_grid(2, 3, "microsoft")
+    panel, _ = render_game_region(game, style="microsoft", visible_cells=cells)
+    assert panel.size == measure_game_region(2, 3, "microsoft")
 
 
 @pytest.mark.usefixtures("prepared_fonts")
@@ -245,7 +258,7 @@ def test_surface_and_independent_content_share_cell_transform(monkeypatch):
 @pytest.mark.usefixtures("prepared_fonts")
 def test_elevation_changes_covered_flagged_and_revealed_tiles():
     game, cells = fixture()
-    baseline, reference = render_board(game, style='microsoft', visible_cells=cells)
+    baseline, reference = render_board(game, style="microsoft", visible_cells=cells, microsoft_elevation=False)
     raised, result = render_board(game, style='microsoft', visible_cells=cells,
                                   microsoft_elevation=True, microsoft_elevation_ratio=.08)
     assert result == reference and raised.size == baseline.size
@@ -275,7 +288,7 @@ def test_independent_content_uses_unchanged_positions(monkeypatch):
     monkeypatch.setattr(renderer, '_draw_content', record)
     options = dict(style='microsoft', visible_cells=cells, flag_design='classic',
                    mine_design='classic', font_sx=.9, microsoft_gap_ratio=.2)
-    baseline, reference = render_board(game, **options)
+    baseline, reference = render_board(game, microsoft_elevation=False, **options)
     baseline_calls = calls[:]
     calls.clear()
     raised, result = render_board(game, microsoft_elevation=True, **options)

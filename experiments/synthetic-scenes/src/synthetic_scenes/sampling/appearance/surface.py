@@ -28,13 +28,10 @@ def sample_surface(rng, *, style, mode, policy: SurfacePolicy):
     if style == "classic":
         values["classic_border_orientation"] = choose(rng, policy.classic_revealed_border_weights)
     elif style == "windows7":
-        values["windows7_covered_shadow"] = rng.random() < policy.windows7_covered_shadow_probability
         values["windows7_lighting_style"] = choose(rng, policy.windows7_lighting_style_weights)
     elif style == "microsoft":
-        values["microsoft_elevation"] = rng.random() < policy.microsoft_elevation_probability
-        if values["microsoft_elevation"]:
-            ratios += (("microsoft_elevation_ratio", policy.microsoft_elevation_variation_probability,
-                        policy.microsoft_elevation_ratio_range),)
+        ratios += (("microsoft_elevation_ratio", policy.microsoft_elevation_variation_probability,
+                    policy.microsoft_elevation_ratio_range),)
     elif style == "google":
         values["google_boundary_mode"] = choose(rng, policy.google_boundary_mode_weights)
     for field, probability, bounds in ratios:

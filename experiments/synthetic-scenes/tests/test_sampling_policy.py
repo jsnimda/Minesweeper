@@ -61,10 +61,10 @@ def test_overrides_are_used():
     style = StylePolicy(appearance_mode_weights={"mixed": 1}, board_style_weights={"windows7": 1},
                         windows7_theme_weights={"green": 1})
     assert sample_style(Random(1), policy=style) == {"mode": "mixed", "style": "windows7", "theme": "green"}
-    surface = SurfacePolicy(microsoft_elevation_probability=1, microsoft_elevation_variation_probability=1,
+    surface = SurfacePolicy(microsoft_elevation_variation_probability=1,
                             microsoft_elevation_ratio_range=(.07, .07), microsoft_gap_variation_probability=0)
     assert sample_surface(Random(2), style="microsoft", mode="mixed", policy=surface) == {
-        "microsoft_elevation": True, "microsoft_elevation_ratio": .07}
+        "microsoft_elevation_ratio": .07}
     assert sample_surface(Random(2), style="microsoft", mode="default", policy=surface) == {}
 
 
@@ -107,7 +107,7 @@ def test_invalid_policy(factory):
 
 @pytest.mark.parametrize("policy, field, value", [
     (StylePolicy(), "board_style_weights", {"flat": 1}),
-    (SurfacePolicy(), "microsoft_elevation_probability", 1),
+    (SurfacePolicy(), "microsoft_elevation_variation_probability", 1),
     (ColorPolicy(), "min_foreground_contrast", 3),
     (AppearancePolicy(), "style", StylePolicy()),
     (FontPolicy(), "font_bold_probability", 1),
@@ -138,7 +138,7 @@ def test_replace_validates_and_copies_customizations():
     assert replace(original.surface, rounded_gap_ratio_range=[.1, .2]).rounded_gap_ratio_range == (.1, .2)
     assert replace(original.color, min_digit_distance=.05).min_digit_distance == .05
     with pytest.raises(ValueError):
-        replace(original.surface, microsoft_elevation_probability=2)
+        replace(original.surface, microsoft_elevation_variation_probability=2)
     with pytest.raises(ValueError):
         replace(original.color, min_foreground_contrast=22)
     with pytest.raises(ValueError):

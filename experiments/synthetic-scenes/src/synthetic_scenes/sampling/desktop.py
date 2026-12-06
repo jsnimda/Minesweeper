@@ -9,7 +9,7 @@ from synthetic_scenes.sampling.utils import choose
 def sample_resolution(rng, *, policy: DesktopPolicy):
     category = choose(rng, policy.resolution_category_weights)
     width, height = rng.choice(policy.resolution_options[category])
-    scale = float(choose(rng, policy.display_scale_weights_by_resolution[category]))
+    scale = float(choose(rng, policy.display_scale_weights_by_category[category]))
     return {"screen": {"width": width, "height": height, "scale": scale}, "resolution_category": category}
 
 

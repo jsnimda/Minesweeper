@@ -56,11 +56,19 @@ def test_renderer_schema_and_provenance(style, mode, palette_stub):
     if style != "windows7":
         assert validated.theme == "default"
     json.dumps(result)
+    if style == "windows7":
+        assert validated.windows7_covered_shadow is True
+        assert "windows7_covered_shadow" not in result["appearance"]
+    if style == "microsoft":
+        assert validated.microsoft_elevation is True
+        assert "microsoft_elevation" not in result["appearance"]
     if mode == "default":
         assert set(result["appearance"]) == ({"style", "theme", "mine_variant"} if style == "windows7" else {"style"})
         assert result["metadata"]["color_mode"] is None
         assert not palette_stub
     else:
+        assert "flag_design" in result["appearance"]
+        assert "mine_design" in result["appearance"]
         assert result["appearance"]["region_background"] == "#000102"
         assert result["appearance"]["palette_override"]["covered"] == "#010203"
         assert result["appearance"]["palette_override"]["wrong_flag_cross"] == "#08090a"

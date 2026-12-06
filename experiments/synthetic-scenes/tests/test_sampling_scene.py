@@ -113,3 +113,17 @@ def test_generation_mode_propagates_without_random_draws(mode):
     a["metadata"]["games"][0].pop("generation_mode")
     b["metadata"]["games"][0].pop("generation_mode")
     assert a == b
+
+
+def test_historical_generation_policy_is_not_silently_replayed():
+    snapshot = SamplingPolicy().to_dict()
+    legacy = deepcopy(snapshot)
+    legacy["appearance"]["flag"]["independent_flag_probability"] = 0.5
+    with pytest.raises((TypeError, ValueError)):
+        SamplingPolicy.from_dict(legacy)
+    legacy = deepcopy(snapshot)
+    legacy["desktop"]["display_scale_weights_by_resolution"] = legacy["desktop"].pop(
+        "display_scale_weights_by_category"
+    )
+    with pytest.raises((KeyError, TypeError, ValueError)):
+        SamplingPolicy.from_dict(legacy)

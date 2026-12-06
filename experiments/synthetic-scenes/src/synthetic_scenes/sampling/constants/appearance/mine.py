@@ -1,7 +1,5 @@
 # Mine designs, Windows 7 variants and transformations.
 
-INDEPENDENT_MINE_PROBABILITY = 0.50
-
 MINE_DESIGN_WEIGHTS = {
     "classic": 40,
     "circle": 20,

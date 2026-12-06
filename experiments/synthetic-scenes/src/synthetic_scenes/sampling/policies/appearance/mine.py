@@ -10,7 +10,6 @@ from synthetic_scenes.sampling.utils import validate_weights
 class MinePolicy:
     mine_design_weights: dict[str, float] = field(default_factory=lambda: dict(mine.MINE_DESIGN_WEIGHTS))
     windows7_mine_variant_weights: dict[str, float] = field(default_factory=lambda: dict(mine.WINDOWS7_MINE_VARIANT_WEIGHTS))
-    independent_mine_probability: float = mine.INDEPENDENT_MINE_PROBABILITY
     mine_flip_probability: float = mine.MINE_FLIP_PROBABILITY
     mine_rotation_probability: float = mine.MINE_ROTATION_PROBABILITY
     mine_distortion_probability: float = mine.MINE_DISTORTION_PROBABILITY
@@ -27,7 +26,6 @@ class MinePolicy:
         object.__setattr__(self, "mine_design_weights", dict(self.mine_design_weights))
         validate_weights(self.windows7_mine_variant_weights, set(mine.WINDOWS7_MINE_VARIANT_WEIGHTS), "windows7_mine_variant_weights")
         object.__setattr__(self, "windows7_mine_variant_weights", dict(self.windows7_mine_variant_weights))
-        _number(self.independent_mine_probability, "independent_mine_probability", 0, 1)
         _number(self.mine_flip_probability, "mine_flip_probability", 0, 1)
         _number(self.mine_rotation_probability, "mine_rotation_probability", 0, 1)
         _number(self.mine_distortion_probability, "mine_distortion_probability", 0, 1)

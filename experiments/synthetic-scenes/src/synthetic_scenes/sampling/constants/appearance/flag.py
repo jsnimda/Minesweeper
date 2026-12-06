@@ -1,7 +1,5 @@
 # Flag designs, style-specific bases and transformations.
 
-INDEPENDENT_FLAG_PROBABILITY = 0.50
-
 FLAG_DESIGN_WEIGHTS = {
     "classic": 25,
     "triangular": 35,

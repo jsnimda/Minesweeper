@@ -14,11 +14,9 @@ class SurfacePolicy:
     classic_border_variation_probability: float = surface.CLASSIC_BORDER_VARIATION_PROBABILITY
     classic_border_ratio_range: tuple[float, float] = surface.CLASSIC_BORDER_RATIO_RANGE
     classic_revealed_border_weights: dict[str, float] = field(default_factory=lambda: dict(surface.CLASSIC_REVEALED_BORDER_WEIGHTS))
-    windows7_covered_shadow_probability: float = surface.WINDOWS7_COVERED_SHADOW_PROBABILITY
     windows7_lighting_style_weights: dict[str, float] = field(default_factory=lambda: dict(surface.WINDOWS7_LIGHTING_STYLE_WEIGHTS))
     microsoft_gap_variation_probability: float = surface.MICROSOFT_GAP_VARIATION_PROBABILITY
     microsoft_gap_ratio_range: tuple[float, float] = surface.MICROSOFT_GAP_RATIO_RANGE
-    microsoft_elevation_probability: float = surface.MICROSOFT_ELEVATION_PROBABILITY
     microsoft_elevation_variation_probability: float = surface.MICROSOFT_ELEVATION_VARIATION_PROBABILITY
     microsoft_elevation_ratio_range: tuple[float, float] = surface.MICROSOFT_ELEVATION_RATIO_RANGE
     google_boundary_mode_weights: dict[str, float] = field(default_factory=lambda: dict(surface.GOOGLE_BOUNDARY_MODE_WEIGHTS))
