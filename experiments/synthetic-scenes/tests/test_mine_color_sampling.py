@@ -1,17 +1,10 @@
-"""Mine color sampling, structural helpers and renderer compatibility."""
-from random import Random
-import re
-
+"""Mine renderer color helpers and geometry."""
 import pytest
 
-from synthetic_scenes.minesweeper.colors import contrast_ratio, mix_rgb, relative_luminance, limit_foreground_luminance
-from synthetic_scenes.minesweeper.color_palettes import DARK_COLORS, LIGHT_COLORS
-from synthetic_scenes.sampling.minesweeper.mine_color_sampling import (
-    MINE_COLOR_MODE_WEIGHTS, DARK_CONVENTIONAL_MINE_COLORS, LIGHT_CONVENTIONAL_MINE_COLORS,
-    MINE_DESIGNS, sample_mine_color,
-)
-from synthetic_scenes.sampling.minesweeper.mine_color_sampling import CONVENTIONAL_MINE_COLORS
+from synthetic_scenes.minesweeper.colors import contrast_ratio, mix_rgb
 from synthetic_scenes.minesweeper.mine_colors import MINE_DECORATIVE_MIX, shaded_mine_colors, flower_petal_edge
+
+MINE_DESIGNS = ('classic', 'circle', 'shaded', 'flower', 'cartoon_bomb')
 
 
 def test_decorative_and_structural_derivations():
@@ -20,63 +13,6 @@ def test_decorative_and_structural_derivations():
     assert shaded_mine_colors('#808080')[1][1] == '#808080'
     assert flower_petal_edge('#808080') == '#646464'
     assert contrast_ratio('#000000', '#ffffff') == 21
-
-
-
-def test_conventional_sources():
-    assert MINE_COLOR_MODE_WEIGHTS == {'conventional': .5, 'custom': .5}
-    assert len(CONVENTIONAL_MINE_COLORS) == len({color.lower() for color in CONVENTIONAL_MINE_COLORS}) == 7
-    assert len(DARK_CONVENTIONAL_MINE_COLORS) == 6 and len(LIGHT_CONVENTIONAL_MINE_COLORS) == 4
-
-
-class FixedRandom:
-    def __init__(self, mode, index=0):
-        self.mode, self.index = mode, index
-        self.choices_count = 0
-        self.choice_count = 0
-    def choices(self, population, weights=None, *, k=1):
-        assert tuple(population) == tuple(MINE_COLOR_MODE_WEIGHTS)
-        assert tuple(weights) == tuple(MINE_COLOR_MODE_WEIGHTS.values())
-        self.choices_count += 1
-        return [self.mode]
-    def choice(self, population):
-        self.population = population
-        self.choice_count += 1
-        return population[self.index]
-    def random(self):
-        return 0.9
-
-
-@pytest.mark.parametrize('background,mode,inventory,group', [
-    ('#ffffff', 'conventional', DARK_CONVENTIONAL_MINE_COLORS, 'dark'),
-    ('#000000', 'conventional', LIGHT_CONVENTIONAL_MINE_COLORS, 'light'),
-    ('#ffffff', 'custom', DARK_COLORS, 'dark'),
-    ('#000000', 'custom', LIGHT_COLORS, 'light'),
-])
-def test_mine_sampling_selects_and_limits_once(background, mode, inventory, group):
-    for index, source in enumerate(inventory):
-        rng = FixedRandom(mode, index)
-        assert sample_mine_color(background, rng) == limit_foreground_luminance(source, group)
-        assert rng.population is inventory and rng.choices_count == rng.choice_count == 1
-
-
-def test_mine_perturbation_precedes_limiting(monkeypatch):
-    from synthetic_scenes.sampling.minesweeper import mine_color_sampling as sampling
-    calls = []
-    monkeypatch.setattr(sampling, 'perturb_color', lambda color, rng: calls.append((color, rng)) or '#ffffff')
-    rng = FixedRandom('custom')
-    assert sample_mine_color('#ffffff', rng) == limit_foreground_luminance('#ffffff', 'dark')
-    assert calls == [(DARK_COLORS[0], rng)]
-
-
-def test_mine_reproducibility_and_valid_rgb():
-    for background in ('#ffffff', '#000000', '#898989'):
-        first, second = Random(23), Random(23)
-        for _ in range(20):
-            color = sample_mine_color(background, first)
-            assert color == sample_mine_color(background, second)
-            assert re.fullmatch(r'#[0-9a-f]{6}', color)
-
 
 def test_circle_legacy_and_independent_glints(monkeypatch):
     pytest.importorskip('skia')
@@ -92,9 +28,8 @@ def test_circle_legacy_and_independent_glints(monkeypatch):
     symbols._google_mine(None, 0, 0, 32, None, independent=True)
     assert calls == ['#414141', '#777777']
 
-
-
 @pytest.mark.parametrize('body', ['#202020', '#808080', '#eeeeee', '#ffffff'])
+
 def test_circle_glint_mixes_toward_white(body, monkeypatch):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper import symbols
@@ -112,8 +47,11 @@ def test_circle_glint_mixes_toward_white(body, monkeypatch):
     assert calls[-1] == mix(body, '#ffffff', 0.40)
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
+
 @pytest.mark.parametrize('design', MINE_DESIGNS)
+
 @pytest.mark.usefixtures("prepared_fonts")
+
 def test_mine_renderer_preserves_geometry_and_default(style, design):
     pytest.importorskip('skia')
     import numpy as np

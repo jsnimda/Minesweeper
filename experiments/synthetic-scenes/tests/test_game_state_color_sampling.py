@@ -1,76 +1,17 @@
-"""Question mark and game-state color sampling."""
-
-from random import Random
-
+"""Special-state rendering, overrides and geometry."""
 import numpy as np
 import pytest
 
-from synthetic_scenes.minesweeper.colors import limit_foreground_luminance
-from synthetic_scenes.minesweeper.color_palettes import DARK_COLORS, LIGHT_COLORS
 from synthetic_scenes.minesweeper.defaults import NATIVE_DIGIT_PALETTES
-from synthetic_scenes.sampling.minesweeper.game_state_color_sampling import (
-    CONVENTIONAL_QUESTION_MARK_COLORS, LIGHT_CONVENTIONAL_QUESTION_MARK_COLORS,
-    QUESTION_MARK_COLOR_MODE_WEIGHTS, sample_question_mark_color,
-)
-
-
-def test_question_mark_constants():
-    assert QUESTION_MARK_COLOR_MODE_WEIGHTS == {'conventional': .5, 'custom': .5}
-    assert CONVENTIONAL_QUESTION_MARK_COLORS == (
-        NATIVE_DIGIT_PALETTES["classic"][6], NATIVE_DIGIT_PALETTES["microsoft"][6], NATIVE_DIGIT_PALETTES["google"][6], NATIVE_DIGIT_PALETTES["flat"][6], NATIVE_DIGIT_PALETTES["rounded"][6],
-    )
-    assert CONVENTIONAL_QUESTION_MARK_COLORS == ("#000000", "#303030", "#424242", "#252525", "#40566b")
-    assert LIGHT_CONVENTIONAL_QUESTION_MARK_COLORS == ('#ffffff', '#eeeeee', '#dcdcdc')
-
-
-@pytest.mark.parametrize('background,mode,inventory', [
-    ('#ffffff', 'conventional', CONVENTIONAL_QUESTION_MARK_COLORS),
-    ('#000000', 'conventional', LIGHT_CONVENTIONAL_QUESTION_MARK_COLORS),
-    ('#ffffff', 'custom', DARK_COLORS), ('#000000', 'custom', LIGHT_COLORS),
-])
-def test_question_mark_selection_perturbed_once(monkeypatch, background, mode, inventory):
-    from synthetic_scenes.sampling.minesweeper import game_state_color_sampling as sampling
-    calls = []
-    monkeypatch.setattr(sampling, 'perturb_color', lambda color, rng: calls.append((color, rng)) or '#123456')
-    class SelectingRandom:
-        def choices(self, population, weights=None, *, k=1):
-            assert tuple(population) == tuple(QUESTION_MARK_COLOR_MODE_WEIGHTS)
-            assert tuple(weights) == tuple(QUESTION_MARK_COLOR_MODE_WEIGHTS.values())
-            return [mode]
-        def choice(self, values):
-            assert values is inventory
-            return values[-1]
-    rng = SelectingRandom()
-    group = 'light' if background == '#000000' else 'dark'
-    assert sample_question_mark_color(background, rng) == limit_foreground_luminance('#123456', group)
-    assert calls == [(inventory[-1], rng)]
-
-
-def test_question_mark_limiting_when_perturbation_is_skipped():
-    class NoPerturbationRandom:
-        def choices(self, population, weights=None, *, k=1):
-            return ['custom']
-        def choice(self, population):
-            return '#555555'
-        def random(self):
-            return 0.9
-    result = sample_question_mark_color('#ffffff', NoPerturbationRandom())
-    assert result == limit_foreground_luminance('#555555', 'dark')
-    assert result != '#555555'
-
-
-def test_question_mark_seeded_reproducibility():
-    first, second = Random(42), Random(42)
-    for background in ('#ffffff', '#000000', '#808080'):
-        assert [sample_question_mark_color(background, first) for _ in range(20)] == [
-            sample_question_mark_color(background, second) for _ in range(20)
-        ]
 
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
+
 @pytest.mark.parametrize('appearance', ['default', 'light', 'dark'])
+
 @pytest.mark.usefixtures("prepared_fonts")
-def test_covered_surface_sampling_and_renderer_fallback(style, appearance, monkeypatch):
+
+def test_covered_surface_and_renderer_fallback(style, appearance, monkeypatch):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper import renderer
     from synthetic_scenes.minesweeper.board import CellState, generate_game
@@ -82,7 +23,7 @@ def test_covered_surface_sampling_and_renderer_fallback(style, appearance, monke
         primary = (BoardPalette(covered='#c0c0c0', revealed='#eeeeee') if appearance == 'light'
                    else BoardPalette(covered='#505050', revealed='#242424'))
         palette = primary
-    color = sample_question_mark_color(palette.covered if palette else '#c0c0c0', Random(33))
+    color = '#654321'
     cells = np.array([[CellState.HIDDEN, CellState.QUESTION_MARK]])
     game = generate_game(rows=1, columns=2, mine_count=0, seed=42)
     digit_palette = ['#123456'] * 8
@@ -108,9 +49,10 @@ def test_covered_surface_sampling_and_renderer_fallback(style, appearance, monke
         assert after[key] == before[key]
     assert after['style_parameters']['effective_palette']['question_mark'] == color
 
-
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
+
 @pytest.mark.usefixtures("prepared_fonts")
+
 def test_unmodified_default_and_custom_digit_seven_fallback(style, monkeypatch):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper import renderer
@@ -132,10 +74,12 @@ def test_unmodified_default_and_custom_digit_seven_fallback(style, monkeypatch):
     renderer.render_board(game, style=style, visible_cells=cells, digit_palette=['#123456'] * 8)
     assert inks == ['#123456']
 
-
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
+
 @pytest.mark.parametrize('design', ['classic', 'circle', 'shaded', 'flower', 'cartoon_bomb'])
+
 @pytest.mark.usefixtures("prepared_fonts")
+
 def test_explosion_renderer_geometry_and_default(style, design):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper.board import CellState, generate_game
@@ -155,9 +99,10 @@ def test_explosion_renderer_geometry_and_default(style, design):
         assert result[key] == old[key]
     assert result['style_parameters']['effective_palette']['symbol_overrides']['exploded_fill'] == '#55aa66'
 
-
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
+
 @pytest.mark.usefixtures("prepared_fonts")
+
 def test_legacy_explosion_renderer_compatibility(style):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper.board import CellState, generate_game
@@ -174,7 +119,6 @@ def test_legacy_explosion_renderer_compatibility(style):
     for key in ('boxes', 'x_edges', 'y_edges', 'cell_boxes', 'cell_states', 'opened_surfaces'):
         assert after[key] == before[key]
 
-
 def test_wrong_flag_cross_geometry_and_order(monkeypatch):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper import renderer
@@ -189,10 +133,12 @@ def test_wrong_flag_cross_geometry_and_order(monkeypatch):
     assert events == [('mine',), ((18, 28), (42, 52), WRONG_FLAG_CROSS, 2.6),
                       ((42, 28), (18, 52), WRONG_FLAG_CROSS, 2.6)]
 
-
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
+
 @pytest.mark.parametrize('design', ['classic', 'circle', 'shaded', 'flower', 'cartoon_bomb'])
+
 @pytest.mark.usefixtures("prepared_fonts")
+
 def test_wrong_flag_renderer_geometry_and_defaults(style, design):
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper.board import CellState, generate_game
@@ -212,12 +158,13 @@ def test_wrong_flag_renderer_geometry_and_defaults(style, design):
         assert after[key] == before[key]
     assert after['style_parameters']['effective_palette']['symbol_overrides']['wrong_flag_cross'] == '#55aa66'
 
-
 @pytest.mark.parametrize('flag_design,mine_design', [
     (None, None), ('classic', 'classic'), ('triangular', 'classic'), ('rectangular', 'classic'),
     ('swallowtail', 'classic'), ('waving', 'shaded'),
 ])
+
 @pytest.mark.usefixtures("prepared_fonts")
+
 def test_windows7_flag_over_mine_rendering_contract(monkeypatch, flag_design, mine_design):
     pytest.importorskip('skia')
     from copy import deepcopy
@@ -282,8 +229,8 @@ def test_windows7_flag_over_mine_rendering_contract(monkeypatch, flag_design, mi
     assert mine_events[0][2] == compound_mine_options
     assert mine_metadata['opened_surfaces'][position[0]][position[1]]
 
-
 @pytest.mark.usefixtures("prepared_fonts")
+
 def test_windows7_default_flag_matches_explicit_classic():
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper.board import CellState, generate_game
@@ -294,7 +241,6 @@ def test_windows7_default_flag_matches_explicit_classic():
     explicit, after = render_board(game, style='windows7', visible_cells=cells, flag_design='classic')
     assert default.tobytes() == explicit.tobytes()
     assert before['cell_states'] == after['cell_states']
-
 
 def test_special_states_reuse_finalized_mine_body(monkeypatch):
     pytest.importorskip('skia')

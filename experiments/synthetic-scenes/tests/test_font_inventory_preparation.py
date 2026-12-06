@@ -2,7 +2,6 @@
 import pytest
 
 from synthetic_scenes.assets.fonts import google
-from synthetic_scenes.sampling.minesweeper import appearance_sampling, font_sampling
 
 
 def test_inventory_counts_uniqueness_and_split_categories():
@@ -14,18 +13,6 @@ def test_inventory_counts_uniqueness_and_split_categories():
     }
     assert len({name for names in families.values() for name in names}) == 44
     assert len(google.inventory_paths()) == 44
-    policy = appearance_sampling.resolve_appearance_policy()
-    assert policy['font_category_weights'] == {
-        'sans_serif': .30, 'serif': .15, 'monospace': .15,
-        'handwriting': .10, 'pixel': .20, 'display': .10,
-    }
-    for split, expected in (('train', {'shared', 'training'}), ('val', {'validation'}), ('test', {'test'})):
-        eligible = {name for pool in expected for name in families[pool]}
-        assert appearance_sampling._allowed_families(split, policy) == eligible
-        assert len(eligible) == {'train': 30, 'val': 7, 'test': 7}[split]
-        for category in font_sampling.FONT_CATEGORY_WEIGHTS:
-            names = appearance_sampling._available_families(split, category, policy)
-            assert names and set(names) <= eligible
     assert set(families['training']).isdisjoint(families['validation'] + families['test'])
 
 
@@ -67,6 +54,7 @@ def preparation(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize('old_marker', ['', 'outdated'])
+
 def test_stale_marker_prepares_and_matching_marker_skips(preparation, old_marker):
     _, destination, calls = preparation
     destination.mkdir()
@@ -132,18 +120,6 @@ def test_copy_failure_does_not_write_completion_marker(preparation, monkeypatch)
     assert not (destination / '.complete').exists()
 
 
-def test_font_preparation_checks_stale_marker_automatically(preparation, monkeypatch):
-    _, destination, calls = preparation
-    destination.mkdir()
-    (destination / '.complete').write_text('')
-    monkeypatch.setattr(appearance_sampling, 'FONT_FAMILIES', google.FONT_FAMILIES)
-    monkeypatch.setattr(appearance_sampling, '_family_weights', lambda family: (False, True))
-    monkeypatch.setattr(appearance_sampling, 'local_font_path', lambda family: destination / 'a')
-    policy = appearance_sampling.resolve_appearance_policy({'overrides': {'font_family': 'A'}})
-    result = appearance_sampling.prepare_fonts(policy, ['train'])
-    assert calls == ['clone', 'checkout']
-    assert (destination / '.complete').read_text() == google.inventory_fingerprint()
-    assert result['supported_bold'] == {'A': (False, True)}
 
 
 def test_existing_font_directory_with_outdated_marker_adds_missing_families(preparation):

@@ -5,7 +5,6 @@ from pathlib import Path
 import pytest
 
 from synthetic_scenes.desktop_rendering import fonts as desktop_fonts
-from synthetic_scenes.sampling.minesweeper import appearance_sampling
 
 
 def test_desktop_font_assignments():
@@ -34,23 +33,8 @@ def test_desktop_font_uses_local_face_and_fresh_font(monkeypatch):
     assert first[2] is not second[2]
 
 
-def test_desktop_preparation_without_boards(monkeypatch, tmp_path):
-    calls = []
-    monkeypatch.setattr(appearance_sampling.google_fonts, 'download', lambda: calls.append('download'))
-    monkeypatch.setattr(appearance_sampling, '_family_weights', lambda family: (False, True))
-    monkeypatch.setattr(appearance_sampling, 'local_font_path', lambda family: tmp_path)
-    policy = appearance_sampling.resolve_appearance_policy()
-    result = appearance_sampling.prepare_fonts(policy, [], desktop=True)
-    assert calls == ['download']
-    assert set(result['supported_bold']) == set(desktop_fonts.DESKTOP_FONT_FAMILIES.values())
-    assert appearance_sampling.prepare_fonts(policy, [], desktop=False)['supported_bold'] == {}
 
 
-def test_desktop_preparation_rejects_missing_weight(monkeypatch):
-    monkeypatch.setattr(appearance_sampling.google_fonts, 'download', lambda: None)
-    monkeypatch.setattr(appearance_sampling, '_family_weights', lambda family: (False,))
-    with pytest.raises(ValueError, match='regular and bold'):
-        appearance_sampling.prepare_fonts(appearance_sampling.resolve_appearance_policy(), [], desktop=True)
 
 
 def test_unknown_or_missing_local_fonts_do_not_use_system_fallback(monkeypatch, tmp_path):

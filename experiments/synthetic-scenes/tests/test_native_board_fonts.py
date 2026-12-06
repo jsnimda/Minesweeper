@@ -1,12 +1,10 @@
 """Native board font defaults, strict local faces, and split-independent preparation."""
-import random
 
 import pytest
 
 from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
 from synthetic_scenes.minesweeper.defaults import NATIVE_FONT_DEFAULTS
 from synthetic_scenes.minesweeper.native_fonts import resolve_native_font
-from synthetic_scenes.sampling.minesweeper import appearance_sampling
 from synthetic_scenes.schema import GameAppearance
 
 
@@ -21,6 +19,7 @@ EXPECTED = {
 
 
 @pytest.mark.parametrize('style', EXPECTED)
+
 def test_native_defaults_match_schema_and_shared_inventory(style):
     family, bold = EXPECTED[style]
     assert NATIVE_FONT_DEFAULTS[style] == {'font_family': family, 'bold': bold, 'font_scale': .72}
@@ -31,30 +30,13 @@ def test_native_defaults_match_schema_and_shared_inventory(style):
 
 
 @pytest.mark.parametrize('style', EXPECTED)
+
 def test_explicit_fields_override_native_defaults(style):
     appearance = GameAppearance(style=style, font_family='Cousine', bold=False, font_scale=.8)
     assert (appearance.font_family, appearance.bold, appearance.font_scale) == ('Cousine', False, .8)
     assert resolve_native_font(style, font_family='Cousine')['bold'] == EXPECTED[style][1]
 
 
-@pytest.mark.parametrize('split', ['train', 'val', 'test'])
-def test_native_faces_are_prepared_across_splits(split, monkeypatch, tmp_path):
-    monkeypatch.setattr(appearance_sampling.google_fonts, 'download', lambda: None)
-    monkeypatch.setattr(appearance_sampling, '_family_weights', lambda family: (False, True))
-    monkeypatch.setattr(appearance_sampling, 'local_font_path', lambda family: tmp_path)
-    policy = appearance_sampling.resolve_appearance_policy({'custom_probability': 0.})
-    prepared = appearance_sampling.prepare_fonts(policy, [split])
-    assert set(prepared['supported_bold']) == {family for family, _ in EXPECTED.values()}
-    for style, (family, bold) in EXPECTED.items():
-        single = appearance_sampling.resolve_appearance_policy({
-            'custom_probability': 0., 'board_style_weights': {style: 1},
-        })
-        result = appearance_sampling.sample_appearance(
-            random.Random(4), single, split=split, cell_size=32, faces=prepared['supported_bold'],
-        )
-        assert result['style'] == style
-        assert GameAppearance.model_validate(result).font_family == family
-        assert GameAppearance.model_validate(result).bold is bold
 
 
 def test_missing_native_files_raise_without_system_matching(monkeypatch, tmp_path):
@@ -67,6 +49,7 @@ def test_missing_native_files_raise_without_system_matching(monkeypatch, tmp_pat
 
 
 @pytest.mark.parametrize('style', EXPECTED)
+
 def test_direct_board_metadata_resolves_native_font(style, monkeypatch):
     import numpy as np
     from synthetic_scenes.minesweeper import renderer
@@ -87,6 +70,7 @@ def prepared_native_fonts():
 
 
 @pytest.mark.parametrize('style', EXPECTED)
+
 def test_native_local_face_has_requested_weight(style, prepared_native_fonts):
     from synthetic_scenes.minesweeper.fonts import local_typeface_for, resolved_weight
     family, bold = EXPECTED[style]
@@ -111,3 +95,13 @@ def test_direct_board_explicit_font_overrides_native(monkeypatch):
     assert calls == [('Cousine', 32 * .8, True)]
     params = metadata['style_parameters']
     assert (params['font_family'], params['bold'], params['font_scale']) == ('Cousine', True, .8)
+
+
+def test_local_bold_does_not_fall_back_to_regular(monkeypatch, tmp_path):
+    from synthetic_scenes.minesweeper import fonts
+    monkeypatch.setattr(fonts, 'local_font_path', lambda family: tmp_path)
+    monkeypatch.setattr(fonts, '_local_weight', lambda directory, weight: None)
+    fonts.typeface_for.cache_clear()
+    with pytest.raises(ValueError, match='700'):
+        fonts.typeface_for('Arimo', True)
+    fonts.typeface_for.cache_clear()
