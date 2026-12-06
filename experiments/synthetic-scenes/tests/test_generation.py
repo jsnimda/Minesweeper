@@ -7,6 +7,11 @@ import pytest
 from synthetic_scenes import generation
 
 
+def test_sample_attempt_seed_preserves_stream_and_attempt_identity():
+    assert generation.sample_attempt_seed(42, "val", 7, 2, "scene") == "42:val:7:2:scene"
+    assert generation.sample_attempt_seed(42, "train", 0, 0, "selection") == "42:train:0:0:selection"
+
+
 def configured_operation(task, *, offset):
     if task.get("fail"):
         raise ValueError("worker failure")

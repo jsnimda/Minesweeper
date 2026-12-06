@@ -133,7 +133,7 @@ def test_cross_split_identity_rejection_resamples(monkeypatch, tmp_path):
         attempted.append(result[2]['board_ids'][0])
         return result
     import random
-    from synthetic_scenes.sampling import sample_attempt_seed
+    from synthetic_scenes.generation import sample_attempt_seed
     first = fake_source(random.Random(sample_attempt_seed(42, 'val', 0, 0, 'scene')),
                         split='val', config=None, objective='positive')
     exclusion.write_text(json.dumps(first[2]['board_ids']))

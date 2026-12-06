@@ -9,7 +9,7 @@ from cell_recognition.dataset import source
 from cell_recognition.dataset.generation_config import GenerationConfig
 from synthetic_scenes.augmentation import augment_scene
 from synthetic_scenes.render import PlacementError, fit_standalone, measure_content
-from synthetic_scenes.sampling import sample_attempt_seed
+from synthetic_scenes.generation import sample_attempt_seed
 from synthetic_scenes.sampling_next import scene as shared_scene
 
 

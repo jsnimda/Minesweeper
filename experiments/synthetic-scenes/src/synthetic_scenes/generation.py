@@ -9,6 +9,10 @@ import multiprocessing
 from pathlib import Path
 
 
+def sample_attempt_seed(seed, split, index, attempt, stream):
+    return f"{seed}:{split}:{index}:{attempt}:{stream}"
+
+
 _worker_operation = None
 
 

@@ -8,10 +8,10 @@ import tempfile
 from time import perf_counter
 
 from synthetic_scenes.attempt_statistics import AttemptCounters, board_factors, summaries
-from synthetic_scenes.generation import excluded_boards, export_directory, verify_split, worker_pool, write_json, write_jsonl_record
+from synthetic_scenes.generation import (excluded_boards, export_directory, sample_attempt_seed, verify_split,
+                                         worker_pool, write_json, write_jsonl_record)
 from synthetic_scenes.provenance import canonical_fingerprint, run_provenance
 from synthetic_scenes.render import PlacementError
-from synthetic_scenes.sampling import sample_attempt_seed
 
 from ..phase.adaptive_recognition import AdaptiveSettings
 from ..phase.decoder import DecoderSettings

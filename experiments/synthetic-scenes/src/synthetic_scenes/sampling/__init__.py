@@ -307,7 +307,3 @@ def typed_weights(weights, kind):
             raise ValueError(f"Invalid scale distribution key: {original}")
         result[key] = value
     return result
-
-
-def sample_attempt_seed(seed, split, index, attempt, stream):
-    return f"{seed}:{split}:{index}:{attempt}:{stream}"
