@@ -102,7 +102,7 @@ def test_revision_eight_fingerprint_compatibility(dataset, legacy):
         validate_saved_dataset(dataset)
 
 
-@pytest.mark.parametrize("key,value", [("experiment", "other"), ("generator_revision", 6), ("generator_revision", 13),
+@pytest.mark.parametrize("key,value", [("experiment", "other"), ("generator_revision", 6), ("generator_revision", 14),
                                        ("status", "generating"), ("classes", [])])
 def test_identity_rejected(dataset, key, value):
     path = dataset / "config.json"
@@ -252,7 +252,7 @@ def test_historical_grid_only_sample_remains_readable(dataset):
     assert config['generator_revision'] == 7 and loaded[0]['scene_mode'] == 'grid'
 
 
-@pytest.mark.parametrize('revision', [10, 11, 12])
+@pytest.mark.parametrize('revision', [10, 11, 12, 13])
 def test_revision_ten_fingerprint_includes_annotation_policy(dataset, revision):
     from grid_detection.dataset.config_identity import POLICY_FIELDS, saved_fingerprint
     from grid_detection.dataset.sampling_config import DetectionSamplingConfig

@@ -25,7 +25,7 @@ from .yolo import YOLO_CLASSES, write_yolo_config, yolo_lines
 from .statistics import AcceptedStatistics
 
 
-GENERATOR_REVISION = 12
+GENERATOR_REVISION = 13
 
 
 def prepare_assets(config):

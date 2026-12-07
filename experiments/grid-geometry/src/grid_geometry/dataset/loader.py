@@ -36,7 +36,7 @@ class PhaseDataset(Dataset):
         revision = config.get('generator_revision')
         if type(revision) is not int or revision < 1:
             raise ValueError('missing or invalid generator revision')
-        if revision > 6:
+        if revision > 7:
             raise ValueError('unsupported generator revision')
         self.revision = revision
         self.size = tuple(config['input_size'])
@@ -128,7 +128,7 @@ def inspect_dataset(root, *, check_targets=True):
                     raise ValueError(f'invalid mask shape: {split}/{name}')
                 if (sample.phase_mask & ~sample.occupancy_mask).any() or (board_id is None and sample.phase_mask.any()):
                     raise ValueError(f'inconsistent supervision masks: {split}/{name}')
-                if dataset.revision in (4, 5, 6) and not sample.occupancy_mask.all():
+                if dataset.revision in (4, 5, 6, 7) and not sample.occupancy_mask.all():
                     raise ValueError(f'incomplete occupancy supervision: {split}/{name}')
     actual_manifest = []
     with (root / 'manifest.jsonl').open(encoding='utf-8') as handle:

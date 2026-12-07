@@ -2,6 +2,7 @@
 import pytest
 
 from synthetic_scenes import render
+from synthetic_scenes.coordinates import intersects
 
 
 def setup_planner(monkeypatch, dimensions):
@@ -36,7 +37,7 @@ def test_weighted_shrink_excludes_minimum_and_skips_excess_area(monkeypatch):
         def choices(self, population, weights, k):
             selections.append(([item[0] for item in population], weights))
             return [population[0]]
-        def randint(self, *args):
+        def randrange(self, *args):
             raise AssertionError('area check should skip arrangements')
     monkeypatch.setattr(render.random, 'Random', Random)
     with pytest.raises(render.PlacementError):
@@ -47,16 +48,8 @@ def test_weighted_shrink_excludes_minimum_and_skips_excess_area(monkeypatch):
 
 def test_rearranges_before_shrinking(monkeypatch):
     calls = setup_planner(monkeypatch, lambda i, cell: (60, 50))
-    class Random:
-        def __init__(self, seed): self.calls = 0
-        def randint(self, low, high):
-            self.calls += 1
-            # First arrangement puts the first window in the middle, blocking the second.
-            # The next places it against the top edge and permits the other below it.
-            if self.calls <= 2: return 20 if self.calls == 2 else 0
-            if self.calls <= 362: return 0
-            return 50 if self.calls == 366 else 0
-    monkeypatch.setattr(render.random, 'Random', Random)
+    positions = iter([(0, 20), None, (0, 0), (0, 50)])
+    monkeypatch.setattr(render, '_sample_window_position', lambda *args: next(positions))
     plan = render.plan_game_windows([game(0, 14), game(1, 14)], (100, 100), {'style': 'x'}, 1)
     assert calls == [(0, 14), (1, 14)]
     assert all(entry['cell_size'] == 14 for entry in plan.values())
@@ -68,7 +61,7 @@ def test_determinism_nonoverlap_and_impossible_minimum(monkeypatch):
     first = render.plan_game_windows(games, (100, 100), {'style': 'x'}, 42)
     assert first == render.plan_game_windows(games, (100, 100), {'style': 'x'}, 42)
     boxes = [entry['box'] for entry in first.values()]
-    assert all(not render.intersects(a, b) for i, a in enumerate(boxes) for b in boxes[i + 1:])
+    assert all(not intersects(a, b) for i, a in enumerate(boxes) for b in boxes[i + 1:])
     with pytest.raises(render.PlacementError):
         render.plan_game_windows([game(i, 12) for i in range(5)], (100, 100), {'style': 'x'}, 42)
 
@@ -81,7 +74,7 @@ def test_selection_weights_use_current_window_areas(monkeypatch):
         def choices(self, population, weights, k):
             selections.append(([item[0] for item in population], weights))
             return [population[-1]]
-        def randint(self, *args):
+        def randrange(self, *args):
             raise AssertionError('area check should skip arrangements')
     monkeypatch.setattr(render.random, 'Random', Random)
     with pytest.raises(render.PlacementError):

@@ -14,7 +14,7 @@ from PIL import Image, ImageColor
 import skia
 
 from .assets.wallpapers.getters import get_wallpapers
-from .coordinates import intersects, transform_board
+from .coordinates import transform_board
 from .desktop_rendering.generic_window import window_geometry, window_size
 from .image_conversion import image_to_pillow, pillow_to_image
 from .desktop_rendering.screenshot import WindowLayer, _work_area, compose_screenshot
@@ -222,6 +222,51 @@ def fit_standalone(spec, mode, budget, minimum):
     raise PlacementError('Board exceeds standalone image budget at minimum cell size')
 
 
+def _feasible_window_positions(work_area, width, height, placed_boxes):
+    """Return disjoint inclusive rectangles of feasible integer top-left positions."""
+    left, top, right, bottom = work_area
+    if width > right - left or height > bottom - top:
+        return []
+    regions = [(left, top, right - width, bottom - height)]
+    for x1, y1, x2, y2 in placed_boxes:
+        forbidden = (x1 - width + 1, y1 - height + 1, x2 - 1, y2 - 1)
+        remaining = []
+        for a, b, c, d in regions:
+            lo_x, lo_y = max(a, forbidden[0]), max(b, forbidden[1])
+            hi_x, hi_y = min(c, forbidden[2]), min(d, forbidden[3])
+            if lo_x > hi_x or lo_y > hi_y:
+                remaining.append((a, b, c, d))
+                continue
+            if a < lo_x:
+                remaining.append((a, b, lo_x - 1, d))
+            if hi_x < c:
+                remaining.append((hi_x + 1, b, c, d))
+            if b < lo_y:
+                remaining.append((lo_x, b, hi_x, lo_y - 1))
+            if hi_y < d:
+                remaining.append((lo_x, hi_y + 1, hi_x, d))
+        regions = remaining
+        if not regions:
+            break
+    return regions
+
+
+def _sample_window_position(work_area, width, height, placed_boxes, rng):
+    """Draw uniformly from all feasible integer positions, or return None."""
+    regions = _feasible_window_positions(work_area, width, height, placed_boxes)
+    counts = [(x2 - x1 + 1) * (y2 - y1 + 1) for x1, y1, x2, y2 in regions]
+    total = sum(counts)
+    if not total:
+        return None
+    offset = rng.randrange(total)
+    for (x1, y1, x2, _), count in zip(regions, counts):
+        if offset < count:
+            row, column = divmod(offset, x2 - x1 + 1)
+            return x1 + column, y1 + row
+        offset -= count
+    raise AssertionError('feasible position count mismatch')
+
+
 def plan_game_windows(games, size, desktop, seed, scale=1.0, *, generated_games=None, prepared_games=None):
     """Measure and pack complete game windows within the desktop work area.
 
@@ -280,14 +325,13 @@ def plan_game_windows(games, size, desktop, seed, scale=1.0, *, generated_games=
             for _ in range(3):
                 placed = []
                 for index, _, w, h, cell, _ in ordered:
-                    for _ in range(180):
-                        x, y = rng.randint(left, right-w), rng.randint(top, bottom-h)
-                        box = (x, y, x+w, y+h)
-                        if not any(intersects(box, entry['box']) for entry in placed):
-                            placed.append({'index': index, 'box': box, 'cell_size': cell})
-                            break
-                    else:
+                    position = _sample_window_position(
+                        (left, top, right, bottom), w, h,
+                        [entry['box'] for entry in placed], rng)
+                    if position is None:
                         break
+                    x, y = position
+                    placed.append({'index': index, 'box': (x, y, x+w, y+h), 'cell_size': cell})
                 if len(placed) == len(items):
                     return {entry['index']: entry for entry in placed}
         eligible = [item for item in items if item[4] > item[5]]

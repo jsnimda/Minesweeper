@@ -65,7 +65,7 @@ def test_revision_three_fingerprint_compatibility(dataset, legacy):
 
 
 @pytest.mark.parametrize('key,value', [('experiment', 'other'), ('generator', 'other'),
-                                      ('generator_revision', 1), ('generator_revision', 7), ('generator_revision', True),
+                                      ('generator_revision', 1), ('generator_revision', 8), ('generator_revision', True),
                                       ('status', 'generating')])
 def test_saved_identity(dataset, key, value):
     path = dataset / 'config.json'
@@ -153,7 +153,7 @@ def test_unexpectedly_empty_split_fails_integrity(dataset):
         validate_dataset(dataset)
 
 
-@pytest.mark.parametrize('revision', [4, 5, 6])
+@pytest.mark.parametrize('revision', [4, 5, 6, 7])
 def test_current_revision_fingerprint_compatibility(dataset, revision):
     from copy import deepcopy
     path = dataset / 'config.json'
