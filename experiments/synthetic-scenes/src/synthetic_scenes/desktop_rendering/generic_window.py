@@ -184,8 +184,13 @@ def draw_generic_window(
     canvas.scale(scale, scale)
     rect = skia.Rect.MakeXYWH(x, y, w, h)
     outer = skia.RRect.MakeRectXY(rect, radius, radius)
-    shadow = skia.Paint(Color=_color("#000000", 55), AntiAlias=True,
-                        ImageFilter=skia.ImageFilters.Blur(10, 10))
+    shadow = skia.Paint(
+        Color=_color("#000000", 55),
+        AntiAlias=True,
+        MaskFilter=skia.MaskFilter.MakeBlur(
+            skia.kNormal_BlurStyle, 10
+        ),
+    )
     canvas.drawRRect(skia.RRect.MakeRectXY(skia.Rect.MakeXYWH(x, y + 5, w, h),
                                            radius, radius), shadow)
 
