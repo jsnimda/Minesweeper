@@ -7,6 +7,12 @@ from synthetic_scenes.sampling.constants import board as defaults
 from synthetic_scenes.sampling.utils import validate_weights
 from synthetic_scenes.sampling.policies.utils import _number, _range
 
+_DEFAULT_CONDITIONAL = object()
+
+
+class _DefaultCellSizeBands(list):
+    """Identify inherited defaults when dataclasses.replace changes the distribution."""
+
 
 @dataclass(frozen=True)
 class BoardPolicy:
@@ -20,6 +26,7 @@ class BoardPolicy:
     mine_density_range: tuple = defaults.MINE_DENSITY_RANGE
     use_standard_mine_counts: bool = True
     cell_size_distribution: dict = field(default_factory=lambda: deepcopy(defaults.CELL_SIZE_DISTRIBUTION))
+    cell_size_weights_by_longest_dimension: object = _DEFAULT_CONDITIONAL
 
     def __post_init__(self):
         for name in ("board_count_weights", "max_board_dimension_by_count", "board_size_weights", "aspect_ratio_weights", "board_dimension_distribution", "cell_size_distribution"):
@@ -72,9 +79,49 @@ class BoardPolicy:
             item["range"] = tuple(bounds)
             weights[name] = item["weight"]
         validate_weights(weights, set(weights), "cell_size_distribution")
+        conditional = self.cell_size_weights_by_longest_dimension
+        if conditional is _DEFAULT_CONDITIONAL:
+            conditional = (_DefaultCellSizeBands(deepcopy(defaults.CELL_SIZE_WEIGHTS_BY_LONGEST_DIMENSION))
+                           if self.cell_size_distribution == defaults.CELL_SIZE_DISTRIBUTION else None)
+            if conditional is not None:
+                first, last = conditional[0], conditional[-1]
+                first["range"] = (min(first["range"][0], self.min_board_dimension), first["range"][1])
+                last["range"] = (last["range"][0], max(last["range"][1], max(self.max_board_dimension_by_count.values())))
+        elif (isinstance(conditional, _DefaultCellSizeBands)
+              and self.cell_size_distribution != defaults.CELL_SIZE_DISTRIBUTION):
+            # dataclasses.replace carries the old default when replacing the distribution.
+            conditional = None
+        if conditional is not None:
+            conditional = deepcopy(conditional)
+            if not isinstance(conditional, (list, tuple)) or not conditional:
+                raise ValueError("Invalid conditional cell size weights")
+            previous = None
+            for band in conditional:
+                if not isinstance(band, dict) or set(band) != {"range", "weights"}:
+                    raise ValueError("Invalid conditional cell size band")
+                bounds = band["range"]
+                if (not isinstance(bounds, (tuple, list)) or len(bounds) != 2
+                        or any(type(value) is not int for value in bounds)):
+                    raise ValueError("Invalid conditional cell size range")
+                if ((previous is None and bounds[0] > self.min_board_dimension)
+                        or (previous is not None and bounds[0] != previous + 1)
+                        or bounds[0] < 1 or bounds[1] < bounds[0]):
+                    raise ValueError("Conditional cell size ranges must cover dimensions without gaps")
+                band["range"] = tuple(bounds)
+                if set(band["weights"]) != set(weights):
+                    raise ValueError("Conditional cell size categories must match the distribution")
+                validate_weights(band["weights"], set(weights), "conditional cell size")
+                previous = bounds[1]
+            if previous < max(self.max_board_dimension_by_count.values()):
+                raise ValueError("Conditional cell size ranges do not cover maximum dimensions")
+        object.__setattr__(self, "cell_size_weights_by_longest_dimension", conditional)
 
     def to_dict(self):
         data = asdict(self)
+        if data["cell_size_weights_by_longest_dimension"] is None:
+            data.pop("cell_size_weights_by_longest_dimension")
+        else:
+            data["cell_size_weights_by_longest_dimension"] = list(data["cell_size_weights_by_longest_dimension"])
         if not getattr(self, "_serialize_use_standard_mine_counts", True):
             data.pop("use_standard_mine_counts")
         for name in ("board_count_weights", "max_board_dimension_by_count", "aspect_ratio_weights"):
@@ -86,6 +133,8 @@ class BoardPolicy:
         data = deepcopy(data)
         if "board_dimension_distribution" not in data:
             raise ValueError("Historical board policy lacks board_dimension_distribution; generation replay is unsupported")
+        if "cell_size_weights_by_longest_dimension" not in data:
+            data["cell_size_weights_by_longest_dimension"] = None
         for name in ("board_count_weights", "max_board_dimension_by_count", "aspect_ratio_weights"):
             data[name] = {(tuple(k) if isinstance(k, list) else k): v for k, v in data[name]}
         policy = cls(**data)

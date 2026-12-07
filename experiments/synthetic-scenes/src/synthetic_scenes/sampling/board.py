@@ -75,13 +75,24 @@ def sample_mine_count(rng, *, rows, columns, branch, policy: BoardPolicy):
     return max(1, min(area - 1, round(area * rng.uniform(*policy.mine_density_range))))
 
 
-def sample_cell_size(rng, *, policy: BoardPolicy):
-    category = choose(rng, {name: item["weight"] for name, item in policy.cell_size_distribution.items()})
+def sample_cell_size(rng, *, policy: BoardPolicy, rows=None, columns=None):
+    conditional = policy.cell_size_weights_by_longest_dimension
+    if conditional is None:
+        weights = {name: item["weight"] for name, item in policy.cell_size_distribution.items()}
+    else:
+        if any(type(n) is not int or n < 1 for n in (rows, columns)):
+            raise ValueError("Board dimensions are required for conditional cell sizes")
+        longest = max(rows, columns)
+        weights = next((band["weights"] for band in conditional
+                        if band["range"][0] <= longest <= band["range"][1]), None)
+        if weights is None:
+            raise ValueError("Board dimensions outside conditional cell size ranges")
+    category = choose(rng, weights)
     return {"cell_size_category": category, "cell_size": rng.randint(*policy.cell_size_distribution[category]["range"])}
 
 
 def sample_board(rng, *, board_count, policy: BoardPolicy, min_dimension=None, max_dimension=None):
     result = sample_dimensions(rng, board_count=board_count, policy=policy, min_dimension=min_dimension, max_dimension=max_dimension)
     result["mine_count"] = sample_mine_count(rng, rows=result["rows"], columns=result["columns"], branch=result["branch"], policy=policy)
-    result.update(sample_cell_size(rng, policy=policy))
+    result.update(sample_cell_size(rng, policy=policy, rows=result["rows"], columns=result["columns"]))
     return result

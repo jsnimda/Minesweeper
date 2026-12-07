@@ -88,3 +88,10 @@ CELL_SIZE_DISTRIBUTION = {
         "range": (49, 64),
     },
 }
+
+CELL_SIZE_WEIGHTS_BY_LONGEST_DIMENSION = [
+    {"range": (5, 19), "weights": {"small": 20, "normal": 65, "large": 13, "extra_large": 2}},
+    {"range": (20, 39), "weights": {"small": 30, "normal": 60, "large": 9, "extra_large": 1}},
+    {"range": (40, 69), "weights": {"small": 50, "normal": 45, "large": 4, "extra_large": 1}},
+    {"range": (70, 100), "weights": {"small": 70, "normal": 27, "large": 2, "extra_large": 1}},
+]

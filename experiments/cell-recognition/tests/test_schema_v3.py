@@ -225,3 +225,27 @@ def test_saved_capture_rejects_invalid_probability(record_v3, probability):
     manifest['generation_config']['sampling']['capture']['resize_probability'] = probability
     with pytest.raises(ValueError, match='resize_probability'):
         SavedGenerationConfig(manifest['generation_config'])
+
+
+def test_schema3_checks_conditional_cell_size_weights(record_v3):
+    manifest, annotation = record_v3
+    policy = manifest['generation_config']['sampling']['board']
+    weights = policy['cell_size_weights_by_longest_dimension'][0]['weights']
+    weights['small'] = 0
+    weights['normal'] = 100
+    manifest['config_sha256'] = config_fingerprint(_Snapshot(manifest['generation_config']))
+    annotation['config_sha256'] = manifest['config_sha256']
+    with pytest.raises(ValueError, match='sampled cell size outside policy'):
+        validate_annotation(annotation, manifest=manifest)
+    policy.pop('cell_size_weights_by_longest_dimension')
+    manifest['config_sha256'] = config_fingerprint(_Snapshot(manifest['generation_config']))
+    annotation['config_sha256'] = manifest['config_sha256']
+    validate_annotation(annotation, manifest=manifest)
+
+
+def test_schema3_rejects_invalid_conditional_policy(record_v3):
+    manifest, _ = record_v3
+    data = manifest['generation_config']
+    data['sampling']['board']['cell_size_weights_by_longest_dimension'][1]['range'][0] = 21
+    with pytest.raises(ValueError, match='conditional cell size range'):
+        SavedGenerationConfig(data)

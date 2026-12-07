@@ -55,6 +55,33 @@ class SavedGenerationConfig:
                 raise ValueError('Invalid saved game zoom weights')
             if type(board.get('use_standard_mine_counts', True)) is not bool:
                 raise ValueError('Invalid standard mine count flag')
+            conditional = board.get('cell_size_weights_by_longest_dimension')
+            if conditional is not None:
+                if not isinstance(conditional, (list, tuple)) or not conditional:
+                    raise ValueError('Invalid conditional cell size weights')
+                previous = None
+                categories = set(board['cell_size_distribution'])
+                for band in conditional:
+                    if type(band) is not dict or set(band) != {'range', 'weights'}:
+                        raise ValueError('Invalid conditional cell size band')
+                    bounds, weights = band['range'], band['weights']
+                    if (not isinstance(bounds, (list, tuple)) or len(bounds) != 2
+                            or any(type(n) is not int for n in bounds) or bounds[0] < 1
+                            or bounds[1] < bounds[0]
+                            or (previous is None and bounds[0] > board['min_board_dimension'])
+                            or (previous is not None and bounds[0] != previous + 1)):
+                        raise ValueError('Invalid conditional cell size range')
+                    if type(weights) is not dict or set(weights) != categories:
+                        raise ValueError('Invalid conditional cell size categories')
+                    for weight in weights.values():
+                        _number(weight, 'conditional cell size weight')
+                        if weight < 0:
+                            raise ValueError('Invalid conditional cell size weight')
+                    if not math.isfinite(sum(weights.values())) or sum(weights.values()) <= 0:
+                        raise ValueError('Invalid conditional cell size weights')
+                    previous = bounds[1]
+                if previous < max(value for _, value in board['max_board_dimension_by_count']):
+                    raise ValueError('Conditional cell size ranges do not cover dimensions')
             for bounds in (board['mine_density_range'], gameplay['lost_progress_range'],
                            gameplay['elapsed_seconds_range'], capture['resize_range'],
                            capture['brightness_range'], capture['contrast_range']):
@@ -274,7 +301,17 @@ def _matches_policy(p, source, policy, game, before):
         if not min_count <= mines <= max_count:
             raise ValueError('mine count outside rounded density range')
     cell = board_policy['cell_size_distribution'][board['cell_size_category']]
-    if cell['weight'] <= 0 or not cell['range'][0] <= board['cell_size'] <= cell['range'][1]:
+    conditional = board_policy.get('cell_size_weights_by_longest_dimension')
+    if conditional is None:
+        weight = cell['weight']
+    else:
+        longest = max(rows, columns)
+        weights = next((band['weights'] for band in conditional
+                        if band['range'][0] <= longest <= band['range'][1]), None)
+        if weights is None:
+            raise ValueError('sampled dimensions outside conditional cell size policy')
+        weight = weights[board['cell_size_category']]
+    if weight <= 0 or not cell['range'][0] <= board['cell_size'] <= cell['range'][1]:
         raise ValueError('sampled cell size outside policy')
     if board['cell_size'] != before['appearance']['cell_size']:
         raise ValueError('sampled cell size disagrees with request')
