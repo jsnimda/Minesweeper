@@ -10,7 +10,7 @@ from synthetic_scenes.png_encoding import export_png
 from synthetic_scenes.provenance import run_provenance
 
 from .generation_config import GenerationConfig
-from .generation_report_next import GenerationReport
+from .generation_report import GenerationReport
 from .constants import SPLITS
 from .schema import (EVALUATION_POLICY, SCHEMA_VERSION, SCHEMA3_GENERATOR_REVISION, config_fingerprint,
                      label_contract, validate_annotation, validate_manifest)

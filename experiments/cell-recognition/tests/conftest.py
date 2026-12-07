@@ -7,7 +7,7 @@ from PIL import Image
 import pytest
 
 from cell_recognition.dataset.generation_config import GenerationConfig
-from cell_recognition.dataset.generation_report_next import GenerationReport
+from cell_recognition.dataset.generation_report import GenerationReport
 from cell_recognition.dataset.schema import (
     EVALUATION_POLICY, SCHEMA3_GENERATOR_REVISION, SCHEMA_VERSION,
     config_fingerprint, label_contract,

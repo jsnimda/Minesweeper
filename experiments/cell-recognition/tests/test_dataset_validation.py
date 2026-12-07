@@ -9,7 +9,7 @@ import pytest
 
 from cell_recognition.dataset import validate_dataset
 from cell_recognition.dataset import loader
-from cell_recognition.dataset.generation_report_next import GenerationReport
+from cell_recognition.dataset.generation_report import GenerationReport
 from cell_recognition.dataset.generation_config import GenerationConfig
 from cell_recognition.dataset.schema import INCOMPLETE_MARKER, config_fingerprint, validate_manifest
 from cell_recognition.labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES
