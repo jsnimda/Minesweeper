@@ -11,7 +11,8 @@ import json
 import random
 import sys
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageColor
+import skia
 
 from .assets.wallpapers.getters import get_wallpapers
 from .coordinates import intersects, transform_board
@@ -41,6 +42,66 @@ def _drawing_scale(zoom, display_scale):
     return max(sys.float_info.min, zoom * display_scale)
 
 
+def _wallpaper_source(path):
+    # Inspect headers with Pillow, retaining its RGB conversion for assets whose
+    # native decoding could change color, alpha, or orientation semantics.
+    with Image.open(path) as source:
+        dimensions = source.size
+        special = (source.mode not in ('RGB', 'L') or 'transparency' in source.info
+                   or bool(source.info.get('icc_profile'))
+                   or source.getexif().get(274, 1) != 1)
+        if not special:
+            try:
+                image = skia.Image.open(str(path))
+                if (image is not None and image.isOpaque()
+                        and (image.width(), image.height()) == dimensions):
+                    raster = image.makeRasterImage()
+                    if raster is not None:
+                        return raster
+            except (OSError, RuntimeError, ValueError):
+                pass
+        return pillow_to_image(source.convert('RGB'))
+
+
+def _wallpaper_contain_size(source, target):
+    w, h = source
+    tw, th = target
+    if w / h > tw / th:
+        return tw, round(h / w * tw)
+    if w / h < tw / th:
+        return round(w / h * th), th
+    return target
+
+
+def _wallpaper_draw(canvas, image, box, target, position, path):
+    x0, y0, x1, y1 = box
+    sx, sy = target[0] / (x1 - x0), target[1] / (y1 - y0)
+    x, y = position
+    if sx == sy == 1 and x0 == y0 == 0 and target == (image.width(), image.height()):
+        canvas.drawImage(image, x, y)
+        return
+    if min(sx, sy) < 0.5:
+        try:
+            mip = image.withDefaultMipmaps()
+            if mip is None:
+                raise RuntimeError('Mipmap construction failed')
+            sampling = skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kLinear)
+            image = mip
+        except (AttributeError, RuntimeError, TypeError, ValueError):
+            # Retain antialiasing when this Skia build cannot construct mipmaps.
+            with Image.open(path) as source:
+                resized = source.convert('RGB').resize(target, Image.Resampling.LANCZOS, box=box)
+            canvas.drawImage(pillow_to_image(resized), x, y)
+            return
+    else:
+        sampling = skia.SamplingOptions(skia.FilterMode.kLinear)
+    canvas.save()
+    canvas.clipRect(skia.Rect.MakeXYWH(x, y, *target))
+    dst = skia.Rect.MakeXYWH(x - x0 * sx, y - y0 * sy, image.width() * sx, image.height() * sy)
+    canvas.drawImageRect(image, dst, sampling)
+    canvas.restore()
+
+
 def _wallpaper(size, spec, assets=None):
     rng = random.Random(spec['seed'])
     category = spec['category']
@@ -52,32 +113,50 @@ def _wallpaper(size, spec, assets=None):
         raise FileNotFoundError(f'No wallpaper assets for {category}')
     path = rng.choice(paths)
     placement = spec.get('placement', 'cover')
-    with Image.open(path) as source:
-        source = source.convert('RGB')
-        if placement == 'cover':
-            image = ImageOps.fit(source, size, method=Image.Resampling.LANCZOS)
-            actual = {'size': size}
-        elif placement == 'fit':
-            fitted = ImageOps.contain(source, size, method=Image.Resampling.LANCZOS)
-            color = spec.get('background_color', '#202020')
-            image = Image.new('RGB', size, color)
-            position = ((size[0]-fitted.width)//2, (size[1]-fitted.height)//2)
-            image.paste(fitted, position)
-            actual = {'size': fitted.size, 'position': position, 'background_color': color}
-        elif placement == 'repeat':
-            tile_size = tuple(spec.get('tile_size') or (max(1, size[0]//3), max(1, round(source.height * (size[0]//3) / source.width))))
-            if min(tile_size) < 1:
-                raise ValueError('Tile size must be positive')
-            # Fit within the requested tile while preserving the source aspect ratio.
-            tile = ImageOps.contain(source, tile_size, method=Image.Resampling.LANCZOS)
-            image = Image.new('RGB', size)
-            for y in range(0, size[1], tile.height):
-                for x in range(0, size[0], tile.width):
-                    image.paste(tile, (x, y))
-            actual = {'tile_size': tile.size}
+    source = _wallpaper_source(path)
+    w, h = source.width(), source.height()
+    box = (0, 0, w, h)
+    position = (0, 0)
+    if placement == 'cover':
+        ratio = size[0] / size[1]
+        if w / h > ratio:
+            cw, ch = h * ratio, h
         else:
-            raise ValueError(f'Unknown wallpaper placement: {placement}')
-    return pillow_to_image(image), {'category': category, 'seed': spec['seed'], 'asset': str(path), 'placement': placement, **actual}
+            cw, ch = w, w / ratio
+        x, y = (w - cw) / 2, (h - ch) / 2
+        box = (x, y, x + cw, y + ch)
+        target = size
+        actual = {'size': size}
+    elif placement == 'fit':
+        target = _wallpaper_contain_size((w, h), size)
+        position = ((size[0] - target[0]) // 2, (size[1] - target[1]) // 2)
+        color = spec.get('background_color', '#202020')
+        actual = {'size': target, 'position': position, 'background_color': color}
+    elif placement == 'repeat':
+        tile_size = tuple(spec.get('tile_size') or (max(1, size[0]//3), max(1, round(h * (size[0]//3) / w))))
+        if min(tile_size) < 1:
+            raise ValueError('Tile size must be positive')
+        target = _wallpaper_contain_size((w, h), tile_size)
+        actual = {'tile_size': target}
+    else:
+        raise ValueError(f'Unknown wallpaper placement: {placement}')
+    if min(target) < 1:
+        raise ValueError('Wallpaper resize dimensions must be positive')
+    surface = skia.Surface(*size)
+    canvas = surface.getCanvas()
+    if placement == 'fit':
+        rgb = ImageColor.getcolor(color, 'RGB') if isinstance(color, str) else color
+        canvas.clear(skia.ColorSetRGB(*rgb[:3]))
+    if placement == 'repeat':
+        tile_surface = skia.Surface(*target)
+        _wallpaper_draw(tile_surface.getCanvas(), source, box, target, (0, 0), path)
+        tile = tile_surface.makeImageSnapshot()
+        for y in range(0, size[1], target[1]):
+            for x in range(0, size[0], target[0]):
+                canvas.drawImage(tile, x, y)
+    else:
+        _wallpaper_draw(canvas, source, box, target, position, path)
+    return surface.makeImageSnapshot(), {'category': category, 'seed': spec['seed'], 'asset': str(path), 'placement': placement, **actual}
 
 
 def game_from_content(spec):
