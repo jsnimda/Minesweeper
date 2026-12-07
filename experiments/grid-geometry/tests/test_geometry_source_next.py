@@ -6,10 +6,17 @@ import random
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 
 from grid_geometry.dataset import source
 from grid_geometry.dataset.sampling_config import GeometrySamplingConfig
 from synthetic_scenes.sampling.policy import SamplingPolicy
+from synthetic_scenes import preparation
+
+
+def capture_parameters(factor):
+    return {'resize_factor': factor, 'resampling': Image.Resampling.LANCZOS,
+            'blur': 0., 'brightness': 1., 'contrast': 1., 'jpeg_quality': None}
 
 
 def test_config_defaults_round_trip_and_copies():
@@ -73,7 +80,7 @@ def _install_fakes(monkeypatch):
         request = {'mode': mode, 'windows': [{'type': 'minesweeper', 'content': game}] * count,
                    'screen': {'width': 1200, 'height': 800, 'scale': 1},
                    'desktop': {}, 'layout_seed': 3}
-        return {'scene': request, 'capture': {'resize_factor': .5}, 'metadata': {'games': ['sampled'] * count}}
+        return {'scene': request, 'capture': capture_parameters(.5), 'metadata': {'games': ['sampled'] * count}}
     def fit(game, mode, budget, minimum):
         calls.append(('fit', mode, deepcopy(budget), minimum))
         game['appearance']['cell_size'] = 20
@@ -93,9 +100,10 @@ def _install_fakes(monkeypatch):
         result['size'] = (50, 40)
         return SimpleNamespace(size=(50, 40)), result
     monkeypatch.setattr(source, 'sample_scene', sample)
-    monkeypatch.setattr(source, 'fit_standalone', fit)
-    monkeypatch.setattr(source, 'plan_game_windows', plan)
-    monkeypatch.setattr(source, 'render_scene', render)
+    monkeypatch.setattr(preparation, 'fit_standalone', fit)
+    monkeypatch.setattr(preparation, 'measure_content', lambda *args, **kwargs: (100, 80))
+    monkeypatch.setattr(preparation, 'plan_game_windows', plan)
+    monkeypatch.setattr(source, 'render_prepared', lambda prepared, **kwargs: render(prepared.specification, generated_games=prepared.generated_games, window_plan=prepared.window_plan, **kwargs))
     monkeypatch.setattr(source, 'augment_scene', augment)
     return calls
 
@@ -111,7 +119,7 @@ def test_source_generation(monkeypatch, objective, modes, expected):
         random.Random(2), split='val', config=config, objective=objective)
     assert calls[0] == ('sample', expected, {1 if objective == 'positive' else 0: 1}, 'val')
     assert sum(call[0] == 'augment' for call in calls) == 1
-    assert calls[-1] == ('augment', {'resize_factor': .5})
+    assert calls[-1] == ('augment', capture_parameters(.5))
     assert 'wallpaper_assets' not in next(call for call in calls if call[0] == 'render')[2]
     assert image.size == provenance['captured_size'] == (50, 40)
     assert provenance['native_size'] == (100, 80)
@@ -162,7 +170,7 @@ def test_hard_negative_source_selects_and_places_application(monkeypatch, window
         assert mode == 'desktop' and policy.board.board_count_weights == {0: 1}
         return {'scene': {'mode': mode, 'windows': deepcopy(original), 'screen': {'width': 100, 'height': 80, 'scale': 1},
                           'desktop': {'shell': 'taskbar', 'style': 'modern'}, 'layout_seed': 1},
-                'capture': {'resize_factor': .5}, 'metadata': {'capture': 'sampled'}}
+                'capture': capture_parameters(.5), 'metadata': {'capture': 'sampled'}}
     def render(request, **kwargs):
         calls.append(deepcopy(request))
         return (SimpleNamespace(size=(100, 80)),
@@ -172,8 +180,8 @@ def test_hard_negative_source_selects_and_places_application(monkeypatch, window
         calls.append(kwargs)
         return SimpleNamespace(size=(50, 60)), {'boards': [], 'augmentations': [{'actual_scale': (.5, .75)}]}
     monkeypatch.setattr(source, 'sample_scene', sample)
-    monkeypatch.setattr(source, 'plan_game_windows', lambda *args, **kwargs: None)
-    monkeypatch.setattr(source, 'render_scene', render)
+    monkeypatch.setattr(preparation, 'plan_game_windows', lambda *args, **kwargs: None)
+    monkeypatch.setattr(source, 'render_prepared', lambda prepared, **kwargs: render(prepared.specification, generated_games=prepared.generated_games, window_plan=prepared.window_plan, **kwargs))
     monkeypatch.setattr(source, 'augment_scene', augment)
     monkeypatch.setattr(source, '_work_area', lambda *args: (0, 0, 100, 70))
     _, annotations, provenance = source.generate_source(random.Random(4), split='train', config=config,
@@ -219,13 +227,13 @@ def test_ordinary_negative_preserves_sampled_applications(monkeypatch, windows):
     def sample(rng, *, mode, policy, split):
         assert mode == 'desktop' and policy.board.board_count_weights == {0: 1}
         return {'scene': {'mode': mode, 'windows': deepcopy(windows), 'screen': {'width': 100, 'height': 80, 'scale': 1},
-                          'desktop': {}, 'layout_seed': 1}, 'capture': {'resize_factor': 1.}, 'metadata': {}}
+                          'desktop': {}, 'layout_seed': 1}, 'capture': capture_parameters(1.), 'metadata': {}}
     def render(request, **kwargs):
         calls.append(deepcopy(request))
         return SimpleNamespace(size=(100, 80)), {'layout': []}, {'boards': []}
     monkeypatch.setattr(source, 'sample_scene', sample)
-    monkeypatch.setattr(source, 'plan_game_windows', lambda *args, **kwargs: None)
-    monkeypatch.setattr(source, 'render_scene', render)
+    monkeypatch.setattr(preparation, 'plan_game_windows', lambda *args, **kwargs: None)
+    monkeypatch.setattr(source, 'render_prepared', lambda prepared, **kwargs: render(prepared.specification, generated_games=prepared.generated_games, window_plan=prepared.window_plan, **kwargs))
     monkeypatch.setattr(source, 'augment_scene', lambda image, annotations, **kwargs:
         (image, {'boards': [], 'augmentations': [{'actual_scale': (1, 1)}]}))
     _, _, provenance = source.generate_source(random.Random(1), split='train', config=GeometrySamplingConfig(),
@@ -252,7 +260,7 @@ def test_source_forwards_attempt_local_preparation(monkeypatch):
     def prepare(games, size, desktop, seed, scale, *, prepared_games):
         prepared_games[games[0][0]] = logical
         return plan
-    monkeypatch.setattr(source, 'plan_game_windows', prepare)
+    monkeypatch.setattr(preparation, 'plan_game_windows', prepare)
     source.generate_source(random.Random(2), split='val',
                            config=GeometrySamplingConfig(scene_mode={'desktop': 1}), objective='positive')
     options = next(call[2] for call in calls if call[0] == 'render')

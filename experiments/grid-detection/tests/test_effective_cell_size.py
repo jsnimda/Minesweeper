@@ -6,6 +6,7 @@ import pytest
 from grid_detection.dataset import generator
 from grid_detection.dataset.sampling_config import DetectionSamplingConfig
 from synthetic_scenes.sampling.policy import SamplingPolicy
+from synthetic_scenes.source_rejection import SourceRejected
 
 
 class ReachedRender(Exception):
@@ -18,14 +19,16 @@ def install_scene(monkeypatch):
         calls.append(seed)
         sampling_metadata.update(capture_parameters={'resize_factor': .25}, capture={},
                                  sampled_cell_sizes=[16], games=[])
-        prepared['window_plan'] = {0: {'cell_size': 16}}
+        if kwargs['config'].policy.board.min_effective_cell_size is not None and kwargs['capture_enabled']:
+            raise SourceRejected('too small', reason='effective_cell_size')
+        prepared['scene'] = object()
         return {'mode': 'desktop', 'screen': {'width': 100, 'height': 100, 'scale': 1},
                 'desktop': {}, 'windows': [{'type': 'minesweeper', 'content': {
                     'rows': 8, 'columns': 8, 'appearance': {'cell_size': 16, 'zoom': 1}}}]}
     monkeypatch.setattr(generator, 'sample_scene', sample)
     def render(*args, **kwargs):
         raise ReachedRender
-    monkeypatch.setattr(generator, 'render_scene', render)
+    monkeypatch.setattr(generator, 'render_prepared', render)
     return calls
 
 

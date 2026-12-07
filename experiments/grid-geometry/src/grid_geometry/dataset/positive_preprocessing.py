@@ -6,7 +6,7 @@ from ..phase.adaptive_recognition import AdaptiveSettings
 from ..phase.decoder import DecoderSettings
 from ..phase.observation_planning import prepare_observations
 from .targets import PhaseGeometry
-from .source_rejection import SourceRejected
+from synthetic_scenes.source_rejection import SourceRejected
 
 
 def rendered_geometry(board, *, scale=(1., 1.), parameters=None):

@@ -2,12 +2,15 @@
 import random
 
 import pytest
+from PIL import Image
 from pydantic import ValidationError
 
 from grid_detection.dataset import generator
 from grid_detection.dataset.sampler import sample_scene
 from grid_detection.dataset.sampling_config import DetectionSamplingConfig
 from synthetic_scenes.schema import SceneSpec
+from synthetic_scenes.preparation import prepare_scene
+from synthetic_scenes.source_rejection import SourceRejected
 
 
 def test_sampled_game_appearance_matches_public_schema(font_faces, prepared_fonts):
@@ -20,9 +23,18 @@ def test_sampled_game_appearance_matches_public_schema(font_faces, prepared_font
 def test_generator_does_not_retry_invalid_scene(tmp_path, monkeypatch):
     calls = []
 
-    def invalid_scene(seed, *, sampling_metadata=None, **kwargs):
+    def invalid_scene(seed, *, sampling_metadata, prepared, capture_enabled, **kwargs):
         calls.append(seed)
-        return {'mode': 'game', 'seed': seed, 'windows': []}
+        request = {'mode': 'desktop', 'seed': object(), 'layout_seed': 7,
+                   'screen': {'width': 800, 'height': 600, 'scale': 1},
+                   'desktop': {'shell': 'taskbar', 'style': 'modern', 'color_scheme': 'light'},
+                   'wallpaper': {'category': 'procedural', 'seed': 9}, 'windows': []}
+        prepared['scene'] = prepare_scene(request, capture_parameters={'resize_factor': 1.0, 'resampling': Image.Resampling.LANCZOS,
+                                'blur': 0., 'brightness': 1., 'contrast': 1., 'jpeg_quality': None},
+            minimum_cell_size=8, minimum_fit_size=8,
+            native_budget={'max_dimension': 4096, 'max_pixels': 12_000_000},
+            capture_enabled=capture_enabled)
+        return request
 
     monkeypatch.setattr(generator, 'sample_scene', invalid_scene)
     excluded = tmp_path / 'excluded.json'
@@ -39,18 +51,29 @@ def test_placement_retries_remain_bounded(tmp_path, monkeypatch):
 
     calls = []
 
-    def cannot_place(seed, *, sampling_metadata=None, **kwargs):
+    def cannot_place(seed, *, sampling_metadata, prepared, capture_enabled, **kwargs):
         calls.append(seed)
-        raise PlacementError('cannot fit')
+        request = {'mode': 'desktop', 'seed': 5, 'layout_seed': 7,
+                   'screen': {'width': 1, 'height': 1, 'scale': 1},
+                   'desktop': {'shell': 'taskbar', 'style': 'modern', 'color_scheme': 'light'},
+                   'wallpaper': {'category': 'procedural', 'seed': 9}, 'windows': []}
+        prepare_scene(request, capture_parameters={'resize_factor': 1.0, 'resampling': Image.Resampling.LANCZOS,
+                                'blur': 0., 'brightness': 1., 'contrast': 1., 'jpeg_quality': None},
+            minimum_cell_size=8, minimum_fit_size=8,
+            native_budget={'max_dimension': 4096, 'max_pixels': 12_000_000},
+            capture_enabled=capture_enabled)
+        raise AssertionError('placement unexpectedly succeeded')
 
     monkeypatch.setattr(generator, 'sample_scene', cannot_place)
     excluded = tmp_path / 'excluded.json'
     excluded.write_text('[]')
     task = {'split': 'train', 'index': 0, 'seed': 42, 'excluded_path': str(excluded),
-            'max_attempts': 3, 'scene_details': False}
+            'max_attempts': 3, 'scene_details': False, 'augment': False}
     with pytest.raises(RuntimeError, match='Failed to generate') as exc:
         generator._generate_one(task)
-    assert isinstance(exc.value.__cause__, PlacementError)
+    assert isinstance(exc.value.__cause__, SourceRejected)
+    assert exc.value.__cause__.reason == 'placement'
+    assert isinstance(exc.value.__cause__.__cause__, PlacementError)
     assert len(calls) == 3
 
 

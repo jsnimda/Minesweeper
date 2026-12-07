@@ -14,7 +14,8 @@ from .constants import SPLITS
 from .schema import (EVALUATION_POLICY, INCOMPLETE_MARKER, SCHEMA_VERSION, SCHEMA3_GENERATOR_REVISION, config_fingerprint,
                      label_contract, validate_annotation, validate_manifest)
 from .schema_v3 import build_annotation
-from .source import SourceRejected, generate_source
+from synthetic_scenes.source_rejection import SourceRejected
+from .source import generate_source
 
 GENERATOR_REVISION = SCHEMA3_GENERATOR_REVISION
 REPORT_NAME = "generation_report.json"
@@ -63,7 +64,7 @@ def _generate_one(task, *, root, config, manifest):
                                               config_sha256=manifest['config_sha256'], attempt=attempt)
                 owner = excluded.get(annotation['source']['board_id'])
                 if owner is not None:
-                    raise SourceRejected('cross_split_board', f'Minefield already belongs to {owner}')
+                    raise SourceRejected(f'Minefield already belongs to {owner}', reason='cross_split_board')
             except SourceRejected as exc:
                 reasons[exc.reason] += 1
                 last_detail = str(exc)

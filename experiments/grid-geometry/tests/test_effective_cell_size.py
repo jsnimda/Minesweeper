@@ -2,10 +2,12 @@
 from dataclasses import replace
 
 import pytest
+from PIL import Image
 
 from grid_geometry.dataset import generator, source
 from grid_geometry.dataset.sampling_config import GenerationConfig, GeometrySamplingConfig
 from synthetic_scenes.sampling.policy import SamplingPolicy
+from synthetic_scenes import preparation
 
 
 class ReachedRender(Exception):
@@ -20,14 +22,15 @@ def install_scene(monkeypatch):
                    'desktop': {}, 'layout_seed': 1,
                    'windows': [{'type': 'minesweeper', 'content': {
                        'rows': 8, 'columns': 8, 'appearance': {'cell_size': 16, 'zoom': 1}}}]}
-        return {'scene': request, 'capture': {'resize_factor': .25}, 'metadata': {}}
+        return {'scene': request, 'capture': {'resize_factor': .25, 'resampling': Image.Resampling.LANCZOS,
+                            'blur': 0., 'brightness': 1., 'contrast': 1., 'jpeg_quality': None}, 'metadata': {}}
     def plan(games, size, desktop, seed, scale, **kwargs):
         return {0: {'cell_size': 16}}
     def render(*args, **kwargs):
         raise ReachedRender
     monkeypatch.setattr(source, 'sample_scene', sample)
-    monkeypatch.setattr(source, 'plan_game_windows', plan)
-    monkeypatch.setattr(source, 'render_scene', render)
+    monkeypatch.setattr(preparation, 'plan_game_windows', plan)
+    monkeypatch.setattr(source, 'render_prepared', render)
     return calls
 
 

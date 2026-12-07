@@ -15,8 +15,8 @@ from synthetic_scenes.png_encoding import encode_png, export_png
 from synthetic_scenes.generation_config import (DEFAULT_SEED, DEFAULT_WORKERS, DEFAULT_PNG_COMPRESSION,
     DEFAULT_PNG_ENCODER, DEFAULT_PROGRESS, validate_counts_and_seed, validate_workers_and_attempts,
     validate_generation_png, validate_progress)
-from synthetic_scenes.render import PlacementError, render_scene
-from synthetic_scenes.sampling.effective_cell_size import meets_minimum_effective_cell_size
+from synthetic_scenes.preparation import render_prepared
+from synthetic_scenes.source_rejection import SourceRejected
 from synthetic_scenes.minesweeper.styles import THEMES
 from synthetic_scenes.provenance import asset_inventory, canonical_fingerprint, run_provenance
 from .seeding import sample_attempt_seed
@@ -148,24 +148,25 @@ def _generate_one(task, *, config=None, faces=None, assets=None):
             phase_started = perf_counter()
             try:
                 request = sample_scene(scene_seed, sampling_metadata=sampling_metadata, split=split,
-                                       config=config, faces=faces, prepared=prepared)
+                                       config=config, faces=faces, prepared=prepared, capture_enabled=task['augment'])
             finally:
                 phases['sampling'] += perf_counter() - phase_started
-            minimum = resolve_sampling(config).policy.board.min_effective_cell_size
-            factor = sampling_metadata['capture_parameters']['resize_factor'] if task['augment'] else 1.0
-            if not meets_minimum_effective_cell_size(request, minimum, window_plan=prepared.get('window_plan'), resize_factor=factor):
+            phase_started = perf_counter()
+            try:
+                image, resolved, annotations = render_prepared(
+                    prepared['scene'], details=('scene',), wallpaper_assets=assets)
+            finally:
+                phases['rendering'] += perf_counter() - phase_started
+        except SourceRejected as exc:
+            if exc.reason == 'effective_cell_size':
+                request = prepared.get('request')
                 retries['effective_cell_size_retries'] += 1
-                last_error = ValueError('Effective cell size is below the minimum')
+                last_error = exc
                 fields, boards = _attempt_observations(sampling_metadata, request)
                 attempts.observe(fields, boards, 'rejected', 'effective_cell_size_retries', fitting)
                 continue
-            phase_started = perf_counter()
-            try:
-                image, resolved, annotations = render_scene(
-                    request, details=('scene',), wallpaper_assets=assets, **prepared)
-            finally:
-                phases['rendering'] += perf_counter() - phase_started
-        except PlacementError as exc:
+            if exc.reason != 'placement':
+                raise
             retries['placement_retries'] += 1
             last_error = exc
             fields, boards = _attempt_observations(sampling_metadata, request)

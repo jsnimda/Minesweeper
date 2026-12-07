@@ -11,7 +11,6 @@ from synthetic_scenes.attempt_statistics import AttemptCounters, board_factors, 
 from synthetic_scenes.generation import (excluded_boards, export_directory, sample_attempt_seed, verify_split,
                                          worker_pool, write_json, write_jsonl_record)
 from synthetic_scenes.provenance import canonical_fingerprint, run_provenance
-from synthetic_scenes.render import PlacementError
 
 from ..phase.adaptive_recognition import AdaptiveSettings
 from ..phase.decoder import DecoderSettings
@@ -19,7 +18,7 @@ from .negative_preprocessing import preprocess_negative
 from .positive_preprocessing import preprocess_positive, rendered_geometry
 from .sampling_config import GenerationConfig
 from .source import choose_negative_objective, effective_source_policy, generate_source
-from .source_rejection import SourceRejected
+from synthetic_scenes.source_rejection import SourceRejected
 from .statistics import AcceptedStatistics
 from .targets import phase_targets
 
@@ -91,9 +90,9 @@ def _generate_one(task, *, config):
                                           config.occupancy_target_mode)
             else:
                 tile, geometry, preprocessing = preprocess_negative(image, annotations, provenance, rng)
-        except (PlacementError, SourceRejected) as exc:
+        except SourceRejected as exc:
             last_error = exc
-            reason = 'placement' if isinstance(exc, PlacementError) else exc.reason
+            reason = exc.reason
             retries[reason] += 1
             attempts.observe(fields, boards, 'rejected', reason)
             continue

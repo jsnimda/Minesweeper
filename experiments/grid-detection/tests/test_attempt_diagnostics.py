@@ -2,7 +2,9 @@
 import json
 from copy import deepcopy
 from grid_detection.dataset import generator
-from synthetic_scenes.render import PlacementError, plan_game_windows
+from synthetic_scenes.render import render_scene
+from synthetic_scenes.preparation import prepare_scene as shared_prepare_scene
+from synthetic_scenes.source_rejection import SourceRejected
 
 
 def game(seed):
@@ -19,13 +21,8 @@ def scene():
 
 
 def prepare_scene(request, prepared):
-    games = [(i, window['content']) for i, window in enumerate(request['windows'])
-             if window['type'] == 'minesweeper']
-    logical = {}
-    screen = request['screen']
-    plan = plan_game_windows(games, (screen['width'], screen['height']), request['desktop'],
-                             request['layout_seed'], screen['scale'], prepared_games=logical)
-    prepared.update(generated_games=logical, window_plan=plan)
+    prepared['scene'] = shared_prepare_scene(request, capture_parameters={'resize_factor': 1},
+        minimum_cell_size=None, minimum_fit_size=8, native_budget={'max_dimension': 4096, 'max_pixels': 12000000})
     return request
 
 
@@ -41,14 +38,14 @@ def test_rejected_multiboard_scene_then_success_no_extra_render(monkeypatch, tmp
         sampling_metadata['attempt'] = {'scene_mode': 'desktop', 'game_count': 2, 'resolution_group': 'retro',
             'screen_width': 800, 'screen_height': 600, 'display_scale': 1., 'shell': 'taskbar',
             'desktop_style': 'modern', 'color_scheme': 'light', 'boards': games}
-        if len(seen) == 1: raise PlacementError('precheck')
+        if len(seen) == 1: raise SourceRejected('precheck', reason='placement')
         return prepare_scene(deepcopy(scene()), prepared)
-    render = generator.render_scene
+    render = generator.render_prepared
     def capture(*args, **kwargs):
         renders.append(1)
         return render(*args, **kwargs)
     monkeypatch.setattr(generator, 'sample_scene', sample)
-    monkeypatch.setattr(generator, 'render_scene', capture)
+    monkeypatch.setattr(generator, 'render_prepared', capture)
     excluded = tmp_path / 'excluded.json'; excluded.write_text('[]')
     task = {'split': 'train', 'index': 0, 'seed': 42, 'excluded_path': str(excluded),
             'max_attempts': 3, 'scene_details': False, 'augment': False, 'mode': 'render'}
@@ -94,12 +91,12 @@ def test_attempt_finalization_failure_keeps_dataset_incomplete(monkeypatch, tmp_
 
 def test_negative_desktop_has_no_board_observations(monkeypatch, tmp_path, prepared_fonts):
     negative = scene(); negative['windows'] = []
-    def sample(seed, *, sampling_metadata, **kwargs):
+    def sample(seed, *, sampling_metadata, prepared, **kwargs):
         sampling_metadata['sampled_cell_sizes'] = []
         sampling_metadata['games'] = []
         sampling_metadata['capture'] = {}
         sampling_metadata['resolution_group'] = 'retro'
-        return deepcopy(negative)
+        return prepare_scene(deepcopy(negative), prepared)
     monkeypatch.setattr(generator, 'sample_scene', sample)
     excluded = tmp_path / 'excluded.json'; excluded.write_text('[]')
     task = {'split': 'train', 'index': 0, 'seed': 42, 'excluded_path': str(excluded),
@@ -117,7 +114,7 @@ def test_split_exclusion_retries_without_changing_attempt_seeds(monkeypatch, tmp
     second = scene()
     for index, window in enumerate(second['windows']):
         window['content']['seed'] = 300 + index
-    _, _, annotations = generator.render_scene(first, details=('scene',), wallpaper_assets={})
+    _, _, annotations = render_scene(first, details=('scene',), wallpaper_assets={})
     excluded = tmp_path / 'excluded.json'
     excluded.write_text(json.dumps([annotations['boards'][0]['board_id']]))
     calls = []

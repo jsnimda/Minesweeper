@@ -8,6 +8,7 @@ import pytest
 from cell_recognition.dataset import source
 from cell_recognition.dataset.generation_config import GenerationConfig
 from synthetic_scenes.augmentation import augment_scene
+from synthetic_scenes import preparation
 from synthetic_scenes.render import PlacementError, fit_standalone, measure_content
 from synthetic_scenes.generation import sample_attempt_seed
 from synthetic_scenes.sampling import scene as shared_scene
@@ -21,10 +22,11 @@ def _fake_pipeline(monkeypatch, *, factor=.73):
                 'progress': .5, 'seed': rng.getrandbits(64),
                 'appearance': {'cell_size': 10, 'style': 'classic'}}
         return {'scene': {'mode': mode, 'windows': [{'type': 'minesweeper', 'content': game}]},
-                'capture': {'resize_factor': factor}, 'metadata': {'games': [{'gameplay_category': 'mid'}]}}
+                'capture': {'resize_factor': factor, 'resampling': Image.Resampling.LANCZOS,
+                            'blur': 0., 'brightness': 1., 'contrast': 1., 'jpeg_quality': None}, 'metadata': {'games': [{'gameplay_category': 'mid'}]}}
     def fit(game, mode, budget, minimum):
         calls.append(('fit', mode, deepcopy(budget), minimum))
-    def render(request, **kwargs):
+    def render(prepared, **kwargs):
         calls.append(('render', kwargs))
         board = {'rows': 2, 'columns': 3, 'board_id': 'board-a', 'game_state_id': 'state-a',
                  'status': 'active', 'generation_mode': 'balanced', 'style': 'classic', 'theme': 'default',
@@ -37,9 +39,9 @@ def _fake_pipeline(monkeypatch, *, factor=.73):
         calls.append(('capture', kwargs))
         return augment_scene(image, annotations, **kwargs)
     monkeypatch.setattr(source, 'sample_scene', sample)
-    monkeypatch.setattr(source, 'fit_standalone', fit)
-    monkeypatch.setattr(source, 'measure_content', lambda *args: (30, 20))
-    monkeypatch.setattr(source, 'render_scene', render)
+    monkeypatch.setattr(preparation, 'fit_standalone', fit)
+    monkeypatch.setattr(preparation, 'measure_content', lambda *args: (30, 20))
+    monkeypatch.setattr(source, 'render_prepared', render)
     monkeypatch.setattr(source, 'augment_scene', capture)
     return calls
 
@@ -98,32 +100,32 @@ def test_expected_rejections_and_unexpected_errors(monkeypatch):
     config = _unrestricted_config()
     def fail_fit(*args):
         raise PlacementError('too large')
-    monkeypatch.setattr(source, 'fit_standalone', fail_fit)
+    monkeypatch.setattr(preparation, 'fit_standalone', fail_fit)
     with pytest.raises(source.SourceRejected, match='too large') as error:
         source.generate_source(split='train', index=0, attempt=0, config=config)
     assert error.value.reason == 'source_fit'
     _fake_pipeline(monkeypatch)
     def fail_render(*args, **kwargs):
         raise ValueError('Could not generate an active game without completing the board')
-    monkeypatch.setattr(source, 'render_scene', fail_render)
+    monkeypatch.setattr(source, 'render_prepared', fail_render)
     with pytest.raises(source.SourceRejected) as error:
         source.generate_source(split='train', index=0, attempt=0, config=config)
     assert error.value.reason == 'active_progress'
     def bug(*args, **kwargs):
         raise ValueError('unexpected bug')
-    monkeypatch.setattr(source, 'render_scene', bug)
+    monkeypatch.setattr(source, 'render_prepared', bug)
     with pytest.raises(ValueError, match='unexpected bug'):
         source.generate_source(split='train', index=0, attempt=0, config=config)
 
 
 def test_incomplete_board_and_budget_rejected(monkeypatch):
     _fake_pipeline(monkeypatch)
-    original = source.render_scene
+    original = source.render_prepared
     def incomplete(*args, **kwargs):
         image, resolved, annotations = original(*args, **kwargs)
         annotations['boards'][0]['x_edges'].pop()
         return image, resolved, annotations
-    monkeypatch.setattr(source, 'render_scene', incomplete)
+    monkeypatch.setattr(source, 'render_prepared', incomplete)
     with pytest.raises(source.SourceRejected, match='boundaries'):
         source.generate_source(split='train', index=0, attempt=0, config=_unrestricted_config())
     _fake_pipeline(monkeypatch, factor=2)
@@ -140,11 +142,11 @@ def test_shared_fitter_adjusts_for_capture_budget(monkeypatch):
         calls.append(deepcopy(budget))
         fit_standalone(game, mode, budget, minimum)
     def stop_before_render(request, **kwargs):
-        assert request['windows'][0]['content']['appearance']['cell_size'] == 8
+        assert request.specification['windows'][0]['content']['appearance']['cell_size'] == 8
         raise RuntimeError('render reached')
-    monkeypatch.setattr(source, 'fit_standalone', fit)
-    monkeypatch.setattr(source, 'measure_content', measure_content)
-    monkeypatch.setattr(source, 'render_scene', stop_before_render)
+    monkeypatch.setattr(preparation, 'fit_standalone', fit)
+    monkeypatch.setattr(preparation, 'measure_content', measure_content)
+    monkeypatch.setattr(source, 'render_prepared', stop_before_render)
     config = GenerationConfig(standalone_source_budget={'max_dimension': 50, 'max_pixels': 2500})
     board = replace(config.sampling.board, cell_size_distribution={'test': {'weight': 1, 'range': (8, 10)}})
     config = replace(config, sampling=replace(config.sampling, board=board))
@@ -160,13 +162,14 @@ def test_effective_cell_size_rejection_precedes_render(monkeypatch):
     game = {'appearance': {'cell_size': 16}}
     request = {'mode': 'grid', 'windows': [{'type': 'minesweeper', 'content': game}]}
     monkeypatch.setattr(source, 'sample_scene', lambda *args, **kwargs: {
-        'scene': request, 'capture': {'resize_factor': 0.5}})
-    monkeypatch.setattr(source, 'fit_standalone', lambda *args, **kwargs: None)
-    monkeypatch.setattr(source, 'measure_content', lambda *args, **kwargs: (100, 100))
-    monkeypatch.setattr(source, 'meets_minimum_effective_cell_size', lambda *args, **kwargs: False)
+        'scene': request, 'capture': {'resize_factor': 0.5, 'resampling': Image.Resampling.LANCZOS,
+                                      'blur': 0., 'brightness': 1., 'contrast': 1., 'jpeg_quality': None}})
+    monkeypatch.setattr(preparation, 'fit_standalone', lambda *args, **kwargs: None)
+    monkeypatch.setattr(preparation, 'measure_content', lambda *args, **kwargs: (100, 100))
+    monkeypatch.setattr(preparation, 'meets_minimum_effective_cell_size', lambda *args, **kwargs: False)
     def unexpected_render(*args, **kwargs):
         raise AssertionError('rejected source reached rendering')
-    monkeypatch.setattr(source, 'render_scene', unexpected_render)
+    monkeypatch.setattr(source, 'render_prepared', unexpected_render)
     try:
         source.generate_source(split='train', index=0, attempt=0, config=GenerationConfig())
     except source.SourceRejected as exc:

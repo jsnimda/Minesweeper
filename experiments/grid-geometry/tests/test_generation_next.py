@@ -10,7 +10,7 @@ import pytest
 from grid_geometry.dataset import generator
 from grid_geometry.dataset.loader import PhaseDataset, inspect_dataset
 from grid_geometry.dataset.sampling_config import GenerationConfig, GeometrySamplingConfig
-from grid_geometry.dataset.source_rejection import SourceRejected
+from synthetic_scenes.source_rejection import SourceRejected
 from grid_geometry.dataset.targets import PhaseGeometry
 from grid_geometry.dataset.validation import validate_saved_dataset, validate_training_dataset
 

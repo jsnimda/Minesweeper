@@ -3,9 +3,12 @@ from copy import deepcopy
 import random
 
 import pytest
+from PIL import Image
 
 from grid_detection.dataset import generator, sampler
-from synthetic_scenes.render import measure_content, plan_game_windows, render_scene
+from synthetic_scenes.render import game_from_content, measure_content, render_scene
+from synthetic_scenes.preparation import prepare_scene
+from grid_detection.dataset.sampling_config import DetectionSamplingConfig
 from synthetic_scenes.schema import SceneSpec
 
 def _game(cell_size=20, zoom=1.25, style='microsoft', seed=10):
@@ -34,26 +37,26 @@ def _budget_for(game, cell):
     return {'max_dimension': max(width, height), 'max_pixels': width * height}
 
 
-def _generate(monkeypatch, tmp_path, request, sampled_sizes, *, augment=False):
+def _generate(monkeypatch, tmp_path, request, sampled_sizes, *, augment=False, budget=None):
     def fixed_scene(seed, *, sampling_metadata, prepared, **kwargs):
         sampling_metadata['sampled_cell_sizes'] = sampled_sizes
         sampling_metadata['games'] = [{'appearance': {'appearance_mode': 'default'}, 'board': {'branch': 'variable'}, 'gameplay_category': 'hidden'} for _ in sampled_sizes]
         sampling_metadata['capture'] = {'resize_factor': 0.75}
-        from PIL import Image
         sampling_metadata['capture_parameters'] = {'resize_factor': 0.75, 'resampling': Image.Resampling.LANCZOS, 'blur': 0., 'brightness': 1., 'contrast': 1., 'jpeg_quality': None}
         sampled = deepcopy(request)
-        if sampled['mode'] == 'desktop':
-            games = [(i, window['content']) for i, window in enumerate(sampled['windows'])
-                     if window['type'] == 'minesweeper']
-            logical = {}
-            screen = sampled['screen']
-            plan = plan_game_windows(games, (screen['width'], screen['height']), sampled['desktop'],
-                                     sampled['layout_seed'], screen['scale'], prepared_games=logical)
-            prepared.update(generated_games=logical, window_plan=plan)
+        config = sampler.resolve_sampling(kwargs.get('config'))
+        minimum = min(item['range'][0] for item in config.policy.board.cell_size_distribution.values())
+        prepared['request'] = sampled
+        prepared['scene'] = prepare_scene(
+            sampled, capture_parameters=sampling_metadata['capture_parameters'],
+            minimum_cell_size=config.policy.board.min_effective_cell_size,
+            minimum_fit_size=minimum, native_budget=config.standalone_image_budget,
+            capture_enabled=kwargs['capture_enabled'])
         return sampled
 
     monkeypatch.setattr(generator, 'sample_scene', fixed_scene)
-    return generator._generate_one(_task(tmp_path, augment=augment))['record']
+    config = DetectionSamplingConfig(standalone_image_budget=budget) if budget is not None else None
+    return generator._generate_one(_task(tmp_path, augment=augment), config=config)['record']
 
 
 @pytest.mark.usefixtures("prepared_fonts")
@@ -97,16 +100,13 @@ def test_standalone_fitting_preserves_sampled_size_in_manifest(monkeypatch, tmp_
     budget = _budget_for(_game(64, 2.0), 20)
     game = _game(64, 2.0)
     original = deepcopy(game)
-    from synthetic_scenes.render import fit_standalone
-    fit_standalone(game, 'game', budget, 8)
-    assert game['appearance']['cell_size'] < 64
-    assert game['appearance']['zoom'] == original['appearance']['zoom']
-    assert (game['rows'], game['columns'], game['mine_count']) == (4, 5, 2)
     request = {'mode': 'game', 'seed': 5, 'windows': [{'type': 'minesweeper', 'content': game}]}
-    board = _generate(monkeypatch, tmp_path, request, [64])['boards'][0]
+    board = _generate(monkeypatch, tmp_path, request, [64], budget=budget)['boards'][0]
     assert board['sampled_cell_size'] == 64
-    assert board['requested_cell_size'] == board['resolved_cell_size'] == game['appearance']['cell_size']
-    assert board['requested_zoom'] == 2.0 and board['requested_display_scale'] == 1.0
+    assert board['requested_cell_size'] == board['resolved_cell_size'] == 20
+    assert board['requested_zoom'] == original['appearance']['zoom'] == 2.0
+    assert board['requested_display_scale'] == 1.0
+    assert (game['rows'], game['columns'], game['mine_count']) == (4, 5, 2)
 
 
 @pytest.mark.usefixtures("prepared_fonts")
@@ -127,7 +127,9 @@ def test_standalone_sampler_fits_without_changing_board(monkeypatch):
     original = deepcopy(game)
     budget = _budget_for(game, 20)
     sampled = {'scene': {'mode': 'game', 'seed': 5, 'windows': [{'type': 'minesweeper', 'content': game}]},
-               'capture': {}, 'metadata': {'games': [{'board': {'branch': 'variable'}}], 'capture': {}}}
+               'capture': {'resize_factor': 1.0, 'blur': 0., 'brightness': 1., 'contrast': 1.,
+                           'jpeg_quality': None, 'resampling': Image.Resampling.LANCZOS},
+               'metadata': {'games': [{'board': {'branch': 'variable'}}], 'capture': {}}}
     monkeypatch.setattr(sampler, 'sample_shared_scene', lambda *args, **kwargs: sampled)
     metadata = {}
     request = sampler.sample_scene(5, config=DetectionSamplingConfig(scene_mode={'game': 1},
@@ -137,6 +139,7 @@ def test_standalone_sampler_fits_without_changing_board(monkeypatch):
     assert fitted['appearance']['cell_size'] < 64
     assert fitted['appearance']['zoom'] == 2.0
     assert (fitted['rows'], fitted['columns'], fitted['mine_count']) == (original['rows'], original['columns'], original['mine_count'])
+    assert (game_from_content(fitted)['board'] == game_from_content(original)['board']).all()
     width, height = measure_content(fitted, fitted['appearance']['cell_size'], 'game')
     assert max(width, height) <= budget['max_dimension'] and width * height <= budget['max_pixels']
 

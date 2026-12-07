@@ -34,7 +34,6 @@ def test_custom_component_policy_is_detached():
 def test_desktop_board_counts_and_dimension_limits(monkeypatch, font_faces, count):
     policy = SamplingPolicy(board=BoardPolicy(board_count_weights={count: 1}))
     config = DetectionSamplingConfig(policy=policy, scene_mode={'desktop': 1})
-    monkeypatch.setattr(sampler, 'plan_game_windows', lambda *args: None)
     metadata = {}
     scene = sampler.sample_scene(7, config=config, faces=font_faces, sampling_metadata=metadata)
     games = [w['content'] for w in scene['windows'] if w['type'] == 'minesweeper']
@@ -48,10 +47,15 @@ def test_desktop_precheck_receives_unchanged_requested_games(monkeypatch, font_f
     policy = SamplingPolicy(board=BoardPolicy(board_count_weights={2: 1}))
     config = DetectionSamplingConfig(policy=policy, scene_mode={'desktop': 1})
     calls = []
-    monkeypatch.setattr(sampler, 'plan_game_windows', lambda *args: calls.append(deepcopy(args)))
+    from synthetic_scenes import preparation
+    original = preparation.plan_game_windows
+    def plan(*args, **kwargs):
+        calls.append(deepcopy(args))
+        return original(*args, **kwargs)
+    monkeypatch.setattr(preparation, 'plan_game_windows', plan)
     scene = sampler.sample_scene(7, config=config, faces=font_faces)
     games = [w['content'] for w in scene['windows'] if w['type'] == 'minesweeper']
-    assert calls[0][0] == list(enumerate(games))
+    assert calls[0][0] == [(i, w['content']) for i, w in enumerate(scene['windows']) if w['type'] == 'minesweeper']
     assert calls[0][-1] == scene['screen']['scale']
 
 
@@ -90,9 +94,10 @@ def test_prepared_sampling_preserves_seeded_scene_and_window_indices(monkeypatch
                                    prepared=prepared)
     assert request == ordinary and metadata == ordinary_metadata
     indices = [i for i, w in enumerate(request['windows']) if w['type'] == 'minesweeper']
-    assert set(prepared['generated_games']) == set(prepared['window_plan']) == set(indices)
-    assert all(prepared['window_plan'][i]['index'] == i for i in indices)
+    assert set(prepared['scene'].generated_games) == set(prepared['scene'].window_plan) == set(indices)
+    assert all(prepared['scene'].window_plan[i]['index'] == i for i in indices)
     request['wallpaper'] = {'category': 'procedural', 'seed': 7}
     monkeypatch.setattr(render, 'game_from_content', lambda *a: pytest.fail('regenerated'))
     monkeypatch.setattr(render, 'plan_game_windows', lambda *a, **k: pytest.fail('replanned'))
-    render.render_scene(request, **prepared)
+    from synthetic_scenes.preparation import render_prepared
+    render_prepared(prepared['scene'])

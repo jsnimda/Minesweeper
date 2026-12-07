@@ -5,7 +5,7 @@ from synthetic_scenes.sampling.utils import choose
 
 from ..phase.adaptive_recognition import AdaptiveSettings
 from ..phase.observation_planning import prepare_observations
-from .source_rejection import SourceRejected
+from synthetic_scenes.source_rejection import SourceRejected
 
 
 def _axis_start(rng, image_length, crop_length, visible_start, visible_end):

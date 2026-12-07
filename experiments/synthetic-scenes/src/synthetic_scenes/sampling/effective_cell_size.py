@@ -5,7 +5,7 @@ from synthetic_scenes.minesweeper.geometry import effective_cell_size
 from synthetic_scenes.render import _drawing_scale, measure_content
 
 
-def meets_minimum_effective_cell_size(request, minimum, *, window_plan=None, resize_factor=1.0):
+def meets_minimum_effective_cell_size(request, minimum, *, window_plan=None, resize_factor=1.0, native_size=None):
     """Check all fitted boards using the exact per-axis capture resize scales."""
     if minimum is None:
         return True
@@ -15,7 +15,9 @@ def meets_minimum_effective_cell_size(request, minimum, *, window_plan=None, res
         return True
     mode = request['mode']
     scale = request['screen'].get('scale', 1.0) if mode == 'desktop' else 1.0
-    if mode == 'desktop':
+    if native_size is not None:
+        native = native_size
+    elif mode == 'desktop':
         native = (request['screen']['width'], request['screen']['height'])
     else:
         game = games[0][1]

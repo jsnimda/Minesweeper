@@ -4,13 +4,12 @@ from dataclasses import replace
 
 from synthetic_scenes.augmentation import augment_scene
 from synthetic_scenes.desktop_rendering.screenshot import _work_area
-from synthetic_scenes.render import fit_standalone, plan_game_windows, render_scene
+from synthetic_scenes.preparation import prepare_scene, render_prepared
+from synthetic_scenes.source_rejection import SourceRejected
 from synthetic_scenes.sampling.scene import sample_scene
-from synthetic_scenes.sampling.effective_cell_size import meets_minimum_effective_cell_size
 from synthetic_scenes.sampling.utils import choose
 
 from .sampling_config import GeometrySamplingConfig
-from .source_rejection import SourceRejected
 
 HARD_NEGATIVE_APPLICATIONS = ('spreadsheet', 'sudoku', 'other_puzzle')
 
@@ -79,23 +78,11 @@ def generate_source(rng, *, split, config, objective):
              if window['type'] == 'minesweeper']
     if len(games) != (1 if objective == 'positive' else 0):
         raise ValueError('sampled scene does not match the source objective')
-    prepared = {}
-    if mode == 'desktop':
-        logical_games = {}
-        plan = plan_game_windows(games, (request['screen']['width'], request['screen']['height']),
-                                 request['desktop'], request['layout_seed'], request['screen']['scale'],
-                                 prepared_games=logical_games)
-        if plan is not None:
-            prepared = {'generated_games': logical_games, 'window_plan': plan}
-    else:
-        minimum = min(item['range'][0] for item in policy.board.cell_size_distribution.values())
-        game = fit_standalone(games[0][1], mode, config.standalone_image_budget, minimum)
-        if game is not None:
-            prepared['generated_games'] = {games[0][0]: game}
-    if not meets_minimum_effective_cell_size(request, policy.board.min_effective_cell_size,
-            window_plan=prepared.get('window_plan'), resize_factor=sampled['capture']['resize_factor']):
-        raise SourceRejected('effective cell size below minimum', reason='effective_cell_size')
-    image, resolved, annotations = render_scene(request, details=('scene',), **prepared)
+    minimum = min(item['range'][0] for item in policy.board.cell_size_distribution.values())
+    prepared = prepare_scene(request, capture_parameters=sampled['capture'],
+                             minimum_cell_size=policy.board.min_effective_cell_size,
+                             minimum_fit_size=minimum, native_budget=config.standalone_image_budget)
+    image, resolved, annotations = render_prepared(prepared, details=('scene',))
     native_size = image.size
     native_annotations = deepcopy(annotations)
     image, annotations = augment_scene(image, annotations, **sampled['capture'])

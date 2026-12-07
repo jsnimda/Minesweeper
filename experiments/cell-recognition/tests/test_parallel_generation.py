@@ -11,7 +11,7 @@ pytest.importorskip('synthetic_scenes')
 from cell_recognition.dataset import BoardDataset, validate_dataset
 from cell_recognition.dataset import generator
 from cell_recognition.dataset.generation_config import GenerationConfig
-from cell_recognition.dataset.source import SourceRejected
+from synthetic_scenes.source_rejection import SourceRejected
 from test_schema_v3 import record_v3
 
 
@@ -46,7 +46,7 @@ def test_spawned_and_sequential_export_match(tmp_path):
 
 def test_bounded_retry_failure_and_incomplete_marker(tmp_path, monkeypatch):
     def reject(**kwargs):
-        raise SourceRejected('source_fit', 'too large')
+        raise SourceRejected('too large', reason='source_fit')
     monkeypatch.setattr(generator, 'generate_source', reject)
     root = tmp_path / 'failed'
     config = _local_config(train=1, val=0, max_attempts=2)
@@ -79,7 +79,7 @@ def test_retry_export_report_and_corruption(tmp_path, monkeypatch, record_v3):
     def sample(**kwargs):
         calls.append(kwargs['attempt'])
         if kwargs['attempt'] == 0:
-            raise SourceRejected('source_fit', 'retry')
+            raise SourceRejected('retry', reason='source_fit')
         return Image.new('RGB', (187, 187)), {}, {}
     def annotation(image, annotations, provenance, *, split, sample_id, config_sha256, attempt):
         result = deepcopy(original)

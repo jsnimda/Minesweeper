@@ -201,7 +201,7 @@ def measure_content(spec, cell, mode, *, remaining=None, display_scale=1.0, elap
         region_padding_scale=appearance.get('region_padding_scale'))
 
 
-def fit_standalone(spec, mode, budget, minimum):
+def fit_standalone(spec, mode, budget, minimum, *, generated_game=None):
     """Reduce only the base cell size; return the game used to measure it, if any."""
     appearance = spec['appearance']
     if mode not in ('grid', 'game'):
@@ -209,7 +209,7 @@ def fit_standalone(spec, mode, budget, minimum):
     requested = appearance.get('cell_size', minesweeper_defaults.CELL_SIZE)
     if mode == 'game' and spec['seed'] is None:
         raise ValueError('Standalone fitting requires a reproducible game seed')
-    game = game_from_content(spec) if mode == 'game' else None
+    game = (generated_game if generated_game is not None else game_from_content(spec)) if mode == 'game' else None
     remaining = _counter(game) if game is not None else 0
     for cell in range(requested, min(requested, minimum) - 1, -1):
         try:

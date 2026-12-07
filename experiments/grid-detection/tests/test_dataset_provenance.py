@@ -99,7 +99,6 @@ def test_provenance_does_not_change_seeded_scene_sampling(monkeypatch, tmp_path,
     from grid_detection.dataset import sampler
     from grid_detection.dataset.sampling_config import DetectionSamplingConfig
     config = DetectionSamplingConfig(scene_mode={'game': 1})
-    monkeypatch.setattr(sampler, 'fit_standalone', lambda *args: None)
     expected = sampler.sample_scene(31, config=config, faces=font_faces)
     monkeypatch.setattr(generator, 'run_provenance', lambda *args: {'source': {'commit': 'test'}})
     monkeypatch.setattr(generator, 'run_splits', lambda *args, **kwargs: {})
