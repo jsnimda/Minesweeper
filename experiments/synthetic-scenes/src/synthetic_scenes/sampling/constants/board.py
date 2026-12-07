@@ -68,6 +68,9 @@ PORTRAIT_PROBABILITY = 0.50
 
 MINE_DENSITY_RANGE = (0.10, 0.25)
 
+# Minimum cell width and height after capture, in pixels.
+MIN_EFFECTIVE_CELL_SIZE = 8.0
+
 # Logical cell sizes, before display scaling and capture.
 
 CELL_SIZE_DISTRIBUTION = {

@@ -93,7 +93,7 @@ def _generate_one(task, *, config):
                 tile, geometry, preprocessing = preprocess_negative(image, annotations, provenance, rng)
         except (PlacementError, SourceRejected) as exc:
             last_error = exc
-            reason = 'placement' if isinstance(exc, PlacementError) else 'observation'
+            reason = 'placement' if isinstance(exc, PlacementError) else exc.reason
             retries[reason] += 1
             attempts.observe(fields, boards, 'rejected', reason)
             continue

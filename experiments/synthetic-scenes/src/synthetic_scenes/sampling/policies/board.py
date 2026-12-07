@@ -27,8 +27,17 @@ class BoardPolicy:
     use_standard_mine_counts: bool = True
     cell_size_distribution: dict = field(default_factory=lambda: deepcopy(defaults.CELL_SIZE_DISTRIBUTION))
     cell_size_weights_by_longest_dimension: object = _DEFAULT_CONDITIONAL
+    min_effective_cell_size: float | None = defaults.MIN_EFFECTIVE_CELL_SIZE
 
     def __post_init__(self):
+        value = self.min_effective_cell_size
+        if value is not None:
+            try:
+                valid = type(value) in (int, float) and math.isfinite(value) and value > 0
+            except OverflowError:
+                valid = False
+            if not valid:
+                raise ValueError("min_effective_cell_size must be finite and positive or None")
         for name in ("board_count_weights", "max_board_dimension_by_count", "board_size_weights", "aspect_ratio_weights", "board_dimension_distribution", "cell_size_distribution"):
             object.__setattr__(self, name, deepcopy(getattr(self, name)))
         validate_weights(self.board_count_weights, set(defaults.BOARD_COUNT_WEIGHTS), "board_count_weights")
@@ -118,6 +127,8 @@ class BoardPolicy:
 
     def to_dict(self):
         data = asdict(self)
+        if not getattr(self, "_serialize_min_effective_cell_size", True) and self.min_effective_cell_size is None:
+            data.pop("min_effective_cell_size")
         if data["cell_size_weights_by_longest_dimension"] is None:
             data.pop("cell_size_weights_by_longest_dimension")
         else:
@@ -131,6 +142,9 @@ class BoardPolicy:
     @classmethod
     def from_dict(cls, data):
         data = deepcopy(data)
+        historical_minimum = "min_effective_cell_size" not in data
+        if historical_minimum:
+            data["min_effective_cell_size"] = None
         if "board_dimension_distribution" not in data:
             raise ValueError("Historical board policy lacks board_dimension_distribution; generation replay is unsupported")
         if "cell_size_weights_by_longest_dimension" not in data:
@@ -138,6 +152,8 @@ class BoardPolicy:
         for name in ("board_count_weights", "max_board_dimension_by_count", "aspect_ratio_weights"):
             data[name] = {(tuple(k) if isinstance(k, list) else k): v for k, v in data[name]}
         policy = cls(**data)
+        if historical_minimum:
+            object.__setattr__(policy, "_serialize_min_effective_cell_size", False)
         if "use_standard_mine_counts" not in data:
             object.__setattr__(policy, "_serialize_use_standard_mine_counts", False)
         return policy

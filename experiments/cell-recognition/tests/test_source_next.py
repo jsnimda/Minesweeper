@@ -44,9 +44,15 @@ def _fake_pipeline(monkeypatch, *, factor=.73):
     return calls
 
 
+def _unrestricted_config():
+    config = GenerationConfig()
+    board = replace(config.sampling.board, min_effective_cell_size=None)
+    return replace(config, sampling=replace(config.sampling, board=board))
+
+
 def test_determinism_capture_and_board_annotations(monkeypatch):
     calls = _fake_pipeline(monkeypatch)
-    config = GenerationConfig()
+    config = _unrestricted_config()
     first = source.generate_source(split='val', index=5, attempt=2, config=config)
     second = source.generate_source(split='val', index=5, attempt=2, config=config)
     image, annotations, provenance = first
@@ -89,7 +95,7 @@ def test_shared_sampling_fitting_and_renderer(monkeypatch):
 
 def test_expected_rejections_and_unexpected_errors(monkeypatch):
     _fake_pipeline(monkeypatch)
-    config = GenerationConfig()
+    config = _unrestricted_config()
     def fail_fit(*args):
         raise PlacementError('too large')
     monkeypatch.setattr(source, 'fit_standalone', fail_fit)
@@ -119,7 +125,7 @@ def test_incomplete_board_and_budget_rejected(monkeypatch):
         return image, resolved, annotations
     monkeypatch.setattr(source, 'render_scene', incomplete)
     with pytest.raises(source.SourceRejected, match='boundaries'):
-        source.generate_source(split='train', index=0, attempt=0, config=GenerationConfig())
+        source.generate_source(split='train', index=0, attempt=0, config=_unrestricted_config())
     _fake_pipeline(monkeypatch, factor=2)
     config = replace(GenerationConfig(), standalone_source_budget={'max_dimension': 40, 'max_pixels': 1600})
     with pytest.raises(source.SourceRejected) as error:
@@ -145,3 +151,25 @@ def test_shared_fitter_adjusts_for_capture_budget(monkeypatch):
     with pytest.raises(RuntimeError, match='render reached'):
         source.generate_source(split='train', index=0, attempt=0, config=config)
     assert len(calls) == 2 and calls[1]['max_dimension'] == 24
+
+
+def test_effective_cell_size_rejection_precedes_render(monkeypatch):
+    from cell_recognition.dataset import source
+    from cell_recognition.dataset.generation_config import GenerationConfig
+
+    game = {'appearance': {'cell_size': 16}}
+    request = {'mode': 'grid', 'windows': [{'type': 'minesweeper', 'content': game}]}
+    monkeypatch.setattr(source, 'sample_scene', lambda *args, **kwargs: {
+        'scene': request, 'capture': {'resize_factor': 0.5}})
+    monkeypatch.setattr(source, 'fit_standalone', lambda *args, **kwargs: None)
+    monkeypatch.setattr(source, 'measure_content', lambda *args, **kwargs: (100, 100))
+    monkeypatch.setattr(source, 'meets_minimum_effective_cell_size', lambda *args, **kwargs: False)
+    def unexpected_render(*args, **kwargs):
+        raise AssertionError('rejected source reached rendering')
+    monkeypatch.setattr(source, 'render_scene', unexpected_render)
+    try:
+        source.generate_source(split='train', index=0, attempt=0, config=GenerationConfig())
+    except source.SourceRejected as exc:
+        assert exc.reason == 'effective_cell_size'
+    else:
+        raise AssertionError('source was not rejected')

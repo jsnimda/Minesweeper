@@ -2,7 +2,7 @@
 import json
 from copy import deepcopy
 from grid_detection.dataset import generator
-from synthetic_scenes.render import PlacementError
+from synthetic_scenes.render import PlacementError, plan_game_windows
 
 
 def game(seed):
@@ -18,9 +18,20 @@ def scene():
             'windows': [{'type': 'minesweeper', 'content': game(10)}, {'type': 'minesweeper', 'content': game(11)}]}
 
 
+def prepare_scene(request, prepared):
+    games = [(i, window['content']) for i, window in enumerate(request['windows'])
+             if window['type'] == 'minesweeper']
+    logical = {}
+    screen = request['screen']
+    plan = plan_game_windows(games, (screen['width'], screen['height']), request['desktop'],
+                             request['layout_seed'], screen['scale'], prepared_games=logical)
+    prepared.update(generated_games=logical, window_plan=plan)
+    return request
+
+
 def test_rejected_multiboard_scene_then_success_no_extra_render(monkeypatch, tmp_path, prepared_fonts):
     seen = []; renders = []
-    def sample(seed, *, sampling_metadata, **kwargs):
+    def sample(seed, *, sampling_metadata, prepared, **kwargs):
         seen.append(seed)
         games = [game(10), game(11)]
         sampling_metadata['sampled_cell_sizes'] = [16, 16]
@@ -31,7 +42,7 @@ def test_rejected_multiboard_scene_then_success_no_extra_render(monkeypatch, tmp
             'screen_width': 800, 'screen_height': 600, 'display_scale': 1., 'shell': 'taskbar',
             'desktop_style': 'modern', 'color_scheme': 'light', 'boards': games}
         if len(seen) == 1: raise PlacementError('precheck')
-        return deepcopy(scene())
+        return prepare_scene(deepcopy(scene()), prepared)
     render = generator.render_scene
     def capture(*args, **kwargs):
         renders.append(1)
@@ -110,12 +121,12 @@ def test_split_exclusion_retries_without_changing_attempt_seeds(monkeypatch, tmp
     excluded = tmp_path / 'excluded.json'
     excluded.write_text(json.dumps([annotations['boards'][0]['board_id']]))
     calls = []
-    def sample(seed, *, sampling_metadata, **kwargs):
+    def sample(seed, *, sampling_metadata, prepared, **kwargs):
         calls.append(seed)
         sampling_metadata.update(sampled_cell_sizes=[16, 16], capture={}, games=[
             {'board': {'branch': 'variable'}, 'gameplay_category': 'hidden',
              'appearance': {'appearance_mode': 'default'}} for _ in range(2)])
-        return deepcopy(first if len(calls) == 1 else second)
+        return prepare_scene(deepcopy(first if len(calls) == 1 else second), prepared)
     monkeypatch.setattr(generator, 'sample_scene', sample)
     task = {'split': 'val', 'index': 2, 'seed': 42, 'excluded_path': str(excluded),
             'max_attempts': 3, 'scene_details': False, 'augment': False, 'mode': 'render'}

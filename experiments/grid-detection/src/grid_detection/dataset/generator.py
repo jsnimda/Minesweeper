@@ -13,6 +13,7 @@ from synthetic_scenes.assets.wallpapers.getters import get_wallpapers
 from synthetic_scenes.augmentation import augment_scene
 from synthetic_scenes.png_encoding import encode_png, export_png, validate_png_options
 from synthetic_scenes.render import PlacementError, render_scene
+from synthetic_scenes.sampling.effective_cell_size import meets_minimum_effective_cell_size
 from synthetic_scenes.minesweeper.styles import THEMES
 from synthetic_scenes.provenance import asset_inventory, canonical_fingerprint, run_provenance
 from .seeding import sample_attempt_seed
@@ -147,6 +148,14 @@ def _generate_one(task, *, config=None, faces=None, assets=None):
                                        config=config, faces=faces, prepared=prepared)
             finally:
                 phases['sampling'] += perf_counter() - phase_started
+            minimum = resolve_sampling(config).policy.board.min_effective_cell_size
+            factor = sampling_metadata['capture_parameters']['resize_factor'] if task['augment'] else 1.0
+            if not meets_minimum_effective_cell_size(request, minimum, window_plan=prepared.get('window_plan'), resize_factor=factor):
+                retries['effective_cell_size_retries'] += 1
+                last_error = ValueError('Effective cell size is below the minimum')
+                fields, boards = _attempt_observations(sampling_metadata, request)
+                attempts.observe(fields, boards, 'rejected', 'effective_cell_size_retries', fitting)
+                continue
             phase_started = perf_counter()
             try:
                 image, resolved, annotations = render_scene(
@@ -301,7 +310,7 @@ def run_splits(counts, *, seed, workers, png_compression, augment, max_attempts,
             for split, count in counts:
                 totals = Counter({key: 0 for key in (
                     'scenes', 'boards', 'negatives', 'pixels', 'encoded_bytes',
-                    'placement_retries', 'minefield_overlap_retries', 'retries',
+                    'placement_retries', 'minefield_overlap_retries', 'effective_cell_size_retries', 'retries',
                 )})
                 modes, styles, wallpapers, applications, games = (Counter() for _ in range(5))
                 if count == 0:
@@ -345,7 +354,7 @@ def run_splits(counts, *, seed, workers, png_compression, augment, max_attempts,
                             write_jsonl_record(manifest, record)
                             write_jsonl_record(timing_stream, result['timing'])
                 excluded.update(current_ids)
-                totals['retries'] = totals['placement_retries'] + totals['minefield_overlap_retries']
+                totals['retries'] = totals['placement_retries'] + totals['minefield_overlap_retries'] + totals['effective_cell_size_retries']
                 statistics[split] = {'counts': dict(totals), 'scene_modes': dict(modes),
                     'board_styles': dict(styles), 'wallpaper_categories': dict(wallpapers),
                     'application_counts': dict(applications), 'game_counts': dict(games)}

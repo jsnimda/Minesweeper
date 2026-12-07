@@ -5,7 +5,7 @@ import random
 import pytest
 
 from grid_detection.dataset import generator, sampler
-from synthetic_scenes.render import measure_content, render_scene
+from synthetic_scenes.render import measure_content, plan_game_windows, render_scene
 from synthetic_scenes.schema import SceneSpec
 
 def _game(cell_size=20, zoom=1.25, style='microsoft', seed=10):
@@ -35,13 +35,22 @@ def _budget_for(game, cell):
 
 
 def _generate(monkeypatch, tmp_path, request, sampled_sizes, *, augment=False):
-    def fixed_scene(seed, *, sampling_metadata, **kwargs):
+    def fixed_scene(seed, *, sampling_metadata, prepared, **kwargs):
         sampling_metadata['sampled_cell_sizes'] = sampled_sizes
         sampling_metadata['games'] = [{'appearance': {'appearance_mode': 'default'}, 'board': {'branch': 'variable'}, 'gameplay_category': 'hidden'} for _ in sampled_sizes]
         sampling_metadata['capture'] = {'resize_factor': 0.75}
         from PIL import Image
         sampling_metadata['capture_parameters'] = {'resize_factor': 0.75, 'resampling': Image.Resampling.LANCZOS, 'blur': 0., 'brightness': 1., 'contrast': 1., 'jpeg_quality': None}
-        return deepcopy(request)
+        sampled = deepcopy(request)
+        if sampled['mode'] == 'desktop':
+            games = [(i, window['content']) for i, window in enumerate(sampled['windows'])
+                     if window['type'] == 'minesweeper']
+            logical = {}
+            screen = sampled['screen']
+            plan = plan_game_windows(games, (screen['width'], screen['height']), sampled['desktop'],
+                                     sampled['layout_seed'], screen['scale'], prepared_games=logical)
+            prepared.update(generated_games=logical, window_plan=plan)
+        return sampled
 
     monkeypatch.setattr(generator, 'sample_scene', fixed_scene)
     return generator._generate_one(_task(tmp_path, augment=augment))['record']

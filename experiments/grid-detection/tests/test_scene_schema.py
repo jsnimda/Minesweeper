@@ -28,7 +28,7 @@ def test_generator_does_not_retry_invalid_scene(tmp_path, monkeypatch):
     excluded = tmp_path / 'excluded.json'
     excluded.write_text('[]')
     task = {'split': 'train', 'index': 0, 'seed': 42, 'excluded_path': str(excluded),
-            'max_attempts': 3, 'scene_details': False}
+            'max_attempts': 3, 'scene_details': False, 'augment': False}
     with pytest.raises(ValidationError):
         generator._generate_one(task)
     assert len(calls) == 1

@@ -55,6 +55,11 @@ class SavedGenerationConfig:
                 raise ValueError('Invalid saved game zoom weights')
             if type(board.get('use_standard_mine_counts', True)) is not bool:
                 raise ValueError('Invalid standard mine count flag')
+            minimum = board.get('min_effective_cell_size')
+            if minimum is not None:
+                _number(minimum, 'min_effective_cell_size')
+                if minimum <= 0:
+                    raise ValueError('Invalid minimum effective cell size')
             conditional = board.get('cell_size_weights_by_longest_dimension')
             if conditional is not None:
                 if not isinstance(conditional, (list, tuple)) or not conditional:

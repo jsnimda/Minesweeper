@@ -68,7 +68,8 @@ def _install_fakes(monkeypatch):
     def sample(rng, *, mode, policy, split):
         calls.append(('sample', mode, policy.board.board_count_weights, split))
         count = 1 if mode == 'game' or policy.board.board_count_weights == {1: 1} else 0
-        game = {'rows': 12, 'columns': 17, 'appearance': {'cell_size': 30}, 'seed': rng.getrandbits(32)}
+        game = {'rows': 12, 'columns': 17, 'mine_count': 20, 'status': 'new', 'progress': 0.,
+                'appearance': {'cell_size': 30}, 'seed': rng.getrandbits(32)}
         request = {'mode': mode, 'windows': [{'type': 'minesweeper', 'content': game}] * count,
                    'screen': {'width': 1200, 'height': 800, 'scale': 1},
                    'desktop': {}, 'layout_seed': 3}
@@ -78,6 +79,7 @@ def _install_fakes(monkeypatch):
         game['appearance']['cell_size'] = 20
     def plan(games, size, desktop, seed, scale, **kwargs):
         calls.append(('plan', len(games), size))
+        return {index: {'cell_size': game['appearance']['cell_size']} for index, game in games}
     def render(request, **kwargs):
         calls.append(('render', deepcopy(request), kwargs))
         boards = [{'board_id': 'board-1', 'boxes': {'grid': [2, 4, 8, 10]}} for w in request['windows']]
@@ -217,7 +219,7 @@ def test_ordinary_negative_preserves_sampled_applications(monkeypatch, windows):
     def sample(rng, *, mode, policy, split):
         assert mode == 'desktop' and policy.board.board_count_weights == {0: 1}
         return {'scene': {'mode': mode, 'windows': deepcopy(windows), 'screen': {'width': 100, 'height': 80, 'scale': 1},
-                          'desktop': {}, 'layout_seed': 1}, 'capture': {}, 'metadata': {}}
+                          'desktop': {}, 'layout_seed': 1}, 'capture': {'resize_factor': 1.}, 'metadata': {}}
     def render(request, **kwargs):
         calls.append(deepcopy(request))
         return SimpleNamespace(size=(100, 80)), {'layout': []}, {'boards': []}
