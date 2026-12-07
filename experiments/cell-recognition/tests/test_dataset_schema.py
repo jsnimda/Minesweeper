@@ -45,6 +45,18 @@ def test_shared_symbol_only_palette_is_valid_in_saved_annotations(records):
     validate_annotation(json.loads(json.dumps(annotation)), manifest=manifest)
 
 
+@pytest.mark.parametrize("palette", [
+    ["#000000"] * 7,
+    ["#000000"] * 7 + ["not-a-color"],
+    ["#000000"] * 7 + [None],
+])
+def test_invalid_digit_palettes_are_rejected(records, palette):
+    manifest, annotation = records
+    annotation["source"]["rendering"]["style_parameters"]["digit_palette"] = palette
+    with pytest.raises(ValueError, match="digit_palette"):
+        validate_annotation(annotation, manifest=manifest)
+
+
 @pytest.mark.parametrize('axis', ['x_edges', 'y_edges'])
 def test_schema3_rejects_inaccurate_interior_cell_boundaries(records, axis):
     manifest, annotation = records
