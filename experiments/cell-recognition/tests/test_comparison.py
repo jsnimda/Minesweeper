@@ -6,7 +6,7 @@ import pytest
 
 from cell_recognition.comparison import (
     BoardPredictions, ComparisonCollector, check_compatibility, compare_predictions,
-    strong_palette_categories, surface_ambiguity, surface_presence,
+    surface_ambiguity, surface_presence,
 )
 from cell_recognition.dataset.schema import label_contract
 from cell_recognition.labels import VISIBLE_CLASSES
@@ -87,13 +87,6 @@ def test_surface_ambiguity_preserves_other_predictions_and_missing_support():
     assert surface_ambiguity(_classification_metrics(np.zeros_like(confusion))).restricted_accuracy is None
 
 
-def test_palette_categories_use_saved_provenance_and_allow_historical_data():
-    assert strong_palette_categories({}) == (None, None)
-    assert strong_palette_categories({"strong_palette": {
-        "realized_relationship": "covered_darker", "digit_mode": "monochrome",
-    }}) == ("covered_darker", "monochrome")
-
-
 @pytest.mark.parametrize("surface,supervised,extracted,expected", [
     ([0, 1], [True, True], [True, True], "both"),
     ([0, -1], [True, False], [True, True], "unrevealed_only"),
@@ -111,7 +104,7 @@ def test_surface_presence_rejects_invalid_supervised_target():
 
 @pytest.fixture
 def compatibility_inputs():
-    manifest = dict(dataset_name="smoke", schema_version=1, config_sha256="abc",
+    manifest = dict(dataset_name="smoke", schema_version=3, config_sha256="abc",
                     evaluation_policy="policy", provenance={"source": "fixture"}, labels=label_contract())
     identity = {key: manifest[key] for key in ("dataset_name", "schema_version", "config_sha256", "evaluation_policy", "provenance")}
     identity.update(manifest_sha256="manifest", inventory_sha256="inventory", split_counts={"train": 2, "val": 1})

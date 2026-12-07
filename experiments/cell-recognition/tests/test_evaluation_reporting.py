@@ -105,27 +105,35 @@ def test_board_denominators_and_rankings(saved):
     assert worst_boards(report, "incomplete", limit=0)["total"] == 2
 
 
-def _metadata(name, *, version=3, appearance="mixed", color="dark"):
+def _metadata(name, *, appearance="mixed", color="dark", colorfulness="vivid"):
     source = {"board_id": "board-" + name, "game_state_id": "state-" + name,
               "x_edges": [0, 10, 20], "y_edges": [0, 10, 20],
               "image_size": [20, 20],
               "rendering": {"style": "classic", "native_size": [20, 20],
                             "style_parameters": {"font_family": "Example", "pitch_x": 10, "pitch_y": 10}}}
-    provenance = ({"sampling": {"games": [{"appearance": {"appearance_mode": appearance,
-                                                                  "color_mode": color, "colorfulness": "vivid"}}]},
-                   "capture_transform": {"resampling": "LANCZOS"}} if version == 3 else
-                  {"appearance_policy": "strong", "strong_palette": {"realized_relationship": "dark"}})
+    provenance = {"sampling": {"games": [{"appearance": {"appearance_mode": appearance,
+                                                                  "color_mode": color, "colorfulness": colorfulness}}]},
+                  "capture_transform": {"resampling": "LANCZOS"}}
     return SimpleNamespace(split="test", sample_id=name, board_id=source["board_id"],
                            game_state_id=source["game_state_id"], rows=2, columns=2,
                            rendering=source["rendering"], provenance=provenance,
-                           annotation={"schema_version": version, "source": source})
+                           annotation={"schema_version": 3, "source": source})
 
 
-def test_historical_metadata_and_supplemental_groups(saved):
+def test_current_metadata_and_supplemental_groups(saved):
     predictions, report = saved
-    metadata = [_metadata("a"), _metadata("b", version=2), _metadata("c", appearance="default", color=None)]
+    metadata = [_metadata("a"), _metadata("b", color=None, colorfulness=None), _metadata("c", appearance="default", color=None, colorfulness=None)]
     assert metadata_categories(metadata[1])["color_mode"] == "unavailable"
     assert metadata_categories(metadata[2])["color_mode"] == "not applicable"
+    assert metadata_categories(metadata[0])["colorfulness"] == "vivid"
+    assert metadata_categories(metadata[1])["colorfulness"] == "unavailable"
+    assert metadata_categories(metadata[2])["colorfulness"] == "not applicable"
+    assert metadata_categories(metadata[0])["capture_resampling"] == "LANCZOS"
+    unavailable = _metadata("unavailable")
+    unavailable.provenance["capture_transform"].pop("resampling")
+    unavailable.rendering["style_parameters"].pop("font_family")
+    assert metadata_categories(unavailable)["capture_resampling"] == "unavailable"
+    assert metadata_categories(unavailable)["font_family"] == "unavailable"
     groups = grouped_metrics(report, metadata)["supplemental"]
     assert groups["color_mode"]["dark"]["boards"] == 1
     assert groups["color_mode"]["unavailable"]["complete_boards"] == 0
@@ -133,6 +141,20 @@ def test_historical_metadata_and_supplemental_groups(saved):
     representative = representative_boards(predictions, metadata, random_examples=0)
     assert set(example["sample_id"] for example in representative["examples"]) <= {"a", "b", "c"}
     assert "color_mode: light" in representative["unavailable"]
+    light = [_metadata("a"), _metadata("b", color="light"), _metadata("c")]
+    representative = representative_boards(predictions, light, random_examples=0)
+    reasons = {reason for example in representative["examples"] for reason in example["reasons"]}
+    assert {"appearance: mixed", "color_mode: dark", "color_mode: light", "style: classic",
+            "smallest actual pitch", "largest actual pitch", "smallest board size", "largest board size"} <= reasons
+    assert "appearance: default" in representative["unavailable"]
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_supplemental_groups_reject_historical_schema(version):
+    metadata = _metadata("old")
+    metadata.annotation["schema_version"] = version
+    with pytest.raises(ValueError, match="Unsupported dataset schema version"):
+        metadata_categories(metadata)
 
 
 def test_factorized_saved_confusions_respect_supervision_masks(saved):

@@ -148,24 +148,21 @@ def board_summary(report):
 
 
 def metadata_categories(metadata):
-    """Read recorded supplemental categories, without reinterpreting old palettes."""
+    """Read recorded supplemental appearance and capture categories."""
     version = metadata.annotation["schema_version"]
     params = metadata.rendering.get("style_parameters", {})
     categories = {
         "dimensions": f"{metadata.rows}×{metadata.columns}",
         "font_family": params.get("font_family") or "unavailable",
     }
-    if version == 3:
-        provenance = metadata.provenance
-        appearance = provenance["sampling"]["games"][0]["appearance"]
-        mode = appearance["appearance_mode"]
-        categories["color_mode"] = appearance.get("color_mode") or ("not applicable" if mode == "default" else "unavailable")
-        categories["colorfulness"] = appearance.get("colorfulness") or ("not applicable" if mode == "default" else "unavailable")
-        categories["capture_resampling"] = provenance["capture_transform"].get("resampling") or "unavailable"
-    elif version in (1, 2):
-        categories.update(color_mode="unavailable", colorfulness="unavailable", capture_resampling="unavailable")
-    else:
+    if version != 3:
         raise ValueError(f"Unsupported dataset schema version: {version!r}")
+    provenance = metadata.provenance
+    appearance = provenance["sampling"]["games"][0]["appearance"]
+    mode = appearance["appearance_mode"]
+    categories["color_mode"] = appearance.get("color_mode") or ("not applicable" if mode == "default" else "unavailable")
+    categories["colorfulness"] = appearance.get("colorfulness") or ("not applicable" if mode == "default" else "unavailable")
+    categories["capture_resampling"] = provenance["capture_transform"].get("resampling") or "unavailable"
     return categories
 
 

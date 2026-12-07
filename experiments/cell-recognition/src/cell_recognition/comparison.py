@@ -40,14 +40,6 @@ def surface_ambiguity(metrics: ClassificationMetrics) -> SurfaceAmbiguity:
     )
 
 
-def strong_palette_categories(provenance: dict) -> tuple[str | None, str | None]:
-    """Return saved accepted palette categories, or unavailable for older data."""
-    palette = provenance.get("strong_palette")
-    if palette is None:
-        return None, None
-    return palette.get("realized_relationship"), palette.get("digit_mode")
-
-
 def surface_presence(surface, surface_valid, extraction_valid) -> str:
     """Classify observed supervised surfaces; unknown slots do not vote.
 
@@ -146,11 +138,8 @@ class ComparisonCollector:
                 batch.column_indices[sl].numpy().astype(np.int16, copy=True), targets, valid, guesses,
             )
             self.boards.append(record)
-            relationship, digit = strong_palette_categories(metadata.provenance)
             presence = surface_presence(batch.surface[sl].numpy(), batch.surface_valid[sl].numpy(), valid)
-            categories = {"surface_presence": presence,
-                          "palette_relationship": relationship or "unavailable",
-                          "digit_mode": digit or "unavailable"}
+            categories = {"surface_presence": presence}
             for dimension, category in categories.items():
                 key = dimension, category
                 if key not in self._groups:

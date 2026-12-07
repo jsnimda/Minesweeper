@@ -1,4 +1,3 @@
-from copy import deepcopy
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -55,18 +54,19 @@ def test_explicit_device_requests_and_availability(monkeypatch):
 
 
 def _board(sample_id, targets, *, valid=None, split="val", style="microsoft",
-           policy="faithful", pitch=2, status="active"):
+           appearance="default", pitch=(12., 20.), status="active"):
     visible = np.array(targets, dtype=np.int8)
     rows, columns = visible.shape
     cells = visible.size
     metadata = BoardMetadata(
         {
-            "schema_version": 2, "sample_id": sample_id, "split": split,
+            "schema_version": 3, "sample_id": sample_id, "split": split,
             "source": {
                 "board_id": f"board-{sample_id}", "game_state_id": f"state-{sample_id}",
                 "status": status, "rendering": {"style": style},
             },
-            "provenance": {"appearance_policy": policy, "pitch_bin": pitch},
+            "provenance": {"sampling": {"games": [{"appearance": {"appearance_mode": appearance}}]},
+                           "final_pitch": list(pitch)},
         },
         np.arange(columns + 1, dtype=np.float64), np.arange(rows + 1, dtype=np.float64),
         visible, np.full_like(visible, SURFACE_IGNORE_INDEX), np.zeros_like(visible),
@@ -88,14 +88,8 @@ def _model():
 
 
 def _schema3_board(sample_id="s3", *, appearance="mixed", pitch=(12., 20.)):
-    board = _board(sample_id, [[HIDDEN, EMPTY, ONE]], valid=[True, True, False])
-    annotation = deepcopy(board.metadata.annotation)
-    annotation["schema_version"] = 3
-    annotation["provenance"] = {
-        "sampling": {"games": [{"appearance": {"appearance_mode": appearance}}]},
-        "final_pitch": list(pitch),
-    }
-    return replace(board, metadata=replace(board.metadata, annotation=annotation))
+    return _board(sample_id, [[HIDDEN, EMPTY, ONE]], valid=[True, True, False],
+                  appearance=appearance, pitch=pitch)
 
 
 @pytest.mark.parametrize("pitch,expected", [
@@ -117,13 +111,12 @@ def test_schema3_pitch_boundaries_use_smaller_axis(pitch, expected, appearance):
         assert groups["numbered_presence"] == "has_numbered_cells"
 
 
-@pytest.mark.parametrize("version", [1, 2])
-def test_historical_strata_keep_original_names(version):
-    board = _board("old", [[HIDDEN]], policy="strong", pitch=5)
+@pytest.mark.parametrize("version", [1, 2, 4])
+def test_unsupported_schema_strata_are_rejected(version):
+    board = _schema3_board()
     board.metadata.annotation["schema_version"] = version
-    groups = _strata(board.metadata)
-    assert groups["appearance_policy"] == "strong" and groups["pitch_bin"] == "5"
-    assert "actual_pitch_range_px" not in groups and "appearance_mode" not in groups
+    with pytest.raises(ValueError, match="Unsupported dataset schema version"):
+        _strata(board.metadata)
 
 
 def test_schema3_does_not_hide_missing_or_invalid_metadata():
@@ -135,7 +128,11 @@ def test_schema3_does_not_hide_missing_or_invalid_metadata():
     del board.metadata.annotation["provenance"]["sampling"]
     with pytest.raises(KeyError, match="sampling"):
         _strata(board.metadata)
-    for pitch in ((0, 1), (float("nan"), 1), (True, 1)):
+    board = _schema3_board()
+    del board.metadata.annotation["provenance"]["sampling"]["games"][0]["appearance"]["appearance_mode"]
+    with pytest.raises(KeyError, match="appearance_mode"):
+        _strata(board.metadata)
+    for pitch in ((0, 1), (-1, 1), (float("nan"), 1), (float("inf"), 1), (True, 1)):
         with pytest.raises(ValueError, match="pitch"):
             _strata(_schema3_board(pitch=pitch).metadata)
     with pytest.raises(ValueError, match="appearance"):
@@ -144,7 +141,7 @@ def test_schema3_does_not_hide_missing_or_invalid_metadata():
 
 def test_schema3_strata_do_not_change_metrics_or_validity_mask():
     new = _schema3_board()
-    old = _board("old", [[HIDDEN, EMPTY, ONE]], valid=[True, True, False])
+    old = _schema3_board(appearance="default", pitch=(8., 9.))
     predictions = torch.tensor([HIDDEN, HIDDEN, ONE])
     accumulators = []
     for board in (old, new):
@@ -229,22 +226,20 @@ def test_optional_comparison_callback_preserves_evaluation_metrics():
     groups = collector.strata()
     assert groups["surface_presence", "unknown"][0].supervised_cells == 1
     assert collector.surface_support()["surface_presence", "unknown"] == (0, 1)
-    assert groups["palette_relationship", "unavailable"][1].confusion == captured.classification.confusion
+    assert groups["surface_presence", "unknown"][1].confusion == captured.classification.confusion
+    assert set(groups) == {("surface_presence", "unknown")}
 
 
-def test_comparison_collector_uses_saved_palette_and_supervised_surfaces():
-    sample = _board("palette", [[HIDDEN, EMPTY, HIDDEN]])
-    sample.metadata.annotation["provenance"]["strong_palette"] = {
-        "realized_relationship": "covered_brighter", "digit_mode": "multicolor",
-    }
+def test_comparison_collector_uses_supervised_surfaces():
+    sample = _board("surface", [[HIDDEN, EMPTY, HIDDEN]])
     sample = replace(sample, surface=torch.tensor([0, 1, -1]),
                      surface_valid=torch.tensor([True, True, False]),
                      extraction_valid=torch.tensor([True, True, True]))
     collector = ComparisonCollector()
     result = evaluate_epoch(_model(), [collate_boards([sample])], device="cpu", predictions_callback=collector)
     groups = collector.strata()
-    for key in (("surface_presence", "both"), ("palette_relationship", "covered_brighter"),
-                ("digit_mode", "multicolor")):
+    assert set(groups) == {("surface_presence", "both")}
+    for key in (("surface_presence", "both"),):
         assert groups[key][0].supervised_cells == 3
         assert groups[key][1] == result.classification
         assert collector.surface_support()[key] == (2, 1)
@@ -254,7 +249,7 @@ def test_classification_board_and_stratified_metrics():
     batch = collate_boards([
         _board("a", [[HIDDEN, HIDDEN], [EMPTY, ONE]]),
         _board("b", [[EMPTY, EMPTY]], valid=[True, False]),
-        _board("c", [[HIDDEN]], style="windows7", policy="strong", pitch=5, status="new"),
+        _board("c", [[HIDDEN]], style="windows7", appearance="mixed", pitch=(5., 6.), status="new"),
         _board("d", [[HIDDEN]], valid=[False]),
     ])
     accumulator = VisibleMetricsAccumulator(record_boards=True)
@@ -293,8 +288,8 @@ def test_classification_board_and_stratified_metrics():
     microsoft = strata["style"]["microsoft"]
     assert (microsoft.boards, microsoft.supervised_cells, microsoft.correct_cells) == (3, 5, 2)
     assert microsoft.cell_accuracy == 0.4 and microsoft.exact_board_accuracy == 0
-    assert strata["appearance_policy"]["strong"].exact_board_accuracy == 1
-    assert strata["pitch_bin"]["5"].boards == strata["status"]["new"].boards == 1
+    assert strata["appearance_mode"]["mixed"].exact_board_accuracy == 1
+    assert strata["actual_pitch_range_px"]["<8 px"].boards == strata["status"]["new"].boards == 1
     assert strata["numbered_proportion"]["[20%,30%)"].supervised_cells == 4
     assert strata["numbered_presence"]["no_numbered_cells"].boards == 3
 

@@ -105,8 +105,7 @@ class EvaluationGallery:
         accuracy = int(correct.sum()) / int(valid.sum()) if valid.any() else None
         pitch = source_pitch(metadata.annotation["source"])
         categories = metadata_categories(metadata)
-        appearance = (metadata.provenance["sampling"]["games"][0]["appearance"]["appearance_mode"]
-                      if metadata.annotation["schema_version"] == 3 else metadata.provenance.get("appearance_policy", "unavailable"))
+        appearance = metadata.provenance["sampling"]["games"][0]["appearance"]["appearance_mode"]
         description = (f"{metadata.split}/{metadata.sample_id}; board {metadata.board_id}; game {metadata.game_state_id}; "
                        f"{metadata.rows}×{metadata.columns}; {metadata.rendering['style']}; appearance {appearance}; "
                        f"color {categories['color_mode']}; pitch {pitch[0]:.2f}×{pitch[1]:.2f} px; ")
@@ -157,8 +156,7 @@ class EvaluationGallery:
         ready = Image.fromarray(ready).resize((ready.shape[1] * 4, ready.shape[0] * 4), Image.Resampling.NEAREST)
         pitch = source_pitch(metadata.annotation["source"])
         categories = metadata_categories(metadata)
-        appearance = (metadata.provenance["sampling"]["games"][0]["appearance"]["appearance_mode"]
-                      if metadata.annotation["schema_version"] == 3 else metadata.provenance.get("appearance_policy", "unavailable"))
+        appearance = metadata.provenance["sampling"]["games"][0]["appearance"]["appearance_mode"]
         description = (f"{metadata.split}/{metadata.sample_id} · board {metadata.board_id} · game {metadata.game_state_id} · "
                        f"{metadata.rows}×{metadata.columns} · {metadata.rendering['style']} · "
                        f"appearance {appearance} · color {categories['color_mode']} · font {categories['font_family']} · "

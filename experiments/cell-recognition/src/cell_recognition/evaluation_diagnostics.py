@@ -210,8 +210,7 @@ def representative_boards(predictions, metadata, *, random_examples=5, seed=42):
         matches = []
         for i, board in enumerate(metadata):
             if field == "appearance":
-                observed = (board.provenance["sampling"]["games"][0]["appearance"]["appearance_mode"]
-                            if board.annotation["schema_version"] == 3 else None)
+                observed = board.provenance["sampling"]["games"][0]["appearance"]["appearance_mode"]
             else:
                 observed = metadata_categories(board)[field]
             if observed == value:

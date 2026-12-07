@@ -162,28 +162,22 @@ class _BoardTotals:
 def _strata(metadata: BoardMetadata) -> dict[str, str]:
     numbered = int(np.count_nonzero(np.isin(metadata.visible, _NUMBERED_IDS)))
     version = metadata.annotation["schema_version"]
-    if version in (1, 2):
-        appearance_and_pitch = {
-            "appearance_policy": metadata.provenance["appearance_policy"],
-            "pitch_bin": str(metadata.provenance["pitch_bin"]),
-        }
-    elif version == 3:
-        sampling = metadata.provenance["sampling"]["games"][0]
-        appearance = sampling["appearance"]["appearance_mode"]
-        if appearance not in ("default", "mixed"):
-            raise ValueError("Invalid schema 3 appearance mode")
-        pitch = metadata.provenance["final_pitch"]
-        if (not isinstance(pitch, (list, tuple)) or len(pitch) != 2
-                or any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0
-                       for value in pitch)):
-            raise ValueError("Invalid schema 3 final pitch")
-        actual = min(pitch)
-        appearance_and_pitch = {
-            "appearance_mode": appearance,
-            "actual_pitch_range_px": next(name for upper, name in _ACTUAL_PITCH_RANGES if actual < upper),
-        }
-    else:
+    if version != 3:
         raise ValueError(f"Unsupported dataset schema version: {version!r}")
+    sampling = metadata.provenance["sampling"]["games"][0]
+    appearance = sampling["appearance"]["appearance_mode"]
+    if appearance not in ("default", "mixed"):
+        raise ValueError("Invalid schema 3 appearance mode")
+    pitch = metadata.provenance["final_pitch"]
+    if (not isinstance(pitch, (list, tuple)) or len(pitch) != 2
+            or any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0
+                   for value in pitch)):
+        raise ValueError("Invalid schema 3 final pitch")
+    actual = min(pitch)
+    appearance_and_pitch = {
+        "appearance_mode": appearance,
+        "actual_pitch_range_px": next(name for upper, name in _ACTUAL_PITCH_RANGES if actual < upper),
+    }
     return {
         "style": metadata.rendering["style"],
         **appearance_and_pitch,
