@@ -127,14 +127,10 @@ class BoardPolicy:
 
     def to_dict(self):
         data = asdict(self)
-        if not getattr(self, "_serialize_min_effective_cell_size", True) and self.min_effective_cell_size is None:
-            data.pop("min_effective_cell_size")
         if data["cell_size_weights_by_longest_dimension"] is None:
             data.pop("cell_size_weights_by_longest_dimension")
         else:
             data["cell_size_weights_by_longest_dimension"] = list(data["cell_size_weights_by_longest_dimension"])
-        if not getattr(self, "_serialize_use_standard_mine_counts", True):
-            data.pop("use_standard_mine_counts")
         for name in ("board_count_weights", "max_board_dimension_by_count", "aspect_ratio_weights"):
             data[name] = [[list(k) if isinstance(k, tuple) else k, v] for k, v in data[name].items()]
         return data
@@ -142,18 +138,11 @@ class BoardPolicy:
     @classmethod
     def from_dict(cls, data):
         data = deepcopy(data)
-        historical_minimum = "min_effective_cell_size" not in data
-        if historical_minimum:
-            data["min_effective_cell_size"] = None
-        if "board_dimension_distribution" not in data:
-            raise ValueError("Historical board policy lacks board_dimension_distribution; generation replay is unsupported")
+        for name in ("board_dimension_distribution", "min_effective_cell_size", "use_standard_mine_counts"):
+            if name not in data:
+                raise ValueError(f"Incomplete board policy: missing {name}")
         if "cell_size_weights_by_longest_dimension" not in data:
             data["cell_size_weights_by_longest_dimension"] = None
         for name in ("board_count_weights", "max_board_dimension_by_count", "aspect_ratio_weights"):
             data[name] = {(tuple(k) if isinstance(k, list) else k): v for k, v in data[name]}
-        policy = cls(**data)
-        if historical_minimum:
-            object.__setattr__(policy, "_serialize_min_effective_cell_size", False)
-        if "use_standard_mine_counts" not in data:
-            object.__setattr__(policy, "_serialize_use_standard_mine_counts", False)
-        return policy
+        return cls(**data)

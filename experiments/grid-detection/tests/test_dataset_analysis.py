@@ -244,7 +244,7 @@ def test_capture_sampling_and_applied_resampling_are_distinct():
     assert distributions['resize_status'][1] == {'native': 1, 'resized': 1, 'unavailable': 1}
     assert distributions['resampling_applied'][1] == {'BICUBIC': 1}
     del metadata['sampling_scope']['policy']['capture']['resize_probability']
-    assert capture_distributions(metadata, records)[2]['resize_probability'] == 1.0
+    assert capture_distributions(metadata, records)[2]['resize_probability'] is None
 
 
 def test_elevation_eligibility_uses_recorded_flags():

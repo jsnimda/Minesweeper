@@ -142,11 +142,10 @@ assert BoardDataset(sys.argv[1], "train")[0].extract().extraction.valid.all()
 
 
 @pytest.mark.parametrize('probability,native,resize_range,allowed', [
-    (None, False, [1.04, 1.06], True), (None, True, [1.04, 1.06], False),
     (0, True, [1.04, 1.06], True), (0, False, [1.04, 1.06], False),
     (1, True, [1.04, 1.06], False), (1, False, [1.04, 1.06], True),
     (.5, True, [1.04, 1.06], True), (.5, False, [1.04, 1.06], True),
-    (None, False, [.7, .8], False), (1, False, [.7, .8], False),
+    (1, False, [.7, .8], False),
     (.5, False, [.7, .8], False),
 ])
 def test_saved_capture_resize_branches(record_v3, probability, native, resize_range, allowed):
@@ -171,10 +170,7 @@ def test_saved_capture_resize_branches(record_v3, probability, native, resize_ra
     validate_annotation(annotation, manifest=manifest)
 
     capture_policy['resize_range'] = resize_range
-    if probability is None:
-        capture_policy.pop('resize_probability')
-    else:
-        capture_policy['resize_probability'] = probability
+    capture_policy['resize_probability'] = probability
     manifest['config_sha256'] = config_fingerprint(_Snapshot(manifest['generation_config']))
     annotation['config_sha256'] = manifest['config_sha256']
     if allowed:
@@ -182,6 +178,35 @@ def test_saved_capture_resize_branches(record_v3, probability, native, resize_ra
     else:
         with pytest.raises(ValueError, match='resize_factor'):
             validate_annotation(annotation, manifest=manifest)
+
+
+@pytest.mark.parametrize("domain,field", [
+    ("board", "board_dimension_distribution"), ("board", "use_standard_mine_counts"),
+    ("board", "min_effective_cell_size"), ("gameplay", "generation_mode"),
+    ("gameplay", "question_mark_probability"), ("gameplay", "question_mark_count_range"),
+    ("capture", "resize_probability"),
+])
+def test_saved_generation_config_requires_current_policy_fields(record_v3, domain, field):
+    manifest, _ = record_v3
+    data = manifest["generation_config"]
+    del data["sampling"][domain][field]
+    with pytest.raises(ValueError, match=field):
+        SavedGenerationConfig(data)
+
+
+def test_saved_generation_config_accepts_explicit_current_options(record_v3):
+    manifest, _ = record_v3
+    data = manifest["generation_config"]
+    policy = data["sampling"]
+    policy["board"]["min_effective_cell_size"] = None
+    policy["board"]["use_standard_mine_counts"] = False
+    policy["board"].pop("cell_size_weights_by_longest_dimension")
+    policy["gameplay"]["generation_mode"] = "balanced"
+    policy["gameplay"]["question_mark_probability"] = 0
+    policy["capture"]["resize_probability"] = 0
+    before = deepcopy(data)
+    restored = SavedGenerationConfig(data)
+    assert restored.to_dict() == before == data
 
 
 @pytest.mark.parametrize('probability', [True, -.1, 1.1, float('nan'), '0.5'])

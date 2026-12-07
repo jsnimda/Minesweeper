@@ -92,14 +92,38 @@ def test_invalid_extent_is_rejected_before_rng_and_appearance(monkeypatch):
     assert rng.getstate() == before
 
 
-def test_legacy_policy_roundtrip_preserves_saved_snapshot():
+def test_complete_policy_roundtrip_preserves_saved_snapshot():
     snapshot = json.loads(json.dumps(configured().to_dict()))
-    snapshot["gameplay"].pop("generation_mode")
     before = deepcopy(snapshot)
     restored = SamplingPolicy.from_dict(snapshot)
-    assert restored.gameplay.generation_mode == "normal"
     assert json.loads(json.dumps(restored.to_dict())) == before
     assert snapshot == before
+
+
+@pytest.mark.parametrize("domain,field", [
+    ("board", "min_effective_cell_size"), ("board", "use_standard_mine_counts"),
+    ("board", "board_dimension_distribution"), ("gameplay", "generation_mode"),
+    ("gameplay", "question_mark_probability"), ("gameplay", "question_mark_count_range"),
+    ("capture", "resize_probability"),
+])
+def test_saved_policy_requires_current_fields(domain, field):
+    snapshot = json.loads(json.dumps(configured().to_dict()))
+    del snapshot[domain][field]
+    before = deepcopy(snapshot)
+    with pytest.raises(ValueError, match=field):
+        SamplingPolicy.from_dict(snapshot)
+    assert snapshot == before
+
+
+def test_partial_mapping_construction_keeps_current_defaults():
+    policy = SamplingPolicy(board={"use_standard_mine_counts": False},
+                            gameplay={"question_mark_probability": 0},
+                            capture={"resize_probability": 0})
+    assert policy.board.use_standard_mine_counts is False
+    assert policy.board.min_effective_cell_size == SamplingPolicy().board.min_effective_cell_size
+    assert policy.gameplay.generation_mode == "normal"
+    assert policy.gameplay.question_mark_probability == 0
+    assert policy.capture.resize_probability == 0
 
 
 @pytest.mark.parametrize("mode", ["game", "grid", "desktop"])

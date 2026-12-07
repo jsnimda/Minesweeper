@@ -1,4 +1,4 @@
-"""Conditional logical cell-size policy and historical compatibility."""
+"""Conditional and independent logical cell-size policy."""
 from copy import deepcopy
 from dataclasses import replace
 import hashlib
@@ -45,19 +45,20 @@ def test_ranges_and_seeded_sampling():
         sample_cell_size(b, policy=policy, rows=16, columns=30) for _ in range(20)]
 
 
-def test_custom_and_historical_independent_policies():
+def test_custom_and_independent_policies():
     custom = {'only': {'weight': 1, 'range': (8, 10)}}
     for policy in (BoardPolicy(cell_size_distribution=custom), replace(BoardPolicy(), cell_size_distribution=custom)):
         assert policy.cell_size_weights_by_longest_dimension is None
         assert sample_cell_size(Random(1), policy=policy)['cell_size_category'] == 'only'
-    old = SamplingPolicy().to_dict()
-    old['board'].pop('cell_size_weights_by_longest_dimension')
-    snapshot = json.loads(json.dumps(old))
+    independent = SamplingPolicy(board=BoardPolicy(cell_size_weights_by_longest_dimension=None))
+    snapshot = json.loads(json.dumps(independent.to_dict()))
+    assert "cell_size_weights_by_longest_dimension" not in snapshot["board"]
     digest = lambda value: hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
     restored = SamplingPolicy.from_dict(snapshot)
     assert json.loads(json.dumps(restored.to_dict())) == snapshot
     assert digest(restored.to_dict()) == digest(snapshot)
     assert restored.board.cell_size_distribution == CELL_SIZE_DISTRIBUTION
+    assert restored.board.cell_size_weights_by_longest_dimension is None
 
 
 def test_serialization_and_invalid_conditional_policy():

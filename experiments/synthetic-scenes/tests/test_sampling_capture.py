@@ -97,13 +97,13 @@ def test_resize_probability_branches(monkeypatch, probability, draw, expected):
     assert sample_capture(Rng(), policy=policy)["parameters"]["resize_factor"] == expected
 
 
-def test_legacy_policy_defaults_to_always_resize_without_mutation():
+def test_saved_capture_requires_resize_probability_without_mutation():
     data = CapturePolicy(resize_range=(.75, .75)).to_dict()
     del data["resize_probability"]
-    restored = CapturePolicy.from_dict(json.loads(json.dumps(data)))
-    assert restored.resize_probability == 1.0
-    assert "resize_probability" not in data
-    assert sample_capture(Random(1), policy=restored)["parameters"]["resize_factor"] == .75
+    before = json.loads(json.dumps(data))
+    with pytest.raises(ValueError, match="resize_probability"):
+        CapturePolicy.from_dict(before)
+    assert before == json.loads(json.dumps(data))
 
 
 def test_zero_probability_allows_fixed_extent_with_supported_method():

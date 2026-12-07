@@ -45,22 +45,12 @@ class GameplayPolicy:
         object.__setattr__(self, "question_mark_count_range", tuple(bounds))
 
     def to_dict(self):
-        data = asdict(self)
-        if not getattr(self, "_serialize_generation_mode", True):
-            data.pop("generation_mode")
-        for name in getattr(self, "_omitted_question_mark_fields", ()):
-            data.pop(name)
-        return data
+        return asdict(self)
 
     @classmethod
     def from_dict(cls, data):
         values = deepcopy(data)
-        omitted = tuple(name for name in ("question_mark_probability", "question_mark_count_range") if name not in values)
-        if "question_mark_probability" in omitted:
-            values["question_mark_probability"] = 0
-        policy = cls(**values)
-        object.__setattr__(policy, "_omitted_question_mark_fields", omitted)
-        # Preserve the field omission in historical policy snapshots.
-        if "generation_mode" not in data:
-            object.__setattr__(policy, "_serialize_generation_mode", False)
-        return policy
+        for name in ("generation_mode", "question_mark_probability", "question_mark_count_range"):
+            if name not in values:
+                raise ValueError(f"Incomplete gameplay policy: missing {name}")
+        return cls(**values)

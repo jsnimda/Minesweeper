@@ -56,7 +56,8 @@ class CapturePolicy:
     @classmethod
     def from_dict(cls, data):
         data = dict(data)
-        data.setdefault("resize_probability", 1.0)
+        if "resize_probability" not in data:
+            raise ValueError("Incomplete capture policy: missing resize_probability")
         for name in ("blur_weights", "jpeg_quality_weights"):
             data[name] = dict(data[name])
         return cls(**data)

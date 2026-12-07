@@ -314,28 +314,29 @@ class SavedGenerationConfig:
         try:
             board, gameplay, capture = policy['board'], policy['gameplay'], policy['capture']
             for name in ('board_size_weights', 'max_board_dimension_by_count', 'min_board_dimension',
-                         'aspect_ratio_weights', 'portrait_probability', 'mine_density_range', 'cell_size_distribution'):
+                         'aspect_ratio_weights', 'portrait_probability', 'mine_density_range', 'cell_size_distribution',
+                         'board_dimension_distribution', 'use_standard_mine_counts', 'min_effective_cell_size'):
                 board[name]
             for name in ('progress_category_weights', 'progress_ranges', 'finished_status_weights',
-                         'lost_progress_range', 'elapsed_seconds_range'):
+                         'lost_progress_range', 'elapsed_seconds_range', 'generation_mode',
+                         'question_mark_probability', 'question_mark_count_range'):
                 gameplay[name]
             for name in ('resize_range', 'brightness_range', 'contrast_range', 'blur_weights',
-                         'jpeg_quality_weights', 'resampling_weights'):
+                         'jpeg_quality_weights', 'resampling_weights', 'resize_probability'):
                 capture[name]
-            if 'resize_probability' in capture:
-                probability = capture['resize_probability']
-                _number(probability, 'resize_probability')
-                if not 0 <= probability <= 1:
-                    raise ValueError('Invalid resize_probability')
+            probability = capture['resize_probability']
+            _number(probability, 'resize_probability')
+            if not 0 <= probability <= 1:
+                raise ValueError('Invalid resize_probability')
             style = policy['appearance']['style']
             for name in ('board_style_weights', 'appearance_mode_weights', 'windows7_theme_weights'):
                 if type(style[name]) is not dict:
                     raise ValueError('Invalid saved appearance weights')
             if not isinstance(policy['game_ui']['game_zoom_weights'], (list, tuple)):
                 raise ValueError('Invalid saved game zoom weights')
-            if type(board.get('use_standard_mine_counts', True)) is not bool:
+            if type(board['use_standard_mine_counts']) is not bool:
                 raise ValueError('Invalid standard mine count flag')
-            minimum = board.get('min_effective_cell_size')
+            minimum = board['min_effective_cell_size']
             if minimum is not None:
                 _number(minimum, 'min_effective_cell_size')
                 if minimum <= 0:
@@ -575,7 +576,7 @@ def _matches_policy(p, source, policy, game, before):
     elif ratio is not None:
         raise ValueError('standard board cannot have an aspect ratio draw')
     area, mines = rows * columns, p['mine_count']
-    if branch in dimensions and board_policy.get('use_standard_mine_counts', True):
+    if branch in dimensions and board_policy['use_standard_mine_counts']:
         if mines != counts[branch]:
             raise ValueError('standard board mine count disagrees with policy')
     else:
@@ -621,7 +622,7 @@ def _matches_policy(p, source, policy, game, before):
         if status != 'active':
             raise ValueError('progress category requires an active game')
         _range(p['requested_progress'], gameplay['progress_ranges'][category], 'active progress')
-    if p['generation_mode'] != gameplay.get('generation_mode', 'normal') or sampled['generation_mode'] != p['generation_mode']:
+    if p['generation_mode'] != gameplay['generation_mode'] or sampled['generation_mode'] != p['generation_mode']:
         raise ValueError('generation mode disagrees with policy')
     if status != 'new':
         _range(p['elapsed_seconds'], gameplay['elapsed_seconds_range'], 'elapsed seconds')
@@ -644,7 +645,7 @@ def _matches_policy(p, source, policy, game, before):
         raise ValueError('game zoom disabled by policy')
     capture = p['capture_transform']
     cp = policy['capture']
-    probability = cp.get('resize_probability', 1.0)
+    probability = cp['resize_probability']
     factor = capture['resize_factor']
     if probability == 0:
         if factor != 1:

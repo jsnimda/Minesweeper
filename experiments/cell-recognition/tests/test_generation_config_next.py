@@ -85,21 +85,16 @@ def test_standard_mine_counts_and_random_draws(branch, rows, columns, convention
         sample_mine_count(Random(42), rows=rows + 1, columns=columns, branch=branch, policy=policy)
 
 
-def test_policy_historical_shape_and_fingerprint():
-    old = SamplingPolicy().to_dict()
-    del old["board"]["use_standard_mine_counts"]
-    del old["gameplay"]["generation_mode"]
-    snapshot = json.loads(json.dumps(old))
-    restored = SamplingPolicy.from_dict(snapshot)
-    assert restored.board.use_standard_mine_counts is True
-    assert restored.gameplay.generation_mode == "normal"
-    assert json.loads(json.dumps(restored.to_dict())) == snapshot
-    assert canonical_fingerprint(restored.to_dict()) == canonical_fingerprint(snapshot)
+def test_current_policy_roundtrip_and_fingerprint():
     for flag in (True, False):
         board = BoardPolicy(use_standard_mine_counts=flag)
         assert BoardPolicy.from_dict(json.loads(json.dumps(board.to_dict()))) == board
-    gameplay = GameplayPolicy.from_dict(snapshot["gameplay"]).to_dict()
-    assert json.loads(json.dumps(gameplay)) == snapshot["gameplay"]
+    policy = SamplingPolicy(board=BoardPolicy(use_standard_mine_counts=False, min_effective_cell_size=None),
+                            gameplay=GameplayPolicy(generation_mode="balanced", question_mark_probability=0))
+    snapshot = json.loads(json.dumps(policy.to_dict()))
+    restored = SamplingPolicy.from_dict(snapshot)
+    assert json.loads(json.dumps(restored.to_dict())) == snapshot
+    assert canonical_fingerprint(restored.to_dict()) == canonical_fingerprint(snapshot)
 
 
 def test_density_sampling_draw_and_bounds():

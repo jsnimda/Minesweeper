@@ -1,4 +1,5 @@
 """Board and gameplay sampling contracts."""
+from copy import deepcopy
 import json
 from random import Random
 
@@ -85,17 +86,10 @@ def test_variable_dimensions_exclude_one_cell_boards():
 
 
 @pytest.mark.parametrize("mode", ["normal", "balanced"])
-def test_gameplay_mode_roundtrip_and_legacy_snapshot(mode):
+def test_gameplay_mode_roundtrip(mode):
     policy = GameplayPolicy(generation_mode=mode)
     assert GameplayPolicy.from_dict(json.loads(json.dumps(policy.to_dict()))) == policy
     assert policy.to_dict()["generation_mode"] == mode
-    old = GameplayPolicy().to_dict()
-    del old["generation_mode"]
-    saved = json.loads(json.dumps(old))
-    restored = GameplayPolicy.from_dict(saved)
-    assert restored.generation_mode == "normal"
-    assert json.loads(json.dumps(restored.to_dict())) == saved
-    assert "generation_mode" not in saved
 
 
 @pytest.mark.parametrize("mode", ["targeted", "other", None, 1, []])
@@ -116,17 +110,23 @@ def test_balanced_generation_does_not_sample_markers():
     assert normal_rng.getstate() != balanced_rng.getstate()
 
 
-def test_gameplay_defaults_and_historical_snapshot():
-    policy = GameplayPolicy()
+def test_gameplay_defaults_and_disabled_question_marks():
+    policy = GameplayPolicy(question_mark_probability=0)
     assert policy.progress_category_weights == {"hidden": 15, "early": 25, "mid": 30, "late": 20, "finished": 10}
     assert policy.lost_progress_range == (0.05, 0.95)
-    snapshot = policy.to_dict()
-    snapshot.pop("question_mark_probability")
-    snapshot.pop("question_mark_count_range")
-    restored = GameplayPolicy.from_dict(json.loads(json.dumps(snapshot)))
-    assert restored.question_mark_probability == 0
-    assert restored != policy
-    assert json.loads(json.dumps(restored.to_dict())) == json.loads(json.dumps(snapshot))
+    snapshot = json.loads(json.dumps(policy.to_dict()))
+    assert GameplayPolicy.from_dict(snapshot) == policy
+    assert GameplayPolicy.from_dict(snapshot).question_mark_probability == 0
+
+
+@pytest.mark.parametrize("field", ["generation_mode", "question_mark_probability", "question_mark_count_range"])
+def test_saved_gameplay_requires_current_fields(field):
+    snapshot = GameplayPolicy().to_dict()
+    del snapshot[field]
+    before = deepcopy(snapshot)
+    with pytest.raises(ValueError, match=field):
+        GameplayPolicy.from_dict(snapshot)
+    assert snapshot == before
 
 
 @pytest.mark.parametrize("value", [-0.1, 1.1, float("nan"), float("inf"), True, "0.5"])
@@ -289,7 +289,7 @@ def test_invalid_dimension_distribution(distribution):
         BoardPolicy(board_dimension_distribution=distribution)
 
 
-def test_dimension_policy_copy_json_and_historical_replay():
+def test_dimension_policy_copy_json_and_incomplete_snapshot():
     distribution = {"custom": {"weight": 1, "range": [3, 12]}}
     board = BoardPolicy(board_dimension_distribution=distribution)
     distribution["custom"]["range"][0] = 7
@@ -300,5 +300,5 @@ def test_dimension_policy_copy_json_and_historical_replay():
     assert SamplingPolicy.from_dict(json.loads(json.dumps(policy.to_dict()))) == policy
     old = policy.to_dict()
     del old["board"]["board_dimension_distribution"]
-    with pytest.raises(ValueError, match="replay"):
+    with pytest.raises(ValueError, match="board_dimension_distribution"):
         SamplingPolicy.from_dict(old)

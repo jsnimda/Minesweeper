@@ -660,7 +660,7 @@ def capture_distributions(metadata, records):
     result['resampling_applied'] = ({}, applied)
     ranges = {field: capture.get(key) if eligible else None for field, key in
               (('resize_factor', 'resize_range'), ('brightness', 'brightness_range'), ('contrast', 'contrast_range'))}
-    ranges['resize_probability'] = capture.get('resize_probability', 1.0) if eligible and capture else None
+    ranges['resize_probability'] = capture.get('resize_probability') if eligible and capture else None
     return augmentation, result, ranges
 
 

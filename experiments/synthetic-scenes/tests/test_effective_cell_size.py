@@ -40,11 +40,21 @@ def test_invalid_minimum(value):
         BoardPolicy(min_effective_cell_size=value)
 
 
-def test_historical_policy_identity():
-    original = BoardPolicy().to_dict()
-    del original['min_effective_cell_size']
-    original = json.loads(json.dumps(original))
-    restored = BoardPolicy.from_dict(original)
+def test_explicit_none_minimum_roundtrip_and_fingerprint():
+    policy = BoardPolicy(min_effective_cell_size=None)
+    snapshot = json.loads(json.dumps(policy.to_dict()))
+    assert 'min_effective_cell_size' in snapshot and snapshot['min_effective_cell_size'] is None
+    restored = BoardPolicy.from_dict(snapshot)
     assert restored.min_effective_cell_size is None
-    assert json.loads(json.dumps(restored.to_dict())) == original
-    assert canonical_fingerprint(restored.to_dict()) == canonical_fingerprint(original)
+    assert json.loads(json.dumps(restored.to_dict())) == snapshot
+    assert canonical_fingerprint(restored.to_dict()) == canonical_fingerprint(snapshot)
+
+
+@pytest.mark.parametrize('field', ['min_effective_cell_size', 'use_standard_mine_counts'])
+def test_saved_board_requires_current_fields(field):
+    snapshot = BoardPolicy().to_dict()
+    del snapshot[field]
+    before = json.loads(json.dumps(snapshot))
+    with pytest.raises(ValueError, match=field):
+        BoardPolicy.from_dict(before)
+    assert before == json.loads(json.dumps(snapshot))
