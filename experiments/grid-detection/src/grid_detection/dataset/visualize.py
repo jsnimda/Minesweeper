@@ -35,7 +35,8 @@ def visualize_samples(records, destination, seed=42, random_count=3, representat
             choose(label, None)
         for record in candidates[:representative_count]: choose(label, record)
 
-    for mode in ("desktop", "game", "grid"):
+    modes = ("desktop", "game") + (("grid",) if any(r.get("scene_mode") == "grid" for r in records) else ())
+    for mode in modes:
         select_many(mode, [r for r in records if r.get("scene_mode") == mode])
     select_many("negative", [r for r in records if not r.get("board_ids")])
     select_many("multi-board", [r for r in records if len(r.get("board_ids", [])) > 1])

@@ -1,19 +1,16 @@
-"""Notebook analysis for saved detection manifests and optional timing observations."""
+"""Distribution and performance analysis of saved detection datasets."""
 from collections import Counter, defaultdict
 import colorsys
 import json
 import math
-import random
 from pathlib import Path
 
 import matplotlib.pyplot as plt
-from matplotlib.patches import Rectangle
+from matplotlib.ticker import FuncFormatter, LogLocator
+from synthetic_scenes.color.hex import hex_relative_luminance, hex_contrast_ratio, mix_rgb
 from .seeding import sample_attempt_seed
 from .config_identity import GENERATOR_REVISION
-from synthetic_scenes.color.hex import hex_relative_luminance, hex_contrast_ratio, hex_to_rgb, mix_rgb
-from synthetic_scenes.color.math import srgb_to_oklab, oklab_to_oklch
-from statistics import median
-from grid_detection.dataset.yolo import YOLO_CLASSES
+from .yolo import YOLO_CLASSES
 from grid_detection.notebook_display import show_table
 
 def color_components(value):
@@ -63,104 +60,6 @@ def color_observations(records):
     return result
 
 
-def luminance_category(value):
-    return 'dark' if value < .15 else 'medium' if value < .45 else 'light'
-
-
-def select_color_pairs(observations, limit=24):
-    if type(limit) is not int or limit < 0: raise ValueError('limit must be a nonnegative integer')
-    limit = min(limit, 24)
-    pairs = sorted({(r['covered'], r['revealed']) for r in observations if r.get('covered') and r.get('revealed')})
-    negative, positive, equal = [], [], []
-    for pair in pairs:
-        delta = hex_relative_luminance(pair[0]) - hex_relative_luminance(pair[1])
-        (negative if delta < 0 else positive if delta > 0 else equal).append(pair)
-    rng = random.Random(42)
-    for group in (negative, positive, equal): rng.shuffle(group)
-    selected = []
-    while len(selected) < limit and (negative or positive or equal):
-        for group in (negative, positive, equal):
-            if group and len(selected) < limit: selected.append(group.pop(0))
-    return len(pairs), selected
-
-
-def plot_color_diversity(records):
-    observations = color_observations(records)
-    roles = [('covered', 'Covered surface'), ('revealed', 'Revealed surface'), ('background', 'Explicit game-region background')]
-    fig, axes = plt.subplots(1, 3, figsize=(16, 4.5))
-    summary = []
-    for ax, (role, title) in zip(axes, roles):
-        values = [r[role] for r in observations if r[role]]
-        chromatic = [(color, color_components(color)) for color in values if color_components(color)[0] is not None]
-        if chromatic:
-            ax.scatter([c[0] for _, c in chromatic], [c[1] for _, c in chromatic],
-                       c=[color for color, _ in chromatic], edgecolors='#777777', linewidths=.4, s=20)
-        else: ax.text(.5, .5, 'Unavailable', transform=ax.transAxes, ha='center')
-        ax.set(title=f'{title} (n={len(chromatic)})', xlabel='Chromatic hue (degrees)', ylabel='Relative luminance', xlim=(0, 360), ylim=(0, 1))
-        counts = Counter(luminance_category(color_components(c)[1]) for c in values)
-        achromatic = sum(color_components(c)[0] is None for c in values); n = len(values)
-        summary.append((title, n, *(100*counts[k]/n if n else None for k in ('dark', 'medium', 'light')), achromatic, 100*achromatic/n if n else None))
-    _finish(fig)
-    fig, axes = plt.subplots(1, 3, figsize=(16, 4.5))
-    for ax, (role, title) in zip(axes, roles):
-        values = [color_components(r[role])[1] for r in observations if r[role]]
-        if values: ax.hist(values, bins=20, range=(0, 1), weights=[100/len(values)]*len(values), edgecolor='white')
-        else: ax.text(.5, .5, 'Unavailable', transform=ax.transAxes, ha='center')
-        for x in (.15, .45): ax.axvline(x, color='gray', linestyle='--', linewidth=.8)
-        for x, label in ((.075, 'Dark'), (.30, 'Medium'), (.72, 'Light')): ax.text(x, .96, label, transform=ax.get_xaxis_transform(), ha='center', va='top', fontsize=8)
-        ax.set(title=f'{title} (n={len(values)})', xlabel='Relative luminance', ylabel='% of available observations', xlim=(0, 1))
-    _finish(fig)
-    show_table('Recorded color coverage', ('Role', 'Boards', 'Dark %', 'Medium %', 'Light %', 'Achromatic', 'Achromatic %'), summary)
-    pairs = [(color_components(r['covered'])[1], color_components(r['revealed'])[1]) for r in observations if r['covered'] and r['revealed']]
-    fig, axes = plt.subplots(1, 2, figsize=(11, 4.5))
-    if pairs:
-        axes[0].scatter(*zip(*pairs), alpha=.5, s=18)
-        delta = [c-r for c, r in pairs]
-        axes[1].hist(delta, bins=20, range=(-1, 1), weights=[100/len(delta)]*len(delta), edgecolor='white')
-    else:
-        for ax in axes: ax.text(.5, .5, 'Unavailable', transform=ax.transAxes, ha='center')
-    axes[0].plot([0, 1], [0, 1], '--', color='gray'); axes[0].set_aspect('equal', adjustable='box')
-    axes[0].set(title=f'Covered versus revealed (n={len(pairs)})', xlabel='Covered relative luminance', ylabel='Revealed relative luminance', xlim=(0, 1), ylim=(0, 1))
-    axes[1].axvline(0, linestyle='--', color='gray'); axes[1].set(title=f'Covered − revealed (n={len(pairs)})', xlabel='Covered − revealed luminance', ylabel='% of paired boards', xlim=(-1, 1))
-    _finish(fig)
-    total, selected = select_color_pairs(observations)
-    print(f'Distinct recorded pairs: {total}; displayed: {len(selected)}. Left = covered, right = revealed. The selection is qualitative, not frequency-representative; luminance difference alone is not perceptual contrast.')
-    if selected:
-        fig, axes = plt.subplots(math.ceil(len(selected)/6), 6, figsize=(15, 2.2*math.ceil(len(selected)/6)), squeeze=False)
-        for ax, (covered, revealed) in zip(axes.flat, selected):
-            ax.add_patch(Rectangle((0, 0), .5, 1, facecolor=covered)); ax.add_patch(Rectangle((.5, 0), .5, 1, facecolor=revealed))
-            ax.set(xlim=(0, 1), ylim=(0, 1), title=f'{covered} / {revealed}'); ax.axis('off')
-        for ax in axes.flat[len(selected):]: ax.axis('off')
-        _finish(fig)
-    print('Only explicitly recorded effective palette surfaces and explicit game-region backgrounds are included. Built-in palettes, default backgrounds and Microsoft radial region gradients lack a recorded representative color.')
-
-
-def _bars(ax, title, series, *, numeric_order=False, category_order=None):
-    series = [(name, {str(k): v for k, v in values.items() if isinstance(v, (int, float)) and v >= 0})
-              for name, values in series if isinstance(values, dict) and sum(v for v in values.values() if isinstance(v, (int, float))) > 0]
-    ax.set_title(title); ax.set_ylabel('% of available observations')
-    if not series:
-        ax.text(.5, .5, 'Unavailable', transform=ax.transAxes, ha='center'); return
-    keys = list(dict.fromkeys([*(str(k) for k in (category_order or ())),
-                               *(k for _, values in series for k in values)]))
-    if numeric_order: keys.sort(key=float)
-    if len(keys) > 12 and category_order is None:
-        configured_keys = {k for name, values in series if name == 'Configured' for k in values}
-        top = configured_keys | set(sorted((k for k in keys if k not in configured_keys),
-                                         key=lambda k: (-sum(values.get(k, 0) for _, values in series), k))[:max(0, 11-len(configured_keys))])
-        series = [(name, {**{k: v for k, v in values.items() if k in top},
-                          'other': sum(v for k, v in values.items() if k not in top)}) for name, values in series]
-        keys = [k for k in keys if k in top] + ['other']
-    width = .8 / len(series)
-    for i, (name, values) in enumerate(series):
-        total = sum(values.values())
-        ax.bar([j + (i-(len(series)-1)/2)*width for j in range(len(keys))],
-               [100*values.get(k, 0)/total for k in keys], width,
-               label='Configured' if name == 'Configured' else f'{name} (n={total:g})')
-    ax.set_xticks(range(len(keys)), keys, rotation=40, ha='right', fontsize=8)
-    ax.legend(fontsize=7)
-
-
 def _hist(ax, title, values, xlabel, color=None):
     values = [x for x in values if type(x) in (int, float) and math.isfinite(x)]
     ax.set_title(f'{title} (n={len(values)})'); ax.set_xlabel(xlabel); ax.set_ylabel('Count')
@@ -173,517 +72,259 @@ def _finish(fig):
     fig.tight_layout(); plt.show()
 
 
-def desktop_board_counts(metadata, records):
-    """Return saved desktop policy and accepted desktop counts, never all-scene attempts."""
-    scope = metadata.get('sampling_scope', {})
-    policy = scope.get('policy', {}).get('board', {}).get('board_count_weights', scope.get('game_count', {}))
-    configured = {str(k): v for k, v in (policy.items() if isinstance(policy, dict) else policy)}
-    desktop = [r for r in records if r.get('scene_mode') == 'desktop' and type(r.get('board_count')) is int]
-    accepted = dict(Counter(str(r['board_count']) for r in desktop))
-    if desktop:
-        for key in configured: accepted.setdefault(key, 0)
-    return configured, accepted
+
+def _valid(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def capture_scale(record):
+    if record.get('augmentation_enabled') is False:
+        return (1., 1.)
+    scale = (record.get('augmentation') or {}).get('actual_scale')
+    if isinstance(scale, (list, tuple)) and len(scale) == 2 and all(_valid(x) and x > 0 for x in scale):
+        return tuple(scale)
+    return None
+
+
+def effective_geometry(record, board, x_field, y_field):
+    scale = capture_scale(record)
+    x, y = board.get(x_field), board.get(y_field)
+    if scale and _valid(x) and _valid(y) and x > 0 and y > 0:
+        return min(x * scale[0], y * scale[1])
+    return None
+
+
+def fixed_bins(values, width):
+    counts = Counter(math.floor(x / width) for x in values if _valid(x))
+    return sorted((i * width, (i + 1) * width, count) for i, count in counts.items())
+
+
+def _categorical(ax, title, values, population):
+    values = list(values)
+    counts = Counter(str(v) for v in values if v is not None)
+    n = sum(counts.values())
+    ax.set(title=f'{title} (n={n} {population}; missing={len(values)-n})',
+           ylabel='% of available '+population)
+    if not n:
+        ax.text(.5, .5, 'Unavailable', transform=ax.transAxes, ha='center'); return
+    keys = sorted(counts)
+    ax.bar(keys, [100 * counts[k] / n for k in keys])
+    ax.tick_params(axis='x', labelrotation=35, labelsize=8)
+
+
+def _distribution(ax, title, values, width, population, xlabel, *, endpoint=None):
+    values = list(values)
+    bins = fixed_bins(values, width)
+    n = sum(count for _, _, count in bins)
+    ax.set(title=f'{title}\n(n={n} {population}; missing={len(values)-n})',
+           xlabel=xlabel, ylabel='% of available '+population)
+    if not bins:
+        ax.text(.5, .5, 'Unavailable', transform=ax.transAxes, ha='center'); return
+    # Plot at numerical bin positions so unoccupied intervals keep their width.
+    widths = [width/3 if endpoint is not None and low == endpoint else width
+              for low, _, _ in bins]
+    ax.bar([low for low, _, _ in bins], [100*count/n for _, _, count in bins],
+           width=widths, align='edge', edgecolor='white')
+    if endpoint is not None:
+        lows = list(range(0, endpoint, width))
+        ax.set_xticks([low+width/2 for low in lows] + [endpoint+width/6],
+                      [f'{low}–<{low+width}' for low in lows] + [f'{endpoint}%'],
+                      rotation=40, ha='right', fontsize=8)
+        ax.set_xlim(0, endpoint+width/2)
+    else:
+        step = max(1, math.ceil(len(bins) / 8))
+        indices = sorted(set(range(0, len(bins), step)) | {len(bins)-1})
+        ax.set_xticks([bins[i][0]+width/2 for i in indices],
+                      [f'{bins[i][0]:g}–<{bins[i][1]:g}' for i in indices],
+                      rotation=40, ha='right', fontsize=8)
+    ax.set_xlabel(xlabel + ' (bin ranges)')
+
+
+def _summary(title, values):
+    values = sorted(x for x in values if _valid(x))
+    def q(f):
+        if not values: return None
+        pos = (len(values)-1)*f; lo = math.floor(pos); hi = math.ceil(pos)
+        return values[lo] + (values[hi]-values[lo])*(pos-lo)
+    return (title, len(values), q(0), q(.05), q(.5), q(.95), q(1))
 
 
 def plot_scene_composition(metadata, statistics, records):
-    scope = metadata.get('sampling_scope', {}); overall = statistics.get('attempts', {}).get('overall', {})
-    accepted = statistics.get('accepted', {}).get('overall', {}); cats = accepted.get('categorical', {})
-    def cat(key): return cats.get(key, {}).get('counts', {})
-    def attempted(key): return {str(k): v['attempted'] for k, v in overall.get('by', {}).get(key, {}).items() if 'attempted' in v}
-    totals = accepted.get('totals', {})
-    desktop_configured, desktop_accepted = desktop_board_counts(metadata, records)
-    positive_negative = {label: totals[key] for label, key in (('positive', 'positive_images'), ('negative', 'negative_images')) if key in totals}
-    fig, axes = plt.subplots(2, 3, figsize=(16, 9))
-    charts = [('Scene mode', scope.get('scene_mode', {}), attempted('scene_mode'), cat('scene_mode')),
-              ('Positive / negative', {}, attempted('composition'), positive_negative),
-              ('Board count', {}, attempted('game_count'), cat('board_count_per_image')),
-              ('Board count (desktop only)', desktop_configured, {}, desktop_accepted),
-              ('Desktop resolution', {}, {}, cat('source_desktops_resolution')),
-              ('Wallpaper category (desktop only)', scope.get('policy', {}).get('desktop', {}).get('wallpaper_type_weights', scope.get('wallpaper_type', {})), {}, Counter((r.get('desktop') or {}).get('wallpaper', {}).get('category') for r in records if (r.get('desktop') or {}).get('wallpaper', {}).get('category')))]
-    for ax, (title, configured, attempted_counts, observed) in zip(axes.flat, charts):
-        _bars(ax, title, [('Configured', configured), ('Attempted', attempted_counts), ('Accepted', observed)])
-    for ax in axes.flat[len(charts):]: ax.axis('off')
+    desktop = [r for r in records if r.get('scene_mode') == 'desktop']
+    fig, axes = plt.subplots(2, 2, figsize=(11, 7))
+    _categorical(axes[0,0], 'Scene mode', [r.get('scene_mode') for r in records], 'images')
+    _categorical(axes[0,1], 'Positive / negative', [('negative' if r['negative'] else 'positive') if type(r.get('negative')) is bool else None for r in records], 'images')
+    _categorical(axes[1,0], 'Board count', [r.get('board_count') for r in desktop], 'desktop scenes')
+    _categorical(axes[1,1], 'Background application count', [len(r['desktop']['applications']) if isinstance(r.get('desktop'), dict) and isinstance(r['desktop'].get('applications'), list) else None for r in desktop], 'desktop scenes')
     _finish(fig)
 
 
-def effective_pitch(board):
-    rows, cols, box = board.get('rows'), board.get('columns'), board.get('final_grid_box')
-    if (type(rows) is not int or type(cols) is not int or rows <= 0 or cols <= 0
-            or not isinstance(box, (list, tuple)) or len(box) != 4
-            or any(type(v) not in (int, float) or not math.isfinite(v) for v in box)):
-        return None
-    width, height = box[2]-box[0], box[3]-box[1]
-    return min(width/cols, height/rows) if width > 0 and height > 0 else None
+def plot_board_geometry(records):
+    boards = [(r,b) for r in records for b in r.get('boards', [])]
+    dims = [(b['rows'], b['columns']) for _,b in boards if type(b.get('rows')) is int and type(b.get('columns')) is int and b['rows'] > 0 and b['columns'] > 0]
+    missing_dims = len(boards) - len(dims)
+    cells = [effective_geometry(r,b,'cell_width','cell_height') for r,b in boards]
+    pitches = [effective_geometry(r,b,'pitch_x','pitch_y') for r,b in boards]
+    fig, axes = plt.subplots(2, 3, figsize=(13, 8.5))
+    _distribution(axes[0,0], 'Rows', [b.get('rows') if type(b.get('rows')) is int and b['rows'] > 0 else None for _,b in boards], 5, 'boards', 'Rows')
+    _distribution(axes[0,1], 'Columns', [b.get('columns') if type(b.get('columns')) is int and b['columns'] > 0 else None for _,b in boards], 5, 'boards', 'Columns')
+    ratios = [y/x for x,y in dims]
+    ax=axes[0,2]; ax.set(title=f'Aspect ratio\n(n={len(ratios)} boards; missing={missing_dims})', xlabel='Columns / rows', ylabel='% of boards', xscale='log')
+    if ratios:
+        lo=math.floor(math.log2(min(ratios))*4); hi=math.ceil(math.log2(max(ratios))*4); hi=max(hi,lo+1)
+        edges=[2**(i/4) for i in range(lo,hi+1)]; ax.hist(ratios,bins=edges,weights=[100/len(ratios)]*len(ratios)); ax.axvline(1,color='gray',linestyle='--')
+        low = min(-2, math.floor(math.log2(min(ratios))))
+        high = max(2, math.ceil(math.log2(max(ratios))))
+        ax.set_xlim(2**low, 2**high)
+        ax.set_xticks([2**i for i in range(low, high+1)], [f'{2**i:g}' for i in range(low, high+1)])
+    else: ax.text(.5,.5,'Unavailable',transform=ax.transAxes,ha='center')
+    _distribution(axes[1,0], 'Effective cell size', cells, 5, 'boards', 'Pixels')
+    _distribution(axes[1,1], 'Effective grid pitch', pitches, 5, 'boards', 'Pixels')
+    pairs=[(b['rows']*b['columns'], v) for (_,b),v in zip(boards,cells) if v is not None and type(b.get('rows')) is int and type(b.get('columns')) is int and b['rows']>0 and b['columns']>0]
+    if pairs: axes[1,2].scatter(*zip(*pairs),s=12,alpha=.5)
+    else: axes[1,2].text(.5,.5,'Unavailable',transform=axes[1,2].transAxes,ha='center')
+    axes[1,2].set(title=f'Board size vs cell size\n(n={len(pairs)} boards; missing={len(boards)-len(pairs)})',xscale='log',xlabel='Total cells',ylabel='Effective cell size (px)')
+    _finish(fig)
+    show_table('Geometry summary (aspect ratio; size and pitch in pixels)', ('Measurement','Boards','Minimum','P5','Median','P95','Maximum'), [_summary('Aspect ratio',ratios),_summary('Cell size',cells),_summary('Grid pitch',pitches)])
+    fig, axes=plt.subplots(1,2,figsize=(12,4.5))
+    pairs=[(x//10,y//10) for x,y in dims]
+    if pairs:
+        ys=sorted({p[0] for p in pairs}); xs=sorted({p[1] for p in pairs}); counts=Counter(pairs)
+        data=[[100*counts[(y,x)]/len(pairs) for x in xs] for y in ys]
+        im=axes[0].imshow(data,aspect='auto',origin='lower'); fig.colorbar(im,ax=axes[0],label='% of boards')
+        axes[0].set_xticks(range(len(xs)),[f'{x*10}–{x*10+9}' for x in xs],rotation=45,ha='right',fontsize=7)
+        axes[0].set_yticks(range(len(ys)),[f'{y*10}–{y*10+9}' for y in ys],fontsize=7)
+    else: axes[0].text(.5,.5,'Unavailable',transform=axes[0].transAxes,ha='center')
+    axes[0].set(title=f'Rows vs columns\n(n={len(pairs)} boards; missing={len(boards)-len(pairs)})',xlabel='Columns (10-cell groups)',ylabel='Rows (10-cell groups)')
+    styles, pitch_bins, rows, totals = style_pitch_data(boards, pitches)
+    if pitch_bins:
+        im=axes[1].imshow(rows,aspect='auto',origin='lower',vmin=0,vmax=100)
+        fig.colorbar(im,ax=axes[1],label='% within style')
+        axes[1].set_xticks(range(len(pitch_bins)),[f'{x*5}–<{x*5+5}' for x in pitch_bins],rotation=45,ha='right',fontsize=7)
+    else: axes[1].text(.5,.5,'No pitch observations',transform=axes[1].transAxes,ha='center')
+    if styles:
+        axes[1].set_yticks(range(len(styles)),[f'{style} (n={totals[style]})' if totals[style] else f'{style} (unavailable)' for style in styles],fontsize=8)
+    axes[1].set(title=f'Style vs pitch\n(n={sum(totals.values())} boards; missing={len(boards)-sum(totals.values())})',xlabel='Pitch (5 px groups)',ylabel='Style')
+    _finish(fig)
 
 
-def plot_board_difficulty(records, root):
-    boards = [(r, b) for r in records for b in r.get('boards', [])]
-    vals = [[], [], [], [], []]; areas = defaultdict(list); sizes = []
-    for r, b in boards:
-        rows, cols = b.get('rows'), b.get('columns')
-        if isinstance(rows, int) and isinstance(cols, int) and rows > 0 and cols > 0:
-            vals[0].append(rows); vals[1].append(cols); vals[2].append(cols/rows)
-            pitch = effective_pitch(b)
-            if pitch is not None: vals[3].append(pitch); sizes.append((rows*cols, pitch))
-        vals[4].append(b.get('progress'))
+def style_pitch_data(boards, pitches):
+    """Percentages within each observed style; missing-pitch rows stay unavailable."""
+    styles=sorted({str(b['style']) for _,b in boards if b.get('style')})
+    pairs=[(str(b['style']), math.floor(pitch/5)) for (_,b),pitch in zip(boards,pitches)
+           if b.get('style') and pitch is not None]
+    bins=sorted({pitch for _,pitch in pairs}); counts=Counter(pairs)
+    totals=Counter(style for style,_ in pairs)
+    rows=[[100*counts[(style,pitch)]/totals[style] if totals[style] else float('nan')
+           for pitch in bins] for style in styles]
+    return styles, bins, rows, totals
+
+
+def plot_gameplay(records):
+    boards=[b for r in records for b in r.get('boards',[])]
+    density=[b['mine_count']/(b['rows']*b['columns']) for b in boards if type(b.get('mine_count')) is int and type(b.get('rows')) is int and type(b.get('columns')) is int and b['rows']>0 and b['columns']>0]
+    fig, axes=plt.subplots(1,3,figsize=(13,4))
+    _categorical(axes[0],'Game status',[b.get('status') for b in boards],'boards')
+    _distribution(axes[1],'Sampled progress (%)',[100*b['progress'] if _valid(b.get('progress')) and 0 <= b['progress'] <= 1 else None for b in boards],10,'boards','Progress (%)', endpoint=100)
+    _distribution(axes[2],'Mine density (%)',[100*x for x in density] + [None]*(len(boards)-len(density)),5,'boards','Mines / cells (%)')
+    _finish(fig)
+
+
+def font_frequencies(families):
+    counts=Counter(family for family in families if isinstance(family, str) and family)
+    return sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+
+
+def plot_visual_appearance(records):
+    boards=[b for r in records for b in r.get('boards',[])]
+    sampled=[(b.get('sampling') or {}).get('appearance') or {} for b in boards]
+    families=[(b.get('resolved_appearance') or {}).get('font_family') for b in boards]
+    frequencies=font_frequencies(families); valid=sum(count for _,count in frequencies)
+    fig,axes=plt.subplots(2,2,figsize=(11,7.5))
+    for ax,title,vals in zip(axes.flat[:3],['Rendering style','Appearance mode (sampled)','Color mode (sampled)'],[[b.get('style') for b in boards],[x.get('appearance_mode') for x in sampled],[x.get('color_mode') for x in sampled]]): _categorical(ax,title,vals,'boards')
+    ax=axes[1,1]
+    ax.set(title=f'Font families: {len(frequencies)} distinct\n(n={valid} assignments; missing={len(families)-valid})',xlabel='Font family rank',ylabel='% of observed assignments')
+    if frequencies: ax.plot(range(1,len(frequencies)+1),[100*count/valid for _,count in frequencies],linewidth=1)
+    else: ax.text(.5,.5,'Unavailable',transform=ax.transAxes,ha='center')
+    _finish(fig)
+    print(f'Distinct observed font families: {len(frequencies)}; valid: {valid}; unavailable: {len(families)-valid} boards.')
+    colors=color_observations(records)
+    ratios=[hex_contrast_ratio(x['covered'],x['revealed']) if x['covered'] and x['revealed'] else None for x in colors]
+    fig,ax=plt.subplots(figsize=(6,4)); _distribution(ax,'Covered / revealed contrast',ratios,1,'boards','Contrast ratio'); _finish(fig)
+
+
+def capture_distributions(records):
+    status=Counter(); applied=Counter(); jpeg=Counter(); scales=[]
     for r in records:
-        path = Path(root) / r['label']
+        scale=capture_scale(r); aug=r.get('augmentation') or {}
+        if scale is None: status[None]+=1
+        elif scale == (1.,1.): status['native']+=1; scales.extend(scale)
+        else:
+            status['resized']+=1; scales.extend(scale)
+            if aug.get('resampling') is not None: applied[str(aug['resampling'])]+=1
+        if r.get('augmentation_enabled') is False: jpeg['no JPEG']+=1
+        elif 'jpeg_quality' in aug: jpeg[str(aug['jpeg_quality']) if aug['jpeg_quality'] is not None else 'no JPEG']+=1
+    return status, applied, jpeg, scales
+
+
+def plot_capture_quality(metadata, records):
+    status,applied,jpeg,scales=capture_distributions(records)
+    scope=metadata.get('sampling_scope', {})
+    capture=scope.get('policy', {}).get('capture', scope.get('capture', {}))
+    show_table('Saved capture configuration',('Setting','Value'), [('augment', metadata.get('augment', 'unavailable'))] + list(capture.items()))
+    fig,axes=plt.subplots(2,2,figsize=(11,7))
+    _distribution(axes[0,0],'Actual per-axis scale',scales + [None]*(2*(len(records)-len(scales)//2)),.1,'axis measurements','Scale')
+    for ax,title,counts,pop,total in [(axes[0,1],'Native / resized',status,'images',len(records)), (axes[1,0],'Applied resampling',applied,'resized images',status['resized']), (axes[1,1],'JPEG quality',jpeg,'images',len(records))]:
+        values = [k for k,v in counts.items() for _ in range(v)]
+        values.extend([None] * (total - len(values)))
+        _categorical(ax,title,values,pop)
+    _finish(fig)
+
+
+def collect_box_areas(records, root):
+    areas={name: [] for name in YOLO_CLASSES}
+    for record in records:
+        label=record.get('label')
+        if not isinstance(label, str): continue
+        path=Path(root)/label
         if not path.is_file(): continue
         for line in path.read_text().splitlines():
-            fields = line.split()
-            if len(fields) != 5: continue
-            try:
-                cls, _, _, w, h = map(float, fields)
-                if cls.is_integer() and 0 <= int(cls) < len(YOLO_CLASSES): areas[YOLO_CLASSES[int(cls)]].append(w*h)
+            fields=line.split()
+            if len(fields)!=5: continue
+            try: cls,_,_,w,h=map(float,fields)
             except ValueError: continue
-    fig, axes = plt.subplots(2, 3, figsize=(15, 8))
-    for ax, title, data, xlabel in zip(axes.flat, ('Rows', 'Columns', 'Board aspect ratio', 'Effective exported grid pitch', 'Game progress'), vals,
-                                      ('Rows', 'Columns', 'Columns / rows', 'Minimum horizontal / vertical pitch (px)', 'Progress')):
-        _hist(ax, title, data, xlabel)
-    if sizes: axes.flat[-1].scatter(*zip(*sizes), alpha=.5, s=12)
-    else: axes.flat[-1].text(.5, .5, 'Unavailable', transform=axes.flat[-1].transAxes, ha='center')
-    axes.flat[-1].set(title='Board size versus effective grid pitch', xlabel='Total cells (rows × columns)', ylabel='Effective exported grid pitch (px)')
+            if math.isfinite(cls) and cls.is_integer() and 0<=int(cls)<len(YOLO_CLASSES) and _valid(w) and _valid(h) and w>0 and h>0:
+                areas[YOLO_CLASSES[int(cls)]].append(w*h)
+    return areas
+
+
+def plot_detection_objects(records, root):
+    areas=collect_box_areas(records,root)
+    missing_labels=sum(not isinstance(r.get('label'), str) or not (Path(root)/r['label']).is_file() for r in records)
+    print(f'Label files unavailable: {missing_labels} of {len(records)} images; class counts cover available files.')
+    fig,ax=plt.subplots(figsize=(8,4)); ax.bar(list(areas),[len(v) for v in areas.values()]); ax.set(title=f'Detection instances (n={sum(map(len, areas.values()))} boxes)',ylabel='Bounding boxes'); ax.tick_params(axis='x',rotation=35); _finish(fig)
+    fig,axes=plt.subplots(2,3,figsize=(13,7.5))
+    all_values=[value for values in areas.values() for value in values]
+    if all_values:
+        lo=math.floor(math.log10(min(all_values))); hi=max(lo+1,math.ceil(math.log10(max(all_values))))
+        edges=[10**(i/4) for i in range(lo*4,hi*4+1)]
+        limits=(edges[0], edges[-1])
+    for ax,(name,values) in zip(axes.flat,areas.items()):
+        ax.set(title=f'{name} (n={len(values)} boxes)',xscale='log',xlabel='Normalized area',ylabel='% of class boxes')
+        if all_values:
+            ax.set_xlim(*limits)
+            ax.xaxis.set_major_locator(LogLocator(base=10))
+            ax.xaxis.set_major_formatter(FuncFormatter(lambda x, _: f'{x:g}'))
+        if values: ax.hist(values,bins=edges,weights=[100/len(values)]*len(values))
+        else: ax.text(.5,.5,'No observed boxes',transform=ax.transAxes,ha='center')
     _finish(fig)
-    fig, axes = plt.subplots(1, len(YOLO_CLASSES), figsize=(18, 3.5), squeeze=False)
-    for ax, name in zip(axes.flat, YOLO_CLASSES): _hist(ax, name, areas[name], 'Box area / image area')
-    _finish(fig)
-
-
-def _appearance_counts(groups, phase, field):
-    counts = Counter()
-    for group in groups:
-        if group.get('phase') == phase: counts.update(group.get('fields', {}).get(field, {}))
-    return counts
-
-
-def categorical_policy_data(metadata, statistics, records):
-    """Return compatible sampling-policy series and separate overall resolved series."""
-    saved = metadata.get('sampling_scope', {})
-    new_scope = saved.get('policy', {}).get('appearance')
-    scope = saved.get('appearance', {})
-    overrides = scope.get('overrides') or {}
-    groups = statistics.get('attempts', {}).get('overall', {}).get('appearance', {}).get('groups', [])
-    boards = [b for r in records for b in r.get('boards', [])]
-    faces = metadata.get('provenance', {}).get('fonts', {}).get('supported_bold', {})
-    result = []
-    for field, title, policy in (('style', 'Style', 'board_style_weights'),
-                                  ('flag_design', 'Custom flag design', 'flag_design_weights'),
-                                  ('mine_design', 'Custom mine design', 'mine_design_weights'),
-                                  ('mine_variant', 'Windows 7 mine variant', 'windows7_mine_variant_weights'),
-                                  ('bold', 'Font weight (families with both faces)', None)):
-        eligible = []
-        for board in boards:
-            requested = board.get('appearance') or {}
-            if field == 'style': valid = 'style' in requested
-            elif field == 'mine_variant': valid = board.get('style') == 'windows7' and field in requested and field not in overrides
-            elif field == 'bold':
-                available = faces.get(requested.get('font_family'), [])
-                valid = field in requested and field not in overrides and set(available) == {True, False}
-            else: valid = field in requested and requested[field] is not None and field not in overrides
-            if valid: eligible.append(board)
-        requested = Counter(str((b.get('appearance') or {})[field]).lower() for b in eligible)
-        resolved = Counter(str((b.get('resolved_appearance') or {}).get(field)).lower() for b in eligible
-                           if (b.get('resolved_appearance') or {}).get(field) is not None)
-        if field == 'style': resolved = Counter(str(b['style']) for b in eligible if b.get('style') is not None)
-        configured = scope.get(policy, {}) if policy and field not in overrides else {}
-        if new_scope is not None:
-            component = {'style': 'style', 'flag_design': 'flag', 'mine_design': 'mine', 'mine_variant': 'mine'}.get(field)
-            configured = new_scope.get(component, {}).get(policy, {}) if component else {}
-        if field == 'bold':
-            p = new_scope.get('font', {}).get('font_bold_probability') if new_scope is not None else scope.get('font_bold_probability')
-            configured = {'true': p, 'false': 1-p} if type(p) in (int, float) and field not in overrides and faces else {}
-        # Variant and bold attempts cannot be conditioned on style/family from aggregates.
-        attempted = _appearance_counts(groups, 'sampled', field) if field in ('style', 'flag_design', 'mine_design') and field not in overrides else {}
-        overall = Counter(str((b.get('resolved_appearance') or {}).get(field)).lower() for b in boards
-                          if (b.get('resolved_appearance') or {}).get(field) is not None
-                          and (field != 'mine_variant' or b.get('style') == 'windows7'))
-        if field == 'style': overall = Counter(str(b['style']) for b in boards if b.get('style') is not None)
-        result.append((title, configured, attempted, requested, resolved, overall))
-    return result
-
-
-def histogram_comparison(exact, bucket_counts=None, support=None):
-    """Bin exact values into 15 shared equal-width bins; saved buckets are separate."""
-    import bisect
-    clean = {key: [v for v in values if type(v) in (int, float) and math.isfinite(v)] for key, values in exact.items()}
-    values = [v for group in clean.values() for v in group]
-    if (isinstance(support, (tuple, list)) and len(support) == 2
-            and all(type(v) in (float, int) and math.isfinite(v) for v in support)):
-        values.extend(support)
-    if not values: return [], {}
-    low, high = min(values), max(values)
-    if low == high:
-        padding = max(abs(low) * .01, .01)
-        low -= padding; high += padding
-    edges = [low + (high-low)*i/15 for i in range(16)]
-    counts = {}
-    for name, group in clean.items():
-        if group:
-            bins = [0]*15
-            for value in group: bins[min(14, max(0, bisect.bisect_right(edges, value)-1))] += 1
-            counts[name] = ([100*n/len(group) for n in bins], len(group))
-    return edges, counts
-
-
-def attempted_bucket_rows(field, counts):
-    """Preserve valid saved counts and bucket labels, including open ends."""
-    valid = [(str(label), count) for label, count in counts.items()
-             if type(count) in (int, float) and math.isfinite(count) and count >= 0]
-    total = sum(count for _, count in valid)
-    def key(item):
-        try:
-            lower, upper = map(float, item[0].strip('[]()').split(','))
-            if math.isnan(lower) or math.isnan(upper): raise ValueError()
-            return (0, lower, upper, item[0])
-        except (ValueError, AttributeError):
-            return (1, 0, 0, item[0])
-    return [(field, label, count, 100*count/total if total else None)
-            for label, count in sorted(valid, key=key)]
-
-
-def categorical_order(configured, *observed):
-    configured_keys = [str(key) for key in configured]
-    extras = sorted({str(key) for values in observed for key in values} - set(configured_keys))
-    return list(dict.fromkeys(configured_keys + extras))
-
-
-RESOLVED_TITLES = ('Resolved board style', 'Resolved flag design', 'Resolved mine design',
-                   'Resolved Windows 7 mine variant', 'Resolved font weight')
-
-
-def sampling_category_data(metadata, statistics, records):
-    """Compare saved policy weights with attempted and accepted board samples.
-
-    Board-size weights are conditional on feasible dimensions; color-mode weights
-    are conditional on mixed appearance. No legacy category is inferred.
-    """
-    policy = metadata.get('sampling_scope', {}).get('policy')
-    if not isinstance(policy, dict):
-        return []
-    appearance = policy.get('appearance', {})
-    board_policy = policy.get('board', {})
-    attempts = statistics.get('attempts', {}).get('overall', {}).get('boards_by_containing_attempt_outcome', {})
-    boards = [b.get('sampling', {}) for r in records for b in r.get('boards', [])]
-    fields = (
-        ('Appearance mode', 'appearance_mode', appearance.get('style', {}).get('appearance_mode_weights', {}), 'appearance'),
-        ('Color mode (mixed appearance)', 'color_mode', appearance.get('color', {}).get('color_mode_weights', {}), 'appearance'),
-        ('Colorfulness (mixed appearance)', 'colorfulness', {k: v['weight'] for k, v in appearance.get('color', {}).get('surface_colorfulness_distribution', {}).items()}, 'appearance'),
-        ('Board branch (subject to dimension limits)', 'board_branch', board_policy.get('board_size_weights', {}), 'board'),
-        ('Gameplay category', 'gameplay_category', policy.get('gameplay', {}).get('progress_category_weights', {}), None),
-    )
-    result = []
-    for title, field, configured, section in fields:
-        attempt = {str(k): v['attempted'] for k, v in attempts.get(field, {}).items() if 'attempted' in v}
-        key = 'branch' if field == 'board_branch' else field
-        accepted = Counter(str((item.get(section, {}) if section else item).get(key)) for item in boards
-                           if (item.get(section, {}) if section else item).get(key) is not None)
-        result.append((title, configured, attempt, accepted))
-    return result
-
-
-def plot_sampling_categories(metadata, statistics, records):
-    rows = sampling_category_data(metadata, statistics, records)
-    if not rows:
-        return
-    fig, axes = plt.subplots(math.ceil(len(rows) / 2), 2, figsize=(16, 4 * math.ceil(len(rows) / 2)), squeeze=False)
-    for ax, (title, configured, attempted, accepted) in zip(axes.flat, rows):
-        _bars(ax, title, [('Configured', configured), ('Attempted', attempted), ('Accepted', accepted)])
-    for ax in axes.flat[len(rows):]:
-        ax.axis('off')
-    _finish(fig)
-
-
-def plot_visual_appearance(metadata, statistics, records, section="distribution"):
-    if section == 'distribution' and isinstance(metadata.get('sampling_scope', {}).get('policy'), dict):
-        plot_sampling_categories(metadata, statistics, records)
-    saved_scope = metadata.get('sampling_scope', {})
-    scope = saved_scope.get('appearance', {})
-    components = saved_scope.get('policy', {}).get('appearance', {})
-    boards = [(r, b) for r in records for b in r.get('boards', [])]
-    if section != "distribution":
-        return plot_appearance_geometry(metadata, statistics, records, section)
-    policies = categorical_policy_data(metadata, statistics, records)
-    orders = [categorical_order(configured, attempted, requested, resolved, overall)
-              for _, configured, attempted, requested, resolved, overall in policies]
-    fig, axes = plt.subplots(math.ceil(len(policies)/2), 2, figsize=(16, 3.9*math.ceil(len(policies)/2)), squeeze=False)
-    for ax, (title, configured, attempted, requested, resolved, _), order in zip(axes.flat, policies, orders):
-        _bars(ax, title + ' — eligible sampled boards', [('Configured', configured), ('Attempted', attempted), ('Accepted requested', requested), ('Resolved (same accepted boards)', resolved)], category_order=order)
-    for ax in axes.flat[len(policies):]: ax.axis('off')
-    _finish(fig)
-    print('Attempted variant and font-weight populations cannot be conditioned on style or font support from saved aggregates; they are omitted. Overrides disable the corresponding configured policy comparison.')
-    fig, axes = plt.subplots(3, 2, figsize=(16, 12))
-    for ax, title, (_, _, _, _, _, overall), order in zip(axes.flat, RESOLVED_TITLES, policies, orders):
-        _bars(ax, title, [('Resolved', overall)], category_order=order)
-    families = Counter((b.get('resolved_appearance') or {}).get('font_family') for _, b in boards if (b.get('resolved_appearance') or {}).get('font_family'))
-    _bars(axes.flat[-1], 'Resolved font family — top families', [('Resolved', families)])
-    _finish(fig)
-    individual = min(len(families), 11 if len(families) > 12 else 12)
-    show_table('Resolved font family coverage', ('Distinct observed', 'Individually displayed', 'Distinct grouped into other'), [(len(families), individual, len(families)-individual)])
-    print('Unobserved families are not evidence that a font is unavailable. Resolved fields are shown only where recorded; built-in designs may be absent.')
-
-
-def plot_appearance_geometry(metadata, statistics, records, section):
-    saved_scope = metadata.get('sampling_scope', {})
-    scope = saved_scope.get('appearance', {})
-    components = saved_scope.get('policy', {}).get('appearance', {})
-    boards = [(r, b) for r in records for b in r.get('boards', [])]
-    attempts = statistics.get('attempts', {}).get('overall', {}).get('appearance', {}).get('groups', [])
-    attempted_rows = []
-    specs = [
-        ('Font and symbol geometry', [('font_scale', None), ('font_sx', None), ('font_sy', None), ('flag_scale', None), ('mine_scale', None)]),
-        ('Board surface geometry', [('classic_bevel_ratio', 'classic'), ('classic_border_ratio', 'classic'), ('microsoft_gap_ratio', 'microsoft'), ('rounded_gap_ratio', 'rounded'), ('rounded_radius_ratio', 'rounded'), ('boundary_ratio', 'google'), ('flat_border_ratio', 'flat'), ('microsoft_elevation_ratio', 'microsoft_elevated')])]
-    for title, fields in specs:
-        if section != title: continue
-        fig, axes = plt.subplots(math.ceil(len(fields)/3), 3, figsize=(16, 4*math.ceil(len(fields)/3)), squeeze=False)
-        for ax, (field, condition) in zip(axes.flat, fields):
-            eligible = []
-            for record, board in boards:
-                style = board.get('style'); requested = board.get('appearance') or {}
-                if field not in requested: continue
-                if condition == 'region' and record.get('scene_mode') not in ('game', 'desktop'): continue
-                if condition == 'microsoft_elevated' and not elevation_eligible(board): continue
-                if condition in ('classic', 'microsoft', 'rounded', 'google', 'flat') and style != condition: continue
-                eligible.append(board)
-            exact = {'Accepted requested': [(b.get('appearance') or {}).get(field) for b in eligible],
-                     'Resolved (same boards)': [(b.get('resolved_appearance') or {}).get(field) for b in eligible]}
-            bucket_counts = _appearance_counts(attempts, 'sampled', field) if condition is None and field not in (scope.get('overrides') or {}) else {}
-            attempted_rows.extend(attempted_bucket_rows(field, bucket_counts))
-            range_key = 'google_boundary_ratio_range' if field == 'boundary_ratio' else field + '_range'
-            component = ('font' if field.startswith('font_') else 'flag' if field.startswith('flag_')
-                         else 'mine' if field.startswith('mine_') else 'padding' if field.startswith('region_')
-                         else 'surface')
-            support = components.get(component, {}).get(range_key) if components else scope.get(range_key)
-            edges, series = histogram_comparison(exact, bucket_counts, support)
-            for label, (percent, count) in series.items():
-                ax.stairs(percent, edges, label=f'{label} (n={count})')
-            if isinstance(support, (list, tuple)) and len(support) == 2:
-                ax.axvspan(*support, color='gray', alpha=.12, label='Configured variation range (conditional)')
-            ax.set(title=field + (' — ' + condition if condition else ''), xlabel='Ratio / multiplier', ylabel='% of eligible observations per bin')
-            if series or support: ax.legend(fontsize=7)
-            else: ax.text(.5, .5, 'Unavailable', transform=ax.transAxes, ha='center')
-        for ax in axes.flat[len(fields):]: ax.axis('off')
-        fig.suptitle(title); _finish(fig)
-    print('Attempted values are shown separately because only aggregated buckets are saved; their counts cannot be split into the exact-observation bins. Style-, elevation- and region-conditioned attempted populations are unavailable. Ranges describe variation branches, not required bounds.')
-    if attempted_rows:
-        show_table('Attempted continuous appearance buckets', ('Parameter', 'Saved bucket', 'Count', '% of attempted observations'), attempted_rows)
-    else:
-        print('Attempted continuous appearance buckets are unavailable.')
-
-
-
-def elevation_eligible(board):
-    if board.get('style') != 'microsoft':
-        return False
-    requested = board.get('appearance') or {}
-    resolved = board.get('resolved_appearance') or {}
-    return requested.get('microsoft_elevation') is not False and resolved.get('microsoft_elevation') is not False
-
-
-def padding_summary(metadata, records):
-    """Count only recorded Mixed boards; unknown historical conventions stay unavailable."""
-    scope = metadata.get('sampling_scope', {})
-    policy = scope.get('policy', {}).get('appearance', {}).get('padding', {})
-    probability = policy.get('padding_variation_probability')
-    current = isinstance(policy, dict) and 'padding_variation_probability' in policy
-    rows = {style: Counter() for style in ('classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded')}
-    scales = []
-    for record in records:
-        for board in record.get('boards', []):
-            style = board.get('style')
-            if style not in rows or (board.get('sampling') or {}).get('appearance', {}).get('appearance_mode') != 'mixed':
-                continue
-            appearance = board.get('appearance')
-            value = appearance.get('region_padding_scale') if isinstance(appearance, dict) else None
-            if type(value) in (int, float) and math.isfinite(value):
-                rows[style]['custom'] += 1
-                scales.append(value)
-            elif isinstance(appearance, dict) and current and value is None:
-                rows[style]['native'] += 1
-            else:
-                rows[style]['unavailable'] += 1
-    return rows, scales, probability if current else None, policy.get('region_padding_scale_range')
-
-
-def plot_region_padding(metadata, records):
-    rows, scales, probability, bounds = padding_summary(metadata, records)
-    table = []
-    for style, counts in rows.items():
-        n = sum(counts.values())
-        table.append((style, n, *(f"{counts[k]} ({100*counts[k]/n:.1f}%)" if n else '0 (—)' for k in ('native', 'custom', 'unavailable')),
-                      f'{100*probability:.1f}%' if type(probability) in (int, float) else 'Unavailable'))
-    show_table('Padding on Mixed boards', ('Style', 'Mixed boards', 'Native', 'Custom', 'Unavailable', 'Saved variation probability'), table)
-    unknown_mode = sum(1 for record in records for board in record.get('boards', [])
-                       if (board.get('sampling') or {}).get('appearance', {}).get('appearance_mode') not in ('mixed', 'default'))
-    print(f'Boards with unavailable appearance mode: {unknown_mode}; their Mixed eligibility cannot be determined.')
-    print('Native Google and Flat padding has zero exterior padding under the current policy. An explicit 1.0 is custom; missing historical conventions are unavailable. Probability applies to eligible Mixed boards.')
-    fig, ax = plt.subplots(figsize=(7, 4)); _hist(ax, 'Explicit padding overrides', scales, 'Padding scale')
-    if isinstance(bounds, (list, tuple)) and len(bounds) == 2: ax.axvspan(*bounds, color='gray', alpha=.12, label='Saved variation range'); ax.legend()
-    _finish(fig)
-
-
-def _primary_hex(value):
-    try:
-        hex_to_rgb(value)
-    except (ValueError, TypeError):
-        return None
-    return value.lower()
-
-
-def primary_color_observations(records):
-    result = []
-    for record in records:
-        for index, board in enumerate(record.get('boards', [])):
-            appearance = board.get('appearance') or {}
-            palette = appearance.get('palette_override') or {}
-            if not isinstance(palette, dict): palette = {}
-            sampling = (board.get('sampling') or {}).get('appearance') or {}
-            roles = {role: _primary_hex(palette.get(role)) for role in ('covered', 'revealed', 'flag_fill', 'flag_ink', 'mine_body', 'question_mark', 'exploded_fill', 'wrong_flag_cross')}
-            digits = appearance.get('digit_palette')
-            roles['digits'] = [_primary_hex(x) for x in digits] if isinstance(digits, (list, tuple)) else []
-            result.append({'identity': (record.get('image'), index, board.get('board_id')), 'mode': sampling.get('color_mode'), 'colorfulness': sampling.get('colorfulness'), 'background': _primary_hex(appearance.get('region_background')), **roles})
-    return result
-
-
-CONTRAST_RELATIONSHIPS = (
-    ('Background / covered', 'background', 'covered', 'min_background_surface_contrast'),
-    ('Background / revealed', 'background', 'revealed', 'min_background_revealed_contrast'),
-    ('Covered / revealed', 'covered', 'revealed', 'min_surface_contrast'),
-    ('Digits / revealed', 'digits', 'revealed', 'min_foreground_contrast'),
-    ('Flag fill / covered', 'flag_fill', 'covered', 'min_foreground_contrast'),
-    ('Flag ink / covered', 'flag_ink', 'covered', 'min_foreground_contrast'),
-    ('Mine body / revealed', 'mine_body', 'revealed', 'min_foreground_contrast'),
-    ('Question mark / covered', 'question_mark', 'covered', 'min_foreground_contrast'),
-    ('Mine body / exploded fill', 'mine_body', 'exploded_fill', 'min_foreground_contrast'),
-    ('Wrong-flag cross / revealed', 'wrong_flag_cross', 'revealed', 'min_foreground_contrast'),
-    ('Wrong-flag cross / mine body', 'wrong_flag_cross', 'mine_body', 'min_foreground_contrast'),
-)
-
-
-def primary_contrast_data(metadata, records):
-    policy = metadata.get('sampling_scope', {}).get('policy', {}).get('appearance', {}).get('color', {})
-    observations = primary_color_observations(records)
-    result = []
-    for title, first, second, key in CONTRAST_RELATIONSHIPS:
-        values = []; directional = 0; directional_available = 0
-        for row in observations:
-            a, b = row[first], row[second]
-            if first == 'digits':
-                if not a or any(x is None for x in a): continue
-                a = a if b else []
-            else: a = [a] if a and b else []
-            if not a: continue
-            values.append(min(hex_contrast_ratio(x, b) for x in a))
-            if first == 'covered' and row['mode'] in ('light', 'dark'):
-                directional_available += 1
-                covered, revealed = hex_relative_luminance(row['covered']), hex_relative_luminance(row['revealed'])
-                directional += int(revealed < covered if row['mode'] == 'light' else covered < revealed)
-        threshold = policy.get(key)
-        if type(threshold) not in (int, float) or not math.isfinite(threshold): threshold = None
-        result.append((title, values, threshold, sum(v < threshold for v in values) if threshold is not None else None, directional_available, directional))
-    return result
-
-
-def plot_primary_contrast(metadata, records):
-    rows = primary_contrast_data(metadata, records)
-    show_table('Sampled primary palette contrast', ('Relationship', 'Available palettes', 'Minimum', 'Median', 'Saved threshold', 'Below threshold', 'Direction checked', 'Wrong direction'),
-               [(title, len(values), round(min(values), 3) if values else None, round(median(values), 3) if values else None, threshold, below, checked, wrong) for title, values, threshold, below, checked, wrong in rows])
-    fig, axes = plt.subplots(4, 3, figsize=(16, 14))
-    for ax, (title, values, threshold, _, _, _) in zip(axes.flat, rows):
-        _hist(ax, title, values, 'Contrast ratio')
-        if threshold is not None: ax.axvline(threshold, color='red', linestyle='--', label='Saved threshold'); ax.legend(fontsize=7)
-    axes.flat[-1].axis('off'); _finish(fig)
-    print('Thresholds are production constraints only when recorded in the saved color policy; absent or disabled thresholds are observational. Direction is checked only when the saved color mode is available.')
-
-
-def plot_primary_diversity(metadata, records):
-    observations = primary_color_observations(records)
-    policy = metadata.get('sampling_scope', {}).get('policy', {}).get('appearance', {}).get('color', {})
-    grouped = defaultdict(list)
-    for row in observations:
-        for role in ('background', 'covered', 'revealed'):
-            color = row[role]
-            if color:
-                l, c, h = oklab_to_oklch(srgb_to_oklab(hex_to_rgb(color)))
-                grouped[(row['mode'] or 'unavailable', row['colorfulness'] or 'unavailable')].append((l, c, h, hex_relative_luminance(color)))
-    fig, axes = plt.subplots(2, 2, figsize=(14, 9))
-    for ax, index, title in zip(axes.flat, range(4), ('OKLCH lightness', 'OKLCH chroma', 'OKLCH hue', 'Relative luminance')):
-        for (mode, category), values in sorted(grouped.items()):
-            ax.hist([v[index] for v in values], bins=20, histtype='step', label=f'{mode} / {category} (n={len(values)})')
-        ax.set(title=title, ylabel='Count')
-        if grouped: ax.legend(fontsize=6)
-        else: ax.text(.5, .5, 'Unavailable', transform=ax.transAxes, ha='center')
-    _finish(fig)
-    scope_rows = []
-    for (mode, category), values in sorted(grouped.items()):
-        limits = policy.get('surface_colorfulness_distribution', {}).get(category, {}).get('max_chroma', {})
-        scope_rows.append((mode, category, len(values), policy.get('surface_lightness_ranges', {}).get(mode), limits.get(mode), policy.get('hue_range')))
-    show_table('Saved primary color scopes', ('Mode', 'Colorfulness', 'Colors', 'Lightness range', 'Maximum chroma', 'Hue range'), scope_rows)
-    print('Colorfulness categories set chroma upper limits, not guaranteed saturation. Colors are quantized sRGB recordings; missing scopes remain unavailable.')
-    total, selected = select_color_pairs(observations)
-    print(f'Distinct sampled covered / revealed pairs: {total}; displaying {len(selected)} qualitative examples.')
-    if selected:
-        fig, axes = plt.subplots(math.ceil(len(selected)/6), 6, figsize=(15, 2.2*math.ceil(len(selected)/6)), squeeze=False)
-        for ax, (covered, revealed) in zip(axes.flat, selected):
-            ax.add_patch(Rectangle((0, 0), .5, 1, facecolor=covered)); ax.add_patch(Rectangle((.5, 0), .5, 1, facecolor=revealed)); ax.set(xlim=(0, 1), ylim=(0, 1), title=f'{covered} / {revealed}'); ax.axis('off')
-        for ax in axes.flat[len(selected):]: ax.axis('off')
-        _finish(fig)
-
-def capture_distributions(metadata, records):
-    scope = metadata.get('sampling_scope', {})
-    capture = scope.get('policy', {}).get('capture', scope.get('capture', {}))
-    augmentation = [r.get('augmentation') or {} for r in records if r.get('augmentation_enabled') is True]
-    eligible = metadata.get('augment') is True or bool(augmentation)
-    result = {}
-    for field, key in (('jpeg_quality', 'jpeg_quality_choices'), ('resampling', 'resampling'), ('blur', 'blur_choices')):
-        choices = capture.get(key) if eligible else None
-        new_key = {'jpeg_quality': 'jpeg_quality_weights', 'resampling': 'resampling_weights', 'blur': 'blur_weights'}[field]
-        weights = capture.get(new_key) if eligible else None
-        normalize = (lambda value: str(float(value))) if field == 'blur' else str
-        configured = ({normalize(value): weight for value, weight in (weights.items() if isinstance(weights, dict) else weights)}
-                      if isinstance(weights, (dict, list)) else
-                      Counter(normalize(value) for value in choices) if isinstance(choices, (list, tuple)) else {})
-        observed = Counter(normalize(row[field]) for row in augmentation if field in row)
-        result[field] = (configured, observed)
-    status, applied = Counter(), Counter()
-    for row in augmentation:
-        scale = row.get('actual_scale')
-        if (not isinstance(scale, (list, tuple)) or len(scale) != 2
-                or any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0 for value in scale)):
-            status['unavailable'] += 1
-        elif scale[0] == 1 and scale[1] == 1:
-            status['native'] += 1
-        else:
-            status['resized'] += 1
-            if 'resampling' in row:
-                applied[str(row['resampling'])] += 1
-    result['resize_status'] = ({}, status)
-    result['resampling_applied'] = ({}, applied)
-    ranges = {field: capture.get(key) if eligible else None for field, key in
-              (('resize_factor', 'resize_range'), ('brightness', 'brightness_range'), ('contrast', 'contrast_range'))}
-    ranges['resize_probability'] = capture.get('resize_probability') if eligible and capture else None
-    return augmentation, result, ranges
-
-
-def plot_capture_appearance(metadata, statistics, records):
-    show_table('Configured capture policy', ('Setting', 'Value'), [(k, str(v)) for k, v in metadata.get('sampling_scope', {}).get('policy', {}).get('capture', metadata.get('sampling_scope', {}).get('capture', {})).items()])
-    augmentation, distributions, ranges = capture_distributions(metadata, records)
-    fig, axes = plt.subplots(2, 3, figsize=(15, 8))
-    for ax, field in zip(axes.flat[:3], ('jpeg_quality', 'resampling', 'blur')):
-        weights, observed = distributions[field]
-        label = 'Sampled' if field == 'resampling' else 'Accepted'
-        _bars(ax, field + (' (Gaussian radius, pixels)' if field == 'blur' else '') + ' (accepted augmented scenes)', [('Configured', weights), (label, observed)], numeric_order=field == 'blur')
-    for ax, field in zip(axes.flat[3:], ('resize_factor', 'brightness', 'contrast')):
-        _hist(ax, field + ' (accepted augmented scenes)', [a.get(field) for a in augmentation], field)
-        support = ranges[field]
-        if isinstance(support, (list, tuple)) and len(support) == 2:
-            ax.axvspan(*support, color='gray', alpha=.12, label='Configured range (conditional on resize)' if field == 'resize_factor' else 'Configured range')
-            ax.legend(fontsize=7)
-    _finish(fig)
-    print(f"Configured resize probability: {ranges['resize_probability']}")
-    show_table('Observed capture resizing', ('Status', 'Count'), list(distributions['resize_status'][1].items()))
-    show_table('Applied resampling methods (resized captures)', ('Method', 'Count'), list(distributions['resampling_applied'][1].items()))
-    print('Applied resampling is unavailable when actual scales are missing; sampled methods are shown separately.')
-    print('Capture is sampled after scene acceptance, so rejected-attempt capture distributions are unavailable.')
+    fig,ax=plt.subplots(figsize=(8,4)); observed=[(k,v) for k,v in areas.items() if v]
+    if observed:
+        ax.boxplot([v for _,v in observed], positions=[list(areas).index(k)+1 for k,_ in observed], vert=False)
+        ax.set_yticks(range(1, len(areas)+1), [f'{k} (n={len(v)})' if v else f'{k} (n=0)' for k,v in areas.items()])
+        ax.set_xscale('log')
+    else: ax.text(.5,.5,'No observed bounding boxes',transform=ax.transAxes,ha='center')
+    ax.set(title='Normalized box areas by class',xlabel='Area / image area'); _finish(fig)
 
 
 def completion_series(timing):

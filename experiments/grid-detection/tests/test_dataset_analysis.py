@@ -1,15 +1,6 @@
 import pytest
-from grid_detection.dataset.analysis import color_components, color_observations, completion_series
+from grid_detection.dataset.analysis import color_observations, completion_series
 from grid_detection.dataset.config_identity import GENERATOR_REVISION
-
-
-def test_color_hue_luminance_and_achromatic():
-    hue, red = color_components('#ff0000')
-    assert hue == pytest.approx(0)
-    assert red == pytest.approx(.2126)
-    hue, gray = color_components([128, 128, 128])
-    assert hue is None and 0 < gray < 1
-    assert color_components('not a color') is None
 
 
 def test_color_pairing_is_per_board_and_role():
@@ -27,27 +18,6 @@ def test_completion_order_is_not_delivery_order():
                     {'elapsed_seconds': 2., 'processing_seconds': 1.},
                     {'elapsed_seconds': None, 'processing_seconds': 1.}]
     assert completion_series(observations) == [(2., 1.), (5., 4.)]
-
-
-def test_desktop_counts_use_conditional_denominator_and_preserve_zeros():
-    from grid_detection.dataset.analysis import desktop_board_counts
-    metadata = {'sampling_scope': {'game_count': {'0': 10, '1': 75, '2': 12, '3': 1.5, '4': 1.5}}}
-    records = [{'scene_mode': 'desktop', 'board_count': 1}, {'scene_mode': 'desktop', 'board_count': 0},
-               {'scene_mode': 'game', 'board_count': 1}]
-    configured, observed = desktop_board_counts(metadata, records)
-    assert list(configured) == ['0', '1', '2', '3', '4']
-    assert observed == {'0': 1, '1': 1, '2': 0, '3': 0, '4': 0}
-    assert desktop_board_counts(metadata, [records[-1]])[1] == {}
-
-
-def test_bars_labels_configured_without_fake_count_and_shows_zero_categories():
-    import matplotlib.pyplot as plt
-    from grid_detection.dataset.analysis import _bars
-    fig, ax = plt.subplots()
-    _bars(ax, 'Test', [('Configured', {'0': 10, '1': 90, '2': 0}), ('Accepted', {'0': 1, '1': 0})])
-    assert [t.get_text() for t in ax.get_xticklabels()] == ['0', '1', '2']
-    assert ax.get_legend_handles_labels()[1] == ['Configured', 'Accepted (n=1)']
-    plt.close(fig)
 
 
 def test_regression_and_completion_edge_cases():
@@ -89,202 +59,160 @@ def test_rejected_seeds_reconstructed_and_validated():
     assert rejected_seed_examples(metadata, [{'split': 'val', 'index': 3, 'attempt': 0, 'scene_seed': '42:val:3:0:scene'}]) == (0, [])
 
 
-def test_effective_pitch_uses_both_exported_dimensions():
-    from grid_detection.dataset.analysis import effective_pitch
-    assert effective_pitch({'rows': 10, 'columns': 5, 'final_grid_box': [0, 0, 100, 80]}) == 8
-    assert effective_pitch({'rows': 10, 'columns': 5, 'final_grid_box': [0, 0, 0, 80]}) is None
-    assert effective_pitch({'rows': 0, 'columns': 5}) is None
+def test_fixed_bins_keep_boundaries_and_long_tails():
+    from grid_detection.dataset.analysis import fixed_bins
+    assert fixed_bins([0, 4.9, 5, 1000], 5) == [(0, 5, 2), (5, 10, 1), (1000, 1005, 1)]
+    assert fixed_bins([], 5) == []
 
 
-def test_conditional_categorical_populations():
-    from grid_detection.dataset.analysis import categorical_policy_data
-    meta = {'sampling_scope': {'appearance': {'flag_design_weights': {'classic': 1, 'waving': 1},
-               'windows7_mine_variant_weights': {'classic': 1, 'flower': 1}, 'font_bold_probability': .5}},
-            'provenance': {'fonts': {'supported_bold': {'Family': [False, True], 'Regular': [False]}}}}
-    boards = [{'style': 'windows7', 'appearance': {'style': 'windows7', 'flag_design': 'waving', 'mine_variant': 'flower', 'font_family': 'Family', 'bold': True},
-               'resolved_appearance': {'flag_design': 'waving', 'mine_variant': 'flower', 'bold': True}},
-              {'style': 'windows7', 'appearance': {'style': 'windows7', 'font_family': 'Regular', 'bold': False},
-               'resolved_appearance': {'flag_design': 'classic', 'mine_variant': 'classic', 'bold': False}}]
-    data = categorical_policy_data(meta, {}, [{'boards': boards}])
-    flag = next(row for row in data if row[0] == 'Custom flag design')
-    assert flag[1] == {'classic': 1, 'waving': 1} and flag[3] == {'waving': 1} and flag[5] == {'waving': 1, 'classic': 1}
-    variant = next(row for row in data if row[0] == 'Windows 7 mine variant')
-    assert not variant[2] and variant[3] == {'flower': 1}
-    bold = next(row for row in data if row[0].startswith('Font weight'))
-    assert bold[3] == {'true': 1} and bold[5] == {'true': 1, 'false': 1}
+def test_exported_cell_and_pitch_use_per_axis_capture_scale():
+    from grid_detection.dataset.analysis import effective_geometry
+    record = {'augmentation_enabled': True, 'augmentation': {'actual_scale': [.5, .8]}}
+    board = {'cell_width': 20, 'cell_height': 16, 'pitch_x': 24, 'pitch_y': 20}
+    assert effective_geometry(record, board, 'cell_width', 'cell_height') == 10
+    assert effective_geometry(record, board, 'pitch_x', 'pitch_y') == 12
+    assert effective_geometry({'augmentation_enabled': False}, board, 'cell_width', 'cell_height') == 16
+    assert effective_geometry({}, board, 'cell_width', 'cell_height') is None
 
 
-def test_shared_bins_percentages_and_saved_bucket_boundaries():
-    from grid_detection.dataset.analysis import attempted_bucket_rows, histogram_comparison
-    exact = {'Accepted': [.15, .55], 'Resolved': [.2]}
-    edges, data = histogram_comparison(exact, {'[0.0,0.5)': 2, '[0.5,1.0)': 1}, support=[0, 1])
-    assert len(edges) == 16 and edges[0] == 0 and edges[-1] == 1
-    assert all((edges[i+1]-edges[i]) == pytest.approx(1/15) for i in range(15))
-    assert sum(data['Accepted'][0]) == pytest.approx(100) and data['Accepted'][1] == 2
-    assert sum(data['Resolved'][0]) == pytest.approx(100) and data['Resolved'][1] == 1
-    assert 'Attempted (saved bins)' not in data
-    assert histogram_comparison(exact, {'[-inf,0.5)': 100}, support=[0, 1])[0] == edges
-    constant_edges, constant_data = histogram_comparison({'Accepted': [2., 2.]})
-    assert len(constant_edges) == 16 and sum(constant_data['Accepted'][0]) == pytest.approx(100)
-    assert histogram_comparison({}, {}) == ([], {})
-    rows = attempted_bucket_rows('font_scale', {'[0.5,1.0)': 2, '[-inf,0.5)': 1, '[1.0,inf)': 0})
-    assert [row[1] for row in rows] == ['[-inf,0.5)', '[0.5,1.0)', '[1.0,inf)']
-    assert [row[2] for row in rows] == [1, 2, 0]
-    assert [row[3] for row in rows] == pytest.approx([100/3, 200/3, 0])
+def test_capture_applied_methods_and_disabled_capture():
+    from grid_detection.dataset.analysis import capture_distributions
+    records = [{'augmentation_enabled': False}, {'augmentation_enabled': True, 'augmentation': {'actual_scale': [1, 1], 'resampling': 'sampled'}}, {'augmentation_enabled': True, 'augmentation': {'actual_scale': [.5, .5], 'resampling': 'applied'}}]
+    status, applied, jpeg, scales = capture_distributions(records)
+    assert status == {'native': 2, 'resized': 1}
+    assert applied == {'applied': 1} and jpeg == {'no JPEG': 1}
+    assert len(scales) == 6
 
 
-def test_role_colors_achromatic_luminance_and_pair_selection():
-    from grid_detection.dataset.analysis import luminance_category, select_color_pairs
-    assert [luminance_category(x) for x in (.149, .15, .449, .45)] == ['dark', 'medium', 'medium', 'light']
-    assert color_components('#808080')[0] is None and color_components('#808080')[1] > 0
-    records = [{'image': 'a', 'scene_mode': 'game', 'boards': [
-        {'style': 'flat', 'resolved_appearance': {'effective_palette': {'surfaces': {'covered': '#000000', 'revealed': '#ffffff'}}}},
-        {'style': 'flat', 'resolved_appearance': {'effective_palette': {'surfaces': {'covered': '#ffffff', 'revealed': '#000000'}}}},
-        {'style': 'flat', 'resolved_appearance': {'effective_palette': {'surfaces': {'covered': '#ffffff', 'revealed': '#000000'}}}}]}]
-    observations = color_observations(records)
-    total, selected = select_color_pairs(observations)
-    assert total == 2 and selected == [('#000000', '#ffffff'), ('#ffffff', '#000000')]
+def test_six_classes_preserve_identical_boxes_and_empty_labels(tmp_path):
+    from grid_detection.dataset.analysis import collect_box_areas
+    (tmp_path / 'labels.txt').write_text('0 .5 .5 .2 .3\n5 .5 .5 .2 .3\n')
+    (tmp_path / 'empty.txt').write_text('')
+    areas = collect_box_areas([{'label': 'labels.txt'}, {'label': 'empty.txt'}], tmp_path)
+    assert len(areas) == 6 and areas['game_region'] == areas['game_content'] == pytest.approx([.06])
+    assert areas['grid'] == []
+
+
+def test_missing_appearance_and_percentage_denominator():
+    import matplotlib.pyplot as plt
+    from grid_detection.dataset.analysis import _categorical
+    fig, ax = plt.subplots()
+    _categorical(ax, 'Test', [0, 1, None], 'desktop scenes')
+    assert [p.get_height() for p in ax.patches] == [50, 50]
+    assert 'n=2' in ax.get_title()
+    plt.close(fig)
     assert color_observations([{'boards': [{'style': 'classic'}]}])[0]['covered'] is None
 
 
-def test_capture_discrete_choices_and_ranges_use_saved_policy():
-    from grid_detection.dataset.analysis import capture_distributions
-    metadata = {'augment': True, 'sampling_scope': {'capture': {'blur_choices': [0., 0., .5],
-                'jpeg_quality_choices': [None, 95], 'resampling': ['LANCZOS'],
-                'resize_range': [.5, 1.2], 'brightness_range': [1., 1.], 'contrast_range': [.9, 1.1]}}}
-    records = [{'augmentation_enabled': True, 'augmentation': {'blur': 0, 'jpeg_quality': None, 'resampling': 'LANCZOS'}},
-               {'augmentation_enabled': False, 'augmentation': {'blur': .5}}]
-    _, distributions, ranges = capture_distributions(metadata, records)
-    assert distributions['blur'][0] == {'0.0': 2, '0.5': 1}
-    assert distributions['blur'][1] == {'0.0': 1}
-    assert ranges['resize_factor'] == [.5, 1.2]
-    _, disabled, ranges = capture_distributions({'augment': False, 'sampling_scope': metadata['sampling_scope']}, [])
-    assert disabled['blur'] == ({}, {}) and ranges['resize_factor'] is None
+def test_zero_board_desktops_and_missing_applications(monkeypatch):
+    import grid_detection.dataset.analysis as analysis
+    charts = []
+    monkeypatch.setattr(analysis, '_categorical', lambda ax, title, values, population: charts.append((title, list(values), population)))
+    monkeypatch.setattr(analysis, '_finish', lambda fig: None)
+    records = [
+        {'scene_mode': 'desktop', 'board_count': 0, 'negative': True, 'desktop': {'applications': []}},
+        {'scene_mode': 'desktop', 'board_count': 1, 'negative': False, 'desktop': {}},
+        {'scene_mode': 'game', 'board_count': 1, 'negative': False},
+    ]
+    analysis.plot_scene_composition({}, {}, records)
+    assert charts[2] == ('Board count', [0, 1], 'desktop scenes')
+    assert charts[3] == ('Background application count', [0, None], 'desktop scenes')
 
 
-def test_color_roles_preserve_board_identity_and_avoid_unrecorded_regions():
-    records = [{'image': 'a', 'scene_mode': 'grid', 'boards': [
-        {'board_id': 'first', 'style': 'windows7', 'appearance': {'region_background': '#112233'},
-         'resolved_appearance': {'effective_palette': {'surfaces': {'dark': '#000000', 'light': '#ffffff',
-                                  'opened_dark': '#ffffff', 'opened_light': '#ffffff'}}}},
-        {'board_id': 'second', 'style': 'microsoft', 'appearance': {'region_background': '#123456'},
-         'resolved_appearance': {'effective_palette': {'surfaces': {'covered_center': '#000000', 'revealed_center': '#ffffff'}}}}]}]
-    result = color_observations(records)
-    assert result[0]['identity'] == ('a', 0, 'first') and result[0]['covered'] == '#808080'
-    assert result[0]['background'] is None and result[1]['background'] is None
-    assert result[1]['identity'] == ('a', 1, 'second')
-
-
-def test_category_order_is_shared_and_preserves_configured_zero_categories():
+def test_histograms_empty_partial_missing_and_long_tail():
     import matplotlib.pyplot as plt
-    from grid_detection.dataset.analysis import _bars, categorical_order
-    order = categorical_order({'waving': 1, 'classic': 0}, {'triangle': 2}, {'classic': 3, 'circle': 1})
-    assert order == ['waving', 'classic', 'circle', 'triangle']
-    fig, axes = plt.subplots(1, 2)
-    _bars(axes[0], 'Conditional', [('Configured', {'waving': 1, 'classic': 0}), ('Accepted', {'triangle': 2})], category_order=order)
-    _bars(axes[1], 'Overall', [('Resolved', {'classic': 3, 'circle': 1})], category_order=order)
-    assert [[t.get_text() for t in ax.get_xticklabels()] for ax in axes] == [order, order]
+    from grid_detection.dataset.analysis import _distribution, _categorical
+    fig, axes = plt.subplots(1, 3)
+    _distribution(axes[0], 'Size', [0, 5, 5, 1000, None], 5, 'boards', 'Pixels')
+    assert [p.get_height() for p in axes[0].patches] == [25, 50, 25]
+    assert [p.get_x() for p in axes[0].patches] == [0, 5, 1000]
+    assert all(p.get_width() == 5 for p in axes[0].patches)
+    assert [t.get_text() for t in axes[0].get_xticklabels()] == ['0–<5', '5–<10', '1000–<1005']
+    assert 'n=4 boards; missing=1' in axes[0].get_title()
+    _distribution(axes[1], 'Size', [None], 5, 'boards', 'Pixels')
+    _categorical(axes[2], 'Category', [None], 'images')
+    assert not axes[1].patches and not axes[2].patches
+    assert axes[1].texts[0].get_text() == axes[2].texts[0].get_text() == 'Unavailable'
     plt.close(fig)
 
 
-def test_overall_resolved_titles_do_not_describe_conditional_populations():
-    from grid_detection.dataset.analysis import RESOLVED_TITLES
-    assert RESOLVED_TITLES == ('Resolved board style', 'Resolved flag design', 'Resolved mine design',
-                               'Resolved Windows 7 mine variant', 'Resolved font weight')
-
-
-def test_pair_selection_is_deterministic_distinct_and_uses_local_random_state():
-    import random
-    from grid_detection.dataset.analysis import select_color_pairs
-    rows = [{'covered': f'#{i:02x}0000', 'revealed': '#808080'} for i in range(40)]
-    rows += [{'covered': '#ffffff', 'revealed': '#000000'}, {'covered': '#808080', 'revealed': '#808080'}]
-    before = random.getstate()
-    total, selected = select_color_pairs(rows)
-    assert random.getstate() == before
-    assert total == 42 and len(selected) == len(set(selected)) == 24
-    assert select_color_pairs(list(reversed(rows)))[1] == selected
-    assert ('#ffffff', '#000000') in selected and ('#808080', '#808080') in selected
-    assert select_color_pairs(rows, 100)[0] == 42 and len(select_color_pairs(rows, 100)[1]) == 24
-
-
-def test_new_policy_sampling_categories_and_capture_weights():
-    from grid_detection.dataset.analysis import sampling_category_data, capture_distributions, desktop_board_counts
-    metadata = {'augment': True, 'sampling_scope': {'policy': {
-        'board': {'board_count_weights': [[0, 3], [2, 1]], 'board_size_weights': {'variable': 2}},
-        'appearance': {'style': {'appearance_mode_weights': {'mixed': 1}},
-                       'color': {'color_mode_weights': {'light': 1}, 'surface_colorfulness_distribution': {'muted': {'weight': 1}}}},
-        'gameplay': {'progress_category_weights': {'hidden': 1}},
-        'capture': {'blur_weights': [[0, 3], [0.5, 1]], 'jpeg_quality_weights': [[None, 1]],
-                    'resampling_weights': {'LANCZOS': 1}, 'resize_range': [1, 1]}}}}
-    records = [{'scene_mode': 'desktop', 'board_count': 2, 'boards': [
-        {'sampling': {'board': {'branch': 'variable'}, 'appearance': {'appearance_mode': 'mixed',
-                        'color_mode': 'light', 'colorfulness': 'muted'}, 'gameplay_category': 'hidden'}}]}]
-    stats = {'attempts': {'overall': {'boards_by_containing_attempt_outcome': {
-        'board_branch': {'variable': {'attempted': 2, 'accepted': 1, 'rejected': 1}}}}}}
-    rows = sampling_category_data(metadata, stats, records)
-    branch = next(row for row in rows if row[0].startswith('Board branch'))
-    assert branch[1:] == ({'variable': 2}, {'variable': 2}, {'variable': 1})
-    assert desktop_board_counts(metadata, records)[0] == {'0': 3, '2': 1}
-    assert capture_distributions(metadata, [])[1]['blur'][0] == {'0.0': 3, '0.5': 1}
-    assert sampling_category_data({'sampling_scope': {'appearance': {}}}, {}, records) == []
-
-
-def test_capture_sampling_and_applied_resampling_are_distinct():
+def test_capture_unavailable_is_not_native_or_no_jpeg():
     from grid_detection.dataset.analysis import capture_distributions
-    metadata = {'augment': True, 'sampling_scope': {'policy': {'capture': {
-        'resize_probability': .5, 'resampling_weights': {'LANCZOS': 1, 'BICUBIC': 1},
-        'resize_range': [.5, .8]}}}}
-    records = [
-        {'augmentation_enabled': True, 'augmentation': {'resampling': 'LANCZOS', 'actual_scale': [1., 1.]}},
-        {'augmentation_enabled': True, 'augmentation': {'resampling': 'BICUBIC', 'actual_scale': [.8, .81]}},
-        {'augmentation_enabled': True, 'augmentation': {'resampling': 'LANCZOS'}},
-    ]
-    _, distributions, ranges = capture_distributions(metadata, records)
-    assert ranges['resize_probability'] == .5
-    assert distributions['resampling'][1] == {'LANCZOS': 2, 'BICUBIC': 1}
-    assert distributions['resize_status'][1] == {'native': 1, 'resized': 1, 'unavailable': 1}
-    assert distributions['resampling_applied'][1] == {'BICUBIC': 1}
-    del metadata['sampling_scope']['policy']['capture']['resize_probability']
-    assert capture_distributions(metadata, records)[2]['resize_probability'] is None
+    status, applied, jpeg, scales = capture_distributions([
+        {'augmentation_enabled': True, 'augmentation': {'resampling': 'sampled'}},
+        {'augmentation_enabled': False},
+        {'augmentation_enabled': True, 'augmentation': {'actual_scale': [.5, .6], 'jpeg_quality': None}},
+    ])
+    assert status == {None: 1, 'native': 1, 'resized': 1}
+    assert not applied and jpeg == {'no JPEG': 2}
+    assert scales == [1., 1., .5, .6]
 
 
-def test_elevation_eligibility_uses_recorded_flags():
-    from grid_detection.dataset.analysis import elevation_eligible
-    board = {'style': 'microsoft', 'appearance': {'microsoft_elevation_ratio': .2}}
-    assert elevation_eligible(board)
-    assert not elevation_eligible({**board, 'resolved_appearance': {'microsoft_elevation': False}})
-    assert not elevation_eligible({**board, 'appearance': {'microsoft_elevation': False}})
-    assert elevation_eligible({**board, 'appearance': {'microsoft_elevation': True}})
-    assert not elevation_eligible({**board, 'style': 'classic'})
+def test_summary_ignores_missing_without_turning_it_into_zero():
+    from grid_detection.dataset.analysis import _summary
+    assert _summary('size', [None, 2, 4])[1:] == pytest.approx((2, 2, 2.1, 3, 3.9, 4))
+    assert _summary('size', [None]) == ('size', 0, None, None, None, None, None)
 
 
-def test_padding_mixed_denominator_and_historical_unknowns():
-    from grid_detection.dataset.analysis import padding_summary
-    policy = {'padding_variation_probability': .5, 'region_padding_scale_range': [.5, 2]}
-    metadata = {'sampling_scope': {'policy': {'appearance': {'padding': policy}}}}
-    def board(mode, appearance):
-        return {'style': 'google', 'sampling': {'appearance': {'appearance_mode': mode}}, 'appearance': appearance}
-    records = [{'boards': [board('mixed', {}), board('mixed', {'region_padding_scale': None}),
-                            board('mixed', {'region_padding_scale': 1.}), board('default', {})]}]
-    rows, scales, probability, bounds = padding_summary(metadata, records)
-    assert rows['google'] == {'native': 2, 'custom': 1}
-    assert scales == [1.] and probability == .5 and bounds == [.5, 2]
-    assert padding_summary({}, records)[0]['google'] == {'unavailable': 2, 'custom': 1}
+def test_progress_exact_endpoint_and_missing(monkeypatch):
+    import matplotlib.pyplot as plt
+    import grid_detection.dataset.analysis as analysis
+    figures = []
+    monkeypatch.setattr(analysis, '_finish', figures.append)
+    analysis.plot_gameplay([{'boards': [{'progress': .9}, {'progress': .999},
+                                         {'progress': 1.}, {'progress': None}]}])
+    ax = figures[0].axes[1]
+    assert [p.get_height() for p in ax.patches] == pytest.approx([200/3, 100/3])
+    assert [label.get_text() for label in ax.get_xticklabels()] == [f'{i}–<{i+10}' for i in range(0, 100, 10)] + ['100%']
+    assert 'missing=1' in ax.get_title()
+    plt.close(figures[0])
 
 
-def test_primary_palettes_pair_per_board_and_use_saved_thresholds():
-    from grid_detection.dataset.analysis import primary_color_observations, primary_contrast_data
-    records = [{'image': 'x', 'boards': [
-        {'style': 'microsoft', 'sampling': {'appearance': {'color_mode': 'light', 'colorfulness': 'subtle'}},
-         'appearance': {'region_background': '#000000', 'palette_override': {'covered': '#777777', 'revealed': '#ffffff', 'flag_fill': '#000000'}, 'digit_palette': ['#000000', '#777777']}},
-        {'appearance': {'region_background': '#ffffff', 'palette_override': {'revealed': '#000000'}}}]}]
-    observations = primary_color_observations(records)
-    assert observations[0]['background'] == '#000000' and observations[1]['covered'] is None
-    meta = {'sampling_scope': {'policy': {'appearance': {'color': {'min_surface_contrast': 3., 'min_background_revealed_contrast': None, 'min_foreground_contrast': 2.}}}}}
-    rows = {r[0]: r for r in primary_contrast_data(meta, records)}
-    assert len(rows['Covered / revealed'][1]) == 1 and rows['Covered / revealed'][2] == 3.
-    assert rows['Covered / revealed'][4:] == (1, 0)
-    assert rows['Background / revealed'][2:4] == (None, None)
-    assert len(rows['Digits / revealed'][1]) == 1
-    assert rows['Flag ink / covered'][1] == []
-    assert primary_contrast_data({}, records)[0][2:4] == (None, None)
+def test_pitch_heatmap_normalizes_per_style_and_retains_missing():
+    import math
+    from grid_detection.dataset.analysis import style_pitch_data
+    boards = [({}, {'style': 'a'}), ({}, {'style': 'a'}), ({}, {'style': 'b'}),
+              ({}, {'style': 'empty'}), ({}, {})]
+    styles, bins, rows, totals = style_pitch_data(boards, [5, 10, 5, None, 5])
+    assert styles == ['a', 'b', 'empty'] and bins == [1, 2]
+    assert rows[0] == [50, 50] and rows[1] == [100, 0]
+    assert all(math.isnan(value) for value in rows[2])
+    assert totals['a'] == 2 and totals['b'] == 1 and totals['empty'] == 0
+    assert style_pitch_data([({}, {'style': 'empty'})], [None])[1:3] == ([], [[]])
+
+
+def test_font_frequency_ranking_includes_all_observed_families():
+    from grid_detection.dataset.analysis import font_frequencies
+    families = ['z', 'a', 'z', 'b', None, ''] + [f'family{i}' for i in range(300)]
+    ranked = font_frequencies(families)
+    assert ranked[0] == ('z', 2)
+    assert len(ranked) == 303 and sum(count for _, count in ranked) == 304
+    assert ranked[1:] == sorted(ranked[1:])
+    assert font_frequencies([None, '']) == []
+
+
+def test_detection_plots_keep_six_classes_and_shared_log_limits(tmp_path, monkeypatch):
+    import matplotlib.pyplot as plt
+    import grid_detection.dataset.analysis as analysis
+    (tmp_path / 'labels.txt').write_text('0 .5 .5 .001 .001\n5 .5 .5 .9 .9\n')
+    figures=[]
+    monkeypatch.setattr(analysis, '_finish', figures.append)
+    analysis.plot_detection_objects([{'label': 'labels.txt'}], tmp_path)
+    histograms=figures[1].axes
+    assert len(histograms) == 6
+    assert all(ax.get_xlim() == pytest.approx(histograms[0].get_xlim()) for ax in histograms)
+    assert not histograms[0].texts and not histograms[5].texts
+    assert all(ax.texts[0].get_text() == 'No observed boxes' for ax in histograms[1:5])
+    assert figures[2].axes[0].get_title() == 'Normalized box areas by class'
+    assert [label.get_text() for label in figures[2].axes[0].get_yticklabels()] == [
+        'game_region (n=1)', 'grid (n=0)', 'mine_counter (n=0)',
+        'reset_button (n=0)', 'timer (n=0)', 'game_content (n=1)']
+    for fig in figures: plt.close(fig)
+
+
+def test_representative_grid_category_only_for_legacy_records(capsys, tmp_path):
+    from grid_detection.dataset.visualize import visualize_samples
+    visualize_samples([], tmp_path, random_count=0, representative_count=1)
+    output=capsys.readouterr().out
+    assert 'Unavailable: grid' not in output
+    assert 'Unavailable: desktop' in output and 'Unavailable: game' in output
