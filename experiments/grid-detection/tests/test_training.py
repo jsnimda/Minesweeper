@@ -5,6 +5,7 @@ import pytest
 import yaml
 
 from grid_detection import training
+from grid_detection.dataset.config_identity import GENERATOR_REVISION
 
 
 @pytest.fixture
@@ -133,9 +134,9 @@ def test_saved_run_rejects_new_generator_revision(saved_run, monkeypatch):
     runs, _, directory = saved_run
     path = directory / 'experiment.json'
     metadata = json.loads(path.read_text())
-    metadata['dataset_config'] = {'generator_revision': 13, 'seed': 42}
+    metadata['dataset_config'] = {'generator_revision': GENERATOR_REVISION - 1, 'seed': 42}
     path.write_text(json.dumps(metadata))
     monkeypatch.setattr(training, 'validate_saved_dataset',
-                        lambda path: {'generator_revision': 14, 'seed': 42})
+                        lambda path: {'generator_revision': GENERATOR_REVISION, 'seed': 42})
     with pytest.raises(ValueError, match='configuration differs'):
         training.load_saved_run(runs, 'run')

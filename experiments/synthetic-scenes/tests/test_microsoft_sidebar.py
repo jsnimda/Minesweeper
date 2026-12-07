@@ -87,7 +87,7 @@ def test_desktop_sidebar_fits_without_changing_zoom():
     content = measure_game_region(4, 5, "microsoft", cell, 1.5)
     window, offset = window_geometry(content, style="modern")
     assert (right - x, bottom - y) == window
-    assert board["boxes"]["game_region"] == tuple((min if i < 2 else max)(board["boxes"][name][i] for name in ("grid", "mine_counter", "timer")) for i in range(4))
+    assert board["boxes"]["game_content"] == tuple((min if i < 2 else max)(board["boxes"][name][i] for name in ("grid", "mine_counter", "timer")) for i in range(4))
     gx, gy = board["grid_origin"]
     size = effective_cell_size(cell, 1.5)
     assert board["cell_boxes"][0][0] == (gx, gy, gx + size, gy + size)
@@ -126,7 +126,7 @@ def test_sidebar_layout_and_annotations_at_zoom_and_padding(status, zoom, scale)
     for name in ("mine_counter", "timer"):
         assert metadata["boxes"][name] == layout[name]
     boxes = [metadata["boxes"][name] for name in ("grid", "mine_counter", "timer")]
-    assert metadata["boxes"]["game_region"] == tuple(
+    assert metadata["boxes"]["game_content"] == tuple(
         (min if index < 2 else max)(box[index] for box in boxes) for index in range(4))
     gx, gy = metadata["grid_origin"]
     size = params["cell_size"]

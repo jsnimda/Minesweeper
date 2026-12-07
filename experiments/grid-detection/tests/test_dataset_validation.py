@@ -22,7 +22,7 @@ def dataset(tmp_path):
                   png_compression=1, png_encoder="pillow", workers=2, progress=False,
                   augment=True, max_attempts=20, scene_details=False,
                   sampling_scope=DetectionSamplingConfig().to_dict(),
-                  source_policy={"game_region_annotation": "classic_full_structural_frame_other_styles_grid_counter_timer_union"})
+                  source_policy={"game_region_annotation": "complete_game_panel_including_padding_and_structural_borders", "game_content_annotation": "bounding_rectangle_of_grid_mine_counter_optional_reset_button_and_timer"})
     config["config_sha256"] = saved_fingerprint(config, POLICY_FIELDS)
     (tmp_path / "config.json").write_text(json.dumps(config))
     descriptor = dict(path=str(tmp_path), names=dict(enumerate(YOLO_CLASSES)),
@@ -89,7 +89,7 @@ def test_empty_test_split_can_be_omitted_from_descriptor(dataset):
         validate_descriptor_path(dataset)
 
 
-@pytest.mark.parametrize("revision", [7, 8, 9, 10, 11, 12, 14, 100])
+@pytest.mark.parametrize("revision", [7, 8, 9, 10, 11, 12, 13, 100])
 def test_unsupported_generator_revisions_are_rejected(dataset, revision):
     path = dataset / "config.json"
     config = json.loads(path.read_text())
@@ -157,22 +157,22 @@ def test_current_fingerprint_matches_independent_reference(dataset):
     encoded = json.dumps(semantic, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
     expected = hashlib.sha256(encoded).hexdigest()
     assert config["config_sha256"] == expected
-    changed = dict(config, generator_revision=14)
+    changed = dict(config, generator_revision=13)
     assert saved_fingerprint(changed, POLICY_FIELDS) != expected
 
 
 def test_known_current_snapshot_fingerprint():
     config = {
-        "experiment": "grid-detection", "generator_revision": 13, "train": 1, "val": 1, "test": 1,
+        "experiment": "grid-detection", "generator_revision": 14, "train": 1, "val": 1, "test": 1,
         "seed": 42, "augment": True, "max_attempts": 20, "scene_details": False,
         "sampling_scope": {"scene_mode": {"desktop": 80, "game": 20}},
-        "classes": ["game_region", "grid", "mine_counter", "reset_button", "timer"],
-        "source_policy": {"game_region_annotation": "classic_full_structural_frame_other_styles_grid_counter_timer_union"},
+        "classes": ["game_region", "grid", "mine_counter", "reset_button", "timer", "game_content"],
+        "source_policy": {"game_region_annotation": "complete_game_panel_including_padding_and_structural_borders", "game_content_annotation": "bounding_rectangle_of_grid_mine_counter_optional_reset_button_and_timer"},
     }
-    assert saved_fingerprint(config, POLICY_FIELDS) == "db63709c1ae74aa9844ffe08d2c82644a9299c6955f1d16b8619e44f01e9656f"
+    assert saved_fingerprint(config, POLICY_FIELDS) == "57f9a0c46b20089b342021d07cbe9879fb68781820a3525b31df7c6027b10c09"
 
 
-@pytest.mark.parametrize("key,value", [("experiment", "other"), ("generator_revision", 6), ("generator_revision", 14),
+@pytest.mark.parametrize("key,value", [("experiment", "other"), ("generator_revision", 6), ("generator_revision", 13),
                                        ("status", "generating"), ("classes", [])])
 def test_identity_rejected(dataset, key, value):
     path = dataset / "config.json"
@@ -308,3 +308,11 @@ def test_load_relocated_run_end_to_end(dataset):
     (local / 'data.yaml').write_text(yaml.safe_dump(descriptor))
     with pytest.raises(ValueError, match='val path'):
         load_saved_run(runs, 'chosen', data_dir=data_dir)
+
+
+@pytest.mark.parametrize('annotation', ['game_region_annotation', 'game_content_annotation'])
+def test_each_annotation_definition_affects_fingerprint(dataset, annotation):
+    config = json.loads((dataset / 'config.json').read_text())
+    before = saved_fingerprint(config, POLICY_FIELDS)
+    config['source_policy'][annotation] = 'changed'
+    assert saved_fingerprint(config, POLICY_FIELDS) != before

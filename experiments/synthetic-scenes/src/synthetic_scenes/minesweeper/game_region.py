@@ -61,19 +61,19 @@ def render_game_region(game, *, native=False, region_background=None, region_pad
         image = surface.makeImageSnapshot()
     metadata = transform_board(metadata, sx=1, sy=1, dx=gx, dy=gy)
     grid_box = metadata['boxes']['grid']
-    components = (grid_box, layout['mine_counter'], layout['timer'])
-    game_region = (0, 0, width, height) if style == 'classic' else (
-        min(box[0] for box in components), min(box[1] for box in components),
-        max(box[2] for box in components), max(box[3] for box in components),
-    )
     boxes = {
-        'game_region': game_region,
+        'game_region': (0, 0, width, height),
         'grid': grid_box,
         'mine_counter': layout['mine_counter'],
         'timer': layout['timer'],
     }
     if 'reset_button' in layout:
         boxes['reset_button'] = layout['reset_button']
+    components = [box for name, box in boxes.items() if name != 'game_region']
+    boxes['game_content'] = (
+        min(box[0] for box in components), min(box[1] for box in components),
+        max(box[2] for box in components), max(box[3] for box in components),
+    )
     metadata['boxes'] = boxes
     # Preserve the integer layout origin even when cell-edge metadata is present.
     metadata['grid_origin'] = (gx, gy)

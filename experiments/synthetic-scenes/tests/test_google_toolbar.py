@@ -174,7 +174,7 @@ def test_desktop_fitting_with_saturated_timer():
     window, offset = window_geometry(content, style="modern")
     x, y, right, bottom = resolved["layout"][0]["box"]
     assert (right - x, bottom - y) == window
-    assert board["boxes"]["game_region"] == tuple((min if i < 2 else max)(board["boxes"][name][i] for name in ("grid", "mine_counter", "timer")) for i in range(4))
+    assert board["boxes"]["game_content"] == tuple((min if i < 2 else max)(board["boxes"][name][i] for name in ("grid", "mine_counter", "timer")) for i in range(4))
     gx, gy = board["grid_origin"]
     size = effective_cell_size(cell, 1.5)
     assert board["cell_boxes"][0][0] == (gx, gy, gx + size, gy + size)

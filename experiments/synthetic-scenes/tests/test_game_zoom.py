@@ -117,8 +117,7 @@ def test_scene_zoom_annotations_and_requested_spec(style, mode):
         content = measure_game_region(4, 5, style, 20, 1.5, **measurement_options)
         window, offset = window_geometry(content, style='modern')
         assert (r-x, b-y) == window
-        assert board['boxes']['game_region'] == ((x+offset[0], y+offset[1], x+offset[0]+content[0], y+offset[1]+content[1]) if style == 'classic' else
-            tuple((min if i < 2 else max)(board["boxes"][name][i] for name in ("grid", "mine_counter", "timer")) for i in range(4)))
+        assert board['boxes']['game_region'] == (x+offset[0], y+offset[1], x+offset[0]+content[0], y+offset[1]+content[1])
         assert image.size == (640, 480)
 
 

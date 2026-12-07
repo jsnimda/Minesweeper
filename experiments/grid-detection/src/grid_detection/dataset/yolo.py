@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-YOLO_CLASSES = ('game_region', 'grid', 'mine_counter', 'reset_button', 'timer')
+YOLO_CLASSES = ('game_region', 'grid', 'mine_counter', 'reset_button', 'timer', 'game_content')
 
 
 def yolo_lines(metadata):

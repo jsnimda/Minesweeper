@@ -163,7 +163,7 @@ class Pipeline:
         fingerprint, signature, status = fingerprint_before_load(path)
         model = YOLO(str(path))
         names = model.names
-        expected = ['game_region', 'grid', 'mine_counter', 'reset_button', 'timer']
+        expected = ['game_region', 'grid', 'mine_counter', 'reset_button', 'timer', 'game_content']
         if [names[i] for i in range(len(names))] != expected:
             raise ValueError(f'Unexpected YOLO class order: {names}')
         identity = identity_after_load(path, fingerprint, signature, status, getattr(model, 'model', model))

@@ -31,7 +31,7 @@ def validate_saved_dataset(root):
                           "status": "complete", "classes": list(YOLO_CLASSES)}.items():
         if config.get(key) != expected:
             raise ValueError(f"{root / 'config.json'}: {key} expected {expected!r}, got {config.get(key)!r}")
-    if tuple(YOLO_CLASSES) != ("game_region", "grid", "mine_counter", "reset_button", "timer"):
+    if tuple(YOLO_CLASSES) != ("game_region", "grid", "mine_counter", "reset_button", "timer", "game_content"):
         raise ValueError("Unexpected production class order")
     data = yaml.safe_load((root / "data.yaml").read_text())
     if not isinstance(data, dict) or data.get("names") != dict(enumerate(YOLO_CLASSES)):

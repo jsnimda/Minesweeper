@@ -8,7 +8,7 @@ import numpy as np
 
 from .viewer_selection import bracket_dimensions, valid_bounds
 
-DETECTION_COLORS = {'grid': 0xff1683c7, 'mine counter': 0xffb84669, 'timer': 0xff8a5abd, 'reset button': 0xffad6200}
+DETECTION_COLORS = {'game_region': 0xffe75c32, 'game_content': 0xff21a878, 'grid': 0xff1683c7, 'mine counter': 0xffb84669, 'timer': 0xff8a5abd, 'reset button': 0xffad6200}
 
 COLORS = {'accepted': 0xff34d17b, 'rejected': 0xffff5c66, 'ambiguous': 0xffffc34d}
 
@@ -106,7 +106,7 @@ def draw(canvas, result, layers, selected=None, style=DESKTOP_STYLE, magnificati
         canvas.drawString(text, x + pad, top + pad + font_size, font, skia.Paint(Color=color_with_opacity(foreground), AntiAlias=True))
     if layers.get('detections'):
         for d in result.detections:
-            detection_color = DETECTION_COLORS.get(d.name.lower(), 0xff167d86) if interactive else 0xff36cfff
+            detection_color = DETECTION_COLORS.get(d.name.lower(), 0xff167d86) if interactive else DETECTION_COLORS.get(d.name.lower(), 0xff36cfff) if d.name.lower() in ('game_region', 'game_content') else 0xff36cfff
             stroke.setColor(color_with_opacity(detection_color))
             if interactive: stroke.setStrokeWidth(logical(2))
             canvas.drawRect(skia.Rect.MakeLTRB(*d.box), stroke)

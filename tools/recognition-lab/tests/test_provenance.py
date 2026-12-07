@@ -106,7 +106,7 @@ def test_pipeline_capture_and_geometry_lifecycle(monkeypatch):
 def test_model_reload_identity_and_paths(monkeypatch, tmp_path):
     checkpoint = tmp_path / 'model.pt'; checkpoint.touch()
     class FakeYolo:
-        def __init__(self, path): self.names = dict(enumerate(['game_region', 'grid', 'mine_counter', 'reset_button', 'timer']))
+        def __init__(self, path): self.names = dict(enumerate(['game_region', 'grid', 'mine_counter', 'reset_button', 'timer', 'game_content']))
     monkeypatch.setitem(sys.modules, 'ultralytics', SimpleNamespace(YOLO=FakeYolo))
     pipeline = Pipeline(); pipeline.load_yolo(checkpoint)
     first = pipeline.yolo_id

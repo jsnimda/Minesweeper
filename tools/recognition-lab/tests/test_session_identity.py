@@ -39,7 +39,7 @@ def test_fingerprint_and_changed_or_missing_checkpoint(tmp_path):
 
 def test_replacement_failure_and_completed_provenance_keep_identity(monkeypatch, tmp_path):
     path = tmp_path / 'checkpoint'; path.write_bytes(b'first')
-    names = dict(enumerate(['game_region', 'grid', 'mine_counter', 'reset_button', 'timer']))
+    names = dict(enumerate(['game_region', 'grid', 'mine_counter', 'reset_button', 'timer', 'game_content']))
     class FakeYolo:
         def __init__(self, path): self.names = names
         def predict(self, **kwargs):
@@ -60,3 +60,13 @@ def test_replacement_failure_and_completed_provenance_keep_identity(monkeypatch,
     pipeline.load_yolo(path)
     assert result.detection_provenance.checkpoint_sha256 == hashlib.sha256(b'first').hexdigest()
     assert pipeline.yolo_identity.sha256 == hashlib.sha256(b'second').hexdigest()
+
+
+def test_yolo_rejects_five_class_checkpoint(monkeypatch, tmp_path):
+    path = tmp_path / 'checkpoint'
+    path.write_bytes(b'checkpoint')
+    names = dict(enumerate(['game_region', 'grid', 'mine_counter', 'reset_button', 'timer']))
+    monkeypatch.setitem(sys.modules, 'ultralytics', SimpleNamespace(YOLO=lambda path: SimpleNamespace(names=names)))
+    monkeypatch.setattr('recognition_lab.pipeline.device_for', lambda device: 'cpu')
+    with pytest.raises(ValueError, match='class order'):
+        Pipeline().load_yolo(path)

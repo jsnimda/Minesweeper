@@ -93,7 +93,8 @@ def test_exterior_padding_translates_unchanged_content(style, scale, zoom, colum
     for axis in ("x_edges", "y_edges"):
         assert translated[axis] == [value + pad for value in original[axis]]
         assert all(type(a) is type(b) for a, b in zip(original[axis], translated[axis]))
-    for name in ("game_region", "grid", "mine_counter", "timer"):
+    assert translated["boxes"]["game_region"] == (0, 0, *padded.size)
+    for name in ("game_content", "grid", "mine_counter", "timer"):
         assert translated["boxes"][name] == tuple(v + pad for v in original["boxes"][name])
     for row, new_row in zip(original["cell_boxes"], translated["cell_boxes"]):
         for old, new in zip(row, new_row):
@@ -197,7 +198,7 @@ def test_scene_forwarding_and_desktop_fitting(mode, style):
             assert (right - x, bottom - y) == window_size(expected, style="modern", scale=1.25)
         parts = [board["boxes"][name] for name in ("grid", "mine_counter", "timer")]
         if style != "classic":
-            assert board["boxes"]["game_region"] == tuple(
+            assert board["boxes"]["game_content"] == tuple(
                 (min if i < 2 else max)(box[i] for box in parts) for i in range(4))
         assert board["cell_boxes"][0][0][:2] == board["grid_origin"]
         assert resolved["layout"]
@@ -274,7 +275,7 @@ def test_desktop_fitting_uses_custom_padding():
     assert (right - x, bottom - y) == window_size
     assert work_area[0] <= x < right <= work_area[2]
     assert work_area[1] <= y < bottom <= work_area[3]
-    assert board["boxes"]["game_region"] == tuple((min if i < 2 else max)(board["boxes"][name][i] for name in ("grid", "mine_counter", "timer")) for i in range(4))
+    assert board["boxes"]["game_content"] == tuple((min if i < 2 else max)(board["boxes"][name][i] for name in ("grid", "mine_counter", "timer")) for i in range(4))
     assert resolved["layout"][0]["box"] == board["window_box"]
 
     grid_size = measure_grid(4, 5, "rounded", cell, zoom)
@@ -322,10 +323,10 @@ def test_region_annotation_uses_recognizable_components(style, scale, zoom, colu
     assert image.size == measure_game_region(3, columns, style, 16, zoom, remaining=1,
                                               region_padding_scale=scale)
     boxes = metadata['boxes']
-    components = [boxes[name] for name in ('grid', 'mine_counter', 'timer')]
-    expected = (0, 0, *image.size) if style == 'classic' else tuple(
-        (min if i < 2 else max)(box[i] for box in components) for i in range(4))
-    assert boxes['game_region'] == expected
+    components = [boxes[name] for name in ('grid', 'mine_counter', 'timer', 'reset_button') if name in boxes]
+    expected = tuple((min if i < 2 else max)(box[i] for box in components) for i in range(4))
+    assert boxes['game_region'] == (0, 0, *image.size)
+    assert boxes['game_content'] == expected
     left, top, right, bottom = expected
     assert 0 <= left < right <= image.width and 0 <= top < bottom <= image.height
     assert all(left <= x and top <= y and r <= right and b <= bottom

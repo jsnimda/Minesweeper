@@ -1,5 +1,6 @@
 import pytest
 from grid_detection.dataset.analysis import color_components, color_observations, completion_series
+from grid_detection.dataset.config_identity import GENERATOR_REVISION
 
 
 def test_color_hue_luminance_and_achromatic():
@@ -71,16 +72,16 @@ def test_processing_breakdown_uses_total_worker_time():
 
 def test_rejected_seeds_reconstructed_and_validated():
     from grid_detection.dataset.analysis import rejected_seed_examples
-    metadata = {'seed': 42, 'generator_revision': 13}
+    metadata = {'seed': 42, 'generator_revision': GENERATOR_REVISION}
     records = [{'split': 'val', 'index': 3, 'attempt': 2, 'scene_seed': '42:val:3:2:scene'},
                {'split': 'test', 'index': 0, 'attempt': 1, 'scene_seed': '42:test:0:1:scene'}]
     total, examples = rejected_seed_examples(metadata, records, 2)
     assert total == 3 and examples == [('val', 3, 0, '42:val:3:0:scene'), ('val', 3, 1, '42:val:3:1:scene')]
     assert rejected_seed_examples(metadata, records, 0) == (3, [])
-    for revision in (7, 8, 9, 10, 11, 12, 14):
+    for revision in (*range(7, GENERATOR_REVISION), GENERATOR_REVISION + 1):
         assert rejected_seed_examples({'seed': 42, 'generator_revision': revision}, records) == (None, [])
-    assert rejected_seed_examples({'seed': 42, 'generator_revision': 13.0}, records) == (None, [])
-    assert rejected_seed_examples({'seed': True, 'generator_revision': 13}, records) == (None, [])
+    assert rejected_seed_examples({'seed': 42, 'generator_revision': float(GENERATOR_REVISION)}, records) == (None, [])
+    assert rejected_seed_examples({'seed': True, 'generator_revision': GENERATOR_REVISION}, records) == (None, [])
     assert rejected_seed_examples(metadata | {'train': 0, 'val': 0, 'test': 0}, records) == (None, [])
     assert rejected_seed_examples(metadata, [records[0], records[0]]) == (None, [])
     assert rejected_seed_examples(metadata, [{'split': 'val', 'index': 0}]) == (None, [])

@@ -34,11 +34,14 @@ def test_game_region(style, status):
         assert image.crop((gx + 8, gy + 8, gx + 24, gy + 24)).tobytes() == grid.crop((8, 8, 24, 24)).tobytes()
     else:
         assert image.crop((gx, gy, right, bottom)).tobytes() == grid.tobytes()
-    parts = [meta['boxes'][name] for name in ('grid', 'mine_counter', 'timer')]
-    expected = (0, 0, *image.size) if style == 'classic' else (
-        min(b[0] for b in parts), min(b[1] for b in parts),
-        max(b[2] for b in parts), max(b[3] for b in parts))
-    assert meta['boxes']['game_region'] == expected
+    parts = [meta['boxes'][name] for name in ('grid', 'mine_counter', 'timer', 'reset_button') if name in meta['boxes']]
+    assert meta['boxes']['game_region'] == (0, 0, *image.size)
+    assert meta['boxes']['game_content'] == tuple(
+        (min if i < 2 else max)(box[i] for box in parts) for i in range(4))
+    left, top, panel_right, panel_bottom = meta['boxes']['game_region']
+    content_left, content_top, content_right, content_bottom = meta['boxes']['game_content']
+    assert left <= content_left and top <= content_top
+    assert content_right <= panel_right and content_bottom <= panel_bottom
     assert meta['x_edges'] == [x+gx for x in grid_meta['x_edges']]
     assert meta['y_edges'] == [y+gy for y in grid_meta['y_edges']]
     assert meta['cell_boxes'][0][0] == (gx, gy, gx+32, gy+32)
@@ -47,7 +50,7 @@ def test_game_region(style, status):
     for name, (x,y,r,b) in meta['boxes'].items():
         assert 0 <= x < r <= image.width, name
         assert 0 <= y < b <= image.height, name
-        if name not in ('grid', 'game_region'):
+        if name in ('mine_counter', 'reset_button', 'timer'):
             assert r <= gx or x >= right or b <= gy or y >= bottom
 
 
@@ -235,3 +238,18 @@ def test_classic_oversized_timer_expands_and_preserves_grid():
         for index, coordinate in enumerate(grid_meta["cell_boxes"][0][0])
     )
     assert baseline.size[0] < overflow.size[0]
+
+
+@pytest.mark.parametrize('style', STYLES)
+@pytest.mark.usefixtures('prepared_fonts')
+def test_native_panel_annotations_and_grid_only_contract(style):
+    from synthetic_scenes.minesweeper.renderer import render_game_region
+
+    game = generate_game(rows=3, columns=4, mine_count=1, status='new', seed=42)
+    image, metadata = render_game_region(game, style=style, native=True)
+    boxes = metadata['boxes']
+    assert boxes['game_region'] == (0, 0, image.width(), image.height())
+    components = [boxes[name] for name in ('grid', 'mine_counter', 'reset_button', 'timer') if name in boxes]
+    assert boxes['game_content'] == tuple((min if i < 2 else max)(box[i] for box in components) for i in range(4))
+    _, grid_metadata = render_board(game, style=style, native=True)
+    assert set(grid_metadata['boxes']) == {'grid'}
