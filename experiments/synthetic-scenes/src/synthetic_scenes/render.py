@@ -6,7 +6,6 @@ from collections.abc import Collection
 from copy import deepcopy
 from hashlib import sha256
 import importlib
-from itertools import chain
 import json
 import random
 import sys
@@ -244,42 +243,61 @@ def plan_game_windows(games, size, desktop, seed, scale=1.0, *, generated_games=
     if prepared_games is not None:
         prepared_games.update(logical_games)
     counters = {index: _counter(game) for index, game in logical_games.items()}
-    for attempt in range(60):
-        items = []
-        for index, spec in games:
-            requested = spec.get('appearance', {}).get('cell_size', minesweeper_defaults.CELL_SIZE)
-            if requested < 8:
-                raise ValueError('cell_size must be at least 8')
-            cell = round(requested + (min(12, requested)-requested)*attempt/59)
-            try:
-                game = logical_games[index]
-                content_size = measure_content(spec, cell, 'game', remaining=counters[index],
-                                               elapsed=game['elapsed_seconds'], display_scale=scale)
-                w, h = window_size(content_size, style=desktop['style'], scale=scale)
-            except OverflowError:
+    work_width, work_height = right - left, bottom - top
+
+    def measure(index, spec, cell):
+        try:
+            game = logical_games[index]
+            content_size = measure_content(spec, cell, 'game', remaining=counters[index],
+                                           elapsed=game['elapsed_seconds'], display_scale=scale)
+            return window_size(content_size, style=desktop['style'], scale=scale)
+        except OverflowError:
+            raise PlacementError('Scaled game cannot fit the work area') from None
+        except ValueError as exc:
+            if str(exc) == 'zoom must be a positive finite number':
                 raise PlacementError('Scaled game cannot fit the work area') from None
-            except ValueError as exc:
-                # A product of finite positive scales may overflow to infinity.
-                if str(exc) == 'zoom must be a positive finite number':
-                    raise PlacementError('Scaled game cannot fit the work area') from None
-                raise
-            items.append((index, w, h, cell))
-        placed = []
-        for index, w, h, cell in sorted(items, key=lambda item: item[1]*item[2], reverse=True):
-            if w > right-left or h > bottom-top:
+            raise
+
+    items = []
+    for index, spec in games:
+        requested = spec.get('appearance', {}).get('cell_size', minesweeper_defaults.CELL_SIZE)
+        if requested < 8:
+            raise ValueError('cell_size must be at least 8')
+        minimum = min(12, requested)
+        cell = requested
+        while True:
+            w, h = measure(index, spec, cell)
+            if w <= work_width and h <= work_height:
                 break
-            positions = chain(((rng.randint(left, right-w), rng.randint(top, bottom-h))
-                               for _ in range(180)),
-                              ((left, top), (right-w, top), (left, bottom-h), (right-w, bottom-h)))
-            for x, y in positions:
-                box = (x, y, x+w, y+h)
-                if not any(intersects(box, entry['box']) for entry in placed):
-                    placed.append({'index': index, 'box': box, 'cell_size': cell})
-                    break
-            else:
-                break
-        if len(placed) == len(items):
-            return {entry['index']: entry for entry in placed}
+            if cell == minimum:
+                raise PlacementError('Could not fit Minesweeper windows in the work area')
+            cell -= 1
+        items.append((index, spec, w, h, cell, minimum))
+
+    while True:
+        ordered = sorted(items, key=lambda item: item[2] * item[3], reverse=True)
+        if sum(item[2] * item[3] for item in items) <= work_width * work_height:
+            for _ in range(3):
+                placed = []
+                for index, _, w, h, cell, _ in ordered:
+                    for _ in range(180):
+                        x, y = rng.randint(left, right-w), rng.randint(top, bottom-h)
+                        box = (x, y, x+w, y+h)
+                        if not any(intersects(box, entry['box']) for entry in placed):
+                            placed.append({'index': index, 'box': box, 'cell_size': cell})
+                            break
+                    else:
+                        break
+                if len(placed) == len(items):
+                    return {entry['index']: entry for entry in placed}
+        eligible = [item for item in items if item[4] > item[5]]
+        if not eligible:
+            break
+        selected = rng.choices(eligible, weights=[item[2] * item[3] for item in eligible], k=1)[0]
+        index, spec, _, _, cell, minimum = selected
+        cell -= 1
+        w, h = measure(index, spec, cell)
+        items[items.index(selected)] = (index, spec, w, h, cell, minimum)
     raise PlacementError('Could not fit Minesweeper windows in the work area')
 
 

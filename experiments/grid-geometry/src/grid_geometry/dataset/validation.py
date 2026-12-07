@@ -18,23 +18,23 @@ def validate_saved_dataset(root):
             raise FileNotFoundError(root / name)
     metadata = json.loads((root / "config.json").read_text())
     revision = metadata.get("generator_revision")
-    if type(revision) is not int or revision not in (2, 3, 4, 5):
+    if type(revision) is not int or revision not in (2, 3, 4, 5, 6):
         raise ValueError("Unsupported generator_revision")
-    if revision in (3, 4, 5):
+    if revision in (3, 4, 5, 6):
         from hashlib import sha256
         excluded = {"config_sha256", "dataset_name", "workers", "progress", "provenance", "status"}
         def digest(excluded_fields):
             semantic = {key: value for key, value in metadata.items() if key not in excluded_fields}
             payload = json.dumps(semantic, sort_keys=True, separators=(",", ":"), allow_nan=False)
             return sha256(payload.encode("utf-8")).hexdigest()
-        valid = (digest(excluded | {"png_compression"}),) if revision in (4, 5) else (digest(excluded | {"png_compression"}), digest(excluded))
+        valid = (digest(excluded | {"png_compression"}),) if revision in (4, 5, 6) else (digest(excluded | {"png_compression"}), digest(excluded))
         if metadata.get("config_sha256") not in valid:
             raise ValueError("Invalid geometry config_sha256")
     for key, expected in {"experiment": "grid-geometry", "generator": "phase-grid-v1",
                           "status": "complete"}.items():
         if metadata.get(key) != expected:
             raise ValueError(f"Dataset {key}: expected {expected!r}, got {metadata.get(key)!r}")
-    if revision in (4, 5):
+    if revision in (4, 5, 6):
         from copy import deepcopy
         policy = metadata['sampling']['policy']
         for name, count in (('effective_positive_policy', 1), ('effective_negative_policy', 0)):
@@ -74,14 +74,14 @@ def validate_dataset(root):
         saved = json.loads((destination / split / f"{name}.json").read_text())
         if saved != record:
             raise ValueError(f"Integrity failure: manifest metadata differs for {split}/{name}")
-        if metadata['generator_revision'] in (4, 5):
+        if metadata['generator_revision'] in (4, 5, 6):
             _validate_new_record(record, metadata)
     for split in splits:
         actual = sum(r.get("split") == split for r in records)
         accepted = statistics.get("accepted", {}).get("splits", {}).get(split, {}).get("totals", {}).get("images")
         optional_check(f"{split} accepted images", accepted == actual if accepted is not None else None)
         legacy = statistics.get("splits", {}).get(split, {})
-        if metadata['generator_revision'] in (4, 5):
+        if metadata['generator_revision'] in (4, 5, 6):
             from collections import Counter
             expected_objectives = dict(Counter(r['objective'] for r in records if r['split'] == split))
             if legacy.get('objectives') != expected_objectives or legacy.get('samples') != actual:
@@ -98,7 +98,7 @@ def validate_dataset(root):
             optional_check(f"{split} source attempts", ok)
         else:
             optional_check(f"{split} source attempts", None)
-            if metadata['generator_revision'] in (4, 5):
+            if metadata['generator_revision'] in (4, 5, 6):
                 raise ValueError(f'Integrity failure: missing {split} attempt statistics')
     accepted_all = statistics.get("accepted", {}).get("overall", {}).get("totals", {}).get("images")
     optional_check("overall accepted images", accepted_all == len(records) if accepted_all is not None else None)
@@ -107,10 +107,10 @@ def validate_dataset(root):
         optional_check("overall source attempts", attempt_all["attempted"] == attempt_all["accepted"] + attempt_all["rejected"] and attempt_all["accepted"] == len(records))
     else:
         optional_check("overall source attempts", None)
-        if metadata['generator_revision'] in (4, 5):
+        if metadata['generator_revision'] in (4, 5, 6):
             raise ValueError('Integrity failure: missing overall attempt statistics')
 
-    if metadata['generator_revision'] in (4, 5):
+    if metadata['generator_revision'] in (4, 5, 6):
         print('Dataset validation passed.')
         return verification
 

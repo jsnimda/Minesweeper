@@ -724,7 +724,7 @@ def rejected_seed_examples(metadata, records, limit=10):
     """Reconstruct seeds only when revision and saved accepted seeds confirm the scheme."""
     if type(limit) is not int or limit < 0: raise ValueError('Rejection example limit must be nonnegative')
     seed = metadata.get('seed')
-    if metadata.get('generator_revision') not in (7, 8, 9, 10, 11) or type(seed) is not int or seed < 0:
+    if metadata.get('generator_revision') not in (7, 8, 9, 10, 11, 12) or type(seed) is not int or seed < 0:
         return None, []
     counts = [metadata.get(split) for split in ('train', 'val', 'test')]
     if all(type(count) is int and count >= 0 for count in counts) and sum(counts) != len(records):

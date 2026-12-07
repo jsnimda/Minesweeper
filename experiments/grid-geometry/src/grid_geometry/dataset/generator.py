@@ -23,7 +23,7 @@ from .source_rejection import SourceRejected
 from .statistics import AcceptedStatistics
 from .targets import phase_targets
 
-GENERATOR_REVISION = 5
+GENERATOR_REVISION = 6
 
 
 def sample_fractions(size, geometry, transition_ratio, occupancy_target_mode='smooth'):
