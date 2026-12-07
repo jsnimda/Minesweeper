@@ -3,6 +3,8 @@ from pathlib import Path
 from types import SimpleNamespace
 import subprocess
 
+import pytest
+
 from synthetic_scenes import provenance
 
 
@@ -104,3 +106,13 @@ def test_cpu_counts_and_missing_process_cpu_count(monkeypatch):
     snapshot = provenance.environment_state()
     assert snapshot['logical_cpu_count'] is None
     assert snapshot['available_cpu_count'] is None
+
+
+@pytest.mark.parametrize('installed', [True, False])
+def test_optional_fpng_version(monkeypatch, installed):
+    def version(name):
+        if name == 'fpng' and installed:
+            return '1.2.3'
+        raise provenance.metadata.PackageNotFoundError(name)
+    monkeypatch.setattr(provenance.metadata, 'version', version)
+    assert provenance.environment_state()['dependencies']['fpng'] == ('1.2.3' if installed else None)

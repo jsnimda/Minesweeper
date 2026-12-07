@@ -8,7 +8,7 @@ import platform
 import subprocess
 
 
-GENERATION_DEPENDENCIES = ('numpy', 'pillow', 'skia-python', 'pydantic', 'tqdm', 'synthetic-scenes')
+GENERATION_DEPENDENCIES = ('numpy', 'pillow', 'skia-python', 'pydantic', 'tqdm', 'synthetic-scenes', 'fpng')
 
 
 def source_state(anchor, experiment):

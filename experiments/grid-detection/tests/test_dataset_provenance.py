@@ -30,7 +30,7 @@ def test_snapshot_and_completion(monkeypatch, tmp_path):
     generator.generate_dataset(tmp_path / 'dataset', train=0, val=0, workers=3, progress=False, png_encoder='fpng')
     result = json.loads((tmp_path / 'dataset' / 'config.json').read_text())
     assert result['experiment'] == 'grid-detection' and result['dataset_name'] == 'dataset'
-    assert result['generator_revision'] == 10 and result['status'] == 'complete'
+    assert result['generator_revision'] == 11 and result['status'] == 'complete'
     assert result['workers'] == 3
     performance = json.loads((tmp_path / 'dataset' / 'statistics.json').read_text())['performance']
     assert performance['accepted_image_count'] == 0

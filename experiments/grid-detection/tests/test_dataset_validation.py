@@ -102,7 +102,7 @@ def test_revision_eight_fingerprint_compatibility(dataset, legacy):
         validate_saved_dataset(dataset)
 
 
-@pytest.mark.parametrize("key,value", [("experiment", "other"), ("generator_revision", 6),
+@pytest.mark.parametrize("key,value", [("experiment", "other"), ("generator_revision", 6), ("generator_revision", 12),
                                        ("status", "generating"), ("classes", [])])
 def test_identity_rejected(dataset, key, value):
     path = dataset / "config.json"
@@ -252,12 +252,13 @@ def test_historical_grid_only_sample_remains_readable(dataset):
     assert config['generator_revision'] == 7 and loaded[0]['scene_mode'] == 'grid'
 
 
-def test_revision_ten_fingerprint_includes_annotation_policy(dataset):
+@pytest.mark.parametrize('revision', [10, 11])
+def test_revision_ten_fingerprint_includes_annotation_policy(dataset, revision):
     from grid_detection.dataset.config_identity import POLICY_FIELDS, saved_fingerprint
     from grid_detection.dataset.sampling_config import DetectionSamplingConfig
     path = dataset / 'config.json'
     config = json.loads(path.read_text())
-    config.update(generator_revision=10, seed=42, png_compression=1, augment=True, max_attempts=20,
+    config.update(generator_revision=revision, seed=42, png_compression=1, augment=True, max_attempts=20,
                   scene_details=False, sampling_scope=DetectionSamplingConfig().to_dict(),
                   source_policy={'game_region_annotation': 'classic_full_structural_frame_other_styles_grid_counter_timer_union'})
     config['config_sha256'] = saved_fingerprint(config, POLICY_FIELDS)
@@ -267,3 +268,14 @@ def test_revision_ten_fingerprint_includes_annotation_policy(dataset):
     path.write_text(json.dumps(config))
     with pytest.raises(ValueError, match='config_sha256'):
         validate_saved_dataset(dataset)
+
+
+def test_revision_changes_fingerprint():
+    from grid_detection.dataset.config_identity import POLICY_FIELDS, saved_fingerprint
+    config = {field: None for field in POLICY_FIELDS}
+    config['generator_revision'] = 10
+    historical = saved_fingerprint(config, POLICY_FIELDS)
+    config['generator_revision'] = 11
+    assert saved_fingerprint(config, POLICY_FIELDS) != historical
+    config['generator_revision'] = 10
+    assert saved_fingerprint(config, POLICY_FIELDS) == historical

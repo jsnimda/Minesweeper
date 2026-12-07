@@ -127,3 +127,15 @@ def test_malformed_performance_does_not_block_history(saved_run):
     assert run.performance is None
     assert 'invalid' in run.performance_warning
     assert run.history[0]['epoch'] == '1'
+
+
+def test_saved_run_rejects_new_generator_revision(saved_run, monkeypatch):
+    runs, _, directory = saved_run
+    path = directory / 'experiment.json'
+    metadata = json.loads(path.read_text())
+    metadata['dataset_config'] = {'generator_revision': 10, 'seed': 42}
+    path.write_text(json.dumps(metadata))
+    monkeypatch.setattr(training, 'validate_saved_dataset',
+                        lambda path: {'generator_revision': 11, 'seed': 42})
+    with pytest.raises(ValueError, match='configuration differs'):
+        training.load_saved_run(runs, 'run')

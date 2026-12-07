@@ -77,7 +77,7 @@ def test_export_determinism_split_isolation_and_targets(monkeypatch, tmp_path, m
                                                 occupancy_target_mode=mode))
     assert (roots[0] / 'manifest.jsonl').read_bytes() == (roots[1] / 'manifest.jsonl').read_bytes()
     assert all((roots[0] / p.relative_to(roots[1])).read_bytes() == p.read_bytes() for p in roots[1].rglob('*.png'))
-    assert validate_saved_dataset(roots[0])['generator_revision'] == 4
+    assert validate_saved_dataset(roots[0])['generator_revision'] == 5
     assert not any(inspect_dataset(roots[0])['board_identity_overlap'].values())
     validate_training_dataset(roots[0])
     sample = PhaseDataset(roots[0], 'train').load_sample(0)

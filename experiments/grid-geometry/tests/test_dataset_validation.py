@@ -65,7 +65,7 @@ def test_revision_three_fingerprint_compatibility(dataset, legacy):
 
 
 @pytest.mark.parametrize('key,value', [('experiment', 'other'), ('generator', 'other'),
-                                      ('generator_revision', 1), ('generator_revision', True),
+                                      ('generator_revision', 1), ('generator_revision', 6), ('generator_revision', True),
                                       ('status', 'generating')])
 def test_saved_identity(dataset, key, value):
     path = dataset / 'config.json'
@@ -151,3 +151,30 @@ def test_unexpectedly_empty_split_fails_integrity(dataset):
         path.unlink()
     with pytest.raises(ValueError, match='sample count'):
         validate_dataset(dataset)
+
+
+@pytest.mark.parametrize('revision', [4, 5])
+def test_current_revision_fingerprint_compatibility(dataset, revision):
+    from copy import deepcopy
+    path = dataset / 'config.json'
+    config = json.loads(path.read_text())
+    policy = {'board': {'board_count_weights': [[1, 1]]}}
+    positive, negative = deepcopy(policy), deepcopy(policy)
+    negative['board']['board_count_weights'] = [[0, 1]]
+    config.update(generator_revision=revision, sampling={'policy': policy},
+                  effective_positive_policy=positive, effective_negative_policy=negative,
+                  inference_preprocessing={'input_size': [384, 384]}, png_compression=1)
+    excluded = {'config_sha256', 'dataset_name', 'workers', 'progress', 'provenance', 'status', 'png_compression'}
+    def fingerprint(value):
+        payload = json.dumps({k: v for k, v in value.items() if k not in excluded},
+                             sort_keys=True, separators=(',', ':'), allow_nan=False)
+        return sha256(payload.encode()).hexdigest()
+    config['config_sha256'] = fingerprint(config)
+    path.write_text(json.dumps(config))
+    assert validate_saved_dataset(dataset)['generator_revision'] == revision
+    old = config['config_sha256']
+    config['generator_revision'] = 5 if revision == 4 else 4
+    assert fingerprint(config) != old
+    path.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match='config_sha256'):
+        validate_saved_dataset(dataset)
