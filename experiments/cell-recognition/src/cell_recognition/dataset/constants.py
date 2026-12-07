@@ -13,3 +13,14 @@ PRESET_SEEDS = {
     "extended": 45,
     "evaluation_only": 44,
 }
+
+
+# Supported renderer styles and game states in saved annotations.
+THEMES = {
+    "flat": ("default",), "rounded": ("default",),
+    "classic": ("default", "blue", "green", "warm"),
+    "windows7": ("default", "blue", "green"),
+    "microsoft": ("default", "blue", "warm"),
+    "google": ("default", "blue", "warm"),
+}
+STATUSES = ("new", "active", "won", "lost")

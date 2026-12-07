@@ -12,13 +12,11 @@ from synthetic_scenes.provenance import run_provenance
 from .generation_config import GenerationConfig
 from .generation_report import GenerationReport
 from .constants import SPLITS
-from .schema import (EVALUATION_POLICY, SCHEMA_VERSION, SCHEMA3_GENERATOR_REVISION, config_fingerprint,
-                     label_contract, validate_annotation, validate_manifest)
-from .schema_v3 import build_annotation
+from .schema import (EVALUATION_POLICY, SCHEMA_VERSION, GENERATOR_REVISION, config_fingerprint,
+                     label_contract, validate_annotation, validate_manifest, build_annotation)
 from synthetic_scenes.source_rejection import SourceRejected
 from .source import generate_source
 
-GENERATOR_REVISION = SCHEMA3_GENERATOR_REVISION
 REPORT_NAME = "generation_report.json"
 
 

@@ -9,10 +9,9 @@ import pytest
 from cell_recognition.dataset.generation_config import GenerationConfig
 from cell_recognition.dataset.generation_report import GenerationReport
 from cell_recognition.dataset.schema import (
-    EVALUATION_POLICY, SCHEMA3_GENERATOR_REVISION, SCHEMA_VERSION,
-    config_fingerprint, label_contract,
+    EVALUATION_POLICY, GENERATOR_REVISION, SCHEMA_VERSION,
+    config_fingerprint, label_contract, build_annotation,
 )
-from cell_recognition.dataset.schema_v3 import build_annotation
 from cell_recognition.labels import encode_cell_targets
 
 
@@ -24,7 +23,7 @@ def record_v3():
         "schema_version": SCHEMA_VERSION, "dataset_name": "smoke",
         "evaluation_policy": EVALUATION_POLICY, "labels": label_contract(),
         "generation_config": config.to_dict(), "config_sha256": digest,
-        "provenance": {"generator_revision": SCHEMA3_GENERATOR_REVISION,
+        "provenance": {"generator_revision": GENERATOR_REVISION,
                        "renderer_revision": "renderer-1", "source_revision": "commit-id",
                        "environment": {"python": "3.13.18"}},
     }
@@ -148,7 +147,7 @@ def completed_dataset(tmp_path, records):
         (sample / "annotation.json").write_text(json.dumps(annotation), encoding="utf-8")
         images[sample_id] = rgb
 
-    report = GenerationReport(config, manifest["dataset_name"], SCHEMA3_GENERATOR_REVISION, digest)
+    report = GenerationReport(config, manifest["dataset_name"], GENERATOR_REVISION, digest)
     for annotation in (first, second):
         report.record("train", 1, {})
         report.accept("train", annotation)

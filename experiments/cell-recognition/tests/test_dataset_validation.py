@@ -133,6 +133,8 @@ def test_recomputes_supervision_context_and_strata(completed_dataset):
     assert stats["strata"]["style"]["microsoft"]["boards"] == 2
     assert stats["strata"]["status"]["active"]["visible_board_coverage"]["hidden"] == 2
     assert stats["strata"]["appearance_policy"]["mixed"]["cells"] == 111
+    assert stats["strata"]["pitch_bin"] == {}
+    assert stats["strata"]["palette_relationship"] == {}
     assert stats["board_distributions"]["board_branch"] == {"beginner": 1, "variable": 1}
     assert stats["board_distributions"]["mine_count"] == {"16": 1, "6": 1}
     assert stats["board_distributions"]["requested_progress"] == {"[80%,90%)": 2}

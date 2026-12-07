@@ -5,6 +5,24 @@ import pytest
 from cell_recognition.dataset.schema import config_fingerprint, validate_annotation, validate_manifest
 
 
+@pytest.mark.parametrize("version", [1, 2, 4])
+def test_unsupported_schema_versions_are_rejected(records, version):
+    manifest, annotation = records
+    manifest["schema_version"] = version
+    with pytest.raises(ValueError, match="unsupported dataset schema version"):
+        validate_manifest(manifest)
+    annotation["schema_version"] = version
+    with pytest.raises(ValueError, match="unsupported dataset schema version"):
+        validate_annotation(annotation)
+
+
+def test_unsupported_generator_revision_is_rejected(records):
+    manifest, _ = records
+    manifest["provenance"]["generator_revision"] = "cell-recognition-board-export-v5"
+    with pytest.raises(ValueError, match="generator revision"):
+        validate_manifest(manifest)
+
+
 def test_versioned_contract_and_fractional_annotation_round_trip(records):
     manifest, annotation = json.loads(json.dumps(records))
     assert config_fingerprint(validate_manifest(manifest)) == annotation["config_sha256"]

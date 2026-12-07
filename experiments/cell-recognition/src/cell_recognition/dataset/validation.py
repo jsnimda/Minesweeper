@@ -17,11 +17,7 @@ from .statistics import DatasetStatistics
 
 
 _LEVELS = ("metadata", "images", "extraction")
-_UNRECONSTRUCTIBLE = [
-    "attempts", "rejected draws and distributions", "retry history",
-    "rejection reasons", "rejected cross-split identities",
-    "palette candidate totals across all attempted requests",
-]
+
 
 
 def _diagnostic(stage, message, split=None, sample_id=None):
@@ -83,69 +79,7 @@ class _Identities:
         return result
 
 
-def _compare_generation_report(root, report, split_stats, complete_annotations):
-    result = {"status": "not_checked", "compared_fields": [], "mismatches": [],
-              "not_reconstructible": list(_UNRECONSTRUCTIBLE)}
-    path = root / "generation_report.json"
-    if not path.exists():
-        result["status"] = "missing"
-        report["warnings"].append(_diagnostic(
-            "generation_report", "generation_report.json is absent. A completed dataset may omit this sidecar.",
-        ))
-        return result
-    try:
-        recorded = _read_json(path)
-        # The returned diagnostics must themselves be valid JSON.
-        json.dumps(recorded, allow_nan=False)
-    except (OSError, ValueError) as exc:
-        result["status"] = "invalid"
-        report["errors"].append(_diagnostic("generation_report", exc))
-        return result
-
-    def compare(parts, expected):
-        field = ".".join(parts)
-        result["compared_fields"].append(field)
-        value = recorded
-        missing = False
-        for part in parts:
-            if not isinstance(value, dict) or part not in value:
-                missing = True
-                break
-            value = value[part]
-        # JSON equality also distinguishes booleans from integer counts.
-        if missing or json.dumps(value, sort_keys=True) != json.dumps(expected, sort_keys=True):
-            result["mismatches"].append({
-                "field": field, "expected": expected, "recorded": None if missing else value, "missing": missing,
-            })
-            split = parts[1] if parts[0] == "splits" else None
-            report["errors"].append(_diagnostic(
-                "generation_report", f"{field} differs from stored dataset records", split,
-            ))
-
-    compare(("status",), "complete")
-    compare(("config_sha256",), report["config_sha256"])
-    for split, stats in split_stats.items():
-        if split not in complete_annotations:
-            continue
-        prefix = ("splits", split)
-        compare((*prefix, "exported_boards"), stats.visible.boards)
-        compare((*prefix, "board_distributions", "accepted"), stats.accepted_distributions())
-        compare((*prefix, "cell_counts"), stats.cell_counts())
-    full = len(complete_annotations) == len(SPLITS)
-    if full:
-        boards = sum(stats.visible.boards for stats in split_stats.values())
-        compare(("totals", "exported_boards"), boards)
-        for kind, plural in (("board", "boards"), ("game_state", "game_states")):
-            unique = report["identities"][kind]["unique"]
-            compare(("identities", f"unique_{plural}"), unique)
-            compare(("identities", f"accepted_duplicate_{plural}"), boards - unique)
-        compare(("identities", "cross_split_isolated"), not report["identities"]["board"]["cross_split_overlaps"])
-    result["skipped_splits"] = [split for split in SPLITS if split not in complete_annotations]
-    result["status"] = "mismatch" if result["mismatches"] else "matched" if full else "partial"
-    return result
-
-
-def _compare_generation_report_v3(root, report, manifest, split_stats, complete_annotations):
+def _compare_generation_report(root, report, manifest, split_stats, complete_annotations):
     result = {'status': 'invalid', 'compared_fields': [], 'mismatches': [],
               'not_reconstructible': ['individual rejection reasons', 'elapsed generation time']}
     path = root / 'generation_report.json'
@@ -330,8 +264,8 @@ def validate_dataset(
     Invalid call arguments raise ValueError. Integrity failures populate
     errors and make valid false. The scan continues through discoverable
     expected samples after local failures. Statistics describe validated
-    annotations, even when a corresponding PNG fails. A missing sidecar
-    and absent classes are warnings. Checks flags mean attempted, and split
+    annotations, even when a corresponding PNG fails. A missing sidecar is
+    an error; absent classes are warnings. Checks flags mean attempted, and split
     counts show how many files completed each level successfully.
     """
     if level not in _LEVELS:
@@ -361,9 +295,7 @@ def validate_dataset(
     split_stats, complete_annotations = _validate_samples(
         root, manifest, config, report, level_index, output_height, output_width,
     )
-    report["generation_report"] = (_compare_generation_report_v3(root, report, manifest, split_stats, complete_annotations)
-                                   if manifest['schema_version'] == 3
-                                   else _compare_generation_report(root, report, split_stats, complete_annotations))
+    report["generation_report"] = _compare_generation_report(root, report, manifest, split_stats, complete_annotations)
     report["checks"]["generation_report"] = report["generation_report"]["status"] != "missing"
     for split, stats in [(None, report["statistics"]),
                          *((name, result["statistics"]) for name, result in report["splits"].items())]:

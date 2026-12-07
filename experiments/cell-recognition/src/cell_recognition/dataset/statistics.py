@@ -51,67 +51,37 @@ def _accepted_fields(metadata):
     """Project stored fields onto the accepted-observation report vocabulary."""
     annotation = metadata.annotation
     source, provenance = annotation["source"], metadata.provenance
-    if annotation['schema_version'] == 3:
-        sampling = provenance['sampling']['games'][0]
-        board = sampling['board']
-        request = provenance['requested_scene']['windows'][0]['content']
-        fitted = provenance['fitted_scene']['windows'][0]['content']
-        rendering = source['rendering']
-        params = rendering['style_parameters']
-        capture = provenance['capture_transform']
-        status = source['status']
-        fields = {
-            'rows': str(metadata.rows), 'columns': str(metadata.columns),
-            'board_branch': board['branch'], 'board_area': str(metadata.rows * metadata.columns),
-            'mine_count': str(provenance['mine_count']), 'mine_density': f"{provenance['mine_density']:.6f}",
-            'status': status, 'requested_progress': _progress_bin(provenance['requested_progress']),
-            'realized_progress': _progress_bin(provenance['realized_progress']),
-            'logical_cell_size': str(request['appearance']['cell_size']),
-            'fitted_cell_size': str(fitted['appearance']['cell_size']),
-            'native_size': 'x'.join(map(str, rendering['native_size'])),
-            'final_size': 'x'.join(map(str, source['image_size'])),
-            'appearance_mode': sampling['appearance']['appearance_mode'],
-            'style': rendering['style'], 'theme': rendering['theme'],
-            'font_family': params['font_family'], 'font_bold': str(params['bold']).lower(),
-            'mine_variant': str(params['mine_variant']),
-            'capture_resize_factor': f"{capture['resize_factor']:.6f}",
-            'jpeg_quality': str(capture['jpeg_quality']),
-        }
-        for key in ('flag_design', 'flag_base', 'mine_design'):
-            if key in params or key in fitted['appearance']:
-                fields[key] = str(params.get(key, fitted['appearance'].get(key)))
-        if status in ('active', 'lost'):
-            delta = provenance['realized_progress'] - provenance['requested_progress']
-            fields['progress_difference'] = f'{delta:.3f}'
-        return fields
-    dimensions = f"{metadata.rows}x{metadata.columns}"
-    pitch_bin = str(provenance["pitch_bin"])
+    sampling = provenance['sampling']['games'][0]
+    board = sampling['board']
+    request = provenance['requested_scene']['windows'][0]['content']
+    fitted = provenance['fitted_scene']['windows'][0]['content']
+    rendering = source['rendering']
+    params = rendering['style_parameters']
+    capture = provenance['capture_transform']
+    status = source['status']
     fields = {
-        "board_category": provenance["board_category"],
-        "dimensions": dimensions,
-        "requested_pitch_bin": pitch_bin,
-        "requested_pitch": str(provenance["requested_pitch"]),
-        "style": source["rendering"]["style"],
-        "appearance_policy": provenance["appearance_policy"],
-        "status": source["status"],
-        "progress_category": provenance["progress_category"] or "not_applicable",
-        "requested_progress": _progress_bin(provenance["requested_progress"]),
-        "target_category": provenance["target_category"] or "ordinary",
-        "requested_question_marks": str(provenance["requested_question_marks"]),
-        "realized_dimensions": dimensions, "realized_pitch_bin": pitch_bin,
-        "realized_progress": _progress_bin(provenance["realized_progress"]),
-        "visible_question_marks": str(provenance["visible_question_marks"]),
+        'rows': str(metadata.rows), 'columns': str(metadata.columns),
+        'board_branch': board['branch'], 'board_area': str(metadata.rows * metadata.columns),
+        'mine_count': str(provenance['mine_count']), 'mine_density': f"{provenance['mine_density']:.6f}",
+        'status': status, 'requested_progress': _progress_bin(provenance['requested_progress']),
+        'realized_progress': _progress_bin(provenance['realized_progress']),
+        'logical_cell_size': str(request['appearance']['cell_size']),
+        'fitted_cell_size': str(fitted['appearance']['cell_size']),
+        'native_size': 'x'.join(map(str, rendering['native_size'])),
+        'final_size': 'x'.join(map(str, source['image_size'])),
+        'appearance_mode': sampling['appearance']['appearance_mode'],
+        'style': rendering['style'], 'theme': rendering['theme'],
+        'font_family': params['font_family'], 'font_bold': str(params['bold']).lower(),
+        'mine_variant': str(params['mine_variant']),
+        'capture_resize_factor': f"{capture['resize_factor']:.6f}",
+        'jpeg_quality': str(capture['jpeg_quality']),
     }
-    if provenance["target_observed"]:
-        fields["observed_target"] = provenance["target_category"]
-    if "strong_palette" in provenance:
-        palette = provenance["strong_palette"]
-        fields.update(
-            requested_palette_relationship=palette["requested_relationship"],
-            realized_palette_relationship=palette["realized_relationship"],
-            digit_palette_mode=palette["digit_mode"],
-            accepted_palette_candidates=str(palette["candidates"]),
-        )
+    for key in ('flag_design', 'flag_base', 'mine_design'):
+        if key in params or key in fitted['appearance']:
+            fields[key] = str(params.get(key, fitted['appearance'].get(key)))
+    if status in ('active', 'lost'):
+        delta = provenance['realized_progress'] - provenance['requested_progress']
+        fields['progress_difference'] = f'{delta:.3f}'
     return fields
 
 
@@ -137,8 +107,7 @@ class DatasetStatistics:
         self.attempts = 0
 
     def observe(self, metadata: BoardMetadata) -> None:
-        if metadata.annotation['schema_version'] == 3:
-            self.attempts += metadata.provenance['attempt'] + 1
+        self.attempts += metadata.provenance['attempt'] + 1
         cell_count = int(metadata.visible.size)
         visible = _counts(metadata.visible, VISIBLE_CLASSES)
         surface = _counts(metadata.surface[metadata.surface_valid], SURFACE_CLASSES)
@@ -154,14 +123,8 @@ class DatasetStatistics:
             self.accepted[name][value] += 1
         pitch_x, pitch_y = source_pitch(metadata.annotation["source"])
         self.pitch[f"{pitch_x:.6f}x{pitch_y:.6f}"] += 1
-        if metadata.annotation['schema_version'] == 3:
-            strata = [("style", fields["style"]), ("status", fields["status"]),
-                      ("appearance_policy", fields["appearance_mode"])]
-        else:
-            strata = [("style", fields["style"]), ("pitch_bin", fields["realized_pitch_bin"]),
-                      ("status", fields["status"]), ("appearance_policy", fields["appearance_policy"])]
-        if "realized_palette_relationship" in fields:
-            strata.append(("palette_relationship", fields["realized_palette_relationship"]))
+        strata = [("style", fields["style"]), ("status", fields["status"]),
+                  ("appearance_policy", fields["appearance_mode"])]
         for name, value in strata:
             self.strata[name][value].observe(visible, cell_count)
 

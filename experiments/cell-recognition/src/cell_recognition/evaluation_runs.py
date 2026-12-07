@@ -83,7 +83,7 @@ def _implementation():
     files = ("evaluation_runs.py", "evaluation_predictions.py", "training.py", "metrics.py", "decoding.py",
              "losses.py", "labels.py", "torch_extraction.py", "data/native.py", "data/batch.py", "data/sampler.py",
              "data/board.py", "dataset/loader.py", "dataset/validation.py", "dataset/schema.py",
-             "dataset/schema_v3.py", "models/architecture.py", "models/encoder.py", "models/independent.py",
+             "models/architecture.py", "models/encoder.py", "models/independent.py",
              "models/dual_head.py", "models/board_context.py")
     return {name: _hash(root / name) for name in files}
 

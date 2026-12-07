@@ -9,9 +9,8 @@ import pytest
 
 from cell_recognition.dataset.loader import BoardDataset
 from cell_recognition.dataset.schema import (
-    config_fingerprint, validate_annotation, validate_manifest,
+    config_fingerprint, validate_annotation, validate_manifest, SavedGenerationConfig, build_annotation,
 )
-from cell_recognition.dataset.schema_v3 import SavedGenerationConfig, build_annotation
 from cell_recognition.labels import encode_cell_targets
 
 

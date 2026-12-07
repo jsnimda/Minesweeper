@@ -8,14 +8,13 @@ from legacy_fixtures import historical_config
 from cell_recognition.dataset.sampling_config import (
     LegacySamplingConfig, SamplingConfig, SourceLimits, StrongPaletteConfig,
 )
-from cell_recognition.dataset.schema import config_fingerprint
 
 
-def test_historical_config_serialization_and_fingerprint(historical_config):
+def test_historical_config_serialization(historical_config):
     data = json.loads(json.dumps(historical_config.to_dict(), sort_keys=True))
     restored = SamplingConfig.from_dict(data)
-    assert config_fingerprint(restored) == config_fingerprint(historical_config)
-    assert config_fingerprint(replace(restored, seed=43)) != config_fingerprint(restored)
+    assert restored == historical_config
+    assert replace(restored, seed=43) != restored
     data.pop("seed")
     with pytest.raises(ValueError, match="complete schema"):
         SamplingConfig.from_dict(data)
