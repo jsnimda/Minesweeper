@@ -1,17 +1,18 @@
 """Export reproducible complete-board observations and their diagnostics."""
 from collections import Counter
 from pathlib import Path
-import json
 import tempfile
 from time import perf_counter
 
-from synthetic_scenes.generation import excluded_boards, worker_pool, write_json as _write_json
+from synthetic_scenes.generation import (excluded_boards, export_directory, indexed_tasks,
+    publish_exclusion_snapshot, worker_pool, write_json as _write_json)
+from synthetic_scenes.png_encoding import export_png
 from synthetic_scenes.provenance import run_provenance
 
 from .generation_config import GenerationConfig
 from .generation_report_next import GenerationReport
 from .constants import SPLITS
-from .schema import (EVALUATION_POLICY, INCOMPLETE_MARKER, SCHEMA_VERSION, SCHEMA3_GENERATOR_REVISION, config_fingerprint,
+from .schema import (EVALUATION_POLICY, SCHEMA_VERSION, SCHEMA3_GENERATOR_REVISION, config_fingerprint,
                      label_contract, validate_annotation, validate_manifest)
 from .schema_v3 import build_annotation
 from synthetic_scenes.source_rejection import SourceRejected
@@ -42,7 +43,7 @@ def _manifest(destination, config):
 def _write_observation(directory, image, annotation, compression):
     pending = directory.with_name(f'.{directory.name}.pending')
     pending.mkdir()
-    image.save(pending / 'image.png', format='PNG', compress_level=compression)
+    export_png(image, pending / 'image.png', encoder='pillow', compression=compression)
     _write_json(pending / 'annotation.json', annotation)
     pending.rename(directory)
 
@@ -88,16 +89,15 @@ def generate_dataset(destination: str | Path, config: GenerationConfig | None = 
         raise TypeError('config must be a GenerationConfig')
     config = GenerationConfig.from_dict(config.to_dict())
     root = Path(destination).resolve()
-    if root.exists() and (not root.is_dir() or any(root.iterdir())):
-        raise FileExistsError(f'Dataset destination is not empty: {root}')
     manifest = _manifest(root, config)
     validate_manifest(manifest)
     report = GenerationReport(config, root.name, GENERATOR_REVISION, manifest['config_sha256'])
-    root.mkdir(parents=True, exist_ok=True)
-    marker = root / INCOMPLETE_MARKER
-    with marker.open('x', encoding='utf-8') as stream:
-        json.dump({'config_sha256': manifest['config_sha256'], 'generation_config': config.to_dict()}, stream)
-        stream.write('\n')
+    marker_metadata = {'config_sha256': manifest['config_sha256'], 'generation_config': config.to_dict()}
+    with export_directory(root, marker_metadata=marker_metadata, record_manifest_failure=False):
+        return _export(root, config, manifest, report)
+
+
+def _export(root, config, manifest, report):
     split = sample_id = attempt = None
     try:
         for name in SPLITS:
@@ -108,9 +108,8 @@ def generate_dataset(destination: str | Path, config: GenerationConfig | None = 
                 sample_id = attempt = None
                 started = perf_counter()
                 count = getattr(config, split)
-                exclusion = Path(temporary) / f'{split}.json'
-                _write_json(exclusion, report.board_splits)
-                tasks = ({'split': split, 'index': index, 'excluded_path': str(exclusion)} for index in range(count))
+                exclusion = publish_exclusion_snapshot(temporary, split, report.board_splits)
+                tasks = indexed_tasks(split, count, exclusion)
                 try:
                     with collect(tasks, split=split, count=count, unit='board', progress=config.progress) as results:
                         for item in results:
@@ -133,9 +132,8 @@ def generate_dataset(destination: str | Path, config: GenerationConfig | None = 
         summary = report.summary('complete')
         _write_json(root / REPORT_NAME, summary)
         _write_json(root / 'dataset.json', manifest)
-        marker.unlink()
         return summary
-    except (Exception, KeyboardInterrupt) as exc:
+    except BaseException as exc:
         if hasattr(exc, 'generation_sample_id'):
             sample_id, attempt = exc.generation_sample_id, None
         failure = {'type': type(exc).__name__, 'message': str(exc), 'split': split,
@@ -143,6 +141,6 @@ def generate_dataset(destination: str | Path, config: GenerationConfig | None = 
                    'accounting': 'collected results only; additional worker-published files may exist'}
         try:
             _write_json(root / REPORT_NAME, report.summary('failed', failure))
-        except OSError as report_error:
+        except BaseException as report_error:
             exc.add_note(f'Could not write {REPORT_NAME}: {report_error}')
         raise

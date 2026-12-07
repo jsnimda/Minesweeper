@@ -140,3 +140,83 @@ def test_jsonl_records_reject_nonfinite_values_before_writing():
     with pytest.raises(ValueError):
         write_jsonl_record(stream, {'bad': float('nan')})
     assert stream.getvalue() == '{"a": 2, "b": 1}\n'
+
+
+def test_marker_metadata_and_interruption(tmp_path):
+    root = tmp_path / 'interrupted'
+    initial = {'config_sha256': 'abc', 'generation_config': {'seed': 42}}
+    with pytest.raises(KeyboardInterrupt):
+        with generation.export_directory(root, marker_metadata=initial, record_manifest_failure=False):
+            assert json.loads((root / '_INCOMPLETE').read_text()) == initial
+            raise KeyboardInterrupt()
+    assert json.loads((root / '_INCOMPLETE').read_text()) == initial
+
+
+def test_failure_diagnostics_preserve_original_exception(tmp_path, monkeypatch):
+    original = ValueError('original error')
+    def fail(*args, **kwargs):
+        raise RuntimeError('diagnostics failed')
+    monkeypatch.setattr(generation, 'write_json', fail)
+    with pytest.raises(ValueError) as error:
+        with generation.export_directory(tmp_path / 'failure'):
+            raise original
+    assert error.value is original
+    assert any('diagnostics failed' in note for note in original.__notes__)
+    assert (tmp_path / 'failure' / '_INCOMPLETE').exists()
+
+
+def test_empty_existing_destination_and_nonempty_file(tmp_path):
+    root = tmp_path / 'empty'
+    root.mkdir()
+    with generation.export_directory(root):
+        assert (root / '_INCOMPLETE').exists()
+    assert not (root / '_INCOMPLETE').exists()
+    path = tmp_path / 'file'
+    path.write_text('keep')
+    with pytest.raises(FileExistsError):
+        with generation.export_directory(path):
+            pass
+    assert path.read_text() == 'keep'
+
+
+def test_exclusion_snapshots_are_unique_and_frozen(tmp_path):
+    earlier = {'b', 'a'}
+    first = generation.publish_exclusion_snapshot(tmp_path, 'val', earlier)
+    earlier.add('c')
+    second = generation.publish_exclusion_snapshot(tmp_path, 'val', earlier)
+    assert first != second
+    assert json.loads(first.read_text()) == ['a', 'b']
+    assert generation.excluded_boards(first) == frozenset({'a', 'b'})
+    assert generation.excluded_boards(second) == frozenset({'a', 'b', 'c'})
+    owners = {'a': 'train'}
+    mapping = generation.publish_exclusion_snapshot(tmp_path, 'test', owners)
+    owners['b'] = 'val'
+    assert generation.excluded_boards(mapping) == {'a': 'train'}
+
+
+def test_indexed_tasks_are_lazy_and_keep_reserved_fields(tmp_path):
+    snapshot = generation.publish_exclusion_snapshot(tmp_path, 'train', set())
+    tasks = generation.indexed_tasks('train', 2, snapshot, seed=42)
+    assert iter(tasks) is tasks
+    assert list(tasks) == [{'split': 'train', 'index': i, 'excluded_path': str(snapshot), 'seed': 42}
+                           for i in range(2)]
+    assert list(generation.indexed_tasks('test', 0, snapshot)) == []
+    with pytest.raises(ValueError, match='reserved'):
+        generation.indexed_tasks('train', 1, snapshot, index=2)
+    with pytest.raises(ValueError, match='reserved'):
+        generation.indexed_tasks('train', 1, snapshot, excluded_path='other')
+
+
+def test_split_snapshot_allows_same_split_repetition(tmp_path):
+    earlier = {'earlier'}
+    snapshot = generation.publish_exclusion_snapshot(tmp_path, 'val', earlier)
+    current = set()
+    for identity in ('same', 'same'):
+        generation.verify_split(generation.excluded_boards(snapshot), [identity])
+        current.add(identity)
+    assert current == {'same'}
+    with pytest.raises(RuntimeError):
+        generation.verify_split(generation.excluded_boards(snapshot), ['earlier'])
+    later = generation.publish_exclusion_snapshot(tmp_path, 'test', earlier | current)
+    with pytest.raises(RuntimeError):
+        generation.verify_split(generation.excluded_boards(later), ['same'])

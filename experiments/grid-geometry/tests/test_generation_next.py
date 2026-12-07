@@ -227,3 +227,22 @@ def test_notebook_evaluation_only_preset_and_saved_preview_seed():
     assert presets['development']['seed'] == 43
     assert any('random.Random(metadata["seed"])' in cell for cell in cells)
     assert any('validate_dataset(destination)' in cell for cell in cells)
+
+
+def test_worker_uses_shared_rgb_png_export(monkeypatch, tmp_path):
+    (tmp_path / 'train').mkdir()
+    exclusion = tmp_path / 'excluded.json'
+    exclusion.write_text('[]')
+    calls = []
+    original = generator.export_png
+    def export(image, path, **kwargs):
+        calls.append((image.mode, path, kwargs))
+        return original(image, path, **kwargs)
+    monkeypatch.setattr(generator, 'generate_source', fake_source)
+    monkeypatch.setattr(generator, 'preprocess_positive', fake_positive)
+    monkeypatch.setattr(generator, 'export_png', export)
+    task = {'root': str(tmp_path), 'split': 'train', 'index': 0, 'excluded_path': str(exclusion)}
+    generator._generate_one(task, config=config(png_compression=4))
+    assert calls == [('RGB', tmp_path / 'train' / '000000.png', {'encoder': 'pillow', 'compression': 4})]
+    with Image.open(calls[0][1]) as image:
+        assert image.mode == 'RGB'

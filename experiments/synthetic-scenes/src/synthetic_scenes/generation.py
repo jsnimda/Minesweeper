@@ -7,6 +7,8 @@ from itertools import islice
 import json
 import multiprocessing
 from pathlib import Path
+from collections.abc import Mapping, Set
+from uuid import uuid4
 
 
 def sample_attempt_seed(seed, split, index, attempt, stream):
@@ -109,6 +111,29 @@ def excluded_boards(path):
     return data if isinstance(data, dict) else frozenset(data)
 
 
+def publish_exclusion_snapshot(directory, split, exclusions):
+    """Write a unique immutable snapshot of identities from earlier splits."""
+    if isinstance(exclusions, Mapping):
+        data = dict(exclusions)
+    elif isinstance(exclusions, Set):
+        data = sorted(exclusions)
+    else:
+        raise TypeError('exclusions must be a mapping or set')
+    path = Path(directory) / f'{split}-{uuid4().hex}.json'
+    with path.open('x', encoding='utf-8') as stream:
+        json.dump(data, stream, indent=2, allow_nan=False)
+        stream.write('\n')
+    return path
+
+
+def indexed_tasks(split, count, exclusion_path, /, **settings):
+    """Build task dictionaries lazily with reserved identity fields protected."""
+    if {'split', 'index', 'excluded_path'} & settings.keys():
+        raise ValueError('task settings contain reserved fields')
+    return ({**settings, 'split': split, 'index': index, 'excluded_path': str(exclusion_path)}
+            for index in range(count))
+
+
 def verify_split(earlier, board_ids):
     for identity in board_ids:
         if identity in earlier:
@@ -131,18 +156,23 @@ def write_jsonl_record(stream, value, *, sort_keys=False):
 
 
 @contextmanager
-def export_directory(destination):
+def export_directory(destination, *, marker_metadata=None, record_manifest_failure=True):
     """Claim an empty destination before publishing files. Close metadata first."""
     root = Path(destination)
     if root.exists() and (not root.is_dir() or any(root.iterdir())):
         raise FileExistsError(f"Destination is not empty: {root}")
     root.mkdir(parents=True, exist_ok=True)
     marker = root / "_INCOMPLETE"
-    marker.touch(exist_ok=False)
+    with marker.open('x', encoding='utf-8') as stream:
+        if marker_metadata is not None:
+            json.dump(marker_metadata, stream, allow_nan=False)
+            stream.write('\n')
     try:
         yield root
         marker.unlink()
     except BaseException as exc:
+        if not record_manifest_failure:
+            raise
         try:
             # A worker can have published files beyond the last collected result.
             manifest = root / "manifest.jsonl"
@@ -154,6 +184,6 @@ def export_directory(destination):
                                 "sample_id": getattr(exc, "generation_sample_id", None),
                                 "collected_manifest_records": collected,
                                 "accounting": "additional worker-published files may exist"})
-        except OSError as secondary:
+        except BaseException as secondary:
             exc.add_note(f"Could not record export failure: {secondary}")
         raise

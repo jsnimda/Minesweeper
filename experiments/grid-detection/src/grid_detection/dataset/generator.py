@@ -3,7 +3,7 @@ from collections import Counter
 from copy import deepcopy
 from contextlib import nullcontext
 from synthetic_scenes.generation import (
-    excluded_boards, export_directory, verify_split, worker_pool, write_json as _write_json, write_jsonl_record,
+    excluded_boards, export_directory, indexed_tasks, publish_exclusion_snapshot, verify_split, worker_pool, write_json as _write_json, write_jsonl_record,
 )
 from pathlib import Path
 import tempfile
@@ -322,14 +322,13 @@ def run_splits(counts, *, seed, workers, png_compression, augment, max_attempts,
                         'board_styles': {}, 'wallpaper_categories': {},
                         'application_counts': {}, 'game_counts': {}}
                     continue
-                exclusion_path = Path(temp_dir) / f'{split}.json'
-                _write_json(exclusion_path, sorted(excluded))
-                task_base = {'split': split, 'seed': seed, 'max_attempts': max_attempts,
+                exclusion_path = publish_exclusion_snapshot(temp_dir, split, excluded)
+                task_base = {'seed': seed, 'max_attempts': max_attempts,
                     'augment': augment, 'scene_details': scene_details, 'mode': mode,
                     'root': str(root) if root is not None else None,
-                    'png_compression': png_compression, 'png_encoder': png_encoder, 'excluded_path': str(exclusion_path),
+                    'png_compression': png_compression, 'png_encoder': png_encoder,
                     'timing_origin': timing_origin}
-                tasks = ({**task_base, 'index': index} for index in range(count))
+                tasks = indexed_tasks(split, count, exclusion_path, **task_base)
                 current_ids = set()
                 with collect(tasks, split=split, count=count, unit="scene", progress=progress) as results:
                     for result in results:

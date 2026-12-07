@@ -11,6 +11,7 @@ pytest.importorskip('synthetic_scenes')
 from cell_recognition.dataset import BoardDataset, validate_dataset
 from cell_recognition.dataset import generator
 from cell_recognition.dataset.generation_config import GenerationConfig
+from cell_recognition.dataset.schema import INCOMPLETE_MARKER
 from synthetic_scenes.source_rejection import SourceRejected
 from test_schema_v3 import record_v3
 
@@ -41,7 +42,7 @@ def test_spawned_and_sequential_export_match(tmp_path):
     for root in roots:
         report = validate_dataset(root, level='extraction')
         assert report['valid'] and report['generation_report']['status'] == 'matched'
-        assert not (root / generator.INCOMPLETE_MARKER).exists()
+        assert not (root / INCOMPLETE_MARKER).exists()
 
 
 def test_bounded_retry_failure_and_incomplete_marker(tmp_path, monkeypatch):
@@ -53,7 +54,7 @@ def test_bounded_retry_failure_and_incomplete_marker(tmp_path, monkeypatch):
     with pytest.raises(generator.GenerationExhaustedError):
         generator.generate_dataset(root, config)
     report = json.loads((root / generator.REPORT_NAME).read_text())
-    assert (root / generator.INCOMPLETE_MARKER).exists()
+    assert (root / INCOMPLETE_MARKER).exists()
     assert not (root / 'dataset.json').exists()
     assert report['splits']['train']['attempts'] == 2
     assert report['splits']['train']['rejection_reasons'] == {'source_fit': 2}
@@ -70,7 +71,7 @@ def test_unexpected_error_is_not_rejected(tmp_path, monkeypatch):
     report = json.loads((root / generator.REPORT_NAME).read_text())
     assert report['splits']['train']['attempts'] == 1
     assert report['splits']['train']['rejections'] == 0
-    assert (root / generator.INCOMPLETE_MARKER).exists()
+    assert (root / INCOMPLETE_MARKER).exists()
 
 
 def test_retry_export_report_and_corruption(tmp_path, monkeypatch, record_v3):
@@ -181,3 +182,70 @@ def test_cross_split_identity_is_retried(tmp_path, monkeypatch, record_v3):
     assert summary['splits']['val']['rejection_reasons'] == {'cross_split_board': 1}
     report = validate_dataset(root, level='metadata')
     assert report['valid'] and not report['identities']['board']['cross_split_overlaps']
+
+
+def test_failure_report_error_preserves_original_and_initial_marker(tmp_path, monkeypatch):
+    original = RuntimeError('source failed')
+    def fail_source(**kwargs):
+        raise original
+    def fail_report(path, value):
+        if path.name == generator.REPORT_NAME:
+            raise RuntimeError('report failed')
+        raise AssertionError('unexpected write')
+    monkeypatch.setattr(generator, 'generate_source', fail_source)
+    monkeypatch.setattr(generator, '_write_json', fail_report)
+    config = _local_config(train=1, val=0)
+    root = tmp_path / 'failed-report'
+    with pytest.raises(RuntimeError) as error:
+        generator.generate_dataset(root, config)
+    assert error.value is original
+    assert any('report failed' in note for note in original.__notes__)
+    marker = json.loads((root / INCOMPLETE_MARKER).read_text())
+    assert marker['generation_config'] == json.loads(json.dumps(config.to_dict()))
+    assert marker['config_sha256'] == generator.config_fingerprint(config)
+    assert 'collected_manifest_records' not in marker
+
+
+def test_observation_publication_is_atomic_and_uses_shared_png(tmp_path, monkeypatch):
+    directory = tmp_path / '000000'
+    original = generator.export_png
+    calls = []
+    def export(image, path, **kwargs):
+        calls.append((path, kwargs))
+        assert not directory.exists()
+        return original(image, path, **kwargs)
+    monkeypatch.setattr(generator, 'export_png', export)
+    generator._write_observation(directory, Image.new('RGB', (2, 2)), {'value': 1}, 3)
+    assert calls[0][1] == {'encoder': 'pillow', 'compression': 3}
+    assert (directory / 'image.png').is_file() and (directory / 'annotation.json').is_file()
+    assert not (tmp_path / '.000000.pending').exists()
+    with Image.open(directory / 'image.png') as image:
+        assert image.mode == 'RGB'
+
+
+def test_failed_observation_write_does_not_publish_directory(tmp_path, monkeypatch):
+    directory = tmp_path / '000000'
+    def fail(*args, **kwargs):
+        raise OSError('encoding failed')
+    monkeypatch.setattr(generator, 'export_png', fail)
+    with pytest.raises(OSError, match='encoding failed'):
+        generator._write_observation(directory, Image.new('RGB', (1, 1)), {}, 1)
+    assert not directory.exists()
+    assert (tmp_path / '.000000.pending').is_dir()
+
+
+def test_same_split_repeated_identity_is_permitted(tmp_path, monkeypatch, record_v3):
+    _, original = record_v3
+    def sample(**kwargs):
+        return Image.new('RGB', (187, 187)), {}, kwargs
+    def annotation(image, annotations, provenance, *, split, sample_id, config_sha256, attempt):
+        result = deepcopy(original)
+        result.update(split=split, sample_id=sample_id, config_sha256=config_sha256)
+        result['provenance']['attempt'] = attempt
+        result['provenance']['attempt_seed'] = f"42:{split}:{int(sample_id)}:{attempt}:scene"
+        return result
+    monkeypatch.setattr(generator, 'generate_source', sample)
+    monkeypatch.setattr(generator, 'build_annotation', annotation)
+    summary = generator.generate_dataset(tmp_path / 'repeat', GenerationConfig(train=2, val=0, test=0, progress=False))
+    assert summary['splits']['train']['exported_boards'] == 2
+    assert summary['splits']['train']['rejections'] == 0

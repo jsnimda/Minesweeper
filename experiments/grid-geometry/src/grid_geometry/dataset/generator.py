@@ -8,9 +8,10 @@ import tempfile
 from time import perf_counter
 
 from synthetic_scenes.attempt_statistics import AttemptCounters, board_factors, summaries
-from synthetic_scenes.generation import (excluded_boards, export_directory, sample_attempt_seed, verify_split,
+from synthetic_scenes.generation import (excluded_boards, export_directory, indexed_tasks, publish_exclusion_snapshot, sample_attempt_seed, verify_split,
                                          worker_pool, write_json, write_jsonl_record)
 from synthetic_scenes.provenance import canonical_fingerprint, run_provenance
+from synthetic_scenes.png_encoding import export_png
 
 from ..phase.adaptive_recognition import AdaptiveSettings
 from ..phase.decoder import DecoderSettings
@@ -132,7 +133,7 @@ def _generate_one(task, *, config):
     record.update(sample_fractions(tile.size, geometry, config.transition_ratio,
                                    config.occupancy_target_mode))
     folder = Path(task['root']) / split
-    tile.save(folder / f'{sample_id}.png', compress_level=config.png_compression)
+    export_png(tile, folder / f'{sample_id}.png', encoder='pillow', compression=config.png_compression)
     write_json(folder / f'{sample_id}.json', record)
     return {'record': record, 'attempt_diagnostics': attempts}
 
@@ -173,9 +174,8 @@ def _export(root, config, *, started):
         with (root / 'manifest.jsonl').open('w', encoding='utf-8') as manifest:
             for split in ('train', 'val', 'test'):
                 count = getattr(config, split)
-                exclusion = Path(temporary) / f'{split}.json'
-                write_json(exclusion, sorted(all_ids))
-                tasks = ({'root': str(root), 'split': split, 'index': i, 'excluded_path': str(exclusion)} for i in range(count))
+                exclusion = publish_exclusion_snapshot(temporary, split, all_ids)
+                tasks = indexed_tasks(split, count, exclusion, root=str(root))
                 identities, retries, objectives = set(), Counter(), Counter()
                 attempt = AttemptCounters()
                 split_start = perf_counter()
