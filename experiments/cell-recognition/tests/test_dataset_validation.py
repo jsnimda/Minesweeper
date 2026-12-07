@@ -1,16 +1,16 @@
 from dataclasses import replace
+from copy import deepcopy
 import hashlib
 import json
 from shutil import copyfile
-from types import SimpleNamespace
 
 from PIL import Image
 import pytest
 
 from cell_recognition.dataset import validate_dataset
 from cell_recognition.dataset import loader
-from cell_recognition.dataset.generation_report import GenerationReport
-from cell_recognition.dataset.sampling_config import LegacySamplingConfig
+from cell_recognition.dataset.generation_report_next import GenerationReport
+from cell_recognition.dataset.generation_config import GenerationConfig
 from cell_recognition.dataset.schema import INCOMPLETE_MARKER, config_fingerprint, validate_manifest
 from cell_recognition.labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES
 
@@ -24,29 +24,31 @@ def _write(path, value):
 
 
 def _recorded_report(root, manifest):
-    """Construct an exporter sidecar from the test fixture, without rendering."""
-    report = GenerationReport(validate_manifest(manifest))
-    for directory in sorted((root / "train").iterdir()):
-        annotation = _read(directory / "annotation.json")
-        source, provenance = annotation["source"], annotation["provenance"]
-        request = SimpleNamespace(
-            **provenance, rows=source["rows"], columns=source["columns"], status=source["status"],
-            style=source["rendering"]["style"],
-        )
-        report.attempt("train", request)
-        report.accept("train", request, annotation)
-    return report.summary("complete", manifest["config_sha256"])
+    """Build a current report from accepted annotations and their attempt counts."""
+    config = validate_manifest(manifest)
+    report = GenerationReport(config, manifest["dataset_name"],
+                              manifest["provenance"]["generator_revision"], manifest["config_sha256"])
+    for split in ("train", "val", "test"):
+        for directory in sorted((root / split).iterdir()):
+            annotation = _read(directory / "annotation.json")
+            rejected = annotation["provenance"]["attempt"]
+            report.record(split, rejected + 1, {"source_fit": rejected} if rejected else {})
+            report.accept(split, annotation)
+    return report.summary("complete")
 
 
 def test_appearance_report_keeps_board_phases_separate(completed_dataset):
-    root, manifest, _, _ = completed_dataset
-    sidecar = _recorded_report(root, manifest)
-    groups = {(g['phase'], g['outcome'], g['unit']): g
-              for g in sidecar['appearance_statistics']['overall']['groups']}
-    assert groups['requested', 'accepted', 'board']['observations'] == 2
-    assert groups['resolved', 'accepted', 'board']['observations'] == 2
-    assert groups['capture', 'accepted', 'board']['observations'] == 2
-    assert ('sampled', 'attempted', 'board') not in groups
+    root, _, _, _ = completed_dataset
+    sidecar = _read(root / "generation_report.json")
+    distributions = sidecar["statistics"]["board_distributions"]
+    assert distributions["appearance_mode"] == {"mixed": 2}
+    assert distributions["style"] == {"microsoft": 2}
+    assert distributions["theme"] == {"default": 2}
+    assert distributions["logical_cell_size"] == {"18": 2}
+    assert distributions["fitted_cell_size"] == {"18": 2}
+    assert distributions["native_size"] == {"178x178": 1, "118x98": 1}
+    assert distributions["final_size"] == {"187x187": 1, "124x103": 1}
+    assert distributions["capture_resize_factor"] == {"1.050562": 2}
 
 
 @pytest.mark.parametrize("level, images, masks", [
@@ -69,7 +71,7 @@ def test_validation_levels_stream_only_requested_evidence(completed_dataset, mon
     monkeypatch.setattr(loader.BoardSample, "extract", extract_spy)
     result = validate_dataset(root, level=level, output_height=3, output_width=5)
     assert result["valid"] and not result["errors"]
-    assert result["schema_version"] == 2 and result["config_sha256"] == manifest["config_sha256"]
+    assert result["schema_version"] == 3 and result["config_sha256"] == manifest["config_sha256"]
     assert result["checks"]["annotations"] and result["checks"]["identities"]
     assert result["checks"]["images"] == bool(images) and result["checks"]["extraction"] == bool(masks)
     assert len(opened) == images and len(extracted) == masks
@@ -77,12 +79,21 @@ def test_validation_levels_stream_only_requested_evidence(completed_dataset, mon
     assert result["splits"]["train"]["annotations_validated"] == 2
     assert result["splits"]["train"]["images_validated"] == images
     assert result["splits"]["train"]["boards_extracted"] == masks
-    assert result["generation_report"]["status"] == "missing"
-    assert {item["stage"] for item in result["warnings"]} == {"coverage", "generation_report"}
+    assert result["generation_report"]["status"] == "matched"
+    assert {item["stage"] for item in result["warnings"]} == {"coverage"}
     supervision = result["statistics"]["supervision"]
     assert supervision["extraction"] == ({"masks_checked": 2, "valid": 111, "invalid": 0} if masks else None)
-    assert supervision["surface_ignored"] == 1
+    assert supervision["surface_ignored"] == 0
     json.dumps(result, allow_nan=False)
+
+
+def test_missing_generation_report_is_an_error(completed_dataset):
+    root = completed_dataset[0]
+    (root / "generation_report.json").unlink()
+    report = validate_dataset(root, level="metadata")
+    assert not report["valid"]
+    assert report["generation_report"]["status"] == "invalid"
+    assert any(item["stage"] == "generation_report" for item in report["errors"])
 
 
 def test_recomputes_supervision_context_and_strata(completed_dataset):
@@ -96,30 +107,36 @@ def test_recomputes_supervision_context_and_strata(completed_dataset):
     assert list(counts["surface"]["counts"]) == list(SURFACE_CLASSES)
     assert list(counts["content"]["counts"]) == list(CONTENT_CLASSES)
     assert counts["visible"]["counts"] == dict.fromkeys(VISIBLE_CLASSES, 0) | {
-        "five": 1, "flag": 1, "question_mark": 1, "hidden": 108,
+        "one": 1, "five": 1, "flag": 1, "question_mark": 1, "hidden": 107,
     }
-    assert counts["surface"]["counts"] == {"revealed": 1, "unrevealed": 109}
-    assert counts["surface_valid"] == counts["surface"]["denominator"] == 110
-    assert counts["surface"]["proportions"]["revealed"] == 1 / 110
-    assert counts["visible"]["proportions"]["hidden"] == 108 / 111
-    assert counts["content"]["counts"]["none"] == 108 and counts["content"]["denominator"] == 111
+    assert counts["visible"]["denominator"] == 111
+    assert counts["surface"]["counts"] == {"revealed": 2, "unrevealed": 109}
+    assert counts["surface_valid"] == counts["surface"]["denominator"] == 111
+    assert counts["surface_ignored"] == 0
+    assert counts["surface"]["proportions"]["revealed"] == 2 / 111
+    assert counts["visible"]["proportions"]["hidden"] == 107 / 111
+    assert counts["content"]["counts"] == dict.fromkeys(CONTENT_CLASSES, 0) | {
+        "none": 107, "one": 1, "five": 1, "flag": 1, "question_mark": 1,
+    }
+    assert counts["content"]["denominator"] == 111
     assert stats["visible_board_coverage"]["hidden"] == 2
     assert stats["visible_board_coverage"]["question_mark"] == 1
-    assert stats["visible_board_coverage"]["one"] == 0
+    assert stats["visible_board_coverage"]["one"] == 1
     assert stats["board_context"]["counts"] == {
-        "no_numbered_cells": 1, "both": 1, "only_revealed": 0,
-        "only_unrevealed": 1, "no_valid_surface": 0,
+        "no_numbered_cells": 0, "both": 2, "only_revealed": 0,
+        "only_unrevealed": 0, "no_valid_surface": 0,
     }
     context = stats["board_context"]["distributions"]
-    assert context["numbered_cells"] == {"0": 1, "1": 1}
-    assert context["revealed_surface_cells"] == {"0": 1, "1": 1}
-    assert context["unrevealed_surface_cells"] == {"79": 1, "30": 1}
+    assert context["numbered_cells"] == {"1": 2}
+    assert context["revealed_surface_cells"] == {"1": 2}
+    assert context["unrevealed_surface_cells"] == {"80": 1, "29": 1}
     assert stats["strata"]["style"]["microsoft"]["boards"] == 2
-    assert stats["strata"]["pitch_bin"]["2"]["cells"] == 111
-    assert stats["strata"]["status"]["new"]["visible_counts"]["hidden"] == 30
-    assert stats["strata"]["status"]["active"]["visible_board_coverage"]["hidden"] == 1
-    assert stats["board_distributions"]["observed_target"] == {"number_5": 1}
-    assert stats["board_distributions"]["visible_question_marks"] == {"0": 1, "1": 1}
+    assert stats["strata"]["status"]["active"]["visible_board_coverage"]["hidden"] == 2
+    assert stats["strata"]["appearance_policy"]["mixed"]["cells"] == 111
+    assert stats["board_distributions"]["board_branch"] == {"beginner": 1, "variable": 1}
+    assert stats["board_distributions"]["mine_count"] == {"16": 1, "6": 1}
+    assert stats["board_distributions"]["requested_progress"] == {"[80%,90%)": 2}
+    assert stats["board_distributions"]["realized_progress"] == {"[0%,10%)": 2}
     assert sum(stats["realized_pitch_xy_px_rounded_6dp"].values()) == 2
     assert report["splits"]["val"]["statistics"]["supervision"]["surface"]["proportions"]["revealed"] is None
 
@@ -215,12 +232,16 @@ def test_extraction_failure_is_reported_per_board(completed_dataset, monkeypatch
 
 
 def test_within_split_observation_duplicates_are_allowed(completed_dataset):
-    root, _, first, _ = completed_dataset
+    root, manifest, first, _ = completed_dataset
     train = root / "train"
-    _write(train / "000001" / "annotation.json", first | {"sample_id": "000001"})
+    duplicate = deepcopy(first)
+    duplicate["sample_id"] = "000001"
+    duplicate["provenance"]["attempt_seed"] = f"{manifest['generation_config']['seed']}:train:1:0:scene"
+    _write(train / "000001" / "annotation.json", duplicate)
     copyfile(train / "000000" / "image.png", train / "000001" / "image.png")
+    _write(root / "generation_report.json", _recorded_report(root, manifest))
     report = validate_dataset(root)
-    assert report["valid"]
+    assert report["valid"] and report["generation_report"]["status"] == "matched"
     for kind, key in (("board", "board_id"), ("game_state", "game_state_id")):
         identities = report["identities"][kind]
         assert identities["unique"] == identities["unique_by_split"]["train"] == 1
@@ -228,20 +249,30 @@ def test_within_split_observation_duplicates_are_allowed(completed_dataset):
     assert report["statistics"]["visible_board_coverage"]["five"] == 2
 
 
-def test_cross_split_board_and_game_state_overlaps_are_integrity_errors(completed_dataset, historical_config):
+def test_cross_split_board_and_game_state_overlaps_are_integrity_errors(completed_dataset):
     root, manifest, first, _ = completed_dataset
-    config = replace(historical_config, train=1, val=1, test=0)
+    config = replace(GenerationConfig.from_dict(manifest["generation_config"]), train=1, val=1, test=0)
     digest = config_fingerprint(config)
-    manifest.update(sampling_config=config.to_dict(), config_sha256=digest)
+    manifest.update(generation_config=config.to_dict(), config_sha256=digest)
     _write(root / "dataset.json", manifest)
     train, val = root / "train" / "000000", root / "val" / "000000"
     (root / "train" / "000001").rename(val)
     first = first | {"config_sha256": digest}
     _write(train / "annotation.json", first)
-    _write(val / "annotation.json", first | {"split": "val"})
+    validation = deepcopy(first)
+    validation["split"] = "val"
+    validation["provenance"]["attempt_seed"] = f"{config.seed}:val:0:0:scene"
+    _write(val / "annotation.json", validation)
     copyfile(train / "image.png", val / "image.png")
+    sidecar = _recorded_report(root, manifest)
+    sidecar["identities"]["cross_split_isolated"] = False
+    _write(root / "generation_report.json", sidecar)
     report = validate_dataset(root)
     assert not report["valid"]
+    assert report["generation_report"]["status"] == "matched"
+    assert report["splits"]["train"]["annotations_validated"] == 1
+    assert report["splits"]["val"]["annotations_validated"] == 1
+    assert {issue["stage"] for issue in report["errors"]} == {"identities"}
     for kind, key in (("board", "board_id"), ("game_state", "game_state_id")):
         assert report["identities"][kind]["cross_split_overlaps"] == {
             first["source"][key]: {"train": ["000000"], "val": ["000000"]},
@@ -249,11 +280,18 @@ def test_cross_split_board_and_game_state_overlaps_are_integrity_errors(complete
     assert len([issue for issue in report["errors"] if issue["stage"] == "identities"]) == 2
 
 
-def test_generation_report_agreement_is_read_only_and_attempts_remain_unverified(completed_dataset):
+def test_generation_report_accounting_is_checked_and_validation_is_read_only(completed_dataset):
     root, manifest, _, _ = completed_dataset
+    path = root / "train" / "000000" / "annotation.json"
+    annotation = _read(path)
+    annotation["provenance"]["attempt"] = 1
+    annotation["provenance"]["attempt_seed"] = f"{manifest['generation_config']['seed']}:train:0:1:scene"
+    _write(path, annotation)
     sidecar = _recorded_report(root, manifest)
-    sidecar["totals"]["attempts"] = 999
     _write(root / "generation_report.json", sidecar)
+    assert sidecar["splits"]["train"]["attempts"] == sidecar["totals"]["attempts"] == 3
+    assert sidecar["splits"]["train"]["rejections"] == sidecar["totals"]["rejections"] == 1
+    assert sidecar["splits"]["train"]["rejection_reasons"] == {"source_fit": 1}
 
     def snapshot():
         return {path.relative_to(root): hashlib.sha256(path.read_bytes()).hexdigest()
@@ -261,46 +299,44 @@ def test_generation_report_agreement_is_read_only_and_attempts_remain_unverified
 
     before = snapshot()
     report = validate_dataset(root, level="extraction", output_height=2, output_width=2)
-    assert report["valid"] and report["generation_report"]["status"] == "matched"
-    assert "attempts" in report["generation_report"]["not_reconstructible"]
-    assert "totals.attempts" not in report["generation_report"]["compared_fields"]
+    comparison = report["generation_report"]
+    assert report["valid"] and comparison["status"] == "matched"
+    assert comparison["not_reconstructible"] == ["individual rejection reasons", "elapsed generation time"]
+    assert {"splits.train.attempts", "splits.train.rejections", "totals.attempts", "totals.rejections"} <= set(comparison["compared_fields"])
     assert snapshot() == before
 
+    sidecar["totals"]["attempts"] += 1
+    _write(root / "generation_report.json", sidecar)
+    invalid = validate_dataset(root, level="metadata")
+    assert not invalid["valid"] and invalid["generation_report"]["status"] == "mismatch"
+    assert "totals.attempts" in {item["field"] for item in invalid["generation_report"]["mismatches"]}
 
-def test_generation_report_mismatch_is_error_and_partial_scan_skips_missing_counts(completed_dataset):
-    root, manifest, _, _ = completed_dataset
-    sidecar = _recorded_report(root, manifest)
-    sidecar["splits"]["train"]["cell_counts"]["visible"]["hidden"] = 1
+    sidecar["totals"]["attempts"] -= 1
+    sidecar["splits"]["train"]["rejection_reasons"] = {"source_fit": 2}
+    _write(root / "generation_report.json", sidecar)
+    invalid = validate_dataset(root, level="metadata")
+    assert not invalid["valid"] and invalid["generation_report"]["status"] == "mismatch"
+    assert any("rejection accounting" in issue["message"] for issue in invalid["errors"])
+
+
+def test_generation_report_statistics_mismatch_is_error(completed_dataset):
+    root = completed_dataset[0]
+    sidecar = _read(root / "generation_report.json")
+    sidecar["splits"]["train"]["statistics"]["supervision"]["visible"]["counts"]["hidden"] = 1
     _write(root / "generation_report.json", sidecar)
     report = validate_dataset(root, level="metadata")
     comparison = report["generation_report"]
     assert not report["valid"] and comparison["status"] == "mismatch"
-    assert [item["field"] for item in comparison["mismatches"]] == ["splits.train.cell_counts"]
+    assert [item["field"] for item in comparison["mismatches"]] == ["splits.train.statistics"]
+
+
+def test_partial_annotation_scan_does_not_compare_unavailable_statistics(completed_dataset):
+    root = completed_dataset[0]
     (root / "train" / "000000" / "annotation.json").unlink()
     report = validate_dataset(root, level="metadata")
-    assert not report["valid"] and report["generation_report"]["status"] == "partial"
-    assert report["generation_report"]["skipped_splits"] == ["train"]
-
-
-def test_pre_strong_schema_v1_manifest_and_report_keep_original_fingerprint(completed_dataset):
-    root, manifest, _, _ = completed_dataset
-    snapshot = LegacySamplingConfig(train=2, val=0, test=0,
-        appearance_weights=dict(faithful=.50, moderate=.50, strong=0.0)).to_dict()
-    del snapshot["strong_palette"]
-    snapshot["appearance_weights"] = dict(faithful=.50, moderate=.50, strong=0.0)
-    payload = json.dumps(snapshot, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
-    manifest.update(schema_version=1, sampling_config=snapshot, config_sha256=digest)
-    _write(root / "dataset.json", manifest)
-    for path in (root / "train").glob("*/annotation.json"):
-        annotation = _read(path)
-        annotation.update(schema_version=1, config_sha256=digest)
-        annotation['provenance']['appearance_policy'] = 'moderate'
-        del annotation['provenance']['requested_appearance']
-        _write(path, annotation)
-    sidecar = _recorded_report(root, manifest)
-    _write(root / "generation_report.json", sidecar)
-    report = validate_dataset(root)
-    assert report["valid"] and report["schema_version"] == 1 and report["config_sha256"] == digest
-    assert report["generation_report"]["status"] == "matched"
-    assert report["statistics"]["strata"]["palette_relationship"] == {}
+    comparison = report["generation_report"]
+    assert not report["valid"] and comparison["status"] == "partial"
+    assert not comparison["mismatches"]
+    assert "splits.train.statistics" not in comparison["compared_fields"]
+    assert "statistics" not in comparison["compared_fields"]
+    assert "splits.val.statistics" in comparison["compared_fields"]

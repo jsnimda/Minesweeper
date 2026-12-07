@@ -3,6 +3,8 @@ from dataclasses import replace
 
 import pytest
 
+from legacy_fixtures import historical_config
+
 from cell_recognition.dataset.sampling_config import (
     LegacySamplingConfig, SamplingConfig, SourceLimits, StrongPaletteConfig,
 )

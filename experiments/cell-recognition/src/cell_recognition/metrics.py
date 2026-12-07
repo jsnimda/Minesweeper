@@ -9,7 +9,7 @@ import torch
 from torch import Tensor
 
 from .data import PackedBoardBatch
-from .dataset.generation_report import _progress_bin
+from .dataset.statistics import _progress_bin
 from .dataset.loader import BoardMetadata
 from .labels import VISIBLE_CLASSES
 

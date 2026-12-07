@@ -7,47 +7,13 @@ import sys
 from PIL import Image
 import pytest
 
-from cell_recognition.dataset.generation_config import GenerationConfig
 from cell_recognition.dataset.loader import BoardDataset
-from cell_recognition.dataset.schema import config_fingerprint, validate_annotation, validate_manifest
+from cell_recognition.dataset.schema import (
+    config_fingerprint, validate_annotation, validate_manifest,
+)
 from cell_recognition.dataset.schema_v3 import SavedGenerationConfig, build_annotation
 from cell_recognition.labels import encode_cell_targets
 
-
-@pytest.fixture
-def record_v3(records):
-    manifest, old = deepcopy(records)
-    config = GenerationConfig(train=1, val=0, test=0)
-    digest = config_fingerprint(config)
-    manifest.update(schema_version=3, generation_config=config.to_dict(), config_sha256=digest)
-    manifest['provenance']['generator_revision'] = 'cell-recognition-board-export-v4'
-    del manifest['sampling_config']
-    old_source = old['source']
-    board = {key: deepcopy(old_source[key]) for key in ('board_id', 'game_state_id', 'status', 'rows', 'columns', 'x_edges', 'y_edges', 'cell_states', 'opened_surfaces')}
-    rendering = old_source['rendering']
-    board.update(renderer=rendering['renderer'], style=rendering['style'], theme=rendering['theme'],
-                 generation_mode='balanced', style_parameters=deepcopy(rendering['style_parameters']),
-                 boxes={'grid': [0, 0, 187, 187]})
-    game = {'rows': 9, 'columns': 9, 'mine_count': 16, 'status': 'active', 'progress': .8,
-            'elapsed_seconds': 7, 'generation_mode': 'balanced', 'seed': 12,
-            'appearance': {'style': 'microsoft', 'theme': 'default', 'cell_size': 18, 'zoom': 1.}}
-    scene = {'mode': 'grid', 'seed': 11, 'layout_seed': 13,
-             'windows': [{'type': 'minesweeper', 'content': game}]}
-    factor = 187 / 178
-    capture = {'resize_factor': factor, 'brightness': 1., 'contrast': 1., 'blur': 0.,
-               'jpeg_quality': None, 'resampling': 'LANCZOS'}
-    sampling = {'games': [{'board': {'branch': 'beginner', 'rows': 9, 'columns': 9, 'mine_count': 16,
-                                    'aspect_ratio': None, 'cell_size_category': 'small', 'cell_size': 18},
-                           'gameplay_category': 'mid', 'generation_mode': 'balanced',
-                           'appearance': {'appearance_mode': 'mixed'}}], 'capture': capture}
-    provenance = {'attempt_seed': '42:train:0:0:scene', 'requested_scene': scene,
-                  'fitted_scene': scene, 'resolved_scene': scene | {'layout': [{'index': 0, 'cell_size': 18, 'content_size': [178, 178]}]},
-                  'sampling': sampling, 'capture_transform': capture | {'actual_scale': [factor, factor]},
-                  'native_size': [178, 178], 'final_pitch': [20 * factor, 20 * factor],
-                  'requested_progress': .8, 'realized_progress': 1/65}
-    annotation = build_annotation(Image.new('RGB', (187, 187)), {'boards': [board]}, provenance,
-                                  split='train', sample_id='000000', config_sha256=digest, attempt=0)
-    return json.loads(json.dumps(manifest)), json.loads(json.dumps(annotation))
 
 
 def test_schema3_roundtrip_and_progress_undershoot(record_v3):

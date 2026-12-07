@@ -1,4 +1,5 @@
 from dataclasses import replace
+from copy import deepcopy
 import json
 import struct
 import zlib
@@ -9,7 +10,7 @@ import pytest
 
 from cell_recognition import extract_cells
 from cell_recognition.dataset import BoardDataset, loader
-from cell_recognition.dataset.schema import INCOMPLETE_MARKER
+from cell_recognition.dataset.schema import INCOMPLETE_MARKER, validate_annotation
 
 
 def _write_json(path, record):
@@ -107,7 +108,7 @@ def test_shared_extraction_and_flattening_keep_images_targets_and_indices_aligne
         np.testing.assert_array_equal(getattr(flat, name), grid.ravel())
         assert np.shares_memory(getattr(flat, name), grid)
     assert flat.extraction_valid.all() and np.shares_memory(flat.extraction_valid, cells.valid)
-    assert flat.visible[1] == 10 and flat.surface[1] == -1 and not flat.surface_valid[1]
+    assert flat.visible[1] == 10 and flat.surface[1] == 0 and flat.surface_valid[1]
     np.testing.assert_array_equal(flat.visible[:3], [5, 10, 14])
 
 
@@ -177,8 +178,14 @@ def test_missing_or_extra_sample_directories_are_reported(completed_dataset):
     ("sample_id", "000001", "annotation identity does not match"),
 ])
 def test_annotation_identity_and_manifest_consistency_checked_at_access(completed_dataset, key, value, message):
-    root, _, first, _ = completed_dataset
-    _write_json(root / "train" / "000000" / "annotation.json", first | {key: value})
+    root, manifest, first, _ = completed_dataset
+    annotation = deepcopy(first)
+    annotation[key] = value
+    if key == "sample_id":
+        seed = manifest["generation_config"]["seed"]
+        annotation["provenance"]["attempt_seed"] = f"{seed}:train:{int(value)}:0:scene"
+        validate_annotation(annotation, manifest=manifest)
+    _write_json(root / "train" / "000000" / "annotation.json", annotation)
     dataset = BoardDataset(root, "train")
     assert dataset[1].metadata.sample_id == "000001"
     with pytest.raises(ValueError, match=message):

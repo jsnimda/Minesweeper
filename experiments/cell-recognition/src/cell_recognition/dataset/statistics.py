@@ -5,9 +5,13 @@ from collections import Counter, defaultdict
 import numpy as np
 
 from ..labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES
-from .generation_report import _progress_bin
 from .loader import BoardMetadata
 from .schema import source_pitch
+
+
+def _progress_bin(value):
+    lower = int(value * 10) * 10
+    return "100%" if lower == 100 else f"[{lower}%,{lower + 10}%)"
 
 
 def _counts(values, classes):

@@ -13,7 +13,6 @@ from cell_recognition.dataset import generator
 from cell_recognition.dataset.generation_config import GenerationConfig
 from cell_recognition.dataset.schema import INCOMPLETE_MARKER
 from synthetic_scenes.source_rejection import SourceRejected
-from test_schema_v3 import record_v3
 
 
 def _local_config(**overrides):

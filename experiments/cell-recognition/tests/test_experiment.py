@@ -13,7 +13,7 @@ from cell_recognition.checkpoints import load_model_from_checkpoint, read_checkp
 from cell_recognition.config import TrainingConfig, load_config
 from cell_recognition.data import TorchBoardDataset
 from cell_recognition.dataset import BoardDataset
-from cell_recognition.dataset.sampling_config import SamplingConfig
+from cell_recognition.dataset.generation_config import GenerationConfig
 from cell_recognition.dataset.schema import config_fingerprint
 from cell_recognition.experiment import run_experiment
 from cell_recognition.models import IndependentCellCNN
@@ -30,16 +30,16 @@ def _write(path, data):
 
 
 @pytest.fixture
-def experiment_config(completed_dataset, historical_config):
+def experiment_config(completed_dataset):
     # Reuse validated fixture boards and give this test run a separate validation split.
     root, manifest, _, _ = completed_dataset
     source = root / "source"
     source.mkdir()
     for name in ("train", "val", "test"):
         (root / name).rename(source / name)
-    config = replace(historical_config, train=2, val=1, test=0)
+    config = replace(GenerationConfig.from_dict(manifest["generation_config"]), train=2, val=1, test=0)
     fingerprint = config_fingerprint(config)
-    manifest.update(sampling_config=config.to_dict(), config_sha256=fingerprint)
+    manifest.update(generation_config=config.to_dict(), config_sha256=fingerprint)
     _write(source / "dataset.json", manifest)
     for annotation in (source / "train").glob("*/annotation.json"):
         data = _read(annotation)
@@ -50,6 +50,7 @@ def experiment_config(completed_dataset, historical_config):
     validation.mkdir()
     data = _read(example / "annotation.json")
     data.update(split="val", sample_id="000000")
+    data["provenance"]["attempt_seed"] = f"{config.seed}:val:0:0:scene"
     data["source"].update(board_id="board-" + "e" * 64, game_state_id="state-" + "f" * 64)
     _write(validation / "annotation.json", data)
     copyfile(example / "image.png", validation / "image.png")
@@ -147,9 +148,9 @@ def test_resume_rejects_config_dataset_and_inventory_changes(experiment_config):
 
     manifest = Path(config.dataset_root) / "dataset.json"
     data = _read(manifest)
-    sampling = SamplingConfig.from_dict(data["sampling_config"])
+    sampling = GenerationConfig.from_dict(data["generation_config"])
     modified = replace(sampling, seed=sampling.seed + 1)
-    _write(manifest, {**data, "sampling_config": modified.to_dict(), "config_sha256": config_fingerprint(modified)})
+    _write(manifest, {**data, "generation_config": modified.to_dict(), "config_sha256": config_fingerprint(modified)})
     with pytest.raises(ValueError, match="Dataset configuration fingerprint differs"):
         run_experiment(config, resume=True, progress=None)
 

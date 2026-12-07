@@ -7,7 +7,7 @@ from torch.utils.data import DataLoader
 
 from cell_recognition.data import TorchBoardDataset, collate_boards, rgb_cells_to_tensor
 from cell_recognition.dataset import BoardDataset, loader
-from cell_recognition.labels import SURFACE_IGNORE_INDEX, VISIBLE_CLASSES
+from cell_recognition.labels import VISIBLE_CLASSES
 from cell_recognition.models import IndependentCellCNN
 
 
@@ -65,11 +65,11 @@ def test_adapter_loads_and_extracts_only_the_requested_board(completed_dataset, 
         target = getattr(board, name)
         assert target.dtype == torch.int64
         torch.testing.assert_close(target, torch.tensor(getattr(board.metadata, name).ravel(), dtype=torch.int64))
-    assert board.surface[1].item() == SURFACE_IGNORE_INDEX
+    assert board.surface[1].item() == 0
     assert board.visible[1].item() == 10
     assert board.content[1].item() == 9
     assert board.surface_valid.dtype == board.extraction_valid.dtype == torch.bool
-    assert not board.surface_valid[1] and board.extraction_valid.all()
+    assert board.surface_valid[1] and board.extraction_valid.all()
 
     dataset[0]
     assert loaded == ["000000", "000000"]

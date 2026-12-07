@@ -3,6 +3,8 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
+from legacy_fixtures import historical_config
+
 from cell_recognition.dataset.sampling_config import LegacySamplingConfig, SamplingConfig
 from cell_recognition.dataset.schema import config_fingerprint
 from synthetic_scenes.provenance import canonical_fingerprint

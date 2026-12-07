@@ -1,79 +1,75 @@
 from copy import deepcopy
-from dataclasses import replace
-from pathlib import Path
 import json
+from types import SimpleNamespace
 
 import numpy as np
 from PIL import Image
 import pytest
 
-from cell_recognition.dataset.sampling_config import SamplingConfig
-from cell_recognition.dataset.schema import EVALUATION_POLICY, LEGACY_EXPORT_SCHEMA_VERSION, config_fingerprint, label_contract
+from cell_recognition.dataset.generation_config import GenerationConfig
+from cell_recognition.dataset.generation_report_next import GenerationReport
+from cell_recognition.dataset.schema import (
+    EVALUATION_POLICY, SCHEMA3_GENERATOR_REVISION, SCHEMA_VERSION,
+    config_fingerprint, label_contract,
+)
+from cell_recognition.dataset.schema_v3 import build_annotation
 from cell_recognition.labels import encode_cell_targets
 
 
 @pytest.fixture
-def historical_config():
-    """Schema 2 policy saved by the historical smoke_shared_v2 dataset."""
-    path = Path(__file__).parent / "fixtures" / "schema2_sampling.json"
-    return SamplingConfig.from_dict(json.loads(path.read_text(encoding="utf-8")))
-
-
-@pytest.fixture
-def records(set_targets, historical_config):
-    config = historical_config
+def record_v3():
+    config = GenerationConfig(train=1, val=0, test=0)
     digest = config_fingerprint(config)
     manifest = {
-        "schema_version": LEGACY_EXPORT_SCHEMA_VERSION,
-        "dataset_name": "smoke",
-        "evaluation_policy": EVALUATION_POLICY,
-        "labels": label_contract(),
-        "sampling_config": config.to_dict(),
-        "config_sha256": digest,
-        "provenance": {
-            "generator_revision": "generator-1", "renderer_revision": "renderer-1",
-            "source_revision": "commit-id", "environment": {"python": "3.13.18"},
-        },
+        "schema_version": SCHEMA_VERSION, "dataset_name": "smoke",
+        "evaluation_policy": EVALUATION_POLICY, "labels": label_contract(),
+        "generation_config": config.to_dict(), "config_sha256": digest,
+        "provenance": {"generator_revision": SCHEMA3_GENERATOR_REVISION,
+                       "renderer_revision": "renderer-1", "source_revision": "commit-id",
+                       "environment": {"python": "3.13.18"}},
     }
     states = [[9] * 9 for _ in range(9)]
     states[0][:3] = [5, 10, 14]
     opened = [[False] * 9 for _ in range(9)]
     opened[0][0] = True
     edges = [0] + [(index * 20 - 1) * 187 / 178 for index in range(1, 9)] + [187]
-    annotation = {
-        "schema_version": LEGACY_EXPORT_SCHEMA_VERSION,
-        "split": "train",
-        "sample_id": "000000",
-        "config_sha256": digest,
-        "source": {
-            "board_id": "board-" + "a" * 64, "game_state_id": "state-" + "b" * 64,
-            "status": "active", "rows": 9, "columns": 9, "image_size": [187, 187],
-            "x_edges": edges.copy(), "y_edges": edges.copy(), "cell_states": states,
-            "opened_surfaces": opened,
-            "rendering": {
-                "style": "microsoft", "theme": "default", "renderer": "microsoft_hd",
-                "mode": "grid", "native_size": [178, 178],
-                "style_parameters": {
-                    "pitch": 20, "pitch_x": 20, "pitch_y": 20, "gap": 2,
-                    "cell_size": 18, "base_cell_size": 18, "cell_width": 18, "cell_height": 18,
-                    "zoom": 1.0, "font_family": "Arial", "font_scale": .72, "bold": True,
-                    "mine_variant": "classic", "digit_palette": ["#012345"] * 8,
-                },
-            },
-        },
-        "provenance": {
-            "sample_seed": 111, "game_seed": 222, "scene_seed": 333, "appearance_seed": 444,
-            "board_category": "beginner", "pitch_bin": 2, "requested_pitch": 21,
-            "appearance_policy": "shared", "progress_category": "middle",
-            "requested_appearance": {"style": "microsoft", "theme": "default", "cell_size": 18, "zoom": 1.0},
-            "requested_progress": .20, "realized_progress": 1 / 71, "mine_count": 10,
-            "elapsed_seconds": 7, "generation_mode": "targeted", "target_category": "number_5",
-            "target_position": [0, 0], "target_observed": True,
-            "requested_question_marks": 1, "visible_question_marks": 1,
+    board = {
+        "board_id": "board-" + "a" * 64, "game_state_id": "state-" + "b" * 64,
+        "status": "active", "rows": 9, "columns": 9, "x_edges": edges, "y_edges": edges.copy(),
+        "cell_states": states, "opened_surfaces": opened,
+        "renderer": "microsoft_hd", "style": "microsoft", "theme": "default",
+        "generation_mode": "balanced", "boxes": {"grid": [0, 0, 187, 187]},
+        "style_parameters": {
+            "pitch": 20, "pitch_x": 20, "pitch_y": 20, "gap": 2, "cell_size": 18,
+            "base_cell_size": 18, "cell_width": 18, "cell_height": 18, "zoom": 1.,
+            "font_family": "Arial", "font_scale": .72, "bold": True,
+            "mine_variant": "classic", "digit_palette": ["#012345"] * 8,
         },
     }
-    set_targets(annotation)
-    return manifest, annotation
+    game = {"rows": 9, "columns": 9, "mine_count": 16, "status": "active", "progress": .8,
+            "elapsed_seconds": 7, "generation_mode": "balanced", "seed": 12,
+            "appearance": {"style": "microsoft", "theme": "default", "cell_size": 18, "zoom": 1.}}
+    scene = {"mode": "grid", "seed": 11, "layout_seed": 13,
+             "windows": [{"type": "minesweeper", "content": game}]}
+    factor = 187 / 178
+    capture = {"resize_factor": factor, "brightness": 1., "contrast": 1., "blur": 0.,
+               "jpeg_quality": None, "resampling": "LANCZOS"}
+    sampling = {"games": [{"board": {"branch": "beginner", "rows": 9, "columns": 9, "mine_count": 16,
+                                    "aspect_ratio": None, "cell_size_category": "small", "cell_size": 18},
+                           "gameplay_category": "mid", "generation_mode": "balanced",
+                           "appearance": {"appearance_mode": "mixed"}}], "capture": capture}
+    provenance = {"attempt_seed": f"{config.seed}:train:0:0:scene", "requested_scene": scene,
+                  "fitted_scene": scene, "resolved_scene": scene | {"layout": [{"index": 0, "cell_size": 18, "content_size": [178, 178]}]},
+                  "sampling": sampling, "capture_transform": capture | {"actual_scale": [factor, factor]},
+                  "native_size": [178, 178], "final_pitch": [20 * factor, 20 * factor],
+                  "requested_progress": .8, "realized_progress": 1/65}
+    annotation = build_annotation(SimpleNamespace(size=(187, 187)), {"boards": [board]}, provenance,
+                                  split="train", sample_id="000000", config_sha256=digest, attempt=0)
+    return json.loads(json.dumps(manifest)), json.loads(json.dumps(annotation))
+
+@pytest.fixture
+def records(record_v3):
+    return deepcopy(record_v3)
 
 
 @pytest.fixture
@@ -87,45 +83,76 @@ def set_targets():
 
 
 @pytest.fixture
-def completed_dataset(tmp_path, records, set_targets, historical_config):
+def completed_dataset(tmp_path, records):
+    """Write two deterministic schema-3 boards and a matching report."""
     manifest, first = records
-    config = replace(historical_config, train=2, val=0, test=0)
+    config = GenerationConfig(train=2, val=0, test=0)
     digest = config_fingerprint(config)
-    manifest.update(sampling_config=config.to_dict(), config_sha256=digest)
+    manifest.update(generation_config=config.to_dict(), config_sha256=digest)
     first["config_sha256"] = digest
-    first["source"]["opened_surfaces"] = None
-    set_targets(first)
 
-    second = deepcopy(first)
-    second["sample_id"] = "000001"
-    second["source"].update(
-        board_id="board-" + "c" * 64, game_state_id="state-" + "d" * 64,
-        status="new", rows=5, columns=6, image_size=[118, 98],
-        x_edges=[0, 19, 39, 59, 79, 99, 118], y_edges=[0, 19, 39, 59, 79, 98],
-        cell_states=[[9] * 6 for _ in range(5)], opened_surfaces=[[False] * 6 for _ in range(5)],
-    )
-    second["source"]["rendering"]["native_size"] = [118, 98]
-    second["provenance"].update(
-        board_category="random_small", requested_pitch=20, progress_category=None,
-        requested_progress=0, realized_progress=0, mine_count=4, elapsed_seconds=0,
-        generation_mode="normal", target_category=None, target_position=None, target_observed=None,
-        requested_question_marks=0, visible_question_marks=0,
-    )
-    set_targets(second)
+    rows, columns, mines = 5, 6, 6
+    native_width, native_height = 118, 98
+    factor = 187 / 178
+    width, height = round(native_width * factor), round(native_height * factor)
+    x_scale, y_scale = width / native_width, height / native_height
+    states = [[9] * columns for _ in range(rows)]
+    states[0][0] = 1
+    opened = [[False] * columns for _ in range(rows)]
+    opened[0][0] = True
+    params = deepcopy(first["source"]["rendering"]["style_parameters"])
+    board = {
+        "board_id": "board-" + "c" * 64, "game_state_id": "state-" + "d" * 64,
+        "status": "active", "rows": rows, "columns": columns,
+        "x_edges": [0., *[(index * 20 - 1) * x_scale for index in range(1, columns)], float(width)],
+        "y_edges": [0., *[(index * 20 - 1) * y_scale for index in range(1, rows)], float(height)],
+        "cell_states": states, "opened_surfaces": opened,
+        "renderer": "microsoft_hd", "style": "microsoft", "theme": "default",
+        "generation_mode": "balanced", "style_parameters": params,
+        "boxes": {"grid": [0, 0, width, height]},
+    }
+    game = {"rows": rows, "columns": columns, "mine_count": mines, "status": "active",
+            "progress": .8, "elapsed_seconds": 7, "generation_mode": "balanced", "seed": 22,
+            "appearance": {"style": "microsoft", "theme": "default", "cell_size": 18, "zoom": 1.}}
+    scene = {"mode": "grid", "seed": 21, "layout_seed": 23,
+             "windows": [{"type": "minesweeper", "content": game}]}
+    capture = {"resize_factor": factor, "brightness": 1., "contrast": 1., "blur": 0.,
+               "jpeg_quality": None, "resampling": "LANCZOS"}
+    sampling = {"games": [{"board": {"branch": "variable", "rows": rows, "columns": columns,
+                                    "mine_count": mines, "aspect_ratio": 1.2,
+                                    "cell_size_category": "small", "cell_size": 18},
+                           "gameplay_category": "mid", "generation_mode": "balanced",
+                           "appearance": {"appearance_mode": "mixed"}}], "capture": capture}
+    provenance = {"attempt_seed": f"{config.seed}:train:1:0:scene",
+                  "requested_scene": scene, "fitted_scene": scene,
+                  "resolved_scene": scene | {"layout": [{"index": 0, "cell_size": 18,
+                                                         "content_size": [native_width, native_height]}]},
+                  "sampling": sampling, "capture_transform": capture | {"actual_scale": [x_scale, y_scale]},
+                  "native_size": [native_width, native_height], "final_pitch": [20 * x_scale, 20 * y_scale],
+                  "requested_progress": .8, "realized_progress": 1 / (rows * columns - mines)}
+    second = build_annotation(SimpleNamespace(size=(width, height)), {"boards": [board]}, provenance,
+                              split="train", sample_id="000001", config_sha256=digest, attempt=0)
 
     for split in ("train", "val", "test"):
         (tmp_path / split).mkdir()
     (tmp_path / "dataset.json").write_text(json.dumps(manifest), encoding="utf-8")
     images = {}
-    # Use reverse creation order to exercise deterministic discovery.
     for annotation in (second, first):
         sample_id = annotation["sample_id"]
         sample = tmp_path / "train" / sample_id
         sample.mkdir()
-        width, height = annotation["source"]["image_size"]
-        samples = np.arange(width * height * 3, dtype=np.uint32)
-        rgb = ((samples * 7 + int(sample_id)) % 256).astype(np.uint8).reshape(height, width, 3)
+        image_width, image_height = annotation["source"]["image_size"]
+        pixels = np.arange(image_width * image_height * 3, dtype=np.uint32)
+        rgb = ((pixels * 7 + int(sample_id)) % 256).astype(np.uint8).reshape(image_height, image_width, 3)
         Image.fromarray(rgb).save(sample / "image.png", format="PNG")
         (sample / "annotation.json").write_text(json.dumps(annotation), encoding="utf-8")
         images[sample_id] = rgb
+
+    report = GenerationReport(config, manifest["dataset_name"], SCHEMA3_GENERATOR_REVISION, digest)
+    for annotation in (first, second):
+        report.record("train", 1, {})
+        report.accept("train", annotation)
+    sidecar = report.summary("complete")
+    sidecar["totals"].update(duration_seconds=0., boards_per_second=0.)
+    (tmp_path / "generation_report.json").write_text(json.dumps(sidecar), encoding="utf-8")
     return tmp_path, manifest, first, images

@@ -1,9 +1,7 @@
-from dataclasses import replace
 import json
 
 import pytest
 
-from cell_recognition.dataset.sampling_config import SourceLimits
 from cell_recognition.dataset.schema import config_fingerprint, validate_annotation, validate_manifest
 
 
@@ -19,77 +17,89 @@ def test_versioned_contract_and_fractional_annotation_round_trip(records):
 
 def test_shared_symbol_only_palette_is_valid_in_saved_annotations(records):
     manifest, annotation = records
+    override = {"mine_body": "#123456"}
     parameters = annotation['source']['rendering']['style_parameters']
-    parameters['palette_override'] = {'mine_body': '#123456'}
-    parameters['effective_palette'] = {'surfaces': None, 'symbol_overrides': {'mine_body': '#123456'},
+    parameters["palette_override"] = override.copy()
+    parameters["effective_palette"] = {"surfaces": None, "symbol_overrides": override.copy(),
                                        'question_mark': parameters['digit_palette'][6]}
-    annotation['provenance']['requested_appearance']['palette_override'] = {'mine_body': '#123456'}
-    restored = json.loads(json.dumps(annotation))
-    validate_annotation(restored, manifest=manifest)
+    for name in ("requested_scene", "fitted_scene", "resolved_scene"):
+        annotation["provenance"][name]["windows"][0]["content"]["appearance"]["palette_override"] = override.copy()
+    validate_annotation(json.loads(json.dumps(annotation)), manifest=manifest)
 
 
 @pytest.mark.parametrize('axis', ['x_edges', 'y_edges'])
-def test_schema_v2_rejects_inaccurate_interior_cell_boundaries(records, axis):
+def test_schema3_rejects_inaccurate_interior_cell_boundaries(records, axis):
     manifest, annotation = records
     annotation['source'][axis][1] += .25
     with pytest.raises(ValueError, match='cell boundaries'):
         validate_annotation(annotation, manifest=manifest)
 
 
-def test_schema_v2_rejects_native_size_inconsistent_with_pitch(records):
+def test_schema3_rejects_native_size_inconsistent_with_pitch(records):
     manifest, annotation = records
     annotation['source']['rendering']['native_size'][0] += 1
     with pytest.raises(ValueError, match='native dimensions'):
         validate_annotation(annotation, manifest=manifest)
 
 
-def test_unrecorded_surface_uses_explicit_ignored_flag_target(records, set_targets):
+def test_schema3_requires_opened_surfaces_and_checks_targets(records, set_targets):
     manifest, annotation = records
+    assert annotation["targets"]["surface"][0][1] == 0
+    assert annotation["targets"]["surface_valid"][0][1]
+    annotation["targets"]["surface_valid"][0][1] = False
+    with pytest.raises(ValueError, match="surface_valid"):
+        validate_annotation(annotation, manifest=manifest)
     annotation["source"]["opened_surfaces"] = None
     set_targets(annotation)
-    validate_annotation(annotation, manifest=manifest)
     assert annotation["targets"]["surface"][0][1] == -1
     assert not annotation["targets"]["surface_valid"][0][1]
-    annotation["targets"]["surface_valid"][0][1] = True
-    with pytest.raises(ValueError, match="surface_valid"):
+    with pytest.raises(ValueError, match="requires grid mode and opened surfaces"):
         validate_annotation(annotation, manifest=manifest)
 
 
-def test_lost_game_can_record_fewer_visible_marks_than_requested(records, set_targets):
+def test_lost_game_question_mark_accounting(records, set_targets):
     manifest, annotation = records
-    source = annotation["source"]
+    source, provenance = annotation["source"], annotation["provenance"]
     source["status"] = "lost"
     source["cell_states"][1][0] = 12
     source["opened_surfaces"][1][0] = True
-    annotation["provenance"].update(progress_category=None, requested_question_marks=2)
+    provenance["sampling"]["games"][0]["gameplay_category"] = "finished"
+    for name in ("requested_scene", "fitted_scene", "resolved_scene"):
+        provenance[name]["windows"][0]["content"]["status"] = "lost"
     set_targets(annotation)
     validate_annotation(annotation, manifest=manifest)
+    assert provenance["visible_question_marks"] == 1
+    assert annotation["targets"]["content"][0][2] == 10
+    provenance["visible_question_marks"] = 0
+    with pytest.raises(ValueError, match="visible counts or realized progress"):
+        validate_annotation(annotation, manifest=manifest)
 
 
-@pytest.mark.parametrize("section, key, value, message", [
-    ("source", "board_id", "not-a-board", "board_id"),
-    ("source", "game_state_id", "not-a-state", "game_state_id"),
-    ("source", "x_edges", [0, 1], "one more edge"),
-    ("source", "x_edges", [0, 1, 1, 3, 4, 5, 6, 7, 8, 9], "strictly increasing"),
-    ("source", "x_edges", [-1, 1, 2, 3, 4, 5, 6, 7, 8, 9], "inside"),
-    ("source", "y_edges", [0, 1, 2, 3, 4, 5, 6, 7, 8, 188], "inside"),
-    ("source", "y_edges", [0, 1, 2, 3, 4, 5, 6, 7, 8, float("inf")], "finite"),
-    ("source", "cell_states", [[15] * 9] * 9, "canonical integer IDs"),
-    ("source", "opened_surfaces", [[True]], "opened_surfaces"),
-    ("targets", "content", [[14] * 9] * 9, "content targets"),
-    ("targets", "surface", [[-1] * 9] * 9, "surface targets"),
-    ("provenance", "game_seed", True, "game_seed"),
-    ("provenance", "target_position", [1, 1], "requested target"),
-    ("provenance", "target_observed", False, "requested target"),
-    ("provenance", "target_category", "wrong_flag", "unsupported target"),
-    ("provenance", "visible_question_marks", 0, "question mark counts"),
-    ("provenance", "realized_progress", .2, "realized_progress"),
-    ("provenance", "progress_category", "early", "active category"),
-    ("provenance", "pitch_bin", 1, "selected pitch bin"),
+@pytest.mark.parametrize("path, value, message", [
+    (("source", "board_id"), "not-a-board", "board_id"),
+    (("source", "game_state_id"), "not-a-state", "game_state_id"),
+    (("source", "x_edges"), [0, 1], "one more edge"),
+    (("source", "x_edges"), [0, 1, 1, 3, 4, 5, 6, 7, 8, 9], "strictly increasing"),
+    (("source", "x_edges"), [-1, 1, 2, 3, 4, 5, 6, 7, 8, 9], "inside"),
+    (("source", "y_edges"), [0, 1, 2, 3, 4, 5, 6, 7, 8, 188], "inside"),
+    (("source", "y_edges"), [0, 1, 2, 3, 4, 5, 6, 7, 8, float("inf")], "finite"),
+    (("source", "cell_states"), [[15] * 9] * 9, "canonical integer IDs"),
+    (("source", "opened_surfaces"), [[True]], "opened_surfaces"),
+    (("targets", "content"), [[14] * 9] * 9, "content targets"),
+    (("targets", "surface"), [[-1] * 9] * 9, "surface targets"),
+    (("provenance", "attempt_seed"), "bad-seed", "invalid attempt seed"),
+    (("provenance", "visible_question_marks"), 0, "visible counts or realized progress"),
+    (("provenance", "realized_progress"), .2, "visible counts or realized progress"),
+    (("provenance", "sampling", "games", 0, "gameplay_category"), "finished", "finished category requires"),
+    (("provenance", "sampling", "games", 0, "board", "cell_size_category"), "normal", "sampled cell size outside policy"),
+    (("provenance", "final_pitch"), [1, 1], "final_pitch disagrees"),
 ])
-def test_invalid_board_annotations(records, section, key, value, message):
+def test_invalid_board_annotations(records, path, value, message):
     manifest, annotation = records
-    annotation[section][key] = value
+    target = annotation
+    for part in path[:-1]:
+        target = target[part]
+    target[path[-1]] = value
     with pytest.raises(ValueError, match=message):
         validate_annotation(annotation, manifest=manifest)
 
@@ -103,8 +113,8 @@ def test_annotation_requires_consistent_board_shape_and_provenance(records):
         validate_annotation(annotation, manifest=manifest)
     states.append(last_state_row)
     opened.append(last_surface_row)
-    del annotation["provenance"]["appearance_seed"]
-    with pytest.raises(ValueError, match="sample provenance"):
+    del annotation["provenance"]["attempt_seed"]
+    with pytest.raises(ValueError, match="schema 3 provenance fields"):
         validate_annotation(annotation, manifest=manifest)
 
 
@@ -117,8 +127,8 @@ def test_manifest_and_annotation_identity_requirements(records):
     annotation["sample_id"] = "000040"
     with pytest.raises(ValueError, match="outside the manifest split count"):
         validate_annotation(annotation, manifest=manifest)
-    manifest["sampling_config"]["seed"] = 17
-    with pytest.raises(ValueError, match="does not match sampling_config"):
+    manifest["generation_config"]["seed"] = 17
+    with pytest.raises(ValueError, match="does not match generation_config"):
         validate_manifest(manifest)
     del manifest["provenance"]["renderer_revision"]
     with pytest.raises(ValueError, match="dataset provenance"):
@@ -132,12 +142,21 @@ def test_manifest_rejects_reordered_classes(records):
         validate_manifest(manifest)
 
 
-def test_manifest_resource_limits_apply_to_native_and_final_canvases(records, historical_config):
+@pytest.mark.parametrize("budget", [
+    {"max_dimension": 177, "max_pixels": 100000},  # native dimension
+    {"max_dimension": 180, "max_pixels": 100000},  # captured dimension
+    {"max_dimension": 1000, "max_pixels": 178 * 178 - 1},  # native pixels
+    {"max_dimension": 1000, "max_pixels": 33000},  # captured pixels
+])
+def test_manifest_image_budgets_apply_to_native_and_captured_canvases(records, budget):
     manifest, annotation = records
-    config = replace(historical_config, limits=SourceLimits(max_width=186))
-    manifest.update(sampling_config=config.to_dict(), config_sha256=config_fingerprint(config))
+    manifest["generation_config"]["standalone_source_budget"] = budget
+    class Snapshot:
+        def to_dict(self):
+            return manifest["generation_config"]
+    manifest["config_sha256"] = config_fingerprint(Snapshot())
     annotation["config_sha256"] = manifest["config_sha256"]
-    with pytest.raises(ValueError, match="exceeds source limits"):
+    with pytest.raises(ValueError, match="exceeds image budget"):
         validate_annotation(annotation, manifest=manifest)
 
 
