@@ -5,6 +5,7 @@ import math
 from PIL import Image, ImageEnhance, ImageFilter
 
 from .coordinates import transform_board
+from .image_geometry import capture_size, capture_scale
 
 
 def _finite_nonnegative(value):
@@ -55,11 +56,11 @@ def augment_scene(image, metadata, *, resize_factor=1., blur=0., brightness=1., 
     if not isinstance(resampling, Image.Resampling):
         raise ValueError('Unsupported resize resampling method')
     w, h = image.size
-    size = (max(1, round(w*resize_factor)), max(1, round(h*resize_factor)))
+    size = capture_size((w, h), resize_factor)
     result = image.resize(size, resampling) if size != image.size else image
     result = adjust_image(result, blur=blur, brightness=brightness,
                           contrast=contrast, jpeg_quality=jpeg_quality)
-    sx, sy = size[0]/w, size[1]/h
+    sx, sy = capture_scale((w, h), size)
     meta = dict(metadata)
     meta['boards'] = [transform_board(b, sx=sx, sy=sy) for b in metadata['boards']]
     meta['size'] = size

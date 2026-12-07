@@ -2,6 +2,9 @@
 from copy import deepcopy
 from dataclasses import dataclass, field, fields
 
+from synthetic_scenes.generation_config import (DEFAULT_SEED, DEFAULT_WORKERS, DEFAULT_PNG_COMPRESSION,
+    DEFAULT_PROGRESS, default_image_budget, validate_counts_and_seed, validate_workers_and_attempts,
+    validate_generation_png, validate_progress, validate_image_budget)
 from synthetic_scenes.sampling.policy import SamplingPolicy
 from synthetic_scenes.sampling.policies.board import BoardPolicy
 from synthetic_scenes.sampling.policies.gameplay import GameplayPolicy
@@ -29,27 +32,21 @@ class GenerationConfig:
     train: int = 40
     val: int = 12
     test: int = 12
-    seed: int = 42
-    workers: int = 1
-    png_compression: int = 1
+    seed: int = DEFAULT_SEED
+    workers: int = DEFAULT_WORKERS
+    png_compression: int = DEFAULT_PNG_COMPRESSION
     max_attempts: int = 30
-    progress: bool = True
-    standalone_source_budget: dict = field(default_factory=lambda: {"max_dimension": 4096, "max_pixels": 12_000_000})
+    progress: bool = DEFAULT_PROGRESS
+    standalone_source_budget: dict = field(default_factory=default_image_budget)
     sampling: SamplingPolicy = field(default_factory=default_sampling_policy)
 
     def __post_init__(self):
-        if any(type(n) is not int or n < 0 for n in (self.train, self.val, self.test, self.seed)):
-            raise ValueError("counts and seed must be nonnegative integers")
-        if type(self.workers) is not int or self.workers < 1 or type(self.max_attempts) is not int or self.max_attempts < 1:
-            raise ValueError("workers and max_attempts must be positive integers")
-        if type(self.png_compression) is not int or not 0 <= self.png_compression <= 9:
-            raise ValueError("png_compression must be in 0..9")
-        if type(self.progress) is not bool:
-            raise ValueError("progress must be a boolean")
+        validate_counts_and_seed(self.train, self.val, self.test, self.seed)
+        validate_workers_and_attempts(self.workers, self.max_attempts)
+        validate_generation_png('pillow', self.png_compression)
+        validate_progress(self.progress)
         budget = self.standalone_source_budget
-        if (not isinstance(budget, dict) or set(budget) != {"max_dimension", "max_pixels"}
-                or any(type(value) is not int or value < 1 for value in budget.values())):
-            raise ValueError("Invalid standalone source budget")
+        validate_image_budget(budget)
         if not isinstance(self.sampling, SamplingPolicy):
             raise ValueError("sampling must be a SamplingPolicy")
         object.__setattr__(self, "standalone_source_budget", deepcopy(budget))

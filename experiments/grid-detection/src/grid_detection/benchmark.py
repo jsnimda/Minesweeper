@@ -9,16 +9,23 @@ import tempfile
 from time import perf_counter
 
 
-from .dataset.generator import (_board_splits, _desktop_requested, _validate_parameters,
+from synthetic_scenes.generation_config import (DEFAULT_SEED, DEFAULT_WORKERS, DEFAULT_PNG_COMPRESSION,
+    DEFAULT_PNG_ENCODER, DEFAULT_PROGRESS, validate_counts_and_seed, validate_workers_and_attempts,
+    validate_generation_png, validate_progress)
+
+from .dataset.generator import (_board_splits, _desktop_requested,
                                 generate_dataset, prepare_assets, prepare_fonts, run_splits)
 from .dataset.sampler import resolve_sampling
 
 
-def benchmark(*, mode='render', scenes=20, seed=42, workers=1,
-              png_compression=1, png_encoder='pillow', augment=True, max_attempts=20, progress=True, sampling=None):
+def benchmark(*, mode='render', scenes=20, seed=DEFAULT_SEED, workers=DEFAULT_WORKERS,
+              png_compression=DEFAULT_PNG_COMPRESSION, png_encoder=DEFAULT_PNG_ENCODER, augment=True, max_attempts=20, progress=DEFAULT_PROGRESS, sampling=None):
     if mode not in ('render', 'encode', 'export'):
         raise ValueError('mode must be render, encode or export')
-    _validate_parameters(scenes, 0, 0, seed, workers, png_compression, max_attempts, png_encoder)
+    validate_counts_and_seed(scenes, 0, 0, seed)
+    validate_workers_and_attempts(workers, max_attempts)
+    validate_generation_png(png_encoder, png_compression)
+    validate_progress(progress)
     sampling = resolve_sampling(sampling)
     assets = prepare_assets(sampling) if scenes and mode != 'export' else {}
     fonts = (prepare_fonts(sampling, _board_splits(sampling, [('train', scenes)]),

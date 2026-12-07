@@ -4,6 +4,7 @@ import math
 import random
 
 from synthetic_scenes.augmentation import augment_scene
+from synthetic_scenes.image_geometry import capture_size, within_image_budget
 from synthetic_scenes.render import PlacementError, fit_standalone, measure_content, render_scene
 from synthetic_scenes.generation import sample_attempt_seed
 from synthetic_scenes.sampling.scene import sample_scene
@@ -19,15 +20,6 @@ class SourceRejected(ValueError):
     def __init__(self, reason, detail):
         super().__init__(detail)
         self.reason = reason
-
-
-def _within_budget(size, budget):
-    return (len(size) == 2 and all(type(v) is int and 0 < v <= budget['max_dimension'] for v in size)
-            and size[0] * size[1] <= budget['max_pixels'])
-
-
-def _capture_size(size, factor):
-    return tuple(max(1, round(axis * factor)) for axis in size)
 
 
 def _board(annotations, size, expected):
@@ -95,7 +87,7 @@ def generate_source(*, split, index, attempt, config):
     try:
         fit_standalone(game, 'grid', budget, minimum)
         native_size = measure_content(game, game['appearance']['cell_size'], 'grid')
-        if not _within_budget(_capture_size(native_size, factor), budget):
+        if not within_image_budget(capture_size(native_size, factor), budget):
             # Translate the output budget into conservative native limits, then
             # let the shared fitter choose the actual renderer cell size.
             dimension = math.floor((budget['max_dimension'] - .5) / factor)
@@ -107,7 +99,7 @@ def generate_source(*, split, index, attempt, config):
             native_size = measure_content(game, game['appearance']['cell_size'], 'grid')
     except PlacementError as exc:
         raise SourceRejected('source_fit', str(exc)) from exc
-    if not _within_budget(native_size, budget) or not _within_budget(_capture_size(native_size, factor), budget):
+    if not within_image_budget(native_size, budget) or not within_image_budget(capture_size(native_size, factor), budget):
         raise SourceRejected('source_budget', 'Measured source exceeds the image budget')
     if not meets_minimum_effective_cell_size(request, config.sampling.board.min_effective_cell_size, resize_factor=factor):
         raise SourceRejected('effective_cell_size', 'Effective cell size is below the minimum')
@@ -117,12 +109,12 @@ def generate_source(*, split, index, attempt, config):
         if str(exc) == 'Could not generate an active game without completing the board':
             raise SourceRejected('active_progress', str(exc)) from exc
         raise
-    if image.mode != 'RGB' or image.size != native_size or not _within_budget(image.size, budget):
+    if image.mode != 'RGB' or image.size != native_size or not within_image_budget(image.size, budget):
         raise SourceRejected('observation', 'Invalid native RGB image or measured dimensions')
     native_board = _board(annotations, image.size, game)
     native_annotations = deepcopy(annotations)
     image, annotations = augment_scene(image, annotations, **sampled['capture'])
-    if image.mode != 'RGB' or not _within_budget(image.size, budget):
+    if image.mode != 'RGB' or not within_image_budget(image.size, budget):
         raise SourceRejected('source_budget', 'Invalid captured RGB image or source budget')
     board = _board(annotations, image.size, game)
     if (board['board_id'], board['game_state_id']) != (native_board['board_id'], native_board['game_state_id']):

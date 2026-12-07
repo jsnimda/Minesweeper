@@ -1,7 +1,7 @@
 import pytest
 
 from grid_detection import benchmark as module
-from grid_detection.dataset.generator import _validate_parameters
+from grid_detection.dataset.generator import generate_dataset
 from synthetic_scenes.sampling.policy import SamplingPolicy
 from synthetic_scenes.sampling.policies.board import BoardPolicy
 
@@ -40,7 +40,9 @@ def test_generation_parameters_reject_booleans(index):
     values = [1, 1, 0, 42, 1, 1, 20]
     values[index] = True
     with pytest.raises(ValueError):
-        _validate_parameters(*values)
+        generate_dataset('unused', train=values[0], val=values[1], test=values[2],
+                         seed=values[3], workers=values[4], png_compression=values[5],
+                         max_attempts=values[6])
 
 
 def test_run_splits_passes_encoder_to_worker_tasks(monkeypatch):

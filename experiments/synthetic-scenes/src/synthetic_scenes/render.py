@@ -2,6 +2,8 @@
 
 Coordinates in returned annotations are half-open image-space xyxy boxes.
 """
+from .image_geometry import within_image_budget
+
 from collections.abc import Collection
 from copy import deepcopy
 from hashlib import sha256
@@ -215,7 +217,7 @@ def fit_standalone(spec, mode, budget, minimum):
                                             elapsed=game['elapsed_seconds'] if game is not None else None)
         except OverflowError:
             continue
-        if max(width, height) <= budget['max_dimension'] and width * height <= budget['max_pixels']:
+        if within_image_budget((width, height), budget):
             if cell != requested or 'cell_size' in appearance:
                 appearance['cell_size'] = cell
             return game

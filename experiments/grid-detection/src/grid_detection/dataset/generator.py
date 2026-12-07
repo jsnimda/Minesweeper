@@ -11,7 +11,10 @@ from time import perf_counter, time_ns
 
 from synthetic_scenes.assets.wallpapers.getters import get_wallpapers
 from synthetic_scenes.augmentation import augment_scene
-from synthetic_scenes.png_encoding import encode_png, export_png, validate_png_options
+from synthetic_scenes.png_encoding import encode_png, export_png
+from synthetic_scenes.generation_config import (DEFAULT_SEED, DEFAULT_WORKERS, DEFAULT_PNG_COMPRESSION,
+    DEFAULT_PNG_ENCODER, DEFAULT_PROGRESS, validate_counts_and_seed, validate_workers_and_attempts,
+    validate_generation_png, validate_progress)
 from synthetic_scenes.render import PlacementError, render_scene
 from synthetic_scenes.sampling.effective_cell_size import meets_minimum_effective_cell_size
 from synthetic_scenes.minesweeper.styles import THEMES
@@ -367,20 +370,9 @@ def run_splits(counts, *, seed, workers, png_compression, augment, max_attempts,
     return statistics
 
 
-def _validate_parameters(train, val, test, seed, workers, png_compression, max_attempts, png_encoder='pillow'):
-    """Validate parameters shared by dataset generation and benchmarking."""
-    if any(type(n) is not int or n < 0 for n in (train, val, test, seed)):
-        raise ValueError('Counts and seed must be nonnegative integers')
-    if type(workers) is not int or workers < 1 or type(max_attempts) is not int or max_attempts < 1:
-        raise ValueError('workers and max_attempts must be positive integers')
-    validate_png_options(png_encoder, png_compression if png_encoder == 'pillow' else None)
-    if type(png_compression) is not int or not 0 <= png_compression <= 9:
-        raise ValueError('PNG compression must be an integer from 0 to 9')
-
-
-def generate_dataset(destination, train=100, val=20, test=0, seed=42, workers=1,
-                     png_compression=1, *, png_encoder='pillow', augment=True, max_attempts=20,
-                     scene_details=False, progress=True, sampling=None):
+def generate_dataset(destination, train=100, val=20, test=0, seed=DEFAULT_SEED, workers=DEFAULT_WORKERS,
+                     png_compression=DEFAULT_PNG_COMPRESSION, *, png_encoder=DEFAULT_PNG_ENCODER, augment=True, max_attempts=20,
+                     scene_details=False, progress=DEFAULT_PROGRESS, sampling=None):
     """Generate accepted scenes into an empty destination, with disjoint splits.
 
     Performance phases cover asset resolution, provenance (including hashes),
@@ -390,7 +382,10 @@ def generate_dataset(destination, train=100, val=20, test=0, seed=42, workers=1,
     statistics nor the completed configuration write is timed.
     """
     overall_started = perf_counter()
-    _validate_parameters(train, val, test, seed, workers, png_compression, max_attempts, png_encoder)
+    validate_counts_and_seed(train, val, test, seed)
+    validate_workers_and_attempts(workers, max_attempts)
+    validate_generation_png(png_encoder, png_compression)
+    validate_progress(progress)
     sampling = resolve_sampling(sampling)
     with export_directory(destination) as root:
         return _export(root, train, val, test, seed, workers, png_compression, png_encoder=png_encoder, augment=augment, max_attempts=max_attempts,
