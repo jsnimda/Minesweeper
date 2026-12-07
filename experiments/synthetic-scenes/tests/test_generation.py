@@ -50,9 +50,9 @@ def test_ordered_dispatch_is_bounded_and_close_cancels_pending():
     executor = Executor()
     results = generation.ordered_results(None, tasks(10), executor, 2, identity=generation.split_index)
     assert next(results) == 0
-    assert len(executor.futures) == 4
+    assert len(executor.futures) == 8
     assert next(results) == 1
-    assert len(executor.futures) == 5
+    assert len(executor.futures) == 9
     results.close()
     assert all(future.cancelled for future in executor.futures[2:])
 

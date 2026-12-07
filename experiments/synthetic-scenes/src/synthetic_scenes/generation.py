@@ -81,7 +81,7 @@ def ordered_results(function, tasks, executor, workers, *, identity):
             raise
 
     try:
-        for task in islice(iterator, 2 * workers):
+        for task in islice(iterator, 4 * workers):
             submit(task)
         while pending:
             task, future = pending.popleft()
