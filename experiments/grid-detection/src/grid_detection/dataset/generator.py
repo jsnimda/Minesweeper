@@ -24,12 +24,9 @@ from synthetic_scenes.wallpaper import PROCEDURAL_SUBTYPE_WEIGHTS
 from synthetic_scenes.attempt_statistics import AttemptCounters, NOT_APPLICABLE, board_factors, fixed_bucket, summaries
 from synthetic_scenes.dataset_statistics import BINS
 from .sampler import resolve_sampling, sample_scene
-from .config_identity import POLICY_FIELDS
+from .config_identity import GENERATOR_REVISION, POLICY_FIELDS
 from .yolo import YOLO_CLASSES, write_yolo_config, yolo_lines
 from .statistics import AcceptedStatistics
-
-
-GENERATOR_REVISION = 13
 
 
 def prepare_assets(config):

@@ -9,6 +9,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
 from .seeding import sample_attempt_seed
+from .config_identity import GENERATOR_REVISION
 from synthetic_scenes.color.hex import hex_relative_luminance, hex_contrast_ratio, hex_to_rgb, mix_rgb
 from synthetic_scenes.color.math import srgb_to_oklab, oklab_to_oklch
 from statistics import median
@@ -724,7 +725,8 @@ def rejected_seed_examples(metadata, records, limit=10):
     """Reconstruct seeds only when revision and saved accepted seeds confirm the scheme."""
     if type(limit) is not int or limit < 0: raise ValueError('Rejection example limit must be nonnegative')
     seed = metadata.get('seed')
-    if metadata.get('generator_revision') not in (7, 8, 9, 10, 11, 12, 13) or type(seed) is not int or seed < 0:
+    revision = metadata.get('generator_revision')
+    if type(revision) is not int or revision != GENERATOR_REVISION or type(seed) is not int or seed < 0:
         return None, []
     counts = [metadata.get(split) for split in ('train', 'val', 'test')]
     if all(type(count) is int and count >= 0 for count in counts) and sum(counts) != len(records):

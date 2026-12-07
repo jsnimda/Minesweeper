@@ -3,10 +3,9 @@ from hashlib import sha256
 import json
 
 
-LEGACY_POLICY_FIELDS = ("experiment", "generator_revision", "train", "val", "test", "seed",
-                        "png_compression", "augment", "max_attempts", "scene_details", "sampling_scope",
-                        "classes", "source_policy")
-POLICY_FIELDS = tuple(key for key in LEGACY_POLICY_FIELDS if key != "png_compression")
+GENERATOR_REVISION = 13
+POLICY_FIELDS = ("experiment", "generator_revision", "train", "val", "test", "seed",
+                 "augment", "max_attempts", "scene_details", "sampling_scope", "classes", "source_policy")
 
 
 def saved_fingerprint(config, fields):

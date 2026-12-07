@@ -1,8 +1,11 @@
+import hashlib
 import json
 
 import pytest
 import yaml
 
+from grid_detection.dataset.config_identity import GENERATOR_REVISION, POLICY_FIELDS, saved_fingerprint
+from grid_detection.dataset.sampling_config import DetectionSamplingConfig
 from grid_detection.dataset.validation import (
     validate_dataset,
     validate_descriptor_path,
@@ -14,8 +17,13 @@ from grid_detection.dataset.yolo import YOLO_CLASSES
 
 @pytest.fixture
 def dataset(tmp_path):
-    config = dict(experiment="grid-detection", generator_revision=7, status="complete",
-                  classes=list(YOLO_CLASSES), train=1, val=1, test=1)
+    config = dict(experiment="grid-detection", generator_revision=GENERATOR_REVISION, status="complete",
+                  classes=list(YOLO_CLASSES), train=1, val=1, test=1, seed=42,
+                  png_compression=1, png_encoder="pillow", workers=2, progress=False,
+                  augment=True, max_attempts=20, scene_details=False,
+                  sampling_scope=DetectionSamplingConfig().to_dict(),
+                  source_policy={"game_region_annotation": "classic_full_structural_frame_other_styles_grid_counter_timer_union"})
+    config["config_sha256"] = saved_fingerprint(config, POLICY_FIELDS)
     (tmp_path / "config.json").write_text(json.dumps(config))
     descriptor = dict(path=str(tmp_path), names=dict(enumerate(YOLO_CLASSES)),
                       **{s: f"images/{s}" for s in ("train", "val", "test")})
@@ -62,6 +70,7 @@ def test_empty_test_split_can_be_omitted_from_descriptor(dataset):
     config_path = dataset / 'config.json'
     config = json.loads(config_path.read_text())
     config['test'] = 0
+    config['config_sha256'] = saved_fingerprint(config, POLICY_FIELDS)
     config_path.write_text(json.dumps(config))
     descriptor_path = dataset / 'data.yaml'
     descriptor = yaml.safe_load(descriptor_path.read_text())
@@ -80,26 +89,87 @@ def test_empty_test_split_can_be_omitted_from_descriptor(dataset):
         validate_descriptor_path(dataset)
 
 
-@pytest.mark.parametrize('legacy', [False, True])
-def test_revision_eight_fingerprint_compatibility(dataset, legacy):
-    from grid_detection.dataset.config_identity import LEGACY_POLICY_FIELDS, POLICY_FIELDS, saved_fingerprint
-    path = dataset / 'config.json'
+@pytest.mark.parametrize("revision", [7, 8, 9, 10, 11, 12, 14, 100])
+def test_unsupported_generator_revisions_are_rejected(dataset, revision):
+    path = dataset / "config.json"
     config = json.loads(path.read_text())
-    config.update(generator_revision=8, seed=42, png_compression=1, augment=True,
-                  max_attempts=3, scene_details=False, sampling_scope={'scale': {'1.0': 1}},
-                  source_policy={'mode': 'test'}, workers=2, progress=False)
-    fields = LEGACY_POLICY_FIELDS if legacy else POLICY_FIELDS
-    config['config_sha256'] = saved_fingerprint(config, fields)
+    config["generator_revision"] = revision
+    config["config_sha256"] = saved_fingerprint(config, POLICY_FIELDS)
     path.write_text(json.dumps(config))
-    validate_saved_dataset(dataset)
-    if not legacy:
-        config.update(workers=4, progress=True, png_compression=9, png_encoder='fpng', dataset_name='renamed')
-        path.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="generator_revision"):
         validate_saved_dataset(dataset)
-    config['seed'] = 43
+
+
+@pytest.mark.parametrize("digest", [None, "", "0" * 64, 123])
+def test_missing_or_invalid_config_fingerprint_is_rejected(dataset, digest):
+    path = dataset / "config.json"
+    config = json.loads(path.read_text())
+    if digest is None:
+        config.pop("config_sha256")
+    else:
+        config["config_sha256"] = digest
     path.write_text(json.dumps(config))
-    with pytest.raises(ValueError, match='config_sha256'):
+    with pytest.raises(ValueError, match="config_sha256"):
         validate_saved_dataset(dataset)
+
+
+@pytest.mark.parametrize("field", POLICY_FIELDS)
+def test_missing_semantic_field_is_rejected(dataset, field):
+    path = dataset / "config.json"
+    config = json.loads(path.read_text())
+    config.pop(field)
+    path.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="generator_revision" if field == "generator_revision" else "config_sha256"):
+        validate_saved_dataset(dataset)
+
+
+@pytest.mark.parametrize("field", ["seed", "sampling_scope", "source_policy"])
+def test_semantic_policy_mutation_invalidates_fingerprint(dataset, field):
+    path = dataset / "config.json"
+    config = json.loads(path.read_text())
+    if field == "seed":
+        config[field] += 1
+    elif field == "sampling_scope":
+        config[field]["scene_mode"]["game"] += 1
+    else:
+        config[field]["game_region_annotation"] = "different"
+    path.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="config_sha256"):
+        validate_saved_dataset(dataset)
+
+
+def test_execution_settings_do_not_change_fingerprint(dataset):
+    path = dataset / "config.json"
+    config = json.loads(path.read_text())
+    original = config["config_sha256"]
+    config.update(workers=4, progress=True, png_compression=9, png_encoder="fpng")
+    path.write_text(json.dumps(config))
+    assert validate_saved_dataset(dataset)["config_sha256"] == original
+    assert saved_fingerprint(config, POLICY_FIELDS) == original
+
+
+def test_current_fingerprint_matches_independent_reference(dataset):
+    config = json.loads((dataset / "config.json").read_text())
+    semantic = {name: config[name] for name in (
+        "experiment", "generator_revision", "train", "val", "test", "seed", "augment", "max_attempts",
+        "scene_details", "sampling_scope", "classes", "source_policy",
+    )}
+    encoded = json.dumps(semantic, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    expected = hashlib.sha256(encoded).hexdigest()
+    assert config["config_sha256"] == expected
+    changed = dict(config, generator_revision=14)
+    assert saved_fingerprint(changed, POLICY_FIELDS) != expected
+
+
+def test_known_current_snapshot_fingerprint():
+    config = {
+        "experiment": "grid-detection", "generator_revision": 13, "train": 1, "val": 1, "test": 1,
+        "seed": 42, "augment": True, "max_attempts": 20, "scene_details": False,
+        "sampling_scope": {"scene_mode": {"desktop": 80, "game": 20}},
+        "classes": ["game_region", "grid", "mine_counter", "reset_button", "timer"],
+        "source_policy": {"game_region_annotation": "classic_full_structural_frame_other_styles_grid_counter_timer_union"},
+    }
+    assert saved_fingerprint(config, POLICY_FIELDS) == "db63709c1ae74aa9844ffe08d2c82644a9299c6955f1d16b8619e44f01e9656f"
 
 
 @pytest.mark.parametrize("key,value", [("experiment", "other"), ("generator_revision", 6), ("generator_revision", 14),
@@ -108,9 +178,21 @@ def test_identity_rejected(dataset, key, value):
     path = dataset / "config.json"
     config = json.loads(path.read_text())
     config[key] = value
+    if key in ("experiment", "classes"):
+        config["config_sha256"] = saved_fingerprint(config, POLICY_FIELDS)
     path.write_text(json.dumps(config))
     with pytest.raises(ValueError, match=key):
         validate_saved_dataset(dataset)
+
+
+def test_current_grid_scene_remains_readable(dataset):
+    path = dataset / "manifest.jsonl"
+    records = [json.loads(line) for line in path.read_text().splitlines()]
+    records[0]["scene_mode"] = "grid"
+    path.write_text("".join(json.dumps(record) + "\n" for record in records))
+    config, loaded = validate_dataset(dataset)
+    assert config["generator_revision"] == GENERATOR_REVISION
+    assert loaded[0]["scene_mode"] == "grid"
 
 
 def test_required_files_and_descriptor_compatibility(dataset):
@@ -157,6 +239,7 @@ def test_test_only_descriptor_and_training_rejection(dataset):
     path = dataset / 'config.json'
     config = json.loads(path.read_text())
     config.update(train=0, val=0, test=1)
+    config['config_sha256'] = saved_fingerprint(config, POLICY_FIELDS)
     path.write_text(json.dumps(config))
     write_yolo_config(dataset, test=True, test_only=True)
     descriptor = yaml.safe_load((dataset / 'data.yaml').read_text())
@@ -225,57 +308,3 @@ def test_load_relocated_run_end_to_end(dataset):
     (local / 'data.yaml').write_text(yaml.safe_dump(descriptor))
     with pytest.raises(ValueError, match='val path'):
         load_saved_run(runs, 'chosen', data_dir=data_dir)
-
-
-def test_revision_nine_fingerprint_uses_saved_policy(dataset):
-    from grid_detection.dataset.config_identity import POLICY_FIELDS, saved_fingerprint
-    from grid_detection.dataset.sampling_config import DetectionSamplingConfig
-    path = dataset / 'config.json'
-    config = json.loads(path.read_text())
-    config.update(generator_revision=9, seed=42, png_compression=1, augment=True, max_attempts=20,
-                  scene_details=False, sampling_scope=DetectionSamplingConfig().to_dict(), source_policy={})
-    config['config_sha256'] = saved_fingerprint(config, POLICY_FIELDS)
-    path.write_text(json.dumps(config))
-    assert validate_saved_dataset(dataset)['sampling_scope'] == json.loads(json.dumps(config['sampling_scope']))
-    config['sampling_scope']['scene_mode']['game'] = 99
-    path.write_text(json.dumps(config))
-    with pytest.raises(ValueError, match='config_sha256'):
-        validate_saved_dataset(dataset)
-
-
-def test_historical_grid_only_sample_remains_readable(dataset):
-    path = dataset / 'manifest.jsonl'
-    records = [json.loads(line) for line in path.read_text().splitlines()]
-    records[0]['scene_mode'] = 'grid'
-    path.write_text(''.join(json.dumps(record) + '\n' for record in records))
-    config, loaded = validate_dataset(dataset)
-    assert config['generator_revision'] == 7 and loaded[0]['scene_mode'] == 'grid'
-
-
-@pytest.mark.parametrize('revision', [10, 11, 12, 13])
-def test_revision_ten_fingerprint_includes_annotation_policy(dataset, revision):
-    from grid_detection.dataset.config_identity import POLICY_FIELDS, saved_fingerprint
-    from grid_detection.dataset.sampling_config import DetectionSamplingConfig
-    path = dataset / 'config.json'
-    config = json.loads(path.read_text())
-    config.update(generator_revision=revision, seed=42, png_compression=1, augment=True, max_attempts=20,
-                  scene_details=False, sampling_scope=DetectionSamplingConfig().to_dict(),
-                  source_policy={'game_region_annotation': 'classic_full_structural_frame_other_styles_grid_counter_timer_union'})
-    config['config_sha256'] = saved_fingerprint(config, POLICY_FIELDS)
-    path.write_text(json.dumps(config))
-    assert validate_saved_dataset(dataset)['source_policy'] == config['source_policy']
-    config['source_policy']['game_region_annotation'] = 'historical_full_raster'
-    path.write_text(json.dumps(config))
-    with pytest.raises(ValueError, match='config_sha256'):
-        validate_saved_dataset(dataset)
-
-
-def test_revision_changes_fingerprint():
-    from grid_detection.dataset.config_identity import POLICY_FIELDS, saved_fingerprint
-    config = {field: None for field in POLICY_FIELDS}
-    config['generator_revision'] = 10
-    historical = saved_fingerprint(config, POLICY_FIELDS)
-    config['generator_revision'] = 11
-    assert saved_fingerprint(config, POLICY_FIELDS) != historical
-    config['generator_revision'] = 10
-    assert saved_fingerprint(config, POLICY_FIELDS) == historical
