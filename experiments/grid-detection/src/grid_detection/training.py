@@ -62,60 +62,71 @@ def prepare_training_options(training, device):
 def train_model(*, dataset_name, run_name, preset, requested_device, device,
                 model_path, training, data_dir, runs_dir, project_root):
     """Validate and reserve a run, record provenance, then invoke native training."""
-    validate_directory_name(dataset_name, "dataset")
-    validate_directory_name(run_name, "run")
-    dataset_root = (Path(data_dir) / dataset_name).resolve()
-    dataset_config, _ = validate_training_dataset(dataset_root)
-    if importlib.util.find_spec("albumentations") is not None:
-        raise RuntimeError("Remove optional Albumentations to preserve the documented augmentation policy")
-    run_dir = Path(runs_dir) / run_name
-    run_dir.mkdir(parents=True, exist_ok=False)
-    model_path = Path(model_path)
-    options = dict(training, data=str(dataset_root / "data.yaml"), project=str(runs_dir), name=run_name, exist_ok=True)
-    metadata = {
-        "dataset_name": dataset_name, "dataset_path": str(dataset_root), "dataset_config": dataset_config,
-        "model_initialization": str(model_path), "preset": preset, "training_options": options,
-        "device_requested": requested_device, "device_selected": device, "amp_requested": training["amp"],
-        "resolved_device": None, "resolved_amp": None, "resolved_workers": None,
-        "provenance": run_provenance(Path(project_root) / "src" / "grid_detection", "grid-detection"),
-        "versions": {"python": platform.python_version(), "pytorch": str(torch.__version__),
-                     "ultralytics": ultralytics.__version__, "cuda_runtime": torch.version.cuda},
-    }
-    metadata_path = run_dir / "experiment.json"
-
-    def save_metadata():
-        metadata_path.write_text(json.dumps(metadata, indent=2) + "\n")
-
-    save_metadata()
-    print(f"Training destination: {run_dir}")
-    model_path.parent.mkdir(parents=True, exist_ok=True)
-    model = YOLO(str(model_path))
-
-    def capture_resolved(trainer):
-        metadata["resolved_device"] = str(trainer.device)
-        metadata["resolved_amp"] = bool(trainer.amp)
-        metadata["resolved_workers"] = trainer.args.workers
-        save_metadata()
-
-    model.add_callback("on_train_start", capture_resolved)
-    recorder = PerformanceRecorder(run_dir / "performance.json")
-    for event, callback in (("on_train_start", recorder.start),
-                            ("on_train_epoch_start", recorder.epoch_start),
-                            ("on_train_batch_end", recorder.batch),
-                            ("on_train_epoch_end", recorder.epoch_train_end),
-                            ("on_val_batch_end", recorder.validation),
-                            ("on_model_save", recorder.model_save),
-                            ("on_fit_epoch_end", recorder.epoch_end),
-                            ("on_train_end", recorder.train_end)):
-        model.add_callback(event, callback)
+    recorder = PerformanceRecorder()
     complete = False
     try:
-        model.train(**options)
+        validate_directory_name(dataset_name, "dataset")
+        validate_directory_name(run_name, "run")
+        dataset_root = (Path(data_dir) / dataset_name).resolve()
+        dataset_config, _ = validate_training_dataset(dataset_root)
+        if importlib.util.find_spec("albumentations") is not None:
+            raise RuntimeError("Remove optional Albumentations to preserve the documented augmentation policy")
+        recorder.interval("dataset_preparation", 0.0, recorder.now())
+        run_dir = Path(runs_dir) / run_name
+        run_dir.mkdir(parents=True, exist_ok=False)
+        recorder.bind(run_dir / "performance.json")
+        model_path = Path(model_path)
+        options = dict(training, data=str(dataset_root / "data.yaml"), project=str(runs_dir), name=run_name, exist_ok=True)
+        metadata = {
+            "dataset_name": dataset_name, "dataset_path": str(dataset_root), "dataset_config": dataset_config,
+            "model_initialization": str(model_path), "preset": preset, "training_options": options,
+            "device_requested": requested_device, "device_selected": device, "amp_requested": training["amp"],
+            "resolved_device": None, "resolved_amp": None, "resolved_workers": None,
+            "provenance": run_provenance(Path(project_root) / "src" / "grid_detection", "grid-detection"),
+            "versions": {"python": platform.python_version(), "pytorch": str(torch.__version__),
+                         "ultralytics": ultralytics.__version__, "cuda_runtime": torch.version.cuda},
+        }
+        metadata_path = run_dir / "experiment.json"
+
+        def save_metadata():
+            metadata_path.write_text(json.dumps(metadata, indent=2) + "\n")
+
+        save_metadata()
+        print(f"Training destination: {run_dir}")
+        model_path.parent.mkdir(parents=True, exist_ok=True)
+        yolo_start = recorder.now()
+        try:
+            model = YOLO(str(model_path))
+        finally:
+            recorder.interval("yolo_initialization", yolo_start, recorder.now())
+
+        def capture_resolved(trainer):
+            metadata["resolved_device"] = str(trainer.device)
+            metadata["resolved_amp"] = bool(trainer.amp)
+            metadata["resolved_workers"] = trainer.args.workers
+            save_metadata()
+
+        model.add_callback("on_train_start", capture_resolved)
+        model.add_callback("on_pretrain_routine_start", recorder.attach)
+        for event, callback in (("on_train_start", recorder.start),
+                                ("on_train_epoch_start", recorder.epoch_start),
+                                ("on_train_batch_start", recorder.batch_start),
+                                ("on_train_batch_end", recorder.batch_end),
+                                ("on_train_epoch_end", recorder.epoch_train_end),
+                                ("on_model_save", recorder.model_save),
+                                ("on_fit_epoch_end", recorder.epoch_end)):
+            model.add_callback(event, callback)
+        recorder.call_started = recorder.now()
+        try:
+            model.train(**options)
+        finally:
+            recorder.call_ended = recorder.now()
         complete = True
+        print(f"Training artifacts: {run_dir}")
+        return run_dir
+
     finally:
         recorder.finish(complete)
-    print(f"Training artifacts: {run_dir}")
-    return run_dir
 
 
 @dataclass
