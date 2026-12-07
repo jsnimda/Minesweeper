@@ -60,14 +60,6 @@ def color_observations(records):
     return result
 
 
-def _hist(ax, title, values, xlabel, color=None):
-    values = [x for x in values if type(x) in (int, float) and math.isfinite(x)]
-    ax.set_title(f'{title} (n={len(values)})'); ax.set_xlabel(xlabel); ax.set_ylabel('Count')
-    if values: ax.hist(values, bins=min(20, max(5, int(math.sqrt(len(values))))), edgecolor='white',
-                       color=color)
-    else: ax.text(.5, .5, 'Unavailable', transform=ax.transAxes, ha='center')
-
-
 def _finish(fig):
     fig.tight_layout(); plt.show()
 
@@ -396,20 +388,223 @@ def show_rejected_seeds(metadata, records, limit=10):
     if examples: show_table('Rejected scene seeds', ('Split', 'Sample index', 'Attempt', 'Scene seed'), examples)
 
 
-def show_generation_performance(metadata, statistics, records, root, *, rejected_seed_limit=10):
-    performance = statistics.get('performance', {}); attempts = statistics.get('attempts', {})
-    overall = attempts.get('overall', {}); environment = metadata.get('provenance', {}).get('environment', {})
+def load_timing(root):
+    """Load saved timing observations, or return an empty list for older datasets."""
+    path = Path(root) / 'timing.jsonl'
+    if not path.is_file():
+        return []
+    with path.open() as source:
+        return [json.loads(line) for line in source if line.strip()]
+
+
+def duration_values(timing):
+    return [row['processing_seconds'] for row in timing
+            if _valid(row.get('processing_seconds')) and row['processing_seconds'] >= 0]
+
+
+def duration_summary(timing):
+    values = sorted(duration_values(timing))
+    if not values:
+        return None
+    def quantile(fraction):
+        position = (len(values)-1)*fraction
+        low, high = math.floor(position), math.ceil(position)
+        return values[low] + (values[high]-values[low])*(position-low)
+    return {'count': len(values), 'mean': sum(values)/len(values), 'median': quantile(.5),
+            'p95': quantile(.95), 'p99': quantile(.99), 'max': values[-1]}
+
+
+def worker_time_utilization(timing, workers, wall_time):
+    durations = duration_values(timing)
+    if not durations or type(workers) is not int or workers <= 0 or not _valid(wall_time) or wall_time <= 0:
+        return None
+    return sum(durations)/(workers*wall_time)
+
+
+def show_performance_summary(metadata, statistics, timing):
+    performance = statistics.get('performance', {})
+    wall = performance.get('overall_generation_seconds')
+    accepted = performance.get('accepted_image_count')
+    if accepted is None:
+        accepted = statistics.get('accepted', {}).get('overall', {}).get('totals', {}).get('images')
+    throughput = performance.get('overall_images_per_second')
+    if throughput is None and _valid(accepted) and _valid(wall) and wall > 0:
+        throughput = accepted/wall
+    workers = metadata.get('workers')
+    summary = duration_summary(timing)
     def fmt(value, spec=''):
         return 'unavailable' if value is None else format(value, spec)
-    total, accepted = overall.get('attempted'), overall.get('accepted')
     show_table('Generation performance', ('Measure', 'Value'), [
-        ('Generated images', fmt(performance.get('accepted_image_count'), ',')),
-        ('Total scene attempts', fmt(total, ',')),
-        ('Mean attempts per accepted image', fmt(total/accepted if accepted and total is not None else None, '.2f')),
-        ('Wall generation time (s)', fmt(performance.get('overall_generation_seconds'), '.2f')),
-        ('Wall throughput (images/s)', fmt(performance.get('overall_images_per_second'), '.2f')),
-        ('Workers', fmt(metadata.get('workers'))), ('Available CPUs', fmt(environment.get('available_cpu_count')))])
-    rows = [('Overall', overall)] + [(label, attempts.get('splits', {}).get(split, {})) for split, label in (('train', 'Train'), ('val', 'Validation'), ('test', 'Test'))]
+        ('Accepted images', fmt(accepted, ',')),
+        ('Overall wall time (s)', fmt(wall, '.2f')),
+        ('Overall throughput (images/s)', fmt(throughput, '.2f')),
+        ('Configured workers', fmt(workers)),
+        ('Estimated worker-time utilization', fmt(worker_time_utilization(timing, workers, wall), '.1%')),
+        ('Recorded processing durations', fmt(summary['count'] if summary else 0, ',')),
+        *[(f'Processing duration {label} (s)', fmt(summary[key] if summary else None, '.3f'))
+          for key, label in (('mean', 'mean'), ('median', 'median'), ('p95', 'P95'), ('p99', 'P99'), ('max', 'max'))],
+    ])
+    print('Worker-time utilization = recorded processing seconds / (workers × overall wall seconds); it is not CPU utilization. Missing per-image timings lower the estimate.')
+
+
+def show_processing_breakdown(timing):
+    rows = [r for r in timing if _valid(r.get('processing_seconds')) and r['processing_seconds'] >= 0]
+    phased = [r for r in rows if isinstance(r.get('phases_seconds'), dict) and r['phases_seconds']]
+    if not phased:
+        print('Processing phase timings are unavailable.'); return
+    breakdown = processing_breakdown(phased)
+    show_table('Aggregate worker processing time', ('Phase', 'Seconds', 'Share'),
+               [(name, round(value, 2), f'{fraction:.1%}' if fraction is not None else 'unavailable')
+                for name, value, fraction in breakdown])
+    fig, ax = plt.subplots(figsize=(9, 3.5))
+    ax.barh([name for name, _, _ in breakdown], [value for _, value, _ in breakdown])
+    ax.set(title=f'Processing phases (n={len(phased)} images)', xlabel='Aggregate worker-seconds')
+    _finish(fig)
+    print(f'Phase timings available for {len(phased)} of {len(rows)} recorded durations. Worker time includes retries and can exceed wall time.')
+
+
+def completion_progress(timing, records, sample_wall=None):
+    """Build fixed wall-time buckets and cumulative observations in elapsed-time order."""
+    by_image = {r.get('image'): r for r in records if r.get('image') is not None}
+    rows = [(r['elapsed_seconds'], by_image.get(r.get('image'), {}).get('split'))
+            for r in timing if _valid(r.get('elapsed_seconds')) and r['elapsed_seconds'] >= 0]
+    rows.sort(key=lambda row: row[0])
+    if not rows:
+        return [], [], [], []
+    end = max(rows[-1][0], sample_wall if _valid(sample_wall) and sample_wall > 0 else 0)
+    cumulative = [(0., 0)] + [(elapsed, index) for index, (elapsed, _) in enumerate(rows, 1)]
+    if end > rows[-1][0]:
+        cumulative.append((end, len(rows)))
+    if end <= 0:
+        return [], cumulative, [], rows
+    # Thirty equal wall-time buckets bound visual density and include idle intervals.
+    count = 30
+    width = end/count
+    buckets = [0]*count
+    for elapsed, _ in rows:
+        buckets[min(count-1, int(elapsed/width))] += 1
+    rolling = [((i+.5)*width, n/width) for i, n in enumerate(buckets)]
+    splits = [split for _, split in rows]
+    boundaries = []
+    # A label is meaningful as a boundary only when each split forms one contiguous block.
+    runs = [split for i, split in enumerate(splits) if i == 0 or split != splits[i-1]]
+    if None not in runs and len(runs) == len(set(runs)):
+        boundaries = [(rows[i][0], splits[i]) for i in range(1, len(rows)) if splits[i] != splits[i-1]]
+    return rolling, cumulative, boundaries, rows
+
+
+def show_throughput_progress(statistics, timing, records):
+    performance = statistics.get('performance', {})
+    sample_wall = performance.get('sample_generation_export_seconds')
+    rolling, cumulative, boundaries, rows = completion_progress(timing, records, sample_wall)
+    if not rows:
+        print('Completion wall-time observations are unavailable.'); return
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4))
+    if rolling:
+        axes[0].plot(*zip(*rolling), label='30 wall-time buckets')
+    else:
+        axes[0].text(.5, .5, 'Throughput unavailable', transform=axes[0].transAxes, ha='center')
+    overall_rate = performance.get('overall_images_per_second')
+    if _valid(overall_rate) and overall_rate >= 0:
+        axes[0].axhline(overall_rate, color='gray', linestyle='--', label='Overall average (includes setup)')
+    axes[0].set(title=f'Completion throughput (n={len(rows)} images)', xlabel='Sampling/export wall time (s)', ylabel='Completed images / s')
+    if axes[0].get_legend_handles_labels()[0]: axes[0].legend(fontsize=8)
+    axes[1].step(*zip(*cumulative), where='post', label='Recorded completions')
+    end = cumulative[-1][0]
+    if end > 0:
+        axes[1].plot([0, end], [0, len(rows)], '--', color='gray', label='Constant recorded average')
+    axes[1].set(title='Cumulative completions', xlabel='Sampling/export wall time (s)', ylabel='Completed images')
+    axes[1].legend(fontsize=8)
+    for elapsed, split in boundaries:
+        for ax in axes:
+            ax.axvline(elapsed, color='gray', linestyle=':', linewidth=.8)
+        axes[1].annotate(str(split), (elapsed, 1), xycoords=('data', 'axes fraction'),
+                         xytext=(3, -3), textcoords='offset points', va='top', fontsize=8)
+    _finish(fig)
+    print(f'Completion times cover {len(rows)} of {len(records)} manifest images. The clock starts at sampling/export; the overall average also includes setup. Split markers indicate the first recorded completion of each subsequent split.')
+
+
+def resolution_duration_data(timing, records, field):
+    by_image = {r.get('image'): r for r in records if r.get('image') is not None}
+    pairs = []
+    for entry in timing:
+        duration = entry.get('processing_seconds')
+        size = by_image.get(entry.get('image'), {}).get(field)
+        if (_valid(duration) and duration >= 0 and isinstance(size, (list, tuple)) and len(size) == 2
+                and all(_valid(x) and x > 0 for x in size)):
+            pairs.append((size[0]*size[1]/1e6, duration))
+    return pairs
+
+
+def scene_duration_groups(timing, records):
+    by_image = {r.get('image'): r for r in records if r.get('image') is not None}
+    groups = defaultdict(list)
+    for entry in timing:
+        duration = entry.get('processing_seconds')
+        if not _valid(duration) or duration < 0:
+            continue
+        record = by_image.get(entry.get('image'), {})
+        mode, count = record.get('scene_mode'), record.get('board_count')
+        if mode == 'desktop':
+            label = f'Desktop ({count} {"board" if count == 1 else "boards"})' if type(count) is int else 'Desktop (board count unavailable)'
+        elif mode in ('game', 'grid'):
+            label = f'Standalone {mode}'
+        else:
+            label = str(mode) if mode is not None else 'Scene unavailable'
+        groups[label].append(duration)
+    return dict(sorted(groups.items()))
+
+
+def plot_duration_histogram(ax, timing):
+    values = duration_values(timing)
+    summary = duration_summary(timing)
+    ax.set(title=f'Processing duration (n={len(values)} images)', xlabel='Duration (ms)', ylabel='% of images')
+    if not values:
+        ax.text(.5, .5, 'Unavailable', transform=ax.transAxes, ha='center'); return
+    milliseconds = [1000*value for value in values]
+    ax.hist(milliseconds, bins=min(50, max(5, int(math.sqrt(len(values))))),
+            weights=[100/len(values)]*len(values), edgecolor='white')
+    for key, label, color in (('median', 'Median', 'C1'), ('p95', 'P95', 'C2'), ('p99', 'P99', 'C3')):
+        ax.axvline(summary[key]*1000, color=color, linestyle='--', label=label)
+    ax.legend(fontsize=8)
+
+
+def show_processing_characteristics(timing, records):
+    if not duration_values(timing):
+        print('Per-image processing durations are unavailable.'); return
+    fig, axes = plt.subplots(1, 3, figsize=(14, 4))
+    plot_duration_histogram(axes[0], timing)
+    for ax, field, label in zip(axes[1:], ('native_size', 'final_size'), ('Native', 'Exported')):
+        pairs = resolution_duration_data(timing, records, field)
+        if pairs:
+            ax.scatter(*zip(*pairs), s=8, alpha=.35, rasterized=True)
+            fit = linear_fit(pairs)
+            if fit:
+                slope, intercept, r2, low, high = fit
+                ax.plot([low, high], [slope*low+intercept, slope*high+intercept], color='C1',
+                        label=f'Linear fit (R²={r2:.3f})' if r2 is not None else 'Linear fit (R² unavailable)')
+                ax.legend(fontsize=8)
+        else: ax.text(.5, .5, 'Unavailable', transform=ax.transAxes, ha='center')
+        ax.set(title=f'{label} resolution vs duration\n(n={len(pairs)} images)', xlabel=f'{label} megapixels', ylabel='Processing duration (s)')
+    _finish(fig)
+    print('Resolution relationships are descriptive and do not establish causation.')
+    groups = scene_duration_groups(timing, records)
+    if not groups:
+        print('Scene duration categories are unavailable.'); return
+    fig, ax = plt.subplots(figsize=(9, max(3, min(7, .45*len(groups)+1.5))))
+    ax.boxplot(list(groups.values()), vert=False, showfliers=True,
+               tick_labels=[f'{label} (n={len(values)})' for label, values in groups.items()])
+    ax.set(title='Processing duration by scene', xlabel='Processing duration (s)')
+    _finish(fig)
+
+
+def show_rejection_diagnostics(metadata, statistics, records, *, rejected_seed_limit=10):
+    attempts = statistics.get('attempts', {})
+    overall = attempts.get('overall', {})
+    def fmt(value, spec=''):
+        return 'unavailable' if value is None else format(value, spec)
+    rows = [('Overall', overall)] + [(label, attempts.get('splits', {}).get(split, {}))
+                                      for split, label in (('train', 'Train'), ('val', 'Validation'), ('test', 'Test'))]
     show_table('Complete scene attempts', ('Split', 'Accepted', 'Rejected', 'Acceptance rate'),
                [(name, fmt(x.get('accepted'), ','), fmt(x.get('rejected'), ','),
                  fmt(x['accepted']/x['attempted'] if x.get('attempted') and x.get('accepted') is not None else None, '.2%')) for name, x in rows])
@@ -418,67 +613,13 @@ def show_generation_performance(metadata, statistics, records, root, *, rejected
     elif isinstance(reasons, dict) and reasons: show_table('Rejection reasons', ('Reason', 'Count'), sorted(reasons.items()))
     else: print('Rejection reasons: unavailable.')
     show_rejected_seeds(metadata, records, limit=rejected_seed_limit)
-    path = Path(root) / 'timing.jsonl'
-    if not path.is_file():
-        print('Per-image worker timing is unavailable for this historical dataset.'); return
-    timing = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
-    by_image = {r['image']: r for r in records}
-    rows = [(entry, by_image.get(entry.get('image'), {})) for entry in timing if isinstance(entry.get('processing_seconds'), (int, float))]
-    if not rows:
-        print('No per-image worker timing observations.'); return
-    totals = Counter()
-    for timing_row, _ in rows: totals.update(timing_row.get('phases_seconds', {}))
-    show_table('Aggregate worker processing time (summed across workers, including retries)', ('Phase', 'Seconds'),
-               [(name, totals.get(name, 0)) for name in ('sampling', 'rendering', 'capture', 'export')] +
-               [('Total worker processing (includes other overhead)', sum(t['processing_seconds'] for t, _ in rows))])
-    breakdown = processing_breakdown([t for t, _ in rows])
-    breakdown_fig, breakdown_ax = plt.subplots(figsize=(11, 4))
-    breakdown_ax.barh([name for name, _, _ in breakdown], [value for _, value, _ in breakdown])
-    for i, (_, value, fraction) in enumerate(breakdown):
-        breakdown_ax.annotate(f'{value:.2f} s ({fraction:.1%})' if fraction is not None else f'{value:.2f} s (—)',
-                              (value, i), xytext=(4, 0), textcoords='offset points', va='center', fontsize=8)
-    max_value = max((value for _, value, _ in breakdown), default=0)
-    breakdown_ax.set_xlim(0, max_value * 1.5 if max_value else 1)
-    breakdown_ax.set(title='Processing time breakdown', xlabel='Aggregate worker-seconds')
-    _finish(breakdown_fig)
-    ordered = completion_series(t for t, _ in rows)
-    fig, axes = plt.subplots(2, 3, figsize=(16, 9))
-    if ordered:
-        # Completed images per fixed elapsed-time bin, based on actual worker completion.
-        max_time = max(t for t, _ in ordered); bins = max(1, min(30, int(math.sqrt(len(ordered)))))
-        if max_time > 0:
-            axes[0, 0].hist([t for t, _ in ordered], bins=bins, range=(0, max_time),
-                            weights=[bins/max_time]*len(ordered))
-        axes[0, 1].plot(range(1, len(ordered)+1), [d for _, d in ordered], linewidth=.8)
-    axes[0, 0].set(title='Generation throughput over time', xlabel='Elapsed generation wall time (s)', ylabel='Completed images / s')
-    axes[0, 1].set(title='Per-image processing duration', xlabel='Image completion order (1-based)', ylabel='Worker-seconds')
-    _hist(axes[0, 2], 'Worker processing duration', [t['processing_seconds'] for t, _ in rows], 'Seconds', color='#54a68b')
-    axes[0, 2].set(title='Processing duration distribution', xlabel='Worker processing duration (s)', ylabel='Number of images')
-    for field, label, color in (('native_size', 'Native rendered', '#648bc5'), ('final_size', 'Exported', '#d28648')):
-        pairs = [(r[field][0]*r[field][1]/1e6, t['processing_seconds']) for t, r in rows
-                 if isinstance(r.get(field), (list, tuple)) and len(r[field]) == 2]
-        pairs = [(x, y) for x, y in pairs if math.isfinite(x) and math.isfinite(y)]
-        if pairs:
-            axes[1, 0].scatter(*zip(*pairs), s=8, alpha=.5, label=label, color=color)
-            fit = linear_fit(pairs)
-            if fit:
-                slope, intercept, r2, low, high = fit
-                axes[1, 0].plot([low, high], [slope*low+intercept, slope*high+intercept], color=color,
-                                label=f'{label} fit (R²={r2:.3f})' if r2 is not None else f'{label} fit (R² unavailable)')
-    axes[1, 0].set(title='Resolution versus duration', xlabel='Megapixels', ylabel='Worker seconds')
-    if axes[1, 0].get_legend_handles_labels()[0]: axes[1, 0].legend()
-    groups = defaultdict(list)
-    for t, r in rows:
-        groups[(str(r.get('scene_mode', 'unavailable')), str(r.get('board_count', 'unavailable')))].append(t['processing_seconds'])
-    labels = sorted(groups)
-    def group_label(mode, count):
-        if mode == 'desktop': label = f'Desktop ({count} {"board" if count == "1" else "boards"})'
-        elif mode in ('game', 'grid'): label = f'Standalone {mode}'
-        else: label = f'{mode} ({count} boards)'
-        return f'{label}\n(n={len(groups[(mode, count)])})'
-    if labels: axes[1, 1].boxplot([groups[k] for k in labels], tick_labels=[group_label(a, b) for a, b in labels], showfliers=False)
-    axes[1, 1].set(title='Duration by scene / board count', ylabel='Worker seconds')
-    axes[1, 1].tick_params(axis='x', rotation=45)
-    axes[1, 2].axis('off')
-    _finish(fig)
-    print('Worker phases are summed across processes and may exceed wall time; sampling and rendering include retries. Throughput uses completion timestamps, independent of delivery order.')
+
+
+def show_generation_performance(metadata, statistics, records, root, *, rejected_seed_limit=10):
+    """Show the complete saved-data report for existing callers."""
+    timing = load_timing(root)
+    show_performance_summary(metadata, statistics, timing)
+    show_processing_breakdown(timing)
+    show_throughput_progress(statistics, timing, records)
+    show_processing_characteristics(timing, records)
+    show_rejection_diagnostics(metadata, statistics, records, rejected_seed_limit=rejected_seed_limit)

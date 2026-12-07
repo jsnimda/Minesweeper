@@ -216,3 +216,75 @@ def test_representative_grid_category_only_for_legacy_records(capsys, tmp_path):
     output=capsys.readouterr().out
     assert 'Unavailable: grid' not in output
     assert 'Unavailable: desktop' in output and 'Unavailable: game' in output
+
+
+def test_worker_time_utilization_uses_saved_wall_and_workers():
+    from grid_detection.dataset.analysis import worker_time_utilization
+    timing = [{'processing_seconds': 2.}, {'processing_seconds': 3.}, {'processing_seconds': None}]
+    assert worker_time_utilization(timing, 2, 10.) == pytest.approx(.25)
+    for workers in (None, 0, True):
+        assert worker_time_utilization(timing, workers, 10.) is None
+    assert worker_time_utilization([], 2, 10.) is None
+    assert worker_time_utilization(timing, 2, 0.) is None
+
+
+def test_completion_progress_buckets_order_boundaries_and_empty():
+    from grid_detection.dataset.analysis import completion_progress
+    timing = [{'image': 'c', 'elapsed_seconds': 8.}, {'image': 'a', 'elapsed_seconds': 1.},
+              {'image': 'b', 'elapsed_seconds': 4.}, {'image': 'd', 'elapsed_seconds': None}]
+    records = [{'image': 'a', 'split': 'train'}, {'image': 'b', 'split': 'train'},
+               {'image': 'c', 'split': 'val'}]
+    rolling, cumulative, boundaries, rows = completion_progress(timing, records, 10.)
+    assert len(rolling) == 30 and sum(rate for _, rate in rolling)/3 == pytest.approx(3)
+    assert cumulative == [(0., 0), (1., 1), (4., 2), (8., 3), (10., 3)]
+    assert boundaries == [(8., 'val')] and len(rows) == 3
+    assert completion_progress([], records) == ([], [], [], [])
+    assert completion_progress(timing, records + [{'image': 'd', 'split': 'test'}], 0.)[1][-1] == (8., 3)
+    interleaved = [dict(timing[0], image='a'), dict(timing[1], image='a'), dict(timing[2], image='c')]
+    assert completion_progress(interleaved, records)[2] == []
+
+
+def test_duration_histogram_markers_and_long_tail():
+    import matplotlib.pyplot as plt
+    from grid_detection.dataset.analysis import duration_summary, plot_duration_histogram
+    timing = [{'processing_seconds': x} for x in (0.1, .2, .3, 100.)]
+    summary = duration_summary(timing)
+    assert summary['median'] == pytest.approx(.25) and summary['max'] == 100.
+    fig, (ax, empty) = plt.subplots(1, 2)
+    plot_duration_histogram(ax, timing)
+    assert sum(p.get_height() for p in ax.patches) == pytest.approx(100)
+    assert [line.get_label() for line in ax.lines] == ['Median', 'P95', 'P99']
+    assert [line.get_xdata()[0] for line in ax.lines] == pytest.approx(
+        [summary[key]*1000 for key in ('median', 'p95', 'p99')])
+    assert max(p.get_x()+p.get_width() for p in ax.patches) >= 100000
+    plot_duration_histogram(empty, [])
+    assert empty.texts[0].get_text() == 'Unavailable'
+    plt.close(fig)
+
+
+def test_resolution_and_scene_data_use_matching_saved_images():
+    from grid_detection.dataset.analysis import resolution_duration_data, scene_duration_groups
+    timing = [{'image': 'a', 'processing_seconds': 1.}, {'image': 'b', 'processing_seconds': 50.},
+              {'image': 'missing', 'processing_seconds': 2.}, {'image': 'bad', 'processing_seconds': None}]
+    records = [{'image': 'a', 'native_size': [1000, 2000], 'final_size': [500, 1000],
+                'scene_mode': 'desktop', 'board_count': 0},
+               {'image': 'b', 'native_size': [2000, 2000], 'final_size': [1000, 1000],
+                'scene_mode': 'game', 'board_count': 1}]
+    assert resolution_duration_data(timing, records, 'native_size') == [(2., 1.), (4., 50.)]
+    assert resolution_duration_data(timing, records, 'final_size') == [(.5, 1.), (1., 50.)]
+    assert scene_duration_groups(timing, records) == {'Desktop (0 boards)': [1.], 'Scene unavailable': [2.], 'Standalone game': [50.]}
+    assert resolution_duration_data([], records, 'native_size') == []
+
+
+def test_report_handles_missing_timing_and_keeps_rejection_diagnostics(tmp_path, monkeypatch, capsys):
+    import grid_detection.dataset.analysis as analysis
+    tables = []
+    monkeypatch.setattr(analysis, 'show_table', lambda title, columns, rows: tables.append((title, rows)))
+    assert analysis.load_timing(tmp_path) == []
+    analysis.show_generation_performance({}, {'attempts': {'overall': {'attempted': 2, 'accepted': 1, 'rejected': 1,
+                                                                         'rejection_reasons': {'size': 1}}}}, [], tmp_path)
+    output = capsys.readouterr().out
+    assert 'unavailable' in output.lower() and 'not CPU utilization' in output
+    assert 'Rejected scene seeds unavailable' in output
+    assert [title for title, _ in tables] == ['Generation performance', 'Complete scene attempts', 'Rejection reasons']
+    assert tables[-1][1] == [('size', 1)]
