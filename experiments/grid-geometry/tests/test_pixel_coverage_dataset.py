@@ -73,10 +73,10 @@ def test_mode_config_and_loader_compatibility(tmp_path):
     with pytest.raises(ValueError, match='occupancy target mode'):
         GenerationConfig(occupancy_target_mode='invalid')
     root = tmp_path / 'dataset'; root.mkdir(); (root / 'train').mkdir()
-    config = dict(status='complete', generator='phase-grid-v1', generator_revision=2,
-                  input_size=[7, 5], transition_ratio=.25)
+    config = dict(status='complete', generator='phase-grid-v1', generator_revision=7,
+                  input_size=[7, 5], transition_ratio=.25, occupancy_target_mode='smooth')
     record = dict(sample_id='000000', split='train', board_id='a',
-                  geometry=asdict(geometry((1.25, .5, 5.75, 3.25))), known_box=[0, 0, 7, 5], complete=True)
+                  geometry=asdict(geometry((1.25, .5, 5.75, 3.25))), complete=True)
     (root / 'train' / '000000.json').write_text(json.dumps(record))
     Image.new('RGB', (7, 5)).save(root / 'train' / '000000.png')
     path = root / 'config.json'; path.write_text(json.dumps(config))
@@ -87,6 +87,9 @@ def test_mode_config_and_loader_compatibility(tmp_path):
     assert torch.equal(old.phase_mask, new.phase_mask) and torch.equal(old.occupancy_mask, new.occupancy_mask)
     assert old.metadata == new.metadata and new.metadata['complete'] is True
     assert not torch.equal(old.targets[4], new.targets[4])
-    config['occupancy_target_mode'] = 'invalid'; path.write_text(json.dumps(config))
-    with pytest.raises(ValueError, match='occupancy target mode'):
-        PhaseDataset(root, 'train')
+    for invalid in (None, 'invalid'):
+        if invalid is None: config.pop('occupancy_target_mode')
+        else: config['occupancy_target_mode'] = invalid
+        path.write_text(json.dumps(config))
+        with pytest.raises(ValueError, match='occupancy target mode'):
+            PhaseDataset(root, 'train')

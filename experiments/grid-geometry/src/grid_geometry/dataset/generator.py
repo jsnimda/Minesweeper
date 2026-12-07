@@ -10,11 +10,12 @@ from time import perf_counter
 from synthetic_scenes.attempt_statistics import AttemptCounters, board_factors, summaries
 from synthetic_scenes.generation import (excluded_boards, export_directory, indexed_tasks, publish_exclusion_snapshot, sample_attempt_seed, verify_split,
                                          worker_pool, write_json, write_jsonl_record)
-from synthetic_scenes.provenance import canonical_fingerprint, run_provenance
+from synthetic_scenes.provenance import run_provenance
 from synthetic_scenes.png_encoding import export_png
 
 from ..phase.adaptive_recognition import AdaptiveSettings
 from ..phase.decoder import DecoderSettings
+from .config_identity import GENERATOR_REVISION, config_fingerprint
 from .negative_preprocessing import preprocess_negative
 from .positive_preprocessing import preprocess_positive, rendered_geometry
 from .sampling_config import GenerationConfig
@@ -22,8 +23,6 @@ from .source import choose_negative_objective, effective_source_policy, generate
 from synthetic_scenes.source_rejection import SourceRejected
 from .statistics import AcceptedStatistics
 from .targets import phase_targets
-
-GENERATOR_REVISION = 7
 
 
 def sample_fractions(size, geometry, transition_ratio, occupancy_target_mode='smooth'):
@@ -161,8 +160,7 @@ def _export(root, config, *, started):
                 'provenance': run_provenance(Path(__file__).resolve().parent, 'grid-geometry'), 'status': 'incomplete'}
     metadata['provenance']['fonts'] = {'resolution': 'local font faces resolved during sampling and rendering'}
     metadata['provenance']['wallpaper_assets'] = {'resolution': 'shared wallpaper getter'}
-    excluded_fields = {'dataset_name', 'workers', 'progress', 'png_compression', 'provenance', 'status'}
-    metadata['config_sha256'] = canonical_fingerprint({k: v for k, v in metadata.items() if k not in excluded_fields})
+    metadata['config_sha256'] = config_fingerprint(metadata)
     write_json(root / 'config.json', metadata)
     for split in ('train', 'val', 'test'):
         (root / split).mkdir()

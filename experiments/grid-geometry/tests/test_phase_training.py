@@ -19,20 +19,20 @@ import grid_geometry.phase.train as trainer
 
 
 def dataset(root):
-    (root / 'config.json').write_text(json.dumps({'status':'complete','generator':'phase-grid-v1','generator_revision':1,'input_size':[32,32], 'transition_ratio':.25}))
+    (root / 'config.json').write_text(json.dumps({'status':'complete','generator':'phase-grid-v1','generator_revision':7,'input_size':[32,32], 'transition_ratio':.25, 'occupancy_target_mode':'smooth'}))
     (root / 'manifest.jsonl').write_text('')
     for split in ('train','val','test'):
         folder = root / split; folder.mkdir()
         for name, positive in [('a',True),('b',False)]:
             Image.fromarray(np.zeros((32,32,3),dtype=np.uint8)).save(folder / (name+'.png'))
             geometry = {'origin_x':4., 'origin_y':4., 'pitch_x':8., 'pitch_y':8., 'visible_box':[4.,4.,28.,28.]} if positive else None
-            (folder / (name+'.json')).write_text(json.dumps({'sample_id':name,'split':split,'board_id':'board' if positive else None,'geometry':geometry,'known_box':[4,0,32,32]}))
+            (folder / (name+'.json')).write_text(json.dumps({'sample_id':name,'split':split,'board_id':'board' if positive else None,'geometry':geometry}))
 
 
 def test_dataset_masks_and_negative(tmp_path):
     dataset(tmp_path); ds = PhaseDataset(tmp_path,'train')
     a, b = ds.load_sample(0), ds.load_sample(1)
-    assert not a.occupancy_mask[:, :4].any() and a.occupancy_mask[:, 4:].all()
+    assert a.occupancy_mask.all() and b.occupancy_mask.all()
     assert a.phase_mask.any() and not b.phase_mask.any()
     assert b.occupancy_mask.any() and not b.targets.any()
 

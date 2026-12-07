@@ -1,31 +1,81 @@
 import json
 from hashlib import sha256
+from copy import deepcopy
+from collections import Counter
+import subprocess
+import sys
 
 from PIL import Image
 import pytest
 
+from grid_geometry.dataset.config_identity import GENERATOR_REVISION, config_fingerprint
+from grid_geometry.dataset.sampling_config import GenerationConfig
 from grid_geometry.dataset.validation import validate_saved_dataset, validate_training_dataset
 
 
 @pytest.fixture
 def dataset(tmp_path):
-    config = dict(experiment='grid-geometry', generator='phase-grid-v1', generator_revision=2,
-                  status='complete', input_size=[384, 384], transition_ratio=0.25,
-                  train=1, val=1, test=1)
+    settings = GenerationConfig(train=1, val=1, test=1, seed=42).to_dict()
+    policy = settings['sampling']['policy']
+    positive = deepcopy(policy)
+    positive['board']['board_count_weights'] = [[1, 1]]
+    negative = deepcopy(policy)
+    negative['board']['board_count_weights'] = [[0, 1]]
+    config = dict(**settings, experiment='grid-geometry', generator='phase-grid-v1', generator_revision=GENERATOR_REVISION,
+                  status='complete', input_size=[384, 384],
+                  effective_positive_policy=positive,
+                  effective_negative_policy=negative,
+                  inference_preprocessing={'input_size': [384, 384], 'initial_scale': 1.,
+                      'scale_multiplier': .5, 'max_scale_trials': 3, 'min_pitch': 4, 'max_pitch': 128,
+                      'negative_scale_weights': [[1., 80], [.5, 20]]})
+    config['config_sha256'] = config_fingerprint(config)
     (tmp_path / 'config.json').write_text(json.dumps(config))
     records = []
     for split in ('train', 'val', 'test'):
         directory = tmp_path / split
         directory.mkdir()
-        record = dict(split=split, sample_id='000000', board_id=None, geometry=None,
-                      known_box=[0, 0, 384, 384])
+        record = dict(split=split, sample_id='000000', board_id=None, board_dimensions=None, geometry=None,
+                      objective='negative', category='negative', scene_mode='desktop', final_size=[384, 384],
+                      attempt=0, attempt_seed=f'42:{split}:0:0:scene', selection_seed=f'42:{split}:0:0:selection',
+                      retries={}, source={'scene_mode': 'desktop', 'native_size': [384, 384],
+                                          'captured_size': [384, 384]},
+                      preprocessing={'objective': 'negative', 'actual_scale': [1., 1.], 'nominal_scale': 1.},
+                      grid_occupancy_fraction=0., grid_coverage_fraction=None, phase_supervision_fraction=None)
+        if split == 'train':
+            geometry = {'origin_x': -20., 'origin_y': -20., 'pitch_x': 16., 'pitch_y': 16.,
+                        'visible_box': [-20., -20., 404., 404.]}
+            record.update(objective='positive', category='positive', board_id='board-a',
+                          board_dimensions=[24, 24], geometry=geometry, effective_pitch_x=16.,
+                          effective_pitch_y=16., grid_occupancy_fraction=1., grid_coverage_fraction=1.,
+                          phase_supervision_fraction=1.)
+            record['preprocessing']['objective'] = 'positive'
+            record['source']['native_board'] = {'board_id': 'board-a', 'rows': 24, 'columns': 24}
+        elif split == 'val':
+            record.update(objective='hard_negative', category='hard_negative')
+            record['preprocessing']['objective'] = 'hard_negative'
+            record['source']['designated_application'] = {'type': 'fixture'}
         records.append(record)
         Image.new('RGB', (384, 384)).save(directory / '000000.png')
         (directory / '000000.json').write_text(json.dumps(record))
     (tmp_path / 'manifest.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in records))
-    (tmp_path / 'statistics.json').write_text(json.dumps({'accepted': {'overall': {'totals': {'images': 3}}}}))
+    write_statistics(tmp_path, records)
     return tmp_path
 
+
+
+def write_statistics(root, records):
+    splits = ('train', 'val', 'test')
+    per_split = {split: [record for record in records if record['split'] == split] for split in splits}
+    attempts = lambda count: {'attempted': count, 'accepted': count, 'rejected': 0}
+    statistics = {
+        'splits': {split: {'samples': len(items), 'objectives': dict(Counter(item['objective'] for item in items)),
+                           'retries': {}} for split, items in per_split.items()},
+        'accepted': {'splits': {split: {'totals': {'images': len(items)}} for split, items in per_split.items()},
+                     'overall': {'totals': {'images': len(records)}}},
+        'attempts': {'splits': {split: attempts(len(items)) for split, items in per_split.items()},
+                     'overall': attempts(len(records))},
+    }
+    (root / 'statistics.json').write_text(json.dumps(statistics))
 
 def write_records(root, records):
     (root / 'manifest.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in records))
@@ -40,27 +90,75 @@ def test_valid_and_lightweight_validation(dataset):
         validate_training_dataset(dataset)
 
 
-@pytest.mark.parametrize('legacy', [False, True])
-def test_revision_three_fingerprint_compatibility(dataset, legacy):
+def test_saved_reader_does_not_import_synthetic_scenes(dataset):
+    script = """import builtins, sys
+original = builtins.__import__
+def blocked(name, *args, **kwargs):
+    if name == 'synthetic_scenes' or name.startswith('synthetic_scenes.'):
+        raise AssertionError('generation dependency imported')
+    return original(name, *args, **kwargs)
+builtins.__import__ = blocked
+from grid_geometry.dataset.validation import validate_saved_dataset
+assert validate_saved_dataset(sys.argv[1])['generator_revision'] == 7
+"""
+    subprocess.run([sys.executable, '-c', script, str(dataset)], check=True)
+
+
+@pytest.mark.parametrize('revision', [1, 2, 3, 4, 5, 6, 8, 99])
+def test_unsupported_revision_rejected(dataset, revision):
     path = dataset / 'config.json'
     config = json.loads(path.read_text())
-    config.update(generator_revision=3, workers=2, progress=False, png_compression=1,
-                  dataset_name='original', provenance={'source': 'local'})
-    excluded = {'dataset_name', 'workers', 'progress', 'provenance', 'status'}
-    if not legacy:
-        excluded.add('png_compression')
-    semantic = {key: value for key, value in config.items() if key not in excluded}
-    payload = json.dumps(semantic, sort_keys=True, separators=(',', ':'), allow_nan=False)
-    config['config_sha256'] = sha256(payload.encode('utf-8')).hexdigest()
+    config['generator_revision'] = revision
+    config['config_sha256'] = config_fingerprint(config)
     path.write_text(json.dumps(config))
-    validate_saved_dataset(dataset)
-    if not legacy:
-        config.update(workers=4, progress=True, png_compression=9, dataset_name='renamed')
-        path.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match='generator_revision'):
         validate_saved_dataset(dataset)
-    config['seed'] = 99
+
+
+def test_missing_generator_revision_is_rejected(dataset):
+    path = dataset / 'config.json'
+    config = json.loads(path.read_text())
+    del config['generator_revision']
+    path.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match='generator_revision'):
+        validate_saved_dataset(dataset)
+
+
+@pytest.mark.parametrize('digest', [None, '', '0' * 64, 123])
+def test_missing_or_invalid_fingerprint_rejected(dataset, digest):
+    path = dataset / 'config.json'
+    config = json.loads(path.read_text())
+    if digest is None: config.pop('config_sha256')
+    else: config['config_sha256'] = digest
     path.write_text(json.dumps(config))
     with pytest.raises(ValueError, match='config_sha256'):
+        validate_saved_dataset(dataset)
+
+
+def test_current_fingerprint_matches_independent_reference(dataset):
+    config = json.loads((dataset / 'config.json').read_text())
+    excluded = {'config_sha256', 'dataset_name', 'workers', 'progress', 'png_compression', 'provenance', 'status'}
+    expected = sha256(json.dumps({k: v for k, v in config.items() if k not in excluded},
+                                 sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+    assert config['config_sha256'] == expected == config_fingerprint(config)
+    changed = dict(config, workers=3, progress=True, png_compression=9, dataset_name='other', status='other')
+    assert config_fingerprint(changed) == expected
+    changed = dict(config, seed=config['seed'] + 1)
+    assert config_fingerprint(changed) != expected
+    changed = dict(config, generator_revision=8)
+    assert config_fingerprint(changed) != expected
+    with pytest.raises(ValueError, match='Duplicate JSON key'):
+        config_fingerprint({'sampling': {1: 'one', '1': 'duplicate'}})
+    assert config_fingerprint({'sampling': {1: ('x', 'y')}}) == config_fingerprint({'sampling': {'1': ['x', 'y']}})
+
+
+def test_effective_policy_mismatch_is_rejected(dataset):
+    path = dataset / 'config.json'
+    config = json.loads(path.read_text())
+    config['effective_negative_policy']['board']['board_count_weights'] = [[1, 1]]
+    config['config_sha256'] = config_fingerprint(config)
+    path.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match='effective_negative_policy'):
         validate_saved_dataset(dataset)
 
 
@@ -71,6 +169,8 @@ def test_saved_identity(dataset, key, value):
     path = dataset / 'config.json'
     config = json.loads(path.read_text())
     config[key] = value
+    if key in ('experiment', 'generator'):
+        config['config_sha256'] = config_fingerprint(config)
     path.write_text(json.dumps(config))
     with pytest.raises(ValueError, match=key):
         validate_saved_dataset(dataset)
@@ -85,9 +185,9 @@ def test_required_files(dataset):
 @pytest.mark.parametrize('damage,match', [('metadata', 'manifest metadata differs'),
                                          ('coverage', 'manifest and sample files differ'),
                                          ('statistics', 'accepted images'),
-                                         ('target', 'invalid known_box'),
+                                         ('target', 'padding supervision metadata'),
                                          ('count', 'sample count'),
-                                         ('input_size', '384 x 384')])
+                                         ('input_size', 'input_size')])
 def test_training_integrity(dataset, damage, match):
     manifest = dataset / 'manifest.jsonl'
     records = [json.loads(line) for line in manifest.read_text().splitlines()]
@@ -97,7 +197,13 @@ def test_training_integrity(dataset, damage, match):
     elif damage == 'coverage':
         write_records(dataset, records[:-1])
     elif damage == 'statistics':
-        (dataset / 'statistics.json').write_text('{"accepted": {"overall": {"totals": {"images": 2}}}}')
+        path = dataset / 'statistics.json'
+        statistics = json.loads(path.read_text())
+        totals = statistics['accepted']['overall']['totals']
+        assert totals['images'] == len(records)
+        totals['images'] = len(records) + 1
+        assert totals['images'] != len(records)
+        path.write_text(json.dumps(statistics))
     elif damage == 'target':
         records[0]['known_box'] = [0, 0, 500, 384]
         (dataset / 'train/000000.json').write_text(json.dumps(records[0]))
@@ -106,10 +212,37 @@ def test_training_integrity(dataset, damage, match):
         path = dataset / 'config.json'
         config = json.loads(path.read_text())
         config['train' if damage == 'count' else 'input_size'] = 2 if damage == 'count' else [32, 32]
+        config['config_sha256'] = config_fingerprint(config)
         path.write_text(json.dumps(config))
     with pytest.raises(ValueError, match=match):
         validate_training_dataset(dataset)
 
+
+
+@pytest.mark.parametrize('split,path,value,message', [
+    ('train', ('attempt_seed',), 'wrong', 'deterministic seed'),
+    ('train', ('selection_seed',), 'wrong', 'deterministic seed'),
+    ('train', ('retries',), {'rejected': 1}, 'retry counts'),
+    ('train', ('source', 'native_size'), [0, 384], 'native_size'),
+    ('train', ('preprocessing', 'actual_scale'), [0, 1], 'preprocessing scales'),
+    ('train', ('preprocessing', 'nominal_scale'), 99, 'nominal preprocessing scale'),
+    ('train', ('effective_pitch_x',), 17, 'effective pitches'),
+    ('train', ('grid_occupancy_fraction',), .5, 'grid_occupancy_fraction'),
+    ('train', ('phase_supervision_fraction',), .5, 'phase_supervision_fraction'),
+    ('train', ('source', 'native_board', 'rows'), 99, 'board dimensions'),
+    ('val', ('source', 'designated_application'), None, 'designated application'),
+])
+def test_current_record_provenance_and_supervision_are_checked(dataset, split, path, value, message):
+    manifest = dataset / 'manifest.jsonl'
+    records = [json.loads(line) for line in manifest.read_text().splitlines()]
+    record = next(item for item in records if item['split'] == split)
+    target = record
+    for key in path[:-1]: target = target[key]
+    target[path[-1]] = value
+    (dataset / split / '000000.json').write_text(json.dumps(record))
+    write_records(dataset, records)
+    with pytest.raises(ValueError, match=message):
+        validate_training_dataset(dataset)
 
 def test_cross_split_board_isolation(dataset):
     records = [json.loads(line) for line in (dataset / 'manifest.jsonl').read_text().splitlines()]
@@ -132,10 +265,12 @@ def test_evaluation_only_integrity_and_training_readiness(dataset):
         config[split] = 0
         for path in (dataset / split).iterdir():
             path.unlink()
+    config['config_sha256'] = config_fingerprint(config)
     config_path.write_text(json.dumps(config))
     records = [json.loads(line) for line in (dataset / 'manifest.jsonl').read_text().splitlines()]
-    write_records(dataset, [r for r in records if r['split'] == 'test'])
-    (dataset / 'statistics.json').write_text(json.dumps({'accepted': {'overall': {'totals': {'images': 1}}}}))
+    records = [r for r in records if r['split'] == 'test']
+    write_records(dataset, records)
+    write_statistics(dataset, records)
     assert validate_dataset(dataset)['split_counts'] == {'train': 0, 'val': 0, 'test': 1}
     with pytest.raises(ValueError, match='nonempty train, val and test'):
         validate_training_dataset(dataset)
@@ -151,30 +286,3 @@ def test_unexpectedly_empty_split_fails_integrity(dataset):
         path.unlink()
     with pytest.raises(ValueError, match='sample count'):
         validate_dataset(dataset)
-
-
-@pytest.mark.parametrize('revision', [4, 5, 6, 7])
-def test_current_revision_fingerprint_compatibility(dataset, revision):
-    from copy import deepcopy
-    path = dataset / 'config.json'
-    config = json.loads(path.read_text())
-    policy = {'board': {'board_count_weights': [[1, 1]]}}
-    positive, negative = deepcopy(policy), deepcopy(policy)
-    negative['board']['board_count_weights'] = [[0, 1]]
-    config.update(generator_revision=revision, sampling={'policy': policy},
-                  effective_positive_policy=positive, effective_negative_policy=negative,
-                  inference_preprocessing={'input_size': [384, 384]}, png_compression=1)
-    excluded = {'config_sha256', 'dataset_name', 'workers', 'progress', 'provenance', 'status', 'png_compression'}
-    def fingerprint(value):
-        payload = json.dumps({k: v for k, v in value.items() if k not in excluded},
-                             sort_keys=True, separators=(',', ':'), allow_nan=False)
-        return sha256(payload.encode()).hexdigest()
-    config['config_sha256'] = fingerprint(config)
-    path.write_text(json.dumps(config))
-    assert validate_saved_dataset(dataset)['generator_revision'] == revision
-    old = config['config_sha256']
-    config['generator_revision'] = 5 if revision == 4 else 4
-    assert fingerprint(config) != old
-    path.write_text(json.dumps(config))
-    with pytest.raises(ValueError, match='config_sha256'):
-        validate_saved_dataset(dataset)
