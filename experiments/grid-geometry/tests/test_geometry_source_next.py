@@ -76,7 +76,7 @@ def _install_fakes(monkeypatch):
     def fit(game, mode, budget, minimum):
         calls.append(('fit', mode, deepcopy(budget), minimum))
         game['appearance']['cell_size'] = 20
-    def plan(games, size, desktop, seed, scale):
+    def plan(games, size, desktop, seed, scale, **kwargs):
         calls.append(('plan', len(games), size))
     def render(request, **kwargs):
         calls.append(('render', deepcopy(request), kwargs))
@@ -170,7 +170,7 @@ def test_hard_negative_source_selects_and_places_application(monkeypatch, window
         calls.append(kwargs)
         return SimpleNamespace(size=(50, 60)), {'boards': [], 'augmentations': [{'actual_scale': (.5, .75)}]}
     monkeypatch.setattr(source, 'sample_scene', sample)
-    monkeypatch.setattr(source, 'plan_game_windows', lambda *args: None)
+    monkeypatch.setattr(source, 'plan_game_windows', lambda *args, **kwargs: None)
     monkeypatch.setattr(source, 'render_scene', render)
     monkeypatch.setattr(source, 'augment_scene', augment)
     monkeypatch.setattr(source, '_work_area', lambda *args: (0, 0, 100, 70))
@@ -222,7 +222,7 @@ def test_ordinary_negative_preserves_sampled_applications(monkeypatch, windows):
         calls.append(deepcopy(request))
         return SimpleNamespace(size=(100, 80)), {'layout': []}, {'boards': []}
     monkeypatch.setattr(source, 'sample_scene', sample)
-    monkeypatch.setattr(source, 'plan_game_windows', lambda *args: None)
+    monkeypatch.setattr(source, 'plan_game_windows', lambda *args, **kwargs: None)
     monkeypatch.setattr(source, 'render_scene', render)
     monkeypatch.setattr(source, 'augment_scene', lambda image, annotations, **kwargs:
         (image, {'boards': [], 'augmentations': [{'actual_scale': (1, 1)}]}))
@@ -241,3 +241,18 @@ def test_negative_objective_choice_is_equal_weight_and_deterministic():
     first, second = random.Random(12), random.Random(12)
     assert [source.choose_negative_objective(first) for _ in range(10)] == [
         source.choose_negative_objective(second) for _ in range(10)]
+
+
+def test_source_forwards_attempt_local_preparation(monkeypatch):
+    calls = _install_fakes(monkeypatch)
+    logical = object()
+    plan = {0: {'index': 0, 'box': (1, 2, 30, 40), 'cell_size': 20}}
+    def prepare(games, size, desktop, seed, scale, *, prepared_games):
+        prepared_games[games[0][0]] = logical
+        return plan
+    monkeypatch.setattr(source, 'plan_game_windows', prepare)
+    source.generate_source(random.Random(2), split='val',
+                           config=GeometrySamplingConfig(scene_mode={'desktop': 1}), objective='positive')
+    options = next(call[2] for call in calls if call[0] == 'render')
+    assert options['generated_games'] == {0: logical}
+    assert options['window_plan'] is plan

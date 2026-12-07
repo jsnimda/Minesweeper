@@ -201,7 +201,7 @@ def measure_content(spec, cell, mode, *, remaining=None, display_scale=1.0, elap
 
 
 def fit_standalone(spec, mode, budget, minimum):
-    """Reduce only the base cell size. Compute the displayed counter once."""
+    """Reduce only the base cell size; return the game used to measure it, if any."""
     appearance = spec['appearance']
     if mode not in ('grid', 'game'):
         raise ValueError(f'Unknown content mode: {mode}')
@@ -219,14 +219,15 @@ def fit_standalone(spec, mode, budget, minimum):
         if max(width, height) <= budget['max_dimension'] and width * height <= budget['max_pixels']:
             if cell != requested or 'cell_size' in appearance:
                 appearance['cell_size'] = cell
-            return
+            return game
     raise PlacementError('Board exceeds standalone image budget at minimum cell size')
 
 
-def plan_game_windows(games, size, desktop, seed, scale=1.0, *, generated_games=None):
+def plan_game_windows(games, size, desktop, seed, scale=1.0, *, generated_games=None, prepared_games=None):
     """Measure and pack complete game windows within the desktop work area.
 
     Return per-window positions and effective cell sizes, or raise PlacementError.
+    If provided, prepared_games receives the logical games used for measurement.
     """
     try:
         left, top, right, bottom = _work_area(size, desktop, scale)
@@ -240,6 +241,8 @@ def plan_game_windows(games, size, desktop, seed, scale=1.0, *, generated_games=
         raise ValueError('Desktop preflight requires reproducible game seeds or generated games')
     logical_games = {index: generated_games[index] if generated_games is not None else game_from_content(spec)
                      for index, spec in games}
+    if prepared_games is not None:
+        prepared_games.update(logical_games)
     counters = {index: _counter(game) for index, game in logical_games.items()}
     for attempt in range(60):
         items = []
@@ -280,7 +283,8 @@ def plan_game_windows(games, size, desktop, seed, scale=1.0, *, generated_games=
     raise PlacementError('Could not fit Minesweeper windows in the work area')
 
 
-def render_scene(specification: dict, *, details=(), wallpaper_assets=None) -> tuple[Image.Image, ResolvedScene, SceneAnnotations]:
+def render_scene(specification: dict, *, details=(), wallpaper_assets=None,
+                 generated_games=None, window_plan=None) -> tuple[Image.Image, ResolvedScene, SceneAnnotations]:
     """Return ``image, resolved_scene, annotations`` for a scene dictionary.
 
     Required keys are mode, seed and windows. Desktop scenes also require screen
@@ -293,6 +297,8 @@ def render_scene(specification: dict, *, details=(), wallpaper_assets=None) -> t
     and mine positions. Invalid requests raise Pydantic ValidationError; a
     valid desktop that cannot be packed raises PlacementError. The requested
     scene is copied into the resolved result only when 'scene' is selected.
+    Internal callers may pass generated_games and window_plan from preflight for
+    this exact specification, keyed by indices into its windows list.
 
     Game generation defaults to normal. Set generation_mode='balanced' for
     balanced games, or set generation_mode='targeted' and
@@ -327,17 +333,16 @@ def render_scene(specification: dict, *, details=(), wallpaper_assets=None) -> t
     if mode != 'desktop' and (len(games) != 1 or len(windows) != 1):
         raise ValueError('Game and grid modes require exactly one game')
     seed = specification['seed']
-    generated_games = {
-        index: game_from_content(game_spec)
-        for index, game_spec in games
-    }
+    if generated_games is None:
+        generated_games = {index: game_from_content(game_spec) for index, game_spec in games}
     resolved = deepcopy(specification) if scene_details else {'mode': mode, 'seed': seed}
     display_scale = specification['screen'].get('scale', 1.0) if mode == 'desktop' else 1.0
     if mode == 'desktop':
         size = (specification['screen']['width'], specification['screen']['height'])
         desktop = {'accent_color': None, **specification['desktop']}
-        plan = plan_game_windows(games, size, desktop, specification.get('layout_seed', seed), display_scale,
-                                 generated_games=generated_games)
+        plan = window_plan if window_plan is not None else plan_game_windows(
+            games, size, desktop, specification.get('layout_seed', seed), display_scale,
+            generated_games=generated_games)
         wallpaper, wallpaper_info = _wallpaper(size, specification['wallpaper'], wallpaper_assets)
         if scene_details:
             resolved['resolved_wallpaper'] = wallpaper_info

@@ -233,3 +233,55 @@ def test_fitting_includes_exterior_padding(style):
     x, y, right, bottom = plan[0]['box']
     assert (right - x, bottom - y) == window_for(spec, cell)
     assert 0 <= x < right <= work_size[0] and 0 <= y < bottom <= work_size[1]
+
+
+@pytest.mark.parametrize('mode', ['game', 'desktop'])
+@pytest.mark.usefixtures('prepared_fonts')
+def test_prepared_scene_matches_ordinary_and_avoids_duplicate_work(mode, monkeypatch):
+    spec = content('rounded') | {'status': 'active', 'progress': .4, 'question_mark_limit': 2}
+    request = {'mode': mode, 'seed': 7, 'windows': [{'type': 'minesweeper', 'content': spec}]}
+    if mode == 'desktop':
+        request.update(layout_seed=5, screen={'width': 1200, 'height': 900, 'scale': 1.5},
+                       desktop={'shell': 'taskbar', 'style': 'modern', 'color_scheme': 'light'},
+                       wallpaper={'category': 'procedural', 'seed': 8})
+    ordinary = render.render_scene(deepcopy(request), details=('scene', 'cell', 'mine'))
+    calls = {'games': 0, 'plans': 0}
+    generate, plan_windows = render.game_from_content, render.plan_game_windows
+    def counted_game(spec):
+        calls['games'] += 1
+        return generate(spec)
+    def counted_plan(*args, **kwargs):
+        calls['plans'] += 1
+        return plan_windows(*args, **kwargs)
+    monkeypatch.setattr(render, 'game_from_content', counted_game)
+    monkeypatch.setattr(render, 'plan_game_windows', counted_plan)
+    if mode == 'desktop':
+        games = {}
+        plan = render.plan_game_windows([(0, spec)], (1200, 900), request['desktop'], 5, 1.5,
+                                        prepared_games=games)
+    else:
+        game = render.fit_standalone(spec, mode, {'max_dimension': 4096, 'max_pixels': 12_000_000}, 8)
+        games, plan = {0: game}, None
+    actual = render.render_scene(request, details=('scene', 'cell', 'mine'),
+                                 generated_games=games, window_plan=plan)
+    assert actual[0].tobytes() == ordinary[0].tobytes()
+    assert actual[1:] == ordinary[1:]
+    assert calls == {'games': 1, 'plans': int(mode == 'desktop')}
+
+
+@pytest.mark.usefixtures('prepared_fonts')
+def test_rejected_placement_does_not_render_or_load_wallpaper(monkeypatch):
+    # Even at the planner's minimum cell size, the grid exceeds the screen.
+    spec = content('classic') | {'rows': 30, 'columns': 30}
+    size = (320, 240)
+    request = {'mode': 'desktop', 'seed': 7, 'layout_seed': 5,
+               'screen': {'width': size[0], 'height': size[1], 'scale': 1.0},
+               'desktop': {'shell': 'taskbar', 'style': 'modern', 'color_scheme': 'light'},
+               'wallpaper': {'category': 'procedural', 'seed': 8},
+               'windows': [{'type': 'minesweeper', 'content': spec}]}
+    monkeypatch.setattr(render, '_wallpaper', lambda *a, **k: pytest.fail('wallpaper loaded'))
+    monkeypatch.setattr(render, 'render_game_region', lambda *a, **k: pytest.fail('pixels rendered'))
+    with pytest.raises(render.PlacementError, match='Could not fit Minesweeper windows'):
+        render.render_scene(request)
+    with pytest.raises(render.PlacementError, match='Could not fit Minesweeper windows'):
+        render.plan_game_windows([(0, spec)], size, request['desktop'], 5, prepared_games={})

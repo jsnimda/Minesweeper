@@ -78,13 +78,20 @@ def generate_source(rng, *, split, config, objective):
              if window['type'] == 'minesweeper']
     if len(games) != (1 if objective == 'positive' else 0):
         raise ValueError('sampled scene does not match the source objective')
+    prepared = {}
     if mode == 'desktop':
-        plan_game_windows(games, (request['screen']['width'], request['screen']['height']),
-                          request['desktop'], request['layout_seed'], request['screen']['scale'])
+        logical_games = {}
+        plan = plan_game_windows(games, (request['screen']['width'], request['screen']['height']),
+                                 request['desktop'], request['layout_seed'], request['screen']['scale'],
+                                 prepared_games=logical_games)
+        if plan is not None:
+            prepared = {'generated_games': logical_games, 'window_plan': plan}
     else:
         minimum = min(item['range'][0] for item in policy.board.cell_size_distribution.values())
-        fit_standalone(games[0][1], mode, config.standalone_image_budget, minimum)
-    image, resolved, annotations = render_scene(request, details=('scene',))
+        game = fit_standalone(games[0][1], mode, config.standalone_image_budget, minimum)
+        if game is not None:
+            prepared['generated_games'] = {games[0][0]: game}
+    image, resolved, annotations = render_scene(request, details=('scene',), **prepared)
     native_size = image.size
     native_annotations = deepcopy(annotations)
     image, annotations = augment_scene(image, annotations, **sampled['capture'])

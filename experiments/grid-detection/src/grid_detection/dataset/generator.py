@@ -139,17 +139,18 @@ def _generate_one(task, *, config=None, faces=None, assets=None):
         sampling_metadata = {}
         request = None
         fitting = {}
+        prepared = {}
         try:
             phase_started = perf_counter()
             try:
                 request = sample_scene(scene_seed, sampling_metadata=sampling_metadata, split=split,
-                                       config=config, faces=faces)
+                                       config=config, faces=faces, prepared=prepared)
             finally:
                 phases['sampling'] += perf_counter() - phase_started
             phase_started = perf_counter()
             try:
                 image, resolved, annotations = render_scene(
-                    request, details=('scene',), wallpaper_assets=assets)
+                    request, details=('scene',), wallpaper_assets=assets, **prepared)
             finally:
                 phases['rendering'] += perf_counter() - phase_started
         except PlacementError as exc:

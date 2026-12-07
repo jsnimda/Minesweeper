@@ -20,7 +20,7 @@ def resolve_sampling(config=None):
     raise ValueError('sampling must be a DetectionSamplingConfig or SamplingPolicy')
 
 
-def sample_scene(seed=42, *, sampling_metadata=None, config=None, split='train', faces=None):
+def sample_scene(seed=42, *, sampling_metadata=None, config=None, split='train', faces=None, prepared=None):
     config = resolve_sampling(config)
     rng = random.Random(seed)
     mode = choose(rng, config.scene_mode)
@@ -46,9 +46,17 @@ def sample_scene(seed=42, *, sampling_metadata=None, config=None, split='train',
             {'rows': g['rows'], 'columns': g['columns'], 'appearance': deepcopy(g['appearance'])}
             for g in games])
     if mode == 'desktop':
-        plan_game_windows(list(enumerate(games)), (request['screen']['width'], request['screen']['height']),
-                          request['desktop'], request['layout_seed'], request['screen']['scale'])
+        logical_games = {}
+        kwargs = {'prepared_games': logical_games} if prepared is not None else {}
+        plan = plan_game_windows(list(enumerate(games)), (request['screen']['width'], request['screen']['height']),
+                                 request['desktop'], request['layout_seed'], request['screen']['scale'], **kwargs)
+        if prepared is not None and plan is not None:
+            indices = [i for i, w in enumerate(request['windows']) if w['type'] == 'minesweeper']
+            prepared['generated_games'] = {indices[i]: game for i, game in logical_games.items()}
+            prepared['window_plan'] = {indices[i]: {**entry, 'index': indices[i]} for i, entry in plan.items()}
     else:
         minimum = min(item['range'][0] for item in config.policy.board.cell_size_distribution.values())
-        fit_standalone(games[0], mode, config.standalone_image_budget, minimum)
+        game = fit_standalone(games[0], mode, config.standalone_image_budget, minimum)
+        if prepared is not None and game is not None:
+            prepared['generated_games'] = {0: game}
     return request

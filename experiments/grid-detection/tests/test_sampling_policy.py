@@ -77,3 +77,22 @@ def test_parent_font_preparation_respects_split_eligibility(monkeypatch, tmp_pat
     prepared = generator.prepare_fonts(DetectionSamplingConfig(policy=SamplingPolicy(appearance=appearance)), ['val'])
     assert set(prepared['supported_bold']) == set(FONT_FAMILIES['validation']['sans_serif'])
     assert prepared['split_pools']['val'] == ('validation',)
+
+
+def test_prepared_sampling_preserves_seeded_scene_and_window_indices(monkeypatch, font_faces, prepared_fonts):
+    from synthetic_scenes import render
+    policy = SamplingPolicy(board=BoardPolicy(board_count_weights={2: 1}))
+    config = DetectionSamplingConfig(policy=policy, scene_mode={'desktop': 1})
+    ordinary_metadata = {}
+    ordinary = sampler.sample_scene(7, config=config, faces=font_faces, sampling_metadata=ordinary_metadata)
+    prepared, metadata = {}, {}
+    request = sampler.sample_scene(7, config=config, faces=font_faces, sampling_metadata=metadata,
+                                   prepared=prepared)
+    assert request == ordinary and metadata == ordinary_metadata
+    indices = [i for i, w in enumerate(request['windows']) if w['type'] == 'minesweeper']
+    assert set(prepared['generated_games']) == set(prepared['window_plan']) == set(indices)
+    assert all(prepared['window_plan'][i]['index'] == i for i in indices)
+    request['wallpaper'] = {'category': 'procedural', 'seed': 7}
+    monkeypatch.setattr(render, 'game_from_content', lambda *a: pytest.fail('regenerated'))
+    monkeypatch.setattr(render, 'plan_game_windows', lambda *a, **k: pytest.fail('replanned'))
+    render.render_scene(request, **prepared)
