@@ -2,8 +2,12 @@
 
 import math
 import re
+from functools import lru_cache
 
-from .math import contrast_ratio, relative_luminance, srgb_to_oklab
+from .math import contrast_ratio, relative_luminance, srgb_to_linear
+
+
+_SRGB_LINEAR = tuple(srgb_to_linear((channel / 255,))[0] for channel in range(256))
 
 
 def hex_to_rgb(color: str) -> tuple[float, float, float]:
@@ -50,26 +54,62 @@ def mix_rgb(source: str, target: str, strength: float) -> str:
 
 def adjust_lightness(color: str, delta: float) -> str:
     """Mix toward white or black to approach a clamped OKLab lightness target."""
-    initial = srgb_to_oklab(hex_to_rgb(color))[0]
+    if not isinstance(color, str) or re.fullmatch(r'#[0-9a-fA-F]{6}', color) is None:
+        raise ValueError("color must be #RRGGBB")
     if not math.isfinite(delta):
         raise ValueError("delta must be finite")
     if delta == 0:
         return color
 
+    # Some float-compatible or str subclass inputs can be unhashable. They were
+    # accepted before caching, so calculate those without inserting a cache key.
+    try:
+        hash((color, delta))
+    except TypeError:
+        return _adjust_lightness_cached.__wrapped__(color, delta)
+    return _adjust_lightness_cached(color, delta)
+
+
+def _rgb_lightness(rgb: tuple[int, int, int]) -> float:
+    """Calculate the lightness component using the production OKLab formula."""
+    r, g, b = (_SRGB_LINEAR[channel] for channel in rgb)
+    # Keep these expressions in the same order as math._linear_to_oklab_components.
+    l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b
+    m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b
+    s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b
+    l, m, s = (math.copysign(abs(x) ** (1 / 3), x) for x in (l, m, s))
+    return 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
+
+
+@lru_cache(maxsize=4096, typed=True)
+def _adjust_lightness_cached(color: str, delta: float) -> str:
+    rgb = tuple(bytes.fromhex(color[1:]))
+    initial = _rgb_lightness(rgb)
     target = max(0.0, min(1.0, initial + delta))
-    endpoint = "#ffffff" if delta > 0 else "#000000"
+    endpoint = 255 if delta > 0 else 0
+    differences = tuple(endpoint - channel for channel in rgb)
+    values = {rgb: initial}
+
+    def candidate(strength):
+        return tuple(round(channel + difference * strength)
+                     for channel, difference in zip(rgb, differences))
+
+    def lightness(value):
+        if value not in values:
+            values[value] = _rgb_lightness(value)
+        return values[value]
+
     low, high = 0.0, 1.0
     for _ in range(32):
         middle = (low + high) / 2
-        candidate = mix_rgb(color, endpoint, middle)
-        lightness = srgb_to_oklab(hex_to_rgb(candidate))[0]
-        if (lightness < target) == (delta > 0):
+        if (lightness(candidate(middle)) < target) == (delta > 0):
             low = middle
         else:
             high = middle
 
-    candidates = (mix_rgb(color, endpoint, low), mix_rgb(color, endpoint, high))
-    return min(candidates, key=lambda value: abs(srgb_to_oklab(hex_to_rgb(value))[0] - target))
+    candidates = (candidate(low), candidate(high))
+    result = min(candidates, key=lambda value: abs(lightness(value) - target))
+    return "#" + bytes(result).hex()
 
 
 def _mix_encoded(source: str, target: str, strength: float) -> str:
