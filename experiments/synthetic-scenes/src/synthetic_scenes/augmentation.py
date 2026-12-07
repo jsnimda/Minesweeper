@@ -32,11 +32,12 @@ def adjust_image(image, *, blur=0., brightness=1., contrast=1., jpeg_quality=Non
     if contrast != 1.:
         result = ImageEnhance.Contrast(result).enhance(contrast)
     if jpeg_quality is not None:
-        buffer = BytesIO()
-        (result if result.mode == 'RGB' else result.convert('RGB')).save(buffer, format='JPEG', quality=jpeg_quality)
-        buffer.seek(0)
-        with Image.open(buffer) as decoded:
-            result = decoded.convert('RGB')
+        with BytesIO() as buffer:
+            (result if result.mode == 'RGB' else result.convert('RGB')).save(buffer, format='JPEG', quality=jpeg_quality)
+            buffer.seek(0)
+            decoded = Image.open(buffer)
+            decoded.load()
+            result = decoded if decoded.mode == 'RGB' else decoded.convert('RGB')
     return result
 
 

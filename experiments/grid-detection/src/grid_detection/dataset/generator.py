@@ -2,7 +2,6 @@
 from collections import Counter
 from copy import deepcopy
 from contextlib import nullcontext
-from io import BytesIO
 from synthetic_scenes.generation import (
     excluded_boards, export_directory, verify_split, worker_pool, write_json as _write_json, write_jsonl_record,
 )
@@ -12,6 +11,7 @@ from time import perf_counter, time_ns
 
 from synthetic_scenes.assets.wallpapers.getters import get_wallpapers
 from synthetic_scenes.augmentation import augment_scene
+from synthetic_scenes.png_encoding import encode_png, export_png, validate_png_options
 from synthetic_scenes.render import PlacementError, render_scene
 from synthetic_scenes.minesweeper.styles import THEMES
 from synthetic_scenes.provenance import asset_inventory, canonical_fingerprint, run_provenance
@@ -193,15 +193,15 @@ def _generate_one(task, *, config=None, faces=None, assets=None):
     encoded_bytes = 0
     phase_started = perf_counter()
     if mode == 'encode':
-        with BytesIO() as buffer:
-            image.save(buffer, format='PNG', compress_level=task['png_compression'])
-            encoded_bytes = buffer.tell()
+        encoded_bytes = len(encode_png(image, encoder=task['png_encoder'],
+                                       compression=task['png_compression'] if task['png_encoder'] == 'pillow' else None))
     elif mode == 'export':
         root = Path(task['root'])
         image_path = root / 'images' / split / f'{name}.png'
         label_path = root / 'labels' / split / f'{name}.txt'
         lines = yolo_lines(annotations)
-        image.save(image_path, format='PNG', compress_level=task['png_compression'])
+        export_png(image, image_path, encoder=task['png_encoder'],
+                   compression=task['png_compression'] if task['png_encoder'] == 'pillow' else None)
         encoded_bytes = image_path.stat().st_size
         label_path.write_text('\n'.join(lines) + ('\n' if lines else ''), encoding='utf-8')
     elif mode != 'render':
@@ -275,7 +275,8 @@ def _board_splits(config, counts):
 
 
 def run_splits(counts, *, seed, workers, png_compression, augment, max_attempts,
-               scene_details, progress, mode, root=None, assets=None, sampling=None, fonts=None, timing_origin=None):
+               scene_details, progress, mode, root=None, assets=None, sampling=None, fonts=None, timing_origin=None,
+               png_encoder='pillow'):
     """Shared production/benchmark loop. Images never leave a worker process."""
     counts = tuple(counts)
     config = resolve_sampling(sampling)
@@ -312,7 +313,7 @@ def run_splits(counts, *, seed, workers, png_compression, augment, max_attempts,
                 task_base = {'split': split, 'seed': seed, 'max_attempts': max_attempts,
                     'augment': augment, 'scene_details': scene_details, 'mode': mode,
                     'root': str(root) if root is not None else None,
-                    'png_compression': png_compression, 'excluded_path': str(exclusion_path),
+                    'png_compression': png_compression, 'png_encoder': png_encoder, 'excluded_path': str(exclusion_path),
                     'timing_origin': timing_origin}
                 tasks = ({**task_base, 'index': index} for index in range(count))
                 current_ids = set()
@@ -356,18 +357,19 @@ def run_splits(counts, *, seed, workers, png_compression, augment, max_attempts,
     return statistics
 
 
-def _validate_parameters(train, val, test, seed, workers, png_compression, max_attempts):
+def _validate_parameters(train, val, test, seed, workers, png_compression, max_attempts, png_encoder='pillow'):
     """Validate parameters shared by dataset generation and benchmarking."""
     if any(type(n) is not int or n < 0 for n in (train, val, test, seed)):
         raise ValueError('Counts and seed must be nonnegative integers')
     if type(workers) is not int or workers < 1 or type(max_attempts) is not int or max_attempts < 1:
         raise ValueError('workers and max_attempts must be positive integers')
+    validate_png_options(png_encoder, png_compression if png_encoder == 'pillow' else None)
     if type(png_compression) is not int or not 0 <= png_compression <= 9:
         raise ValueError('PNG compression must be an integer from 0 to 9')
 
 
 def generate_dataset(destination, train=100, val=20, test=0, seed=42, workers=1,
-                     png_compression=1, *, augment=True, max_attempts=20,
+                     png_compression=1, *, png_encoder='pillow', augment=True, max_attempts=20,
                      scene_details=False, progress=True, sampling=None):
     """Generate accepted scenes into an empty destination, with disjoint splits.
 
@@ -378,14 +380,14 @@ def generate_dataset(destination, train=100, val=20, test=0, seed=42, workers=1,
     statistics nor the completed configuration write is timed.
     """
     overall_started = perf_counter()
-    _validate_parameters(train, val, test, seed, workers, png_compression, max_attempts)
+    _validate_parameters(train, val, test, seed, workers, png_compression, max_attempts, png_encoder)
     sampling = resolve_sampling(sampling)
     with export_directory(destination) as root:
-        return _export(root, train, val, test, seed, workers, png_compression, augment=augment, max_attempts=max_attempts,
+        return _export(root, train, val, test, seed, workers, png_compression, png_encoder=png_encoder, augment=augment, max_attempts=max_attempts,
                        scene_details=scene_details, progress=progress, sampling=sampling, overall_started=overall_started)
 
 
-def _export(root, train, val, test, seed, workers, png_compression, *, augment, max_attempts,
+def _export(root, train, val, test, seed, workers, png_compression, *, png_encoder, augment, max_attempts,
             scene_details, progress, sampling, overall_started):
     counts = [('train', train), ('val', val)] + ([('test', test)] if test else [])
     provenance_started = perf_counter()
@@ -393,7 +395,7 @@ def _export(root, train, val, test, seed, workers, png_compression, *, augment, 
     provenance_seconds = perf_counter() - provenance_started
     config = {'experiment': 'grid-detection', 'dataset_name': root.name,
               'generator_revision': GENERATOR_REVISION, 'train': train, 'val': val, 'test': test,
-              'seed': seed, 'workers': workers, 'png_compression': png_compression,
+              'seed': seed, 'workers': workers, 'png_compression': png_compression, 'png_encoder': png_encoder,
               'augment': augment, 'max_attempts': max_attempts, 'scene_details': scene_details, 'progress': progress,
               'sampling_scope': sampling.to_dict(), 'classes': YOLO_CLASSES,
               'source_policy': {'game_region_annotation': 'classic_full_structural_frame_other_styles_grid_counter_timer_union',
@@ -426,7 +428,7 @@ def _export(root, train, val, test, seed, workers, png_compression, *, augment, 
     provenance_seconds += perf_counter() - provenance_started
     _write_json(root / 'config.json', config)
     sample_started = perf_counter()
-    stats = run_splits(counts, seed=seed, workers=workers, png_compression=png_compression,
+    stats = run_splits(counts, seed=seed, workers=workers, png_compression=png_compression, png_encoder=png_encoder,
         augment=augment, max_attempts=max_attempts, scene_details=scene_details,
         progress=progress, mode='export', root=root, assets=assets, sampling=sampling, fonts=fonts,
         timing_origin=sample_started)

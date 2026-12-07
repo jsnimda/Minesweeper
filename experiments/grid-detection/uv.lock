@@ -242,6 +242,19 @@ wheels = [
 ]
 
 [[package]]
+name = "fpng"
+version = "0.1.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "lazy-loader" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/93/a5/82c3554bcdeff58220b1cf7d6a6b9ddb1c2afe49cc7e21201d9ab568b751/fpng-0.1.0.tar.gz", hash = "sha256:5ed3f96bd531d1af6976e9fc317db14ff7db5ad6ba9597a12b830dbf4363654a", size = 511921, upload-time = "2024-12-08T11:22:57.508Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a7/c7/5af4e75ea0edd95a40796844089b0e36515182707a77282a14500a1dc332/fpng-0.1.0-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:bf426433fe7ee87cfe67ea6489b7a4ce8ed1aa61805a67560a83669e0fa19c07", size = 67112, upload-time = "2024-12-08T11:22:43.824Z" },
+    { url = "https://files.pythonhosted.org/packages/7b/c4/3030f1c5107e4f7d69ce2689ef3de30e3c2453ce05178a0b801e32e455af/fpng-0.1.0-cp312-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:7c7b09b21050ac32a60624086abb076a57f962aa378cb3008e608728f1c50584", size = 96619, upload-time = "2024-12-08T11:22:47.586Z" },
+]
+
+[[package]]
 name = "fsspec"
 version = "2026.9.0"
 source = { registry = "https://pypi.org/simple" }
@@ -255,6 +268,7 @@ name = "grid-detection"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "fpng" },
     { name = "matplotlib" },
     { name = "numpy" },
     { name = "pillow" },
@@ -277,6 +291,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "fpng", specifier = "==0.1.0" },
     { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "numpy", specifier = ">=2.5.5" },
     { name = "pillow", specifier = ">=13.0.0" },
@@ -475,6 +490,18 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/47/8b/40d33ffd2f378094ed462e9a9a0907e59d4de9845e65a59561272da350d4/kiwisolver-1.5.1-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:77a4c8187a5948d7f8795adb765a3c7b553d07d86d88e43038fc32fc1fb9a3f3", size = 64673, upload-time = "2026-08-28T10:25:57.048Z" },
     { url = "https://files.pythonhosted.org/packages/ab/43/86aacc027959108b4c66eeae8b73cedb057dfa6eb3a335d05ad65197081c/kiwisolver-1.5.1-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:74ad5c3dad54a4641b4c28cd15ded70899d04459c6c7aeacafea716be97cce6d", size = 1477992, upload-time = "2026-08-28T10:25:58.479Z" },
     { url = "https://files.pythonhosted.org/packages/39/9c/426deb49e62c5f69464b64bbeca064d3b758a7506b8913d986ef34f4619c/kiwisolver-1.5.1-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:d09037ca068d784ebc4aec290ef952ca27ac15dd9c0b5801a88c6e1096b83e6b", size = 2295520, upload-time = "2026-08-28T10:26:15.042Z" },
+]
+
+[[package]]
+name = "lazy-loader"
+version = "0.6"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "packaging" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/19/8c/0f2ff2a8b7513e68871a74740c17a504b0488c679b379e6445ebb7bd78dc/lazy_loader-0.6.tar.gz", hash = "sha256:2f4b7824d6401958639008a0cae20c776b61dff619accd6890693e2de8260167", size = 18438, upload-time = "2026-09-21T21:31:32.982Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/23/93/4e45e37f26c820216704b36b8e67cc55c490a7abd287a78a26a2c0e21386/lazy_loader-0.6-py3-none-any.whl", hash = "sha256:77253be3391b06124a0e16105bd663b6c54470af1a9ca8e1cf026f38d58ed056", size = 8791, upload-time = "2026-09-21T21:31:31.632Z" },
 ]
 
 [[package]]

@@ -93,7 +93,7 @@ def test_revision_eight_fingerprint_compatibility(dataset, legacy):
     path.write_text(json.dumps(config))
     validate_saved_dataset(dataset)
     if not legacy:
-        config.update(workers=4, progress=True, png_compression=9, dataset_name='renamed')
+        config.update(workers=4, progress=True, png_compression=9, png_encoder='fpng', dataset_name='renamed')
         path.write_text(json.dumps(config))
         validate_saved_dataset(dataset)
     config['seed'] = 43

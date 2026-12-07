@@ -23,10 +23,11 @@ def test_snapshot_and_completion(monkeypatch, tmp_path):
         config = json.loads((tmp_path / 'dataset' / 'config.json').read_text())
         assert config['status'] == 'incomplete'
         assert kwargs['workers'] == config['workers']
+        assert kwargs['png_encoder'] == config['png_encoder'] == 'fpng'
         assert config['provenance']['source']['commit'] == 'test'
         return {}
     monkeypatch.setattr(generator, 'run_splits', splits)
-    generator.generate_dataset(tmp_path / 'dataset', train=0, val=0, workers=3, progress=False)
+    generator.generate_dataset(tmp_path / 'dataset', train=0, val=0, workers=3, progress=False, png_encoder='fpng')
     result = json.loads((tmp_path / 'dataset' / 'config.json').read_text())
     assert result['experiment'] == 'grid-detection' and result['dataset_name'] == 'dataset'
     assert result['generator_revision'] == 10 and result['status'] == 'complete'

@@ -19,9 +19,10 @@ def test_benchmark_propagates_sampling_and_prepares_assets_once(monkeypatch, mod
 
     monkeypatch.setattr(module, 'run_splits', fake_run)
     monkeypatch.setattr(module, 'generate_dataset', fake_run)
-    result = module.benchmark(mode=mode, scenes=1, progress=False,
+    result = module.benchmark(mode=mode, scenes=1, progress=False, png_encoder='fpng',
                               sampling=SamplingPolicy(board=BoardPolicy(board_count_weights={0: 1})))
     run = next(call[1] for call in calls if call[0] == 'run')
+    assert run['png_encoder'] == result['png_encoder'] == 'fpng'
     assert run['sampling'].policy.board.board_count_weights == {0: 1}
     if mode == 'export':
         assert [call[0] for call in calls] == ['run']
@@ -40,3 +41,26 @@ def test_generation_parameters_reject_booleans(index):
     values[index] = True
     with pytest.raises(ValueError):
         _validate_parameters(*values)
+
+
+def test_run_splits_passes_encoder_to_worker_tasks(monkeypatch):
+    from contextlib import contextmanager
+    from grid_detection.dataset import generator
+
+    @contextmanager
+    def pool(*args, **kwargs):
+        @contextmanager
+        def collect(tasks, **kwargs):
+            task = next(tasks)
+            assert task['png_encoder'] == 'fpng'
+            assert task['png_compression'] == 4
+            raise RuntimeError('task inspected')
+            yield
+        yield collect
+
+    monkeypatch.setattr(generator, 'worker_pool', pool)
+    with pytest.raises(RuntimeError, match='task inspected'):
+        generator.run_splits([('train', 1)], seed=42, workers=1, png_compression=4,
+                             png_encoder='fpng', augment=False, max_attempts=1,
+                             scene_details=False, progress=False, mode='encode',
+                             assets={}, fonts={'supported_bold': {}})

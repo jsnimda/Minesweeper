@@ -15,10 +15,10 @@ from .dataset.sampler import resolve_sampling
 
 
 def benchmark(*, mode='render', scenes=20, seed=42, workers=1,
-              png_compression=1, augment=True, max_attempts=20, progress=True, sampling=None):
+              png_compression=1, png_encoder='pillow', augment=True, max_attempts=20, progress=True, sampling=None):
     if mode not in ('render', 'encode', 'export'):
         raise ValueError('mode must be render, encode or export')
-    _validate_parameters(scenes, 0, 0, seed, workers, png_compression, max_attempts)
+    _validate_parameters(scenes, 0, 0, seed, workers, png_compression, max_attempts, png_encoder)
     sampling = resolve_sampling(sampling)
     assets = prepare_assets(sampling) if scenes and mode != 'export' else {}
     fonts = (prepare_fonts(sampling, _board_splits(sampling, [('train', scenes)]),
@@ -28,11 +28,11 @@ def benchmark(*, mode='render', scenes=20, seed=42, workers=1,
         start = perf_counter()
         if mode == 'export':
             stats = generate_dataset(Path(temp) / 'dataset', train=scenes, val=0, test=0,
-                seed=seed, workers=workers, png_compression=png_compression,
+                seed=seed, workers=workers, png_compression=png_compression, png_encoder=png_encoder,
                 augment=augment, max_attempts=max_attempts, progress=progress, sampling=sampling)
         else:
             stats = run_splits([('train', scenes)], seed=seed, workers=workers,
-                png_compression=png_compression, augment=augment, max_attempts=max_attempts,
+                png_compression=png_compression, png_encoder=png_encoder, augment=augment, max_attempts=max_attempts,
                 scene_details=False, progress=progress, mode=mode, assets=assets, sampling=sampling,
                 fonts=fonts)
         elapsed = perf_counter() - start
@@ -44,7 +44,7 @@ def benchmark(*, mode='render', scenes=20, seed=42, workers=1,
         'seconds': elapsed, 'images_per_second': counts.get('scenes', 0) / elapsed,
         'pixels': pixels, 'megapixels_per_second': pixels / elapsed / 1_000_000,
         'logical_rgb_bytes': raw, 'logical_rgb_MiB_per_second': raw / elapsed / 2**20,
-        'workers': workers, 'png_compression': png_compression,
+        'workers': workers, 'png_compression': png_compression, 'png_encoder': png_encoder,
         'retries': counts.get('retries', 0),
         'placement_retries': counts.get('placement_retries', 0),
         'minefield_overlap_retries': counts.get('minefield_overlap_retries', 0),

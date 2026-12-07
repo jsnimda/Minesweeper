@@ -19,6 +19,7 @@ dependencies = [
     "torchvision",
     "ultralytics>=8.4.220",
     "pyyaml>=6.0.4",
+    "fpng==0.1.0",
 ]
 
 [project.scripts]
