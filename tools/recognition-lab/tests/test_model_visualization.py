@@ -17,8 +17,8 @@ from recognition_lab.viewport import ViewportTransform
 def observation():
     inputs = np.zeros((3, 4, 6), dtype=np.float32)
     inputs[:, 1, 2] = [.25, .5, 1.]
-    fields = np.zeros((5, 4, 6), dtype=np.float32)
-    fields[:, 1, 2] = [.5, -.5, -.25, .75, .625]
+    fields = np.zeros((9, 4, 6), dtype=np.float32)
+    fields[:, 1, 2] = [.5, -.5, -.25, .75, .625, .1, .2, .3, .4]
     return TileObservation((10, 20, 14, 22), None, False, fields=fields[:, 1:3, 1:5],
                            input_array=inputs, full_fields=fields,
                            input_transform=ImageTransform((4, 2), (4, 2), (6, 4), (1, 1)),
@@ -76,7 +76,7 @@ def test_model_input_full_and_known_pixels_and_ownership():
     assert obs.input_array[0, 1, 2] == .25
 
 
-@pytest.mark.parametrize('channel,index', [('X cosine', 0), ('X sine', 1), ('Y cosine', 2), ('Y sine', 3), ('Occupancy', 4)])
+@pytest.mark.parametrize('channel,index', [('X cosine', 0), ('X sine', 1), ('Y cosine', 2), ('Y sine', 3), ('Occupancy', 4), ('Left boundary', 5), ('Right boundary', 6), ('Top boundary', 7), ('Bottom boundary', 8)])
 def test_activated_channels_use_original_fields(channel, index):
     obs = observation(); view = DiagnosticCache().get(object(), obs, 'Model output', 'Known region', channel)
     assert np.shares_memory(view.values, obs.full_fields)
@@ -87,7 +87,8 @@ def test_activated_channels_use_original_fields(channel, index):
 def test_derived_channels_and_fixed_ranges():
     obs = observation(); fields = obs.full_fields
     assert tuple(CHANNELS) == ('X sine', 'X cosine', 'Y sine', 'Y cosine', 'Occupancy',
-                               'X wrapped phase', 'Y wrapped phase', 'X phase magnitude', 'Y phase magnitude')
+                               'X wrapped phase', 'Y wrapped phase', 'X phase magnitude', 'Y phase magnitude',
+                               'Left boundary', 'Right boundary', 'Top boundary', 'Bottom boundary')
     assert scalar_field(fields, 'X wrapped phase')[1, 2] == pytest.approx(math.atan2(-.5, .5))
     assert scalar_field(fields, 'Y wrapped phase')[1, 2] == pytest.approx(math.atan2(.75, -.25))
     assert scalar_field(fields, 'X phase magnitude')[1, 2] == pytest.approx(math.hypot(.5, -.5))

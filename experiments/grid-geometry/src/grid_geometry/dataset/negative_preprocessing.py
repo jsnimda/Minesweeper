@@ -4,7 +4,7 @@ import math
 from synthetic_scenes.sampling.utils import choose
 
 from ..phase.adaptive_recognition import AdaptiveSettings
-from ..phase.observation_planning import prepare_observations
+from ..phase.observation_planning import known_rectangle, prepare_observations
 from synthetic_scenes.source_rejection import SourceRejected
 
 
@@ -48,7 +48,11 @@ def preprocess_negative(image, annotations, provenance, rng):
     if len(plan.tiles) != 1:
         raise ValueError('negative crop does not fit one tile')
     tile = plan.tiles[0]
-    metadata = {'objective': objective, 'requested_crop': crop, 'nominal_scale': scale,
+    known_box = known_rectangle(tile.known_mask)
+    if known_box is None:
+        raise SourceRejected('negative observation has no known pixels')
+    metadata = {'known_box': known_box, 'known_pixel_fraction': float(tile.known_mask.mean()),
+                'objective': objective, 'requested_crop': crop, 'nominal_scale': scale,
                 'actual_scale': (plan.transform.scale_x, plan.transform.scale_y),
                 'selected_tile_box': tile.box}
     if objective == 'hard_negative':

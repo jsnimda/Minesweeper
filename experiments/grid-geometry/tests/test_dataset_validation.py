@@ -22,7 +22,7 @@ def dataset(tmp_path):
     negative = deepcopy(policy)
     negative['board']['board_count_weights'] = [[0, 1]]
     config = dict(**settings, experiment='grid-geometry', generator='phase-grid-v1', generator_revision=GENERATOR_REVISION,
-                  status='complete', input_size=[384, 384],
+                  status='complete', input_size=[384, 384], representation_id='directional-phase-occupancy-boundary-v1',
                   effective_positive_policy=positive,
                   effective_negative_policy=negative,
                   inference_preprocessing={'input_size': [384, 384], 'initial_scale': 1.,
@@ -34,7 +34,7 @@ def dataset(tmp_path):
     for split in ('train', 'val', 'test'):
         directory = tmp_path / split
         directory.mkdir()
-        record = dict(split=split, sample_id='000000', board_id=None, board_dimensions=None, geometry=None,
+        record = dict(known_box=[0, 0, 384, 384], known_pixel_fraction=1., split=split, sample_id='000000', board_id=None, board_dimensions=None, geometry=None,
                       objective='negative', category='negative', scene_mode='desktop', final_size=[384, 384],
                       attempt=0, attempt_seed=f'42:{split}:0:0:scene', selection_seed=f'42:{split}:0:0:selection',
                       retries={}, source={'scene_mode': 'desktop', 'native_size': [384, 384],
@@ -48,7 +48,8 @@ def dataset(tmp_path):
                           board_dimensions=[24, 24], geometry=geometry, effective_pitch_x=16.,
                           effective_pitch_y=16., grid_occupancy_fraction=1., grid_coverage_fraction=1.,
                           phase_supervision_fraction=1.)
-            record['preprocessing']['objective'] = 'positive'
+            record['preprocessing'].update(objective='positive', requested_crop=[0, 0, 384, 384],
+                                           selected_tile_box=[0, 0, 384, 384])
             record['source']['native_board'] = {'board_id': 'board-a', 'rows': 24, 'columns': 24}
         elif split == 'val':
             record.update(objective='hard_negative', category='hard_negative')
@@ -99,7 +100,7 @@ def blocked(name, *args, **kwargs):
     return original(name, *args, **kwargs)
 builtins.__import__ = blocked
 from grid_geometry.dataset.validation import validate_saved_dataset
-assert validate_saved_dataset(sys.argv[1])['generator_revision'] == 7
+assert validate_saved_dataset(sys.argv[1])['generator_revision'] == 9
 """
     subprocess.run([sys.executable, '-c', script, str(dataset)], check=True)
 
@@ -185,7 +186,7 @@ def test_required_files(dataset):
 @pytest.mark.parametrize('damage,match', [('metadata', 'manifest metadata differs'),
                                          ('coverage', 'manifest and sample files differ'),
                                          ('statistics', 'accepted images'),
-                                         ('target', 'padding supervision metadata'),
+                                         ('target', 'known_box'),
                                          ('count', 'sample count'),
                                          ('input_size', 'input_size')])
 def test_training_integrity(dataset, damage, match):

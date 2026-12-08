@@ -142,7 +142,7 @@ class Pipeline:
 
     def load_phase(self, path):
         import torch
-        from grid_geometry.phase.architectures import load_checkpoint_model
+        from grid_geometry.phase.models.factory import load_checkpoint_model
         path = Path(path).expanduser().resolve()
         if not path.is_file():
             raise FileNotFoundError(f'PhaseGridUNet model not found: {path}')
@@ -212,7 +212,7 @@ class Pipeline:
         """Run the phase model on a resized crop, preserving diagnostic proposals."""
         import torch
         from grid_geometry.phase.decoder import DecoderSettings, decode_phase
-        from grid_geometry.phase.model import phase_predictions
+        from grid_geometry.phase.models.unet import phase_predictions
         from grid_geometry.phase.global_geometry import GlobalSettings, recognize_global
         from grid_geometry.phase.tiles import TileObservation
         from grid_geometry.phase.validation import validate_phase
@@ -287,7 +287,7 @@ class Pipeline:
     def phase_adaptive(self, image, result, settings):
         """Run the shared adaptive search and reconstruction for each grid."""
         import torch
-        from grid_geometry.phase.model import phase_predictions
+        from grid_geometry.phase.models.unet import phase_predictions
         from grid_geometry.phase.adaptive_recognition import AdaptiveSettings, recognize_adaptive
         from grid_geometry.phase.global_geometry import GlobalSettings
         from grid_geometry.preprocessing import ImageTransform
@@ -360,7 +360,7 @@ class Pipeline:
     def phase_tiles(self, image, result, settings):
         """Run tiled phase inference and strict global geometry validation."""
         import torch
-        from grid_geometry.phase.model import phase_predictions
+        from grid_geometry.phase.models.unet import phase_predictions
         from grid_geometry.phase.tiles import observe_tiles
         from grid_geometry.phase.global_geometry import GlobalSettings, recognize_global
         from grid_geometry.preprocessing import ImageTransform

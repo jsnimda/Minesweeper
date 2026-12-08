@@ -7,6 +7,7 @@ import numpy as np
 
 from ..geometry import coordinate_array, validate_size
 from ..preprocessing import DEFAULT_CANVAS_SIZE
+from ..representation import CHANNEL_COUNT
 from .adaptive_search import SearchSettings, SourceLattice, search_lattice
 from .global_geometry import GlobalGeometry, GlobalSettings, recognize_global
 from .observation_planning import prepare_observations, observation_from_prepared
@@ -109,7 +110,7 @@ def recognize_adaptive(image, detection_box, initial_padding, predict, *,
         canvas = np.asarray(tile.image)
         old_fields = preliminary.observation.full_fields
         can_reuse = (settings.reuse_preliminary and old_fields is not None
-                     and old_fields.shape == (5, canvas.shape[0], canvas.shape[1])
+                     and old_fields.shape == (CHANNEL_COUNT, canvas.shape[0], canvas.shape[1])
                      and np.array_equal(canvas, np.asarray(preliminary.prepared.image)))
         if can_reuse:
             fields = old_fields

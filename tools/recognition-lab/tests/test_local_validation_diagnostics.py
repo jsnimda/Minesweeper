@@ -35,7 +35,7 @@ def fixture(mode='whole', accepted=False):
                                          'visible_offset_cells': None, 'exterior_phase_support': None}},
                                accepted, () if accepted else ('cluster of unsupported cells',), observable)
     box = (0, 0, 25, 20) if mode == 'whole' else (12, 7, 37, 27)
-    obs = TileObservation(box, h, accepted, fields=np.zeros((5, 20, 25), np.float32),
+    obs = TileObservation(box, h, accepted, fields=np.zeros((9, 20, 25), np.float32),
                           input_transform=ImageTransform((25, 20), (25, 20), (40, 40), (5, 9)),
                           decoding=decoded, local_validation=checked)
     tr = ImageTransform((50, 10), (25, 20), (25, 20), (0, 0)) if mode == 'whole' else ImageTransform((100, 100), (100, 100), (100, 100), (0, 0))

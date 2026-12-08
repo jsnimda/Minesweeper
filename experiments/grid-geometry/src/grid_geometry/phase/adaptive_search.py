@@ -106,7 +106,7 @@ def _axis_window(lo, hi, center, limit):
 def search_lattice(image, detection_box, padding, predict, settings=SearchSettings(), *, input_representation=None):
     """Search one fixed-canvas observation per scale.
 
-    ``predict`` receives an RGB uint8 HWC array and returns activated five-channel
+    ``predict`` receives an RGB uint8 HWC array and returns activated nine-channel
     fields, or (fields, actual input array), as in observe_tiles. Exceptions from
     inference and recognition propagate to the caller.
     """

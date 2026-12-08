@@ -38,7 +38,7 @@ def test_tiled_result_has_no_global_decoder_status():
     state = RecognitionSelection(); result = sample(mode='tiled')
     result.grids[0].decoding = None
     result.grids[0].heatmaps = None
-    result.grids[0].phase_data['observations'] = [SimpleNamespace(fields=np.zeros((5, 2, 2)))]
+    result.grids[0].phase_data['observations'] = [SimpleNamespace(fields=np.zeros((9, 2, 2)))]
     state.replace(result)
     sections = values(inspector_sections(state.snapshot, state.snapshot.roots[0].children[0].id))
     assert sections['Geometry result']['Decoder status'] == 'Unavailable'

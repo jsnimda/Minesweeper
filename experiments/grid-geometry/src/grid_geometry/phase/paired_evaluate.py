@@ -28,7 +28,7 @@ import torch
 from ..dataset.loader import PhaseDataset
 from ..training import select_device
 from .global_geometry import GlobalSettings, recognize_global
-from .model import MODEL_ID, REPRESENTATION_ID, PhaseGridUNet, load_phase_weights, phase_predictions
+from .models.unet import BASELINE_MODEL_ID, REPRESENTATION_ID, PhaseGridUNet, load_phase_weights, phase_predictions
 from .tiles import observe_tiles
 from .evaluate import boundary_record
 
@@ -303,7 +303,7 @@ def evaluate(*, checkpoint, output, split='val', dataset_root=None, manifest=Non
             grouped.setdefault(label, []).append(record)
         summary['by_' + name] = {label: summarize(group) for label, group in grouped.items()}
     multi_complete = sum(r['kind'] == 'complete' and r['observation_count'] > 1 for r in records)
-    config = {'checkpoint': str(checkpoint_path), 'checkpoint_sha256': digest.hexdigest(), 'model_id': MODEL_ID,
+    config = {'checkpoint': str(checkpoint_path), 'checkpoint_sha256': digest.hexdigest(), 'model_id': BASELINE_MODEL_ID,
               'representation_id': REPRESENTATION_ID, 'dataset_root': str(dataset_root) if dataset_root else None,
               'manifest': str(manifest) if manifest else None, 'split': split, 'device_requested': device,
               'device_resolved': str(target_device), 'tile': tile, 'overlap': overlap, 'padding': padding,

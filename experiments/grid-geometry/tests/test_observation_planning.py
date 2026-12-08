@@ -78,11 +78,11 @@ def test_scaling_and_round_trip(scale):
 def test_unknown_not_fused_and_cannot_vote():
     plan = prepare_observations(Image.new('RGB', (10, 10)), (-2, 0, 10, 10), tile_size=(16, 16))
     tile = plan.tiles[0]
-    fields = np.ones((5, 10, 12), dtype=float)
+    fields = np.ones((9, 10, 12), dtype=float)
     observation = TileObservation(tile.box, None, False, fields=fields, known_mask=tile.tile_known_mask)
     occupancy, weights, diagnostics = fuse_occupancy([observation], (10, 12), retain_diagnostics=True)
-    assert np.isnan(occupancy[:, :2]).all() and not weights[:, :2].any()
-    assert (occupancy[:, 2:] == 1).all()
+    assert np.isnan(occupancy[:, :, :2]).all() and not weights[:, :2].any()
+    assert (occupancy[:, :, 2:] == 1).all()
     assert not diagnostics['observation_count'][:, :2].any()
     with pytest.raises(ValueError, match='fully observed'):
         TileObservation(tile.box, None, True, fields=fields, known_mask=tile.tile_known_mask)
@@ -123,7 +123,7 @@ def test_known_rectangle_handoff_and_coverage(monkeypatch):
 
     plan = prepare_observations(Image.new('RGB', (96, 96)), (-7, -9, 110, 110), tile_size=(128, 128))
     tile = plan.tiles[0]
-    fields = np.zeros((5, 128, 128), dtype=np.float32)
+    fields = np.zeros((9, 128, 128), dtype=np.float32)
     fields[:, 9:105, 7:103] = phase_targets((96, 96), PhaseGeometry(-12, -12, 12, 12, (-12, -12, 108, 108)))[0]
     axis = AxisExtent(-12, 12, 10, None, None, True, True)
     evidence = FrequencyCandidate(12, 0, 1, 1)
@@ -137,7 +137,7 @@ def test_known_rectangle_handoff_and_coverage(monkeypatch):
     assert observation.full_fields is fields and observation.input_array.shape == (128, 128, 3)
     np.testing.assert_allclose(tile.input_to_screen(observation.known_box), (0, 0, 96, 96))
     occupancy, weights = fuse_occupancy([observation], (119, 117))
-    assert np.isnan(occupancy[:9]).all() and not weights[:, :7].any()
+    assert np.isnan(occupancy[:, :9]).all() and not weights[:, :7].any()
     assert (weights[9:105, 7:103] > 0).all()
 
 
@@ -145,11 +145,11 @@ def test_handoff_empty_small_and_downsampled():
     from grid_geometry.phase.observation_planning import observation_from_prepared, known_rectangle
     image = Image.new('RGB', (10, 10))
     tile = prepare_observations(image, (20, 20, 30, 30), tile_size=(16, 16)).tiles[0]
-    empty = observation_from_prepared(tile, np.zeros((5, 16, 16)))
+    empty = observation_from_prepared(tile, np.zeros((9, 16, 16)))
     assert empty.fields is None and not empty.local_valid and empty.full_fields is not None
     assert not fuse_occupancy([empty], (10, 10))[1].any()
     tile = prepare_observations(image, (9, 0, 12, 5), tile_size=(16, 16)).tiles[0]
-    tiny = observation_from_prepared(tile, np.zeros((5, 16, 16)))
+    tiny = observation_from_prepared(tile, np.zeros((9, 16, 16)))
     assert tiny.box == (0, 0, 1, 5) and not tiny.local_valid and tiny.decoding is None
     tile = prepare_observations(Image.new('RGB', (80, 40)), (-8, 0, 72, 40), scale=.5, tile_size=(64, 32)).tiles[0]
     assert known_rectangle(tile.known_mask) == (5, 0, 40, 20)

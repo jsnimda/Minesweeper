@@ -1,95 +1,104 @@
-"""Pixel coverage and preservation checks; run manually in the experiment environment."""
-from dataclasses import asdict
-import json
+"""Nine-channel targets and fractional physical boundary supervision."""
+
+import math
 
 import numpy as np
-from PIL import Image
 import pytest
 import torch
 
-from grid_geometry.dataset.loader import PhaseDataset, inspect_dataset
-from grid_geometry.dataset.generator import generate_dataset, sample_fractions
 from grid_geometry.dataset.sampling_config import GenerationConfig
-from grid_geometry.dataset.targets import PhaseGeometry, phase_targets
+from grid_geometry.dataset.targets import PhaseGeometry, known_mask_from_metadata, phase_targets, sample_fractions
+from grid_geometry.phase.models.unet import phase_predictions
 
 
-def geometry(box, pitch=(7., 11.)):
-    return PhaseGeometry(.5, .5, *pitch, box)
+def geometry(box, pitch=(8., 16.)):
+    return PhaseGeometry(1.25, 2.25, *pitch, box)
 
 
-@pytest.mark.parametrize('box,expected', [
-    ((1, 1, 3, 3), [[0, 0, 0, 0], [0, 1, 1, 0], [0, 1, 1, 0], [0, 0, 0, 0]]),
-    ((.25, .5, 2.75, 2.25), [[.375, .5, .375, 0], [.75, 1, .75, 0], [.1875, .25, .1875, 0], [0, 0, 0, 0]]),
-    ((-2, -3, 9, 8), np.ones((4, 4))),
-    ((-1.5, 1.25, 1.5, 6), [[0, 0, 0, 0], [.75, .375, 0, 0], [1, .5, 0, 0], [1, .5, 0, 0]]),
-    ((5, 5, 7, 8), np.zeros((4, 4))),
-])
-def test_exact_pixel_coverage(box, expected):
-    targets, _, _ = phase_targets((4, 4), geometry(box), occupancy_mode='pixel_coverage')
-    np.testing.assert_allclose(targets[4], expected, atol=1e-7)
-    left, top, right, bottom = box
-    area = max(0, min(4, right) - max(0, left)) * max(0, min(4, bottom) - max(0, top))
-    assert targets[4].sum() == pytest.approx(area)
-    assert targets[4].min() >= 0 and targets[4].max() <= 1
+def test_coverage_phase_masks_and_ranges():
+    g = geometry((.25, .5, 2.75, 2.25))
+    targets, phase, known = phase_targets((4, 4), g)
+    assert targets.shape == (9, 4, 4) and targets.dtype == np.float32
+    np.testing.assert_allclose(targets[4], [[.375, .5, .375, 0], [.75, 1, .75, 0], [.1875, .25, .1875, 0], [0, 0, 0, 0]])
+    assert np.abs(targets[:4]).max() <= 1 and targets[4:].min() >= 0 and targets[4:].max() <= 1
+    assert targets[0, 1, 0] == pytest.approx(math.cos(2 * math.pi * (.5 - 1.25) / 8))
+    assert phase[0, 0] and not phase[3, 3] and known.all()
+    fractions = sample_fractions((4, 4), g)
+    assert fractions["grid_occupancy_fraction"] == pytest.approx(targets[4].mean())
+    assert fractions["phase_supervision_fraction"] == pytest.approx(phase.mean())
 
 
-def test_modes_preserve_other_targets_and_masks():
-    known = np.ones((5, 7), bool); known[0] = False
-    visible = np.ones_like(known); visible[2, 2] = False
-    for geom in (geometry((1.25, .5, 5.75, 3.25)), None):
-        kwargs = dict(known_mask=known, visible_mask=visible)
-        original = phase_targets((7, 5), geom, **kwargs)
-        explicit = phase_targets((7, 5), geom, occupancy_mode='smooth', **kwargs)
-        coverage = phase_targets((7, 5), geom, occupancy_mode='pixel_coverage', **kwargs)
-        for a, b in zip(original, explicit): np.testing.assert_array_equal(a, b)
-        np.testing.assert_array_equal(original[0][:4], coverage[0][:4])
-        for a, b in zip(original[1:], coverage[1:]): np.testing.assert_array_equal(a, b)
-        if geom is None: assert not coverage[0].any()
-    # Half-integer pixel centers coincide with the rectangle's edges.
-    target, _, _ = phase_targets((7, 5), geometry((1.5, .5, 5.5, 4.5)), occupancy_mode='pixel_coverage')
-    assert target[4, 2, 1] == .5 and target[4, 0, 1] == .25
-    other_pitch, _, _ = phase_targets((7, 5), geometry((1.5, .5, 5.5, 4.5), (2., 19.)), occupancy_mode='pixel_coverage')
-    np.testing.assert_array_equal(target[4], other_pitch[4])
-    with pytest.raises(ValueError, match='occupancy mode'):
-        phase_targets((7, 5), None, occupancy_mode='invalid')
+def test_boundaries_widths_order_segments_and_truncation():
+    g = geometry((10.5, 12.5, 40.5, 44.5), pitch=(16., 32.))
+    t, _, _ = phase_targets((64, 64), g)
+    assert t[5, 20, 10] == pytest.approx(1)
+    assert t[6, 20, 40] == pytest.approx(1)
+    assert t[7, 12, 20] == pytest.approx(1)
+    assert t[8, 44, 20] == pytest.approx(1)
+    assert t[5, 20, 12] == pytest.approx(.5)
+    assert t[7, 16, 20] == pytest.approx(.5)
+    assert t[5, 20, 16] == 0
+    assert t[5, 5, 10] == 0 and t[7, 12, 5] == 0
+    fractional, _, _ = phase_targets((64, 64), geometry((10., 12., 40., 44.), pitch=(4., 4.)))
+    sigma = 2 / math.sqrt(8 * math.log(2))
+    assert fractional[5, 20, 9] == pytest.approx(math.exp(-.5 * (.5 / sigma) ** 2))
+    assert fractional[5, 20, 9] < 1
 
 
-@pytest.mark.parametrize('mode', ['smooth', 'pixel_coverage'])
-@pytest.mark.parametrize('geom', [geometry((1.25, -.25, 5.75, 3.25)), None])
-def test_fractions_match_selected_dense_targets(mode, geom):
-    size = (7, 5)
-    target, phase, occ_mask = phase_targets(size, geom, occupancy_mode=mode)
-    fractions = sample_fractions(size, geom, .25, mode)
-    assert fractions['grid_occupancy_fraction'] == pytest.approx((target[4] * occ_mask).mean(), abs=1e-7)
-    if geom is not None:
-        assert fractions['phase_supervision_fraction'] == pytest.approx(phase.mean())
-    else:
-        assert fractions['phase_supervision_fraction'] is None
+def test_partial_interior_padding_and_known_mask():
+    partial, _, mask = phase_targets((20, 20), geometry((-1., 4., 12., 30.)))
+    assert not partial[5].any() and partial[6].any() and partial[7].any() and not partial[8].any()
+    interior, phase, _ = phase_targets((20, 20), geometry((-10., -10., 30., 30.)))
+    assert not interior[5:].any() and phase.all()
+    padded, _, mask = phase_targets((20, 20), geometry((5., 5., 15., 15.)), observed_box=(4., 4., 16., 16.))
+    assert mask.all() and not padded[5:, :4].any() and not padded[5:, :, :4].any()
+    assert not padded[5:, 16:].any() and not padded[5:, :, 16:].any()
+    invisible, _, _ = phase_targets((20, 20), geometry((3., 5., 15., 15.)), observed_box=(4., 4., 16., 16.))
+    assert not invisible[5].any()
+    known = np.ones((20, 20), bool); known[:, 5] = False
+    targets, phase, mask = phase_targets((20, 20), geometry((5., 5., 15., 15.)), known_mask=known)
+    assert not targets[5].any() and not phase[:, 5].any()
+    np.testing.assert_array_equal(mask, known)
 
 
-def test_mode_config_and_loader_compatibility(tmp_path):
-    assert GenerationConfig().occupancy_target_mode == 'smooth'
-    assert GenerationConfig(occupancy_target_mode='pixel_coverage').occupancy_target_mode == 'pixel_coverage'
-    with pytest.raises(ValueError, match='occupancy target mode'):
-        GenerationConfig(occupancy_target_mode='invalid')
-    root = tmp_path / 'dataset'; root.mkdir(); (root / 'train').mkdir()
-    config = dict(status='complete', generator='phase-grid-v1', generator_revision=7,
-                  input_size=[7, 5], transition_ratio=.25, occupancy_target_mode='smooth')
-    record = dict(sample_id='000000', split='train', board_id='a',
-                  geometry=asdict(geometry((1.25, .5, 5.75, 3.25))), complete=True)
-    (root / 'train' / '000000.json').write_text(json.dumps(record))
-    Image.new('RGB', (7, 5)).save(root / 'train' / '000000.png')
-    path = root / 'config.json'; path.write_text(json.dumps(config))
-    old = PhaseDataset(root, 'train').load_sample(0)
-    config['occupancy_target_mode'] = 'pixel_coverage'; path.write_text(json.dumps(config))
-    new = PhaseDataset(root, 'train').load_sample(0)
-    assert torch.equal(old.targets[:4], new.targets[:4])
-    assert torch.equal(old.phase_mask, new.phase_mask) and torch.equal(old.occupancy_mask, new.occupancy_mask)
-    assert old.metadata == new.metadata and new.metadata['complete'] is True
-    assert not torch.equal(old.targets[4], new.targets[4])
-    for invalid in (None, 'invalid'):
-        if invalid is None: config.pop('occupancy_target_mode')
-        else: config['occupancy_target_mode'] = invalid
-        path.write_text(json.dumps(config))
-        with pytest.raises(ValueError, match='occupancy target mode'):
-            PhaseDataset(root, 'train')
+def test_known_rectangle_and_supervised_coverage():
+    metadata = {"known_box": [4, 5, 16, 18], "known_pixel_fraction": 12 * 13 / 400}
+    known = known_mask_from_metadata((20, 20), metadata)
+    g = geometry((2., 2., 19., 19.))
+    target, phase, mask = phase_targets((20, 20), g, known_mask=known, observed_box=metadata["known_box"])
+    fractions = sample_fractions((20, 20), g, metadata["known_box"])
+    np.testing.assert_array_equal(mask, known)
+    assert fractions["grid_occupancy_fraction"] == pytest.approx((target[4] * known).mean())
+    assert fractions["phase_supervision_fraction"] == pytest.approx(phase.mean())
+    assert not target[5:, ~known].any()
+
+
+@pytest.mark.parametrize("field", ["boundary_width_ratio", "boundary_min_width"])
+@pytest.mark.parametrize("value", [0, -1, float("nan"), float("inf"), True])
+def test_invalid_boundary_parameters(field, value):
+    with pytest.raises(ValueError):
+        GenerationConfig(**{field: value})
+    with pytest.raises(ValueError):
+        phase_targets((4, 4), None, **{field: value})
+
+
+def test_negative_and_prediction_conversion():
+    target, phase, occupancy = phase_targets((5, 4), None)
+    assert not target.any() and not phase.any() and occupancy.all()
+    logits = torch.zeros(1, 9, 2, 3)
+    result = phase_predictions(logits)
+    assert (result[:, :4] == 0).all() and (result[:, 4:] == .5).all()
+    with pytest.raises(ValueError):
+        phase_predictions(torch.zeros(1, 5, 2, 3))
+
+
+def test_known_mask_excludes_padding_from_existing_loss_gradients():
+    from grid_geometry.phase.loss import phase_loss
+
+    logits = torch.zeros((1, 9, 4, 4), requires_grad=True)
+    target = torch.zeros_like(logits)
+    known = torch.zeros((1, 4, 4), dtype=torch.bool)
+    known[:, 1:3, 1:3] = True
+    phase_loss(logits, target, known, known).total.backward()
+    assert not logits.grad[:, :, ~known[0]].any()
+    assert logits.grad[:, 4, 1:3, 1:3].abs().sum() > 0

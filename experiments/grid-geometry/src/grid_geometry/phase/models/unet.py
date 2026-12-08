@@ -3,8 +3,9 @@
 import torch
 import torch.nn as nn
 
-MODEL_ID = "PhaseGridUNet"
-REPRESENTATION_ID = "directional-phase-occupancy-v1"
+from ...representation import CHANNEL_COUNT, REPRESENTATION_ID
+
+BASELINE_MODEL_ID = "PhaseGridUNet"
 
 
 class DoubleConv(nn.Module):
@@ -23,7 +24,7 @@ class DoubleConv(nn.Module):
 
 
 class PhaseGridUNet(nn.Module):
-    """Map RGB batches to phase and occupancy logits at the input resolution.
+    """Map RGB batches to phase, occupancy, and boundary logits at the input resolution.
 
     Both spatial dimensions must be positive multiples of eight.
     """
@@ -40,6 +41,7 @@ class PhaseGridUNet(nn.Module):
 
         # Bottleneck
         self.bottleneck = DoubleConv(64, 128)
+        self.context = nn.Identity()
 
         # Decoder
         self.up = nn.Upsample(
@@ -52,9 +54,11 @@ class PhaseGridUNet(nn.Module):
         self.dec2 = DoubleConv(64 + 32, 32)
         self.dec3 = DoubleConv(32 + 16, 16)
 
-        self.segmentation_head = nn.Conv2d(16, 5, kernel_size=1)
+        self.segmentation_head = nn.Conv2d(16, CHANNEL_COUNT, kernel_size=1)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if x.ndim != 4 or x.shape[1] != 3 or min(x.shape[2:]) <= 0 or any(n % 8 for n in x.shape[2:]):
+            raise ValueError("expected RGB input with positive spatial dimensions divisible by eight")
         skip1 = self.enc1(x)
         x = self.pool(skip1)
 
@@ -64,7 +68,7 @@ class PhaseGridUNet(nn.Module):
         skip3 = self.enc3(x)
         x = self.pool(skip3)
 
-        x = self.bottleneck(x)
+        x = self.context(self.bottleneck(x))
 
         x = self.up(x)
         x = self.dec1(torch.cat([x, skip3], dim=1))
@@ -80,13 +84,13 @@ class PhaseGridUNet(nn.Module):
 
 def phase_predictions(logits: torch.Tensor) -> torch.Tensor:
     """Convert logits once, retaining the unconstrained complex magnitudes."""
-    if logits.ndim != 4 or logits.shape[1] != 5:
-        raise ValueError("expected logits of shape (batch, 5, height, width)")
-    return torch.cat((logits[:, :4].tanh(), logits[:, 4:5].sigmoid()), dim=1)
+    if logits.ndim != 4 or logits.shape[1] != CHANNEL_COUNT:
+        raise ValueError("expected logits of shape (batch, 9, height, width)")
+    return torch.cat((logits[:, :4].tanh(), logits[:, 4:9].sigmoid()), dim=1)
 
 
 def load_phase_weights(model: PhaseGridUNet, checkpoint: dict) -> None:
     """Require explicit identity even when the weights are shape compatible."""
-    if checkpoint.get("model_id") != MODEL_ID or checkpoint.get("representation_id") != REPRESENTATION_ID:
+    if checkpoint.get("model_id") != BASELINE_MODEL_ID or checkpoint.get("representation_id") != REPRESENTATION_ID:
         raise ValueError("checkpoint is not a PhaseGridUNet phase-occupancy checkpoint")
     model.load_state_dict(checkpoint["model"])

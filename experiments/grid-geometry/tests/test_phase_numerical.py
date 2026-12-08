@@ -53,7 +53,7 @@ def test_large_extra_column_is_rejected():
 
 
 def test_negative_weak_and_cropped():
-    assert decode_phase(np.zeros((5, 100, 100), np.float32)).status == 'insufficient_evidence'
+    assert decode_phase(np.zeros((9, 100, 100), np.float32)).status == 'insufficient_evidence'
     fields = fields_for(9, 9, 12., 12.)
     weak = fields.copy(); weak[:4] *= .02
     assert decode_phase(weak).status == 'insufficient_evidence'
@@ -138,3 +138,37 @@ def test_competing_harmonics_are_retained_or_rejected():
     assert result.status in ('ambiguous', 'insufficient_evidence')
     if result.hypotheses:
         assert not validate_phase(fields, result.hypotheses[0], decoder_status=result.status).accepted
+
+
+@pytest.mark.parametrize("channel", range(9))
+def test_all_prediction_channels_are_validated(channel):
+    from grid_geometry.phase.decoder import _fields
+
+    fields = np.zeros((9, 8, 10), dtype=np.float32)
+    assert _fields(fields).shape == (9, 8, 10)
+    fields[channel, 2, 3] = np.nan
+    with pytest.raises(ValueError):
+        _fields(fields)
+    fields[channel, 2, 3] = 1.1
+    with pytest.raises(ValueError):
+        _fields(fields)
+    fields[channel, 2, 3] = -1.1 if channel < 4 else -.01
+    with pytest.raises(ValueError):
+        _fields(fields)
+
+
+def test_historical_prediction_shape_is_rejected():
+    with pytest.raises(ValueError, match="9"):
+        decode_phase(np.zeros((5, 8, 10), dtype=np.float32))
+    with pytest.raises(ValueError):
+        decode_phase(np.zeros((9, 1, 10), dtype=np.float32))
+
+
+def test_reference_decode_ignores_boundary_predictions():
+    fields = fields_for(9, 9, 12., 12.)
+    changed = fields.copy()
+    changed[5:] = 1 - changed[5:]
+    before, after = decode_phase(fields), decode_phase(changed)
+    assert before.status == after.status and before.hypotheses == after.hypotheses
+    if before.hypotheses:
+        assert validate_phase(fields, before.hypotheses[0]).reasons == validate_phase(changed, after.hypotheses[0]).reasons

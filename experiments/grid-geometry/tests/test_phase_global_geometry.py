@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from grid_geometry.phase.decoder import AxisExtent, FrequencyCandidate, GridHypothesis
-from grid_geometry.phase.global_geometry import fuse_occupancy, recognize_global
+from grid_geometry.phase.global_geometry import GlobalSettings, fuse_occupancy, recognize_global
 from grid_geometry.dataset.targets import PhaseGeometry, phase_targets
 from grid_geometry.phase.tiles import TileObservation, consensus, observe_tiles
 
@@ -56,25 +56,25 @@ def test_complete_rectangular_and_large_boards():
 
 
 def test_occupancy_fusion_coverage_and_padding():
-    a = np.zeros((5, 4, 4), np.float32); a[4] = .2
-    b = np.zeros((5, 4, 4), np.float32); b[4] = .8
+    a = np.zeros((9, 4, 4), np.float32); a[4] = .2
+    b = np.zeros((9, 4, 4), np.float32); b[4] = .8
     observations = [TileObservation((0, 0, 4, 4), None, False, fields=a),
                     TileObservation((2, 0, 6, 4), None, False, fields=b)]
     occ, weights = fuse_occupancy(observations, (5, 7))
-    assert occ[1, 0] == pytest.approx(.2)
-    assert .2 < occ[1, 2] < .8
-    assert weights[1, 2] > 0 and weights[4, 0] == 0 and np.isnan(occ[4, 0])
+    assert occ[0, 1, 0] == pytest.approx(.2)
+    assert .2 < occ[0, 1, 2] < .8
+    assert weights[1, 2] > 0 and weights[4, 0] == 0 and np.isnan(occ[0, 4, 0])
     with pytest.raises(ValueError): fuse_occupancy([replace(observations[0], box=(0, 0, 3, 4))], (5, 7))
 
 
 def test_tile_padding_is_not_observed():
     def predict(_):
-        output = np.zeros((5, 32, 32), dtype=np.float32)
+        output = np.zeros((9, 32, 32), dtype=np.float32)
         output[4] = 1
         return output
     observations, layout = observe_tiles(np.zeros((12, 18, 3), np.uint8), 32, 8, predict)
     assert layout == (1, 1)
-    assert observations[0].fields.shape == (5, 12, 18)
+    assert observations[0].fields.shape == (9, 12, 18)
     _, weights = fuse_occupancy(observations, (16, 22))
     assert np.all(weights[:12, :18] > 0)
     assert not np.any(weights[12:, :])
@@ -92,7 +92,7 @@ def test_tile_artifact_retention_is_optional_and_preserves_global_inputs(monkeyp
     monkeypatch.setattr(tiles, 'decode_phase', lambda fields: decoded)
     monkeypatch.setattr(tiles, 'validate_phase', lambda fields, h, decoder_status: checked)
     image = np.zeros((12, 18, 3), np.uint8)
-    full = np.zeros((5, 32, 32), np.float32); full[4] = .7
+    full = np.zeros((9, 32, 32), np.float32); full[4] = .7
     model_input = np.zeros((3, 32, 32), np.float32)
     ordinary, _ = observe_tiles(image, 32, 8, lambda _: full)
     retained, _ = observe_tiles(image, 32, 8, lambda _: (full, model_input), retain_artifacts=True)
@@ -121,7 +121,7 @@ def test_tile_artifacts_record_missing_validation_without_hypothesis(monkeypatch
         raise AssertionError('validator must not run without a hypothesis')
     monkeypatch.setattr(tiles, 'validate_phase', unexpected)
     observations, _ = observe_tiles(np.zeros((12, 18, 3), np.uint8), 32, 8,
-                                    lambda _: (np.zeros((5, 32, 32), np.float32),
+                                    lambda _: (np.zeros((9, 32, 32), np.float32),
                                                np.zeros((3, 32, 32), np.float32)),
                                     retain_artifacts=True)
     observation = observations[0]
@@ -303,12 +303,12 @@ def test_rectangular_censoring_and_missing_coverage_are_incomplete():
 
 def test_fusion_diagnostics_overlap_and_rejected_local_fields():
     from grid_geometry.phase.global_geometry import fuse_occupancy
-    a = np.zeros((5, 4, 4), np.float32); a[4] = .2
-    b = np.zeros((5, 4, 4), np.float32); b[4] = .8
+    a = np.zeros((9, 4, 4), np.float32); a[4] = .2
+    b = np.zeros((9, 4, 4), np.float32); b[4] = .8
     observations = [TileObservation((0, 0, 4, 4), None, False, fields=a),
                     TileObservation((0, 0, 4, 4), None, False, fields=b)]
     occ, weights, stats = fuse_occupancy(observations, (5, 5), retain_diagnostics=True)
-    assert occ[1, 1] == pytest.approx(.5)
+    assert occ[0, 1, 1] == pytest.approx(.5)
     assert stats['observation_count'][1, 1] == 2
     assert stats['weighted_variance'][1, 1] == pytest.approx(.09)
     assert stats['agreement_observable'][1, 1]
@@ -430,3 +430,59 @@ def test_experimental_float64_integrals_match_direct_pixel_center_mean():
         mean, coverage = _region(precise, box)
         assert coverage == 1
         assert mean == pytest.approx(expected, abs=1e-9)
+
+
+def test_fused_boundaries_use_known_weighted_mean_and_remain_unknown():
+    first = np.zeros((9, 4, 4), dtype=np.float32)
+    second = np.zeros_like(first)
+    first[4:] = np.array([.2, .1, .2, .3, .4])[:, None, None]
+    second[4:] = np.array([.8, .9, .8, .7, .6])[:, None, None]
+    known = np.ones((4, 4), dtype=bool)
+    known[1, 1] = False
+    observations = [TileObservation((0, 0, 4, 4), None, False, fields=first, known_mask=known),
+                    TileObservation((0, 0, 4, 4), None, False, fields=second)]
+    maps, weights, diagnostics = fuse_occupancy(observations, (5, 5), retain_diagnostics=True)
+    np.testing.assert_allclose(maps[:, 0, 0], [.5, .5, .5, .5, .5])
+    np.testing.assert_allclose(maps[:, 1, 1], [.8, .9, .8, .7, .6])
+    assert diagnostics['observation_count'][1, 1] == 1
+    assert weights[4, 4] == 0 and np.isnan(maps[:, 4, 4]).all()
+    for strategy in ('d7.5', 'd7.6'):
+        result = recognize_global(observations, (5, 5), GlobalSettings(strategy=strategy))
+        np.testing.assert_allclose(result.boundary_probabilities, maps[1:], equal_nan=True)
+        np.testing.assert_array_equal(result.boundary_coverage, weights > 0)
+
+
+def test_boundary_predictions_do_not_change_global_decisions():
+    observations, shape = scene(columns=4, rows=4)
+    altered = []
+    for observation in observations:
+        fields = observation.fields.copy()
+        fields[5:] = 1 - fields[5:]
+        altered.append(replace(observation, fields=fields))
+    for strategy in ('d7.5', 'd7.6'):
+        settings = GlobalSettings(strategy=strategy)
+        before, after = recognize_global(observations, shape, settings), recognize_global(altered, shape, settings)
+        assert (before.accepted, before.reasons) == (after.accepted, after.reasons)
+        np.testing.assert_allclose(before.occupancy, after.occupancy, equal_nan=True)
+        np.testing.assert_array_equal(before.weights, after.weights)
+        assert not np.array_equal(before.boundary_probabilities, after.boundary_probabilities)
+
+
+def test_multi_tile_predictions_retain_all_boundary_channels():
+    def predict(canvas):
+        fields = np.zeros((9, *canvas.shape[:2]), dtype=np.float32)
+        fields[4:] = np.array([.3, .1, .2, .3, .4])[:, None, None]
+        return fields
+
+    def retained(canvas):
+        return predict(canvas), canvas.copy()
+
+    observations, layout = observe_tiles(np.zeros((20, 34, 3), np.uint8), 16, 4, retained,
+                                        retain_artifacts=True)
+    assert layout[0] > 1 and layout[1] > 1
+    for observation in observations:
+        assert observation.full_fields.shape == (9, 16, 16)
+        np.testing.assert_allclose(observation.fields[5:9, 0, 0], [.1, .2, .3, .4])
+    result = recognize_global(observations, (20, 34))
+    np.testing.assert_allclose(result.boundary_probabilities[:, 10, 10], [.1, .2, .3, .4])
+    assert result.boundary_coverage.all()

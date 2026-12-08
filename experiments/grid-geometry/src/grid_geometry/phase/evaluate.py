@@ -7,6 +7,8 @@ import math
 from pathlib import Path
 
 import numpy as np
+
+from ..representation import CHANNEL_COUNT
 import torch
 
 from ..dataset.loader import PhaseDataset
@@ -14,10 +16,10 @@ from ..dataset.targets import PhaseGeometry
 from ..dataset.equivalent_boundaries import equivalent_boundaries
 from .decoder import DecodeResult, decode_phase
 from .metrics import TargetMetrics
-from .model import phase_predictions
-from .architectures import load_checkpoint_model
+from .models.unet import phase_predictions
+from .models.factory import load_checkpoint_model
 from .validation import validate_phase
-from .global_geometry import recognize_global
+from .global_geometry import GlobalSettings, recognize_global
 from .tiles import TileObservation
 from ..training import select_device
 
@@ -208,6 +210,8 @@ def summarize_local_geometry(records):
 
 def known_region(metadata, fields):
     """Return the pixel-center-selected known crop and its image-space box."""
+    if np.ndim(fields) != 3 or fields.shape[0] != CHANNEL_COUNT:
+        raise ValueError("expected nine-channel predictions")
     height, width = fields.shape[1:]
     box = metadata.get('known_box', (0, 0, width, height))
     x0, y0, x1, y1 = (math.ceil(float(v) - .5) for v in box)
@@ -246,7 +250,7 @@ def local_recognition(metadata, fields):
     return replace(decoded, hypotheses=hypotheses, frequency_candidates=candidates), local
 
 
-def global_record(metadata, fields):
+def global_record(metadata, fields, strategy="d7.5"):
     """Evaluate the lab's single-crop global stage on known source pixels."""
     values, (x0, y0, x1, y1) = known_region(metadata, fields)
     if min(values.shape[1:]) < 2:
@@ -256,9 +260,35 @@ def global_record(metadata, fields):
     local = validate_phase(values, h, decoder_status=decoded.status) if h else None
     observation = TileObservation((0, 0, x1-x0, y1-y0), h, bool(local and local.local_accepted),
                                   local.local_reasons if local else decoded.reasons, values)
-    result = recognize_global([observation], values.shape[1:])
+    if strategy == "d7.5":
+        result = recognize_global([observation], values.shape[1:])
+    else:
+        result = recognize_global([observation], values.shape[1:], GlobalSettings(strategy=strategy))
     record = {'accepted': result.accepted, 'reasons': list(result.reasons), 'correct': None,
               'local_accepted': bool(local and local.local_accepted), 'known_region': [x0, y0, x1, y1]}
+    if strategy == "boundary_aware":
+        diagnostic = result.experimental
+        record["boundary_aware"] = {
+            key: diagnostic.get(key) for key in (
+                "initial_indices", "selected_indices", "side_index_changes", "occupancy_score",
+                "boundary_score", "combined_score", "competing_margin", "competing_indices", "neighbor_margins",
+                "search_radius_cells", "search_candidates", "search_work", "duration_ms",
+            )
+        }
+        sides = {}
+        for name, evidence in result.boundaries.items():
+            translated = dict(evidence)
+            offset = x0 if name in ("left", "right") else y0
+            along_offset = y0 if name in ("left", "right") else x0
+            if translated.get("physical_position") is not None:
+                translated["physical_position"] += offset
+            translated["segments"] = [
+                {**segment, "range": tuple(value + along_offset for value in segment["range"])}
+                for segment in evidence.get("segments", ())
+            ]
+            sides[name] = translated
+        record["boundary_aware"]["sides"] = sides
+        record["boundary_aware"]["incomplete"] = result.incomplete
     if metadata.get('complete') and metadata.get('geometry') and result.geometry is not None:
         g, geom = metadata['geometry'], result.geometry
         rows, columns = metadata['board_dimensions']
@@ -288,7 +318,8 @@ def summarize_global(records):
             'negative_samples': len(negative), 'negative_accepted': count(negative, lambda g: g['accepted'])}
 
 
-def evaluate(checkpoint, dataset_root, split='val', device='auto', limit=None, seed=42, output=None, global_geometry=False):
+def evaluate(checkpoint, dataset_root, split='val', device='auto', limit=None, seed=42, output=None, global_geometry=False, global_strategy='d7.5'):
+    GlobalSettings(strategy=global_strategy)
     if limit is not None and limit <= 0: raise ValueError('limit must be positive')
     if output and Path(output).exists(): raise FileExistsError(output)
     dataset = PhaseDataset(dataset_root, split, require_nonempty=True)
@@ -296,7 +327,7 @@ def evaluate(checkpoint, dataset_root, split='val', device='auto', limit=None, s
     device = select_device(device)
     state = torch.load(checkpoint, map_location='cpu', weights_only=False)
     model = load_checkpoint_model(state).to(device).eval()
-    metrics = TargetMetrics(state['config']['occupancy_weight']); records = []
+    metrics = TargetMetrics(state['config']['occupancy_weight'], state['config']['boundary_weight']); records = []
     with torch.inference_mode():
         for index in indices:
             s = dataset.load_sample(int(index)); logits = model(s.image.unsqueeze(0).to(device)).cpu()
@@ -306,7 +337,7 @@ def evaluate(checkpoint, dataset_root, split='val', device='auto', limit=None, s
             decoded, validation = local_recognition(s.metadata, fields)
             record = geometry_record(s.metadata, decoded, validation)
             if global_geometry:
-                record['global'] = global_record(s.metadata, fields)
+                record['global'] = global_record(s.metadata, fields, global_strategy)
             records.append(record)
     report = {'report_version': REPORT_VERSION,
               'local_geometry_criteria': {'lattice_pitch_and_alignment_max_fraction': .10,
@@ -317,6 +348,7 @@ def evaluate(checkpoint, dataset_root, split='val', device='auto', limit=None, s
               'checkpoint': str(checkpoint), 'dataset_root': str(dataset_root), 'split': split, 'subset_seed': seed, 'subset_limit': limit, 'sample_ids': [r['sample_id'] for r in records], 'target_metrics': metrics.compute(), 'geometry': summarize(records), 'records': records}
     if global_geometry:
         report['global_geometry_single_crop'] = summarize_global(records)
+        report['global_geometry_single_crop']['strategy'] = global_strategy
     if output:
         path = Path(output)
         with path.open('x', encoding='utf-8') as f: json.dump(report, f, indent=2, allow_nan=False)
@@ -327,7 +359,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--checkpoint', required=True); p.add_argument('--dataset-root', required=True); p.add_argument('--split', choices=('train','val','test'), default='val'); p.add_argument('--device', default='auto'); p.add_argument('--limit', type=int); p.add_argument('--seed', type=int, default=42); p.add_argument('--output', required=True)
     p.add_argument('--global-geometry', action='store_true', help='also evaluate the final single-crop global recognition stage')
-    a = p.parse_args(); evaluate(a.checkpoint, a.dataset_root, a.split, a.device, a.limit, a.seed, a.output, a.global_geometry)
+    p.add_argument('--global-strategy', choices=('d7.5', 'd7.6', 'boundary_aware'), default='d7.5')
+    a = p.parse_args(); evaluate(a.checkpoint, a.dataset_root, a.split, a.device, a.limit, a.seed, a.output, a.global_geometry, a.global_strategy)
 
 
 if __name__ == '__main__': main()

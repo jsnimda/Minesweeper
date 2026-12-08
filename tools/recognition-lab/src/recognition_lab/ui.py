@@ -389,7 +389,7 @@ class MainWindow(QMainWindow):
         self.conf = QDoubleSpinBox(); self.conf.setRange(0,1); self.conf.setSingleStep(.05); self.conf.setValue(.25); form.addRow('Confidence', self.conf)
         self.padding = self.spin(20,0,2000); self.padding_label = QLabel('Crop padding (px)'); form.addRow(self.padding_label, self.padding)
         self.mode = QComboBox(); self.mode.addItems(['whole','tiled','adaptive']); form.addRow('Geometry mode', self.mode)
-        self.strategy = QComboBox(); self.strategy.addItem('D7.5 — Baseline', 'd7.5'); self.strategy.addItem('D7.6 — Experimental', 'd7.6')
+        self.strategy = QComboBox(); self.strategy.addItem('D7.5 — Baseline', 'd7.5'); self.strategy.addItem('D7.6 — Experimental', 'd7.6'); self.strategy.addItem('Boundary aware — Experimental', 'boundary_aware')
         form.addRow('Global geometry strategy', self.strategy)
         self.tile = self.spin(384,384,384); self.overlap = self.spin(96,0,383)
         form.addRow('Tile size', self.tile); self.overlap_label = QLabel('Tile overlap'); form.addRow(self.overlap_label, self.overlap)

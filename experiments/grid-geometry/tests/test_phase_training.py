@@ -12,6 +12,8 @@ import torch
 from torch.utils.data import DataLoader
 
 from grid_geometry.dataset.loader import PhaseDataset
+from grid_geometry.dataset.config_identity import config_fingerprint, GENERATOR_REVISION
+from grid_geometry.representation import REPRESENTATION_ID
 from grid_geometry.phase.evaluate import geometry_record, summarize
 from grid_geometry.phase.metrics import TargetMetrics
 from grid_geometry.phase.train import Config, TrainingDataset, run_epoch, train
@@ -19,26 +21,31 @@ import grid_geometry.phase.train as trainer
 
 
 def dataset(root):
-    (root / 'config.json').write_text(json.dumps({'status':'complete','generator':'phase-grid-v1','generator_revision':7,'input_size':[32,32], 'transition_ratio':.25, 'occupancy_target_mode':'smooth'}))
+    config = {'status': 'complete', 'generator': 'phase-grid-v1', 'generator_revision': GENERATOR_REVISION,
+              'representation_id': REPRESENTATION_ID, 'input_size': [32, 32],
+              'boundary_width_ratio': .25, 'boundary_min_width': 2.}
+    config['config_sha256'] = config_fingerprint(config)
+    (root / 'config.json').write_text(json.dumps(config))
     (root / 'manifest.jsonl').write_text('')
     for split in ('train','val','test'):
         folder = root / split; folder.mkdir()
         for name, positive in [('a',True),('b',False)]:
             Image.fromarray(np.zeros((32,32,3),dtype=np.uint8)).save(folder / (name+'.png'))
             geometry = {'origin_x':4., 'origin_y':4., 'pitch_x':8., 'pitch_y':8., 'visible_box':[4.,4.,28.,28.]} if positive else None
-            (folder / (name+'.json')).write_text(json.dumps({'sample_id':name,'split':split,'board_id':'board' if positive else None,'geometry':geometry}))
+            (folder / (name+'.json')).write_text(json.dumps({'sample_id':name,'split':split,'board_id':'board' if positive else None,'geometry':geometry,
+                'known_box':[0,0,28,30], 'known_pixel_fraction':28*30/(32*32)}))
 
 
 def test_dataset_masks_and_negative(tmp_path):
     dataset(tmp_path); ds = PhaseDataset(tmp_path,'train')
     a, b = ds.load_sample(0), ds.load_sample(1)
-    assert a.occupancy_mask.all() and b.occupancy_mask.all()
+    assert not a.occupancy_mask.all() and not b.occupancy_mask.all()
     assert a.phase_mask.any() and not b.phase_mask.any()
     assert b.occupancy_mask.any() and not b.targets.any()
 
 
 def test_metrics_circular_aggregation_and_empty_phase():
-    m = TargetMetrics(); target = torch.zeros(2,5,1,1); target[:,0] = -1; target[:,1] = .01; target[:,2] = 1
+    m = TargetMetrics(); target = torch.zeros(2,9,1,1); target[:,0] = -1; target[:,1] = .01; target[:,2] = 1
     logits = torch.zeros_like(target); logits[:,0] = -5; logits[:,1] = -.01; logits[:,2] = 5
     pm = torch.tensor([[[True]],[[False]]]); om = torch.ones_like(pm)
     m.update(logits[:1],target[:1],pm[:1],om[:1],torch.tensor([True])); m.update(logits[1:],target[1:],pm[1:],om[1:],torch.tensor([False]))
@@ -50,7 +57,7 @@ def test_metrics_circular_aggregation_and_empty_phase():
 
 def test_positive_without_phase_supervision():
     metrics = TargetMetrics()
-    logits = torch.zeros(1, 5, 1, 1)
+    logits = torch.zeros(1, 9, 1, 1)
     metrics.update(logits, torch.zeros_like(logits), torch.zeros(1, 1, 1, dtype=torch.bool), torch.ones(1, 1, 1, dtype=torch.bool), torch.tensor([True]))
     result = metrics.compute()
     assert result['positive']['samples'] == 1
@@ -94,13 +101,13 @@ def test_global_summary_separates_complete_partial_and_negative():
 
 def fake_epochs(monkeypatch, values):
     values = iter(values)
-    def run(model, loader, device, weight, optimizer=None, scaler=None, amp=False, *, epoch=None):
+    def run(model, loader, device, weight, optimizer=None, scaler=None, amp=False, *, boundary_weight=1.0, epoch=None):
         if optimizer is not None:
             optimizer.step()
             value = 1.0
         else:
             value = next(values)
-        return {'metrics': {'all': {'loss': value, 'phase_loss': value, 'occupancy_loss': value}},
+        return {'metrics': {'all': {'loss': value, 'phase_loss': value, 'occupancy_loss': value, 'boundary_loss': value}},
                 'seconds': 0., 'successful_updates': int(optimizer is not None), 'skipped_updates': 0}
     monkeypatch.setattr(trainer, 'run_epoch', run)
 
@@ -271,6 +278,7 @@ def test_fingerprint_and_dimensions_and_patience(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match='inventory changed'):
         train(replace(config, epochs=2), resume=True)
     settings = json.loads((root / 'config.json').read_text()); settings['input_size'] = [31, 32]
+    settings['config_sha256'] = config_fingerprint(settings)
     (root / 'config.json').write_text(json.dumps(settings))
     with pytest.raises(ValueError, match='multiples of 8'):
         train(replace(config, output_dir=str(tmp_path / 'other')))
@@ -282,7 +290,7 @@ def test_fingerprint_and_dimensions_and_patience(tmp_path, monkeypatch):
 def test_epoch_metrics_weight_pixels_across_short_batches():
     class Fixed(torch.nn.Module):
         def forward(self, image): return image
-    logits = torch.zeros(3, 5, 1, 2)
+    logits = torch.zeros(3, 9, 1, 2)
     target = torch.zeros_like(logits)
     target[0, :4] = 1.; target[1, :4] = .5
     pm = torch.tensor([[[1, 1]], [[1, 0]], [[0, 0]]], dtype=torch.bool)
@@ -292,7 +300,7 @@ def test_epoch_metrics_weight_pixels_across_short_batches():
     assert result['phase_pixels'] == 3 and result['occupancy_pixels'] == 5
     assert result['phase_loss'] == pytest.approx((2 + .25) / 3)
     assert result['occupancy_loss'] == pytest.approx(np.log(2))
-    assert result['loss'] == pytest.approx((2 + .25) / 3 + 2 * np.log(2))
+    assert result['loss'] == pytest.approx((2 + .25) / 3 + 3 * np.log(2))
 
 
 def test_nonfinite_batch_logits_loss_and_gradients(monkeypatch):
@@ -300,7 +308,7 @@ def test_nonfinite_batch_logits_loss_and_gradients(monkeypatch):
         def __init__(self):
             super().__init__(); self.weight = torch.nn.Parameter(torch.tensor(1.))
         def forward(self, image): return image * self.weight
-    image = torch.zeros(1, 5, 1, 1); mask = torch.ones(1, 1, 1, dtype=torch.bool)
+    image = torch.zeros(1, 9, 1, 1); mask = torch.ones(1, 1, 1, dtype=torch.bool)
     def loader(x): return [(x, torch.zeros_like(x), mask, mask, torch.tensor([True]))]
     model = Model(); device = torch.device('cpu')
     invalid = image.clone(); invalid[0, 0, 0, 0] = float('nan')
@@ -378,12 +386,12 @@ def test_failed_epoch_preserves_last_checkpoint(tmp_path, monkeypatch):
 def test_cuda_amp_overflow_skips_and_recovers():
     class Model(torch.nn.Module):
         def __init__(self):
-            super().__init__(); self.conv = torch.nn.Conv2d(5, 5, 1)
+            super().__init__(); self.conv = torch.nn.Conv2d(9, 9, 1)
         def forward(self, x): return self.conv(x)
     device = torch.device('cuda'); model = Model().to(device)
     optimizer = torch.optim.SGD(model.parameters(), .01)
     scaler = torch.amp.GradScaler('cuda', init_scale=128.)
-    image = torch.ones(1, 5, 1, 1); target = torch.zeros_like(image)
+    image = torch.ones(1, 9, 1, 1); target = torch.zeros_like(image)
     mask = torch.ones(1, 1, 1, dtype=torch.bool)
     batches = [(image, target, mask, mask, torch.tensor([True]))] * 2
     calls = []
@@ -414,7 +422,7 @@ def test_performance_sample_counts_and_progress(monkeypatch):
         def __iter__(self): return iter(self.iterable)
         def set_postfix(self, **kwargs): self.postfixes.append(kwargs)
     monkeypatch.setattr(trainer, 'tqdm', Progress)
-    image = torch.zeros(3, 5, 1, 1)
+    image = torch.zeros(3, 9, 1, 1)
     mask = torch.ones(3, 1, 1, dtype=torch.bool)
     loader = DataLoader(list(zip(image, image, mask, mask, [True] * 3)), batch_size=2)
     for enabled in (False, True):
@@ -455,31 +463,31 @@ def test_summary_resume_recovery_and_legacy_performance(tmp_path, monkeypatch):
 
 
 def test_architecture_selection_and_checkpoint_reconstruction():
-    from grid_geometry.phase.architectures import create_model, load_checkpoint_model
-    from grid_geometry.phase.model import MODEL_ID, REPRESENTATION_ID, PhaseGridUNet
-    from grid_geometry.phase.model_v2 import PhaseGridUNetV2
+    from grid_geometry.phase.models.factory import create_model, load_checkpoint_model
+    from grid_geometry.phase.models.unet import BASELINE_MODEL_ID, REPRESENTATION_ID, PhaseGridUNet
+    from grid_geometry.phase.models.axial import PhaseGridUNetAxial
 
     assert type(create_model()) is PhaseGridUNet
-    assert type(create_model('PhaseGridUNetV2')) is PhaseGridUNetV2
-    assert Config('data', 'run').architecture == MODEL_ID
-    for name, params in [('unknown', {}), (MODEL_ID, {'max_relative_distance': 1}),
-                         ('PhaseGridUNetV2', {'unknown': 1}), ('PhaseGridUNetV2', {'max_relative_distance': -1}),
-                         ('PhaseGridUNetV2', {'max_relative_distance': True})]:
+    assert type(create_model('PhaseGridUNetAxial')) is PhaseGridUNetAxial
+    assert Config('data', 'run').architecture == BASELINE_MODEL_ID
+    for name, params in [('unknown', {}), (BASELINE_MODEL_ID, {'max_relative_distance': 1}),
+                         ('PhaseGridUNetAxial', {'unknown': 1}), ('PhaseGridUNetAxial', {'max_relative_distance': -1}),
+                         ('PhaseGridUNetAxial', {'max_relative_distance': True})]:
         with pytest.raises(ValueError): Config('data', 'run', architecture=name, architecture_parameters=params)
-    legacy = {'model_id': MODEL_ID, 'representation_id': REPRESENTATION_ID, 'model': create_model().state_dict()}
+    legacy = {'model_id': BASELINE_MODEL_ID, 'representation_id': REPRESENTATION_ID, 'model': create_model().state_dict()}
     assert type(load_checkpoint_model(legacy)) is PhaseGridUNet
-    model = create_model('PhaseGridUNetV2', {'max_relative_distance': 3})
-    state = {'model_id': 'PhaseGridUNetV2', 'representation_id': REPRESENTATION_ID,
+    model = create_model('PhaseGridUNetAxial', {'max_relative_distance': 3})
+    state = {'model_id': 'PhaseGridUNetAxial', 'representation_id': REPRESENTATION_ID,
              'architecture_parameters': {'max_relative_distance': 3}, 'model': model.state_dict(),
-             'config': {'architecture': 'PhaseGridUNetV2', 'architecture_parameters': {'max_relative_distance': 3}}}
+             'config': {'architecture': 'PhaseGridUNetAxial', 'architecture_parameters': {'max_relative_distance': 3}}}
     loaded = load_checkpoint_model(state)
     assert loaded.context.horizontal.max_relative_distance == 3
     for key, value in model.state_dict().items():
         assert torch.equal(value, loaded.state_dict()[key])
-    with pytest.raises(ValueError): load_checkpoint_model(state, expected_spec=(MODEL_ID, {}))
+    with pytest.raises(ValueError): load_checkpoint_model(state, expected_spec=(BASELINE_MODEL_ID, {}))
     with pytest.raises(ValueError): load_checkpoint_model({**state, 'architecture_parameters': {}})
     with pytest.raises(ValueError): load_checkpoint_model({**state, 'model_id': 'unknown'})
-    with pytest.raises(ValueError): load_checkpoint_model({**state, 'config': {'architecture': MODEL_ID}})
+    with pytest.raises(ValueError): load_checkpoint_model({**state, 'config': {'architecture': BASELINE_MODEL_ID}})
     with pytest.raises(RuntimeError): load_checkpoint_model({**legacy, 'model': model.state_dict()})
 
 
@@ -497,20 +505,18 @@ def test_resume_legacy_v1_without_architecture_fields(tmp_path, monkeypatch):
     assert len(train(config, resume=True)) == 1
 
 
-@pytest.mark.parametrize('target_mode', ['smooth', 'pixel_coverage'])
-def test_v2_training_resume_and_dataset_fingerprint(tmp_path, monkeypatch, target_mode):
+def test_v2_training_resume_and_dataset_fingerprint(tmp_path, monkeypatch):
     from dataclasses import replace
-    from grid_geometry.phase.architectures import load_checkpoint_model
+    from grid_geometry.phase.models.factory import load_checkpoint_model
     root = tmp_path / 'data'; root.mkdir(); dataset(root)
     path = root / 'config.json'
-    data = json.loads(path.read_text()); data['occupancy_target_mode'] = target_mode
-    path.write_text(json.dumps(data))
+    data = json.loads(path.read_text())
     config = Config(str(root), str(tmp_path / 'v2'), epochs=1, device='cpu',
-                    architecture='PhaseGridUNetV2', architecture_parameters={'max_relative_distance': 3})
+                    architecture='PhaseGridUNetAxial', architecture_parameters={'max_relative_distance': 3})
     fake_epochs(monkeypatch, [1.])
     train(config)
     state = torch.load(tmp_path / 'v2' / 'last.pt', map_location='cpu', weights_only=False)
-    assert state['model_id'] == 'PhaseGridUNetV2' and state['architecture_parameters'] == {'max_relative_distance': 3}
+    assert state['model_id'] == 'PhaseGridUNetAxial' and state['architecture_parameters'] == {'max_relative_distance': 3}
     assert state['dataset_identity'] == trainer.dataset_identity(root)
     assert load_checkpoint_model(state).context.vertical.max_relative_distance == 3
     with pytest.raises(FileExistsError): train(config)
@@ -519,7 +525,8 @@ def test_v2_training_resume_and_dataset_fingerprint(tmp_path, monkeypatch, targe
     with pytest.raises(ValueError, match='resume configuration differs'):
         train(replace(config, architecture='PhaseGridUNet', architecture_parameters={}), resume=True)
     assert len(train(config, resume=True)) == 1
-    data['occupancy_target_mode'] = 'pixel_coverage' if target_mode == 'smooth' else 'smooth'
+    data['boundary_width_ratio'] = .5
+    data['config_sha256'] = config_fingerprint(data)
     path.write_text(json.dumps(data))
     with pytest.raises(ValueError, match='dataset inventory changed'):
         train(config, resume=True)
@@ -527,18 +534,16 @@ def test_v2_training_resume_and_dataset_fingerprint(tmp_path, monkeypatch, targe
 
 def test_v2_evaluation_uses_saved_architecture(tmp_path, monkeypatch):
     import importlib
-    from grid_geometry.phase.architectures import create_model
-    from grid_geometry.phase.model import REPRESENTATION_ID
+    from grid_geometry.phase.models.factory import create_model
+    from grid_geometry.phase.models.unet import REPRESENTATION_ID
     evaluator = importlib.import_module('grid_geometry.phase.evaluate')
     root = tmp_path / 'data'; root.mkdir(); dataset(root)
     config_path = root / 'config.json'
-    config = json.loads(config_path.read_text()); config['occupancy_target_mode'] = 'pixel_coverage'
-    config_path.write_text(json.dumps(config))
-    model = create_model('PhaseGridUNetV2', {'max_relative_distance': 2})
-    state = {'model_id': 'PhaseGridUNetV2', 'representation_id': REPRESENTATION_ID,
+    model = create_model('PhaseGridUNetAxial', {'max_relative_distance': 2})
+    state = {'model_id': 'PhaseGridUNetAxial', 'representation_id': REPRESENTATION_ID,
              'architecture_parameters': {'max_relative_distance': 2}, 'model': model.state_dict(),
-             'config': {'architecture': 'PhaseGridUNetV2', 'architecture_parameters': {'max_relative_distance': 2},
-                        'occupancy_weight': 1.}}
+             'config': {'architecture': 'PhaseGridUNetAxial', 'architecture_parameters': {'max_relative_distance': 2},
+                        'occupancy_weight': 1., 'boundary_weight': 1.}}
     path = tmp_path / 'best.pt'; torch.save(state, path)
     monkeypatch.setattr(evaluator, 'local_recognition', lambda metadata, fields: (None, None))
     monkeypatch.setattr(evaluator, 'geometry_record', lambda metadata, decoded, validation: {'sample_id': metadata['sample_id']})
@@ -546,3 +551,21 @@ def test_v2_evaluation_uses_saved_architecture(tmp_path, monkeypatch):
     report = evaluator.evaluate(path, root, split='val', device='cpu', limit=1)
     assert len(report['records']) == 1 and report['geometry']['samples'] == 1
     assert report['target_metrics']['all']['occupancy_pixels'] > 0
+
+
+def test_boundary_weight_saved_and_selection_used(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    root = tmp_path / "data"
+    root.mkdir()
+    dataset(root)
+    config = Config(str(root), str(tmp_path / "run"), epochs=2, device="cpu",
+                    boundary_weight=2.5, selection_metric="boundary_loss")
+    fake_epochs(monkeypatch, [2., 1.])
+    history = train(config)
+    checkpoint = torch.load(tmp_path / "run" / "best.pt", map_location="cpu", weights_only=False)
+    assert checkpoint["epoch"] == 2
+    assert checkpoint["config"]["boundary_weight"] == 2.5
+    assert history[-1]["validation"]["metrics"]["all"]["boundary_loss"] == 1.
+    with pytest.raises(ValueError, match="boundary_weight"):
+        train(replace(config, boundary_weight=1.), resume=True)

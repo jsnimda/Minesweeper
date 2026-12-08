@@ -7,7 +7,7 @@ from pathlib import Path
 import torch
 
 from ..dataset.validation import validate_dataset, validate_saved_dataset, validate_training_dataset
-from .architectures import checkpoint_spec
+from .models.factory import checkpoint_spec
 from .train import Config, dataset_identity
 
 
@@ -109,8 +109,8 @@ def load_saved_run(runs_dir, run_name):
 
 
 def load_evaluation_run(runs_dir, run_name, dataset_root, checkpoint="best"):
-    """Load a V2 checkpoint against an independent pixel-coverage dataset."""
-    from .architectures import V2_MODEL_ID, load_checkpoint_model
+    """Load an axial checkpoint against an independent pixel-coverage dataset."""
+    from .models.factory import AXIAL_MODEL_ID, load_checkpoint_model
 
     _directory_name(run_name, "run")
     if checkpoint not in ("best", "last"):
@@ -133,15 +133,13 @@ def load_evaluation_run(runs_dir, run_name, dataset_root, checkpoint="best"):
     spec = checkpoint_spec(state)
     if checkpoint_spec(selected) != spec:
         raise ValueError("Selected and last checkpoints have different architectures")
-    if spec[0] != V2_MODEL_ID:
-        raise ValueError("Standalone evaluation requires PhaseGridUNetV2")
+    if spec[0] != AXIAL_MODEL_ID:
+        raise ValueError("Standalone evaluation requires PhaseGridUNetAxial")
     model = load_checkpoint_model(selected)
     root = Path(dataset_root).resolve()
     dataset_config = validate_saved_dataset(root)
     if tuple(dataset_config.get("input_size", ())) != (384, 384):
         raise ValueError("This workflow requires the model-compatible 384 x 384 input size")
-    if dataset_config.get("occupancy_target_mode") != "pixel_coverage":
-        raise ValueError("Standalone V2 evaluation requires pixel_coverage occupancy targets")
     verification = validate_dataset(root)
     if not any(verification["split_counts"][split] for split in ("val", "test")):
         raise ValueError("Evaluation dataset has no nonempty validation or test split")

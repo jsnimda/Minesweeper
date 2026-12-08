@@ -52,7 +52,7 @@ def test_hypothesis_switch_reuses_diagnostic_image():
     state, node, first, alternative = fixture()
     grid = state.snapshot.grid(node.id)
     observation = grid.phase_data['observations'][0]
-    fields = np.zeros((5, 40, 40), np.float32)
+    fields = np.zeros((9, 40, 40), np.float32)
     grid.phase_data['observations'][0] = replace(observation, full_fields=fields)
     state.replace(state.snapshot.result)
     node = state.snapshot.roots[0].children[0].children[0].children[0]

@@ -11,6 +11,7 @@ import numpy as np
 from PIL import Image
 
 from ..geometry import coordinate_array, validate_size
+from ..representation import CHANNEL_COUNT
 from ..preprocessing import DEFAULT_CANVAS_SIZE, ImageTransform
 from .tiles import adaptive_tile_starts
 
@@ -153,7 +154,7 @@ def known_rectangle(mask):
 def observation_from_prepared(tile, full_fields, *, input_array=None, input_representation=None):
     """Decode the known rectangle and retain full model-canvas artifacts.
 
-    ``full_fields`` contains five activated channels in model-input coordinates.
+    ``full_fields`` contains nine activated channels in model-input coordinates.
     The returned observation box and fields use scaled-crop coordinates and
     rectangle-local coordinates respectively. For an empty rectangle, fields
     and transform are None and the zero-area box carries no fusion evidence.
@@ -163,8 +164,10 @@ def observation_from_prepared(tile, full_fields, *, input_array=None, input_repr
 
     values = np.asarray(full_fields)
     width, height = tile.image.size
-    if values.shape != (5, height, width):
-        raise ValueError('full fields must match the five-channel model canvas')
+    if values.shape != (CHANNEL_COUNT, height, width):
+        raise ValueError('full fields must match the nine-channel model canvas')
+    from .decoder import _fields
+    _fields(values)
     if input_array is None:
         input_array = np.asarray(tile.image).copy()
         input_representation = 'RGB HWC uint8'

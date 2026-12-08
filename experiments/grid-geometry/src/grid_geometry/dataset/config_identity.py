@@ -3,7 +3,7 @@ from hashlib import sha256
 import json
 
 
-GENERATOR_REVISION = 7
+GENERATOR_REVISION = 9
 _EXCLUDED_FIELDS = {"config_sha256", "dataset_name", "workers", "progress", "png_compression", "provenance", "status"}
 
 

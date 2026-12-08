@@ -6,17 +6,17 @@ import torch
 from grid_geometry.phase import PhaseGeometry, PhaseGridUNet, phase_predictions, phase_targets
 from grid_geometry.phase.decoder import directional_signal, frequency_candidates
 from grid_geometry.phase.loss import phase_loss
-from grid_geometry.phase.model import load_phase_weights
+from grid_geometry.phase.models.unet import load_phase_weights
 
 
 def test_model_shape_count_and_activation():
     model = PhaseGridUNet()
-    assert sum(p.numel() for p in model.parameters()) == 487365
+    assert sum(p.numel() for p in model.parameters()) == 487433
     logits = model(torch.zeros(1, 3, 24, 40))
-    assert logits.shape == (1, 5, 24, 40)
+    assert logits.shape == (1, 9, 24, 40)
     predictions = phase_predictions(logits)
     assert torch.all(predictions[:, :4].abs() <= 1)
-    assert torch.all((predictions[:, 4] >= 0) & (predictions[:, 4] <= 1))
+    assert torch.all((predictions[:, 4:] >= 0) & (predictions[:, 4:] <= 1))
     with pytest.raises(ValueError):
         load_phase_weights(model, {"model": model.state_dict()})
 
@@ -56,7 +56,7 @@ def test_crop_masks_and_transform():
 
 
 def test_empty_phase_loss_has_finite_gradients():
-    logits = torch.zeros((2, 5, 8, 8), requires_grad=True)
+    logits = torch.zeros((2, 9, 8, 8), requires_grad=True)
     target = torch.zeros_like(logits)
     mask = torch.zeros((2, 8, 8), dtype=torch.bool)
     loss = phase_loss(logits, target, mask, ~mask)

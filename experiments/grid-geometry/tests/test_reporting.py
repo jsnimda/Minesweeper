@@ -38,7 +38,7 @@ def test_empty_denominators():
 
 
 def test_occupancy_confusion_uses_mask_and_inclusive_threshold():
-    logits = torch.zeros(1, 5, 1, 5)
+    logits = torch.zeros(1, 9, 1, 5)
     logits[0, 4, 0] = torch.tensor([0., 1., -1., -1., 1.])
     target = torch.zeros_like(logits)
     target[0, 4, 0] = torch.tensor([.5, 0., 1., 0., 0.])

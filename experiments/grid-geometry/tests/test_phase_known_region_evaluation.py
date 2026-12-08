@@ -22,7 +22,7 @@ def test_full_image_matches_direct_recognition():
 
 
 def test_crop_translation_validation_and_accounting(monkeypatch):
-    fields = np.full((5, 65, 55), 99., dtype=np.float32)
+    fields = np.full((9, 65, 55), 99., dtype=np.float32)
     fields[:, 24:54, 13:43] = 0
     x = AxisExtent(-2, 10, 3, None, 28.5, True, False)
     y = AxisExtent(-2, 10, 3, 1.5, None, False, True)
@@ -47,7 +47,7 @@ def test_crop_translation_validation_and_accounting(monkeypatch):
     actual, checked = evaluation.local_recognition(metadata, fields)
     assert checked is validation
     assert [name for name, _ in calls] == ['decode', 'validate']
-    assert all(values.shape == (5, 30, 30) and not values.any() for _, values in calls)
+    assert all(values.shape == (9, 30, 30) and not values.any() for _, values in calls)
     h = actual.hypotheses[0]
     assert (h.x.origin, h.y.origin, h.x.end, h.y.end) == (11, 22, 41, 52)
     assert (h.x.pitch, h.y.pitch) == (10, 10)
@@ -83,11 +83,11 @@ def test_crop_matches_direct_decoder_after_translation():
 
 
 def test_global_record_still_passes_crop_relative_observation(monkeypatch):
-    fields = np.zeros((5, 60, 50), dtype=np.float32)
+    fields = np.zeros((9, 60, 50), dtype=np.float32)
     fields[:, 24:54, 13:43] = .25
     decoded = DecodeResult('insufficient_evidence', (), reasons=('no evidence',))
     def decode(values):
-        assert values.shape == (5, 30, 30) and np.all(values == .25)
+        assert values.shape == (9, 30, 30) and np.all(values == .25)
         return decoded
     def recognize(observations, shape):
         observation, = observations

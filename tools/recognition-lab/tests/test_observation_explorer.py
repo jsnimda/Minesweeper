@@ -21,8 +21,8 @@ def fixture(mode='tiled'):
     decoded = DecodeResult('ambiguous', (hypothesis, hypothesis), reasons=('competing frequency hypotheses',))
     local = SimpleNamespace(local_accepted=False, local_reasons=('decoder status: ambiguous',),
                             measurements={'cell_coverage': .875})
-    fields = np.zeros((5, 20, 40), np.float32)
-    full = np.zeros((5, 384, 384), np.float32)
+    fields = np.zeros((9, 20, 40), np.float32)
+    full = np.zeros((9, 384, 384), np.float32)
     transform = ImageTransform((40, 20), (40, 20), (384, 384), (0, 0))
     observation = TileObservation((20, 10, 60, 30), hypothesis, False, local.local_reasons, fields,
                                   np.zeros((3, 384, 384), np.float32), transform, full, decoded, local,
@@ -87,7 +87,7 @@ def test_observation_and_hypothesis_inspection_and_navigation():
     assert props['Observation']['Source bounds (px)'] == '120.0, 60.0, 160.0, 80.0'
     assert props['Model input and preprocessing']['Known rectangle (model canvas px)'] == '0, 0, 40, 20'
     assert props['Model input and preprocessing']['Padding left, top, right, bottom (px)'] == '0, 0, 344, 364'
-    assert props['Diagnostic artifacts']['Full fields shape (CHW)'] == '5, 384, 384'
+    assert props['Diagnostic artifacts']['Full fields shape (CHW)'] == '9, 384, 384'
     assert props['Decoder and local validation']['Decoder status'] == 'ambiguous'
     assert props['Local support measurements']['cell_coverage'] == '0.875'
     h = values(inspector_sections(state.snapshot, first.id))

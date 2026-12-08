@@ -19,13 +19,13 @@ from recognition_lab.results import Crop, Detection, GeometryResult, Recognition
 def make_snapshot(*, unresolved=False):
     image = Image.new('RGB', (300, 200))
     preliminary = prepare_observations(image, (-10, -5, 200, 150), scale=.5).tiles[0]
-    observation = observation_from_prepared(preliminary, np.zeros((5, 384, 384)))
+    observation = observation_from_prepared(preliminary, np.zeros((9, 384, 384)))
     trials = (SearchTrial(0, .5, preliminary.requested_box, True, preliminary, observation, 1.23456789, 2.3456789),)
     lattice = None if unresolved else SourceLattice(2.123456789, 3.25, 12.123456789, 14.5)
     search = SearchResult(preliminary.requested_box, trials, 'trial_limit' if unresolved else 'accepted',
                           None if unresolved else .5, lattice)
     plan = None if unresolved else prepare_observations(image, (-10, -5, 200, 150), scale=.5)
-    final_observations = () if unresolved else (observation_from_prepared(plan.tiles[0], np.zeros((5, 384, 384))),)
+    final_observations = () if unresolved else (observation_from_prepared(plan.tiles[0], np.zeros((9, 384, 384))),)
     validation = None if unresolved else SimpleNamespace(accepted=False, status='rejected', lattice=None,
                                                           geometry=None, reasons=('exterior unobservable',))
     adaptive = AdaptiveResult('search_unresolved' if unresolved else 'no_final_lattice', search,

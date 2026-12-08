@@ -28,7 +28,7 @@ def fake_handoff(monkeypatch, accepted_at=None, *, complete=False):
 def predictor(calls):
     def predict(image):
         calls.append(image)
-        return np.zeros((5, image.shape[0], image.shape[1]), dtype=np.float32)
+        return np.zeros((9, image.shape[0], image.shape[1]), dtype=np.float32)
     return predict
 
 
@@ -91,7 +91,7 @@ def test_actual_decoder_and_local_validation():
     fields = phase_targets((189, 188), geometry)[0][:, :, 50:]
     image = Image.new('RGB', (139, 188))
     def predict(canvas):
-        result = np.zeros((5, 384, 384), dtype=np.float32)
+        result = np.zeros((9, 384, 384), dtype=np.float32)
         result[:, :188, :139] = fields
         return result
     result = search.search_lattice(image, (0, 0, 139, 188), 0, predict)

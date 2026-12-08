@@ -40,7 +40,7 @@ def visualize_samples(records, positives, destination, seed=42):
         sample = dataset.load_sample(dataset.names.index(r["sample_id"]))
         targets = sample.targets.numpy()
         mask = sample.phase_mask.numpy()
-        fig, axes = plt.subplots(2, 4, figsize=(16, 8), constrained_layout=True)
+        fig, axes = plt.subplots(3, 4, figsize=(16, 12), constrained_layout=True)
         axes = axes.ravel()
         axes[0].imshow(sample.image.permute(1, 2, 0), extent=(0, dataset.size[0], dataset.size[1], 0))
         axes[0].set_title(", ".join(item["reasons"]) + " / RGB", fontsize=9)
@@ -62,9 +62,13 @@ def visualize_samples(records, positives, destination, seed=42):
         for i, title in enumerate(("X cosine", "X sine", "Y cosine", "Y sine")):
             axes[i+1].imshow(np.ma.masked_where(~mask, targets[i]), cmap="coolwarm", vmin=-1, vmax=1)
             axes[i+1].set_title(title)
-        axes[5].imshow(targets[4], cmap="gray", vmin=0, vmax=1); axes[5].set_title("Soft occupancy")
-        axes[6].imshow(mask, cmap="gray", vmin=0, vmax=1); axes[6].set_title("Phase supervision mask")
-        axes[7].imshow(sample.occupancy_mask, cmap="gray", vmin=0, vmax=1); axes[7].set_title("Occupancy supervision mask")
+        for i, title in enumerate(("Pixel coverage", "Left boundary", "Right boundary", "Top boundary", "Bottom boundary"), start=4):
+            axes[i + 1].imshow(targets[i], cmap="gray", vmin=0, vmax=1)
+            axes[i + 1].set_title(title)
+        axes[10].imshow(mask, cmap="gray", vmin=0, vmax=1)
+        axes[10].set_title("Phase supervision mask")
+        axes[11].imshow(sample.occupancy_mask, cmap="gray", vmin=0, vmax=1)
+        axes[11].set_title("Known-pixel supervision mask")
         for ax in axes: ax.axis("off")
         pitch = (r.get("effective_pitch_x"), r.get("effective_pitch_y"))
         details = f" | pitch=({pitch[0]:.2f}, {pitch[1]:.2f})" if all(v is not None for v in pitch) else ""

@@ -9,7 +9,7 @@ from synthetic_scenes.generation_config import (DEFAULT_SEED, DEFAULT_WORKERS, D
 from synthetic_scenes.sampling.policy import SamplingPolicy
 from synthetic_scenes.sampling.utils import validate_weights
 
-from .targets import OCCUPANCY_MODES
+from .targets import validate_boundary_parameters
 
 @dataclass(frozen=True)
 class GeometrySamplingConfig:
@@ -50,8 +50,8 @@ class GenerationConfig:
     seed: int = DEFAULT_SEED
     workers: int = DEFAULT_WORKERS
     sampling: GeometrySamplingConfig = field(default_factory=GeometrySamplingConfig)
-    transition_ratio: float = .25
-    occupancy_target_mode: str = 'smooth'
+    boundary_width_ratio: float = .25
+    boundary_min_width: float = 2.
     max_attempts: int = 30
     png_compression: int = DEFAULT_PNG_COMPRESSION
     progress: bool = DEFAULT_PROGRESS
@@ -64,11 +64,7 @@ class GenerationConfig:
         validate_workers_and_attempts(self.workers, self.max_attempts)
         validate_generation_png('pillow', self.png_compression)
         validate_progress(self.progress)
-        if (type(self.transition_ratio) not in (int, float) or not math.isfinite(self.transition_ratio)
-                or self.transition_ratio <= 0):
-            raise ValueError('transition_ratio must be finite and positive')
-        if self.occupancy_target_mode not in OCCUPANCY_MODES:
-            raise ValueError('invalid occupancy target mode')
+        validate_boundary_parameters(self.boundary_width_ratio, self.boundary_min_width)
 
     def to_dict(self):
         return {item.name: (self.sampling.to_dict() if item.name == 'sampling' else deepcopy(getattr(self, item.name)))

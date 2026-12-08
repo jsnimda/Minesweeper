@@ -9,6 +9,8 @@ from time import perf_counter
 
 import numpy as np
 
+from ..representation import CHANNEL_COUNT
+
 
 @dataclass(frozen=True)
 class FrequencyCandidate:
@@ -101,10 +103,10 @@ class DecodeResult:
 
 def _fields(fields):
     values = np.asarray(fields, dtype=np.float32)
-    if values.ndim != 3 or values.shape[0] != 5 or min(values.shape[1:]) < 2 or not np.isfinite(values).all():
-        raise ValueError("fields must be finite (5, height, width) predictions")
-    if np.any(values[:4] < -1.00001) or np.any(values[:4] > 1.00001) or np.any(values[4] < 0) or np.any(values[4] > 1):
-        raise ValueError("expected activated phase fields in [-1,1] and occupancy in [0,1]")
+    if values.ndim != 3 or values.shape[0] != CHANNEL_COUNT or min(values.shape[1:]) < 2 or not np.isfinite(values).all():
+        raise ValueError("fields must be finite (9, height, width) predictions")
+    if np.any(values[:4] < -1.00001) or np.any(values[:4] > 1.00001) or np.any(values[4:] < 0) or np.any(values[4:] > 1):
+        raise ValueError("expected activated phase fields in [-1,1] and probabilities in [0,1]")
     return values
 
 

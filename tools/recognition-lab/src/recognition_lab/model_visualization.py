@@ -5,9 +5,12 @@ import math
 import numpy as np
 from PIL import Image
 
+from grid_geometry.representation import CHANNEL_COUNT
+
 
 CHANNELS = ('X sine', 'X cosine', 'Y sine', 'Y cosine', 'Occupancy',
-            'X wrapped phase', 'Y wrapped phase', 'X phase magnitude', 'Y phase magnitude')
+            'X wrapped phase', 'Y wrapped phase', 'X phase magnitude', 'Y phase magnitude',
+            'Left boundary', 'Right boundary', 'Top boundary', 'Bottom boundary')
 REPRESENTATION = 'RGB CHW float32 divided by 255'
 
 
@@ -26,7 +29,8 @@ def resolve_observation(selection, tile_index):
 
 
 def scalar_field(fields, channel):
-    indices = {'X cosine': 0, 'X sine': 1, 'Y cosine': 2, 'Y sine': 3, 'Occupancy': 4}
+    indices = {'X cosine': 0, 'X sine': 1, 'Y cosine': 2, 'Y sine': 3, 'Occupancy': 4,
+               'Left boundary': 5, 'Right boundary': 6, 'Top boundary': 7, 'Bottom boundary': 8}
     if channel in indices:
         return fields[indices[channel]]
     if channel in ('X wrapped phase', 'X phase magnitude'):
@@ -42,7 +46,7 @@ def scalar_field(fields, channel):
 def scale_for(channel):
     if channel.endswith('wrapped phase'): return (-math.pi, math.pi, 'cyclic')
     if channel.endswith('phase magnitude'): return (0., math.sqrt(2), 'sequential')
-    if channel == 'Occupancy': return (0., 1., 'sequential')
+    if channel in ('Occupancy', 'Left boundary', 'Right boundary', 'Top boundary', 'Bottom boundary'): return (0., 1., 'sequential')
     if channel in CHANNELS: return (-1., 1., 'diverging')
     raise ValueError('unknown output channel')
 
@@ -108,7 +112,7 @@ class DiagnosticCache:
     @staticmethod
     def _create(observation, mode, region, channel):
         array = getattr(observation, 'input_array', None) if mode == 'Model input' else getattr(observation, 'full_fields', None)
-        if array is None or array.ndim != 3 or array.shape[0] != (3 if mode == 'Model input' else 5):
+        if array is None or array.ndim != 3 or array.shape[0] != (3 if mode == 'Model input' else CHANNEL_COUNT):
             return None
         if mode == 'Model input' and getattr(observation, 'input_representation', None) != REPRESENTATION:
             return None

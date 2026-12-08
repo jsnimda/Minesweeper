@@ -14,7 +14,7 @@ from grid_geometry.dataset.targets import PhaseGeometry, phase_targets
 
 def stub_search(monkeypatch, image, box, *, pitch=(12.2, 7.1), scale=1.):
     tile = prepare_observations(image, box, scale=scale).tiles[0]
-    fields = np.zeros((5, 384, 384), dtype=np.float32)
+    fields = np.zeros((9, 384, 384), dtype=np.float32)
     observation = observation_from_prepared(tile, fields)
     trial = SimpleNamespace(prepared=tile, observation=observation)
     result = SearchResult(box, (trial,), 'accepted', scale, SourceLattice(0., 0., *pitch))
@@ -36,7 +36,7 @@ def fake_global(monkeypatch, *, accepted=False, geometry=True, lattice=True):
 def predictor(calls):
     def predict(image):
         calls.append(image.copy())
-        return np.zeros((5, *image.shape[:2]), dtype=np.float32)
+        return np.zeros((9, *image.shape[:2]), dtype=np.float32)
     return predict
 
 
@@ -71,6 +71,7 @@ def test_exact_reuse_rebuilds_final_observation(monkeypatch):
     image = Image.new('RGB', (128, 128), 'white')
     # Final crop (0, 0, 100, 100) matches the preliminary input exactly.
     old = stub_search(monkeypatch, image, (0, 0, 100, 100), pitch=(10, 10))
+    old.trials[0].observation.full_fields[5:9] = np.array([.1, .2, .3, .4])[:, None, None]
     fake_global(monkeypatch, accepted=True)
     calls = []
     result = adaptive.recognize_adaptive(image, (10, 10, 90, 90), 0, predictor(calls))
@@ -78,6 +79,7 @@ def test_exact_reuse_rebuilds_final_observation(monkeypatch):
     assert result.prediction_sources == ('preliminary',)
     assert result.observations[0] is not old.trials[0].observation
     assert result.observations[0].full_fields is old.trials[0].observation.full_fields
+    np.testing.assert_allclose(result.observations[0].fields[5:9, 0, 0], [.1, .2, .3, .4])
     assert result.accepted_geometry is result.candidate_geometry
 
 
@@ -112,7 +114,7 @@ def test_actual_local_and_global_path(monkeypatch):
     geometry = PhaseGeometry(28, 28, 12, 12, (28, 28, 136, 136))
     fields = phase_targets((164, 164), geometry)[0]
     def predict(canvas):
-        output = np.zeros((5, 384, 384), dtype=np.float32)
+        output = np.zeros((9, 384, 384), dtype=np.float32)
         output[:, :164, :164] = fields
         return output
     result = adaptive.recognize_adaptive(image, (12, 12, 152, 152), 0, predict)

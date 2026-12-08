@@ -2,17 +2,23 @@
 import numpy as np
 import torch
 
-from .model import phase_predictions
+from .models.unet import phase_predictions
 from .evaluate import boundary_record, local_recognition
 
 
 def plot_history(history):
     import matplotlib.pyplot as plt
     from matplotlib.ticker import MaxNLocator
-    fig, ax = plt.subplots()
-    for split in ('train', 'validation'):
-        ax.plot([h['epoch'] for h in history], [h[split]['metrics']['all']['loss'] for h in history], marker='o', markersize=3, label=split)
-    ax.set(xlabel='Epoch', ylabel='Loss'); ax.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=8)); ax.legend()
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4), constrained_layout=True)
+    for split in ("train", "validation"):
+        epochs = [row["epoch"] for row in history]
+        for axis, metric in zip(axes, ("loss", "boundary_loss")):
+            values = [row[split]["metrics"]["all"][metric] for row in history]
+            axis.plot(epochs, values, marker="o", markersize=3, label=split)
+    for axis, title in zip(axes, ("Total loss", "Boundary loss")):
+        axis.set(xlabel="Epoch", ylabel=title)
+        axis.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=8))
+        axis.legend()
     return fig
 
 
@@ -24,7 +30,7 @@ def plot_sample(model, sample, device='cpu'):
         pred = phase_predictions(model(sample.image[None].to(device)))[0].cpu().numpy()
     target = sample.targets.numpy(); mask = sample.phase_mask.numpy()
     decoded, validation = local_recognition(sample.metadata, pred)
-    fig, axes = plt.subplots(3, 4, figsize=(16, 11))
+    fig, axes = plt.subplots(4, 4, figsize=(16, 15))
     axes[0, 0].imshow(sample.image.permute(1,2,0)); axes[0,0].set_title('Image and geometry')
     g = sample.metadata.get('geometry')
     if g:
@@ -57,4 +63,9 @@ def plot_sample(model, sample, device='cpu'):
         axes.flat[9+axis].set_title(('x' if axis == 0 else 'y') + ' absolute phase error (rad)')
         fig.colorbar(view, ax=axes.flat[9+axis], fraction=.046, pad=.04)
     axes.flat[11].axis('off'); axes.flat[11].text(0,1,f"{sample.metadata['sample_id']}\ncategory: {sample.metadata.get('category')}\ndecoder: {decoded.status}\nvalidation: {validation.reasons if validation else 'no hypothesis'}",va='top',wrap=True)
+    for index, side in enumerate(("left", "right", "top", "bottom")):
+        ax = axes.flat[12 + index]
+        view = ax.imshow(pred[5 + index], vmin=0, vmax=1, cmap="gray")
+        ax.set_title(f"Predicted {side} boundary")
+        fig.colorbar(view, ax=ax, fraction=.046, pad=.04)
     fig.tight_layout(); return fig

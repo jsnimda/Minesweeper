@@ -175,7 +175,8 @@ class GlobalPanel(QWidget):
             if not isinstance(side, dict):
                 section(f'{name.title()} termination', [('Evidence', None)]); continue
             keys = ('count', 'estimate', 'spread_cells', 'samples', 'confidence', 'index', 'snapped', 'residual_cells',
-                    'inside_occupancy', 'outside_occupancy', 'inside_coverage', 'outside_coverage', 'exterior_supported_cells')
+                    'inside_occupancy', 'outside_occupancy', 'inside_coverage', 'outside_coverage', 'exterior_supported_cells',
+                    'physical_position', 'lattice_residual_cells', 'coverage', 'signed_score')
             pairs = [('confidence (retained evidence weights; not calibrated)' if key == 'confidence' else key,
                       side.get(key)) for key in keys]
             side_reasons = tuple(reason for reason in reasons or () if reason.startswith(name + ' '))
@@ -189,6 +190,7 @@ class GlobalPanel(QWidget):
         section('Fusion artifacts', [('Coordinate space', space),
                 ('Occupancy shape (height, width)', getattr(occ, 'shape', None)),
                 ('Occupancy dtype', str(occ.dtype) if hasattr(occ, 'dtype') else None),
+                ('Boundary maps shape (channels, height, width)', getattr(getattr(result, 'boundary_probabilities', None), 'shape', None)),
                 ('Weight sum shape (height, width)', getattr(weights, 'shape', None)),
                 ('Weight dtype', str(weights.dtype) if hasattr(weights, 'dtype') else None),
                 ('Coverage', 'Derived from finite fusion weight > 0' if weights is not None else None),

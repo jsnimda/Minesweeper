@@ -3,11 +3,12 @@
 Coordinates are continuous, with pixel centers at (i + .5, j + .5).
 All thresholds are provisional geometric heuristics, not probabilities.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import math
 import numpy as np
 
 from .tiles import consensus
+from ..representation import CHANNEL_COUNT
 
 
 @dataclass(frozen=True)
@@ -24,9 +25,10 @@ class GlobalSettings:
     max_lattice_residual: float = .20
     strategy: str = 'd7.5'
     rectangular: 'RectangularSettings' = field(default_factory=lambda: RectangularSettings())
+    boundary: 'BoundarySettings' = field(default_factory=lambda: BoundarySettings())
 
     def __post_init__(self):
-        if self.strategy not in ('d7.5', 'd7.6'):
+        if self.strategy not in ('d7.5', 'd7.6', 'boundary_aware'):
             raise ValueError('unknown global recognition strategy')
 
 
@@ -65,6 +67,22 @@ class RectangularSettings:
 
 
 @dataclass(frozen=True)
+class BoundarySettings:
+    """Provisional boundary decoding thresholds, independent of training."""
+    boundary_weight: float = 1.0
+    confidence_threshold: float = 0.5
+    max_residual_cells: float = 0.35
+    min_score_margin: float = 0.1
+
+    def __post_init__(self):
+        for name, value in vars(self).items():
+            if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                raise ValueError(f"{name} must be finite and nonnegative")
+            if name != "boundary_weight" and value > 1:
+                raise ValueError(f"{name} must not exceed one")
+
+
+@dataclass(frozen=True)
 class GlobalGeometry:
     x_edges: np.ndarray
     y_edges: np.ndarray
@@ -93,19 +111,27 @@ class GlobalResult:
     strategy: str = 'd7.5'
     experimental: dict = field(default_factory=dict)
     incomplete: bool = False
+    boundary_probabilities: np.ndarray | None = None
+
+    @property
+    def boundary_coverage(self):
+        """Observed pixels shared by all boundary maps and occupancy."""
+        return self.weights > 0
 
     @property
     def status(self): return 'accepted' if self.accepted else ('incomplete' if self.incomplete else 'rejected')
 
 
 def fuse_occupancy(observations, shape, *, retain_diagnostics=False):
-    """Weighted mean of sigmoid probabilities; uncovered pixels remain NaN.
+    """Fuse occupancy and four boundary probabilities; uncovered pixels are NaN.
 
-    Only each tile's real (unpadded) rectangle contributes. A positive taper
+    The first returned array is ordered occupancy, left, right, top, bottom;
+    the second is their shared coverage weight. Only each tile's real
+    (unpadded) rectangle contributes. A positive taper
     downweights tile margins without losing coverage at the outer crop edge.
     """
     height, width = shape
-    total = np.zeros(shape, dtype=np.float64)
+    total = np.zeros((CHANNEL_COUNT - 4, height, width), dtype=np.float64)
     weights = np.zeros(shape, dtype=np.float64)
     count = np.zeros(shape, dtype=np.uint32) if retain_diagnostics else None
     second = np.zeros(shape, dtype=np.float64) if retain_diagnostics else None
@@ -114,11 +140,13 @@ def fuse_occupancy(observations, shape, *, retain_diagnostics=False):
             continue
         x0, y0, x1, y1 = observation.box
         values = np.asarray(observation.fields)
-        if not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height and values.shape == (5, y1-y0, x1-x0)):
+        if not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height and values.shape == (CHANNEL_COUNT, y1-y0, x1-x0)):
             raise ValueError('tile fields and valid rectangle differ')
-        occ = values[4]
-        if not np.isfinite(occ).all() or np.any((occ < 0) | (occ > 1)):
-            raise ValueError('expected finite occupancy probabilities')
+        if (not np.isfinite(values).all() or np.any((values[:4] < -1.00001) | (values[:4] > 1.00001))
+                or np.any((values[4:] < 0) | (values[4:] > 1))):
+            raise ValueError('expected finite activated phase values and probabilities')
+        probabilities = values[4:]
+        occ = probabilities[0]
         h, w = occ.shape
         def taper(n):
             d = np.minimum(np.arange(n) + 1, np.arange(n, 0, -1))
@@ -126,21 +154,21 @@ def fuse_occupancy(observations, shape, *, retain_diagnostics=False):
         weight = taper(h)[:, None] * taper(w)[None, :]
         if observation.known_mask is not None:
             weight = weight * observation.known_mask
-        total[y0:y1, x0:x1] += occ * weight
+        total[:, y0:y1, x0:x1] += probabilities * weight
         weights[y0:y1, x0:x1] += weight
         if retain_diagnostics:
             count[y0:y1, x0:x1] += (weight > 0)
             second[y0:y1, x0:x1] += occ.astype(np.float64)**2 * weight
-    occupancy = np.full(shape, np.nan, dtype=np.float32)
-    np.divide(total, weights, out=occupancy, where=weights > 0)
+    probabilities = np.full((CHANNEL_COUNT - 4, height, width), np.nan, dtype=np.float32)
+    np.divide(total, weights[None], out=probabilities, where=weights[None] > 0)
     if not retain_diagnostics:
-        return occupancy, weights
+        return probabilities, weights
     mean = np.zeros(shape, dtype=np.float64)
-    np.divide(total, weights, out=mean, where=weights > 0)
+    np.divide(total[0], weights, out=mean, where=weights > 0)
     variance = np.full(shape, np.nan, dtype=np.float64)
     np.divide(second, weights, out=variance, where=weights > 0)
     variance[weights > 0] = np.maximum(0., variance[weights > 0] - mean[weights > 0]**2)
-    return occupancy, weights, {'observation_count': count, 'weighted_variance': variance,
+    return probabilities, weights, {'observation_count': count, 'weighted_variance': variance,
                                 'agreement_observable': count >= 2}
 
 
@@ -324,20 +352,27 @@ def _recognize_baseline(observations, shape, settings, occupancy, weights):
 
 
 def recognize_global(observations, shape, settings=GlobalSettings()):
-    """Run the unchanged baseline or the explicit experimental strategy."""
-    if settings.strategy == 'd7.5':
-        occupancy, weights = fuse_occupancy(observations, shape)
-        return _recognize_baseline(observations, shape, settings, occupancy, weights)
-    if settings.strategy != 'd7.6':
-        raise ValueError('unknown global recognition strategy')
-    if len(shape) != 2 or any(type(n) is not int or n <= 0 for n in shape):
-        raise ValueError('experimental fusion shape must contain two positive integer dimensions')
-    fused = fuse_occupancy(observations, shape, retain_diagnostics=settings.rectangular.retain_fusion_diagnostics)
-    occupancy, weights = fused[:2]
-    try:
-        baseline = _recognize_baseline(observations, shape, settings, occupancy, weights)
-    except (ValueError, OverflowError, FloatingPointError) as exc:
-        return GlobalResult(None, None, False, (f'invalid lattice evidence: {exc}',), occupancy, weights,
-                            strategy='d7.6', experimental={'fusion': fused[2] if len(fused) == 3 else None})
-    from .rectangular_global import recognize_rectangular
-    return recognize_rectangular(observations, baseline, settings, fused[2] if len(fused) == 3 else None)
+    """Fuse all probability channels while retaining occupancy-only decisions."""
+    if settings.strategy not in ("d7.5", "d7.6", "boundary_aware"):
+        raise ValueError("unknown global recognition strategy")
+    if settings.strategy in ("d7.6", "boundary_aware") and (len(shape) != 2 or any(type(n) is not int or n <= 0 for n in shape)):
+        raise ValueError("experimental fusion shape must contain two positive integer dimensions")
+    retain = settings.strategy in ("d7.6", "boundary_aware") and settings.rectangular.retain_fusion_diagnostics
+    fused = fuse_occupancy(observations, shape, retain_diagnostics=retain)
+    probabilities, weights = fused[:2]
+    occupancy = probabilities[0]
+    if settings.strategy == "d7.5":
+        result = _recognize_baseline(observations, shape, settings, occupancy, weights)
+    else:
+        try:
+            baseline = _recognize_baseline(observations, shape, settings, occupancy, weights)
+        except (ValueError, OverflowError, FloatingPointError) as exc:
+            result = GlobalResult(None, None, False, (f"invalid lattice evidence: {exc}",), occupancy, weights,
+                                  strategy=settings.strategy, experimental={"fusion": fused[2] if retain else None})
+        else:
+            from .rectangular_global import recognize_rectangular
+            result = recognize_rectangular(observations, baseline, settings, fused[2] if retain else None)
+            if settings.strategy == "boundary_aware":
+                from .boundary_global import recognize_boundary
+                result = recognize_boundary(observations, result, probabilities[1:], settings)
+    return replace(result, boundary_probabilities=probabilities[1:])

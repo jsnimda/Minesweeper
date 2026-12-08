@@ -34,7 +34,8 @@ def fake_source(rng, *, split, config, objective):
 
 def fake_positive(image, annotations, provenance, rng):
     geometry = PhaseGeometry(20., 20., 20., 20., (20., 20., 180., 180.))
-    metadata = {'objective': 'positive', 'nominal_scale': 1., 'actual_scale': (1., 1.),
+    metadata = {'known_box': (0, 0, 200, 200), 'known_pixel_fraction': 200 * 200 / (384 * 384),
+                'objective': 'positive', 'nominal_scale': 1., 'actual_scale': (1., 1.),
                 'requested_crop': (0, 0, 200, 200), 'selected_tile_box': (0, 0, 200, 200),
                 'visible_periods': (8., 8.), 'truncated_sides': dict.fromkeys(('left', 'top', 'right', 'bottom'), False)}
     return Image.new('RGB', (384, 384)), geometry, metadata
@@ -67,22 +68,20 @@ def test_config_round_trip_defensive_copy_and_rejects_obsolete_fields():
         GenerationConfig(pitch_bins=())
 
 
-@pytest.mark.parametrize('mode', ['smooth', 'pixel_coverage'])
-def test_export_determinism_split_isolation_and_targets(monkeypatch, tmp_path, mode):
+def test_export_determinism_split_isolation_and_targets(monkeypatch, tmp_path):
     monkeypatch.setattr(generator, '_generate_one', fake_worker)
     roots = [tmp_path / 'one', tmp_path / 'two']
     for root, workers in zip(roots, (1, 2)):
-        generator.generate_dataset(root, config(train=2, val=1, test=1, workers=workers,
-                                                occupancy_target_mode=mode))
+        generator.generate_dataset(root, config(train=2, val=1, test=1, workers=workers))
     assert (roots[0] / 'manifest.jsonl').read_bytes() == (roots[1] / 'manifest.jsonl').read_bytes()
     assert all((roots[0] / p.relative_to(roots[1])).read_bytes() == p.read_bytes() for p in roots[1].rglob('*.png'))
-    assert validate_saved_dataset(roots[0])['generator_revision'] == 7
+    assert validate_saved_dataset(roots[0])['generator_revision'] == 9
     assert not any(inspect_dataset(roots[0])['board_identity_overlap'].values())
     validate_training_dataset(roots[0])
     sample = PhaseDataset(roots[0], 'train').load_sample(0)
-    assert sample.occupancy_mask.all() and sample.phase_mask.any()
-    assert 'known_box' not in sample.metadata
-    assert sample.metadata['grid_occupancy_fraction'] == pytest.approx(sample.targets[4].mean().item())
+    assert not sample.occupancy_mask.all() and sample.phase_mask.any()
+    assert sample.metadata['known_box'] == [0, 0, 200, 200]
+    assert sample.metadata['grid_occupancy_fraction'] == pytest.approx((sample.targets[4] * sample.occupancy_mask).mean().item())
     one = json.loads((roots[0] / 'config.json').read_text())
     two = json.loads((roots[1] / 'config.json').read_text())
     assert one['config_sha256'] == two['config_sha256']
@@ -159,14 +158,6 @@ def test_retry_limit_and_negative_objective_persistence(monkeypatch, tmp_path):
     assert len(objectives) == 3 and len(set(objectives)) == 1 and objectives[0] in ('negative', 'hard_negative')
 
 
-def test_large_soft_transition_cannot_supervise_black_padding():
-    _, geometry, metadata = fake_positive(None, None, None, None)
-    generator._reject_padding_occupancy((200, 200), geometry, metadata, .25, 'smooth')
-    with pytest.raises(SourceRejected, match='artificial padding'):
-        generator._reject_padding_occupancy((200, 200), geometry, metadata, 4., 'smooth')
-    generator._reject_padding_occupancy((200, 200), geometry, metadata, 4., 'pixel_coverage')
-
-
 @pytest.mark.parametrize('objective', ['negative', 'hard_negative'])
 def test_negative_export_and_validation(monkeypatch, tmp_path, objective):
     def fake_negative_source(rng, *, split, config, objective):
@@ -178,7 +169,7 @@ def test_negative_export_and_validation(monkeypatch, tmp_path, objective):
                       'designated_application': app}
         return Image.new('RGB', (200, 200)), {'boards': []}, provenance
     def fake_negative(image, annotations, provenance, rng):
-        return Image.new('RGB', (384, 384)), None, {'objective': objective, 'nominal_scale': 1., 'actual_scale': (1., 1.)}
+        return Image.new('RGB', (384, 384)), None, {'known_box': (0, 0, 200, 200), 'known_pixel_fraction': 200 * 200 / (384 * 384), 'objective': objective, 'nominal_scale': 1., 'actual_scale': (1., 1.)}
     monkeypatch.setattr(generator, 'generate_source', fake_negative_source)
     monkeypatch.setattr(generator, 'preprocess_negative', fake_negative)
     monkeypatch.setattr(generator, 'choose_negative_objective', lambda rng: objective)
@@ -188,7 +179,7 @@ def test_negative_export_and_validation(monkeypatch, tmp_path, objective):
     generator.generate_dataset(root, settings)
     validate_training_dataset(root)
     sample = PhaseDataset(root, 'train').load_sample(0)
-    assert sample.metadata['objective'] == objective and sample.occupancy_mask.all()
+    assert sample.metadata['objective'] == objective and not sample.occupancy_mask.all()
     assert not sample.targets.any() and not sample.phase_mask.any()
 
 

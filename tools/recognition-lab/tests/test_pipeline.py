@@ -53,7 +53,7 @@ def test_phase_overlay_accepts_validated_edges(decoder_status):
 
 
 @pytest.mark.parametrize('mode', ['whole', 'tiled'])
-@pytest.mark.parametrize('strategy', ['d7.5', 'd7.6'])
+@pytest.mark.parametrize('strategy', ['d7.5', 'd7.6', 'boundary_aware'])
 @pytest.mark.parametrize('status,has_hypothesis', [('ambiguous', True), ('fitted', True),
                                                     ('insufficient_evidence', False)])
 def test_geometry_retains_original_observation_artifacts(monkeypatch, mode, strategy, status, has_hypothesis):
@@ -61,7 +61,8 @@ def test_geometry_retains_original_observation_artifacts(monkeypatch, mode, stra
     import numpy as np
     import torch
     from PIL import Image
-    from grid_geometry.phase import decoder, global_geometry, model, tiles, validation
+    from grid_geometry.phase import decoder, global_geometry, tiles, validation
+    from grid_geometry.phase.models import unet
     from grid_geometry.phase.decoder import AxisExtent, DecodeResult, FrequencyCandidate, GridHypothesis
     from recognition_lab.results import Detection
 
@@ -96,14 +97,14 @@ def test_geometry_retains_original_observation_artifacts(monkeypatch, mode, stra
     monkeypatch.setattr(tiles, 'decode_phase', decode)
     monkeypatch.setattr(tiles, 'validate_phase', validate)
     monkeypatch.setattr(global_geometry, 'recognize_global', recognize)
-    monkeypatch.setattr(model, 'phase_predictions', lambda output: output)
+    monkeypatch.setattr(unet, 'phase_predictions', lambda output: output)
 
     class FakeModel:
         def to(self, device): return self
         def eval(self): return self
         def __call__(self, tensor):
             seen['input'] = tensor.detach().cpu().clone().numpy()[0]
-            return torch.zeros((1, 5, 384, 384), dtype=torch.float32)
+            return torch.zeros((1, 9, 384, 384), dtype=torch.float32)
 
     image = Image.new('RGB', (60, 40), (32, 128, 255))
     pipeline = Pipeline(); pipeline.phase = FakeModel()
@@ -119,7 +120,7 @@ def test_geometry_retains_original_observation_artifacts(monkeypatch, mode, stra
     assert observation.local_validation is (local if has_hypothesis else None)
     assert not observation.local_valid
     assert observation.reasons == (('rejected',) if has_hypothesis else decoded.reasons)
-    assert observation.full_fields.shape == (5, 384, 384)
+    assert observation.full_fields.shape == (9, 384, 384)
     assert observation.full_fields.dtype == np.float32
     assert np.shares_memory(observation.fields, observation.full_fields)
     assert observation.fields is seen['decoded_fields']

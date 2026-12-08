@@ -7,9 +7,10 @@ from dataclasses import dataclass
 from numbers import Integral
 import numpy as np
 
-from .decoder import decode_phase
+from .decoder import _fields, decode_phase
 from .validation import validate_phase
 from ..preprocessing import ImageTransform
+from ..representation import CHANNEL_COUNT
 
 
 @dataclass(frozen=True)
@@ -34,6 +35,14 @@ class TileObservation:
     known_mask: np.ndarray | None = None
 
     def __post_init__(self):
+        if self.fields is not None:
+            x0, y0, x1, y1 = self.box
+            if np.shape(self.fields) != (CHANNEL_COUNT, y1 - y0, x1 - x0):
+                raise ValueError("tile fields must have nine channels and match the tile box")
+        if self.full_fields is not None:
+            shape = np.shape(self.full_fields)
+            if len(shape) != 3 or shape[0] != CHANNEL_COUNT:
+                raise ValueError("full fields must have nine channels")
         if self.known_mask is not None:
             mask = np.asarray(self.known_mask)
             x0, y0, x1, y1 = self.box
@@ -133,6 +142,9 @@ def observe_tiles(rgb, tile, overlap, predict, *, retain_artifacts=False, input_
             padded[:th, :tw] = part
             prediction = predict(padded)
             full_fields, input_array = prediction if retain_artifacts else (prediction, None)
+            full_fields = _fields(full_fields)
+            if full_fields.shape[1:] != (tile, tile):
+                raise ValueError("prediction must match the tile canvas")
             fields = full_fields[:, :th, :tw]
             decoded = decode_phase(fields)
             checked = validate_phase(fields, decoded.hypotheses[0], decoder_status=decoded.status) if decoded.hypotheses else None

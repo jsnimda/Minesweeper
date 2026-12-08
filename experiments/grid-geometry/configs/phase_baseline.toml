@@ -14,4 +14,5 @@ seed = 42
 device = "auto"
 amp = false
 occupancy_weight = 1.0
+boundary_weight = 1.0
 selection_metric = "loss"

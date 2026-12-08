@@ -1,10 +1,10 @@
-"""Dense phase and soft occupancy targets in continuous image coordinates."""
+"""Dense phase, pixel coverage, and physical boundary targets."""
 from dataclasses import dataclass
 import math
 
 import numpy as np
 
-OCCUPANCY_MODES = ('smooth', 'pixel_coverage')
+from ..representation import CHANNEL_COUNT
 
 @dataclass(frozen=True)
 class PhaseGeometry:
@@ -37,23 +37,71 @@ class PhaseGeometry:
                               right * scale_x + offset_x, bottom * scale_y + offset_y))
 
 
-def phase_targets(size: tuple[int, int], geometry: PhaseGeometry | None, *,
-                  transition_ratio: float = .25, known_mask=None, visible_mask=None,
-                  occupancy_mode: str = 'smooth'):
-    """Return (5,H,W) targets, phase mask and occupancy mask.
+def validate_boundary_parameters(boundary_width_ratio, boundary_min_width):
+    for name, value in (("boundary_width_ratio", boundary_width_ratio),
+                        ("boundary_min_width", boundary_min_width)):
+        if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+            raise ValueError(f"{name} must be finite and positive")
 
-    known_mask excludes padding and unknown/occluded pixels from both losses.
-    visible_mask further restricts phase supervision to visible structure. A
-    negative sample has no geometry and receives known occupancy-zero labels.
-    Callers must supply masks for occlusion; no visibility is inferred there.
+
+def known_mask_from_metadata(size, metadata):
+    """Validate and reconstruct a nonempty known rectangle on the model canvas."""
+    width, height = size
+    box = metadata.get("known_box")
+    if (not isinstance(box, (list, tuple)) or len(box) != 4
+            or any(type(v) is not int for v in box)):
+        raise ValueError("known_box must contain four integer coordinates")
+    left, top, right, bottom = box
+    if not (0 <= left < right <= width and 0 <= top < bottom <= height):
+        raise ValueError("known_box must be nonempty and inside the canvas")
+    fraction = metadata.get("known_pixel_fraction")
+    expected = (right - left) * (bottom - top) / (width * height)
+    if (type(fraction) not in (int, float) or not math.isfinite(fraction)
+            or not math.isclose(fraction, expected, rel_tol=0, abs_tol=1e-12)):
+        raise ValueError("known_pixel_fraction disagrees with known_box")
+    if "known_mask" in metadata:
+        raise ValueError("dense known_mask metadata is not supported")
+    known = np.zeros((height, width), dtype=bool)
+    known[top:bottom, left:right] = True
+    return known
+
+
+def sample_fractions(size, geometry, known_box=None):
+    """Measure supervised coverage as a fraction of the entire model canvas.
+
+    Occupancy is the sum of pixel coverage over known pixels divided by canvas
+    area. Phase/grid coverage is the number of known inside-grid pixel centers
+    divided by canvas area. Negative samples have no phase/grid coverage value.
     """
     width, height = size
-    if not isinstance(width, int) or not isinstance(height, int) or min(width, height) <= 0:
+    if geometry is None:
+        return {"grid_coverage_fraction": None, "phase_supervision_fraction": None,
+                "grid_occupancy_fraction": 0.0}
+    kl, kt, kr, kb = known_box if known_box is not None else (0, 0, width, height)
+    left, top, right, bottom = geometry.visible_box
+    x = np.arange(kl, kr, dtype=np.float64)
+    y = np.arange(kt, kb, dtype=np.float64)
+    cx = np.maximum(0., np.minimum(x + 1., right) - np.maximum(x, left))
+    cy = np.maximum(0., np.minimum(y + 1., bottom) - np.maximum(y, top))
+    count_x = ((x + .5 >= left) & (x + .5 <= right)).sum()
+    count_y = ((y + .5 >= top) & (y + .5 <= bottom)).sum()
+    coverage = float(count_x * count_y / (width * height))
+    return {"grid_coverage_fraction": coverage, "phase_supervision_fraction": coverage,
+            "grid_occupancy_fraction": float(cx.sum() * cy.sum() / (width * height))}
+
+
+def phase_targets(size: tuple[int, int], geometry: PhaseGeometry | None, *,
+                  boundary_width_ratio: float = .25, boundary_min_width: float = 2.,
+                  known_mask=None, visible_mask=None, observed_box=None):
+    """Return nine targets, phase mask, and shared known occupancy/boundary mask.
+
+    known_mask excludes unknown pixels; visible_mask further restricts phase.
+    observed_box restricts which physical boundary sides can be observed.
+    """
+    width, height = size
+    if type(width) is not int or type(height) is not int or min(width, height) <= 0:
         raise ValueError("size must contain positive integers")
-    if not math.isfinite(transition_ratio) or transition_ratio <= 0:
-        raise ValueError("transition_ratio must be finite and positive")
-    if occupancy_mode not in OCCUPANCY_MODES:
-        raise ValueError(f"unknown occupancy mode: {occupancy_mode!r}")
+    validate_boundary_parameters(boundary_width_ratio, boundary_min_width)
     shape = (height, width)
     def mask(value, name):
         result = np.ones(shape, dtype=bool) if value is None else np.asarray(value, dtype=bool)
@@ -62,28 +110,46 @@ def phase_targets(size: tuple[int, int], geometry: PhaseGeometry | None, *,
         return result
     known = mask(known_mask, "known_mask")
     visible = mask(visible_mask, "visible_mask")
-    targets = np.zeros((5, height, width), dtype=np.float32)
+    if observed_box is None:
+        observed_box = (0., 0., float(width), float(height))
+    if len(observed_box) != 4 or not all(math.isfinite(v) for v in observed_box):
+        raise ValueError("observed_box must contain four finite coordinates")
+    ol, ot, ore, ob = observed_box
+    if ol > ore or ot > ob:
+        raise ValueError("invalid observed_box")
+    targets = np.zeros((CHANNEL_COUNT, height, width), dtype=np.float32)
     if geometry is None:
         return targets, np.zeros(shape, dtype=bool), known
-    x = np.arange(width, dtype=np.float32) + .5
-    y = np.arange(height, dtype=np.float32) + .5
-    theta_x = (2 * np.pi / geometry.pitch_x) * (x - geometry.origin_x)
-    theta_y = (2 * np.pi / geometry.pitch_y) * (y - geometry.origin_y)
-    targets[0] = np.cos(theta_x)[None, :]
-    targets[1] = np.sin(theta_x)[None, :]
-    targets[2] = np.cos(theta_y)[:, None]
-    targets[3] = np.sin(theta_y)[:, None]
+    x = np.arange(width, dtype=np.float64) + .5
+    y = np.arange(height, dtype=np.float64) + .5
+    theta_x = (2 * np.pi / geometry.pitch_x) * (x.astype(np.float32) - geometry.origin_x)
+    theta_y = (2 * np.pi / geometry.pitch_y) * (y.astype(np.float32) - geometry.origin_y)
+    targets[0], targets[1] = np.cos(theta_x)[None, :], np.sin(theta_x)[None, :]
+    targets[2], targets[3] = np.cos(theta_y)[:, None], np.sin(theta_y)[:, None]
     left, top, right, bottom = geometry.visible_box
-    dx = np.minimum(x - left, right - x) / geometry.pitch_x
-    dy = np.minimum(y - top, bottom - y) / geometry.pitch_y
-    if occupancy_mode == 'smooth':
-        targets[4] = np.clip(.5 + np.minimum(dx[None, :], dy[:, None]) / transition_ratio, 0, 1)
-    else:
-        # Coordinates denote pixel edges; centers used for phase are i + 0.5.
-        px = np.arange(width, dtype=np.float64)
-        py = np.arange(height, dtype=np.float64)
-        coverage_x = np.maximum(0., np.minimum(px + 1., right) - np.maximum(px, left))
-        coverage_y = np.maximum(0., np.minimum(py + 1., bottom) - np.maximum(py, top))
-        targets[4] = coverage_y[:, None] * coverage_x[None, :]
-    inside = (dx[None, :] >= 0) & (dy[:, None] >= 0)
+    px, py = x - .5, y - .5
+    cx = np.maximum(0., np.minimum(px + 1., right) - np.maximum(px, left))
+    cy = np.maximum(0., np.minimum(py + 1., bottom) - np.maximum(py, top))
+    targets[4] = cy[:, None] * cx[None, :]
+    inside = ((x[None, :] >= left) & (x[None, :] <= right) &
+              (y[:, None] >= top) & (y[:, None] <= bottom))
+    observed = ((x[None, :] >= ol) & (x[None, :] < ore) &
+                (y[:, None] >= ot) & (y[:, None] < ob) & known)
+    for channel, side, pitch in ((5, left, geometry.pitch_x), (6, right, geometry.pitch_x),
+                                  (7, top, geometry.pitch_y), (8, bottom, geometry.pitch_y)):
+        vertical = channel < 7
+        lower, upper = (ol, ore) if vertical else (ot, ob)
+        if not lower <= side < upper:
+            continue
+        sigma = max(boundary_min_width, boundary_width_ratio * pitch) / math.sqrt(8 * math.log(2))
+        positions = x if vertical else y
+        distance = np.abs(positions - side)
+        gaussian = np.where(distance <= 3 * sigma, np.exp(-.5 * (distance / sigma) ** 2), 0.)
+        segment = ((y >= top) & (y <= bottom)) if vertical else ((x >= left) & (x <= right))
+        # A side is observable only where its nearest in-image pixel is known.
+        index = min(len(positions) - 1, max(0, math.floor(side)))
+        side_known = known[:, index] if vertical else known[index, :]
+        values = segment & side_known
+        targets[channel] = (values[:, None] * gaussian[None, :] if vertical
+                            else gaussian[:, None] * values[None, :]) * observed
     return targets, known & visible & inside, known

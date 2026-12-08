@@ -12,10 +12,11 @@ from recognition_lab.results import Detection, RecognitionResult
 from recognition_lab.viewer_selection import observation_source_bounds
 
 
-@pytest.mark.parametrize('strategy', ['d7.5', 'd7.6'])
+@pytest.mark.parametrize('strategy', ['d7.5', 'd7.6', 'boundary_aware'])
 def test_adaptive_pipeline_preserves_trial_artifacts_and_input(monkeypatch, strategy):
     import torch
-    from grid_geometry.phase import adaptive_recognition, model
+    from grid_geometry.phase import adaptive_recognition
+    from grid_geometry.phase.models import unet
     from grid_geometry.phase.observation_planning import prepare_observations, observation_from_prepared
     from grid_geometry.phase.adaptive_search import SearchResult, SearchTrial
     from grid_geometry.phase.adaptive_recognition import AdaptiveResult
@@ -27,8 +28,8 @@ def test_adaptive_pipeline_preserves_trial_artifacts_and_input(monkeypatch, stra
         def __call__(self, tensor):
             assert tensor.shape == (1, 3, 384, 384)
             assert float(tensor[0, 0, 0, 0]) == pytest.approx(32/255)
-            return torch.zeros((1, 5, 384, 384))
-    monkeypatch.setattr(model, 'phase_predictions', lambda x: x)
+            return torch.zeros((1, 9, 384, 384))
+    monkeypatch.setattr(unet, 'phase_predictions', lambda x: x)
     seen = []
     def run(image, box, padding, predict, *, settings, global_settings, input_representation):
         seen.append((image, box, padding, settings, global_settings))

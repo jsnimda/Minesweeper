@@ -5,6 +5,8 @@ from pathlib import Path
 
 from .config_identity import GENERATOR_REVISION, config_fingerprint
 from .loader import inspect_dataset
+from .targets import known_mask_from_metadata, sample_fractions, validate_boundary_parameters
+from ..representation import REPRESENTATION_ID
 
 SPLITS = ("train", "val", "test")
 
@@ -21,6 +23,9 @@ def validate_saved_dataset(root):
     revision = metadata.get("generator_revision")
     if type(revision) is not int or revision != GENERATOR_REVISION:
         raise ValueError("Unsupported generator_revision")
+    if metadata.get("representation_id") != REPRESENTATION_ID:
+        raise ValueError("incompatible dataset representation")
+    validate_boundary_parameters(metadata.get("boundary_width_ratio"), metadata.get("boundary_min_width"))
     if metadata.get("config_sha256") != config_fingerprint(metadata):
         raise ValueError("Invalid geometry config_sha256")
     for key, expected in {"experiment": "grid-geometry", "generator": "phase-grid-v1",
@@ -116,8 +121,7 @@ def _validate_record(record, config):
         raise ValueError('negative sample has board geometry')
     if tuple(record.get('final_size', ())) != tuple(config['input_size']):
         raise ValueError('invalid final sample size')
-    if any(key in record for key in ('known_box', 'known_mask', 'known_pixel_fraction')):
-        raise ValueError('unexpected padding metadata')
+    known_mask_from_metadata(tuple(config["input_size"]), record)
     if type(record.get('attempt')) is not int or record['attempt'] < 0 or record['attempt'] >= config['max_attempts']:
         raise ValueError('invalid attempt identity')
     expected_seed = f"{config['seed']}:{record['split']}:{int(record['sample_id'])}:{record['attempt']}:scene"
@@ -164,14 +168,7 @@ def _validate_record(record, config):
         if any(not math.isclose(record.get('effective_pitch_' + axis, 0), value, rel_tol=1e-9, abs_tol=1e-9)
                for axis, value in (('x', g.pitch_x), ('y', g.pitch_y))):
             raise ValueError('effective pitches disagree with geometry')
-    from .targets import phase_targets
-    target, phase, occupancy = phase_targets(tuple(config['input_size']), PhaseGeometry(**geometry) if geometry else None,
-        transition_ratio=config['transition_ratio'], occupancy_mode=config['occupancy_target_mode'])
-    if not occupancy.all():
-        raise ValueError('occupancy supervision is not full-canvas')
-    actual_fractions = {'grid_occupancy_fraction': float(target[4].mean()),
-                        'grid_coverage_fraction': float(phase.mean()) if geometry else None,
-                        'phase_supervision_fraction': float(phase.mean()) if geometry else None}
+    actual_fractions = sample_fractions(tuple(config["input_size"]), PhaseGeometry(**geometry) if geometry else None, record["known_box"])
     for key, expected in actual_fractions.items():
         value = record.get(key)
         if (expected is None and value is not None) or (expected is not None and

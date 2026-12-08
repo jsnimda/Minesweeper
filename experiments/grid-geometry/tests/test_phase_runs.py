@@ -3,7 +3,7 @@ import json
 import pytest
 
 from grid_geometry.phase import runs
-from grid_geometry.phase.model import MODEL_ID, REPRESENTATION_ID
+from grid_geometry.phase.models.unet import BASELINE_MODEL_ID, REPRESENTATION_ID
 
 
 def test_training_config_and_fresh_run_preflight(tmp_path, monkeypatch):
@@ -36,10 +36,10 @@ def saved_run(tmp_path, monkeypatch):
     for name in ("last.pt", "best.pt"):
         (directory / name).touch()
     last = {"config": {"dataset_root": str(root), "device": "auto", "amp": True},
-            "dataset_identity": "identity", "model_id": MODEL_ID, "representation_id": REPRESENTATION_ID,
+            "dataset_identity": "identity", "model_id": BASELINE_MODEL_ID, "representation_id": REPRESENTATION_ID,
             "history": [{"epoch": 1}], "epoch": 1, "best_epoch": 1, "best": 0.5,
             "environment": {"device": "cpu"}, "amp_effective": False}
-    best = {"dataset_identity": "identity", "model_id": MODEL_ID, "representation_id": REPRESENTATION_ID}
+    best = {"dataset_identity": "identity", "model_id": BASELINE_MODEL_ID, "representation_id": REPRESENTATION_ID}
     monkeypatch.setattr(runs.torch, "load", lambda path, **kwargs: last if path.name == "last.pt" else best)
     monkeypatch.setattr(runs, "validate_saved_dataset", lambda path: {"input_size": [384, 384]})
     monkeypatch.setattr(runs, "dataset_identity", lambda path: "identity")
@@ -108,17 +108,16 @@ def test_missing_checkpoint_and_dataset_config(saved_run):
 
 
 def configure_v2_evaluation(saved_run, monkeypatch):
-    from grid_geometry.phase.architectures import V2_MODEL_ID
+    from grid_geometry.phase.models.factory import AXIAL_MODEL_ID
 
     _, _, _, last, best = saved_run
     parameters = {"max_relative_distance": 23}
     for state in (last, best):
-        state["model_id"] = V2_MODEL_ID
+        state["model_id"] = AXIAL_MODEL_ID
         state["architecture_parameters"] = dict(parameters)
-    last["config"].update(architecture=V2_MODEL_ID, architecture_parameters=dict(parameters))
+    last["config"].update(architecture=AXIAL_MODEL_ID, architecture_parameters=dict(parameters))
     monkeypatch.setattr(runs, "validate_saved_dataset", lambda path: {
         "input_size": [384, 384],
-        "occupancy_target_mode": "pixel_coverage",
     })
     monkeypatch.setattr(runs, "validate_dataset", lambda path: {
         "split_counts": {"train": 0, "val": 0, "test": 1},
@@ -127,7 +126,7 @@ def configure_v2_evaluation(saved_run, monkeypatch):
 
 @pytest.mark.parametrize("checkpoint", ["best", "last"])
 def test_independent_evaluation_dataset(saved_run, monkeypatch, checkpoint):
-    from grid_geometry.phase import architectures
+    from grid_geometry.phase.models import factory as architectures
 
     configure_v2_evaluation(saved_run, monkeypatch)
     root_dir, root, _, last, best = saved_run
@@ -148,22 +147,20 @@ def test_independent_evaluation_dataset(saved_run, monkeypatch, checkpoint):
     assert run.training_dataset_identity == "identity"
     assert run.evaluation_dataset_identity == "independent identity"
     assert run.checkpoint_path.name == checkpoint + ".pt"
-    assert calls == [("PhaseGridUNetV2", {"max_relative_distance": 23}), ({"saved": "weights"}, True)]
+    assert calls == [("PhaseGridUNetAxial", {"max_relative_distance": 23}), ({"saved": "weights"}, True)]
 
 
 def test_evaluation_rejects_original_model(saved_run):
     root_dir, root, _, _, _ = saved_run
-    with pytest.raises(ValueError, match="requires PhaseGridUNetV2"):
+    with pytest.raises(ValueError, match="requires PhaseGridUNetAxial"):
         runs.load_evaluation_run(root_dir, "run", root)
 
 
 @pytest.mark.parametrize("config,match", [
-    ({"input_size": [256, 256], "occupancy_target_mode": "pixel_coverage"}, "384"),
-    ({"input_size": [384, 384], "occupancy_target_mode": "smooth"}, "pixel_coverage"),
-    ({"input_size": [384, 384]}, "pixel_coverage"),
+    ({"input_size": [256, 256]}, "384"),
 ])
 def test_evaluation_rejects_incompatible_dataset(saved_run, monkeypatch, config, match):
-    from grid_geometry.phase import architectures
+    from grid_geometry.phase.models import factory as architectures
 
     configure_v2_evaluation(saved_run, monkeypatch)
     root_dir, root, _, _, _ = saved_run
@@ -174,7 +171,7 @@ def test_evaluation_rejects_incompatible_dataset(saved_run, monkeypatch, config,
 
 
 def test_evaluation_requires_an_available_split(saved_run, monkeypatch):
-    from grid_geometry.phase import architectures
+    from grid_geometry.phase.models import factory as architectures
 
     configure_v2_evaluation(saved_run, monkeypatch)
     root_dir, root, _, _, _ = saved_run
@@ -193,7 +190,7 @@ def test_v2_evaluation_rejects_incompatible_representation(saved_run, monkeypatc
 
 
 def test_v2_evaluation_propagates_strict_state_loading_errors(saved_run, monkeypatch):
-    from grid_geometry.phase import architectures
+    from grid_geometry.phase.models import factory as architectures
 
     configure_v2_evaluation(saved_run, monkeypatch)
     root_dir, root, _, _, best = saved_run

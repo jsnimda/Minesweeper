@@ -1,6 +1,6 @@
 """Train and resume PhaseGridUNet with explicit experiment state.
 
-Each batch optimizes separately normalized phase and occupancy losses. Epoch
+Each batch optimizes separately normalized phase, occupancy and boundary losses. Epoch
 metrics instead combine each component's sums and valid-pixel counts across
 the whole split, then reconstruct the total; they are not mean batch losses.
 Split timing covers loader iteration through metric computation; epoch timing
@@ -28,10 +28,10 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 
 from ..dataset.loader import PhaseDataset
-from .loss import phase_loss
+from .loss import phase_loss, validate_loss_weight
 from .metrics import TargetMetrics
-from .model import MODEL_ID, REPRESENTATION_ID, PhaseGridUNet, load_phase_weights
-from .architectures import architecture_spec, checkpoint_spec, create_model, load_checkpoint_model
+from .models.unet import BASELINE_MODEL_ID, REPRESENTATION_ID, PhaseGridUNet, load_phase_weights
+from .models.factory import architecture_spec, checkpoint_spec, create_model, load_checkpoint_model
 from ..training import select_device
 
 CHECKPOINT_VERSION = 1
@@ -56,9 +56,10 @@ class Config:
     device: str = 'auto'
     amp: bool = False
     occupancy_weight: float = 1.0
+    boundary_weight: float = 1.0
     selection_metric: str = 'loss'
     patience: int | None = None
-    architecture: str = MODEL_ID
+    architecture: str = BASELINE_MODEL_ID
     architecture_parameters: dict = field(default_factory=dict)
 
     def __post_init__(self):
@@ -70,9 +71,10 @@ class Config:
             raise ValueError('invalid optimizer, scheduler or device')
         if any(not math.isfinite(v) for v in (self.learning_rate, self.weight_decay, self.gamma, self.occupancy_weight)) or self.learning_rate <= 0 or self.weight_decay < 0 or not 0 < self.gamma <= 1 or self.occupancy_weight < 0:
             raise ValueError('invalid numeric training setting')
+        validate_loss_weight('boundary_weight', self.boundary_weight)
         if not math.isfinite(self.cosine_eta_min) or self.cosine_eta_min < 0 or (self.scheduler == 'cosine' and self.cosine_eta_min > self.learning_rate):
             raise ValueError('invalid cosine minimum learning rate')
-        if type(self.amp) is not bool or self.selection_metric not in ('loss', 'occupancy_loss', 'phase_loss'):
+        if type(self.amp) is not bool or self.selection_metric not in ('loss', 'occupancy_loss', 'phase_loss', 'boundary_loss'):
             raise ValueError('invalid amp or selection metric')
         if self.patience is not None and (type(self.patience) is not int or self.patience < 1):
             raise ValueError('patience must be None or a positive integer')
@@ -108,12 +110,12 @@ class TrainingDataset:
         return sample.image, sample.targets, sample.phase_mask, sample.occupancy_mask, sample.metadata.get('geometry') is not None
 
 
-def run_epoch(model, loader, device, weight, optimizer=None, scaler=None, amp=False, *, epoch=None, progress=None):
+def run_epoch(model, loader, device, weight, optimizer=None, scaler=None, amp=False, *, boundary_weight=1.0, epoch=None, progress=None):
     """Optimize independently normalized batches; report pixel-weighted epoch metrics."""
     training = optimizer is not None
     split = 'train' if training else 'validation'
     model.train(training)
-    metrics = TargetMetrics(weight)
+    metrics = TargetMetrics(weight, boundary_weight)
     start = time.perf_counter()
     successful, skipped, samples = 0, 0, 0
     enabled = sys.stderr.isatty() if progress is None else progress
@@ -132,7 +134,7 @@ def run_epoch(model, loader, device, weight, optimizer=None, scaler=None, amp=Fa
                 logits = model(image)
             if not torch.isfinite(logits).all():
                 raise FloatingPointError(f'non-finite logits: {context}')
-            loss = phase_loss(logits, target, pm, om, weight)
+            loss = phase_loss(logits, target, pm, om, weight, boundary_weight)
             if not torch.isfinite(loss.total):
                 raise FloatingPointError(f'non-finite loss: {context}')
             if training:
@@ -244,7 +246,7 @@ def _epoch_report(row, config, improved):
     def losses(split):
         values = row[split]['metrics']['all']
         return '/'.join(f'{values[k]:.4f}' if values[k] is not None else 'n/a'
-                        for k in ('loss', 'phase_loss', 'occupancy_loss'))
+                        for k in ('loss', 'phase_loss', 'occupancy_loss', 'boundary_loss'))
     def seconds(value):
         return f'{value:.1f}s' if value is not None else 'unavailable'
     def rate(split):
@@ -252,7 +254,7 @@ def _epoch_report(row, config, improved):
         return f'{value:.1f}' if value is not None else 'n/a'
     perf = row['performance']
     print(f"Epoch {row['epoch']}/{config.epochs} {'improved' if improved else 'no improvement'}: "
-          f"loss total/phase/occupancy train {losses('train')} val {losses('validation')}; lr {row['learning_rate']:.3g}\n"
+          f"loss total/phase/occupancy/boundary train {losses('train')} val {losses('validation')}; lr {row['learning_rate']:.3g}\n"
           f"  train {seconds(row['train']['seconds'])} ({rate('train')} samples/s), "
           f"val {seconds(row['validation']['seconds'])} ({rate('validation')} samples/s); "
           f"epoch {seconds(perf['epoch_seconds'])}, elapsed {seconds(perf['elapsed_seconds'])}, remaining {seconds(perf['estimated_remaining_seconds'])}\n"
@@ -321,7 +323,7 @@ def train(config, resume=False):
         scheduler = None
     scaler = torch.amp.GradScaler('cuda', enabled=effective_amp)
     print(f'Dataset: {root}\nOutput: {out}\nArchitecture: {config.architecture} {config.architecture_parameters}; '
-          f'occupancy target: {datasets[0].dataset.occupancy_mode}', flush=True)
+          'occupancy target: pixel coverage', flush=True)
     print(f'Samples: train {len(datasets[0])}, validation {len(datasets[1])}; input {datasets[0].dataset.size}; parameters {sum(p.numel() for p in model.parameters()):,}\n'
           f'Device: requested {config.device}, resolved {device}; AMP: requested {config.amp}, effective {effective_amp}\n'
           f'Batch size {config.batch_size}, workers {config.workers}, epochs {config.epochs}; optimizer {config.optimizer}, lr {config.learning_rate:g}, weight decay {config.weight_decay:g}, scheduler {config.scheduler}'
@@ -335,7 +337,7 @@ def train(config, resume=False):
         if type(version) is not int or version != CHECKPOINT_VERSION:
             raise ValueError(f'unsupported phase checkpoint version: {version}')
         old = dict(ckpt['config']); new = asdict(config)
-        old.setdefault('architecture', MODEL_ID)
+        old.setdefault('architecture', BASELINE_MODEL_ID)
         old.setdefault('architecture_parameters', {})
         if old.get('scheduler') in ('none', 'step'):
             old.setdefault('cosine_t_max', 50)
@@ -371,8 +373,8 @@ def train(config, resume=False):
         epoch_start = time.perf_counter()
         loaders = [DataLoader(ds, batch_size=config.batch_size, shuffle=idx == 0, num_workers=config.workers, worker_init_fn=_seed_worker, generator=torch.Generator().manual_seed(config.seed + epoch * 2 + idx)) for idx, ds in enumerate(datasets)]
         learning_rate = opt.param_groups[0]['lr']
-        tr = run_epoch(model, loaders[0], device, config.occupancy_weight, opt, scaler, effective_amp, epoch=epoch+1)
-        val = run_epoch(model, loaders[1], device, config.occupancy_weight, amp=effective_amp, epoch=epoch+1)
+        tr = run_epoch(model, loaders[0], device, config.occupancy_weight, opt, scaler, effective_amp, boundary_weight=config.boundary_weight, epoch=epoch+1)
+        val = run_epoch(model, loaders[1], device, config.occupancy_weight, amp=effective_amp, boundary_weight=config.boundary_weight, epoch=epoch+1)
         value = val['metrics']['all'][config.selection_metric]
         if value is None or not math.isfinite(value):
             raise ValueError(f'undefined or non-finite selection metric: validation epoch {epoch+1}, device {device}')

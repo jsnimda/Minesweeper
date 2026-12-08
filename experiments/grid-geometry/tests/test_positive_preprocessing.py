@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from grid_geometry.dataset.positive_preprocessing import captured_geometry, preprocess_positive
-from grid_geometry.dataset.targets import phase_targets
+from grid_geometry.dataset.targets import known_mask_from_metadata, phase_targets
 
 
 def _source(*, pitch=(20., 20.), gap=2., scale=(1., 1.), box=(50., 60., 208., 218.), size=(500, 500)):
@@ -38,20 +38,21 @@ def test_small_board_crop_geometry_and_padding():
     assert meta['board_coverage_fraction'] == 1
     assert all(meta['visible_sides'].values())
     assert not any(meta['truncated_sides'].values())
-    targets, phase_mask, occupancy_mask = phase_targets(tile.size, geometry, occupancy_mode='pixel_coverage')
-    assert occupancy_mask.all() and targets[4, 0, 0] == 0
+    targets, phase_mask, occupancy_mask = phase_targets(tile.size, geometry,
+        known_mask=known_mask_from_metadata(tile.size, meta), observed_box=meta["known_box"])
+    assert not occupancy_mask.all() and targets[4, 0, 0] == 0
     assert not phase_mask[0, 0] and phase_mask[30, 30]
     assert not phase_mask[:2].any() and not phase_mask[:, :5].any()
     assert not targets[4, :2, :].any() and not targets[4, :, :5].any()
     assert np.all(targets[4, 139:, :] == 0) and np.all(targets[4, :, 139:] == 0)
-    smooth, _, _ = phase_targets(tile.size, geometry)
-    assert not smooth[4, :2, :].any() and not smooth[4, :, :5].any()
 
 
-def test_rejects_grid_adjacent_to_off_image_padding():
+def test_grid_adjacent_to_off_image_padding_uses_known_region():
     image, annotations, provenance = _source(box=(1, 20, 99, 118), size=(200, 200))
-    with pytest.raises(ValueError, match='too close to off-image padding'):
-        preprocess_positive(image, annotations, provenance, random.Random(1))
+    tile, geometry, meta = preprocess_positive(image, annotations, provenance, random.Random(1))
+    assert meta['known_box'][0] > 0
+    assert 0 < meta['known_pixel_fraction'] < 1
+    assert tile.size == (384, 384)
 
 
 def test_power_of_two_scale_uses_actual_rounded_axis_scales():
@@ -112,3 +113,14 @@ def test_board_identity_must_match():
     provenance['native_annotations']['boards'][0]['board_id'] = 'other'
     with pytest.raises(ValueError, match='matching board'):
         captured_geometry(annotations, provenance)
+
+
+def test_known_rectangle_preserves_conservative_resize_support():
+    from grid_geometry.phase.observation_planning import known_rectangle, prepare_observations
+
+    plan = prepare_observations(Image.new("RGB", (40, 40)), (-10, -10, 50, 50),
+                                scale=.5, tile_size=(32, 32))
+    tile = plan.tiles[0]
+    box = known_rectangle(tile.known_mask)
+    assert box == (6, 6, 24, 24)
+    assert not tile.known_mask[5].any() and tile.known_mask[6, 6]

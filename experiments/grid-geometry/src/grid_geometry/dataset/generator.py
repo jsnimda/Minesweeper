@@ -2,7 +2,6 @@
 from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
-import math
 import random
 import tempfile
 from time import perf_counter
@@ -22,38 +21,8 @@ from .sampling_config import GenerationConfig
 from .source import choose_negative_objective, effective_source_policy, generate_source
 from synthetic_scenes.source_rejection import SourceRejected
 from .statistics import AcceptedStatistics
-from .targets import phase_targets
-
-
-def sample_fractions(size, geometry, transition_ratio, occupancy_target_mode='smooth'):
-    """Measure the actual phase and occupancy target fractions over the canvas."""
-    targets, phase, occupancy = phase_targets(size, geometry, transition_ratio=transition_ratio,
-                                               occupancy_mode=occupancy_target_mode)
-    coverage = float(phase.mean()) if geometry is not None else None
-    return {'grid_coverage_fraction': coverage, 'phase_supervision_fraction': coverage,
-            'grid_occupancy_fraction': float((targets[4] * occupancy).mean())}
-
-
-def _reject_padding_occupancy(image_size, geometry, preprocessing, transition_ratio, mode):
-    """Reject a soft target whose positive support would reach black padding."""
-    crop = preprocessing['requested_crop']
-    tile = preprocessing['selected_tile_box']
-    scales = preprocessing['actual_scale']
-    box = geometry.visible_box
-    for axis, (length, pitch) in enumerate(zip(image_size, (geometry.pitch_x, geometry.pitch_y))):
-        scale = scales[axis]
-        real_start = max(0., -crop[axis] * scale - tile[axis])
-        real_end = min(tile[axis + 2] - tile[axis], (length - crop[axis]) * scale - tile[axis])
-        start, end = box[axis], box[axis + 2]
-        if mode == 'smooth':
-            low, high = start - pitch * transition_ratio / 2, end + pitch * transition_ratio / 2
-            first, last = math.floor(low - .5) + 1, math.ceil(high - .5) - 1
-        else:
-            first, last = math.floor(start), math.ceil(end) - 1
-        first = max(0, first)
-        last = min(AdaptiveSettings().tile_size[axis] - 1, last)
-        if first <= last and (first + .5 < real_start or last + .5 >= real_end):
-            raise SourceRejected('occupancy target reaches artificial padding')
+from .targets import sample_fractions
+from ..representation import REPRESENTATION_ID
 
 
 def _generate_one(task, *, config):
@@ -86,8 +55,6 @@ def _generate_one(task, *, config):
                 continue
             if objective == 'positive':
                 tile, geometry, preprocessing = preprocess_positive(image, annotations, provenance, rng)
-                _reject_padding_occupancy(image.size, geometry, preprocessing, config.transition_ratio,
-                                          config.occupancy_target_mode)
             else:
                 tile, geometry, preprocessing = preprocess_negative(image, annotations, provenance, rng)
         except SourceRejected as exc:
@@ -119,7 +86,10 @@ def _generate_one(task, *, config):
                                         if w['type'] == 'minesweeper')
         source['native_board'] = {k: board.get(k) for k in ('board_id', 'game_state_id', 'rows', 'columns',
             'style', 'theme', 'status', 'requested_cell_size', 'resolved_cell_size', 'style_parameters')}
-    record = {'sample_id': sample_id, 'split': split, 'objective': objective, 'category': objective,
+    known_box = preprocessing.pop('known_box')
+    known_fraction = preprocessing.pop('known_pixel_fraction')
+    record = {'known_box': known_box, 'known_pixel_fraction': known_fraction,
+              'sample_id': sample_id, 'split': split, 'objective': objective, 'category': objective,
               'selection_seed': selection_seed, 'attempt_seed': attempt_seed, 'attempt': attempt,
               'retries': dict(retries), 'board_id': board['board_id'] if board else None,
               'board_dimensions': [board['rows'], board['columns']] if board else None,
@@ -129,8 +99,7 @@ def _generate_one(task, *, config):
               'scene_mode': provenance['scene_mode'],
               'effective_pitch_x': geometry.pitch_x if geometry else None,
               'effective_pitch_y': geometry.pitch_y if geometry else None}
-    record.update(sample_fractions(tile.size, geometry, config.transition_ratio,
-                                   config.occupancy_target_mode))
+    record.update(sample_fractions(tile.size, geometry, known_box))
     folder = Path(task['root']) / split
     export_png(tile, folder / f'{sample_id}.png', encoder='pillow', compression=config.png_compression)
     write_json(folder / f'{sample_id}.json', record)
@@ -153,7 +122,7 @@ def _export(root, config, *, started):
                  'max_scale_trials': settings.search.max_trials, 'min_pitch': decoder.min_pitch,
                  'max_pitch': decoder.max_pitch, 'negative_scale_weights': [[1., 80], [.5, 20]]}
     metadata = {'generator': 'phase-grid-v1', 'generator_revision': GENERATOR_REVISION,
-                'experiment': 'grid-geometry', 'dataset_name': root.name, **config.to_dict(),
+                'representation_id': REPRESENTATION_ID, 'experiment': 'grid-geometry', 'dataset_name': root.name, **config.to_dict(),
                 'input_size': settings.tile_size, 'inference_preprocessing': inference,
                 'effective_positive_policy': effective_source_policy(config.sampling, 'positive').to_dict(),
                 'effective_negative_policy': effective_source_policy(config.sampling, 'negative').to_dict(),
@@ -203,7 +172,7 @@ def _export(root, config, *, started):
     attempt_summary['conventions'].pop('objective_histograms', None)
     for group in (attempt_summary['overall'], *attempt_summary['splits'].values()):
         group['acceptance_rate'] = group['accepted'] / group['attempted'] if group['attempted'] else None
-    result = {'splits': statistics, 'occupancy_target_mode': config.occupancy_target_mode,
+    result = {'splits': statistics,
               'board_identity_overlap': {f'{a}:{b}': len(ids_by_split[a] & ids_by_split[b])
                   for a, b in (('train', 'val'), ('train', 'test'), ('val', 'test'))},
               'accepted': accepted.result({s: getattr(config, s) for s in ('train', 'val', 'test')}),
