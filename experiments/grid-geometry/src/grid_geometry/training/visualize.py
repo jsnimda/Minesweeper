@@ -1,17 +1,64 @@
-"""Notebook training history visualization."""
+"""Plots of saved training target metrics and performance."""
+import matplotlib.pyplot as plt
+from matplotlib.ticker import MaxNLocator
+
+from .analysis import metric_value
 
 
-def plot_history(history):
-    import matplotlib.pyplot as plt
-    from matplotlib.ticker import MaxNLocator
-    fig, axes = plt.subplots(1, 2, figsize=(11, 4), constrained_layout=True)
+def _finish_axis(axis, best_epoch=None):
+    axis.set_xlabel("Epoch")
+    axis.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=8))
+    if axis.lines and best_epoch is not None:
+        axis.axvline(best_epoch, color="black", linestyle=":", label=f"Best epoch {best_epoch}")
+    if axis.lines:
+        axis.legend(fontsize=8)
+    else:
+        axis.text(0.5, 0.5, "Unavailable", ha="center", transform=axis.transAxes)
+
+
+def plot_history(history, best_epoch=None):
+    """Plot recorded target metrics; angular errors are percentages of pitch."""
+    panels = (
+        ("Total loss", ("loss",)),
+        ("Phase loss", ("phase_loss",)),
+        ("Occupancy loss", ("occupancy_loss",)),
+        ("Boundary loss", ("boundary_loss",)),
+        ("Phase angular error (% pitch)", ("phase_mae_radians_x", "phase_mae_radians_y")),
+        ("Occupancy IoU", ("iou",)),
+        ("Boundary precision and recall", ("boundary_precision", "boundary_recall")),
+    )
+    fig, axes = plt.subplots(2, 4, figsize=(18, 8), constrained_layout=True)
+    for axis, (title, keys) in zip(axes.flat, panels):
+        for split in ("train", "validation"):
+            for key in keys:
+                values = [metric_value(row, split, key) for row in history]
+                if any(value is not None for value in values):
+                    label = split if len(keys) == 1 else f"{split} {key.replace('phase_mae_radians_', '').replace('boundary_', '')}"
+                    axis.plot([row["epoch"] for row in history],
+                              [value if value is not None else float("nan") for value in values],
+                              marker="o", markersize=3, label=label)
+        axis.set_title(title)
+        _finish_axis(axis, best_epoch)
+    axis = axes.flat[-1]
+    values = [row.get("learning_rate") for row in history]
+    if any(value is not None for value in values):
+        axis.plot([row["epoch"] for row in history],
+                  [value if value is not None else float("nan") for value in values],
+                  marker="o", markersize=3, label="Learning rate")
+    axis.set_title("Learning rate")
+    _finish_axis(axis, best_epoch)
+    return fig
+
+
+def plot_throughput(history):
+    """Plot the recorded per-epoch split throughput."""
+    fig, axis = plt.subplots(figsize=(7, 3.5), constrained_layout=True)
     for split in ("train", "validation"):
-        epochs = [row["epoch"] for row in history]
-        for axis, metric in zip(axes, ("loss", "boundary_loss")):
-            values = [row[split]["metrics"]["all"][metric] for row in history]
-            axis.plot(epochs, values, marker="o", markersize=3, label=split)
-    for axis, title in zip(axes, ("Total loss", "Boundary loss")):
-        axis.set(xlabel="Epoch", ylabel=title)
-        axis.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=8))
-        axis.legend()
+        values = [row.get(split, {}).get("samples_per_second") for row in history]
+        if any(value is not None for value in values):
+            axis.plot([row["epoch"] for row in history],
+                      [value if value is not None else float("nan") for value in values],
+                      marker="o", markersize=3, label=split)
+    axis.set(title="Recorded throughput", ylabel="Samples / second")
+    _finish_axis(axis)
     return fig
