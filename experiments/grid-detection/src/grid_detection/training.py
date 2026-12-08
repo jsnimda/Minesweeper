@@ -22,12 +22,7 @@ from grid_detection.dataset.validation import (
 )
 from synthetic_scenes.provenance import run_provenance
 from grid_detection.training_performance import PerformanceRecorder, load_performance
-
-
-def validate_directory_name(name, label):
-    """Reject paths where a single dataset or run directory name is expected."""
-    if not name or name in {".", ".."} or Path(name).name != name:
-        raise ValueError(f"Use a single {label} directory name: {name!r}")
+from grid_detection.names import validate_directory_name
 
 
 def resolve_device(requested):
