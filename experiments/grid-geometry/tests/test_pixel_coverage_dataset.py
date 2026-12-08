@@ -8,7 +8,7 @@ import torch
 
 from grid_geometry.dataset.sampling_config import GenerationConfig
 from grid_geometry.dataset.targets import PhaseGeometry, known_mask_from_metadata, phase_targets, sample_fractions
-from grid_geometry.phase.models.unet import phase_predictions
+from grid_geometry.models.unet import phase_predictions
 
 
 def geometry(box, pitch=(8., 16.)):
@@ -93,7 +93,7 @@ def test_negative_and_prediction_conversion():
 
 
 def test_known_mask_excludes_padding_from_existing_loss_gradients():
-    from grid_geometry.phase.loss import phase_loss
+    from grid_geometry.training.loss import phase_loss
 
     logits = torch.zeros((1, 9, 4, 4), requires_grad=True)
     target = torch.zeros_like(logits)

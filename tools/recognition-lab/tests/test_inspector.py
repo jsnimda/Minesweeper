@@ -1,7 +1,7 @@
 import numpy as np
-from grid_geometry.phase.global_geometry import GlobalGeometry, GlobalResult
-from grid_geometry.phase.tiles import LatticeConsensus
-from grid_geometry.phase.decoder import DecodeResult
+from grid_geometry.recognition.global_geometry import GlobalGeometry, GlobalResult
+from grid_geometry.recognition.tiles import LatticeConsensus
+from grid_geometry.recognition.decoder import DecodeResult
 
 from recognition_lab.inspector import inspector_sections, property_report
 from recognition_lab.recognition_state import RecognitionSelection, ResultId

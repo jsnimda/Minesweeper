@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from grid_geometry.phase import evaluation_runs
+from grid_geometry.evaluation import runs as evaluation_runs
 
 
 @pytest.fixture

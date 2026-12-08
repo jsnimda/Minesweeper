@@ -5,8 +5,8 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from grid_geometry.phase import adaptive_search as search
-from grid_geometry.phase.observation_planning import known_rectangle
+from grid_geometry.recognition import adaptive_search as search
+from grid_geometry.recognition.observation_planning import known_rectangle
 from grid_geometry.dataset.targets import PhaseGeometry, phase_targets
 
 

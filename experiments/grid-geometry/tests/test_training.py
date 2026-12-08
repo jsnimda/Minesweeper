@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from grid_geometry.training import select_device
+from grid_geometry.training.device import select_device
 
 
 def test_device_requests_and_auto_order(monkeypatch):

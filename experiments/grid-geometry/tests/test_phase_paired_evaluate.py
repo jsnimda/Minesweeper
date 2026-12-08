@@ -5,7 +5,7 @@ import json
 import numpy as np
 import pytest
 
-from grid_geometry.phase.paired_evaluate import crop_bounds, paired_run, result_record, selection, summarize, _jsonable
+from grid_geometry.evaluation.paired_evaluate import crop_bounds, paired_run, result_record, selection, summarize, _jsonable
 
 
 def test_single_shared_observation_and_counterbalanced_order():

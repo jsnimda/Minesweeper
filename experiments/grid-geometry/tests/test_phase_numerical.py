@@ -4,9 +4,9 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from grid_geometry.phase.decoder import AxisExtent, DecoderSettings, FrequencyCandidate, GridHypothesis, decode_phase
+from grid_geometry.recognition.decoder import AxisExtent, DecoderSettings, FrequencyCandidate, GridHypothesis, decode_phase
 from grid_geometry.dataset.targets import PhaseGeometry, phase_targets
-from grid_geometry.phase.validation import validate_phase
+from grid_geometry.recognition.validation import validate_phase
 
 
 def fields_for(rows, columns, px, py, left=40.25, top=38.75, margin=40):
@@ -142,7 +142,7 @@ def test_competing_harmonics_are_retained_or_rejected():
 
 @pytest.mark.parametrize("channel", range(9))
 def test_all_prediction_channels_are_validated(channel):
-    from grid_geometry.phase.decoder import _fields
+    from grid_geometry.recognition.decoder import _fields
 
     fields = np.zeros((9, 8, 10), dtype=np.float32)
     assert _fields(fields).shape == (9, 8, 10)

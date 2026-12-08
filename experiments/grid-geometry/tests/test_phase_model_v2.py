@@ -4,9 +4,10 @@ import io
 import pytest
 import torch
 
-from grid_geometry.phase import PhaseGridUNet, PhaseGridUNetAxial
-from grid_geometry.phase.models.unet import BASELINE_MODEL_ID, REPRESENTATION_ID, load_phase_weights
-from grid_geometry.phase.models.axial import AxialAttention, AxialContext
+from grid_geometry.models.unet import PhaseGridUNet
+from grid_geometry.models.axial import PhaseGridUNetAxial
+from grid_geometry.models.unet import BASELINE_MODEL_ID, REPRESENTATION_ID, load_phase_weights
+from grid_geometry.models.axial import AxialAttention, AxialContext
 
 
 @pytest.mark.parametrize('shape', [(1, 3, 384, 384), (1, 3, 32, 56)])
@@ -132,7 +133,7 @@ def test_parameter_structure_and_counts():
 
 
 def test_historical_axial_identifier_is_rejected():
-    from grid_geometry.phase.models.factory import checkpoint_spec
+    from grid_geometry.models.factory import checkpoint_spec
 
     with pytest.raises(ValueError, match="unknown phase architecture"):
         checkpoint_spec({

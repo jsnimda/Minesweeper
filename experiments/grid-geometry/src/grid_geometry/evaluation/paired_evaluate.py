@@ -26,10 +26,10 @@ from PIL import Image
 import torch
 
 from ..dataset.loader import PhaseDataset
-from ..training import select_device
-from .global_geometry import GlobalSettings, recognize_global
-from .models.unet import BASELINE_MODEL_ID, REPRESENTATION_ID, PhaseGridUNet, load_phase_weights, phase_predictions
-from .tiles import observe_tiles
+from ..training.device import select_device
+from ..recognition.global_geometry import GlobalSettings, recognize_global
+from ..models.unet import BASELINE_MODEL_ID, REPRESENTATION_ID, PhaseGridUNet, load_phase_weights, phase_predictions
+from ..recognition.tiles import observe_tiles
 from .evaluate import boundary_record
 
 

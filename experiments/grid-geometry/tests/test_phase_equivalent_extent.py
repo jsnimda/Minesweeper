@@ -4,9 +4,9 @@ import pytest
 
 from grid_geometry.dataset.equivalent_boundaries import equivalent_boundaries
 from grid_geometry.dataset.targets import PhaseGeometry, phase_targets
-from grid_geometry.phase.decoder import (DecoderSettings, FrequencyCandidate, _axis_extent,
+from grid_geometry.recognition.decoder import (DecoderSettings, FrequencyCandidate, _axis_extent,
                                          _occupancy_profiles, _profile_extent, decode_phase)
-from grid_geometry.phase.validation import validate_phase
+from grid_geometry.recognition.validation import validate_phase
 
 
 @pytest.mark.parametrize('box', [

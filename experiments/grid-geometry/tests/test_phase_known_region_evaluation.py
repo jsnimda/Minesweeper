@@ -5,9 +5,9 @@ import numpy as np
 import pytest
 
 from grid_geometry.dataset.targets import PhaseGeometry, phase_targets
-from grid_geometry.phase import evaluate as evaluation
-from grid_geometry.phase.decoder import AxisExtent, DecodeResult, FrequencyCandidate, GridHypothesis, decode_phase
-from grid_geometry.phase.validation import validate_phase
+from grid_geometry.evaluation import evaluate as evaluation
+from grid_geometry.recognition.decoder import AxisExtent, DecodeResult, FrequencyCandidate, GridHypothesis, decode_phase
+from grid_geometry.recognition.validation import validate_phase
 
 
 def test_full_image_matches_direct_recognition():

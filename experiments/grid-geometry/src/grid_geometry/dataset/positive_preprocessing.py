@@ -2,9 +2,9 @@
 from dataclasses import asdict
 import math
 
-from ..phase.adaptive_recognition import AdaptiveSettings
-from ..phase.decoder import DecoderSettings
-from ..phase.observation_planning import known_rectangle, prepare_observations
+from ..recognition.adaptive_recognition import AdaptiveSettings
+from ..recognition.decoder import DecoderSettings
+from ..recognition.observation_planning import known_rectangle, prepare_observations
 from .targets import PhaseGeometry
 from synthetic_scenes.source_rejection import SourceRejected
 

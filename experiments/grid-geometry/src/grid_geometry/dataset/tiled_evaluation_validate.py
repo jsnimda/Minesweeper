@@ -12,8 +12,8 @@ from PIL import Image
 from .targets import PhaseGeometry
 from .tiled_evaluation_generate import crop_for_board, read_excluded_ids
 from .tiled_evaluation_plan import CATEGORIES, DEFAULT_COUNTS, PlanConfig
-from ..phase.paired_evaluate import crop_bounds
-from ..phase.tiles import tile_starts
+from ..evaluation.paired_evaluate import crop_bounds
+from ..recognition.tiles import tile_starts
 
 
 def validate(root, *, tile=384, overlap=96, padding=0, identity_sources=()):

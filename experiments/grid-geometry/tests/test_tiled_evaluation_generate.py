@@ -7,7 +7,7 @@ import pytest
 from grid_geometry.dataset.tiled_evaluation_generate import crop_for_board, generate, read_excluded_ids
 from grid_geometry.dataset.targets import PhaseGeometry
 from grid_geometry.dataset.tiled_evaluation_plan import PlanConfig
-from grid_geometry.phase.paired_evaluate import crop_bounds
+from grid_geometry.evaluation.paired_evaluate import crop_bounds
 
 
 def fake_plan(category='large_complete', name='sample', clipping=None):

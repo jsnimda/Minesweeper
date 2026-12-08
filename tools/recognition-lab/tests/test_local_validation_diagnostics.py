@@ -3,9 +3,9 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from grid_geometry.phase.decoder import AxisExtent, DecodeResult, FrequencyCandidate, GridHypothesis
-from grid_geometry.phase.tiles import TileObservation
-from grid_geometry.phase.validation import ValidationResult
+from grid_geometry.recognition.decoder import AxisExtent, DecodeResult, FrequencyCandidate, GridHypothesis
+from grid_geometry.recognition.tiles import TileObservation
+from grid_geometry.recognition.validation import ValidationResult
 from grid_geometry.preprocessing import ImageTransform
 from recognition_lab.local_geometry import mapping
 from recognition_lab.local_validation_diagnostics import (SupportCache, cell_array, cell_at, overlay_colors,

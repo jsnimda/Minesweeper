@@ -3,9 +3,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from grid_geometry.phase.decoder import AxisExtent, DecodeResult, FrequencyCandidate, GridHypothesis
-from grid_geometry.phase.global_geometry import GlobalResult
-from grid_geometry.phase.tiles import LatticeConsensus, TileObservation
+from grid_geometry.recognition.decoder import AxisExtent, DecodeResult, FrequencyCandidate, GridHypothesis
+from grid_geometry.recognition.global_geometry import GlobalResult
+from grid_geometry.recognition.tiles import LatticeConsensus, TileObservation
 from grid_geometry.preprocessing import ImageTransform
 from recognition_lab.global_diagnostics import (GlobalHeatCache, inspect_global, observation_row, participation,
                                                 participation_rectangles, resolve_global)

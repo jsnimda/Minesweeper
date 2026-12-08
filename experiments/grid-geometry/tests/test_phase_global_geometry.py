@@ -5,10 +5,10 @@ import math
 import numpy as np
 import pytest
 
-from grid_geometry.phase.decoder import AxisExtent, FrequencyCandidate, GridHypothesis
-from grid_geometry.phase.global_geometry import GlobalSettings, fuse_occupancy, recognize_global
+from grid_geometry.recognition.decoder import AxisExtent, FrequencyCandidate, GridHypothesis
+from grid_geometry.recognition.global_geometry import GlobalSettings, fuse_occupancy, recognize_global
 from grid_geometry.dataset.targets import PhaseGeometry, phase_targets
-from grid_geometry.phase.tiles import TileObservation, consensus, observe_tiles
+from grid_geometry.recognition.tiles import TileObservation, consensus, observe_tiles
 
 
 def scene(columns=12, rows=8, pitch=16, origin=(24, 24), size=None, tile=96, step=64):
@@ -83,8 +83,8 @@ def test_tile_padding_is_not_observed():
 
 def test_tile_artifact_retention_is_optional_and_preserves_global_inputs(monkeypatch):
     from types import SimpleNamespace
-    from grid_geometry.phase import tiles
-    from grid_geometry.phase.decoder import DecodeResult
+    from grid_geometry.recognition import tiles
+    from grid_geometry.recognition.decoder import DecodeResult
 
     hypothesis = scene(columns=4, rows=4, tile=96)[0][0].hypothesis
     decoded = DecodeResult('ambiguous', (hypothesis, hypothesis), reasons=('competing frequency hypotheses',))
@@ -113,8 +113,8 @@ def test_tile_artifact_retention_is_optional_and_preserves_global_inputs(monkeyp
 
 
 def test_tile_artifacts_record_missing_validation_without_hypothesis(monkeypatch):
-    from grid_geometry.phase import tiles
-    from grid_geometry.phase.decoder import DecodeResult
+    from grid_geometry.recognition import tiles
+    from grid_geometry.recognition.decoder import DecodeResult
     decoded = DecodeResult('insufficient_evidence', (), reasons=('no evidence',))
     monkeypatch.setattr(tiles, 'decode_phase', lambda fields: decoded)
     def unexpected(*args, **kwargs):
@@ -212,7 +212,7 @@ def test_long_range_pitch_fit_and_coordinate_wrap():
 
 
 def _rectangular_settings(**overrides):
-    from grid_geometry.phase.global_geometry import GlobalSettings, RectangularSettings
+    from grid_geometry.recognition.global_geometry import GlobalSettings, RectangularSettings
     return GlobalSettings(strategy='d7.6', rectangular=RectangularSettings(**overrides))
 
 
@@ -229,7 +229,7 @@ def _paint(observations, box, value):
 
 
 def test_rectangular_strategy_selection_and_default_compatibility():
-    from grid_geometry.phase.global_geometry import GlobalSettings
+    from grid_geometry.recognition.global_geometry import GlobalSettings
     observations, shape = scene()
     default = recognize_global(observations, shape)
     explicit = recognize_global(observations, shape, GlobalSettings(strategy='d7.5'))
@@ -302,7 +302,7 @@ def test_rectangular_censoring_and_missing_coverage_are_incomplete():
 
 
 def test_fusion_diagnostics_overlap_and_rejected_local_fields():
-    from grid_geometry.phase.global_geometry import fuse_occupancy
+    from grid_geometry.recognition.global_geometry import fuse_occupancy
     a = np.zeros((9, 4, 4), np.float32); a[4] = .2
     b = np.zeros((9, 4, 4), np.float32); b[4] = .8
     observations = [TileObservation((0, 0, 4, 4), None, False, fields=a),
@@ -332,7 +332,7 @@ def test_experimental_fusion_statistics_and_fractional_lattice():
 
 
 def test_rectangular_evidence_domain_limits_and_invalid_settings():
-    from grid_geometry.phase.global_geometry import RectangularSettings
+    from grid_geometry.recognition.global_geometry import RectangularSettings
     with pytest.raises(ValueError): RectangularSettings(max_cells=0)
     with pytest.raises(ValueError): RectangularSettings(min_transition=float('nan'))
     observations, shape = scene()
@@ -416,7 +416,7 @@ def test_partial_exterior_band_missing_strip_is_incomplete():
 
 
 def test_experimental_float64_integrals_match_direct_pixel_center_mean():
-    from grid_geometry.phase.global_geometry import _integrals, _region
+    from grid_geometry.recognition.global_geometry import _integrals, _region
     y, x = np.indices((1400, 1800))
     occupancy = ((x % 37 + y % 29) / 66).astype(np.float32)
     weights = np.ones(occupancy.shape, dtype=np.float32)

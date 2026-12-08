@@ -61,9 +61,9 @@ def test_geometry_retains_original_observation_artifacts(monkeypatch, mode, stra
     import numpy as np
     import torch
     from PIL import Image
-    from grid_geometry.phase import decoder, global_geometry, tiles, validation
-    from grid_geometry.phase.models import unet
-    from grid_geometry.phase.decoder import AxisExtent, DecodeResult, FrequencyCandidate, GridHypothesis
+    from grid_geometry.recognition import decoder, global_geometry, tiles, validation
+    from grid_geometry.models import unet
+    from grid_geometry.recognition.decoder import AxisExtent, DecodeResult, FrequencyCandidate, GridHypothesis
     from recognition_lab.results import Detection
 
     evidence = FrequencyCandidate(48., 47., .9, .8)

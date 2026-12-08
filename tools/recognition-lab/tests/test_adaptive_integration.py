@@ -15,12 +15,12 @@ from recognition_lab.viewer_selection import observation_source_bounds
 @pytest.mark.parametrize('strategy', ['d7.5', 'd7.6', 'boundary_aware'])
 def test_adaptive_pipeline_preserves_trial_artifacts_and_input(monkeypatch, strategy):
     import torch
-    from grid_geometry.phase import adaptive_recognition
-    from grid_geometry.phase.models import unet
-    from grid_geometry.phase.observation_planning import prepare_observations, observation_from_prepared
-    from grid_geometry.phase.adaptive_search import SearchResult, SearchTrial
-    from grid_geometry.phase.adaptive_recognition import AdaptiveResult
-    from grid_geometry.phase.global_geometry import GlobalGeometry
+    from grid_geometry.recognition import adaptive_recognition
+    from grid_geometry.models import unet
+    from grid_geometry.recognition.observation_planning import prepare_observations, observation_from_prepared
+    from grid_geometry.recognition.adaptive_search import SearchResult, SearchTrial
+    from grid_geometry.recognition.adaptive_recognition import AdaptiveResult
+    from grid_geometry.recognition.global_geometry import GlobalGeometry
 
     class FakeModel:
         def to(self, device): return self
@@ -81,11 +81,11 @@ def test_adaptive_settings_and_mismatch():
 
 @pytest.mark.parametrize('accepted', [False, True])
 def test_candidate_uses_shared_screenshot_coordinates(monkeypatch, accepted):
-    from grid_geometry.phase import adaptive_recognition
-    from grid_geometry.phase.adaptive_recognition import AdaptiveResult
-    from grid_geometry.phase.adaptive_search import SearchResult, SourceLattice
-    from grid_geometry.phase.global_geometry import GlobalGeometry
-    from grid_geometry.phase.observation_planning import prepare_observations
+    from grid_geometry.recognition import adaptive_recognition
+    from grid_geometry.recognition.adaptive_recognition import AdaptiveResult
+    from grid_geometry.recognition.adaptive_search import SearchResult, SourceLattice
+    from grid_geometry.recognition.global_geometry import GlobalGeometry
+    from grid_geometry.recognition.observation_planning import prepare_observations
     class Model:
         def to(self, device): return self
         def eval(self): return self
@@ -108,7 +108,7 @@ def test_candidate_uses_shared_screenshot_coordinates(monkeypatch, accepted):
 
 
 def test_adaptive_errors_propagate(monkeypatch):
-    from grid_geometry.phase import adaptive_recognition
+    from grid_geometry.recognition import adaptive_recognition
     class Model:
         def to(self, device): return self
         def eval(self): return self

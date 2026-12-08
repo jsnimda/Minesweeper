@@ -3,7 +3,7 @@
 import torch
 import torch.nn as nn
 
-from ...representation import CHANNEL_COUNT, REPRESENTATION_ID
+from ..representation import CHANNEL_COUNT, REPRESENTATION_ID
 
 BASELINE_MODEL_ID = "PhaseGridUNet"
 

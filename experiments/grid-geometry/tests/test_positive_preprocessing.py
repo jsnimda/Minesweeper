@@ -116,7 +116,7 @@ def test_board_identity_must_match():
 
 
 def test_known_rectangle_preserves_conservative_resize_support():
-    from grid_geometry.phase.observation_planning import known_rectangle, prepare_observations
+    from grid_geometry.recognition.observation_planning import known_rectangle, prepare_observations
 
     plan = prepare_observations(Image.new("RGB", (40, 40)), (-10, -10, 50, 50),
                                 scale=.5, tile_size=(32, 32))

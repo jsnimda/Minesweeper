@@ -4,10 +4,10 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from grid_geometry.phase.decoder import AxisExtent, FrequencyCandidate, GridHypothesis
+from grid_geometry.recognition.decoder import AxisExtent, FrequencyCandidate, GridHypothesis
 from grid_geometry.dataset.targets import PhaseGeometry, phase_targets
-from grid_geometry.phase.tiles import TileObservation, consensus, periodic_distance, tile_starts
-from grid_geometry.phase.validation import validate_phase
+from grid_geometry.recognition.tiles import TileObservation, consensus, periodic_distance, tile_starts
+from grid_geometry.recognition.validation import validate_phase
 
 
 def hypothesis(x, y, pitch=12., columns=8, rows=8, censored=False):

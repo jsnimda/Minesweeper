@@ -1,4 +1,4 @@
-"""Synthetic numerical benchmark: python -m grid_geometry.phase.benchmark.
+"""Synthetic numerical benchmark: python -m grid_geometry.evaluation.benchmark.
 
 Target construction occurs outside the timed region. No trained model is needed.
 """
@@ -8,9 +8,9 @@ from time import perf_counter
 
 import numpy as np
 
-from .decoder import DecoderSettings, decode_phase
+from ..recognition.decoder import DecoderSettings, decode_phase
 from ..dataset.targets import PhaseGeometry, phase_targets
-from .validation import validate_phase
+from ..recognition.validation import validate_phase
 
 
 CASES = (

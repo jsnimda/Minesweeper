@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from grid_geometry.phase.tiles import TileObservation
+from grid_geometry.recognition.tiles import TileObservation
 from grid_geometry.preprocessing import ImageTransform
 from recognition_lab.model_visualization import (CHANNELS, DiagnosticCache, colors, resolve_observation,
                                                   scalar_field, scale_for)
@@ -48,7 +48,7 @@ def test_resolve_observation_uses_selection_and_fallback(mode):
 
 def test_hypotheses_resolve_to_the_same_observation():
     from dataclasses import replace
-    from grid_geometry.phase.decoder import DecodeResult
+    from grid_geometry.recognition.decoder import DecodeResult
     state, first, _ = selection('whole')
     hypotheses = (object(), object())
     first = replace(first, decoding=DecodeResult('ambiguous', hypotheses))
@@ -122,7 +122,7 @@ def test_missing_nonfinite_and_cache_invalidation():
 
 def test_source_and_diagnostic_viewport_states_and_no_replacement_for_same_observation():
     from dataclasses import replace
-    from grid_geometry.phase.decoder import DecodeResult
+    from grid_geometry.recognition.decoder import DecodeResult
     from recognition_lab.ui import MainWindow
     from recognition_lab.cell_visualization import CellVisualizationCache
     state, obs, _ = selection('whole')

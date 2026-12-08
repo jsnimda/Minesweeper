@@ -1,10 +1,16 @@
 import hashlib
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
-from grid_geometry.phase.evaluate import REPORT_VERSION, evaluate
-from grid_geometry.phase.train import dataset_identity
-from grid_geometry.training import select_device
+import torch
+
+from grid_geometry.evaluation.evaluate import REPORT_VERSION, evaluate
+from grid_geometry.training.train import dataset_identity
+from grid_geometry.training.device import select_device
+from grid_geometry.dataset.validation import validate_dataset, validate_saved_dataset
+from grid_geometry.models.factory import checkpoint_spec
+from grid_geometry.paths import _directory_name
 
 
 def file_hash(path):
@@ -56,7 +62,7 @@ def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, chec
                     "split": split, "limit": limit, "seed": seed,
                     "device": str(select_device(device)), "global_geometry": True,
                     "evaluator_sha256": file_hash(Path(__file__).with_name("evaluate.py")),
-                    "metrics_sha256": file_hash(Path(__file__).with_name("metrics.py")),
+                    "metrics_sha256": file_hash(Path(__file__).parents[1] / "training" / "metrics.py"),
                     "equivalent_boundaries_sha256": file_hash(Path(__file__).parents[1] / "dataset" / "equivalent_boundaries.py")}
         if evaluation_root != run.directory / "evaluation":
             expected["checkpoint"] = str(best_path)
@@ -80,3 +86,58 @@ def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, chec
             (destination / "metadata.json").write_text(json.dumps({"settings": expected, "report_sha256": file_hash(destination / "report.json")}, indent=2) + "\n")
         reports[split] = report
     return reports
+
+
+def load_evaluation_run(runs_dir, run_name, dataset_root, checkpoint="best"):
+    """Load an axial checkpoint against an independent pixel-coverage dataset."""
+    from ..models.factory import AXIAL_MODEL_ID, load_checkpoint_model
+
+    _directory_name(run_name, "run")
+    if checkpoint not in ("best", "last"):
+        raise ValueError("checkpoint must be 'best' or 'last'")
+    directory = (Path(runs_dir) / run_name).resolve()
+    last_path, best_path = directory / "last.pt", directory / "best.pt"
+    if not last_path.is_file():
+        raise FileNotFoundError(last_path)
+    selected_path = directory / f"{checkpoint}.pt"
+    if not selected_path.is_file():
+        raise FileNotFoundError(selected_path)
+    state = torch.load(last_path, map_location="cpu", weights_only=False)
+    selected = state if checkpoint == "last" else torch.load(selected_path, map_location="cpu", weights_only=False)
+    config = state.get("config")
+    if not isinstance(config, dict) or not config.get("dataset_root"):
+        raise ValueError("Saved checkpoint lacks dataset configuration")
+    identity = state.get("dataset_identity")
+    if not isinstance(identity, str) or not identity or selected.get("dataset_identity") != identity:
+        raise ValueError("Checkpoint training dataset identity is missing or inconsistent")
+    spec = checkpoint_spec(state)
+    if checkpoint_spec(selected) != spec:
+        raise ValueError("Selected and last checkpoints have different architectures")
+    if spec[0] != AXIAL_MODEL_ID:
+        raise ValueError("Standalone evaluation requires PhaseGridUNetAxial")
+    model = load_checkpoint_model(selected)
+    root = Path(dataset_root).resolve()
+    dataset_config = validate_saved_dataset(root)
+    if tuple(dataset_config.get("input_size", ())) != (384, 384):
+        raise ValueError("This workflow requires the model-compatible 384 x 384 input size")
+    verification = validate_dataset(root)
+    if not any(verification["split_counts"][split] for split in ("val", "test")):
+        raise ValueError("Evaluation dataset has no nonempty validation or test split")
+    return SavedEvaluationRun(directory, last_path, best_path, selected_path, state, selected,
+                              config, root, dataset_config, identity, dataset_identity(root), model)
+
+
+@dataclass
+class SavedEvaluationRun:
+    directory: Path
+    last_path: Path
+    best_path: Path
+    checkpoint_path: Path
+    state: dict
+    selected_state: dict
+    config: dict
+    dataset_root: Path
+    dataset_config: dict
+    training_dataset_identity: str
+    evaluation_dataset_identity: str
+    model: object

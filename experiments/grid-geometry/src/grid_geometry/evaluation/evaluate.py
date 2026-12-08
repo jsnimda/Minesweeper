@@ -14,14 +14,14 @@ import torch
 from ..dataset.loader import PhaseDataset
 from ..dataset.targets import PhaseGeometry
 from ..dataset.equivalent_boundaries import equivalent_boundaries
-from .decoder import DecodeResult, decode_phase
-from .metrics import TargetMetrics
-from .models.unet import phase_predictions
-from .models.factory import load_checkpoint_model
-from .validation import validate_phase
-from .global_geometry import GlobalSettings, recognize_global
-from .tiles import TileObservation
-from ..training import select_device
+from ..recognition.decoder import DecodeResult, decode_phase
+from ..training.metrics import TargetMetrics
+from ..models.unet import phase_predictions
+from ..models.factory import load_checkpoint_model
+from ..recognition.validation import validate_phase
+from ..recognition.global_geometry import GlobalSettings, recognize_global
+from ..recognition.tiles import TileObservation
+from ..training.device import select_device
 
 REPORT_VERSION = 3
 BOUNDARY_TOLERANCE_PX = 1.5

@@ -5,9 +5,9 @@ import numpy as np
 import pytest
 
 from grid_geometry.dataset.targets import PhaseGeometry, phase_targets
-from grid_geometry.phase.decoder import AxisExtent, FrequencyCandidate, GridHypothesis
-from grid_geometry.phase.global_geometry import BoundarySettings, GlobalSettings, RectangularSettings, recognize_global
-from grid_geometry.phase.tiles import TileObservation
+from grid_geometry.recognition.decoder import AxisExtent, FrequencyCandidate, GridHypothesis
+from grid_geometry.recognition.global_geometry import BoundarySettings, GlobalSettings, RectangularSettings, recognize_global
+from grid_geometry.recognition.tiles import TileObservation
 
 
 def fixture(*, box=(33.25, 34.25, 79.25, 96.25), pitch=(12., 16.)):
@@ -160,7 +160,7 @@ def test_partial_known_tile_preserves_candidate_and_reports_incomplete():
 
 def test_perfect_fields_traverse_local_and_boundary_global_decoding():
     from PIL import Image
-    from grid_geometry.phase.observation_planning import observation_from_prepared, prepare_observations
+    from grid_geometry.recognition.observation_planning import observation_from_prepared, prepare_observations
 
     geometry = PhaseGeometry(36., 36., 12., 12., (36., 36., 108., 108.))
     fields = phase_targets((144, 144), geometry)[0]

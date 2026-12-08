@@ -2,9 +2,9 @@
 import random
 import matplotlib.pyplot as plt
 from grid_geometry.dataset.loader import PhaseDataset
-from grid_geometry.phase.models.factory import load_checkpoint_model
-from grid_geometry.phase.visualize import plot_sample
-from grid_geometry.training import select_device
+from grid_geometry.models.factory import load_checkpoint_model
+from grid_geometry.evaluation.visualize import plot_sample
+from grid_geometry.training.device import select_device
 
 def visualize_predictions(reports, metadata_by_split, saved_root, best_state, DEVICE, EVALUATION_LIMIT, EVALUATION_SEED, DIAGNOSTIC_SPLIT):
     records = reports[DIAGNOSTIC_SPLIT]["records"]

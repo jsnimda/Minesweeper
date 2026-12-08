@@ -2,8 +2,9 @@ import json
 
 import pytest
 
-from grid_geometry.phase import runs
-from grid_geometry.phase.models.unet import BASELINE_MODEL_ID, REPRESENTATION_ID
+from grid_geometry.training import runs
+from grid_geometry.evaluation import runs as evaluation_runs
+from grid_geometry.models.unet import BASELINE_MODEL_ID, REPRESENTATION_ID
 
 
 def test_training_config_and_fresh_run_preflight(tmp_path, monkeypatch):
@@ -43,6 +44,8 @@ def saved_run(tmp_path, monkeypatch):
     monkeypatch.setattr(runs.torch, "load", lambda path, **kwargs: last if path.name == "last.pt" else best)
     monkeypatch.setattr(runs, "validate_saved_dataset", lambda path: {"input_size": [384, 384]})
     monkeypatch.setattr(runs, "dataset_identity", lambda path: "identity")
+    monkeypatch.setattr(evaluation_runs, "validate_saved_dataset", lambda path: {"input_size": [384, 384]})
+    monkeypatch.setattr(evaluation_runs, "dataset_identity", lambda path: "identity")
     return tmp_path / "runs", root, directory, last, best
 
 
@@ -108,7 +111,7 @@ def test_missing_checkpoint_and_dataset_config(saved_run):
 
 
 def configure_v2_evaluation(saved_run, monkeypatch):
-    from grid_geometry.phase.models.factory import AXIAL_MODEL_ID
+    from grid_geometry.models.factory import AXIAL_MODEL_ID
 
     _, _, _, last, best = saved_run
     parameters = {"max_relative_distance": 23}
@@ -116,17 +119,17 @@ def configure_v2_evaluation(saved_run, monkeypatch):
         state["model_id"] = AXIAL_MODEL_ID
         state["architecture_parameters"] = dict(parameters)
     last["config"].update(architecture=AXIAL_MODEL_ID, architecture_parameters=dict(parameters))
-    monkeypatch.setattr(runs, "validate_saved_dataset", lambda path: {
+    monkeypatch.setattr(evaluation_runs, "validate_saved_dataset", lambda path: {
         "input_size": [384, 384],
     })
-    monkeypatch.setattr(runs, "validate_dataset", lambda path: {
+    monkeypatch.setattr(evaluation_runs, "validate_dataset", lambda path: {
         "split_counts": {"train": 0, "val": 0, "test": 1},
     })
 
 
 @pytest.mark.parametrize("checkpoint", ["best", "last"])
 def test_independent_evaluation_dataset(saved_run, monkeypatch, checkpoint):
-    from grid_geometry.phase.models import factory as architectures
+    from grid_geometry.models import factory as architectures
 
     configure_v2_evaluation(saved_run, monkeypatch)
     root_dir, root, _, last, best = saved_run
@@ -140,8 +143,8 @@ def test_independent_evaluation_dataset(saved_run, monkeypatch, checkpoint):
         def load_state_dict(self, state, *, strict):
             calls.append((state, strict))
     monkeypatch.setattr(architectures, "create_model", lambda name, parameters: calls.append((name, parameters)) or Model())
-    monkeypatch.setattr(runs, "dataset_identity", lambda path: "independent identity")
-    run = runs.load_evaluation_run(root_dir, "run", selected_root, checkpoint)
+    monkeypatch.setattr(evaluation_runs, "dataset_identity", lambda path: "independent identity")
+    run = evaluation_runs.load_evaluation_run(root_dir, "run", selected_root, checkpoint)
     assert run.dataset_root == selected_root.resolve()
     assert run.selected_state is selected
     assert run.training_dataset_identity == "identity"
@@ -153,32 +156,32 @@ def test_independent_evaluation_dataset(saved_run, monkeypatch, checkpoint):
 def test_evaluation_rejects_original_model(saved_run):
     root_dir, root, _, _, _ = saved_run
     with pytest.raises(ValueError, match="requires PhaseGridUNetAxial"):
-        runs.load_evaluation_run(root_dir, "run", root)
+        evaluation_runs.load_evaluation_run(root_dir, "run", root)
 
 
 @pytest.mark.parametrize("config,match", [
     ({"input_size": [256, 256]}, "384"),
 ])
 def test_evaluation_rejects_incompatible_dataset(saved_run, monkeypatch, config, match):
-    from grid_geometry.phase.models import factory as architectures
+    from grid_geometry.models import factory as architectures
 
     configure_v2_evaluation(saved_run, monkeypatch)
     root_dir, root, _, _, _ = saved_run
     monkeypatch.setattr(architectures, "load_checkpoint_model", lambda state: object())
-    monkeypatch.setattr(runs, "validate_saved_dataset", lambda path: config)
+    monkeypatch.setattr(evaluation_runs, "validate_saved_dataset", lambda path: config)
     with pytest.raises(ValueError, match=match):
-        runs.load_evaluation_run(root_dir, "run", root)
+        evaluation_runs.load_evaluation_run(root_dir, "run", root)
 
 
 def test_evaluation_requires_an_available_split(saved_run, monkeypatch):
-    from grid_geometry.phase.models import factory as architectures
+    from grid_geometry.models import factory as architectures
 
     configure_v2_evaluation(saved_run, monkeypatch)
     root_dir, root, _, _, _ = saved_run
     monkeypatch.setattr(architectures, "load_checkpoint_model", lambda state: object())
-    monkeypatch.setattr(runs, "validate_dataset", lambda path: {"split_counts": {"train": 0, "val": 0, "test": 0}})
+    monkeypatch.setattr(evaluation_runs, "validate_dataset", lambda path: {"split_counts": {"train": 0, "val": 0, "test": 0}})
     with pytest.raises(ValueError, match="no nonempty validation or test"):
-        runs.load_evaluation_run(root_dir, "run", root)
+        evaluation_runs.load_evaluation_run(root_dir, "run", root)
 
 
 def test_v2_evaluation_rejects_incompatible_representation(saved_run, monkeypatch):
@@ -186,11 +189,11 @@ def test_v2_evaluation_rejects_incompatible_representation(saved_run, monkeypatc
     root_dir, root, _, _, best = saved_run
     best["representation_id"] = "incompatible"
     with pytest.raises(ValueError, match="representation"):
-        runs.load_evaluation_run(root_dir, "run", root)
+        evaluation_runs.load_evaluation_run(root_dir, "run", root)
 
 
 def test_v2_evaluation_propagates_strict_state_loading_errors(saved_run, monkeypatch):
-    from grid_geometry.phase.models import factory as architectures
+    from grid_geometry.models import factory as architectures
 
     configure_v2_evaluation(saved_run, monkeypatch)
     root_dir, root, _, _, best = saved_run
@@ -201,4 +204,4 @@ def test_v2_evaluation_propagates_strict_state_loading_errors(saved_run, monkeyp
             raise RuntimeError("incompatible state")
     monkeypatch.setattr(architectures, "create_model", lambda *args: Model())
     with pytest.raises(RuntimeError, match="incompatible state"):
-        runs.load_evaluation_run(root_dir, "run", root)
+        evaluation_runs.load_evaluation_run(root_dir, "run", root)

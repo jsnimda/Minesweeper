@@ -12,8 +12,8 @@ from synthetic_scenes.generation import (excluded_boards, export_directory, inde
 from synthetic_scenes.provenance import run_provenance
 from synthetic_scenes.png_encoding import export_png
 
-from ..phase.adaptive_recognition import AdaptiveSettings
-from ..phase.decoder import DecoderSettings
+from ..recognition.adaptive_recognition import AdaptiveSettings
+from ..recognition.decoder import DecoderSettings
 from .config_identity import GENERATOR_REVISION, config_fingerprint
 from .negative_preprocessing import preprocess_negative
 from .positive_preprocessing import preprocess_positive, rendered_geometry

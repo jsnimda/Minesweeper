@@ -3,9 +3,9 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from grid_geometry.phase.global_geometry import fuse_occupancy
-from grid_geometry.phase.observation_planning import prepare_observations
-from grid_geometry.phase.tiles import TileObservation, adaptive_tile_starts, tile_starts
+from grid_geometry.recognition.global_geometry import fuse_occupancy
+from grid_geometry.recognition.observation_planning import prepare_observations
+from grid_geometry.recognition.tiles import TileObservation, adaptive_tile_starts, tile_starts
 from grid_geometry.preprocessing import preprocess_image
 
 
@@ -116,9 +116,9 @@ def test_fully_offscreen_and_invalid_crop():
 
 def test_known_rectangle_handoff_and_coverage(monkeypatch):
     from types import SimpleNamespace
-    from grid_geometry.phase import tiles
-    from grid_geometry.phase.observation_planning import observation_from_prepared
-    from grid_geometry.phase.decoder import AxisExtent, FrequencyCandidate, GridHypothesis
+    from grid_geometry.recognition import tiles
+    from grid_geometry.recognition.observation_planning import observation_from_prepared
+    from grid_geometry.recognition.decoder import AxisExtent, FrequencyCandidate, GridHypothesis
     from grid_geometry.dataset.targets import PhaseGeometry, phase_targets
 
     plan = prepare_observations(Image.new('RGB', (96, 96)), (-7, -9, 110, 110), tile_size=(128, 128))
@@ -142,7 +142,7 @@ def test_known_rectangle_handoff_and_coverage(monkeypatch):
 
 
 def test_handoff_empty_small_and_downsampled():
-    from grid_geometry.phase.observation_planning import observation_from_prepared, known_rectangle
+    from grid_geometry.recognition.observation_planning import observation_from_prepared, known_rectangle
     image = Image.new('RGB', (10, 10))
     tile = prepare_observations(image, (20, 20, 30, 30), tile_size=(16, 16)).tiles[0]
     empty = observation_from_prepared(tile, np.zeros((9, 16, 16)))

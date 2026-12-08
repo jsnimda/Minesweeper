@@ -3,8 +3,8 @@ import math
 
 from synthetic_scenes.sampling.utils import choose
 
-from ..phase.adaptive_recognition import AdaptiveSettings
-from ..phase.observation_planning import known_rectangle, prepare_observations
+from ..recognition.adaptive_recognition import AdaptiveSettings
+from ..recognition.observation_planning import known_rectangle, prepare_observations
 from synthetic_scenes.source_rejection import SourceRejected
 
 

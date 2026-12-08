@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from grid_geometry.phase.evaluate import boundary_record, geometry_record, summarize_local_geometry
-from grid_geometry.phase.reporting import recognition_counts
+from grid_geometry.evaluation.evaluate import boundary_record, geometry_record, summarize_local_geometry
+from grid_geometry.evaluation.reporting import recognition_counts
 
 
 def metadata(category='complete', known_box=(0, 0, 50, 60)):

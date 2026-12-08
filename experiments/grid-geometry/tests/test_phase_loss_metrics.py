@@ -6,9 +6,9 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from grid_geometry.phase.loss import phase_loss
-from grid_geometry.phase.metrics import TargetMetrics
-from grid_geometry.phase.train import Config
+from grid_geometry.training.loss import phase_loss
+from grid_geometry.training.metrics import TargetMetrics
+from grid_geometry.training.train import Config
 
 
 def test_soft_boundary_balancing_and_total_composition():

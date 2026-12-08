@@ -6,8 +6,8 @@ from PIL import Image
 import pytest
 import torch
 
-from grid_geometry.phase.models.factory import architecture_spec, create_model
-from grid_geometry.phase.models.unet import BASELINE_MODEL_ID, phase_predictions
+from grid_geometry.models.factory import architecture_spec, create_model
+from grid_geometry.models.unet import BASELINE_MODEL_ID, phase_predictions
 from grid_geometry.representation import REPRESENTATION_ID
 from recognition_lab.pipeline import Pipeline, Settings
 from recognition_lab.provenance import stage_mismatches
@@ -88,10 +88,10 @@ def test_reject_bad_checkpoint_metadata_and_weights(tmp_path, corruption):
 @pytest.mark.parametrize('architecture', [BASELINE_MODEL_ID, 'PhaseGridUNetAxial', 'PhaseGridUNetDilated', 'PhaseGridUNetDirectional', 'PhaseGridUNetLattice'])
 @pytest.mark.parametrize('mode', ['whole', 'tiled', 'adaptive'])
 def test_loaded_models_use_shared_mode_predictor_contract(tmp_path, monkeypatch, architecture, mode):
-    from grid_geometry.phase import adaptive_recognition, decoder, global_geometry, tiles
-    from grid_geometry.phase.adaptive_recognition import AdaptiveResult
-    from grid_geometry.phase.adaptive_search import SearchResult
-    from grid_geometry.phase.decoder import DecodeResult
+    from grid_geometry.recognition import adaptive_recognition, decoder, global_geometry, tiles
+    from grid_geometry.recognition.adaptive_recognition import AdaptiveResult
+    from grid_geometry.recognition.adaptive_search import SearchResult
+    from grid_geometry.recognition.decoder import DecodeResult
 
     path = tmp_path / 'model.pt'; save_checkpoint(path, architecture)
     pipeline = Pipeline(); pipeline.load_phase(path)

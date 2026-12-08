@@ -5,10 +5,10 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from grid_geometry.phase import adaptive_recognition as adaptive
-from grid_geometry.phase.adaptive_search import SearchResult, SourceLattice
-from grid_geometry.phase.global_geometry import GlobalGeometry, GlobalResult, GlobalSettings
-from grid_geometry.phase.observation_planning import prepare_observations, observation_from_prepared
+from grid_geometry.recognition import adaptive_recognition as adaptive
+from grid_geometry.recognition.adaptive_search import SearchResult, SourceLattice
+from grid_geometry.recognition.global_geometry import GlobalGeometry, GlobalResult, GlobalSettings
+from grid_geometry.recognition.observation_planning import prepare_observations, observation_from_prepared
 from grid_geometry.dataset.targets import PhaseGeometry, phase_targets
 
 

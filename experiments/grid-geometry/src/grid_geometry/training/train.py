@@ -30,9 +30,9 @@ from tqdm import tqdm
 from ..dataset.loader import PhaseDataset
 from .loss import phase_loss, validate_loss_weight
 from .metrics import TargetMetrics
-from .models.unet import BASELINE_MODEL_ID, REPRESENTATION_ID, PhaseGridUNet, load_phase_weights
-from .models.factory import architecture_spec, checkpoint_spec, create_model, load_checkpoint_model
-from ..training import select_device
+from ..models.unet import BASELINE_MODEL_ID, REPRESENTATION_ID, PhaseGridUNet, load_phase_weights
+from ..models.factory import architecture_spec, checkpoint_spec, create_model, load_checkpoint_model
+from .device import select_device
 
 CHECKPOINT_VERSION = 1
 

@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 
-from grid_geometry.phase.rectangular_occupancy import (
+from grid_geometry.recognition.rectangular_occupancy import (
     integrate_cells, maximum_sum_rectangle, measure_rectangle,
 )
 

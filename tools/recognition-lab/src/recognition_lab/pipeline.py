@@ -142,7 +142,7 @@ class Pipeline:
 
     def load_phase(self, path):
         import torch
-        from grid_geometry.phase.models.factory import load_checkpoint_model
+        from grid_geometry.models.factory import load_checkpoint_model
         path = Path(path).expanduser().resolve()
         if not path.is_file():
             raise FileNotFoundError(f'PhaseGridUNet model not found: {path}')
@@ -195,7 +195,7 @@ class Pipeline:
         tiled = settings.mode in ('tiled', 'adaptive')
         search_settings = None
         if settings.mode == 'adaptive':
-            from grid_geometry.phase.adaptive_search import SearchSettings
+            from grid_geometry.recognition.adaptive_search import SearchSettings
             search_settings = SearchSettings()
         provenance = GeometryProvenance(
             settings.device, device, str(self.phase_path) if self.phase_path is not None else None,
@@ -211,11 +211,11 @@ class Pipeline:
     def geometry(self, image, result, settings):
         """Run the phase model on a resized crop, preserving diagnostic proposals."""
         import torch
-        from grid_geometry.phase.decoder import DecoderSettings, decode_phase
-        from grid_geometry.phase.models.unet import phase_predictions
-        from grid_geometry.phase.global_geometry import GlobalSettings, recognize_global
-        from grid_geometry.phase.tiles import TileObservation
-        from grid_geometry.phase.validation import validate_phase
+        from grid_geometry.recognition.decoder import DecoderSettings, decode_phase
+        from grid_geometry.models.unet import phase_predictions
+        from grid_geometry.recognition.global_geometry import GlobalSettings, recognize_global
+        from grid_geometry.recognition.tiles import TileObservation
+        from grid_geometry.recognition.validation import validate_phase
         from grid_geometry.preprocessing import ImageTransform, preprocess_image
         if self.phase is None:
             raise RuntimeError('Load a PhaseGridUNet model first')
@@ -287,9 +287,9 @@ class Pipeline:
     def phase_adaptive(self, image, result, settings):
         """Run the shared adaptive search and reconstruction for each grid."""
         import torch
-        from grid_geometry.phase.models.unet import phase_predictions
-        from grid_geometry.phase.adaptive_recognition import AdaptiveSettings, recognize_adaptive
-        from grid_geometry.phase.global_geometry import GlobalSettings
+        from grid_geometry.models.unet import phase_predictions
+        from grid_geometry.recognition.adaptive_recognition import AdaptiveSettings, recognize_adaptive
+        from grid_geometry.recognition.global_geometry import GlobalSettings
         from grid_geometry.preprocessing import ImageTransform
         if self.phase is None:
             raise RuntimeError('Load a PhaseGridUNet model first')
@@ -360,9 +360,9 @@ class Pipeline:
     def phase_tiles(self, image, result, settings):
         """Run tiled phase inference and strict global geometry validation."""
         import torch
-        from grid_geometry.phase.models.unet import phase_predictions
-        from grid_geometry.phase.tiles import observe_tiles
-        from grid_geometry.phase.global_geometry import GlobalSettings, recognize_global
+        from grid_geometry.models.unet import phase_predictions
+        from grid_geometry.recognition.tiles import observe_tiles
+        from grid_geometry.recognition.global_geometry import GlobalSettings, recognize_global
         from grid_geometry.preprocessing import ImageTransform
         if self.phase is None:
             raise RuntimeError('Load a PhaseGridUNet model first')

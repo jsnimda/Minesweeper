@@ -1,5 +1,5 @@
-from grid_geometry.phase.diagnostics import failure_selection, representative_selection
-from grid_geometry.phase.reporting import grouped_recognition
+from grid_geometry.evaluation.diagnostics import failure_selection, representative_selection
+from grid_geometry.evaluation.reporting import grouped_recognition
 
 
 def record(name, *, correct=None, accepted=False, complete=True, positive=True):

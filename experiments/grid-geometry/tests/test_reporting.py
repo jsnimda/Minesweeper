@@ -1,7 +1,7 @@
 import torch
 
-from grid_geometry.phase.metrics import TargetMetrics
-from grid_geometry.phase.reporting import fraction, occupancy_matrix, outcome_matrix, recognition_counts
+from grid_geometry.training.metrics import TargetMetrics
+from grid_geometry.evaluation.reporting import fraction, occupancy_matrix, outcome_matrix, recognition_counts
 
 
 def record(positive, complete, local, local_correct, global_accepted, global_correct, global_local):
@@ -53,7 +53,7 @@ def test_occupancy_confusion_uses_mask_and_inclusive_threshold():
 
 def test_single_split_matrix_plot(monkeypatch):
     import matplotlib.pyplot as plt
-    from grid_geometry.phase.reporting import plot_matrices
+    from grid_geometry.evaluation.reporting import plot_matrices
 
     shown = []
     monkeypatch.setattr(plt, 'show', lambda: shown.append(True))

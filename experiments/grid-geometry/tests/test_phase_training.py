@@ -14,10 +14,10 @@ from torch.utils.data import DataLoader
 from grid_geometry.dataset.loader import PhaseDataset
 from grid_geometry.dataset.config_identity import config_fingerprint, GENERATOR_REVISION
 from grid_geometry.representation import REPRESENTATION_ID
-from grid_geometry.phase.evaluate import geometry_record, summarize
-from grid_geometry.phase.metrics import TargetMetrics
-from grid_geometry.phase.train import Config, TrainingDataset, run_epoch, train
-import grid_geometry.phase.train as trainer
+from grid_geometry.evaluation.evaluate import geometry_record, summarize
+from grid_geometry.training.metrics import TargetMetrics
+from grid_geometry.training.train import Config, TrainingDataset, run_epoch, train
+import grid_geometry.training.train as trainer
 
 
 def dataset(root):
@@ -86,7 +86,7 @@ def test_cpu_training_and_resume(tmp_path):
 
 
 def test_global_summary_separates_complete_partial_and_negative():
-    from grid_geometry.phase.evaluate import summarize_global
+    from grid_geometry.evaluation.evaluate import summarize_global
     records = [
         {'positive': True, 'complete': True, 'global': {'accepted': True, 'correct': True, 'rows_correct': True, 'columns_correct': True}},
         {'positive': True, 'complete': False, 'global': {'accepted': False, 'correct': None}},
@@ -463,9 +463,9 @@ def test_summary_resume_recovery_and_legacy_performance(tmp_path, monkeypatch):
 
 
 def test_architecture_selection_and_checkpoint_reconstruction():
-    from grid_geometry.phase.models.factory import create_model, load_checkpoint_model
-    from grid_geometry.phase.models.unet import BASELINE_MODEL_ID, REPRESENTATION_ID, PhaseGridUNet
-    from grid_geometry.phase.models.axial import PhaseGridUNetAxial
+    from grid_geometry.models.factory import create_model, load_checkpoint_model
+    from grid_geometry.models.unet import BASELINE_MODEL_ID, REPRESENTATION_ID, PhaseGridUNet
+    from grid_geometry.models.axial import PhaseGridUNetAxial
 
     assert type(create_model()) is PhaseGridUNet
     assert type(create_model('PhaseGridUNetAxial')) is PhaseGridUNetAxial
@@ -507,7 +507,7 @@ def test_resume_legacy_v1_without_architecture_fields(tmp_path, monkeypatch):
 
 def test_v2_training_resume_and_dataset_fingerprint(tmp_path, monkeypatch):
     from dataclasses import replace
-    from grid_geometry.phase.models.factory import load_checkpoint_model
+    from grid_geometry.models.factory import load_checkpoint_model
     root = tmp_path / 'data'; root.mkdir(); dataset(root)
     path = root / 'config.json'
     data = json.loads(path.read_text())
@@ -534,9 +534,9 @@ def test_v2_training_resume_and_dataset_fingerprint(tmp_path, monkeypatch):
 
 def test_v2_evaluation_uses_saved_architecture(tmp_path, monkeypatch):
     import importlib
-    from grid_geometry.phase.models.factory import create_model
-    from grid_geometry.phase.models.unet import REPRESENTATION_ID
-    evaluator = importlib.import_module('grid_geometry.phase.evaluate')
+    from grid_geometry.models.factory import create_model
+    from grid_geometry.models.unet import REPRESENTATION_ID
+    evaluator = importlib.import_module('grid_geometry.evaluation.evaluate')
     root = tmp_path / 'data'; root.mkdir(); dataset(root)
     config_path = root / 'config.json'
     model = create_model('PhaseGridUNetAxial', {'max_relative_distance': 2})

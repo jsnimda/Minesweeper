@@ -4,9 +4,9 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from grid_geometry.phase.adaptive_recognition import AdaptiveResult
-from grid_geometry.phase.adaptive_search import SearchResult, SearchTrial, SourceLattice
-from grid_geometry.phase.observation_planning import prepare_observations, observation_from_prepared
+from grid_geometry.recognition.adaptive_recognition import AdaptiveResult
+from grid_geometry.recognition.adaptive_search import SearchResult, SearchTrial, SourceLattice
+from grid_geometry.recognition.observation_planning import prepare_observations, observation_from_prepared
 from recognition_lab.explorer import explorer_items
 from recognition_lab.inspector import inspector_sections
 from recognition_lab.provenance import geometry_setting_labels, stage_mismatches, GeometryProvenance

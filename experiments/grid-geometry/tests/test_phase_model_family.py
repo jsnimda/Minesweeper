@@ -4,12 +4,12 @@ import pytest
 import torch
 from torch import nn
 
-from grid_geometry.phase.models.axial import AxialContext, PhaseGridUNetAxial
-from grid_geometry.phase.models.dilated import DilatedContext, PhaseGridUNetDilated
-from grid_geometry.phase.models.directional import DirectionalHead, PhaseGridUNetDirectional
-from grid_geometry.phase.models.factory import architecture_spec, create_model, load_checkpoint_model
-from grid_geometry.phase.models.lattice import PhaseGridUNetLattice
-from grid_geometry.phase.models.unet import PhaseGridUNet, REPRESENTATION_ID
+from grid_geometry.models.axial import AxialContext, PhaseGridUNetAxial
+from grid_geometry.models.dilated import DilatedContext, PhaseGridUNetDilated
+from grid_geometry.models.directional import DirectionalHead, PhaseGridUNetDirectional
+from grid_geometry.models.factory import architecture_spec, create_model, load_checkpoint_model
+from grid_geometry.models.lattice import PhaseGridUNetLattice
+from grid_geometry.models.unet import PhaseGridUNet, REPRESENTATION_ID
 
 
 CASES = [

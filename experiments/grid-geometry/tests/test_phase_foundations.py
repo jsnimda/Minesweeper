@@ -3,10 +3,11 @@ import numpy as np
 import pytest
 import torch
 
-from grid_geometry.phase import PhaseGeometry, PhaseGridUNet, phase_predictions, phase_targets
-from grid_geometry.phase.decoder import directional_signal, frequency_candidates
-from grid_geometry.phase.loss import phase_loss
-from grid_geometry.phase.models.unet import load_phase_weights
+from grid_geometry.dataset.targets import PhaseGeometry, phase_targets
+from grid_geometry.models.unet import PhaseGridUNet, phase_predictions
+from grid_geometry.recognition.decoder import directional_signal, frequency_candidates
+from grid_geometry.training.loss import phase_loss
+from grid_geometry.models.unet import load_phase_weights
 
 
 def test_model_shape_count_and_activation():

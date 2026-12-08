@@ -4,8 +4,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from grid_geometry.phase.decoder import AxisExtent, DecodeResult, FrequencyCandidate, GridHypothesis
-from grid_geometry.phase.tiles import TileObservation
+from grid_geometry.recognition.decoder import AxisExtent, DecodeResult, FrequencyCandidate, GridHypothesis
+from grid_geometry.recognition.tiles import TileObservation
 from recognition_lab.frequency_diagnostics import (candidate_rows, profile, profile_markers, resolve_frequency,
                                                     sample_value)
 from recognition_lab.recognition_state import RecognitionSelection
