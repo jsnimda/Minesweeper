@@ -10,6 +10,7 @@ from PIL import Image
 
 from grid_geometry.dataset import source
 from grid_geometry.dataset.sampling_config import GeometrySamplingConfig
+from grid_geometry.sampling import ObservationPolicy
 from synthetic_scenes.sampling.policy import SamplingPolicy
 from synthetic_scenes import preparation
 
@@ -20,54 +21,74 @@ def capture_parameters(factor):
 
 
 def test_config_defaults_round_trip_and_copies():
-    policy = SamplingPolicy()
-    modes = {'desktop': 80, 'game': 20}
+    policy = GeometrySamplingConfig().policy
+    original_policy = policy.to_dict()
+    modes = deepcopy(ObservationPolicy().source_mode_weights)
     budget = {'max_dimension': 4096, 'max_pixels': 12_000_000}
-    config = GeometrySamplingConfig(policy=policy, scene_mode=modes, standalone_image_budget=budget)
-    assert config.negative_fraction == .15
-    assert config.policy.to_dict() == SamplingPolicy().to_dict()
-    assert config.scene_mode == modes and config.standalone_image_budget == budget
-    modes['desktop'] = 0
+    config = GeometrySamplingConfig(policy=policy, observation=ObservationPolicy(source_mode_weights=modes), standalone_image_budget=budget)
+    assert config.observation.negative_probability == .15
+    assert config.policy.to_dict() == original_policy
+    assert config.observation.source_mode_weights == modes and config.standalone_image_budget == budget
+    modes['interior']['desktop'] = 0
     budget['max_pixels'] = 1
     policy.board.board_count_weights.clear()
-    assert config.scene_mode['desktop'] == 80
+    assert config.observation.source_mode_weights['interior']['desktop'] == 20
     assert config.standalone_image_budget['max_pixels'] == 12_000_000
     assert config.policy.board.board_count_weights
     data = json.loads(json.dumps(config.to_dict()))
     restored = GeometrySamplingConfig.from_dict(data)
     assert json.loads(json.dumps(restored.to_dict())) == data
-    data['scene_mode']['desktop'] = 0
-    assert restored.scene_mode['desktop'] == 80
+    data['observation']['source_mode_weights']['interior']['desktop'] = 0
+    assert restored.observation.source_mode_weights['interior']['desktop'] == 20
 
 
-@pytest.mark.parametrize('kwargs', [
-    {'policy': {}}, {'scene_mode': {}}, {'scene_mode': {'game': 0}},
-    {'scene_mode': {'grid': 1}}, {'scene_mode': {'game': True}},
-    {'negative_fraction': float('nan')}, {'negative_fraction': -0.1},
-    {'negative_fraction': 1.1}, {'negative_fraction': True},
-    {'standalone_image_budget': None}, {'standalone_image_budget': {'max_dimension': 1}},
-    {'standalone_image_budget': {'max_dimension': True, 'max_pixels': 1}},
-    {'standalone_image_budget': {'max_dimension': 1, 'max_pixels': 0}},
+@pytest.mark.parametrize("kwargs", [
+    {"policy": {}},
+    {"observation": {}},
+    {"standalone_image_budget": None},
+    {"standalone_image_budget": {"max_dimension": 1}},
+    {"standalone_image_budget": {"max_dimension": True, "max_pixels": 1}},
+    {"standalone_image_budget": {"max_dimension": 1, "max_pixels": 0}},
 ])
 def test_invalid_config(kwargs):
     with pytest.raises(ValueError):
         GeometrySamplingConfig(**kwargs)
 
 
-@pytest.mark.parametrize('objective,count', [('positive', 1), ('negative', 0), ('hard_negative', 0)])
+@pytest.mark.parametrize("objective,count", [("positive", 1), ("negative", 0), ("hard_negative", 0)])
 def test_effective_policy_preserves_custom_settings(objective, count):
-    base = SamplingPolicy()
-    board = replace(base.board, portrait_probability=.7, board_count_weights={2: 1},
-                    cell_size_distribution={'custom': {'weight': 1, 'range': (19, 25)}})
-    policy = replace(base, board=board, capture=replace(base.capture, resize_probability=.25, resize_range=(.8, 1.2)))
+    base = GeometrySamplingConfig().policy
+    board = replace(
+        base.board,
+        portrait_probability=0.7,
+        board_count_weights={
+            2: 1,
+        },
+        cell_size_distribution={
+            "custom": {
+                "weight": 1,
+                "range": (19, 25),
+            },
+        },
+    )
+    policy = replace(
+        base,
+        board=board,
+        game_ui=replace(base.game_ui, game_zoom_weights={
+            1.25: 1,
+        }),
+        capture=replace(base.capture, resize_range=(0.8, 1.2)),
+    )
     config = GeometrySamplingConfig(policy=policy)
     before = config.policy.to_dict()
     effective = source.effective_source_policy(config, objective)
-    assert effective.board.board_count_weights == {count: 1}
     expected = deepcopy(before)
-    expected['board']['board_count_weights'] = [[count, 1]]
+    expected["board"]["board_count_weights"] = [[count, 1]]
     assert effective.to_dict() == expected
+    assert effective.board.cell_size_distribution["custom"]["range"] == (19, 25)
+    assert effective.game_ui.game_zoom_weights[1.25] == 1
     assert config.policy.to_dict() == before
+
 
 
 def _install_fakes(monkeypatch):
@@ -80,10 +101,10 @@ def _install_fakes(monkeypatch):
         request = {'mode': mode, 'windows': [{'type': 'minesweeper', 'content': game}] * count,
                    'screen': {'width': 1200, 'height': 800, 'scale': 1},
                    'desktop': {}, 'layout_seed': 3}
-        return {'scene': request, 'capture': capture_parameters(.5), 'metadata': {'games': ['sampled'] * count}}
+        return {'scene': request, 'capture': capture_parameters(1.), 'metadata': {'games': ['sampled'] * count}}
     def fit(game, mode, budget, minimum):
         calls.append(('fit', mode, deepcopy(budget), minimum))
-        game['appearance']['cell_size'] = 20
+        assert game['appearance']['cell_size'] == minimum == 30
     def plan(games, size, desktop, seed, scale, **kwargs):
         calls.append(('plan', len(games), size))
         return {index: {'cell_size': game['appearance']['cell_size']} for index, game in games}
@@ -95,10 +116,10 @@ def _install_fakes(monkeypatch):
         calls.append(('augment', kwargs))
         result = deepcopy(annotations)
         for board in result['boards']:
-            board['boxes']['grid'] = [1, 2, 4, 5]
-        result['augmentations'] = [{'actual_scale': (.5, .5)}]
-        result['size'] = (50, 40)
-        return SimpleNamespace(size=(50, 40)), result
+            board['boxes']['grid'] = [2, 4, 8, 10]
+        result['augmentations'] = [{'actual_scale': (1., 1.)}]
+        result['size'] = (100, 80)
+        return SimpleNamespace(size=(100, 80)), result
     monkeypatch.setattr(source, 'sample_scene', sample)
     monkeypatch.setattr(preparation, 'fit_standalone', fit)
     monkeypatch.setattr(preparation, 'measure_content', lambda *args, **kwargs: (100, 80))
@@ -109,33 +130,35 @@ def _install_fakes(monkeypatch):
 
 
 @pytest.mark.parametrize('objective,modes,expected', [
-    ('positive', {'game': 1}, 'game'), ('positive', {'desktop': 1}, 'desktop'),
-    ('negative', {'game': 1}, 'desktop'),
+    ('interior', {'game': 1}, 'game'), ('boundary', {'desktop': 1}, 'desktop'),
+    ('interior', {'grid': 1}, 'grid'), ('negative', {'game': 1}, 'desktop'),
 ])
 def test_source_generation(monkeypatch, objective, modes, expected):
     calls = _install_fakes(monkeypatch)
-    config = GeometrySamplingConfig(scene_mode=modes)
+    weights = deepcopy(ObservationPolicy().source_mode_weights)
+    weights["interior"] = modes
+    weights["boundary"] = modes
+    config = GeometrySamplingConfig(observation=ObservationPolicy(source_mode_weights=weights))
     image, annotations, provenance = source.generate_source(
         random.Random(2), split='val', config=config, objective=objective)
-    assert calls[0] == ('sample', expected, {1 if objective == 'positive' else 0: 1}, 'val')
+    assert calls[0] == ('sample', expected, {1 if objective in ('boundary', 'interior') else 0: 1}, 'val')
     assert sum(call[0] == 'augment' for call in calls) == 1
-    assert calls[-1] == ('augment', capture_parameters(.5))
+    assert calls[-1] == ('augment', capture_parameters(1.))
     assert 'wallpaper_assets' not in next(call for call in calls if call[0] == 'render')[2]
-    assert image.size == provenance['captured_size'] == (50, 40)
+    assert image.size == provenance['captured_size'] == (100, 80)
     assert provenance['native_size'] == (100, 80)
-    assert provenance['sampling']['games'] == (['sampled'] if objective == 'positive' else [])
-    assert provenance['capture_transform']['actual_scale'] == (.5, .5)
-    if expected == 'game':
-        assert next(call for call in calls if call[0] == 'fit')[3] == min(
-            item['range'][0] for item in config.policy.board.cell_size_distribution.values())
+    assert provenance['sampling']['games'] == (['sampled'] if objective in ('boundary', 'interior') else [])
+    assert provenance['capture_transform']['actual_scale'] == (1., 1.)
+    if expected in ('game', 'grid'):
+        assert next(call for call in calls if call[0] == 'fit')[3] == 30
         assert provenance['requested_scene']['windows'][0]['content']['appearance']['cell_size'] == 30
-        assert provenance['fitted_scene']['windows'][0]['content']['appearance']['cell_size'] == 20
+        assert provenance['fitted_scene']['windows'][0]['content']['appearance']['cell_size'] == 30
     else:
         assert next(call for call in calls if call[0] == 'plan')[2] == (1200, 800)
-    if objective == 'positive':
+    if objective in ('boundary', 'interior'):
         assert provenance['board_ids'] == ['board-1']
         assert provenance['native_annotations']['boards'][0]['boxes']['grid'] == [2, 4, 8, 10]
-        assert annotations['boards'][0]['boxes']['grid'] == [1, 2, 4, 5]
+        assert annotations['boards'][0]['boxes']['grid'] == [2, 4, 8, 10]
     else:
         assert provenance['board_ids'] == []
 
@@ -145,7 +168,7 @@ def test_explicit_rng_is_deterministic(monkeypatch):
     config = GeometrySamplingConfig()
     def generate():
         image, annotations, provenance = source.generate_source(
-            random.Random(73), split='train', config=config, objective='positive')
+            random.Random(73), split='train', config=config, objective='interior')
         return image.size, annotations, provenance
     assert generate() == generate()
 
@@ -161,7 +184,7 @@ def test_invalid_objective():
     ([{'type': 'browser', 'seed': 12}, {'type': 'sudoku', 'seed': 11}], 'already_front'),
 ])
 def test_hard_negative_source_selects_and_places_application(monkeypatch, windows, modification):
-    policy = SamplingPolicy()
+    policy = GeometrySamplingConfig().policy
     policy = replace(policy, desktop=replace(policy.desktop, application_type_weights={'sudoku': 5, 'browser': 9}))
     config = GeometrySamplingConfig(policy=policy)
     original = deepcopy(windows)
@@ -170,7 +193,7 @@ def test_hard_negative_source_selects_and_places_application(monkeypatch, window
         assert mode == 'desktop' and policy.board.board_count_weights == {0: 1}
         return {'scene': {'mode': mode, 'windows': deepcopy(original), 'screen': {'width': 100, 'height': 80, 'scale': 1},
                           'desktop': {'shell': 'taskbar', 'style': 'modern'}, 'layout_seed': 1},
-                'capture': capture_parameters(.5), 'metadata': {'capture': 'sampled'}}
+                'capture': capture_parameters(1.), 'metadata': {'capture': 'sampled'}}
     def render(request, **kwargs):
         calls.append(deepcopy(request))
         return (SimpleNamespace(size=(100, 80)),
@@ -243,26 +266,25 @@ def test_ordinary_negative_preserves_sampled_applications(monkeypatch, windows):
 
 
 def test_negative_objective_choice_is_equal_weight_and_deterministic():
-    class CaptureChoice:
-        def choices(self, keys, weights, k):
-            assert keys == ['hard_negative', 'negative'] and weights == [1, 1] and k == 1
-            return [keys[0]]
-    assert source.choose_negative_objective(CaptureChoice()) == 'hard_negative'
+    from grid_geometry.sampling.selection import select_observation
+
+    policy = replace(ObservationPolicy(), negative_probability=1)
     first, second = random.Random(12), random.Random(12)
-    assert [source.choose_negative_objective(first) for _ in range(10)] == [
-        source.choose_negative_objective(second) for _ in range(10)]
+    choices = [select_observation(first, policy) for _ in range(100)]
+    assert choices == [select_observation(second, policy) for _ in range(100)]
+    assert {item["objective"] for item in choices} == {"negative", "hard_negative"}
 
 
 def test_source_forwards_attempt_local_preparation(monkeypatch):
     calls = _install_fakes(monkeypatch)
     logical = object()
-    plan = {0: {'index': 0, 'box': (1, 2, 30, 40), 'cell_size': 20}}
+    plan = {0: {'index': 0, 'box': (1, 2, 30, 40), 'cell_size': 30}}
     def prepare(games, size, desktop, seed, scale, *, prepared_games):
         prepared_games[games[0][0]] = logical
         return plan
     monkeypatch.setattr(preparation, 'plan_game_windows', prepare)
     source.generate_source(random.Random(2), split='val',
-                           config=GeometrySamplingConfig(scene_mode={'desktop': 1}), objective='positive')
+                           config=GeometrySamplingConfig(observation=replace(ObservationPolicy(), source_mode_weights={**ObservationPolicy().source_mode_weights, 'interior': {'desktop': 1}})), objective='interior')
     options = next(call[2] for call in calls if call[0] == 'render')
     assert options['generated_games'] == {0: logical}
     assert options['window_plan'] is plan

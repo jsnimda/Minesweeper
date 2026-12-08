@@ -32,17 +32,22 @@ def validate_saved_dataset(root):
                           "status": "complete"}.items():
         if metadata.get(key) != expected:
             raise ValueError(f"Dataset {key}: expected {expected!r}, got {metadata.get(key)!r}")
+    # Dataset validation remains usable without the generation-only package.
     from copy import deepcopy
-    policy = metadata['sampling']['policy']
-    for name, count in (('effective_positive_policy', 1), ('effective_negative_policy', 0)):
+    policy = metadata["sampling"]["policy"]
+    capture = policy["capture"]
+    if capture["resize_probability"] != 0.0:
+        raise ValueError("geometry generation requires capture resize_probability=0.0")
+    supported = {"NEAREST", "BILINEAR", "BICUBIC", "LANCZOS"}
+    if any(weight > 0 and method not in supported for method, weight in capture["resampling_weights"].items()):
+        raise ValueError("unsupported geometry observation resampling")
+    for name, count in (("effective_positive_policy", 1), ("effective_negative_policy", 0)):
         expected = deepcopy(policy)
-        expected['board']['board_count_weights'] = [[count, 1]]
+        expected["board"]["board_count_weights"] = [[count, 1]]
         if metadata.get(name) != expected:
-            raise ValueError(f'invalid {name}')
-    if tuple(metadata.get('input_size', ())) != (384, 384):
-        raise ValueError('invalid inference input_size')
-    if metadata['inference_preprocessing']['input_size'] != metadata['input_size']:
-        raise ValueError('inconsistent inference input_size')
+            raise ValueError(f"invalid {name}")
+    if tuple(metadata.get("input_size", ())) != (384, 384):
+        raise ValueError("invalid input_size")
     return metadata
 
 
@@ -110,14 +115,15 @@ def validate_dataset(root):
 def _validate_record(record, config):
     from .targets import PhaseGeometry
     objective = record.get('objective')
-    if objective not in ('positive', 'negative', 'hard_negative'):
+    if objective not in ('boundary', 'interior', 'negative', 'hard_negative'):
         raise ValueError('invalid sample objective')
     if record.get('category') != objective:
         raise ValueError('objective and category disagree')
     board_id, geometry = record.get('board_id'), record.get('geometry')
-    if (objective == 'positive') != (isinstance(board_id, str) and bool(board_id) and geometry is not None):
+    positive = objective in ('boundary', 'interior')
+    if positive != (isinstance(board_id, str) and bool(board_id) and geometry is not None):
         raise ValueError('objective, board identity and geometry disagree')
-    if objective != 'positive' and (board_id is not None or geometry is not None or record.get('board_dimensions') is not None):
+    if not positive and (board_id is not None or geometry is not None or record.get('board_dimensions') is not None):
         raise ValueError('negative sample has board geometry')
     if tuple(record.get('final_size', ())) != tuple(config['input_size']):
         raise ValueError('invalid final sample size')
@@ -141,23 +147,88 @@ def _validate_record(record, config):
     if (not isinstance(scale, list) or len(scale) != 2 or
             any(type(v) not in (int, float) or not math.isfinite(v) or v <= 0 for v in scale)):
         raise ValueError('invalid preprocessing scales')
-    if objective == 'positive':
-        settings = config['inference_preprocessing']
-        valid_scales = [settings['initial_scale'] * settings['scale_multiplier'] ** i
-                        for i in range(settings['max_scale_trials'])]
-    else:
-        valid_scales = [item[0] for item in config['inference_preprocessing']['negative_scale_weights']]
-    if preprocessing.get('nominal_scale') not in valid_scales:
-        raise ValueError('invalid nominal preprocessing scale')
-    if objective != 'positive' and source['scene_mode'] != 'desktop':
+    nominal = preprocessing.get("nominal_scale")
+    if (type(nominal) not in (int, float) or not math.isfinite(nominal)
+            or any(not math.isclose(nominal, value, rel_tol=1e-9, abs_tol=1e-9) for value in scale)):
+        raise ValueError("invalid nominal preprocessing scale")
+    intent = record.get("observation_intent", {})
+    if intent.get("objective") != objective:
+        raise ValueError("observation objective disagrees with intent")
+    crop = preprocessing.get("source_crop")
+    if (not isinstance(crop, list) or len(crop) != 4
+            or any(type(v) not in (int, float) or not math.isfinite(v) for v in crop)
+            or crop[0] >= crop[2] or crop[1] >= crop[3]):
+        raise ValueError("invalid source crop")
+    for actual, extent, pixels in zip(scale, (crop[2] - crop[0], crop[3] - crop[1]), config["input_size"]):
+        if not math.isclose(actual * extent, pixels, rel_tol=1e-9, abs_tol=1e-9):
+            raise ValueError("crop transform disagrees with scale")
+    if preprocessing.get("interpolation") not in ("NEAREST", "BILINEAR", "BICUBIC", "LANCZOS"):
+        raise ValueError("invalid interpolation")
+    radii = {
+        "NEAREST": 0.0,
+        "BILINEAR": 1.0,
+        "BICUBIC": 2.0,
+        "LANCZOS": 3.0,
+    }
+    radius = radii[preprocessing["interpolation"]]
+    expected_known = []
+    for start, length, factor, count in zip(crop[:2], source["captured_size"], scale, config["input_size"]):
+        margin = radius * max(1.0, 1.0 / factor)
+        lower = max(0, math.ceil((margin - start) * factor - 0.5))
+        upper = min(count, math.ceil((length - margin - start) * factor - 0.5))
+        expected_known.append((lower, upper))
+    if record["known_box"] != [expected_known[0][0], expected_known[1][0],
+                                expected_known[0][1], expected_known[1][1]]:
+        raise ValueError("known_box disagrees with crop and interpolation support")
+    band = intent.get("pitch_band")
+    pitch = intent.get("desired_pitch" if positive else "reference_pitch")
+    if (not isinstance(band, list) or len(band) != 2
+            or any(type(v) not in (int, float) or not math.isfinite(v) for v in band)
+            or type(pitch) not in (int, float) or not math.isfinite(pitch)
+            or not band[0] <= pitch <= band[1]):
+        raise ValueError("invalid selected pitch")
+    if not positive:
+        reference = intent.get("reference_cell_size")
+        if type(reference) is not int or not 12 <= reference <= 64:
+            raise ValueError("invalid reference cell size")
+        if not math.isclose(scale[0], pitch / reference, rel_tol=1e-9, abs_tol=1e-9):
+            raise ValueError("negative scale disagrees with reference")
+    objective_key = "negative" if not positive else objective
+    weights = config["sampling"]["observation"]["source_mode_weights"][objective_key]
+    if weights.get(source["scene_mode"], 0) <= 0:
+        raise ValueError("source mode disagrees with objective policy")
+    if not positive and source['scene_mode'] != 'desktop':
         raise ValueError('negative source must be desktop')
-    if objective == 'hard_negative' and not source.get('designated_application'):
-        raise ValueError('hard negative lacks designated application')
-    if objective == 'positive':
+    if objective == "hard_negative":
+        application = source.get("designated_application")
+        if not application:
+            raise ValueError("hard negative lacks designated application")
+        bounds = application.get("captured_visible_bounds")
+        if (not isinstance(bounds, list) or len(bounds) != 4
+                or any(type(value) not in (int, float) or not math.isfinite(value) for value in bounds)
+                or bounds[2] - bounds[0] < 16 or bounds[3] - bounds[1] < 16):
+            raise ValueError("invalid designated application bounds")
+        known = record["known_box"]
+        source_known = (crop[0] + known[0] / scale[0], crop[1] + known[1] / scale[1],
+                        crop[0] + known[2] / scale[0], crop[1] + known[3] / scale[1])
+        overlaps = (max(0.0, min(bounds[2], source_known[2]) - max(bounds[0], source_known[0])),
+                    max(0.0, min(bounds[3], source_known[3]) - max(bounds[1], source_known[1])))
+        ratio = config["sampling"]["observation"]["hard_negative_min_overlap_ratio"]
+        extents = (min(crop[2] - crop[0], bounds[2] - bounds[0]),
+                   min(crop[3] - crop[1], bounds[3] - bounds[1]))
+        if any(overlap + 1e-9 < ratio * extent for overlap, extent in zip(overlaps, extents)):
+            raise ValueError("insufficient hard-negative application overlap")
+        saved_overlap = preprocessing.get("visible_application_overlap")
+        if (not isinstance(saved_overlap, list) or len(saved_overlap) != 2
+                or any(not math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-9)
+                       for a, b in zip(overlaps, saved_overlap))):
+            raise ValueError("hard-negative overlap metadata disagrees")
+    if positive:
         g = PhaseGeometry(**geometry)
-        bounds = config['inference_preprocessing']
-        if not all(bounds['min_pitch'] <= p <= bounds['max_pitch'] for p in (g.pitch_x, g.pitch_y)):
-            raise ValueError('unsupported effective pitch')
+        if objective == 'boundary' and preprocessing.get('anchor_side') not in ('left', 'right', 'top', 'bottom'):
+            raise ValueError('boundary objective lacks anchor')
+        if objective == 'interior' and preprocessing.get('anchor_side') is not None:
+            raise ValueError('interior objective has anchor')
         dims = record.get('board_dimensions')
         if not isinstance(dims, list) or len(dims) != 2 or any(type(n) is not int or n < 1 for n in dims):
             raise ValueError('invalid board dimensions')
@@ -168,6 +239,42 @@ def _validate_record(record, config):
         if any(not math.isclose(record.get('effective_pitch_' + axis, 0), value, rel_tol=1e-9, abs_tol=1e-9)
                for axis, value in (('x', g.pitch_x), ('y', g.pitch_y))):
             raise ValueError('effective pitches disagree with geometry')
+        native = PhaseGeometry(**preprocessing["captured_geometry"])
+        if not math.isclose(scale[0], pitch / native.pitch_x, rel_tol=1e-9, abs_tol=1e-9):
+            raise ValueError("positive scale disagrees with desired pitch")
+        expected_geometry = native.transformed(scale[0], scale[1], -crop[0] * scale[0], -crop[1] * scale[1])
+        for actual, expected in zip(
+            (g.origin_x, g.origin_y, g.pitch_x, g.pitch_y, *g.visible_box),
+            (expected_geometry.origin_x, expected_geometry.origin_y, expected_geometry.pitch_x,
+             expected_geometry.pitch_y, *expected_geometry.visible_box),
+        ):
+            if not math.isclose(actual, expected, rel_tol=1e-9, abs_tol=1e-9):
+                raise ValueError("transformed geometry disagrees with crop")
+        kl, kt, kr, kb = record["known_box"]
+        left, top, right, bottom = g.visible_box
+        periods = (max(0.0, min(right, kr) - max(left, kl)) / g.pitch_x,
+                   max(0.0, min(bottom, kb) - max(top, kt)) / g.pitch_y)
+        minimum = config["sampling"]["observation"]["min_interior_periods"]
+        if min(periods) + 1e-9 < minimum:
+            raise ValueError("insufficient visible grid periods")
+        if any(not math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-9)
+               for a, b in zip(periods, preprocessing["visible_periods"])):
+            raise ValueError("visible periods disagree with geometry")
+        if objective == "boundary":
+            anchor = preprocessing["anchor_side"]
+            position = {"left": left / 384, "right": right / 384,
+                        "top": top / 384, "bottom": bottom / 384}[anchor]
+            exterior = {"left": (left - kl) / g.pitch_x, "right": (kr - right) / g.pitch_x,
+                        "top": (top - kt) / g.pitch_y, "bottom": (kb - bottom) / g.pitch_y}[anchor]
+            policy = config["sampling"]["observation"]
+            free_extent = periods[1] * g.pitch_y if anchor in ("left", "right") else periods[0] * g.pitch_x
+            if free_extent + 1e-9 < policy["min_free_axis_fraction"] * 384:
+                raise ValueError("insufficient free-axis extent")
+            if (not policy["boundary_position_range"][0] <= position <= policy["boundary_position_range"][1]
+                    or exterior + 1e-9 < policy["min_exterior_periods"]
+                    or not math.isclose(position, preprocessing["anchor_position"], abs_tol=1e-9)
+                    or not math.isclose(exterior, preprocessing["anchor_exterior_periods"], abs_tol=1e-9)):
+                raise ValueError("invalid boundary anchor evidence")
     actual_fractions = sample_fractions(tuple(config["input_size"]), PhaseGeometry(**geometry) if geometry else None, record["known_box"])
     for key, expected in actual_fractions.items():
         value = record.get(key)

@@ -1,6 +1,5 @@
 """Generate a captured source screenshot for a geometry objective."""
 from copy import deepcopy
-from dataclasses import replace
 
 from synthetic_scenes.augmentation import augment_scene
 from synthetic_scenes.desktop_rendering.screenshot import _work_area
@@ -10,27 +9,21 @@ from synthetic_scenes.sampling.scene import sample_scene
 from synthetic_scenes.sampling.utils import choose
 
 from .sampling_config import GeometrySamplingConfig
-
-HARD_NEGATIVE_APPLICATIONS = ('spreadsheet', 'sudoku', 'other_puzzle')
-
-
-def choose_negative_objective(rng):
-    """Choose the conditional negative objective once per example."""
-    return choose(rng, {'negative': 1, 'hard_negative': 1})
-
+from ..sampling.selection import select_source_mode
+from ..sampling.source_policy import geometry_source_policy
+from ..sampling.constants import HARD_NEGATIVE_APPLICATIONS
 
 def effective_source_policy(config, objective):
-    """Override only board count; keep the supplied shared distributions."""
+    """Apply geometry source overrides to a copy of the shared policy."""
     if not isinstance(config, GeometrySamplingConfig):
         raise ValueError('config must be a GeometrySamplingConfig')
     if objective not in ('positive', 'negative', 'hard_negative'):
         raise ValueError('objective must be positive, negative or hard_negative')
-    count = 1 if objective == 'positive' else 0
-    return replace(config.policy, board=replace(config.policy.board, board_count_weights={count: 1}))
+    return geometry_source_policy(config.policy, positive=objective == "positive")
 
 
-def _designate_application(rng, request, policy):
-    weights = {name: policy.desktop.application_type_weights.get(name, 0) for name in HARD_NEGATIVE_APPLICATIONS}
+def _designate_application(rng, request, policy, applications=HARD_NEGATIVE_APPLICATIONS):
+    weights = {name: policy.desktop.application_type_weights.get(name, 0) for name in applications}
     if not any(weights.values()):
         raise ValueError('hard negative is infeasible: no supported application has positive weight')
     kind = choose(rng, weights)
@@ -68,21 +61,48 @@ def generate_source(rng, *, split, config, objective):
 
     Placement errors propagate so the caller can decide whether to retry.
     """
-    policy = effective_source_policy(config, objective)
-    mode = choose(rng, config.scene_mode) if objective == 'positive' else 'desktop'
-    sampled = sample_scene(rng, mode=mode, policy=policy, split=split)
+    positive = objective in ("boundary", "interior")
+    policy = effective_source_policy(config, "positive" if positive else objective)
+    mode = select_source_mode(rng, config.observation, objective)
+    try:
+        sampled = sample_scene(rng, mode=mode, policy=policy, split=split)
+    except SourceRejected as exc:
+        exc.scene_mode = mode
+        raise
     request = sampled['scene']
     requested = deepcopy(request)
-    designated = _designate_application(rng, request, policy) if objective == 'hard_negative' else None
+    designated = _designate_application(rng, request, policy, config.observation.hard_negative_applications) if objective == "hard_negative" else None
     games = [(index, window['content']) for index, window in enumerate(request['windows'])
              if window['type'] == 'minesweeper']
-    if len(games) != (1 if objective == 'positive' else 0):
+    if len(games) != (1 if positive else 0):
         raise ValueError('sampled scene does not match the source objective')
-    minimum = min(item['range'][0] for item in policy.board.cell_size_distribution.values())
-    prepared = prepare_scene(request, capture_parameters=sampled['capture'],
-                             minimum_cell_size=policy.board.min_effective_cell_size,
-                             minimum_fit_size=minimum, native_budget=config.standalone_image_budget)
-    image, resolved, annotations = render_prepared(prepared, details=('scene',))
+    sampled_games = [deepcopy(game) for _, game in games]
+    sampled_size = games[0][1]["appearance"]["cell_size"] if games else None
+    try:
+        prepared = prepare_scene(
+            request,
+            capture_parameters=sampled["capture"],
+            minimum_cell_size=policy.board.min_effective_cell_size,
+            minimum_fit_size=sampled_size or 12,
+            native_budget=config.standalone_image_budget,
+        )
+        if games:
+            fitted_size = (prepared.window_plan[games[0][0]]["cell_size"] if mode == "desktop"
+                           else games[0][1]["appearance"]["cell_size"])
+            if fitted_size != sampled_size:
+                raise SourceRejected("sampled cell size does not fit source", reason="source_fit")
+    except SourceRejected as exc:
+        exc.scene_mode = mode
+        exc.sampled_games = sampled_games
+        exc.interpolation = sampled["capture"]["resampling"].name
+        raise
+    try:
+        image, resolved, annotations = render_prepared(prepared, details=("scene",))
+    except SourceRejected as exc:
+        exc.scene_mode = mode
+        exc.sampled_games = sampled_games
+        exc.interpolation = sampled["capture"]["resampling"].name
+        raise
     native_size = image.size
     native_annotations = deepcopy(annotations)
     image, annotations = augment_scene(image, annotations, **sampled['capture'])
@@ -94,6 +114,13 @@ def generate_source(rng, *, split, config, objective):
                   'capture_transform': deepcopy(annotations['augmentations'][-1]),
                   'board_ids': [board['board_id'] for board in annotations['boards']]}
     if designated is not None:
-        provenance['designated_application'] = _application_bounds(
-            designated, request, resolved, native_size, provenance['capture_transform']['actual_scale'])
+        try:
+            provenance["designated_application"] = _application_bounds(
+                designated, request, resolved, native_size, provenance["capture_transform"]["actual_scale"]
+            )
+        except SourceRejected as exc:
+            exc.scene_mode = mode
+            exc.sampled_games = sampled_games
+            exc.interpolation = sampled["capture"]["resampling"].name
+            raise
     return image, annotations, provenance

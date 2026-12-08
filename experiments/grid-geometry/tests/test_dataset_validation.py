@@ -10,24 +10,28 @@ import pytest
 
 from grid_geometry.dataset.config_identity import GENERATOR_REVISION, config_fingerprint
 from grid_geometry.dataset.sampling_config import GenerationConfig
+from grid_geometry.dataset.source import effective_source_policy
 from grid_geometry.dataset.validation import validate_saved_dataset, validate_training_dataset
 
 
 @pytest.fixture
 def dataset(tmp_path):
     settings = GenerationConfig(train=1, val=1, test=1, seed=42).to_dict()
-    policy = settings['sampling']['policy']
-    positive = deepcopy(policy)
-    positive['board']['board_count_weights'] = [[1, 1]]
-    negative = deepcopy(policy)
-    negative['board']['board_count_weights'] = [[0, 1]]
-    config = dict(**settings, experiment='grid-geometry', generator='phase-grid-v1', generator_revision=GENERATOR_REVISION,
-                  status='complete', input_size=[384, 384], representation_id='directional-phase-occupancy-boundary-v1',
-                  effective_positive_policy=positive,
-                  effective_negative_policy=negative,
-                  inference_preprocessing={'input_size': [384, 384], 'initial_scale': 1.,
-                      'scale_multiplier': .5, 'max_scale_trials': 3, 'min_pitch': 4, 'max_pitch': 128,
-                      'negative_scale_weights': [[1., 80], [.5, 20]]})
+    sampling = GenerationConfig.from_dict(settings).sampling
+    positive = effective_source_policy(sampling, "positive").to_dict()
+    negative = effective_source_policy(sampling, "negative").to_dict()
+    config = dict(
+        **settings,
+        experiment="grid-geometry",
+        generator="phase-grid-v1",
+        generator_revision=GENERATOR_REVISION,
+        status="complete",
+        input_size=[384, 384],
+        representation_id="directional-phase-occupancy-boundary-v1",
+        effective_positive_policy=positive,
+        effective_negative_policy=negative,
+    )
+    config = json.loads(json.dumps(config))
     config['config_sha256'] = config_fingerprint(config)
     (tmp_path / 'config.json').write_text(json.dumps(config))
     records = []
@@ -39,22 +43,39 @@ def dataset(tmp_path):
                       attempt=0, attempt_seed=f'42:{split}:0:0:scene', selection_seed=f'42:{split}:0:0:selection',
                       retries={}, source={'scene_mode': 'desktop', 'native_size': [384, 384],
                                           'captured_size': [384, 384]},
-                      preprocessing={'objective': 'negative', 'actual_scale': [1., 1.], 'nominal_scale': 1.},
+                      preprocessing={"objective": "negative", "actual_scale": [1., 1.], "nominal_scale": 1.,
+                                     "source_crop": [0, 0, 384, 384], "interpolation": "NEAREST"},
+                      observation_intent={"objective": "negative", "pitch_band": [16., 24.],
+                                          "reference_pitch": 20., "reference_cell_size": 20},
                       grid_occupancy_fraction=0., grid_coverage_fraction=None, phase_supervision_fraction=None)
         if split == 'train':
             geometry = {'origin_x': -20., 'origin_y': -20., 'pitch_x': 16., 'pitch_y': 16.,
                         'visible_box': [-20., -20., 404., 404.]}
-            record.update(objective='positive', category='positive', board_id='board-a',
+            record.update(objective='interior', category='interior', board_id='board-a',
                           board_dimensions=[24, 24], geometry=geometry, effective_pitch_x=16.,
                           effective_pitch_y=16., grid_occupancy_fraction=1., grid_coverage_fraction=1.,
                           phase_supervision_fraction=1.)
-            record['preprocessing'].update(objective='positive', requested_crop=[0, 0, 384, 384],
-                                           selected_tile_box=[0, 0, 384, 384])
+            record["preprocessing"].update(
+                objective="interior",
+                anchor_side=None,
+                captured_geometry=geometry,
+                visible_periods=[24., 24.],
+            )
+            record["observation_intent"] = {
+                "objective": "interior",
+                "pitch_band": [16., 24.],
+                "desired_pitch": 16.,
+            }
             record['source']['native_board'] = {'board_id': 'board-a', 'rows': 24, 'columns': 24}
         elif split == 'val':
             record.update(objective='hard_negative', category='hard_negative')
             record['preprocessing']['objective'] = 'hard_negative'
-            record['source']['designated_application'] = {'type': 'fixture'}
+            record['observation_intent']['objective'] = 'hard_negative'
+            record["source"]["designated_application"] = {
+                "type": "fixture",
+                "captured_visible_bounds": [10, 10, 200, 200],
+            }
+            record["preprocessing"]["visible_application_overlap"] = [190, 190]
         records.append(record)
         Image.new('RGB', (384, 384)).save(directory / '000000.png')
         (directory / '000000.json').write_text(json.dumps(record))
@@ -100,12 +121,12 @@ def blocked(name, *args, **kwargs):
     return original(name, *args, **kwargs)
 builtins.__import__ = blocked
 from grid_geometry.dataset.validation import validate_saved_dataset
-assert validate_saved_dataset(sys.argv[1])['generator_revision'] == 9
+assert validate_saved_dataset(sys.argv[1])['generator_revision'] == 10
 """
     subprocess.run([sys.executable, '-c', script, str(dataset)], check=True)
 
 
-@pytest.mark.parametrize('revision', [1, 2, 3, 4, 5, 6, 8, 99])
+@pytest.mark.parametrize('revision', [1, 2, 3, 4, 5, 6, 8, 9, 99])
 def test_unsupported_revision_rejected(dataset, revision):
     path = dataset / 'config.json'
     config = json.loads(path.read_text())
@@ -287,3 +308,43 @@ def test_unexpectedly_empty_split_fails_integrity(dataset):
         path.unlink()
     with pytest.raises(ValueError, match='sample count'):
         validate_dataset(dataset)
+
+
+def test_saved_policy_validation_respects_custom_distributions(dataset):
+    path = dataset / "config.json"
+    config = json.loads(path.read_text())
+    for policy in (
+        config["sampling"]["policy"],
+        config["effective_positive_policy"],
+        config["effective_negative_policy"],
+    ):
+        policy["board"]["cell_size_distribution"] = {
+            "custom": {
+                "weight": 1,
+                "range": [19, 25],
+            },
+        }
+        policy["game_ui"]["game_zoom_weights"] = [[1.25, 1]]
+        policy["desktop"]["resolution_category_weights"] = {
+            "full_hd": 1,
+        }
+    config["config_sha256"] = config_fingerprint(config)
+    path.write_text(json.dumps(config))
+    validated = validate_saved_dataset(dataset)
+    assert validated["effective_positive_policy"]["board"]["cell_size_distribution"]["custom"]["range"] == [19, 25]
+    assert validated["effective_negative_policy"]["game_ui"]["game_zoom_weights"] == [[1.25, 1]]
+
+
+def test_saved_policy_validation_rejects_independent_resize(dataset):
+    path = dataset / "config.json"
+    config = json.loads(path.read_text())
+    for policy in (
+        config["sampling"]["policy"],
+        config["effective_positive_policy"],
+        config["effective_negative_policy"],
+    ):
+        policy["capture"]["resize_probability"] = 0.5
+    config["config_sha256"] = config_fingerprint(config)
+    path.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="resize_probability"):
+        validate_saved_dataset(dataset)

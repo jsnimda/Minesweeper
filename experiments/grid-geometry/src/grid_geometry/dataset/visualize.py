@@ -1,79 +1,166 @@
-"""Visualize saved phase-grid samples and their supervision."""
+"""Select and visualize representative revision-10 observations."""
 import random
+
 import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
 import numpy as np
+
 from grid_geometry.dataset.loader import PhaseDataset
 
-def visualize_samples(records, positives, destination, seed=42):
-    rng = random.Random(seed)
-    selected = {}
-    def choose(label, record):
-        if record is None:
-            print(f"Unavailable: {label}")
-        else:
+
+OBJECTIVES = ("boundary", "interior", "negative", "hard_negative")
+
+
+def select_representative_samples(records, seed=42):
+    """Select diagnostic observations from metadata without loading images."""
+    ordered = list(records)
+    random.Random(seed).shuffle(ordered)
+    result = {}
+    for objective in OBJECTIVES:
+        candidates = [record for record in ordered if record.get("objective") == objective]
+        selected = {}
+        unavailable = []
+
+        def choose(label, predicate):
+            record = next((item for item in candidates if predicate(item)), None)
+            if record is None:
+                unavailable.append(label)
+                return
             key = (record["split"], record["sample_id"])
-            selected.setdefault(key, {"record": record, "reasons": []})["reasons"].append(label)
+            selected.setdefault(key, {
+                "record": record,
+                "reasons": [],
+            })["reasons"].append(label)
 
-    def first(predicate):
-        return next((r for r in records if predicate(r)), None)
+        choose("representative", lambda item: True)
+        if objective == "boundary":
+            for side in ("left", "right", "top", "bottom"):
+                choose(f"{side} anchor", lambda item, side=side: item["preprocessing"].get("anchor_side") == side)
+        if objective == "interior":
+            choose("no physical boundary", lambda item: not any(item["preprocessing"].get("visible_sides", {}).values()))
+            choose("physical boundaries visible", lambda item: any(item["preprocessing"].get("visible_sides", {}).values()))
+            choose("all physical boundaries visible", lambda item: all(
+                item["preprocessing"].get("visible_sides", {}).get(side, False)
+                for side in ("left", "right", "top", "bottom")
+            ))
+        positives = [item for item in candidates if item.get("effective_pitch_x") is not None]
+        if positives:
+            for label, item in (("small effective pitch", min(positives, key=lambda item: item["effective_pitch_x"])),
+                                ("large effective pitch", max(positives, key=lambda item: item["effective_pitch_x"]))):
+                choose(label, lambda record, item=item: record is item)
+        choose("upscaling", lambda item: item["preprocessing"]["actual_scale"][0] > 1.0)
+        choose("downscaling", lambda item: item["preprocessing"]["actual_scale"][0] < 1.0)
+        def has_padding(item):
+            left, top, right, bottom = item["preprocessing"]["source_crop"]
+            width, height = item["source"]["captured_size"]
+            return left < 0 or top < 0 or right > width or bottom > height
 
-    def extreme(label, source, key, maximum=False):
-        values = [r for r in source if key(r) is not None]
-        choose(label, (max if maximum else min)(values, key=key) if values else None)
+        choose("padding", has_padding)
+        result[objective] = {
+            "samples": list(selected.values()),
+            "unavailable": unavailable,
+        }
+    return result
 
-    for r in rng.sample(records, min(2, len(records))): choose("random", r)
-    for category in ("positive", "negative", "hard_negative"):
-        choose(category, first(lambda r: r.get("category") == category))
-    extreme("small pitch", positives, lambda r: r.get("effective_pitch_x"))
-    extreme("large pitch", positives, lambda r: r.get("effective_pitch_x"), maximum=True)
-    extreme("low grid coverage", positives, lambda r: r.get("grid_coverage_fraction"))
-    choose("downsampling", first(lambda r: (r.get("preprocessing") or {}).get("nominal_scale", 1) < 1))
-    choose("truncated board", first(lambda r: any((r.get("preprocessing") or {}).get("truncated_sides", {}).values())))
 
+def observation_metadata(record):
+    """Format saved intent, geometry and capture information for a diagnostic."""
+    source = record.get("source") or {}
+    native = source.get("native_board") or {}
+    requested = source.get("requested_game") or {}
+    preprocessing = record.get("preprocessing") or {}
+    intent = record.get("observation_intent") or {}
+    cell_size = requested.get("appearance", {}).get("cell_size", native.get("requested_cell_size"))
+    pieces = [
+        f"{record['split']}/{record['sample_id']}",
+        f"objective={record.get('objective')}",
+        f"source={source.get('scene_mode')}",
+        f"scale={preprocessing.get('actual_scale')}",
+        f"interpolation={preprocessing.get('interpolation')}",
+        f"known={record.get('known_pixel_fraction', 0):.1%}",
+    ]
+    if record.get("geometry") is not None:
+        pieces.extend((
+            f"native cell={cell_size}",
+            f"desired pitch={intent.get('desired_pitch')}",
+            f"actual pitch=({record.get('effective_pitch_x')}, {record.get('effective_pitch_y')})",
+            f"visible periods={preprocessing.get('visible_periods')}",
+            f"anchor={preprocessing.get('anchor_side')}",
+        ))
+    else:
+        app = source.get("designated_application") or {}
+        pieces.extend((
+            f"application={app.get('type')}",
+            f"reference cell={intent.get('reference_cell_size')}",
+            f"reference pitch={intent.get('reference_pitch')}",
+        ))
+    return " | ".join(pieces)
+
+
+def visualize_samples(records, destination):
+    """Render selected metadata entries, generating targets only for those entries."""
     datasets = {}
-    for item in selected.values():
-        r = item["record"]
-        split = r["split"]
-        if split not in datasets: datasets[split] = PhaseDataset(destination, split)
+    for item in records:
+        record = item["record"]
+        split = record["split"]
+        if split not in datasets:
+            datasets[split] = PhaseDataset(destination, split)
         dataset = datasets[split]
-        sample = dataset.load_sample(dataset.names.index(r["sample_id"]))
-        targets = sample.targets.numpy()
-        mask = sample.phase_mask.numpy()
-        fig, axes = plt.subplots(3, 4, figsize=(16, 12), constrained_layout=True)
-        axes = axes.ravel()
-        axes[0].imshow(sample.image.permute(1, 2, 0), extent=(0, dataset.size[0], dataset.size[1], 0))
-        axes[0].set_title(", ".join(item["reasons"]) + " / RGB", fontsize=9)
-        geometry = r.get("geometry")
-        if geometry:
-            w, h = dataset.size
-            ox, oy, px, py = geometry["origin_x"], geometry["origin_y"], geometry["pitch_x"], geometry["pitch_y"]
-            rows, columns = r["board_dimensions"]
-            left, right = max(0, ox), min(w, ox + columns * px)
-            top, bottom = max(0, oy), min(h, oy + rows * py)
-            if left < right and top < bottom:
-                for x in ox + np.arange(columns + 1) * px:
-                    if 0 <= x <= w: axes[0].plot([x, x], [top, bottom], color="yellow", lw=.5)
-                for y in oy + np.arange(rows + 1) * py:
-                    if 0 <= y <= h: axes[0].plot([left, right], [y, y], color="yellow", lw=.5)
+        sample = dataset.load_sample(dataset.names.index(record["sample_id"]))
+        geometry = record.get("geometry")
+        if geometry is None:
+            fig, axis = plt.subplots(figsize=(7, 7), constrained_layout=True)
+            axes = [axis]
+        else:
+            fig, grid = plt.subplots(2, 4, figsize=(16, 9), constrained_layout=True)
+            axes = list(grid.ravel())
+        axis = axes[0]
+        width, height = dataset.size
+        axis.imshow(sample.image.permute(1, 2, 0), extent=(0, width, height, 0))
+        left, top, right, bottom = record["known_box"]
+        axis.add_patch(Rectangle((left, top), right - left, bottom - top, fill=False,
+                                 edgecolor="lime", linewidth=1.5, linestyle=":"))
+        legend = [Line2D([0], [0], color="lime", linestyle=":", label="known region")]
+        if geometry is not None:
+            ox, oy = geometry["origin_x"], geometry["origin_y"]
+            px, py = geometry["pitch_x"], geometry["pitch_y"]
             vl, vt, vr, vb = geometry["visible_box"]
-            axes[0].add_patch(Rectangle((vl, vt), vr-vl, vb-vt, fill=False, edgecolor="cyan", lw=1.2, linestyle="--"))
-            axes[0].set_xlim(0, w); axes[0].set_ylim(h, 0)
-        for i, title in enumerate(("X cosine", "X sine", "Y cosine", "Y sine")):
-            axes[i+1].imshow(np.ma.masked_where(~mask, targets[i]), cmap="coolwarm", vmin=-1, vmax=1)
-            axes[i+1].set_title(title)
-        for i, title in enumerate(("Pixel coverage", "Left boundary", "Right boundary", "Top boundary", "Bottom boundary"), start=4):
-            axes[i + 1].imshow(targets[i], cmap="gray", vmin=0, vmax=1)
-            axes[i + 1].set_title(title)
-        axes[10].imshow(mask, cmap="gray", vmin=0, vmax=1)
-        axes[10].set_title("Phase supervision mask")
-        axes[11].imshow(sample.occupancy_mask, cmap="gray", vmin=0, vmax=1)
-        axes[11].set_title("Known-pixel supervision mask")
-        for ax in axes: ax.axis("off")
-        pitch = (r.get("effective_pitch_x"), r.get("effective_pitch_y"))
-        details = f" | pitch=({pitch[0]:.2f}, {pitch[1]:.2f})" if all(v is not None for v in pitch) else ""
-        coverage = r.get("grid_coverage_fraction")
-        if coverage is not None: details += f" | coverage={coverage:.1%}"
-        style = ((r.get('source') or {}).get('native_board') or {}).get('style', r.get('style'))
-        fig.suptitle(f"{split}/{r['sample_id']} | {r.get('category')} | {style}{details}", fontsize=10)
+            rows, columns = record["board_dimensions"]
+            for x in ox + np.arange(columns + 1) * px:
+                axis.plot((x, x), (vt, vb), color="yellow", linewidth=0.5)
+            for y in oy + np.arange(rows + 1) * py:
+                axis.plot((vl, vr), (y, y), color="yellow", linewidth=0.5)
+            axis.add_patch(Rectangle((vl, vt), vr - vl, vb - vt, fill=False,
+                                     edgecolor="cyan", linewidth=1.5, linestyle="--"))
+            legend.extend((
+                Line2D([0], [0], color="yellow", linewidth=0.5, label="lattice"),
+                Line2D([0], [0], color="cyan", linestyle="--", label="physical board"),
+            ))
+            anchor = record["preprocessing"].get("anchor_side")
+            if anchor:
+                coordinates = {
+                    "left": ((vl, vl), (vt, vb)),
+                    "right": ((vr, vr), (vt, vb)),
+                    "top": ((vl, vr), (vt, vt)),
+                    "bottom": ((vl, vr), (vb, vb)),
+                }
+                axis.plot(*coordinates[anchor], color="magenta", linewidth=2)
+                legend.append(Line2D([0], [0], color="magenta", label="anchor boundary"))
+            targets = sample.targets.numpy()
+            for index, title in ((4, "Occupancy"), (5, "Left boundary"), (6, "Right boundary"),
+                                 (7, "Top boundary"), (8, "Bottom boundary")):
+                axes[index - 3].imshow(targets[index], cmap="gray", vmin=0, vmax=1)
+                axes[index - 3].set_title(title)
+            axes[6].imshow(sample.phase_mask.numpy(), cmap="gray", vmin=0, vmax=1)
+            axes[6].set_title("Phase supervision")
+            axes[7].imshow(sample.occupancy_mask.numpy(), cmap="gray", vmin=0, vmax=1)
+            axes[7].set_title("Known supervision")
+        axis.set_xlim(0, width)
+        axis.set_ylim(height, 0)
+        axis.set_title(", ".join(item["reasons"]))
+        axis.legend(handles=legend, loc="lower right", fontsize=7)
+        for panel in axes:
+            panel.axis("off")
+        fig.suptitle(observation_metadata(record), fontsize=9, wrap=True)
         plt.show()

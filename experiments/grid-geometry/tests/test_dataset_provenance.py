@@ -12,10 +12,10 @@ import pytest
 
 
 @pytest.mark.parametrize('format_name,revision,valid', [
-    ('phase-grid-v1', 9, True),
+    ('phase-grid-v1', 10, True),
     (None, 7, False), ('other', 7, False), ('phase-grid-v1', None, False),
     ('phase-grid-v1', 0, False), ('phase-grid-v1', True, False),
-    *[('phase-grid-v1', revision, False) for revision in (1, 2, 3, 4, 5, 6, 7, 8)],
+    *[('phase-grid-v1', revision, False) for revision in (1, 2, 3, 4, 5, 6, 7, 8, 9)],
 ])
 def test_dataset_format_and_revision(tmp_path, format_name, revision, valid):
     from grid_geometry.dataset.loader import PhaseDataset

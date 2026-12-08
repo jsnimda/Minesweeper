@@ -1,67 +1,123 @@
-"""Geometry source preflight and worker retry accounting."""
+"""Geometry source preflight preserves sampled native cell sizes."""
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 from PIL import Image
 
 from grid_geometry.dataset import generator, source
 from grid_geometry.dataset.sampling_config import GenerationConfig, GeometrySamplingConfig
-from synthetic_scenes.sampling.policy import SamplingPolicy
-from synthetic_scenes import preparation
+from grid_geometry.sampling import ObservationPolicy
 
 
 class ReachedRender(Exception):
     pass
 
 
-def install_scene(monkeypatch):
+def install_scene(monkeypatch, fitted_size):
     calls = []
+
     def sample(rng, *, mode, policy, split):
         calls.append(mode)
-        request = {'mode': 'desktop', 'screen': {'width': 100, 'height': 100, 'scale': 1},
-                   'desktop': {}, 'layout_seed': 1,
-                   'windows': [{'type': 'minesweeper', 'content': {
-                       'rows': 8, 'columns': 8, 'appearance': {'cell_size': 16, 'zoom': 1}}}]}
-        return {'scene': request, 'capture': {'resize_factor': .25, 'resampling': Image.Resampling.LANCZOS,
-                            'blur': 0., 'brightness': 1., 'contrast': 1., 'jpeg_quality': None}, 'metadata': {}}
-    def plan(games, size, desktop, seed, scale, **kwargs):
-        return {0: {'cell_size': 16}}
+        request = {
+            "mode": mode,
+            "screen": {
+                "width": 100,
+                "height": 100,
+                "scale": 1,
+            },
+            "desktop": {},
+            "layout_seed": 1,
+            "windows": [{
+                "type": "minesweeper",
+                "content": {
+                    "rows": 8,
+                    "columns": 9,
+                    "appearance": {
+                        "cell_size": 16,
+                        "zoom": 1,
+                    },
+                },
+            }],
+        }
+        return {
+            "scene": request,
+            "capture": {
+                "resize_factor": 1.0,
+                "resampling": Image.Resampling.LANCZOS,
+                "blur": 0.0,
+                "brightness": 1.0,
+                "contrast": 1.0,
+                "jpeg_quality": None,
+            },
+            "metadata": {},
+        }
+
+    def prepare(request, **kwargs):
+        assert request["windows"][0]["content"]["rows"] == 8
+        assert request["windows"][0]["content"]["columns"] == 9
+        assert kwargs["minimum_fit_size"] == 16
+        return SimpleNamespace(window_plan={
+            0: {
+                "cell_size": fitted_size,
+            },
+        })
+
     def render(*args, **kwargs):
         raise ReachedRender
-    monkeypatch.setattr(source, 'sample_scene', sample)
-    monkeypatch.setattr(preparation, 'plan_game_windows', plan)
-    monkeypatch.setattr(source, 'render_prepared', render)
+
+    monkeypatch.setattr(source, "sample_scene", sample)
+    monkeypatch.setattr(source, "prepare_scene", prepare)
+    monkeypatch.setattr(source, "render_prepared", render)
     return calls
 
 
-def settings(minimum):
-    policy = SamplingPolicy()
-    policy = replace(policy, board=replace(policy.board, min_effective_cell_size=minimum))
-    sampling = GeometrySamplingConfig(policy=policy, scene_mode={'desktop': 1}, negative_fraction=0)
-    return GenerationConfig(sampling=sampling, max_attempts=3)
+def settings():
+    observation = ObservationPolicy()
+    weights = observation.source_mode_weights
+    weights["interior"] = {
+        "desktop": 1,
+    }
+    weights["boundary"] = {
+        "desktop": 1,
+    }
+    observation = replace(observation, negative_probability=0, source_mode_weights=weights)
+    return GenerationConfig(sampling=GeometrySamplingConfig(observation=observation), max_attempts=3)
 
 
 def task(tmp_path):
-    excluded = tmp_path / 'excluded.json'
-    excluded.write_text('[]')
-    return {'root': str(tmp_path), 'split': 'train', 'index': 0, 'excluded_path': str(excluded)}
+    excluded = tmp_path / "excluded.json"
+    excluded.write_text("[]")
+    return {
+        "root": str(tmp_path),
+        "split": "train",
+        "index": 0,
+        "excluded_path": str(excluded),
+    }
 
 
-def test_rejection_is_bounded_and_reported_separately(monkeypatch, tmp_path):
-    calls = install_scene(monkeypatch)
+def test_fitted_cell_size_reduction_is_rejected_before_render(monkeypatch, tmp_path):
+    calls = install_scene(monkeypatch, fitted_size=15)
     attempts = generator.AttemptCounters()
-    monkeypatch.setattr(generator, 'AttemptCounters', lambda: attempts)
-    with pytest.raises(RuntimeError, match='after 3 attempts') as error:
-        generator._generate_one(task(tmp_path), config=settings(8))
-    assert calls == ['desktop'] * 3
+    monkeypatch.setattr(generator, "AttemptCounters", lambda: attempts)
+    with pytest.raises(RuntimeError, match="after 3 attempts") as error:
+        generator._generate_one(task(tmp_path), config=settings())
+    assert calls == ["desktop"] * 3
     assert isinstance(error.value.__cause__, source.SourceRejected)
-    assert error.value.__cause__.reason == 'effective_cell_size'
-    assert attempts.result()['rejection_reasons'] == {'effective_cell_size': 3}
-    assert attempts.result()['rejected'] == 3
+    assert error.value.__cause__.reason == "source_fit"
+    assert error.value.__cause__.sampled_games[0]["appearance"]["cell_size"] == 16
+    summary = attempts.result()
+    assert summary["rejection_reasons"] == {
+        "source_fit": 3,
+    }
+    assert summary["by"]["source_mode"]["desktop"]["attempted"] == 3
+    assert summary["by"]["interpolation"]["LANCZOS"]["attempted"] == 3
+    assert summary["boards_by_containing_attempt_outcome"]["rows"]["8"]["attempted"] == 3
+    assert summary["boards_by_containing_attempt_outcome"]["sampled_cell_size"]["12-19"]["attempted"] == 3
 
 
-def test_disabled_constraint_reaches_render(monkeypatch, tmp_path):
-    calls = install_scene(monkeypatch)
+def test_unchanged_fitting_reaches_render(monkeypatch, tmp_path):
+    calls = install_scene(monkeypatch, fitted_size=16)
     with pytest.raises(ReachedRender):
-        generator._generate_one(task(tmp_path), config=settings(None))
-    assert calls == ['desktop']
+        generator._generate_one(task(tmp_path), config=settings())
+    assert calls == ["desktop"]

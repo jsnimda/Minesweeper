@@ -2,9 +2,6 @@
 from dataclasses import asdict
 import math
 
-from ..recognition.adaptive_recognition import AdaptiveSettings
-from ..recognition.decoder import DecoderSettings
-from ..recognition.observation_planning import known_rectangle, prepare_observations
 from .targets import PhaseGeometry
 from synthetic_scenes.source_rejection import SourceRejected
 
@@ -38,6 +35,10 @@ def preprocess_positive(image, annotations, provenance, rng):
     Raises ValueError when the source has no supported scale or eligible tile.
     The caller is responsible for retrying with an independent screenshot.
     """
+    from ..recognition.adaptive_recognition import AdaptiveSettings
+    from ..recognition.decoder import DecoderSettings
+    from ..recognition.observation_planning import known_rectangle, prepare_observations
+
     geometry = captured_geometry(annotations, provenance)
     left, top, right, bottom = geometry.visible_box
     if left < 0 or top < 0 or right > image.width or bottom > image.height:

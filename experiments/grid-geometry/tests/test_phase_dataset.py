@@ -9,13 +9,13 @@ from PIL import Image
 import pytest
 
 from grid_geometry.dataset.loader import PhaseDataset, inspect_dataset
-from grid_geometry.dataset.config_identity import config_fingerprint
+from grid_geometry.dataset.config_identity import GENERATOR_REVISION, config_fingerprint
 from grid_geometry.dataset.generator import GenerationConfig, generate_dataset
 from grid_geometry.dataset.targets import PhaseGeometry
 
 
 def _write_dataset(root):
-    config = {'status': 'complete', 'generator': 'phase-grid-v1', 'generator_revision': 9, 'input_size': [32, 32], 'boundary_width_ratio': .25, 'boundary_min_width': 2., 'representation_id': 'directional-phase-occupancy-boundary-v1',
+    config = {'status': 'complete', 'generator': 'phase-grid-v1', 'generator_revision': GENERATOR_REVISION, 'input_size': [32, 32], 'boundary_width_ratio': .25, 'boundary_min_width': 2., 'representation_id': 'directional-phase-occupancy-boundary-v1',
               'train': 2, 'val': 0, 'test': 0}
     config["config_sha256"] = config_fingerprint(config)
     root.mkdir()

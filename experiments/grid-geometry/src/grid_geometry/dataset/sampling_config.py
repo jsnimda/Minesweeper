@@ -1,45 +1,51 @@
 """Defaults and validation for phase dataset generation."""
 from dataclasses import dataclass, field, fields
 from copy import deepcopy
-import math
 
 from synthetic_scenes.generation_config import (DEFAULT_SEED, DEFAULT_WORKERS, DEFAULT_PNG_COMPRESSION,
     DEFAULT_PROGRESS, default_image_budget, validate_counts_and_seed, validate_workers_and_attempts,
     validate_generation_png, validate_progress, validate_image_budget)
 from synthetic_scenes.sampling.policy import SamplingPolicy
-from synthetic_scenes.sampling.utils import validate_weights
+from ..sampling import ObservationPolicy
+from ..sampling.source_policy import default_geometry_source_policy
 
 from .targets import validate_boundary_parameters
 
 @dataclass(frozen=True)
 class GeometrySamplingConfig:
-    """Shared screenshot sampling policy and geometry source objectives."""
-    policy: SamplingPolicy = field(default_factory=SamplingPolicy)
-    scene_mode: dict = field(default_factory=lambda: {'desktop': 80, 'game': 20})
-    negative_fraction: float = .15
+    """Shared scene policy and controlled observation policy."""
+    policy: SamplingPolicy = field(default_factory=default_geometry_source_policy)
+    observation: ObservationPolicy = field(default_factory=ObservationPolicy)
     standalone_image_budget: dict = field(default_factory=default_image_budget)
 
     def __post_init__(self):
         if not isinstance(self.policy, SamplingPolicy):
-            raise ValueError('policy must be a SamplingPolicy')
-        for name in ('policy', 'scene_mode', 'standalone_image_budget'):
+            raise ValueError("policy must be a SamplingPolicy")
+        if self.policy.capture.resize_probability != 0.0:
+            raise ValueError("geometry generation requires capture resize_probability=0.0")
+        supported = {"NEAREST", "BILINEAR", "BICUBIC", "LANCZOS"}
+        if any(weight > 0 and method not in supported
+               for method, weight in self.policy.capture.resampling_weights.items()):
+            raise ValueError("geometry observation resampling supports NEAREST, BILINEAR, BICUBIC and LANCZOS")
+        if not isinstance(self.observation, ObservationPolicy):
+            raise ValueError("observation must be an ObservationPolicy")
+        for name in ("policy", "observation", "standalone_image_budget"):
             object.__setattr__(self, name, deepcopy(getattr(self, name)))
-        validate_weights(self.scene_mode, {'desktop', 'game'}, 'scene_mode')
-        if (type(self.negative_fraction) not in (int, float)
-                or not math.isfinite(self.negative_fraction) or not 0 <= self.negative_fraction <= 1):
-            raise ValueError('negative_fraction must be between zero and one')
         validate_image_budget(self.standalone_image_budget)
 
     def to_dict(self):
-        return {'policy': self.policy.to_dict(), 'scene_mode': deepcopy(self.scene_mode),
-                'negative_fraction': self.negative_fraction,
-                'standalone_image_budget': deepcopy(self.standalone_image_budget)}
+        return {
+            "policy": self.policy.to_dict(),
+            "observation": self.observation.to_dict(),
+            "standalone_image_budget": deepcopy(self.standalone_image_budget),
+        }
 
     @classmethod
     def from_dict(cls, data):
-        data = deepcopy(data)
-        data['policy'] = SamplingPolicy.from_dict(data['policy'])
-        return cls(**data)
+        values = deepcopy(data)
+        values["policy"] = SamplingPolicy.from_dict(values["policy"])
+        values["observation"] = ObservationPolicy.from_dict(values["observation"])
+        return cls(**values)
 
 
 @dataclass(frozen=True)

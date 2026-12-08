@@ -57,7 +57,7 @@ def load_evaluated_metadata(root, split, records):
 def crop_category(metadata):
     """Use recorded crop category or the saved truncation flags in newer samples."""
     category = metadata.get("category")
-    if category != "positive":
+    if category not in ("positive", "boundary", "interior"):
         return category
     sides = (metadata.get("preprocessing") or {}).get("truncated_sides")
     if not isinstance(sides, dict) or set(sides) != {"left", "right", "top", "bottom"}:

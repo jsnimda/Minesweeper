@@ -1,4 +1,4 @@
-"""Export one inference-aligned geometry observation per independent source."""
+"""Export controlled geometry observations from independent sources."""
 from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
@@ -11,16 +11,16 @@ from synthetic_scenes.generation import (excluded_boards, export_directory, inde
                                          worker_pool, write_json, write_jsonl_record)
 from synthetic_scenes.provenance import run_provenance
 from synthetic_scenes.png_encoding import export_png
+from synthetic_scenes.dataset_statistics import BINS
 
-from ..recognition.adaptive_recognition import AdaptiveSettings
-from ..recognition.decoder import DecoderSettings
+from ..sampling.selection import select_observation
 from .config_identity import GENERATOR_REVISION, config_fingerprint
-from .negative_preprocessing import preprocess_negative
-from .positive_preprocessing import preprocess_positive, rendered_geometry
+from .observation import INPUT_SIZE, preprocess_observation
+from .positive_preprocessing import rendered_geometry
 from .sampling_config import GenerationConfig
-from .source import choose_negative_objective, effective_source_policy, generate_source
+from .source import effective_source_policy, generate_source
 from synthetic_scenes.source_rejection import SourceRejected
-from .statistics import AcceptedStatistics
+from .statistics import AcceptedStatistics, attempt_conditionals, configured_distributions
 from .targets import sample_fractions
 from ..representation import REPRESENTATION_ID
 
@@ -30,8 +30,9 @@ def _generate_one(task, *, config):
     sample_id = f'{index:06d}'
     selection_seed = sample_attempt_seed(config.seed, split, index, 0, 'selection')
     selection = random.Random(selection_seed)
-    objective = (choose_negative_objective(selection) if selection.random() < config.sampling.negative_fraction
-                 else 'positive')
+    intent = select_observation(selection, config.sampling.observation)
+    objective = intent["objective"]
+    positive = objective in ("boundary", "interior")
     excluded = excluded_boards(task['excluded_path'])
     retries = Counter()
     attempts = AttemptCounters()
@@ -39,33 +40,52 @@ def _generate_one(task, *, config):
     for attempt in range(config.max_attempts):
         attempt_seed = sample_attempt_seed(config.seed, split, index, attempt, 'scene')
         rng = random.Random(attempt_seed)
-        fields = {'objective_type': objective, 'source_mode': None}
+        fields = {
+            "objective_type": objective,
+            "source_mode": None,
+            "objective_source_mode": None,
+            "interpolation": None,
+        }
         boards = []
         try:
             image, annotations, provenance = generate_source(rng, split=split, config=config.sampling,
                 objective=objective)
-            fields['source_mode'] = provenance['scene_mode']
+            fields["source_mode"] = provenance["scene_mode"]
+            fields["objective_source_mode"] = f"{objective}|{provenance['scene_mode']}"
+            capture = provenance.get("capture_parameters", {})
+            method = capture.get("resampling")
+            fields["interpolation"] = getattr(method, "name", None)
             native_boards = provenance['native_annotations']['boards']
             games = [w['content'] for w in provenance['fitted_scene']['windows'] if w['type'] == 'minesweeper']
-            if games:
-                boards = [board_factors(games[0])]
+            requested_games = [w['content'] for w in provenance['requested_scene']['windows'] if w['type'] == 'minesweeper']
+            if requested_games:
+                boards = [board_factors(requested_games[0])]
             if provenance['board_ids'] and provenance['board_ids'][0] in excluded:
                 retries['identity_overlap'] += 1
                 attempts.observe(fields, boards, 'rejected', 'identity_overlap')
                 continue
-            if objective == 'positive':
-                tile, geometry, preprocessing = preprocess_positive(image, annotations, provenance, rng)
-            else:
-                tile, geometry, preprocessing = preprocess_negative(image, annotations, provenance, rng)
+            tile, geometry, preprocessing = preprocess_observation(
+                image, annotations, provenance, rng, intent, config.sampling.observation
+            )
         except SourceRejected as exc:
             last_error = exc
+            fields["source_mode"] = getattr(exc, "scene_mode", fields["source_mode"])
+            if fields["source_mode"] is not None:
+                fields["objective_source_mode"] = f"{objective}|{fields['source_mode']}"
+            fields["interpolation"] = getattr(exc, "interpolation", fields["interpolation"])
+            if hasattr(exc, "sampled_games"):
+                boards = [board_factors(game) for game in exc.sampled_games]
             reason = exc.reason
             retries[reason] += 1
             attempts.observe(fields, boards, 'rejected', reason)
             continue
         attempts.observe(fields, boards, 'accepted')
-        attempts.finish_sample(attempt + 1, {'objective_type': objective,
-                                             'polarity': 'positive' if objective == 'positive' else 'negative'})
+        attempts.finish_sample(attempt + 1, {
+            "objective_type": objective,
+            "polarity": "positive" if positive else "negative",
+            "pitch_bin": str(tuple(intent["pitch_band"])),
+            "desired_pitch": intent.get("desired_pitch"),
+        })
         break
     else:
         raise RuntimeError(f'could not generate {split}/{sample_id} after {config.max_attempts} attempts') from last_error
@@ -90,6 +110,7 @@ def _generate_one(task, *, config):
     known_fraction = preprocessing.pop('known_pixel_fraction')
     record = {'known_box': known_box, 'known_pixel_fraction': known_fraction,
               'sample_id': sample_id, 'split': split, 'objective': objective, 'category': objective,
+              'observation_intent': intent,
               'selection_seed': selection_seed, 'attempt_seed': attempt_seed, 'attempt': attempt,
               'retries': dict(retries), 'board_id': board['board_id'] if board else None,
               'board_dimensions': [board['rows'], board['columns']] if board else None,
@@ -115,15 +136,9 @@ def generate_dataset(destination, config=None):
 
 
 def _export(root, config, *, started):
-    settings = AdaptiveSettings()
-    decoder = DecoderSettings()
-    inference = {'input_size': settings.tile_size, 'overlap': settings.overlap,
-                 'initial_scale': settings.search.initial_scale, 'scale_multiplier': settings.search.scale_multiplier,
-                 'max_scale_trials': settings.search.max_trials, 'min_pitch': decoder.min_pitch,
-                 'max_pitch': decoder.max_pitch, 'negative_scale_weights': [[1., 80], [.5, 20]]}
     metadata = {'generator': 'phase-grid-v1', 'generator_revision': GENERATOR_REVISION,
                 'representation_id': REPRESENTATION_ID, 'experiment': 'grid-geometry', 'dataset_name': root.name, **config.to_dict(),
-                'input_size': settings.tile_size, 'inference_preprocessing': inference,
+                'input_size': INPUT_SIZE,
                 'effective_positive_policy': effective_source_policy(config.sampling, 'positive').to_dict(),
                 'effective_negative_policy': effective_source_policy(config.sampling, 'negative').to_dict(),
                 'provenance': run_provenance(Path(__file__).resolve().parent, 'grid-geometry'), 'status': 'incomplete'}
@@ -169,10 +184,19 @@ def _export(root, config, *, started):
     elapsed = perf_counter() - started
     count = sum(s['samples'] for s in statistics.values())
     attempt_summary = summaries(overall, per_split, ('train', 'val', 'test'), unit='one source attempt for a fixed objective')
-    attempt_summary['conventions'].pop('objective_histograms', None)
+    attempt_summary["conventions"]["objective_histograms"] = {
+        "unit": "one selected objective per successful output sample",
+        "desired_pitch_edges": BINS["pitch"],
+        "pitch_band": "configured selected band; negative bands are reference scaling parameters",
+    }
+    for group, counters in ((attempt_summary["overall"], overall),
+                            *((attempt_summary["splits"][split], per_split[split])
+                              for split in ("train", "val", "test"))):
+        group["conditional_source_mode_by_objective"] = attempt_conditionals(counters)
     for group in (attempt_summary['overall'], *attempt_summary['splits'].values()):
         group['acceptance_rate'] = group['accepted'] / group['attempted'] if group['attempted'] else None
-    result = {'splits': statistics,
+    result = {'configured': configured_distributions(metadata),
+              'splits': statistics,
               'board_identity_overlap': {f'{a}:{b}': len(ids_by_split[a] & ids_by_split[b])
                   for a, b in (('train', 'val'), ('train', 'test'), ('val', 'test'))},
               'accepted': accepted.result({s: getattr(config, s) for s in ('train', 'val', 'test')}),
