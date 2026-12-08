@@ -38,9 +38,9 @@ def select_representative_samples(records, seed=42):
             for side in ("left", "right", "top", "bottom"):
                 choose(f"{side} anchor", lambda item, side=side: item["preprocessing"].get("anchor_side") == side)
         if objective == "interior":
-            choose("no physical boundary", lambda item: not any(item["preprocessing"].get("visible_sides", {}).values()))
-            choose("physical boundaries visible", lambda item: any(item["preprocessing"].get("visible_sides", {}).values()))
-            choose("all physical boundaries visible", lambda item: all(
+            choose("no supervised boundary", lambda item: not any(item["preprocessing"].get("visible_sides", {}).values()))
+            choose("supervised boundaries visible", lambda item: any(item["preprocessing"].get("visible_sides", {}).values()))
+            choose("all supervised boundaries visible", lambda item: all(
                 item["preprocessing"].get("visible_sides", {}).get(side, False)
                 for side in ("left", "right", "top", "bottom")
             ))
@@ -72,20 +72,25 @@ def observation_metadata(record):
     preprocessing = record.get("preprocessing") or {}
     intent = record.get("observation_intent") or {}
     cell_size = requested.get("appearance", {}).get("cell_size", native.get("requested_cell_size"))
+    def formatted(value):
+        if isinstance(value, (tuple, list)):
+            return "(" + ", ".join(formatted(item) for item in value) + ")"
+        return f"{value:.2f}" if isinstance(value, float) else str(value)
+
     pieces = [
         f"{record['split']}/{record['sample_id']}",
         f"objective={record.get('objective')}",
         f"source={source.get('scene_mode')}",
-        f"scale={preprocessing.get('actual_scale')}",
+        f"scale={formatted(preprocessing.get('actual_scale'))}",
         f"interpolation={preprocessing.get('interpolation')}",
         f"known={record.get('known_pixel_fraction', 0):.1%}",
     ]
     if record.get("geometry") is not None:
         pieces.extend((
             f"native cell={cell_size}",
-            f"desired pitch={intent.get('desired_pitch')}",
-            f"actual pitch=({record.get('effective_pitch_x')}, {record.get('effective_pitch_y')})",
-            f"visible periods={preprocessing.get('visible_periods')}",
+            f"desired pitch={formatted(intent.get('desired_pitch'))}",
+            f"actual pitch={formatted((record.get('effective_pitch_x'), record.get('effective_pitch_y')))}",
+            f"visible periods={formatted(preprocessing.get('visible_periods'))}",
             f"anchor={preprocessing.get('anchor_side')}",
         ))
     else:
@@ -93,7 +98,7 @@ def observation_metadata(record):
         pieces.extend((
             f"application={app.get('type')}",
             f"reference cell={intent.get('reference_cell_size')}",
-            f"reference pitch={intent.get('reference_pitch')}",
+            f"reference pitch={formatted(intent.get('reference_pitch'))}",
         ))
     return " | ".join(pieces)
 

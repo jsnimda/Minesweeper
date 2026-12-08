@@ -50,9 +50,9 @@ class GeometrySamplingConfig:
 
 @dataclass(frozen=True)
 class GenerationConfig:
-    train: int = 40
-    val: int = 12
-    test: int = 12
+    train: int = 80
+    val: int = 20
+    test: int = 20
     seed: int = DEFAULT_SEED
     workers: int = DEFAULT_WORKERS
     sampling: GeometrySamplingConfig = field(default_factory=GeometrySamplingConfig)

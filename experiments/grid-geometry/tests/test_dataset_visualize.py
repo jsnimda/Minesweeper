@@ -61,7 +61,7 @@ def test_selects_anchors_and_realized_interior_content_deterministically():
         "left", "right", "top", "bottom",
     }
     reasons = {reason for item in first["interior"]["samples"] for reason in item["reasons"]}
-    assert {"no physical boundary", "all physical boundaries visible", "upscaling", "downscaling"} <= reasons
+    assert {"no supervised boundary", "all supervised boundaries visible", "upscaling", "downscaling"} <= reasons
     assert "representative" in first["negative"]["unavailable"]
 
 
