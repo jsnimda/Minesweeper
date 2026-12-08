@@ -44,8 +44,8 @@ def validate_boundary_parameters(boundary_width_ratio, boundary_min_width):
             raise ValueError(f"{name} must be finite and positive")
 
 
-def known_mask_from_metadata(size, metadata):
-    """Validate and reconstruct a nonempty known rectangle on the model canvas."""
+def validate_known_box(size, metadata):
+    """Validate and return the known rectangle without allocating a mask."""
     width, height = size
     box = metadata.get("known_box")
     if (not isinstance(box, (list, tuple)) or len(box) != 4
@@ -61,6 +61,13 @@ def known_mask_from_metadata(size, metadata):
         raise ValueError("known_pixel_fraction disagrees with known_box")
     if "known_mask" in metadata:
         raise ValueError("dense known_mask metadata is not supported")
+    return left, top, right, bottom
+
+
+def known_mask_from_metadata(size, metadata):
+    """Validate and reconstruct a nonempty known rectangle on the model canvas."""
+    width, height = size
+    left, top, right, bottom = validate_known_box(size, metadata)
     known = np.zeros((height, width), dtype=bool)
     known[top:bottom, left:right] = True
     return known

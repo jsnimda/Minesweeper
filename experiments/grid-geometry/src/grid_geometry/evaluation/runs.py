@@ -8,7 +8,7 @@ import torch
 from grid_geometry.evaluation.evaluate import REPORT_VERSION, evaluate
 from grid_geometry.training.train import dataset_identity
 from grid_geometry.training.device import select_device
-from grid_geometry.dataset.validation import validate_dataset, validate_saved_dataset
+from grid_geometry.dataset.validation import _validate_dataset
 from grid_geometry.models.factory import checkpoint_spec
 from grid_geometry.paths import _directory_name
 
@@ -117,10 +117,7 @@ def load_evaluation_run(runs_dir, run_name, dataset_root, checkpoint="best"):
         raise ValueError("Standalone evaluation requires PhaseGridUNetAxial")
     model = load_checkpoint_model(selected)
     root = Path(dataset_root).resolve()
-    dataset_config = validate_saved_dataset(root)
-    if tuple(dataset_config.get("input_size", ())) != (384, 384):
-        raise ValueError("This workflow requires the model-compatible 384 x 384 input size")
-    verification = validate_dataset(root)
+    verification, dataset_config = _validate_dataset(root)
     if not any(verification["split_counts"][split] for split in ("val", "test")):
         raise ValueError("Evaluation dataset has no nonempty validation or test split")
     return SavedEvaluationRun(directory, last_path, best_path, selected_path, state, selected,

@@ -11,7 +11,7 @@ import pytest
 from grid_geometry.dataset.config_identity import GENERATOR_REVISION, config_fingerprint
 from grid_geometry.dataset.sampling_config import GenerationConfig
 from grid_geometry.dataset.source import effective_source_policy
-from grid_geometry.dataset.validation import validate_saved_dataset, validate_training_dataset
+from grid_geometry.dataset.validation import validate_dataset, validate_saved_dataset, validate_training_dataset
 
 
 @pytest.fixture
@@ -120,8 +120,8 @@ def blocked(name, *args, **kwargs):
         raise AssertionError('generation dependency imported')
     return original(name, *args, **kwargs)
 builtins.__import__ = blocked
-from grid_geometry.dataset.validation import validate_saved_dataset
-assert validate_saved_dataset(sys.argv[1])['generator_revision'] == 10
+from grid_geometry.dataset.validation import validate_dataset
+assert validate_dataset(sys.argv[1])['split_counts']['train'] == 1
 """
     subprocess.run([sys.executable, '-c', script, str(dataset)], check=True)
 
@@ -348,3 +348,50 @@ def test_saved_policy_validation_rejects_independent_resize(dataset):
     path.write_text(json.dumps(config))
     with pytest.raises(ValueError, match="resize_probability"):
         validate_saved_dataset(dataset)
+
+
+def test_ordinary_validation_does_not_construct_dense_samples(dataset, monkeypatch):
+    from grid_geometry.dataset import loader, targets
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("ordinary validation constructed dense data")
+
+    monkeypatch.setattr(loader.PhaseDataset, "__init__", forbidden)
+    monkeypatch.setattr(loader.PhaseDataset, "load_sample", forbidden)
+    monkeypatch.setattr(targets, "phase_targets", forbidden)
+    monkeypatch.setattr(targets, "known_mask_from_metadata", forbidden)
+    assert validate_dataset(dataset) == {
+        "split_counts": {"train": 1, "val": 1, "test": 1},
+        "unique_board_ids": {"train": 1, "val": 0, "test": 0},
+        "board_identity_overlap": {"train:val": 0, "train:test": 0, "val:test": 0},
+    }
+
+
+@pytest.mark.parametrize("format,size", [("JPEG", (384, 384)), ("PNG", (10, 10))])
+def test_validation_rejects_image_header_mismatch(dataset, format, size):
+    Image.new("RGB", size).save(dataset / "train/000000.png", format=format)
+    with pytest.raises(ValueError, match="format or dimensions"):
+        validate_dataset(dataset)
+
+
+def test_validation_rejects_duplicate_manifest_identity(dataset):
+    manifest = dataset / "manifest.jsonl"
+    lines = manifest.read_text().splitlines()
+    manifest.write_text("\n".join(lines + [lines[0]]) + "\n")
+    with pytest.raises(ValueError, match="duplicate identity"):
+        validate_dataset(dataset)
+
+
+@pytest.mark.parametrize("change", [
+    {"known_box": [0, 0, 0, 384]},
+    {"known_pixel_fraction": 0.5},
+    {"known_mask": []},
+])
+def test_validation_rejects_invalid_known_metadata(dataset, change):
+    manifest = dataset / "manifest.jsonl"
+    records = [json.loads(line) for line in manifest.read_text().splitlines()]
+    records[0].update(change)
+    (dataset / "train/000000.json").write_text(json.dumps(records[0]))
+    write_records(dataset, records)
+    with pytest.raises(ValueError, match="known_"):
+        validate_dataset(dataset)

@@ -3,9 +3,10 @@ import json
 import math
 from pathlib import Path
 
+from PIL import Image
+
 from .config_identity import GENERATOR_REVISION, config_fingerprint
-from .loader import inspect_dataset
-from .targets import known_mask_from_metadata, sample_fractions, validate_boundary_parameters
+from .targets import sample_fractions, validate_boundary_parameters, validate_known_box
 from ..representation import REPRESENTATION_ID
 
 SPLITS = ("train", "val", "test")
@@ -53,11 +54,13 @@ def validate_saved_dataset(root):
 
 def validate_dataset(root):
     """Validate a completed dataset, including intentionally empty splits."""
+    verification, _ = _validate_dataset(root)
+    return verification
+
+
+def _validate_dataset(root):
     destination = Path(root)
     metadata = validate_saved_dataset(destination)
-    if tuple(metadata["input_size"]) != (384, 384):
-        raise ValueError("This workflow requires the model-compatible 384 x 384 input size")
-    verification = inspect_dataset(destination)
     statistics = json.loads((destination / "statistics.json").read_text())
     with (destination / "manifest.jsonl").open() as manifest:
         records = [json.loads(line) for line in manifest if line.strip()]
@@ -69,14 +72,60 @@ def validate_dataset(root):
         if value is False:
             raise ValueError(f"Integrity failure: {label}")
 
+    manifest = {}
     for record in records:
-        split, name = record["split"], record["sample_id"]
-        if split not in splits or Path(name).name != name:
+        split, name = record.get("split"), record.get("sample_id")
+        if (split not in splits or not isinstance(name, str) or not name.isascii()
+                or not name.isdigit() or Path(name).name != name):
             raise ValueError(f"Integrity failure: invalid manifest identity {split}/{name}")
-        saved = json.loads((destination / split / f"{name}.json").read_text())
-        if saved != record:
-            raise ValueError(f"Integrity failure: manifest metadata differs for {split}/{name}")
+        if (split, name) in manifest:
+            raise ValueError("manifest and sample files differ: duplicate identity")
+        manifest[split, name] = record
+
+    ids = {}
+    counts = {}
+    expected = set()
+    for split in splits:
+        directory = destination / split
+        if not directory.is_dir():
+            raise ValueError(f"missing required split: {directory}")
+        images = {path.stem for path in directory.glob("*.png")}
+        annotations = {path.stem for path in directory.glob("*.json")}
+        if images != annotations:
+            raise ValueError(f"unpaired images and metadata in {directory}")
+        counts[split] = len(images)
+        if counts[split] != metadata[split]:
+            raise ValueError(f"incorrect {split} sample count")
+        ids[split] = set()
+        for name in sorted(images):
+            expected.add((split, name))
+            record = manifest.get((split, name))
+            if record is None:
+                raise ValueError("manifest and sample files differ")
+            saved = json.loads((directory / f"{name}.json").read_text())
+            if saved != record:
+                raise ValueError(f"Integrity failure: manifest metadata differs for {split}/{name}")
+            with Image.open(directory / f"{name}.png") as image:
+                if image.format != "PNG" or image.size != tuple(metadata["input_size"]):
+                    raise ValueError(f"invalid image format or dimensions for {split}/{name}")
+            board_id = record.get("board_id")
+            if board_id is not None:
+                if not isinstance(board_id, str) or not board_id:
+                    raise ValueError("invalid board identity")
+                ids[split].add(board_id)
+    if set(manifest) != expected:
+        raise ValueError("manifest and sample files differ")
+    overlap = {f"{a}:{b}": len(ids[a] & ids[b]) for a, b in
+               (("train", "val"), ("train", "test"), ("val", "test"))}
+    if any(overlap.values()):
+        raise ValueError(f"cross-split board identity overlap: {overlap}")
+    for record in records:
         _validate_record(record, metadata)
+    verification = {
+        "split_counts": counts,
+        "unique_board_ids": {split: len(values) for split, values in ids.items()},
+        "board_identity_overlap": overlap,
+    }
     for split in splits:
         actual = sum(r.get("split") == split for r in records)
         accepted = statistics.get("accepted", {}).get("splits", {}).get(split, {}).get("totals", {}).get("images")
@@ -109,7 +158,7 @@ def validate_dataset(root):
         raise ValueError('Integrity failure: missing overall attempt statistics')
 
     print('Dataset validation passed.')
-    return verification
+    return verification, metadata
 
 
 def _validate_record(record, config):
@@ -127,7 +176,7 @@ def _validate_record(record, config):
         raise ValueError('negative sample has board geometry')
     if tuple(record.get('final_size', ())) != tuple(config['input_size']):
         raise ValueError('invalid final sample size')
-    known_mask_from_metadata(tuple(config["input_size"]), record)
+    validate_known_box(tuple(config["input_size"]), record)
     if type(record.get('attempt')) is not int or record['attempt'] < 0 or record['attempt'] >= config['max_attempts']:
         raise ValueError('invalid attempt identity')
     expected_seed = f"{config['seed']}:{record['split']}:{int(record['sample_id'])}:{record['attempt']}:scene"

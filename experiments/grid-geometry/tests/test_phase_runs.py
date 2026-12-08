@@ -44,7 +44,6 @@ def saved_run(tmp_path, monkeypatch):
     monkeypatch.setattr(runs.torch, "load", lambda path, **kwargs: last if path.name == "last.pt" else best)
     monkeypatch.setattr(runs, "validate_saved_dataset", lambda path: {"input_size": [384, 384]})
     monkeypatch.setattr(runs, "dataset_identity", lambda path: "identity")
-    monkeypatch.setattr(evaluation_runs, "validate_saved_dataset", lambda path: {"input_size": [384, 384]})
     monkeypatch.setattr(evaluation_runs, "dataset_identity", lambda path: "identity")
     return tmp_path / "runs", root, directory, last, best
 
@@ -119,12 +118,10 @@ def configure_v2_evaluation(saved_run, monkeypatch):
         state["model_id"] = AXIAL_MODEL_ID
         state["architecture_parameters"] = dict(parameters)
     last["config"].update(architecture=AXIAL_MODEL_ID, architecture_parameters=dict(parameters))
-    monkeypatch.setattr(evaluation_runs, "validate_saved_dataset", lambda path: {
-        "input_size": [384, 384],
-    })
-    monkeypatch.setattr(evaluation_runs, "validate_dataset", lambda path: {
-        "split_counts": {"train": 0, "val": 0, "test": 1},
-    })
+    monkeypatch.setattr(evaluation_runs, "_validate_dataset", lambda path: (
+        {"split_counts": {"train": 0, "val": 0, "test": 1}},
+        {"input_size": [384, 384]},
+    ))
 
 
 @pytest.mark.parametrize("checkpoint", ["best", "last"])
@@ -159,17 +156,18 @@ def test_evaluation_rejects_original_model(saved_run):
         evaluation_runs.load_evaluation_run(root_dir, "run", root)
 
 
-@pytest.mark.parametrize("config,match", [
-    ({"input_size": [256, 256]}, "384"),
-])
-def test_evaluation_rejects_incompatible_dataset(saved_run, monkeypatch, config, match):
+def test_evaluation_propagates_dataset_validation_failure(saved_run, monkeypatch):
     from grid_geometry.models import factory as architectures
 
     configure_v2_evaluation(saved_run, monkeypatch)
     root_dir, root, _, _, _ = saved_run
     monkeypatch.setattr(architectures, "load_checkpoint_model", lambda state: object())
-    monkeypatch.setattr(evaluation_runs, "validate_saved_dataset", lambda path: config)
-    with pytest.raises(ValueError, match=match):
+
+    def reject_invalid(path):
+        raise ValueError("invalid input_size")
+
+    monkeypatch.setattr(evaluation_runs, "_validate_dataset", reject_invalid)
+    with pytest.raises(ValueError, match="invalid input_size"):
         evaluation_runs.load_evaluation_run(root_dir, "run", root)
 
 
@@ -179,7 +177,9 @@ def test_evaluation_requires_an_available_split(saved_run, monkeypatch):
     configure_v2_evaluation(saved_run, monkeypatch)
     root_dir, root, _, _, _ = saved_run
     monkeypatch.setattr(architectures, "load_checkpoint_model", lambda state: object())
-    monkeypatch.setattr(evaluation_runs, "validate_dataset", lambda path: {"split_counts": {"train": 0, "val": 0, "test": 0}})
+    monkeypatch.setattr(evaluation_runs, "_validate_dataset", lambda path: (
+        {"split_counts": {"train": 0, "val": 0, "test": 0}}, {"input_size": [384, 384]},
+    ))
     with pytest.raises(ValueError, match="no nonempty validation or test"):
         evaluation_runs.load_evaluation_run(root_dir, "run", root)
 
