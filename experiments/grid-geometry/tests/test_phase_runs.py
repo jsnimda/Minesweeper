@@ -22,6 +22,18 @@ def test_training_config_and_fresh_run_preflight(tmp_path, monkeypatch):
     assert len(seen) == 1
 
 
+def test_complete_invocation_includes_one_preflight(tmp_path, monkeypatch):
+    config = runs.training_config(tmp_path, "smoke", "run", {})
+    calls = []
+    times = iter((10.0, 12.5))
+    monkeypatch.setattr(runs.time, "perf_counter", lambda: next(times))
+    monkeypatch.setattr(runs, "validate_training_dataset", lambda root: calls.append(root) or {"split_counts": {}})
+    monkeypatch.setattr(runs, "train", lambda config, **kwargs: kwargs)
+    result = runs.prepare_and_train(config)
+    assert result == {"invocation_start": 10.0, "preflight_seconds": 2.5}
+    assert calls == [tmp_path / "datasets" / "smoke"]
+
+
 @pytest.mark.parametrize("dataset,run", [("../data", "run"), ("data", "../run"), (".", "run")])
 def test_training_config_rejects_paths(tmp_path, dataset, run):
     with pytest.raises(ValueError, match="single"):

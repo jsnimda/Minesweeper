@@ -83,6 +83,13 @@ def test_cpu_training_and_resume(tmp_path):
     assert len(resumed) == 2
     checkpoint = torch.load(tmp_path/'run'/'last.pt', map_location='cpu', weights_only=False)
     assert checkpoint['epoch'] == 2 and checkpoint['optimizer']['state']
+    performance = json.loads((tmp_path / 'run' / 'performance.json').read_text())
+    assert len(performance['invocations']) == 2
+    for row in performance['epochs']:
+        assert row['train']['counts']['optimizer'] == 1
+        assert row['train']['counts']['retrieval'] == 1
+        assert 'optimizer' not in row['validation']['durations']
+        assert sum(row['train']['durations'].values()) == pytest.approx(row['train']['seconds'])
 
 
 def test_global_summary_separates_complete_partial_and_negative():
@@ -156,18 +163,19 @@ def test_epoch_extension_resume_counter_and_learning_rate(tmp_path, monkeypatch,
 def test_training_scheduler_defaults_and_alternatives():
     config = Config('data', 'run')
     assert (config.scheduler, config.epochs, config.learning_rate,
-            config.cosine_t_max, config.cosine_eta_min) == ('cosine', 50, .001, 50, .00001)
+            config.cosine_t_max, config.cosine_eta_min, config.patience) == ('cosine', 100, .001, 100, .00001, 20)
     assert Config('data', 'run', scheduler='none').scheduler == 'none'
     step = Config('data', 'run', scheduler='step')
     assert (step.scheduler, step.step_size, step.gamma) == ('step', 10, .5)
 
 
-def test_standalone_development_schedule():
-    path = Path(__file__).resolve().parents[1] / 'configs' / 'phase_baseline.toml'
+@pytest.mark.parametrize('filename', ['phase_baseline.toml', 'phase_v2.toml'])
+def test_standalone_development_schedule(filename):
+    path = Path(__file__).resolve().parents[1] / 'configs' / filename
     with path.open('rb') as stream:
         config = Config(**tomllib.load(stream))
     assert (config.epochs, config.scheduler, config.cosine_t_max,
-            config.learning_rate, config.cosine_eta_min, config.batch_size) == (50, 'cosine', 50, .001, .00001, 8)
+            config.learning_rate, config.cosine_eta_min, config.batch_size, config.patience) == (100, 'cosine', 100, .001, .00001, 8, 20)
 
 
 def test_cosine_configuration_validation():
@@ -223,7 +231,7 @@ def test_resume_old_config_without_cosine_fields(tmp_path, monkeypatch, schedule
     from dataclasses import replace
     root = tmp_path / 'data'; root.mkdir(); dataset(root)
     out = tmp_path / 'run'
-    config = Config(str(root), str(out), epochs=1, device='cpu', scheduler=scheduler, step_size=1)
+    config = Config(str(root), str(out), epochs=1, device='cpu', scheduler=scheduler, step_size=1, cosine_t_max=50)
     fake_epochs(monkeypatch, [1.]); train(config)
     state = torch.load(out / 'last.pt', map_location='cpu', weights_only=False)
     state['config'].pop('cosine_t_max'); state['config'].pop('cosine_eta_min')
@@ -402,6 +410,8 @@ def test_cuda_amp_overflow_skips_and_recovers():
     result = run_epoch(model, batches, device, 1., optimizer, scaler, True, epoch=1)
     handle.remove()
     assert result['successful_updates'] == 1 and result['skipped_updates'] == 1
+    assert result['_timing']['counts']['optimizer'] == 2
+    assert result['_timing']['counts']['backward'] == 2
 
     handle = model.conv.weight.register_hook(lambda grad: torch.full_like(grad, float('inf')))
     with pytest.raises(FloatingPointError, match='no successful optimizer updates'):
@@ -428,6 +438,12 @@ def test_performance_sample_counts_and_progress(monkeypatch):
     for enabled in (False, True):
         result = run_epoch(Fixed(), loader, torch.device('cpu'), 1., progress=enabled)
         assert result['samples'] == 3 and result['seconds'] >= 0
+        timing = result['_timing']
+        assert timing['counts']['retrieval'] == 2
+        assert timing['counts']['forward_loss'] == 2
+        assert 'backward' not in timing['durations']
+        assert 'optimizer' not in timing['durations']
+        assert sum(timing['durations'].values()) == pytest.approx(result['seconds'])
         if result['seconds'] > 0:
             assert result['samples_per_second'] == pytest.approx(3 / result['seconds'])
         assert Progress.calls[-1].disabled is not enabled
@@ -569,3 +585,45 @@ def test_boundary_weight_saved_and_selection_used(tmp_path, monkeypatch):
     assert history[-1]["validation"]["metrics"]["all"]["boundary_loss"] == 1.
     with pytest.raises(ValueError, match="boundary_weight"):
         train(replace(config, boundary_weight=1.), resume=True)
+
+
+def test_performance_sessions_resume_and_historical_coverage(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    root = tmp_path / "data"
+    root.mkdir()
+    dataset(root)
+    out = tmp_path / "run"
+    config = Config(str(root), str(out), epochs=1, device="cpu")
+    fake_epochs(monkeypatch, [1.0])
+    train(config)
+    records = json.loads((out / "performance.json").read_text())
+    assert [row["epoch"] for row in records["epochs"]] == [1]
+    epoch = records["epochs"][0]
+    assert epoch["complete_epoch_seconds"] >= epoch["epoch_seconds"]
+    assert epoch["best_checkpoint_seconds"] is not None
+    assert epoch["train"] is None  # The monkeypatched epoch has no operation timing.
+    session = records["invocations"][0]
+    assert session["status"] == "completed"
+    assert sum(session["breakdown"].values()) == pytest.approx(session["seconds"])
+    assert all(math.isfinite(v) and v >= 0 for v in session["breakdown"].values())
+
+    records["epochs"].extend([dict(epoch), dict(epoch, epoch=2)])
+    (out / "performance.json").write_text(json.dumps(records))
+    fake_epochs(monkeypatch, [2.0])
+    train(replace(config, epochs=2), resume=True)
+    records = json.loads((out / "performance.json").read_text())
+    assert [row["epoch"] for row in records["epochs"]] == [1, 2]
+    assert records["epochs"][1]["best_checkpoint_seconds"] is None
+    assert len(records["invocations"]) == 2
+    train(replace(config, epochs=2), resume=True)
+    records = json.loads((out / "performance.json").read_text())
+    assert [row["epoch"] for row in records["epochs"]] == [1, 2]
+    assert records["invocations"][-1]["start_epoch"] == records["invocations"][-1]["end_epoch"] == 2
+
+    (out / "performance.json").unlink()
+    fake_epochs(monkeypatch, [3.0])
+    train(replace(config, epochs=3), resume=True)
+    records = json.loads((out / "performance.json").read_text())
+    assert [row["epoch"] for row in records["epochs"]] == [3]
+    assert records["invocations"][0]["start_epoch"] == 2

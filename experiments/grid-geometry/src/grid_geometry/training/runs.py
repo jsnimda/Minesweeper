@@ -1,6 +1,7 @@
 """Prepare notebook training runs and inspect saved phase experiments."""
 
 import json
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -8,7 +9,8 @@ import torch
 
 from ..dataset.validation import validate_saved_dataset, validate_training_dataset
 from ..models.factory import checkpoint_spec
-from .train import Config, dataset_identity
+from .train import Config, dataset_identity, train
+from .performance import load_performance
 from ..paths import _directory_name
 
 
@@ -32,6 +34,14 @@ def prepare_training(config):
     return verification
 
 
+def prepare_and_train(config):
+    """Include the authoritative fresh-run preflight in invocation timing."""
+    started = time.perf_counter()
+    prepare_training(config)
+    preflight_seconds = time.perf_counter() - started
+    return train(config, invocation_start=started, preflight_seconds=preflight_seconds)
+
+
 @dataclass
 class SavedRun:
     directory: Path
@@ -44,6 +54,7 @@ class SavedRun:
     dataset_config: dict
     history: list
     outcomes: dict
+    performance: dict | None = None
 
 
 def load_saved_run(runs_dir, run_name):
@@ -91,4 +102,4 @@ def load_saved_run(runs_dir, run_name):
         "skipped_updates": summary.get("skipped_updates"),
     }
     return SavedRun(directory, last_path, best_path, state, best_state, config, root,
-                    dataset_config, history, outcomes)
+                    dataset_config, history, outcomes, load_performance(directory, state.get("epoch")))

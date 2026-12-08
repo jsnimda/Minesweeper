@@ -62,3 +62,55 @@ def plot_throughput(history):
     axis.set(title="Recorded throughput", ylabel="Samples / second")
     _finish_axis(axis)
     return fig
+
+
+def plot_invocation_breakdown(performance):
+    """Plot exclusive components separately for each recorded invocation."""
+    sessions = (performance or {}).get("invocations", [])
+    keys = list(dict.fromkeys(key for session in sessions for key in (session.get("breakdown") or {})))
+    fig, axis = plt.subplots(figsize=(10, max(2.5, len(sessions) * 0.6 + 1)), constrained_layout=True)
+    left = [0.0] * len(sessions)
+    for key in keys:
+        values = [(session.get("breakdown") or {}).get(key, 0.0) for session in sessions]
+        axis.barh(range(len(sessions)), values, left=left, label=key.replace("_", " "))
+        left = [a + b for a, b in zip(left, values)]
+    axis.set_yticks(range(len(sessions)), [f"{i + 1}: {s.get('status', 'unknown')}" for i, s in enumerate(sessions)])
+    axis.set(xlabel="Host wall seconds", title="Recorded invocation breakdown")
+    if keys:
+        axis.legend(fontsize=8, bbox_to_anchor=(1.02, 1), loc="upper left")
+    else:
+        axis.text(0.5, 0.5, "Unavailable", ha="center", transform=axis.transAxes)
+    return fig
+
+
+def plot_epoch_breakdown(run):
+    """Plot detailed complete epochs, retaining coarse historical epoch bars."""
+    from .analysis import detailed_epoch_components
+
+    detailed = {row["epoch"]: detailed_epoch_components(row)
+                for row in (getattr(run, "performance", None) or {}).get("epochs", [])}
+    components = []
+    for row in run.history:
+        values = detailed.get(row["epoch"])
+        if values is None:
+            train = row.get("train", {}).get("seconds")
+            validation = row.get("validation", {}).get("seconds")
+            epoch = row.get("performance", {}).get("epoch_seconds")
+            values = ({"Training (coarse)": train, "Validation": validation,
+                       "Other overhead (coarse)": max(0.0, epoch - train - validation)}
+                      if all(isinstance(value, (int, float)) for value in (train, validation, epoch)) else {})
+        components.append(values)
+    keys = list(dict.fromkeys(key for values in components for key in values))
+    fig, axis = plt.subplots(figsize=(10, 4), constrained_layout=True)
+    bottom = [0.0] * len(components)
+    for key in keys:
+        values = [item.get(key, 0.0) for item in components]
+        axis.bar([row["epoch"] for row in run.history], values, bottom=bottom, label=key)
+        bottom = [a + b for a, b in zip(bottom, values)]
+    axis.set(xlabel="Epoch", ylabel="Host wall seconds", title="Epoch duration (historical bars exclude artifacts)")
+    axis.xaxis.set_major_locator(MaxNLocator(integer=True, nbins=8))
+    if keys:
+        axis.legend(fontsize=8, bbox_to_anchor=(1.02, 1), loc="upper left")
+    else:
+        axis.text(0.5, 0.5, "Unavailable", ha="center", transform=axis.transAxes)
+    return fig
