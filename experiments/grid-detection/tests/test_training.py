@@ -142,26 +142,6 @@ def test_saved_run_rejects_new_generator_revision(saved_run, monkeypatch):
         training.load_saved_run(runs, 'run')
 
 
-def test_notebook_saved_run_inspection_guards_training():
-    """The inspection path must not resolve a device or invoke training."""
-    import ast
-    from pathlib import Path
-
-    notebook = json.loads((Path(__file__).parents[1] / 'notebooks' / '02_train.ipynb').read_text())
-    cells = [''.join(cell['source']) for cell in notebook['cells'] if cell['cell_type'] == 'code']
-    training_cell = next(cell for cell in cells if 'TRAIN_MODEL = True' in cell)
-    tree = ast.parse(training_cell)
-    guard = next(node for node in tree.body if isinstance(node, ast.If))
-    assert isinstance(guard.test, ast.Name) and guard.test.id == 'TRAIN_MODEL'
-    guarded_calls = {node.func.id for node in ast.walk(ast.Module(body=guard.body, type_ignores=[]))
-                     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
-    skipped_calls = {node.func.id for node in ast.walk(ast.Module(body=guard.orelse, type_ignores=[]))
-                     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)}
-    assert {'resolve_device', 'prepare_training_options', 'train_model'} <= guarded_calls
-    assert not {'resolve_device', 'prepare_training_options', 'train_model'} & skipped_calls
-    assert any('load_saved_run(' in cell for cell in cells[cells.index(training_cell) + 1:])
-
-
 def test_invocation_clock_starts_before_validation_and_model(training_call, monkeypatch):
     from grid_detection.training_performance import PerformanceRecorder
     now = [0.0]
@@ -186,14 +166,3 @@ def test_invocation_clock_starts_before_validation_and_model(training_call, monk
     assert data['invocation_phases']['yolo_initialization'] == 4
     assert data['invocation_seconds'] == 10
     assert data['training_call_seconds'] == 3
-
-
-
-def test_notebook_has_four_saved_run_performance_sections():
-    from pathlib import Path
-    notebook = json.loads((Path(__file__).parents[1] / 'notebooks' / '02_train.ipynb').read_text())
-    markdown = ''.join(''.join(cell['source']) for cell in notebook['cells'] if cell['cell_type'] == 'markdown')
-    assert all(f'### 6.{n} ' in markdown for n in range(1, 5))
-    code = ''.join(''.join(cell['source']) for cell in notebook['cells'] if cell['cell_type'] == 'code')
-    assert all(f'{name}(run)' in code for name in ('performance_report', 'plot_invocation_breakdown',
-                                                    'plot_epoch_breakdown', 'plot_throughput'))

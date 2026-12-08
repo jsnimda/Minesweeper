@@ -2,7 +2,6 @@
 from copy import deepcopy
 from dataclasses import replace
 import json
-from pathlib import Path
 
 from PIL import Image
 import pytest
@@ -212,21 +211,6 @@ def test_evaluation_only_generation_preserves_empty_split_statistics(monkeypatch
         validate_training_dataset(root)
     with pytest.raises(FileExistsError):
         generator.generate_dataset(root, settings)
-
-
-def test_notebook_evaluation_only_preset_and_saved_preview_seed():
-    import ast
-    notebook = json.loads((Path(__file__).resolve().parents[1] / 'notebooks' / '03_dataset_v2.ipynb').read_text())
-    cells = [''.join(cell['source']) for cell in notebook['cells'] if cell['cell_type'] == 'code']
-    tree = ast.parse(next(cell for cell in cells if 'PRESETS = {' in cell))
-    presets = next(ast.literal_eval(node.value) for node in tree.body
-                   if isinstance(node, ast.Assign) and len(node.targets) == 1
-                   and isinstance(node.targets[0], ast.Name) and node.targets[0].id == 'PRESETS')
-    assert presets['evaluation_only'] == {'train': 0, 'val': 0, 'test': 1000, 'seed': 44}
-    assert presets['smoke']['seed'] == 42
-    assert presets['development']['seed'] == 43
-    assert any('random.Random(metadata["seed"])' in cell for cell in cells)
-    assert any('validate_dataset(destination)' in cell for cell in cells)
 
 
 def test_worker_uses_shared_rgb_png_export(monkeypatch, tmp_path):

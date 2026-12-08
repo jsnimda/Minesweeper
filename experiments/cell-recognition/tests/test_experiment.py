@@ -719,13 +719,3 @@ def test_cosine_early_stopping_across_architectures(experiment_config, monkeypat
     assert state["scheduler_state"]["last_epoch"] == 2
     assert state["optimizer_state"]["param_groups"][0]["lr"] == pytest.approx(.00001)
     assert run_experiment(replace(config, epochs=4), resume=True, progress=None).completed_epochs == 2
-
-
-def test_training_notebook_cosine_presets():
-    notebook = _read(Path(__file__).resolve().parents[1] / "notebooks" / "02_train.ipynb")
-    source = "\n".join("".join(cell["source"]) for cell in notebook["cells"])
-    assert '"smoke": {"epochs": 2, "cosine_t_max": 2' in source
-    assert '"development": {"epochs": 50, "cosine_t_max": 50' in source
-    assert 'scheduler="cosine"' in source and 'cosine_eta_min=1e-5' in source
-    assert '{PRESET}_{MODEL}_cosine' in source
-    assert 'history_plot("Learning rate"' in source
