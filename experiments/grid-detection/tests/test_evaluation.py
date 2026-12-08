@@ -41,16 +41,28 @@ def evaluation_run(tmp_path, monkeypatch):
     return run, calls
 
 
-def test_reuse_and_reject_changed_identity(evaluation_run):
+@pytest.mark.parametrize("state", ["empty", "partial", "complete", "incompatible"])
+def test_existing_evaluation_destination_is_never_modified(evaluation_run, state):
     run, calls = evaluation_run
-    first = evaluation.evaluate_run(run, device="cpu")
-    assert len(calls) == 2
-    assert evaluation.evaluate_run(run, device="cpu") == first
-    assert len(calls) == 2
-    run.best_path.write_bytes(b"different weights")
-    with pytest.raises(ValueError, match="incompatible"):
+    root = evaluation.EVALUATIONS_DIR / "run_best_on_dataset"
+    if state in ("complete", "incompatible"):
         evaluation.evaluate_run(run, device="cpu")
-    assert len(calls) == 2
+        if state == "incompatible":
+            (root / "val" / "metadata.json").write_text('{}')
+    else:
+        root.mkdir(parents=True)
+        if state == "partial":
+            (root / "test").mkdir()
+            (root / "test" / "report.json").write_text('partial')
+    before = {str(path.relative_to(root)): path.read_bytes() if path.is_file() else None
+              for path in root.rglob('*')}
+    calls_before = len(calls)
+    with pytest.raises(FileExistsError, match="already exists"):
+        evaluation.evaluate_run(run, device="cpu")
+    after = {str(path.relative_to(root)): path.read_bytes() if path.is_file() else None
+             for path in root.rglob('*')}
+    assert after == before
+    assert len(calls) == calls_before
 
 
 @pytest.mark.parametrize("damage", ["missing_metadata", "missing_report", "changed_report", "missing_field"])
@@ -74,7 +86,7 @@ def test_reject_incomplete_or_corrupt_report(evaluation_run, damage):
         metadata["report_sha256"] = evaluation.file_hash(report_path)
         metadata_path.write_text(json.dumps(metadata))
     with pytest.raises(ValueError, match="incomplete|Incomplete"):
-        evaluation.evaluate_run(run, device="cpu")
+        evaluation.load_saved_evaluation(run, evaluation.EVALUATIONS_DIR / "run_best_on_dataset")
     assert len(calls) == 2
 
 
@@ -102,7 +114,7 @@ def test_selected_checkpoint_settings_and_named_destination(evaluation_run, monk
     assert all((o["imgsz"], o["batch"], o["workers"]) == (320, 4, 2) for o in options)
     assert (evaluation.EVALUATIONS_DIR / "alternate" / "val" / "report.json").is_file()
     assert not (evaluation.EVALUATIONS_DIR / "run_best_on_dataset" / "val").exists()
-    with pytest.raises(ValueError, match="incompatible"):
+    with pytest.raises(FileExistsError, match="already exists"):
         evaluation.evaluate_run(run, device="cpu", checkpoint="best", destination="alternate")
 
 
@@ -152,7 +164,8 @@ def test_test_only_evaluation_skips_empty_validation(evaluation_run):
     assert list(reports) == ['test']
     assert len(calls) == 1
     assert not (evaluation.EVALUATIONS_DIR / 'run_best_on_dataset' / 'val').exists()
-    assert evaluation.evaluate_run(run, device='cpu') == reports
+    with pytest.raises(FileExistsError, match='already exists'):
+        evaluation.evaluate_run(run, device='cpu')
     assert len(calls) == 1
 
 
@@ -222,8 +235,83 @@ def test_historical_report_without_predictions_remains_readable(evaluation_run):
     del metadata['predictions_sha256']
     metadata_path.write_text(json.dumps(metadata))
     (root / 'val' / 'diagnostic_predictions.json').unlink()
-    assert evaluation.evaluate_run(run, device='cpu') == reports
+    import shutil
+    shutil.copytree(root, run.directory / 'evaluation')
+    assert evaluation.evaluate_run(run, device='cpu', legacy=True) == reports
     with pytest.raises(ValueError, match='no prediction export'):
         evaluation.load_evaluation_predictions(run, root, 'val', checkpoint='best', device='cpu',
                                                settings=evaluation.evaluation_settings(run), confidence=.25)
     assert len(calls) == 2
+
+
+def test_saved_settings_and_overrides(evaluation_run):
+    run, _ = evaluation_run
+    assert evaluation.evaluation_settings(run) == {"imgsz": 640, "batch": 2, "workers": 0}
+    assert evaluation.evaluation_settings(run, imgsz=320, batch=4, workers=3) == {
+        "imgsz": 320, "batch": 4, "workers": 3}
+
+
+@pytest.mark.parametrize("split", ["val", "test"])
+def test_saved_inspection_uses_saved_environment(evaluation_run, monkeypatch, split):
+    run, calls = evaluation_run
+    run.records = []
+    run.dataset_config = {"val": int(split == "val"), "test": int(split == "test")}
+    reports = evaluation.evaluate_run(run, device="cpu")
+    root = evaluation.EVALUATIONS_DIR / "run_best_on_dataset"
+    monkeypatch.setattr(evaluation.ultralytics, "__version__", "different")
+    saved = evaluation.load_saved_evaluation(run, root)
+    assert saved.reports == reports
+    assert saved.metadata[split]["settings"]["device"] == "cpu"
+    assert evaluation.load_evaluation_predictions(run, root, split, saved=saved, confidence=.25) == {}
+    with pytest.raises(FileExistsError, match="already exists"):
+        evaluation.evaluate_run(run, device="another-device")
+    assert len(calls) == 1
+
+
+def test_missing_saved_evaluation_is_read_only(evaluation_run):
+    run, calls = evaluation_run
+    root = evaluation.EVALUATIONS_DIR / "missing"
+    with pytest.raises(ValueError, match="Missing, incomplete"):
+        evaluation.load_saved_evaluation(run, root)
+    assert not root.exists()
+    assert not calls
+
+
+@pytest.mark.parametrize("damage", ["checkpoint", "dataset", "inventory", "report", "prediction", "missing_prediction"])
+def test_saved_evaluation_rejects_changed_artifacts(evaluation_run, damage):
+    run, calls = evaluation_run
+    evaluation.evaluate_run(run, device="cpu")
+    root = evaluation.EVALUATIONS_DIR / "run_best_on_dataset"
+    if damage == "checkpoint":
+        run.best_path.write_bytes(b"changed")
+    elif damage == "dataset":
+        (run.dataset_root / "manifest.jsonl").write_text("changed")
+    elif damage == "inventory":
+        (run.dataset_root / "images" / "val" / "new.png").write_bytes(b"image")
+    elif damage == "report":
+        (root / "val" / "report.json").write_text("{}")
+    elif damage == "prediction":
+        (root / "val" / "diagnostic_predictions.json").write_text("{}")
+    else:
+        (root / "val" / "diagnostic_predictions.json").unlink()
+    with pytest.raises(ValueError, match="incomplete|corrupted|incompatible"):
+        evaluation.load_saved_evaluation(run, root)
+    assert len(calls) == 2
+
+
+def test_saved_per_class_metrics_keep_order_and_missing_values():
+    report = {'counts': {'instances_per_class': [0, 3]},
+              'per_class': {'grid': {'precision': 0, 'recall': .5, 'ap50': .7}}}
+    rows = evaluation.per_class_metrics(report)
+    assert rows[0] == ('game_region', 0, None, None, None, None, None)
+    assert rows[1] == ('grid', 3, 0, .5, .7, None, None)
+    assert rows[2][1] is None
+
+
+def test_saved_evaluation_performance_uses_wall_time():
+    reports = {'val': {'counts': {'images': 10},
+                       'timing_ms_per_image': {'preprocess': 1, 'inference': 2, 'postprocess': 3}},
+               'test': {'counts': {'images': 0}, 'timing_ms_per_image': {}}}
+    rows = evaluation.evaluation_performance(reports, {'val': {'validation_wall_seconds': 4},
+                                                        'test': {'validation_wall_seconds': 0}})
+    assert rows == [('val', 10, 1, 2, 3, 4, 2.5), ('test', 0, None, None, None, 0, None)]

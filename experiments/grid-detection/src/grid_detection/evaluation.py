@@ -57,6 +57,28 @@ def evaluation_settings(run, *, imgsz=None, batch=None, workers=None):
     return settings
 
 
+def per_class_metrics(report):
+    """Return saved native metrics in detection class order, retaining missing values."""
+    counts = report['counts'].get('instances_per_class', [])
+    return [(name, counts[i] if i < len(counts) else None,
+             *(report['per_class'].get(name, {}).get(key)
+               for key in ('precision', 'recall', 'ap50', 'ap75', 'ap50_95')))
+            for i, name in enumerate(YOLO_CLASSES)]
+
+
+def evaluation_performance(reports, metadata):
+    """Read native per-image timings and derive wall-clock throughput per split."""
+    rows = []
+    for split, report in reports.items():
+        count = report['counts'].get('images')
+        timing = report['timing_ms_per_image']
+        wall = metadata[split].get('validation_wall_seconds')
+        throughput = count / wall if count is not None and wall is not None and wall > 0 else None
+        rows.append((split, count, *(timing.get(key) for key in ('preprocess', 'inference', 'postprocess')),
+                     wall, throughput))
+    return rows
+
+
 def file_hash(path):
     digest = hashlib.sha256()
     with Path(path).open("rb") as stream:
@@ -85,11 +107,14 @@ def read_completed(destination, expected, required):
         raise ValueError(f"Incomplete, legacy, or incompatible evaluation at {destination}. {hint}") from error
 
 
-def evaluation_identity(run, checkpoint_path, split, settings, device):
+def evaluation_identity(run, checkpoint_path, split, settings, device, *, common=None):
     root = run.dataset_root
-    return {"schema": 1, "checkpoint_sha256": file_hash(checkpoint_path),
-            "dataset_root": str(root), "dataset_config_sha256": file_hash(root / "config.json"),
-            "manifest_sha256": file_hash(root / "manifest.jsonl"), "data_yaml_sha256": file_hash(run.data_yaml),
+    if common is None:
+        common = {"checkpoint_sha256": file_hash(checkpoint_path),
+                  "dataset_config_sha256": file_hash(root / "config.json"),
+                  "manifest_sha256": file_hash(root / "manifest.jsonl"),
+                  "data_yaml_sha256": file_hash(run.data_yaml)}
+    return {"schema": 1, **common, "dataset_root": str(root),
             "inventory": inventory(list((root / "images" / split).glob("*.png")) +
                                    list((root / "labels" / split).glob("*.txt")), root),
             "split": split, "imgsz": settings["imgsz"], "batch": settings["batch"],
@@ -97,20 +122,63 @@ def evaluation_identity(run, checkpoint_path, split, settings, device):
             "ultralytics": ultralytics.__version__}
 
 
-def load_evaluation_predictions(run, directory, split, *, checkpoint, device, settings, confidence):
+
+@dataclass
+class SavedEvaluation:
+    directory: Path
+    reports: dict
+    metadata: dict
+
+
+def load_saved_evaluation(run, directory, *, checkpoint="best"):
+    """Validate completed splits using their saved execution environment, without inference."""
+    if checkpoint not in ("best", "last"):
+        raise ValueError("checkpoint must be 'best' or 'last'")
+    checkpoint_path = run.best_path if checkpoint == "best" else run.last_path
+    directory = Path(directory)
+    config = getattr(run, "dataset_config", None)
+    splits = [split for split in ("val", "test") if config is None or config.get(split, 0) > 0]
+    if not splits:
+        raise ValueError("Dataset has no validation or test samples to evaluate")
+    reports, metadata_by_split = {}, {}
+    common = None
+    for split in splits:
+        destination = directory / split
+        try:
+            metadata = json.loads((destination / "metadata.json").read_text())
+            saved = metadata["settings"]
+            settings = {key: saved[key] for key in ("imgsz", "batch", "workers")}
+            expected = evaluation_identity(run, checkpoint_path, split, settings, saved["device"], common=common)
+            common = {key: expected[key] for key in ("checkpoint_sha256", "dataset_config_sha256",
+                                                       "manifest_sha256", "data_yaml_sha256")}
+            expected["ultralytics"] = saved["ultralytics"]
+            if "predictions_sha256" not in metadata:
+                raise ValueError("missing prediction export hash")
+            reports[split] = read_completed(destination, expected,
+                ("aggregate", "per_class", "counts", "timing_ms_per_image"))
+            metadata_by_split[split] = metadata
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            raise ValueError(f"Missing, incomplete, corrupted, or incompatible saved evaluation at {destination}: {error}") from error
+    return SavedEvaluation(directory, reports, metadata_by_split)
+
+
+def load_evaluation_predictions(run, directory, split, *, confidence, checkpoint=None, device=None, settings=None, saved=None):
     """Read a complete, identity-checked export; historical reports remain read-only."""
-    if checkpoint not in ('best', 'last'): raise ValueError('Invalid checkpoint')
-    checkpoint_path = run.best_path if checkpoint == 'best' else run.last_path
     destination = Path(directory) / split
-    expected = evaluation_identity(run, checkpoint_path, split, settings, device)
-    read_completed(destination, expected, ('aggregate', 'per_class', 'counts', 'timing_ms_per_image'))
-    metadata = json.loads((destination / 'metadata.json').read_text())
+    if saved is not None:
+        if saved.directory != Path(directory) or split not in saved.metadata:
+            raise ValueError("Saved evaluation does not contain the requested directory and split")
+        metadata = saved.metadata[split]
+    else:
+        if checkpoint not in ('best', 'last'): raise ValueError('Invalid checkpoint')
+        checkpoint_path = run.best_path if checkpoint == 'best' else run.last_path
+        expected = evaluation_identity(run, checkpoint_path, split, settings, device)
+        read_completed(destination, expected, ('aggregate', 'per_class', 'counts', 'timing_ms_per_image'))
+        metadata = json.loads((destination / 'metadata.json').read_text())
     path = destination / 'diagnostic_predictions.json'
     if 'predictions_sha256' not in metadata:
         raise ValueError(f'Historical evaluation at {destination} has no prediction export; select a new evaluation name to generate one.')
     try:
-        if file_hash(path) != metadata['predictions_sha256']:
-            raise ValueError('Prediction export hash mismatch')
         return load_export(path, run.records, split, confidence)
     except (OSError, ValueError, TypeError) as error:
         raise ValueError(f'Incomplete or incompatible prediction export at {destination}') from error
@@ -123,9 +191,6 @@ def evaluate_run(run, *, device, checkpoint="best", destination=None, evaluation
         raise ValueError("checkpoint must be 'best' or 'last'")
     best_path = run.best_path if checkpoint == "best" else run.last_path
     saved_root, saved_yaml = run.dataset_root, run.data_yaml
-    saved_args = evaluation_settings(run, imgsz=imgsz, batch=batch, workers=workers)
-    if not best_path.is_file():
-        raise FileNotFoundError(best_path)
     if legacy:
         if destination is not None or evaluations_dir is not None:
             raise ValueError("Legacy reports do not use a new evaluation destination")
@@ -141,23 +206,30 @@ def evaluate_run(run, *, device, checkpoint="best", destination=None, evaluation
         destination = destination if destination is not None else f"{run.directory.name}_{checkpoint}_on_{saved_root.name}"
         validate_directory_name(destination, "evaluation")
         evaluation_root = Path(evaluations_dir if evaluations_dir is not None else EVALUATIONS_DIR) / destination
+        if evaluation_root.exists() or evaluation_root.is_symlink():
+            raise FileExistsError(f"Evaluation destination already exists: {evaluation_root}")
+    saved_args = evaluation_settings(run, imgsz=imgsz, batch=batch, workers=workers)
+    if not best_path.is_file():
+        raise FileNotFoundError(best_path)
     reports = {}
     config = getattr(run, "dataset_config", None)
     splits = [split for split in ("val", "test") if config is None or config.get(split, 0) > 0]
     if not splits:
         raise ValueError("Dataset has no validation or test samples to evaluate")
+    if not legacy:
+        if ultralytics.__version__ != '8.4.220':
+            raise RuntimeError('Prediction export requires the verified Ultralytics 8.4.220 format')
+        evaluation_root.mkdir(parents=True, exist_ok=False)
     for split in splits:
         destination = evaluation_root / split
         expected = evaluation_identity(run, best_path, split, saved_args, device)
-        if destination.exists():
+        if legacy:
+            if not destination.exists():
+                raise FileNotFoundError(f"No historical evaluation at {destination}")
             report = read_completed(destination, expected, ("aggregate", "per_class", "counts", "timing_ms_per_image"))
             print(f"Loaded evaluation: {destination}")
         else:
-            if legacy:
-                raise FileNotFoundError(f"No historical evaluation at {destination}")
-            if ultralytics.__version__ != '8.4.220':
-                raise RuntimeError('Prediction export requires the verified Ultralytics 8.4.220 format')
-            destination.mkdir(parents=True, exist_ok=False)
+            destination.mkdir(exist_ok=False)
             print(f"Evaluation destination: {destination}")
             model = YOLO(str(best_path))
             exported = []

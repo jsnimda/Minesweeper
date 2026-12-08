@@ -3,8 +3,10 @@ from collections import Counter, defaultdict
 from pathlib import Path
 import math
 import random
+from statistics import mean, median
 
 from grid_detection.dataset.yolo import YOLO_CLASSES
+from grid_detection.dataset.geometry import capture_scale, effective_geometry
 
 
 def box_iou(a, b):
@@ -80,23 +82,29 @@ def collect_diagnostics(records, root, predictions, split, match_iou=0.5):
     return result
 
 
-def failure_events(item, category, class_id):
+def failure_events(item, category, class_id=None, *, localization_iou=0.9):
     m, gt, pred = item['matching'], item['gt'], item['predictions']
-    if category == 'missed': return [g for g in m['missed'] if gt[g][0] == class_id]
-    if category == 'false_positives': return [p for p in m[category] if pred[p][0] == class_id]
-    if category == 'localization': return [pair for pair in m['matches'] + m['low_iou'] if gt[pair[0]][0] == class_id]
-    if category in ('confusion', 'duplicates'): return [pair for pair in m[category] if gt[pair[0]][0] == class_id]
-    raise ValueError(f'Unknown failure category: {category}')
+    if not 0 <= localization_iou <= 1:
+        raise ValueError('localization_iou must be between 0 and 1')
+    if category == 'missed': return [g for g in m['missed'] if class_id is None or gt[g][0] == class_id]
+    if category == 'false_positives': return [p for p in m[category] if class_id is None or pred[p][0] == class_id]
+    if category == 'localization':
+        pairs = [pair for pair in m['matches'] if pair[2] < localization_iou] + m['low_iou']
+    elif category in ('confusion', 'duplicates'):
+        pairs = m[category]
+    else:
+        raise ValueError(f'Unknown failure category: {category}')
+    return [pair for pair in pairs if class_id is None or gt[pair[0]][0] == class_id]
 
 
-def rank_failures(items, category, limit, class_id=None):
+def rank_failures(items, category, limit, class_id=None, *, localization_iou=0.9):
     if type(limit) is not int or limit < 0:
         raise ValueError('limit must be a nonnegative integer')
     ranked = []
     for item in items:
         m, gt, pred = item['matching'], item['gt'], item['predictions']
         if class_id is not None:
-            events = failure_events(item, category, class_id)
+            events = failure_events(item, category, class_id, localization_iou=localization_iou)
             if not events: continue
             if category == 'missed': key = (-len(events),)
             elif category == 'false_positives': key = (-max(pred[p][2] for p in events),)
@@ -112,7 +120,7 @@ def rank_failures(items, category, limit, class_id=None):
             if not m[category]: continue
             key = (-max(pred[p][2] for p in m[category]),)
         elif category == 'localization':
-            pairs = m['matches'] + m['low_iou']
+            pairs = failure_events(item, category, localization_iou=localization_iou)
             if not pairs: continue
             key = (min(x[2] for x in pairs),)
         elif category in ('confusion', 'duplicates'):
@@ -138,6 +146,37 @@ def class_summary(items):
     return rows
 
 
+def operating_point_summary(items):
+    """Summarize fixed-threshold matches, including micro-averaged IoU."""
+    overlaps = {name: [] for name in YOLO_CLASSES}
+    for item in items:
+        for g, _, iou in item['matching']['matches']:
+            overlaps[YOLO_CLASSES[item['gt'][g][0]]].append(iou)
+    counts = class_summary(items)
+    all_overlaps = [value for values in overlaps.values() for value in values]
+    def row(name, tp, fp, fn, values):
+        return (name, tp + fn, tp + fp, tp, fp, fn,
+                tp / (tp + fp) if tp + fp else None,
+                tp / (tp + fn) if tp + fn else None,
+                2 * tp / (2 * tp + fp + fn) if 2 * tp + fp + fn else None,
+                mean(values) if values else None, median(values) if values else None)
+    rows = [row(name, tp, fp, fn, overlaps[name]) for name, tp, fp, fn, _, _ in counts]
+    rows.append(row('Overall (micro)', *(sum(r[i] for r in counts) for i in (1, 2, 3)), all_overlaps))
+    return rows
+
+
+def diagnostic_distributions(items):
+    """Return matched IoUs by class and confidence scores by match outcome."""
+    overlaps = {name: [] for name in YOLO_CLASSES}
+    confidence = {'TP': [], 'FP': []}
+    for item in items:
+        for g, p, iou in item['matching']['matches']:
+            overlaps[YOLO_CLASSES[item['gt'][g][0]]].append(iou)
+            confidence['TP'].append(item['predictions'][p][2])
+        confidence['FP'].extend(item['predictions'][p][2] for p in item['matching']['false_positives'])
+    return overlaps, confidence
+
+
 def representative(items, count):
     if type(count) is not int or count < 0: raise ValueError('count must be a nonnegative integer')
     rng = random.Random(42)
@@ -154,58 +193,122 @@ def representative(items, count):
     return list(selected.values())
 
 
-def _bucket(value, edges, labels):
-    if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value): return 'unavailable'
-    for edge, label in zip(edges, labels):
-        if value < edge: return label
-    return labels[-1]
+def _number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _fixed(value, width, *, endpoint=None):
+    if not _number(value) or value < 0: return (1, 0, 'unavailable')
+    if endpoint is not None and value == endpoint: return (0, value, f'{value:g}%')
+    index = math.floor(value / width + 1e-10)
+    low, high = index * width, (index + 1) * width
+    return (0, low, f'{low:g}–<{high:g}')
+
+
+def _log_bin(value, *, base=10, centered=False):
+    if not _number(value) or value <= 0: return (1, 0, 'unavailable')
+    shift = .5 if centered else 0
+    index = math.floor(math.log(value, base) + shift + 1e-10)
+    low, high = base ** (index - shift), base ** (index + 1 - shift)
+    return (0, index, f'{low:.3g}–<{high:.3g}')
+
+
+def _category(value):
+    return (1, '', 'unavailable') if value is None or value == '' else (0, str(value), str(value))
+
+
+def _board_associations(item):
+    record = item['record']; size = record.get('final_size'); boards = record.get('boards') or []
+    grids = [g for g, (cls, _) in enumerate(item['gt']) if cls == YOLO_CLASSES.index('grid')]
+    boxes = []
+    for board in boards:
+        box = board.get('final_grid_box')
+        if box and len(box) == 4 and size and len(size) == 2 and all(_number(v) and v > 0 for v in size):
+            boxes.append(tuple(v / size[i % 2] for i, v in enumerate(box)))
+        else:
+            boxes.append((0, 0, 0, 0))
+    candidates = [(box_iou(item['gt'][g][1], box), g, b) for g in grids for b, box in enumerate(boxes)]
+    return {g: boards[b] for overlap, g, b in candidates if overlap >= .99
+            and sum(v >= .99 for v, other_g, _ in candidates if other_g == g) == 1
+            and sum(v >= .99 for v, _, other_b in candidates if other_b == b) == 1}
+
+
+def _group_rows(groups):
+    return {dimension: [(key[2], total, len(ious), total - len(ious), len(ious) / total,
+                         mean(ious) if ious else None)
+                        for key, (total, ious) in sorted(values.items())]
+            for dimension, values in groups.items()}
+
+
+def _add_group(groups, dimension, key, iou):
+    entry = groups[dimension][key]
+    entry[0] += 1
+    if iou is not None: entry[1].append(iou)
 
 
 def grid_recall_groups(items):
-    """Summarize each ground-truth grid once; join boards by normalized box, not order."""
-    groups = defaultdict(lambda: defaultdict(lambda: [0, 0]))
-    grid_id = YOLO_CLASSES.index('grid')
-    surface_fields = {'classic_bevel_ratio', 'classic_border_ratio', 'microsoft_gap_ratio',
-                      'microsoft_elevation_ratio', 'flat_border_ratio', 'rounded_gap_ratio',
-                      'rounded_radius_ratio', 'boundary_ratio'}
+    """Group each ground-truth grid by saved metadata and existing matches."""
+    groups = defaultdict(lambda: defaultdict(lambda: [0, []]))
     for item in items:
-        record = item['record']; size = record.get('final_size'); boards = record.get('boards') or []
-        grids = [g for g, (cls, _) in enumerate(item['gt']) if cls == grid_id]
-        board_boxes = []
-        for board in boards:
-            box = board.get('final_grid_box')
-            if box and size and len(size) == 2 and size[0] and size[1]:
-                board_boxes.append(tuple(v / size[i % 2] for i, v in enumerate(box)))
-            else: board_boxes.append((0, 0, 0, 0))
-        candidates = [(box_iou(item['gt'][g][1], box), g, b) for g in grids for b, box in enumerate(board_boxes)]
-        board_for, used = {}, set()
-        for overlap, g, b in sorted(candidates, key=lambda x: (-x[0], x[1], x[2])):
-            if (overlap >= 0.99 and g not in board_for and b not in used
-                    and sum(v >= 0.99 for v, other_g, _ in candidates if other_g == g) == 1
-                    and sum(v >= 0.99 for v, _, other_b in candidates if other_b == b) == 1):
-                board_for[g] = boards[b]; used.add(b)
-        matched = {g for g, _, _ in item['matching']['matches']}
-        for g in grids:
-            board = board_for.get(g, {}); box = item['gt'][g][1]
-            area = max(0, box[2]-box[0]) * max(0, box[3]-box[1])
-            cols = board.get('columns'); final_box = board.get('final_grid_box')
-            pitch = (final_box[2]-final_box[0])/cols if final_box and isinstance(cols, int) and cols > 0 else None
-            appearance = board.get('appearance')
-            surface = ('geometry override recorded' if surface_fields.intersection(appearance) else 'no geometry override recorded') if isinstance(appearance, dict) else 'unavailable'
-            enabled = record.get('augmentation_enabled')
+        record = item['record']; associations = _board_associations(item)
+        matches = {g: iou for g, _, iou in item['matching']['matches']}
+        scale = capture_scale(record)
+        capture = 'unavailable' if scale is None else 'native' if scale == (1., 1.) else 'resized'
+        aug = record.get('augmentation') or {}
+        jpeg = 'no JPEG' if record.get('augmentation_enabled') is False else (
+            'no JPEG' if 'jpeg_quality' in aug and aug['jpeg_quality'] is None else aug.get('jpeg_quality'))
+        for g, (cls, box) in enumerate(item['gt']):
+            if cls != YOLO_CLASSES.index('grid'): continue
+            board = associations.get(g, {}); rows = board.get('rows'); cols = board.get('columns')
+            rows = rows if type(rows) is int and rows > 0 else None
+            cols = cols if type(cols) is int and cols > 0 else None
+            cells = rows * cols if rows and cols else None
+            mines = board.get('mine_count'); progress = board.get('progress')
+            appearance = (board.get('sampling') or {}).get('appearance') or {}
+            area = max(0, box[2] - box[0]) * max(0, box[3] - box[1])
             dimensions = {
-                'Board style': board.get('style') or 'unavailable',
-                'Effective cell pitch (pixels)': _bucket(pitch, (12, 20, 32, 48), ('<12', '12–<20', '20–<32', '32–<48', '≥48')),
-                'Relative grid area': _bucket(area, (.01, .05, .2, .5), ('<1%', '1–<5%', '5–<20%', '20–<50%', '≥50%')),
-                'Scene type': record.get('scene_mode') or 'unavailable',
-                'Board count': str(record['board_count']) if record.get('board_count') is not None else 'unavailable',
-                'Game progress': _bucket(board.get('progress'), (.25, .5, .75, 1.01), ('<25%', '25–<50%', '50–<75%', '75–100%', '>100%')),
-                'Surface customization': surface,
-                'Capture augmentation': 'enabled' if enabled is True else 'disabled' if enabled is False else 'unavailable',
+                'Rows': _fixed(rows, 5), 'Columns': _fixed(cols, 5),
+                'Total cells': _log_bin(cells), 'Aspect ratio': _log_bin(cols / rows if cells else None, base=2, centered=True),
+                'Effective cell size (px)': _fixed(effective_geometry(record, board, 'cell_width', 'cell_height'), 5),
+                'Effective grid pitch (px)': _fixed(effective_geometry(record, board, 'pitch_x', 'pitch_y'), 5),
+                'Relative grid area': _log_bin(area),
+                'Rendering style': _category(board.get('style')),
+                'Sampled appearance mode': _category(appearance.get('appearance_mode')),
+                'Sampled color mode': _category(appearance.get('color_mode')),
+                'Scene mode': _category(record.get('scene_mode')),
+                'Board count': _fixed(record.get('board_count'), 1),
+                'Game status': _category(board.get('status')),
+                'Sampled progress (%)': _fixed(progress * 100 if _number(progress) and 0 <= progress <= 1 else None, 10, endpoint=100),
+                'Mine density (%)': _fixed(100 * mines / cells if type(mines) is int and mines >= 0 and cells else None, 5),
+                'Native / resized': _category(capture),
+                'Capture scale': _fixed(min(scale) if scale else None, .1),
+                'JPEG quality': ((0, jpeg, str(jpeg)) if _number(jpeg) else
+                                 (1, 0, 'no JPEG') if jpeg == 'no JPEG' else (2, 0, 'unavailable')),
             }
-            for dimension, value in dimensions.items():
-                groups[dimension][str(value)][1] += 1
-                groups[dimension][str(value)][0] += g in matched
-    return {dimension: [(name, tp, total, tp/total if total else None)
-                        for name, (tp, total) in sorted(values.items())]
-            for dimension, values in groups.items()}
+            if capture == 'resized': dimensions['Applied resampling'] = _category(aug.get('resampling'))
+            for dimension, value in dimensions.items(): _add_group(groups, dimension, value, matches.get(g))
+    return _group_rows(groups)
+
+
+def object_size_groups(items):
+    """Group all ground truths by common logarithmic normalized-area bins."""
+    groups = defaultdict(lambda: defaultdict(lambda: [0, []]))
+    for name in YOLO_CLASSES: groups[name]  # Keep all classes in detection order.
+    for item in items:
+        matches = {g: iou for g, _, iou in item['matching']['matches']}
+        for g, (cls, box) in enumerate(item['gt']):
+            area = max(0, box[2] - box[0]) * max(0, box[3] - box[1])
+            _add_group(groups, YOLO_CLASSES[cls], _log_bin(area), matches.get(g))
+    return _group_rows(groups)
+
+
+def negative_scene_summary(items):
+    negatives = [item for item in items if not item['gt']]
+    counts = Counter(YOLO_CLASSES[item['predictions'][p][0]] for item in negatives
+                     for p in item['matching']['false_positives'])
+    images = len(negatives)
+    alarms = sum(bool(item['matching']['false_positives']) for item in negatives)
+    return {'images': images, 'false_alarm_images': alarms,
+            'false_alarm_rate': alarms / images if images else None,
+            'mean_false_positives': sum(counts.values()) / images if images else None,
+            'per_class': {name: counts[name] for name in YOLO_CLASSES}}

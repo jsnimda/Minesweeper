@@ -8,6 +8,7 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 from matplotlib.ticker import FuncFormatter, LogLocator
 from synthetic_scenes.color.hex import hex_relative_luminance, hex_contrast_ratio, mix_rgb
+from .geometry import capture_scale, effective_geometry
 from .seeding import sample_attempt_seed
 from .config_identity import GENERATOR_REVISION
 from .yolo import YOLO_CLASSES
@@ -67,23 +68,6 @@ def _finish(fig):
 
 def _valid(value):
     return type(value) in (int, float) and math.isfinite(value)
-
-
-def capture_scale(record):
-    if record.get('augmentation_enabled') is False:
-        return (1., 1.)
-    scale = (record.get('augmentation') or {}).get('actual_scale')
-    if isinstance(scale, (list, tuple)) and len(scale) == 2 and all(_valid(x) and x > 0 for x in scale):
-        return tuple(scale)
-    return None
-
-
-def effective_geometry(record, board, x_field, y_field):
-    scale = capture_scale(record)
-    x, y = board.get(x_field), board.get(y_field)
-    if scale and _valid(x) and _valid(y) and x > 0 and y > 0:
-        return min(x * scale[0], y * scale[1])
-    return None
 
 
 def fixed_bins(values, width):
@@ -312,7 +296,7 @@ def plot_detection_objects(records, root):
     _finish(fig)
     fig,ax=plt.subplots(figsize=(8,4)); observed=[(k,v) for k,v in areas.items() if v]
     if observed:
-        ax.boxplot([v for _,v in observed], positions=[list(areas).index(k)+1 for k,_ in observed], vert=False)
+        ax.boxplot([v for _,v in observed], positions=[list(areas).index(k)+1 for k,_ in observed], orientation='horizontal')
         ax.set_yticks(range(1, len(areas)+1), [f'{k} (n={len(v)})' if v else f'{k} (n=0)' for k,v in areas.items()])
         ax.set_xscale('log')
     else: ax.text(.5,.5,'No observed bounding boxes',transform=ax.transAxes,ha='center')
@@ -592,7 +576,7 @@ def show_processing_characteristics(timing, records):
     if not groups:
         print('Scene duration categories are unavailable.'); return
     fig, ax = plt.subplots(figsize=(9, max(3, min(7, .45*len(groups)+1.5))))
-    ax.boxplot(list(groups.values()), vert=False, showfliers=True,
+    ax.boxplot(list(groups.values()), orientation='horizontal', showfliers=True,
                tick_labels=[f'{label} (n={len(values)})' for label, values in groups.items()])
     ax.set(title='Processing duration by scene', xlabel='Processing duration (s)')
     _finish(fig)
