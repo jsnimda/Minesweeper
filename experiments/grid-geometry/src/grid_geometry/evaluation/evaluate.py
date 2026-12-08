@@ -5,6 +5,7 @@ from dataclasses import replace
 import json
 import math
 from pathlib import Path
+import time
 
 import numpy as np
 
@@ -318,27 +319,68 @@ def summarize_global(records):
             'negative_samples': len(negative), 'negative_accepted': count(negative, lambda g: g['accepted'])}
 
 
+def performance_record(started, durations, sample_count):
+    """Finish an exclusive host timing breakdown before the sidecar write."""
+    elapsed = time.perf_counter() - started
+    durations = dict(durations)
+    durations["overhead"] = max(0.0, elapsed - sum(durations.values()))
+    return {
+        "schema_version": 1,
+        "semantics": (
+            "Host perf_counter intervals without accelerator synchronization; intervals "
+            "may include earlier asynchronous work. Preparation begins at evaluate entry. "
+            "Report includes aggregation, serialization and report write. Total ends "
+            "after the report write and before the performance sidecar write; wrapper "
+            "provenance and metadata writes are outside this scope."
+        ),
+        "seconds": elapsed,
+        "durations": durations,
+        "samples": sample_count,
+        "samples_per_second": sample_count / elapsed if elapsed > 0 else None,
+    }
+
+
 def evaluate(checkpoint, dataset_root, split='val', device='auto', limit=None, seed=42, output=None, global_geometry=False, global_strategy='d7.5'):
+    started = time.perf_counter()
+    durations = {name: 0.0 for name in (
+        "preparation", "sample_loading", "inference", "target_metrics",
+        "local_recognition", "global_recognition", "report",
+    )}
     GlobalSettings(strategy=global_strategy)
     if limit is not None and limit <= 0: raise ValueError('limit must be positive')
     if output and Path(output).exists(): raise FileExistsError(output)
+    if output and Path(output).with_suffix('.performance.json').exists():
+        raise FileExistsError(Path(output).with_suffix('.performance.json'))
     dataset = PhaseDataset(dataset_root, split, require_nonempty=True)
     indices = np.sort(np.random.default_rng(seed).choice(len(dataset), min(limit or len(dataset), len(dataset)), replace=False))
     device = select_device(device)
     state = torch.load(checkpoint, map_location='cpu', weights_only=False)
     model = load_checkpoint_model(state).to(device).eval()
     metrics = TargetMetrics(state['config']['occupancy_weight'], state['config']['boundary_weight']); records = []
+    durations["preparation"] += time.perf_counter() - started
     with torch.inference_mode():
         for index in indices:
-            s = dataset.load_sample(int(index)); logits = model(s.image.unsqueeze(0).to(device)).cpu()
+            mark = time.perf_counter()
+            s = dataset.load_sample(int(index))
+            durations["sample_loading"] += time.perf_counter() - mark
+            mark = time.perf_counter()
+            logits = model(s.image.unsqueeze(0).to(device)).cpu()
+            durations["inference"] += time.perf_counter() - mark
             if not torch.isfinite(logits).all(): raise FloatingPointError(f'non-finite output for {s.metadata["sample_id"]}')
+            mark = time.perf_counter()
             metrics.update(logits, s.targets.unsqueeze(0), s.phase_mask.unsqueeze(0), s.occupancy_mask.unsqueeze(0), torch.tensor([s.metadata.get('geometry') is not None]))
+            durations["target_metrics"] += time.perf_counter() - mark
+            mark = time.perf_counter()
             fields = phase_predictions(logits)[0].numpy()
             decoded, validation = local_recognition(s.metadata, fields)
             record = geometry_record(s.metadata, decoded, validation)
+            durations["local_recognition"] += time.perf_counter() - mark
             if global_geometry:
+                mark = time.perf_counter()
                 record['global'] = global_record(s.metadata, fields, global_strategy)
+                durations["global_recognition"] += time.perf_counter() - mark
             records.append(record)
+    mark = time.perf_counter()
     report = {'report_version': REPORT_VERSION,
               'local_geometry_criteria': {'lattice_pitch_and_alignment_max_fraction': .10,
                   'boundary_localization_max_px': BOUNDARY_TOLERANCE_PX,
@@ -352,6 +394,11 @@ def evaluate(checkpoint, dataset_root, split='val', device='auto', limit=None, s
     if output:
         path = Path(output)
         with path.open('x', encoding='utf-8') as f: json.dump(report, f, indent=2, allow_nan=False)
+    durations["report"] += time.perf_counter() - mark
+    performance = performance_record(started, durations, len(records))
+    if output:
+        with path.with_suffix('.performance.json').open('x', encoding='utf-8') as f:
+            json.dump(performance, f, indent=2, allow_nan=False)
     return report
 
 

@@ -1,6 +1,7 @@
 import json
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from grid_geometry.evaluation import runs as evaluation_runs
@@ -155,3 +156,157 @@ def test_invalid_evaluation_splits(evaluation_run, splits):
     with pytest.raises(ValueError, match="splits"):
         evaluation_runs.evaluate_run(run, device="cpu", splits=splits)
     assert calls == []
+
+
+def test_fresh_destination_is_reserved_before_inference(evaluation_run, tmp_path):
+    run, calls = evaluation_run
+    run.training_dataset_identity = "training identity"
+    destination = tmp_path / "existing"
+    destination.mkdir()
+    with pytest.raises(FileExistsError):
+        evaluation_runs.evaluate_run(run, device="cpu", evaluation_root=destination, fresh=True)
+    assert calls == []
+
+
+@pytest.fixture
+def inspectable_evaluation(tmp_path, monkeypatch):
+    dataset = tmp_path / "independent"
+    for split in ("train", "val", "test"):
+        (dataset / split).mkdir(parents=True)
+    for name in ("001", "002", "003"):
+        for suffix in ("png", "json"):
+            (dataset / "test" / f"{name}.{suffix}").write_text(name)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    for name in ("best.pt", "last.pt"):
+        (run_dir / name).write_text(name)
+    run = SimpleNamespace(
+        directory=run_dir,
+        best_path=run_dir / "best.pt",
+        dataset_root=dataset,
+        training_dataset_identity="training",
+    )
+    monkeypatch.setattr(evaluation_runs, "dataset_identity", lambda path: "independent")
+    monkeypatch.setattr(evaluation_runs, "validate_saved_dataset", lambda path: {
+        "train": 0, "val": 0, "test": 3,
+    })
+    monkeypatch.setattr(evaluation_runs, "select_device", lambda device: "cpu")
+    monkeypatch.setattr(evaluation_runs, "checkpoint_spec", lambda state: ("model", {}))
+    monkeypatch.setattr(evaluation_runs.torch, "load", lambda *args, **kwargs: {
+        "dataset_identity": "training",
+        "config": {"dataset_root": "original-training-dataset"},
+    })
+    def evaluate(checkpoint, root, *, split, output, limit, seed, **kwargs):
+        names = ["001", "002", "003"]
+        indices = np.sort(np.random.default_rng(seed).choice(3, limit or 3, replace=False))
+        ids = [names[int(index)] for index in indices]
+        report = {
+            "report_version": evaluation_runs.REPORT_VERSION,
+            "checkpoint": str(checkpoint),
+            "dataset_root": str(root),
+            "split": split,
+            "subset_seed": seed,
+            "subset_limit": limit,
+            "sample_ids": ids,
+            "records": [{"sample_id": name, "positive": False, "global": {"local_accepted": False}} for name in ids],
+            "target_metrics": {"all": {"occupancy_confusion": {"tp": 0, "fp": 0, "fn": 0, "tn": 0}}},
+            "geometry": {},
+            "global_geometry_single_crop": {},
+        }
+        output.write_text(json.dumps(report))
+        return report
+    monkeypatch.setattr(evaluation_runs, "evaluate", evaluate)
+    destination = tmp_path / "evaluation"
+    evaluation_runs.evaluate_run(
+        run, device="cpu", limit=1, seed=42, splits=("test",),
+        evaluation_root=destination, fresh=True,
+    )
+    return destination, dataset, run
+
+
+def test_inspect_test_only_subset_without_inference_or_device(inspectable_evaluation, monkeypatch):
+    from grid_geometry.models import factory
+
+    destination, _, _ = inspectable_evaluation
+    def forbidden(*args, **kwargs):
+        raise AssertionError("inspection must not evaluate or initialize a device")
+    monkeypatch.setattr(evaluation_runs, "evaluate", forbidden)
+    monkeypatch.setattr(evaluation_runs, "select_device", forbidden)
+    monkeypatch.setattr(factory, "load_checkpoint_model", forbidden)
+    result = evaluation_runs.load_saved_evaluation(destination)
+    assert list(result["reports"]) == ["test"]
+    assert len(result["reports"]["test"]["sample_ids"]) == 1
+    assert result["settings"]["test"]["limit"] == 1
+    assert result["performance"]["test"] is None
+
+
+@pytest.mark.parametrize("damage", ["checkpoint", "dataset", "sample_ids", "evaluator"])
+def test_saved_inspection_rejects_changed_provenance(inspectable_evaluation, damage):
+    destination, dataset, run = inspectable_evaluation
+    directory = destination / "test"
+    metadata_path = directory / "metadata.json"
+    metadata = json.loads(metadata_path.read_text())
+    if damage == "checkpoint":
+        run.best_path.write_text("changed")
+    elif damage == "dataset":
+        (dataset / "test" / "001.png").write_text("changed")
+    elif damage == "evaluator":
+        metadata["settings"]["evaluator_sha256"] = "unknown"
+        metadata_path.write_text(json.dumps(metadata))
+    else:
+        report_path = directory / "report.json"
+        report = json.loads(report_path.read_text())
+        report["sample_ids"] = ["999"]
+        report_path.write_text(json.dumps(report))
+        metadata["report_sha256"] = evaluation_runs.file_hash(report_path)
+        metadata_path.write_text(json.dumps(metadata))
+    with pytest.raises(ValueError, match="incompatible"):
+        evaluation_runs.load_saved_evaluation(destination)
+
+
+def test_historical_evaluator_remains_inspectable(inspectable_evaluation):
+    destination, _, _ = inspectable_evaluation
+    path = destination / "test" / "metadata.json"
+    metadata = json.loads(path.read_text())
+    metadata["settings"]["evaluator_sha256"] = next(iter(evaluation_runs.HISTORICAL_EVALUATOR_SHA256))
+    path.write_text(json.dumps(metadata))
+    assert evaluation_runs.load_saved_evaluation(destination)["performance"]["test"] is None
+
+
+def test_saved_performance_and_hash_validation(inspectable_evaluation):
+    destination, _, _ = inspectable_evaluation
+    directory = destination / "test"
+    path = directory / "report.performance.json"
+    durations = {
+        "preparation": 1.0,
+        "sample_loading": 1.0,
+        "inference": 1.0,
+        "target_metrics": 1.0,
+        "local_recognition": 1.0,
+        "global_recognition": 1.0,
+        "report": 1.0,
+        "overhead": 1.0,
+    }
+    detail = {"schema_version": 1, "seconds": 8.0, "durations": durations,
+              "samples": 1, "samples_per_second": 0.125}
+    path.write_text(json.dumps(detail))
+    metadata_path = directory / "metadata.json"
+    metadata = json.loads(metadata_path.read_text())
+    metadata["performance_sha256"] = evaluation_runs.file_hash(path)
+    metadata_path.write_text(json.dumps(metadata))
+    assert evaluation_runs.load_saved_evaluation(destination)["performance"]["test"] == detail
+    path.write_text("{}")
+    with pytest.raises(ValueError, match="incompatible"):
+        evaluation_runs.load_saved_evaluation(destination)
+
+
+def test_performance_accounting_and_throughput(monkeypatch):
+    from grid_geometry.evaluation import evaluate as module
+
+    monkeypatch.setattr(module.time, "perf_counter", lambda: 20.0)
+    result = module.performance_record(10.0, {"preparation": 2.0, "inference": 5.0}, 4)
+    assert result["seconds"] == 10.0
+    assert result["durations"]["overhead"] == 3.0
+    assert sum(result["durations"].values()) == result["seconds"]
+    assert result["samples"] == 4
+    assert result["samples_per_second"] == 0.4

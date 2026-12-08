@@ -28,7 +28,8 @@ import torch
 from ..dataset.loader import PhaseDataset
 from ..training.device import select_device
 from ..recognition.global_geometry import GlobalSettings, recognize_global
-from ..models.unet import BASELINE_MODEL_ID, REPRESENTATION_ID, PhaseGridUNet, load_phase_weights, phase_predictions
+from ..models.factory import checkpoint_spec, load_checkpoint_model
+from ..models.unet import REPRESENTATION_ID, phase_predictions
 from ..recognition.tiles import observe_tiles
 from .evaluate import boundary_record
 
@@ -237,7 +238,8 @@ def evaluate(*, checkpoint, output, split='val', dataset_root=None, manifest=Non
     with checkpoint_path.open('rb') as f:
         for block in iter(lambda: f.read(1024*1024), b''): digest.update(block)
     state = torch.load(checkpoint_path, map_location='cpu', weights_only=False)
-    model = PhaseGridUNet(); load_phase_weights(model, state); model.to(target_device).eval()
+    model_id, _ = checkpoint_spec(state)
+    model = load_checkpoint_model(state).to(target_device).eval()
     class Predict:
         def __init__(self): self.tile, self.overlap, self.inference_ms = tile, overlap, 0.
         def __call__(self, image):
@@ -303,7 +305,7 @@ def evaluate(*, checkpoint, output, split='val', dataset_root=None, manifest=Non
             grouped.setdefault(label, []).append(record)
         summary['by_' + name] = {label: summarize(group) for label, group in grouped.items()}
     multi_complete = sum(r['kind'] == 'complete' and r['observation_count'] > 1 for r in records)
-    config = {'checkpoint': str(checkpoint_path), 'checkpoint_sha256': digest.hexdigest(), 'model_id': BASELINE_MODEL_ID,
+    config = {'checkpoint': str(checkpoint_path), 'checkpoint_sha256': digest.hexdigest(), 'model_id': model_id,
               'representation_id': REPRESENTATION_ID, 'dataset_root': str(dataset_root) if dataset_root else None,
               'manifest': str(manifest) if manifest else None, 'split': split, 'device_requested': device,
               'device_resolved': str(target_device), 'tile': tile, 'overlap': overlap, 'padding': padding,

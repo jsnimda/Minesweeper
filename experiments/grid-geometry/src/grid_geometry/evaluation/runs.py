@@ -1,16 +1,22 @@
 import hashlib
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
 import torch
 
 from grid_geometry.evaluation.evaluate import REPORT_VERSION, evaluate
 from grid_geometry.training.train import dataset_identity
 from grid_geometry.training.device import select_device
-from grid_geometry.dataset.validation import _validate_dataset
+from grid_geometry.dataset.validation import _validate_dataset, validate_saved_dataset
 from grid_geometry.models.factory import checkpoint_spec
 from grid_geometry.paths import _directory_name
+
+HISTORICAL_EVALUATOR_SHA256 = {
+    "d69abeea305aa88c2afbdbf5173af0b3db635de5972429174e65031824737005",
+}
 
 
 def file_hash(path):
@@ -33,6 +39,8 @@ def read_completed(destination, expected, required):
         result = json.loads((destination / "report.json").read_text())
         if (not isinstance(metadata, dict) or metadata.get("settings") != expected
                 or metadata.get("report_sha256") != file_hash(destination / "report.json")
+                or ("performance_sha256" in metadata
+                    and metadata["performance_sha256"] != file_hash(destination / "report.performance.json"))
                 or not isinstance(result, dict) or not all(k in result for k in required)):
             raise ValueError("metadata or report does not match")
         return result
@@ -40,8 +48,8 @@ def read_completed(destination, expected, required):
         raise ValueError(f"Incomplete, legacy, or incompatible evaluation at {destination}. {hint}") from error
 
 
-def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, checkpoint_path=None, splits=("val", "test")):
-    """Evaluate or reuse the requested nonempty splits for a loaded run."""
+def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, checkpoint_path=None, splits=("val", "test"), fresh=False):
+    """Evaluate or reuse splits; fresh reserves a new root before inference."""
     splits = tuple(splits)
     if not splits or len(set(splits)) != len(splits) or any(s not in ("val", "test") for s in splits):
         raise ValueError("splits must contain distinct validation or test splits")
@@ -49,7 +57,9 @@ def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, chec
     if limit is not None and (type(limit) is not int or limit <= 0):
         raise ValueError("limit must be positive or None")
     evaluation_root = Path(evaluation_root) if evaluation_root is not None else run.directory / "evaluation"
-    if evaluation_root != run.directory / "evaluation" and evaluation_root.exists():
+    if fresh:
+        evaluation_root.mkdir(parents=True, exist_ok=False)
+    elif evaluation_root != run.directory / "evaluation" and evaluation_root.exists():
         if (any(not (evaluation_root / split).is_dir() for split in splits)
                 or any((evaluation_root / split).exists() for split in ("val", "test") if split not in splits)):
             raise ValueError(f"Incomplete evaluation at {evaluation_root}; preserve it and choose a different evaluation name")
@@ -83,14 +93,160 @@ def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, chec
             report = evaluate(best_path, saved_root, split=split, device=device,
                               limit=limit, seed=seed,
                               output=destination / "report.json", global_geometry=True)
-            (destination / "metadata.json").write_text(json.dumps({"settings": expected, "report_sha256": file_hash(destination / "report.json")}, indent=2) + "\n")
+            metadata = {"settings": expected, "report_sha256": file_hash(destination / "report.json")}
+            performance_path = destination / "report.performance.json"
+            if performance_path.is_file():
+                metadata["performance_sha256"] = file_hash(performance_path)
+            (destination / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
         reports[split] = report
     return reports
 
 
+def load_saved_evaluation(evaluation_root):
+    """Inspect saved split reports using their own settings, without model or device setup.
+
+    Identity checks use the dataset's lightweight saved configuration, manifest
+    fingerprint, and file inventories; dense targets and images are not loaded.
+    """
+    root = Path(evaluation_root)
+    if any((root / split).exists() and not (root / split).is_dir() for split in ("val", "test")):
+        raise ValueError(f"Incomplete saved evaluation at {root}")
+    splits = tuple(split for split in ("val", "test") if (root / split).is_dir())
+    if not splits:
+        raise ValueError(f"No saved evaluation splits at {root}")
+    reports, settings_by_split, performance = {}, {}, {}
+    common = None
+    verified_dataset = None
+    verified_checkpoint = None
+    for split in splits:
+        destination = root / split
+        try:
+            metadata = json.loads((destination / "metadata.json").read_text())
+            settings = metadata["settings"]
+            required = {
+                "schema", "checkpoint_sha256", "dataset_root", "dataset_identity", "inventory",
+                "split", "limit", "seed", "device", "global_geometry", "evaluator_sha256",
+                "metrics_sha256", "equivalent_boundaries_sha256",
+            }
+            named = {"checkpoint", "training_dataset_identity"}
+            if not isinstance(settings, dict) or set(settings) not in (required, required | named):
+                raise ValueError("unsupported evaluation settings")
+            if (settings["schema"] != 3 or settings["split"] != split
+                    or settings["global_geometry"] is not True
+                    or not isinstance(settings["device"], str)
+                    or type(settings["seed"]) is not int
+                    or (settings["limit"] is not None
+                        and (type(settings["limit"]) is not int or settings["limit"] <= 0))):
+                raise ValueError("invalid evaluation settings")
+            current_evaluator = file_hash(Path(__file__).with_name("evaluate.py"))
+            if settings["evaluator_sha256"] not in HISTORICAL_EVALUATOR_SHA256 | {current_evaluator}:
+                raise ValueError("incompatible evaluator")
+            if (settings["metrics_sha256"] != file_hash(Path(__file__).parents[1] / "training" / "metrics.py")
+                    or settings["equivalent_boundaries_sha256"] != file_hash(Path(__file__).parents[1] / "dataset" / "equivalent_boundaries.py")):
+                raise ValueError("incompatible metric implementation")
+            report = read_completed(destination, settings, (
+                "records", "sample_ids", "target_metrics", "geometry", "global_geometry_single_crop",
+            ))
+            dataset_root = Path(settings["dataset_root"])
+            dataset_key = (str(dataset_root), settings["dataset_identity"])
+            if verified_dataset is None:
+                dataset_config = validate_saved_dataset(dataset_root)
+                if dataset_identity(dataset_root) != settings["dataset_identity"]:
+                    raise ValueError("dataset identity changed")
+                verified_dataset = (dataset_key, dataset_config)
+            elif verified_dataset[0] != dataset_key:
+                raise ValueError("split datasets differ")
+            else:
+                dataset_config = verified_dataset[1]
+            paths = [p for p in (dataset_root / split).glob("*") if p.suffix in (".png", ".json")]
+            if inventory(paths, dataset_root) != settings["inventory"]:
+                raise ValueError("dataset inventory changed")
+            names = sorted(p.stem for p in paths if p.suffix == ".png")
+            annotations = {p.stem for p in paths if p.suffix == ".json"}
+            if not names or set(names) != annotations or len(names) != dataset_config[split]:
+                raise ValueError("incomplete dataset split")
+            indices = np.sort(np.random.default_rng(settings["seed"]).choice(
+                len(names), min(settings["limit"] or len(names), len(names)), replace=False,
+            ))
+            sample_ids = [names[int(index)] for index in indices]
+            records = report["records"]
+            if (report.get("report_version") != REPORT_VERSION or report.get("split") != split
+                    or report.get("dataset_root") != settings["dataset_root"]
+                    or report.get("subset_limit") != settings["limit"]
+                    or report.get("subset_seed") != settings["seed"]
+                    or report["sample_ids"] != sample_ids or not isinstance(records, list)
+                    or [r.get("sample_id") for r in records] != sample_ids
+                    or any(not isinstance(r.get("global"), dict) or "local_accepted" not in r["global"]
+                           or (r.get("positive") and "equivalent_boundaries" not in r) for r in records)
+                    or not all(k in report.get("target_metrics", {}).get("all", {}).get("occupancy_confusion", {})
+                               for k in ("tp", "fp", "fn", "tn"))):
+                raise ValueError("incomplete or inconsistent report")
+            checkpoint = Path(settings.get("checkpoint", report["checkpoint"]))
+            if str(checkpoint) != report["checkpoint"]:
+                raise ValueError("checkpoint identity changed")
+            checkpoint_key = (str(checkpoint), settings["checkpoint_sha256"], settings.get("training_dataset_identity"))
+            if verified_checkpoint is None:
+                if file_hash(checkpoint) != settings["checkpoint_sha256"]:
+                    raise ValueError("checkpoint identity changed")
+                last = torch.load(checkpoint.parent / "last.pt", map_location="cpu", weights_only=False)
+                selected = last if checkpoint.name == "last.pt" else torch.load(checkpoint, map_location="cpu", weights_only=False)
+                if (checkpoint.name not in ("best.pt", "last.pt") or checkpoint_spec(last) != checkpoint_spec(selected)
+                        or not isinstance(last.get("config"), dict) or not last["config"].get("dataset_root")
+                        or not isinstance(last.get("dataset_identity"), str) or not last["dataset_identity"]
+                        or selected.get("dataset_identity") != last["dataset_identity"]
+                        or ("training_dataset_identity" in settings
+                            and settings["training_dataset_identity"] != last["dataset_identity"])):
+                    raise ValueError("checkpoint training identity or architecture changed")
+                verified_checkpoint = checkpoint_key
+            elif verified_checkpoint != checkpoint_key:
+                raise ValueError("split checkpoints differ")
+            common_settings = {key: value for key, value in settings.items() if key not in ("split", "inventory")}
+            if common is not None and common_settings != common:
+                raise ValueError("split settings differ")
+            common = common_settings
+            performance_path = destination / "report.performance.json"
+            if "performance_sha256" in metadata:
+                if file_hash(performance_path) != metadata["performance_sha256"]:
+                    raise ValueError("performance record changed")
+                detail = json.loads(performance_path.read_text())
+                durations = detail.get("durations")
+                if (detail.get("schema_version") != 1 or detail.get("samples") != len(sample_ids)
+                        or not isinstance(durations, dict)
+                        or set(durations) != {"preparation", "sample_loading", "inference", "target_metrics",
+                                              "local_recognition", "global_recognition", "report", "overhead"}
+                        or any(type(v) not in (int, float) or not math.isfinite(v) or v < 0
+                               for v in [detail.get("seconds"), *durations.values()])):
+                    raise ValueError("invalid performance record")
+                seconds = detail["seconds"]
+                throughput = detail.get("samples_per_second")
+                if (not math.isclose(sum(durations.values()), seconds, rel_tol=1e-9, abs_tol=1e-9)
+                        or (seconds == 0 and throughput is not None)
+                        or (seconds > 0 and (type(throughput) not in (int, float)
+                                             or not math.isclose(throughput, len(sample_ids) / seconds, rel_tol=1e-9)))):
+                    raise ValueError("inconsistent performance record")
+                performance[split] = detail
+            else:
+                performance[split] = None
+            reports[split] = report
+            settings_by_split[split] = settings
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+            raise ValueError(f"Incomplete or incompatible evaluation at {destination}; preserve it and choose a different evaluation name") from error
+    architecture, parameters = checkpoint_spec(selected)
+    return {
+        "reports": reports,
+        "settings": settings_by_split,
+        "performance": performance,
+        "dataset_config": dataset_config,
+        "checkpoint_path": checkpoint,
+        "architecture": architecture,
+        "architecture_parameters": parameters,
+        "training_dataset_identity": last["dataset_identity"],
+    }
+
+
 def load_evaluation_run(runs_dir, run_name, dataset_root, checkpoint="best"):
-    """Load an axial checkpoint against an independent pixel-coverage dataset."""
-    from ..models.factory import AXIAL_MODEL_ID, load_checkpoint_model
+    """Load a supported checkpoint against an independently selected dataset."""
+    from ..models.factory import load_checkpoint_model
 
     _directory_name(run_name, "run")
     if checkpoint not in ("best", "last"):
@@ -113,8 +269,6 @@ def load_evaluation_run(runs_dir, run_name, dataset_root, checkpoint="best"):
     spec = checkpoint_spec(state)
     if checkpoint_spec(selected) != spec:
         raise ValueError("Selected and last checkpoints have different architectures")
-    if spec[0] != AXIAL_MODEL_ID:
-        raise ValueError("Standalone evaluation requires PhaseGridUNetAxial")
     model = load_checkpoint_model(selected)
     root = Path(dataset_root).resolve()
     verification, dataset_config = _validate_dataset(root)

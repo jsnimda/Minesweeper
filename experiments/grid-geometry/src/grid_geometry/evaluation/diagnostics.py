@@ -4,6 +4,7 @@ import matplotlib.pyplot as plt
 from grid_geometry.dataset.loader import PhaseDataset
 from grid_geometry.models.factory import load_checkpoint_model
 from grid_geometry.evaluation.visualize import plot_sample
+from grid_geometry.evaluation.reporting import realized_crop_category
 from grid_geometry.training.device import select_device
 
 def visualize_predictions(reports, metadata_by_split, saved_root, best_state, DEVICE, EVALUATION_LIMIT, EVALUATION_SEED, DIAGNOSTIC_SPLIT):
@@ -55,25 +56,8 @@ def load_evaluated_metadata(root, split, records):
 
 
 def crop_category(metadata):
-    """Use recorded crop category or the saved truncation flags in newer samples."""
-    category = metadata.get("category")
-    if category not in ("positive", "boundary", "interior"):
-        return category
-    sides = (metadata.get("preprocessing") or {}).get("truncated_sides")
-    if not isinstance(sides, dict) or set(sides) != {"left", "right", "top", "bottom"}:
-        return None
-    if not all(type(value) is bool for value in sides.values()):
-        return None
-    count = sum(sides.values())
-    if count == 0:
-        return "complete"
-    if count == 4:
-        return "interior"
-    if count == 3:
-        return "side"
-    if count == 2 and sides["left"] != sides["right"] and sides["top"] != sides["bottom"]:
-        return "corner"
-    return None
+    """Use the same observed crop classification as grouped reporting."""
+    return realized_crop_category(metadata)
 
 def representative_selection(records, metadata, *, seed=42, random_examples=5):
     if type(random_examples) is not int or random_examples < 0:
@@ -100,6 +84,10 @@ def representative_selection(records, metadata, *, seed=42, random_examples=5):
             scales = (m.get("preprocessing") or {}).get("actual_scale") or [transform.get("scale_x"), transform.get("scale_y")]
             return len(scales) == 2 and all(isinstance(x, (int, float)) for x in scales) and predicate(scales)
         add(next((r for r in shuffled if matches(r)), None), label)
+    for side in ("left", "right", "top", "bottom"):
+        add(next((r for r in shuffled if (metadata[r["sample_id"]].get("preprocessing") or {}).get("anchor_side") == side), None), f"{side} anchor")
+    add(next((r for r in shuffled if (metadata[r["sample_id"]].get("known_pixel_fraction") is not None
+                                    and metadata[r["sample_id"]]["known_pixel_fraction"] < 1)), None), "padding")
     if len(shuffled) < random_examples:
         unavailable.append(f"{random_examples - len(shuffled)} random samples")
     return chosen, unavailable
@@ -110,7 +98,13 @@ def failure_selection(records, metadata, category):
     predicates = {
         "lattice_rejected": lambda r: r["positive"] and r.get("local_correct") is True and not r["local_accepted"],
         "geometry_rejected": lambda r: r["positive"] and r.get("local_geometry_correct") is True and not r["local_accepted"],
-        "complete_rejected": lambda r: r["positive"] and r.get("complete") and not r["global"]["accepted"],
+        "complete_rejected": lambda r: r["positive"] and r.get("complete") and r["global"].get("correct") is True and not r["global"]["accepted"],
+        "lattice_missing": lambda r: r["positive"] and "local_correct" in r and r["local_correct"] is None,
+        "geometry_missing": lambda r: r["positive"] and "local_geometry_correct" in r and r["local_geometry_correct"] is None,
+        "complete_missing": lambda r: r["positive"] and r.get("complete") and "correct" in r["global"] and r["global"]["correct"] is None,
+        "lattice_incorrect_rejected": lambda r: r["positive"] and r.get("local_correct") is False and not r["local_accepted"],
+        "geometry_incorrect_rejected": lambda r: r["positive"] and r.get("local_geometry_correct") is False and not r["local_accepted"],
+        "complete_incorrect_rejected": lambda r: r["positive"] and r.get("complete") and r["global"].get("correct") is False and not r["global"]["accepted"],
         "lattice_incorrect": lambda r: r["positive"] and r["local_accepted"] and r.get("local_correct") is False,
         "geometry_incorrect": lambda r: r["positive"] and r["local_accepted"] and r.get("local_geometry_correct") is False,
         "complete_incorrect": lambda r: r["positive"] and r.get("complete") and r["global"]["accepted"] and r["global"].get("correct") is False,
@@ -143,27 +137,54 @@ def failure_selection(records, metadata, category):
 
 class DiagnosticGallery:
     """Display saved decisions alongside selected-sample reconstruction."""
-    def __init__(self, run, records, metadata, split, device):
+    def __init__(self, run, records, metadata, split, device, *, visualize=True):
+        self.run = run
         self.records = {r["sample_id"]: r for r in records}
         self.metadata = metadata
-        self.dataset = PhaseDataset(run.dataset_root, split, require_nonempty=True)
-        self.indices = {name: i for i, name in enumerate(self.dataset.names)}
-        self.device = select_device(device)
-        self.model = run.model.to(self.device).eval()
+        self.split = split
+        self.device_requested = device
+        self.visualize = visualize
+        self.dataset = None
+        self.model = None
         self.figures = {}
 
+    def _prepare(self):
+        if self.model is None:
+            import torch
+            self.dataset = PhaseDataset(self.run.dataset_root, self.split, require_nonempty=True)
+            self.indices = {name: i for i, name in enumerate(self.dataset.names)}
+            self.device = select_device(self.device_requested)
+            model = getattr(self.run, "model", None)
+            if model is None:
+                state = torch.load(self.run.checkpoint_path, map_location="cpu", weights_only=False)
+                model = load_checkpoint_model(state)
+            self.model = model.to(self.device).eval()
+
     def show(self, selected, limit=None):
-        import json
-        from IPython.display import display
+        if limit is not None and (type(limit) is not int or limit < 0):
+            raise ValueError("gallery limit must be a nonnegative integer or None")
         entries = list(selected.items()) if isinstance(selected, dict) else [(r["sample_id"], []) for r in selected]
         print(f"Qualifying samples: {len(entries)}; showing {min(len(entries), limit) if limit is not None else len(entries)}")
         for sample_id, reasons in entries[:limit]:
             record = self.records[sample_id]
-            print(f"{sample_id}: {', '.join(reasons)}; crop category: {crop_category(self.metadata[sample_id]) or 'unavailable'}")
-            print("Saved evaluation record:", json.dumps(record, indent=2))
-            print("Ground truth:", json.dumps(self.metadata[sample_id].get("geometry"), indent=2))
-            print("Visualization below reconstructs geometry from repeated inference; saved decisions above remain authoritative.")
+            item = self.metadata[sample_id]
+            selection = f"; selection: {', '.join(reasons)}" if reasons else ""
+            print(f"{sample_id}{selection}; sampling objective: {item.get('objective') or 'unavailable'}; "
+                  f"realized crop category: {crop_category(item) or 'unavailable'}")
+            print(f"Saved: local correct={record.get('local_correct')}, geometry correct={record.get('local_geometry_correct')}, "
+                  f"local accepted={record.get('local_accepted')}; global correct={record['global'].get('correct')}, "
+                  f"global accepted={record['global'].get('accepted')}")
+            errors = [f"{kind} {axis}={record[f'{kind}_error_{axis}']:.2f} px"
+                      for kind in ("pitch", "alignment") for axis in ("x", "y")
+                      if isinstance(record.get(f"{kind}_error_{axis}"), (int, float))]
+            if errors:
+                print("Saved errors: " + ", ".join(errors))
+            if not self.visualize:
+                continue
+            from IPython.display import display
+            print("Reconstructed prediction; saved decisions above remain authoritative.")
             if sample_id not in self.figures:
+                self._prepare()
                 self.figures[sample_id] = plot_sample(self.model, self.dataset.load_sample(self.indices[sample_id]), device=self.device)
                 plt.close(self.figures[sample_id])
             display(self.figures[sample_id])

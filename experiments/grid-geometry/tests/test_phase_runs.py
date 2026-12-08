@@ -162,10 +162,33 @@ def test_independent_evaluation_dataset(saved_run, monkeypatch, checkpoint):
     assert calls == [("PhaseGridUNetAxial", {"max_relative_distance": 23}), ({"saved": "weights"}, True)]
 
 
-def test_evaluation_rejects_original_model(saved_run):
-    root_dir, root, _, _, _ = saved_run
-    with pytest.raises(ValueError, match="requires PhaseGridUNetAxial"):
-        evaluation_runs.load_evaluation_run(root_dir, "run", root)
+@pytest.mark.parametrize("model_id", [
+    "PhaseGridUNet",
+    "PhaseGridUNetAxial",
+    "PhaseGridUNetDilated",
+    "PhaseGridUNetDirectional",
+    "PhaseGridUNetLattice",
+])
+def test_evaluation_loads_supported_architecture(saved_run, monkeypatch, model_id):
+    from grid_geometry.models import factory
+
+    root_dir, root, _, last, best = saved_run
+    _, parameters = factory.architecture_spec(model_id)
+    for state in (last, best):
+        state["model_id"] = model_id
+        state["architecture_parameters"] = parameters
+    last["config"].update(architecture=model_id, architecture_parameters=parameters)
+    loaded = object()
+    monkeypatch.setattr(factory, "load_checkpoint_model", lambda state: loaded)
+    monkeypatch.setattr(evaluation_runs, "_validate_dataset", lambda path: (
+        {"split_counts": {"train": 0, "val": 0, "test": 1}},
+        {"input_size": [384, 384]},
+    ))
+    monkeypatch.setattr(evaluation_runs, "dataset_identity", lambda path: "independent")
+    run = evaluation_runs.load_evaluation_run(root_dir, "run", root)
+    assert run.model is loaded
+    assert run.training_dataset_identity == "identity"
+    assert run.evaluation_dataset_identity == "independent"
 
 
 def test_evaluation_propagates_dataset_validation_failure(saved_run, monkeypatch):

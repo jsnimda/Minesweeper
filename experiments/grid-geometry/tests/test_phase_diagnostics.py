@@ -36,3 +36,116 @@ def test_group_denominators_and_missing_metadata():
     assert item["samples"] == 3
     assert item["counts"]["Local lattice recall"] == (1, 2)
     assert item["counts"]["Complete board recall"] == (1, 1)
+
+
+def test_rejected_correct_incorrect_and_missing_are_separate():
+    records = [record("correct", correct=True), record("incorrect", correct=False),
+               record("missing", correct=None), record("accepted", correct=False, accepted=True)]
+    metadata = {r["sample_id"]: {} for r in records}
+    expected = {
+        "complete_rejected": ["correct"],
+        "lattice_rejected": ["correct"],
+        "lattice_incorrect_rejected": ["incorrect"],
+        "lattice_missing": ["missing"],
+        "complete_missing": ["missing"],
+        "geometry_incorrect": ["accepted"],
+        "complete_incorrect": ["accepted"],
+    }
+    for category, names in expected.items():
+        assert [r["sample_id"] for r in failure_selection(records, metadata, category)] == names
+
+
+def test_negative_and_partial_false_acceptance_are_distinct():
+    ordinary = record("ordinary", positive=False, complete=None, accepted=True)
+    ordinary["category"] = "negative"
+    hard = record("hard", positive=False, complete=None, accepted=True)
+    hard["category"] = "hard_negative"
+    partial = record("partial", complete=False, accepted=True)
+    local_only = record("local", complete=False, accepted=True)
+    local_only["global"]["accepted"] = False
+    records = [ordinary, hard, partial, local_only]
+    metadata = {r["sample_id"]: {} for r in records}
+    for category, name in (("negative", "ordinary"), ("hard_negative", "hard"), ("partial", "partial")):
+        assert [r["sample_id"] for r in failure_selection(records, metadata, category)] == [name]
+    assert failure_selection([], {}, "partial") == []
+
+
+def test_selections_ignore_unevaluated_metadata():
+    records = [record("evaluated", correct=False, accepted=True)]
+    metadata = {
+        "evaluated": {"category": "complete", "geometry": {"pitch_x": 10}},
+        "unevaluated": {"category": "hard_negative"},
+    }
+    chosen, _ = representative_selection(records, metadata, random_examples=5)
+    assert set(chosen) == {"evaluated"}
+    assert [r["sample_id"] for r in failure_selection(records, metadata, "lattice_incorrect")] == ["evaluated"]
+
+
+def test_disabled_gallery_skips_preparation_and_reports_qualifying_count(monkeypatch, capsys):
+    from types import SimpleNamespace
+    from grid_geometry.evaluation import diagnostics
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("disabled gallery must not prepare predictions")
+    monkeypatch.setattr(diagnostics, "PhaseDataset", forbidden)
+    monkeypatch.setattr(diagnostics, "select_device", forbidden)
+    monkeypatch.setattr(diagnostics, "load_checkpoint_model", forbidden)
+    records = [record("a"), record("b")]
+    metadata = {r["sample_id"]: {} for r in records}
+    gallery = diagnostics.DiagnosticGallery(SimpleNamespace(), records, metadata, "test", "cuda", visualize=False)
+    gallery.show(records, limit=1)
+    output = capsys.readouterr().out
+    assert "Qualifying samples: 2; showing 1" in output
+    assert "a: ;" not in output
+    assert "sampling objective: unavailable; realized crop category: unavailable" in output
+    assert gallery.model is None
+
+
+def test_gallery_and_reporting_agree_on_other_partial(capsys):
+    from types import SimpleNamespace
+    from grid_geometry.evaluation.diagnostics import DiagnosticGallery, crop_category
+    from grid_geometry.evaluation.reporting import grouped_evaluation
+
+    item = record("000007")
+    metadata = {"000007": {
+        "objective": "boundary",
+        "category": "boundary",
+        "preprocessing": {"truncated_sides": {
+            "left": True, "right": False, "top": False, "bottom": False,
+        }},
+    }}
+    assert crop_category(metadata["000007"]) == "other partial"
+    assert "other partial" in grouped_evaluation([item], metadata, {})["Realized crop category"]
+    gallery = DiagnosticGallery(SimpleNamespace(), [item], metadata, "test", "cpu", visualize=False)
+    gallery.show([item])
+    assert "000007; sampling objective: boundary; realized crop category: other partial" in capsys.readouterr().out
+
+
+def test_gallery_reuses_selected_prediction(monkeypatch):
+    from types import SimpleNamespace
+    from grid_geometry.evaluation import diagnostics
+    from IPython import display as ipython_display
+
+    calls = []
+    class Dataset:
+        names = ["a"]
+        def __init__(self, *args, **kwargs):
+            pass
+        def load_sample(self, index):
+            calls.append(index)
+            return object()
+    class Model:
+        def to(self, device):
+            return self
+        def eval(self):
+            return self
+    monkeypatch.setattr(diagnostics, "PhaseDataset", Dataset)
+    monkeypatch.setattr(diagnostics, "select_device", lambda device: "cpu")
+    monkeypatch.setattr(diagnostics, "plot_sample", lambda *args, **kwargs: object())
+    monkeypatch.setattr(diagnostics.plt, "close", lambda figure: None)
+    monkeypatch.setattr(ipython_display, "display", lambda figure: None)
+    item = record("a")
+    gallery = diagnostics.DiagnosticGallery(SimpleNamespace(dataset_root="data", model=Model()), [item], {"a": {}}, "test", "cpu")
+    gallery.show([item], limit=1)
+    gallery.show([item], limit=1)
+    assert calls == [0]
