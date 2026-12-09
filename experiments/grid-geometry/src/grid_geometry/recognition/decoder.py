@@ -34,6 +34,7 @@ class DecoderSettings:
     scale_x: float = 1.0
     scale_y: float = 1.0
     ambiguity_margin: float = .025
+    refinement: str = "search"
 
     def __post_init__(self):
         numbers = (self.min_pitch, self.max_pitch, self.occupancy_threshold,
@@ -46,7 +47,8 @@ class DecoderSettings:
                 and self.square_tau > 0 and 0 <= self.square_weight <= 1
                 and self.scale_x > 0 and self.scale_y > 0 and self.ambiguity_margin >= 0
                 and type(self.frequency_limit) is int and 1 <= self.frequency_limit <= 16
-                and type(self.joint_limit) is int and 1 <= self.joint_limit <= 16):
+                and type(self.joint_limit) is int and 1 <= self.joint_limit <= 16
+                and self.refinement in ("search", "interpolated")):
             raise ValueError("invalid decoder settings")
 
 
@@ -112,7 +114,10 @@ def _fields(fields):
 
 def directional_signal(fields: np.ndarray, axis: str, occupancy_threshold: float = .5):
     """Return the magnitude-weighted complex projection and its support."""
-    values = _fields(fields)
+    return _directional_signal(_fields(fields), axis, occupancy_threshold)
+
+
+def _directional_signal(values, axis, occupancy_threshold):
     if axis not in ("x", "y") or not 0 <= occupancy_threshold <= 1:
         raise ValueError("invalid axis or occupancy threshold")
     first = 0 if axis == "x" else 2
@@ -125,7 +130,7 @@ def directional_signal(fields: np.ndarray, axis: str, occupancy_threshold: float
     return signal, support
 
 
-def _proposals(signal, support, min_pitch, max_pitch, limit):
+def _proposals(signal, support, min_pitch, max_pitch, limit, *, interpolate=False):
     n = len(signal)
     fft_size = 1 << (max(256, n * 4) - 1).bit_length()
     frequencies = np.fft.fftfreq(fft_size)
@@ -138,24 +143,53 @@ def _proposals(signal, support, min_pitch, max_pitch, limit):
         peaks[valid[0]] = peaks[valid[-1]] = True
     indices = np.flatnonzero(peaks)
     indices = sorted(indices, key=lambda i: spectrum[i], reverse=True)[:limit]
-    return frequencies[indices], 1 / fft_size
+    centers = frequencies[indices]
+    if interpolate:
+        # Interpolate strict interior maxima of the log-magnitude spectrum.
+        # Range endpoints and non-peaks still use the bounded search below.
+        refined = np.full(len(indices), np.nan)
+        for j, i in enumerate(indices):
+            if not (0 < i < fft_size - 1 and eligible[i - 1] and eligible[i + 1]):
+                continue
+            a, b, c = spectrum[i - 1:i + 2]
+            if not (b > a and b > c and min(a, c) > 0):
+                continue
+            a, b, c = np.log((a, b, c))
+            curvature = a - 2 * b + c
+            if curvature < -1e-12:
+                delta = 0.5 * (a - c) / curvature
+                if abs(delta) <= 0.5:
+                    refined[j] = (i + delta) / fft_size
+        return centers, 1 / fft_size, refined
+    return centers, 1 / fft_size
 
 
-def _refine(signal, support, centers, step, min_pitch, max_pitch):
+def _refine(signal, support, centers, step, min_pitch, max_pitch, *, interpolated=None):
     positions = np.arange(len(signal), dtype=np.float64) + .5
     weighted = signal * support
     denom = np.sum(support * np.abs(signal))
+    support_sum = support.sum()
     candidates = []
-    for center in centers:
-        options = np.linspace(max(1 / max_pitch, center - step), min(1 / min_pitch, center + step), 33)
-        correlations = np.array([np.sum(weighted * np.exp(-2j * np.pi * frequency * positions)) for frequency in options])
-        best = int(np.argmax(np.abs(correlations)))
-        frequency = float(options[best])
-        amplitude = correlations[best] / support.sum()
+    for index, center in enumerate(centers):
+        if interpolated is not None and np.isfinite(interpolated[index]):
+            # One correlation recovers the continuous origin and coherence;
+            # the spectrum interpolation has already located the frequency.
+            frequency = float(interpolated[index])
+            correlation = np.sum(weighted * np.exp(-2j * np.pi * frequency * positions))
+        else:
+            options = np.linspace(max(1 / max_pitch, center - step), min(1 / min_pitch, center + step), 33)
+            correlations = np.sum(weighted * np.exp(-2j * np.pi * options[:, None] * positions), axis=1)
+            best = int(np.argmax(np.abs(correlations)))
+            frequency = float(options[best])
+            correlation = correlations[best]
+        amplitude = correlation / support_sum
         pitch = 1 / frequency
-        candidates.append(FrequencyCandidate(pitch, float((-np.angle(amplitude) / (2 * np.pi * frequency)) % pitch),
-                                             float(abs(correlations[best]) / max(denom, 1e-12)),
-                                             float(denom / support.sum())))
+        candidates.append(FrequencyCandidate(
+            pitch,
+            float((-np.angle(amplitude) / (2 * np.pi * frequency)) % pitch),
+            float(abs(correlation) / max(denom, 1e-12)),
+            float(denom / support_sum),
+        ))
     return candidates
 
 
@@ -218,11 +252,14 @@ def decode_phase(fields, settings: DecoderSettings = DecoderSettings()):
     Callers with padded inputs must crop to the known rectangle first and
     translate the resulting coordinates back if needed.
     """
+    return _decode_phase_validated(_fields(fields), settings)
+
+
+def _decode_phase_validated(values, settings):
     started = perf_counter()
-    values = _fields(fields)
     timings = {}
-    x_signal, x_support = directional_signal(values, "x", settings.occupancy_threshold)
-    y_signal, y_support = directional_signal(values, "y", settings.occupancy_threshold)
+    x_signal, x_support = _directional_signal(values, "x", settings.occupancy_threshold)
+    y_signal, y_support = _directional_signal(values, "y", settings.occupancy_threshold)
     profiles = _occupancy_profiles(values[4], settings.occupancy_threshold)
     now = perf_counter(); timings['signal_extraction'] = (now - started) * 1000
     signals = {"x": x_signal, "y": y_signal, "x_support": x_support, "y_support": y_support}
@@ -230,11 +267,21 @@ def decode_phase(fields, settings: DecoderSettings = DecoderSettings()):
     if profiles is None or not x_support.any() or not y_support.any():
         timings['total'] = (perf_counter() - started) * 1000
         return DecodeResult("insufficient_evidence", (), signals, {}, profile_map, timings, ("no occupancy or phase support",))
-    proposal_data = [_proposals(signal, support, settings.min_pitch, settings.max_pitch, settings.frequency_limit)
-                     for signal, support in ((x_signal, x_support), (y_signal, y_support))]
+    proposal_data = [
+        _proposals(
+            signal, support, settings.min_pitch, settings.max_pitch, settings.frequency_limit,
+            interpolate=settings.refinement == "interpolated",
+        )
+        for signal, support in ((x_signal, x_support), (y_signal, y_support))
+    ]
     next_time = perf_counter(); timings['frequency_proposals'] = (next_time - now) * 1000; now = next_time
-    candidates = [_refine(signal, support, centers, step, settings.min_pitch, settings.max_pitch)
-                  for (signal, support), (centers, step) in zip(((x_signal, x_support), (y_signal, y_support)), proposal_data)]
+    candidates = [
+        _refine(
+            signal, support, proposal[0], proposal[1], settings.min_pitch, settings.max_pitch,
+            interpolated=proposal[2] if len(proposal) == 3 else None,
+        )
+        for (signal, support), proposal in zip(((x_signal, x_support), (y_signal, y_support)), proposal_data)
+    ]
     next_time = perf_counter(); timings['pitch_refinement'] = (next_time - now) * 1000; now = next_time
     candidate_map = {"x": tuple(candidates[0]), "y": tuple(candidates[1])}
     valid = [[c for c in axis if c.magnitude >= settings.min_magnitude and c.coherence >= settings.min_coherence] for axis in candidates]

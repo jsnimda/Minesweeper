@@ -51,6 +51,7 @@ class BoundaryAdaptiveResult:
     final_observation_ms: float = 0.0
     global_ms: float = 0.0
     coverage_ms: float = 0.0
+    decoding_timings_ms: dict | None = None
 
     @property
     def accepted(self):
@@ -194,15 +195,36 @@ def recognize_boundary_adaptive(
     preliminary = search.selected_trial
     model_calls = reused = 0
 
-    def predict_final(canvas):
+    batch_predictor = getattr(predict, "predict_batch", None)
+    old = preliminary.observation
+    old_canvas = np.asarray(preliminary.prepared.image)
+
+    def predict_final_batch(canvases):
         nonlocal model_calls, reused
-        old = preliminary.observation
-        if (reuse_preliminary and old.full_fields is not None
-                and np.array_equal(canvas, np.asarray(preliminary.prepared.image))):
-            reused += 1
-            return old.full_fields, old.input_array
-        model_calls += 1
-        return predict(canvas)
+        outputs = [None] * len(canvases)
+        missing = []
+        for index, canvas in enumerate(canvases):
+            if (reuse_preliminary and old.full_fields is not None
+                    and np.array_equal(canvas, old_canvas)):
+                reused += 1
+                outputs[index] = (old.full_fields, old.input_array)
+            else:
+                missing.append(index)
+        if missing:
+            inputs = [canvases[index] for index in missing]
+            if callable(batch_predictor) and len(inputs) > 1:
+                predictions = list(batch_predictor(inputs))
+            else:
+                predictions = [predict(canvas) for canvas in inputs]
+            if len(predictions) != len(missing):
+                raise ValueError("predictor must return one prediction per canvas")
+            model_calls += len(missing)
+            for index, prediction in zip(missing, predictions):
+                outputs[index] = prediction
+        return outputs
+
+    def predict_final(canvas):
+        return predict_final_batch((canvas,))[0]
 
     start = perf_counter()
     observations = search_boundaries(
@@ -211,16 +233,28 @@ def recognize_boundary_adaptive(
         predict_final,
         scale=search.selected_scale,
         input_representation=input_representation,
+        predict_batch=predict_final_batch,
     )
     observation_ms = (perf_counter() - start) * 1000
     start = perf_counter()
     lattice_evidence = estimate_boundary_lattice(observations)
     lattice = lattice_evidence.lattice
+    lattice_done = perf_counter()
     consensus = reconstruct_boundary_consensus(observations, lattice)
     candidate = _geometry(consensus.rectangle, lattice)
+    consensus_done = perf_counter()
     occupancy = fuse_boundary_occupancy(observations) if candidate is not None else None
+    fusion_done = perf_counter()
     validation = _validate(consensus, occupancy, acceptance_settings)
-    global_ms = (perf_counter() - start) * 1000
+    validation_done = perf_counter()
+    global_ms = (validation_done - start) * 1000
+    decoding_timings = {
+        "lattice": (lattice_done - start) * 1000,
+        "boundary_consensus": (consensus_done - lattice_done) * 1000,
+        "occupancy_fusion": (fusion_done - consensus_done) * 1000,
+        "rectangle_validation": (validation_done - fusion_done) * 1000,
+        **(lattice_evidence.timings_ms or {}),
+    }
 
     coverage_ms = 0.0
     coverage_calls = 0
@@ -243,6 +277,7 @@ def recognize_boundary_adaptive(
             tiles,
             predict_final,
             input_representation=input_representation,
+            predict_batch=predict_final_batch,
         )
         coverage_calls = model_calls - before
         if len(observations.observations) > count:
@@ -274,4 +309,5 @@ def recognize_boundary_adaptive(
         final_observation_ms=observation_ms,
         global_ms=global_ms,
         coverage_ms=coverage_ms,
+        decoding_timings_ms=decoding_timings,
     )

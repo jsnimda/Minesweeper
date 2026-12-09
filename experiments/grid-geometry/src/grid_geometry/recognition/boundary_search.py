@@ -136,30 +136,9 @@ def _shifted_box(tile, movement, scale):
     return x, y, x + source_width, y + source_height
 
 
-def _known_source_box(tile):
-    box = known_rectangle(tile.known_mask)
-    if box is None:
-        return None
-    return tuple(float(v) for v in tile.input_to_screen(box))
-
-
-def _extends_known_region(previous, candidate, movement):
-    """Require genuinely new known source extent along the movement axis."""
-    old, new = _known_source_box(previous), _known_source_box(candidate)
-    if new is None:
-        return False
-    if old is None:
-        return True
-    axis = _axis(movement)
-    if movement in ("left", "top"):
-        return new[axis] < old[axis] - 1e-9
-    return new[axis + 2] > old[axis + 2] + 1e-9
-
-
-def _infer_observation(tile, predict, input_representation):
+def _observation(tile, prediction, input_representation):
     fields = input_array = None
-    if tile.known_mask.any():
-        prediction = predict(np.asarray(tile.image))
+    if prediction is not None:
         fields, input_array = prediction if isinstance(prediction, tuple) else (prediction, None)
         fields = _fields(fields)
         width, height = tile.image.size
@@ -173,7 +152,30 @@ def _infer_observation(tile, predict, input_representation):
     )
 
 
-def extend_boundary_observations(search, tiles, predict, *, input_representation=None):
+def _infer_observations(tiles, predict, input_representation, predict_batch=None):
+    """Infer known tiles in order; preserve empty entries and per-tile transforms."""
+    known = [bool(tile.known_mask.any()) for tile in tiles]
+    canvases = [np.asarray(tile.image) for tile, valid in zip(tiles, known) if valid]
+    if predict_batch is not None and canvases:
+        predictions = list(predict_batch(canvases))
+    else:
+        predictions = [predict(canvas) for canvas in canvases]
+    if len(predictions) != len(canvases) or any(value is None for value in predictions):
+        raise ValueError("predictor must return one prediction per known canvas")
+    pending = iter(predictions)
+    return tuple(
+        _observation(tile, next(pending) if valid else None, input_representation)
+        for tile, valid in zip(tiles, known)
+    )
+
+
+def _infer_observation(tile, predict, input_representation):
+    return _infer_observations((tile,), predict, input_representation)[0]
+
+
+def extend_boundary_observations(
+    search, tiles, predict, *, input_representation=None, predict_batch=None,
+):
     """Append coverage-only tiles, retaining search chains and initial indices.
 
     Reuse the same geometric cache contract as directed search. Additional
@@ -182,7 +184,8 @@ def extend_boundary_observations(search, tiles, predict, *, input_representation
     """
     observations = list(search.observations)
     cache = {_key(observation.prepared) for observation in observations}
-    calls = reused = 0
+    reused = 0
+    pending = []
     for tile in tiles:
         key = _key(tile)
         if key in cache:
@@ -190,10 +193,10 @@ def extend_boundary_observations(search, tiles, predict, *, input_representation
             continue
         if not tile.known_mask.any():
             continue
-        observation = _infer_observation(tile, predict, input_representation)
-        observations.append(observation)
+        pending.append(tile)
         cache.add(key)
-        calls += 1
+    observations.extend(_infer_observations(pending, predict, input_representation, predict_batch))
+    calls = len(pending)
     return replace(
         search,
         observations=tuple(observations),
@@ -210,6 +213,7 @@ def search_boundaries(
     *,
     scale: float,
     input_representation=None,
+    predict_batch=None,
 ) -> BoundarySearchResult:
     """Infer initial tiles, then search each expected side independently.
 
@@ -219,7 +223,8 @@ def search_boundaries(
     at the selected nominal scale, retaining their individual actual transforms
     and masks. Do not infer empty tiles. Reuse geometric tile identities
     with identical known support within this invocation (assuming a
-    deterministic predictor).
+    deterministic predictor). Optional ``predict_batch`` receives ordered
+    RGB canvases for initial tiles; directed retries remain sequential.
 
     A chain permits at most three half-observation movements in total, even
     if its direction changes. A recovered peak lies within the central 80%
@@ -260,7 +265,21 @@ def search_boundaries(
         cache[key] = index
         return index
 
-    initial_indices = tuple(observe(tile) for tile in tiles)
+    # Reserve stable indices before batched inference; duplicates and empty
+    # canvases never consume an additional model input.
+    initial_indices = []
+    pending = []
+    for tile in tiles:
+        key = _key(tile)
+        if key in cache:
+            reused += 1
+        else:
+            cache[key] = len(pending)
+            pending.append(tile)
+        initial_indices.append(cache[key])
+    observations.extend(_infer_observations(pending, predict, input_representation, predict_batch))
+    initial_indices = tuple(initial_indices)
+    model_calls = sum(observation.full_fields is not None for observation in observations)
     initial_model_calls = model_calls
     chains = []
     for initial_index, sides in zip(initial_indices, plan.expected_sides):
@@ -310,8 +329,11 @@ def search_boundaries(
                 if retry.layout != (1, 1):
                     raise RuntimeError("boundary retry exceeded model input")
                 candidate = retry.tiles[0]
-                if not _extends_known_region(tile, candidate, movement):
-                    status = "source_exhausted"
+                # Reframing existing pixels can improve a near-edge peak.
+                # Keep the regular stride and black padding; stop only when
+                # there is no known screenshot evidence left.
+                if not candidate.known_mask.any():
+                    status = "no_known_pixels"
                     break
                 previous_index = cache.get(_key(candidate))
                 if previous_index in visited:

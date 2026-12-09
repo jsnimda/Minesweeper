@@ -111,7 +111,7 @@ def prepare_observations(image, requested_box, *, scale=1., tile_size=DEFAULT_CA
     resized = (max(1, round(width * scale)), max(1, round(height * scale)))
     transform = ImageTransform((width, height), resized, resized, (0, 0))
     # Pillow crop fills off-image areas with black and preserves the requested extent.
-    source = image.convert('RGB').crop((x0, y0, x1, y1))
+    source = (image if image.mode == "RGB" else image.convert("RGB")).crop((x0, y0, x1, y1))
     scaled = source if resized == source.size else source.resize(resized, Image.Resampling.BILINEAR)
     kx0, ky0 = max(0, -x0), max(0, -y0)
     kx1, ky1 = min(width, image.width-x0), min(height, image.height-y0)
@@ -141,17 +141,23 @@ def known_rectangle(mask):
     mask = np.asarray(mask)
     if mask.ndim != 2 or mask.dtype != np.bool_:
         raise ValueError('known mask must be a two-dimensional boolean array')
-    ys, xs = np.nonzero(mask)
-    if not len(xs):
+    # Find occupied rows/columns without materializing coordinates for
+    # every known pixel (typically nearly the entire model canvas).
+    ys = np.flatnonzero(mask.any(axis=1))
+    if not len(ys):
         return None
-    box = (int(xs.min()), int(ys.min()), int(xs.max()+1), int(ys.max()+1))
+    xs = np.flatnonzero(mask.any(axis=0))
+    box = (int(xs[0]), int(ys[0]), int(xs[-1] + 1), int(ys[-1] + 1))
     x0, y0, x1, y1 = box
     if int(mask.sum()) != (x1-x0)*(y1-y0):
         raise ValueError('known mask must be rectangular')
     return box
 
 
-def observation_from_prepared(tile, full_fields, *, input_array=None, input_representation=None):
+def observation_from_prepared(
+    tile, full_fields, *, input_array=None, input_representation=None,
+    interpolate_frequency=False,
+):
     """Decode the known rectangle and retain full model-canvas artifacts.
 
     ``full_fields`` contains nine activated channels in model-input coordinates.
@@ -186,8 +192,40 @@ def observation_from_prepared(tile, full_fields, *, input_array=None, input_repr
     if min(w, h) < 2:
         reasons = ('known rectangle too small for decoding',)
     else:
-        decoded = decode_phase(fields)
-        checked = validate_phase(fields, decoded.hypotheses[0], decoder_status=decoded.status) if decoded.hypotheses else None
+        if interpolate_frequency:
+            from dataclasses import replace
+            from time import perf_counter
+
+            from .decoder import DecoderSettings, _decode_phase_validated
+            from .validation import _validate_phase_validated
+
+            # The complete canvas was validated above. The known rectangle is
+            # a view, so internal decode/validation need not rescan it.
+            numerical = np.asarray(fields, dtype=np.float32)
+            decoded = _decode_phase_validated(numerical, DecoderSettings(refinement="interpolated"))
+            started = perf_counter()
+            checked = _validate_phase_validated(
+                numerical, decoded.hypotheses[0], decoder_status=decoded.status,
+            ) if decoded.hypotheses else None
+            timings = {**decoded.timings_ms, "validation": (perf_counter() - started) * 1000}
+            # Retain the old search when interpolation does not establish a
+            # reliable local lattice. Do not relax any reliability threshold.
+            if checked is None or not checked.local_accepted:
+                started = perf_counter()
+                fallback = _decode_phase_validated(numerical, DecoderSettings())
+                validation_start = perf_counter()
+                checked = _validate_phase_validated(
+                    numerical, fallback.hypotheses[0], decoder_status=fallback.status,
+                ) if fallback.hypotheses else None
+                for key, value in fallback.timings_ms.items():
+                    timings[key] = timings.get(key, 0.0) + value
+                timings["validation"] += (perf_counter() - validation_start) * 1000
+                timings["fallback"] = (perf_counter() - started) * 1000
+                decoded = fallback
+            decoded = replace(decoded, timings_ms=timings)
+        else:
+            decoded = decode_phase(fields)
+            checked = validate_phase(fields, decoded.hypotheses[0], decoder_status=decoded.status) if decoded.hypotheses else None
         reasons = checked.local_reasons if checked else decoded.reasons
     return TileObservation(effective_box, decoded.hypotheses[0] if decoded and decoded.hypotheses else None,
                            bool(checked and checked.local_accepted), reasons, fields,

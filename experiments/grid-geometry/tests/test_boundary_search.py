@@ -176,16 +176,60 @@ def test_retry_can_reuse_initial_tile():
     assert result.reused_observations == 1
 
 
-def test_source_exhaustion_ignores_unknown_padding():
+def test_outside_shift_reframes_known_pixels_without_clamping():
+    image = Image.new("RGB", (200, 200), "white")
+    plan = _plan(image, (("left",),), box=(-2, 60, 38, 100))
+    predict, calls = _predictor(
+        _fields(peaks=(("left", 3),)),
+        _fields(peaks=(("left", 23),)),
+    )
+    result = search_boundaries(image, plan, predict, scale=1.0)
+    assert result.chains[0].recovered
+    assert result.chains[0].source_position == pytest.approx(1.5)
+    tile = result.observations[1].prepared
+    assert tile.requested_box == (-22, 60, 18, 100)
+    assert not tile.known_mask[:, :22].any()
+    assert tile.known_mask[:, 22:].all()
+    assert np.all(calls[1][:, :22] == 0)
+    assert np.all(calls[1][:, 22:] == 255)
+
+
+def test_outward_search_stops_only_when_known_pixels_are_exhausted():
     image = Image.new("RGB", (200, 200))
     plan = _plan(image, (("left",),), box=(-10, 60, 30, 100))
-    # The false peak is wholly in padding, while known pixels show board.
-    predict, calls = _predictor(_fields(1.0, peaks=(("left", 5),)))
+    # False peaks in padding never contribute, even after the regular shift.
+    predict, calls = _predictor(
+        _fields(1.0, peaks=(("left", 5),)),
+        _fields(1.0, peaks=(("left", 25),)),
+    )
     result = search_boundaries(image, plan, predict, scale=1.0)
-    assert result.chains[0].status == "source_exhausted"
-    assert result.chains[0].attempts[0].peak is None
-    assert result.chains[0].source_position is None
-    assert len(calls) == 1
+    chain = result.chains[0]
+    assert chain.status == "no_known_pixels"
+    assert all(attempt.peak is None for attempt in chain.attempts)
+    assert chain.source_position is None
+    assert len(calls) == 2
+    assert result.observations[1].prepared.requested_box == (-30, 60, 10, 100)
+
+
+def test_initial_predictions_are_batched_in_tile_order():
+    image = Image.new("RGB", (200, 200))
+    plan = _plan(image, (("left",), ("right",)), box=(60, 60, 140, 100))
+    predictions = (_fields(peaks=(("left", 12),)), _fields(peaks=(("right", 26),)))
+    batches = []
+
+    def batch(canvases):
+        batches.append(canvases)
+        return predictions
+
+    result = search_boundaries(
+        image, plan, lambda _: pytest.fail("unexpected single inference"),
+        scale=1.0, predict_batch=batch,
+    )
+    assert len(batches) == 1 and len(batches[0]) == 2
+    assert result.initial_indices == (0, 1)
+    assert result.model_calls == 2
+    assert result.additional_model_calls == 0
+    assert [chain.source_position for chain in result.chains] == pytest.approx([72.5, 126.5])
 
 
 def test_empty_initial_tile_is_not_inferred():

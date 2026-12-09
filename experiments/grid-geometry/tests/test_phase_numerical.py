@@ -172,3 +172,21 @@ def test_reference_decode_ignores_boundary_predictions():
     assert before.status == after.status and before.hypotheses == after.hypotheses
     if before.hypotheses:
         assert validate_phase(fields, before.hypotheses[0]).reasons == validate_phase(changed, after.hypotheses[0]).reasons
+
+
+@pytest.mark.parametrize("pitch", [6.3, 12.3, 25.0, 31.7, 63.2])
+def test_interpolated_fft_peak_on_noninteger_periods(pitch):
+    from grid_geometry.recognition.decoder import _proposals, _refine
+
+    positions = np.arange(384) + 0.5
+    origin = 2.75
+    signal = np.exp(2j * np.pi * (positions - origin) / pitch)
+    support = np.ones_like(positions)
+    # Partial occupancy support should still allow the same frequency fit.
+    support[:35] = support[-21:] = 0
+    centers, step, refined = _proposals(signal, support, 6.0, 64.0, 4, interpolate=True)
+    candidates = _refine(signal, support, centers, step, 6.0, 64.0, interpolated=refined)
+    best = max(candidates, key=lambda candidate: candidate.coherence)
+    assert best.pitch == pytest.approx(pitch, rel=0.001)
+    assert best.coherence > 0.999
+    assert abs((best.origin_mod_pitch - origin + pitch / 2) % pitch - pitch / 2) < 0.2

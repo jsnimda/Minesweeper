@@ -95,8 +95,10 @@ def measure_boundary_occupancy(occupancy, weights, *, source_box, rectangle_box)
     if not np.isfinite(weights).all() or np.any(weights < 0):
         raise ValueError("fusion weights must be finite and nonnegative")
     known = weights > 0
-    observed = values[known]
-    if not np.isfinite(observed).all() or np.any((observed < 0) | (observed > 1)):
+    # Masked reductions avoid gathering a second dense occupancy raster.
+    minimum = np.min(values, where=known, initial=1.0)
+    maximum = np.max(values, where=known, initial=0.0)
+    if not np.isfinite(minimum) or not np.isfinite(maximum) or minimum < 0 or maximum > 1:
         raise ValueError("known occupancy must contain finite probabilities")
     source = _box(source_box)
     rectangle = _box(rectangle_box)
@@ -112,8 +114,9 @@ def measure_boundary_occupancy(occupancy, weights, *, source_box, rectangle_box)
     local_known = known[ys, xs]
     fractions = wy[:, None] * wx[None, :]
     observed_area = float(np.sum(fractions, where=local_known, dtype=np.float64)) * pixel_area
-    mass = float(np.sum(fractions * np.where(local_known, values[ys, xs], 0.0), dtype=np.float64)) * pixel_area
-    total = float(observed.sum(dtype=np.float64)) * pixel_area
+    np.multiply(fractions, values[ys, xs], out=fractions, where=local_known)
+    mass = float(np.sum(fractions, where=local_known, dtype=np.float64)) * pixel_area
+    total = float(np.sum(values, where=known, dtype=np.float64)) * pixel_area
     # Clamp only numerical roundoff from continuous coordinate transforms.
     observed_area = min(area, observed_area)
     mass = min(observed_area, total, mass)

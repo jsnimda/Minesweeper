@@ -31,6 +31,7 @@ PERTURBATION = 0.10
 LATTICE_TOLERANCE = 0.10
 SIDES = ("left", "top", "right", "bottom")
 INITIAL_PADDING = 0
+DEFAULT_INFERENCE_BATCH_SIZE = 8
 
 
 def perturb_detection_box(box, *, seed, sample_id):
@@ -296,12 +297,17 @@ def _summarize_group(records):
                 "initial_tiles", "unique_observations", "retry_observations", "coverage_observations", "reused_observations",
             )},
         },
-        "model_calls": {key: _distribution(r["model_calls"][key] for r in records) for key in (
+        "model_calls": {key: _distribution(r["model_calls"].get(key) for r in records) for key in (
             "total", "preliminary", "final", "coverage", "reused_predictions",
+            *(("forward_passes",) if any("forward_passes" in r["model_calls"] for r in records) else ()),
         )},
         "timing_ms": {key: _distribution(r["timing_ms"][key] for r in records) for key in (
             "image_loading", "recognition", "inference", "search", "final_preparation", "final_observation", "global", "coverage",
         )},
+        **({"decoding_timings_ms": {
+            key: _distribution(r.get("decoding_timings_ms", {}).get(key) for r in records)
+            for key in sorted({key for r in records for key in r.get("decoding_timings_ms", {})})
+        }} if any("decoding_timings_ms" in r for r in records) else {}),
     }
 
 
@@ -316,23 +322,37 @@ def summarize_global(records):
 class ModelPredictor:
     """Same RGB normalization and activation as the observation evaluator."""
 
-    def __init__(self, model, device):
+    def __init__(self, model, device, batch_size=DEFAULT_INFERENCE_BATCH_SIZE):
+        if type(batch_size) is not int or batch_size < 1:
+            raise ValueError("inference batch size must be a positive integer")
         self.model = model
         self.device = device
+        self.batch_size = batch_size
         self.inference_ms = 0.0
-        self.calls = 0
+        self.calls = 0  # Number of input images, not forward passes.
+        self.forward_passes = 0
 
     def __call__(self, canvas):
-        start = perf_counter()
-        tensor = torch.from_numpy(canvas.transpose(2, 0, 1).copy()).float().div_(255).unsqueeze(0).to(self.device)
-        with torch.inference_mode():
-            logits = self.model(tensor).cpu()
-            if not torch.isfinite(logits).all():
-                raise FloatingPointError("nonfinite global model prediction")
-            fields = phase_predictions(logits)[0].numpy()
-        self.inference_ms += (perf_counter() - start) * 1000
-        self.calls += 1
-        return fields
+        return self.predict_batch((canvas,))[0]
+
+    def predict_batch(self, canvases):
+        """Bound memory by batch size; return fields in input order."""
+        outputs = []
+        for first in range(0, len(canvases), self.batch_size):
+            start = perf_counter()
+            images = np.stack(canvases[first:first + self.batch_size])
+            tensor = torch.from_numpy(images).permute(0, 3, 1, 2).contiguous()
+            tensor = tensor.to(self.device, dtype=torch.float32).div_(255)
+            with torch.inference_mode():
+                logits = self.model(tensor)
+                if not torch.isfinite(logits).all():
+                    raise FloatingPointError("nonfinite global model prediction")
+                fields = phase_predictions(logits).cpu().numpy()
+            outputs.extend(fields)
+            self.inference_ms += (perf_counter() - start) * 1000
+            self.calls += len(images)
+            self.forward_passes += 1
+        return outputs
 
 
 def evaluate_screenshots(root, entries, predict, *, seed=42, search_settings=SearchSettings(),
@@ -350,6 +370,7 @@ def evaluate_screenshots(root, entries, predict, *, seed=42, search_settings=Sea
         loading_ms = (perf_counter() - start) * 1000
         inference_before = predict.inference_ms
         calls_before = predict.calls
+        passes_before = getattr(predict, "forward_passes", None)
         start = perf_counter()
         result = recognize_boundary_adaptive(
             image, box, INITIAL_PADDING, predict,
@@ -360,6 +381,10 @@ def evaluate_screenshots(root, entries, predict, *, seed=42, search_settings=Sea
         if predict.calls - calls_before != result.total_model_calls:
             raise RuntimeError("global recognition model call accounting mismatch")
         record = recognition_record(result, entry)
+        if passes_before is not None:
+            record["model_calls"]["forward_passes"] = predict.forward_passes - passes_before
+        if result.decoding_timings_ms is not None:
+            record["decoding_timings_ms"] = result.decoding_timings_ms
         record.update({
             "sample_id": entry["sample_id"],
             "image": entry["image"],
@@ -435,7 +460,7 @@ def _load_report(destination, settings, entries, summary):
 
 def evaluate_global_run(run, *, device, evaluation_root=None, seed=42, fresh=False,
                         search_settings=SearchSettings(), acceptance_settings=BoundaryAcceptanceSettings(),
-                        progress=True):
+                        progress=True, batch_size=DEFAULT_INFERENCE_BATCH_SIZE):
     """Evaluate or reuse the global child of an evaluation root.
 
     Independent of val/test reports. Reserve the global directory before
@@ -445,6 +470,8 @@ def evaluate_global_run(run, *, device, evaluation_root=None, seed=42, fresh=Fal
         raise ValueError("seed must be a nonnegative integer")
     if not isinstance(search_settings, SearchSettings) or not isinstance(acceptance_settings, BoundaryAcceptanceSettings):
         raise ValueError("invalid recognition settings")
+    if type(batch_size) is not int or batch_size < 1:
+        raise ValueError("inference batch size must be a positive integer")
     root = Path(run.dataset_root).resolve()
     checkpoint = Path(run.checkpoint_path).resolve()
     evaluation_root = Path(evaluation_root) if evaluation_root is not None else run.directory / "evaluation"
@@ -476,6 +503,7 @@ def evaluate_global_run(run, *, device, evaluation_root=None, seed=42, fresh=Fal
         )},
         "evaluator_sha256": file_hash(Path(__file__)),
         "device": str(target_device),
+        "inference_batch_size": batch_size,
     })
     if destination.exists() or destination.is_symlink():
         return _load_report(destination, settings, entries, summary)
@@ -486,7 +514,7 @@ def evaluate_global_run(run, *, device, evaluation_root=None, seed=42, fresh=Fal
             or state.get("dataset_identity") != run.training_dataset_identity):
         raise ValueError("checkpoint differs from selected run")
     model = load_checkpoint_model(state).to(target_device).eval()
-    predictor = ModelPredictor(model, target_device)
+    predictor = ModelPredictor(model, target_device, batch_size=batch_size)
     records = _json_value(evaluate_screenshots(
         root / "global", entries, predictor, seed=seed,
         search_settings=search_settings, acceptance_settings=acceptance_settings, progress=progress,
@@ -500,7 +528,9 @@ def evaluate_global_run(run, *, device, evaluation_root=None, seed=42, fresh=Fal
         "elapsed_seconds": perf_counter() - started,
         "timing_semantics": (
             "Recognition wall time includes inference, preparation and decoding; inference is a nested interval "
-            "including tensor preparation, transfer, forward pass, CPU transfer and activation. Stage timings "
+            "including tensor preparation, transfer, forward pass, device activation and CPU transfer. "
+            "Model calls count input images; forward_passes counts actual batches. Decoding subtimings "
+            "are nested within the global stage (local decoder subtimings within local_observations). Stage timings "
             "are host intervals. Elapsed includes dataset validation, hashing, model loading and aggregation, "
             "but excludes final identity verification and report writes. No warmup is excluded."
         ),

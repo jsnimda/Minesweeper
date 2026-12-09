@@ -186,3 +186,29 @@ def test_coverage_extension_reuses_geometric_observations():
     assert result.model_calls == 2
     assert result.additional_model_calls == 1
     assert result.reused_observations == 2
+
+
+def test_batch_integration_preserves_geometry_and_image_count():
+    box = (32, 32, 224, 212)
+    geometry = PhaseGeometry(32, 32, 12, 12, box)
+    sequential, _ = _oracle(geometry)
+    expected = recognize_boundary_adaptive(_image(), box, 0, sequential, search_settings=SETTINGS)
+    predict, calls = _oracle(geometry)
+    batches = []
+
+    def predict_batch(canvases):
+        batches.append(len(canvases))
+        return [predict(canvas) for canvas in canvases]
+
+    predict.predict_batch = predict_batch
+    actual = recognize_boundary_adaptive(_image(), box, 0, predict, search_settings=SETTINGS)
+    assert batches and batches[0] > 1
+    assert expected.accepted and actual.accepted
+    assert actual.total_model_calls == expected.total_model_calls == len(calls)
+    assert actual.physical_box == pytest.approx(expected.physical_box)
+    np.testing.assert_allclose(actual.accepted_geometry.x_edges, expected.accepted_geometry.x_edges)
+    np.testing.assert_allclose(actual.accepted_geometry.y_edges, expected.accepted_geometry.y_edges)
+    timings = actual.decoding_timings_ms
+    assert actual.global_ms == pytest.approx(sum(timings[key] for key in (
+        "lattice", "boundary_consensus", "occupancy_fusion", "rectangle_validation",
+    )))

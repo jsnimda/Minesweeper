@@ -77,7 +77,10 @@ def validate_phase(fields, hypothesis: GridHypothesis, *, decoder_status="fitted
     ``decoder_status`` should be the corresponding DecodeResult.status. Passing
     an ambiguous or insufficient result rejects it even if local samples agree.
     """
-    values = _fields(fields)
+    return _validate_phase_validated(_fields(fields), hypothesis, decoder_status=decoder_status, settings=settings)
+
+
+def _validate_phase_validated(values, hypothesis, *, decoder_status="fitted", settings=ValidationSettings()):
     height, width = values.shape[1:]
     x, y = hypothesis.x, hypothesis.y
     if (not all(math.isfinite(v) for v in (x.origin, x.pitch, y.origin, y.pitch))

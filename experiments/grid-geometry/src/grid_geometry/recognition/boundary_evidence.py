@@ -5,6 +5,7 @@ Align only occupancy, at the initial planning raster's actual scale. Retry
 crops can have different actual x/y scales and fractional raster offsets.
 """
 from dataclasses import dataclass
+from time import perf_counter
 
 import numpy as np
 
@@ -18,6 +19,7 @@ from .tiles import LatticeConsensus, TileObservation, consensus
 class BoundaryLatticeEvidence:
     observations: tuple[TileObservation, ...]
     lattice: LatticeConsensus | None
+    timings_ms: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -38,6 +40,8 @@ def estimate_boundary_lattice(search: BoundarySearchResult) -> BoundaryLatticeEv
     """
     if not isinstance(search, BoundarySearchResult):
         raise ValueError("expected BoundarySearchResult")
+    started = perf_counter()
+    timings = {}
     observations = []
     transforms = []
     for observation in search.observations:
@@ -50,15 +54,23 @@ def estimate_boundary_lattice(search: BoundarySearchResult) -> BoundaryLatticeEv
                 observation.full_fields,
                 input_array=observation.input_array,
                 input_representation=observation.input_representation,
+                interpolate_frequency=True,
             )
+        if local.decoding is not None:
+            for key, value in local.decoding.timings_ms.items():
+                name = f"local_decode_{key}"
+                timings[name] = timings.get(name, 0.0) + value
         observations.append(local)
         transforms.append((
             *tile.requested_box[:2],
             tile.crop_transform.scale_x,
             tile.crop_transform.scale_y,
         ))
+    decoded = perf_counter()
     lattice = consensus(observations, source_transforms=transforms) if observations else None
-    return BoundaryLatticeEvidence(tuple(observations), lattice)
+    timings["local_observations"] = (decoded - started) * 1000
+    timings["lattice_consensus"] = (perf_counter() - decoded) * 1000
+    return BoundaryLatticeEvidence(tuple(observations), lattice, timings)
 
 
 def _taper(positions, size):

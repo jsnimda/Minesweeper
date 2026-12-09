@@ -183,6 +183,39 @@ def test_predictor_normalizes_rgb_and_activates_all_nine_channels():
     assert predict.calls == 1 and predict.inference_ms >= 0
 
 
+def test_predictor_batch_size_order_and_forward_pass_accounting():
+    sizes = []
+
+    class Model(torch.nn.Module):
+        def forward(self, tensor):
+            sizes.append(tensor.shape[0])
+            return tensor[:, :1].expand(-1, 9, -1, -1)
+
+    images = [np.full((16, 16, 3), i * 40, dtype=np.uint8) for i in range(5)]
+    predictor = evaluator.ModelPredictor(Model(), torch.device("cpu"), batch_size=2)
+    actual = predictor.predict_batch(images)
+    assert sizes == [2, 2, 1]
+    assert predictor.calls == 5 and predictor.forward_passes == 3
+    for index, fields in enumerate(actual):
+        value = torch.tensor(index * 40 / 255)
+        np.testing.assert_allclose(fields[:4], value.tanh().item(), atol=1e-7)
+        np.testing.assert_allclose(fields[4:], value.sigmoid().item(), atol=1e-7)
+    with pytest.raises(ValueError, match="batch size"):
+        evaluator.ModelPredictor(Model(), torch.device("cpu"), batch_size=0)
+
+
+def test_new_diagnostics_do_not_change_historical_summary_shape():
+    record = _record(_result())
+    historical = evaluator.summarize_global([record])["all"]
+    assert "forward_passes" not in historical["model_calls"]
+    assert "decoding_timings_ms" not in historical
+    record["model_calls"]["forward_passes"] = 3
+    record["decoding_timings_ms"] = {"lattice": 2.5}
+    current = evaluator.summarize_global([record])["all"]
+    assert current["model_calls"]["forward_passes"]["total"] == 3
+    assert current["decoding_timings_ms"]["lattice"]["total"] == 2.5
+
+
 @pytest.fixture
 def saved_run(tmp_path, monkeypatch):
     root = tmp_path / "dataset"
