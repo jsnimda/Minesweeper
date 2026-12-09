@@ -116,6 +116,64 @@ def test_correctness_is_index_origin_invariant_and_physical_error_is_separate():
     assert shifted["boundaries"]["left"]["error_cells"] == 1
 
 
+@pytest.mark.parametrize("translation", [0.0, 1954.0, -853.25, 4096.125])
+@pytest.mark.parametrize("offset", [0.0, 0.5, -0.5, 2.5])
+def test_lattice_alignment_is_translation_and_periodic_origin_invariant(translation, offset):
+    target = {
+        "origin_x": 20.0 + translation,
+        "origin_y": 24.0 - translation,
+        "pitch_x": 20.0,
+        "pitch_y": 17.0,
+    }
+    px, py = 20.125, 17.03125
+    ox = (target["origin_x"] + offset) % px
+    oy = (target["origin_y"] - 0.25) % py
+    for periods in (-5, 0, 7):
+        lattice = LatticeConsensus(px, py, ox + periods * px, oy - periods * py, (), (), False)
+        record = evaluator._lattice_record(lattice, target)
+        assert record["alignment_error_x"] == pytest.approx(abs(offset), abs=1e-10)
+        assert record["alignment_error_y"] == pytest.approx(0.25, abs=1e-10)
+        assert record["pitch_error_x"] == pytest.approx(0.125)
+        assert record["pitch_error_y"] == pytest.approx(0.03125)
+        assert record["correct"] == (abs(offset) <= 2.0)
+
+
+def test_rescore_saved_lattice_preserves_recognition_and_other_failures():
+    record = _record(_result())
+    target = dict(_entry()["geometry"], origin_x=1954.0, pitch_x=20.0)
+    predicted_pitch = 20.125
+    predicted_origin = (target["origin_x"] + 0.5) % predicted_pitch
+    old_alignment = abs((predicted_origin - target["origin_x"] + 10.0) % 20.0 - 10.0)
+    assert old_alignment > 2.0
+    record["target_geometry"] = target
+    record["lattice"].update({
+        "pitch_x": predicted_pitch,
+        "origin_x": predicted_origin,
+        "pitch_error_x": 0.125,
+        "pitch_error_fraction_x": 0.125 / 20.0,
+        "alignment_error_x": old_alignment,
+        "alignment_error_cells_x": old_alignment / 20.0,
+        "correct": False,
+    })
+    record["correct"] = False
+    before = json.dumps(record)
+    corrected, wrong_index, missing = evaluator.rescore_global_records([
+        record,
+        {**record, "boundaries": {**record["boundaries"], "left": {"exact": False}}},
+        {**record, "lattice": None, "candidate": None, "rows_correct": False},
+    ])
+    assert json.dumps(record) == before
+    assert corrected["correct"] and corrected["lattice"]["correct"]
+    assert corrected["lattice"]["alignment_error_x"] == pytest.approx(0.5)
+    assert corrected["lattice"]["alignment_error_cells_x"] == pytest.approx(0.025)
+    assert not wrong_index["correct"] and wrong_index["lattice"]["correct"]
+    assert not missing["correct"] and missing["lattice"] is None
+    for key in record.keys() - {"correct", "lattice"}:
+        assert corrected[key] == record[key]
+    assert evaluator.summarize_global([record])["all"]["correct_candidates"] == 0
+    assert evaluator.summarize_global([corrected])["all"]["correct_candidates"] == 1
+
+
 def test_missing_candidate_does_not_discard_resolved_sides():
     record = _record(_result(missing_side="right"))
     assert record["candidate"] is None and not record["correct"]
@@ -275,6 +333,7 @@ def test_global_run_uses_only_perturbed_box_and_can_reuse_saved_report(saved_run
     assert len(calls) == 1
     assert report["summary"]["all"]["correct_accepted"] == 1
     assert report["settings"]["acceptance_policy"] == "lattice_and_boundary"
+    assert report["settings"]["lattice_alignment"] == evaluator.LATTICE_ALIGNMENT
     assert report["settings"]["acceptance_settings"] == {"max_total_disagreement": 0}
     assert report["records"][0]["occupancy"] is None
     assert report["records"][0]["detection_box"] == list(expected)
@@ -291,6 +350,16 @@ def test_global_run_uses_only_perturbed_box_and_can_reuse_saved_report(saved_run
     monkeypatch.setattr(evaluator, "recognition_fingerprint", lambda: "changed-code")
     monkeypatch.setattr(evaluator.torch, "load", lambda *a, **kw: pytest.fail("saved inspection loaded a checkpoint"))
     assert evaluator.load_saved_global_evaluation(root) == report
+    # Reports predating the corrected alignment metric remain readable as saved.
+    historical = json.loads(json.dumps(report))
+    historical["settings"].pop("lattice_alignment")
+    path = root / "global" / "report.json"
+    path.write_text(json.dumps(historical))
+    (root / "global" / "metadata.json").write_text(json.dumps({
+        "settings": historical["settings"],
+        "report_sha256": evaluator.file_hash(path),
+    }))
+    assert evaluator.load_saved_global_evaluation(root) == historical
     # A changed PNG must invalidate inspection even if the manifest is intact.
     image = run.dataset_root / "global" / entries[0]["image"]
     Image.new("RGB", (160, 144), "red").save(image)

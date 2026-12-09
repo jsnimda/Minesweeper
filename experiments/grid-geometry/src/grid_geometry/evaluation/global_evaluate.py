@@ -32,6 +32,7 @@ from .runs import file_hash, read_completed, recognition_fingerprint
 REPORT_VERSION = 1
 PERTURBATION = 0.10
 LATTICE_TOLERANCE = 0.10
+LATTICE_ALIGNMENT = "nearest_predicted_edge_at_target_origin"
 SIDES = ("left", "top", "right", "bottom")
 INITIAL_PADDING = 0
 DEFAULT_INFERENCE_BATCH_SIZE = 8
@@ -54,15 +55,25 @@ def perturb_detection_box(box, *, seed, sample_id):
 def _lattice_record(lattice, target):
     if lattice is None:
         return None
+    return _score_lattice({
+        key: float(getattr(lattice, key))
+        for key in ("pitch_x", "pitch_y", "origin_x", "origin_y")
+    }, target)
+
+
+def _score_lattice(parameters, target):
     result = {}
     normalized = []
     for axis in ("x", "y"):
         pitch = target[f"pitch_{axis}"]
         origin = target[f"origin_{axis}"]
-        predicted_pitch = float(getattr(lattice, f"pitch_{axis}"))
-        predicted_origin = float(getattr(lattice, f"origin_{axis}"))
+        predicted_pitch = float(parameters[f"pitch_{axis}"])
+        predicted_origin = float(parameters[f"origin_{axis}"])
         pitch_error = abs(predicted_pitch - pitch)
-        alignment = abs((predicted_origin - origin + pitch / 2) % pitch - pitch / 2)
+        # A periodic origin is only defined modulo its own lattice pitch.
+        # Measure at the annotated first grid line, not at screenshot zero.
+        snapped = snap_boundary(origin, origin=predicted_origin, pitch=predicted_pitch)
+        alignment = abs(snapped.lattice_coordinate - origin)
         result.update({
             f"pitch_{axis}": predicted_pitch,
             f"origin_{axis}": predicted_origin,
@@ -127,6 +138,11 @@ def _observation_record(observation):
     }
 
 
+def _geometry_correct(rows_correct, columns_correct, lattice, boundaries):
+    return bool(rows_correct and columns_correct and lattice is not None
+                and lattice["correct"] and all(side["exact"] for side in boundaries.values()))
+
+
 def recognition_record(result, metadata):
     """Score resolved sides even if no complete candidate can be constructed."""
     validation = result.validation
@@ -149,8 +165,7 @@ def recognition_record(result, metadata):
         }
     rows_correct = geometry is not None and geometry.rows == rows
     columns_correct = geometry is not None and geometry.columns == columns
-    correct = bool(rows_correct and columns_correct and lattice is not None
-                   and lattice["correct"] and all(side["exact"] for side in boundaries.values()))
+    correct = _geometry_correct(rows_correct, columns_correct, lattice, boundaries)
     search = result.boundary_search
     phase = None if result.lattice_evidence is None else result.lattice_evidence.global_phase
     return {
@@ -325,6 +340,28 @@ def _summarize_group(records):
             for key in sorted({key for r in records for key in r.get("decoding_timings_ms", {})})
         }} if any("decoding_timings_ms" in r for r in records) else {}),
     }
+
+
+def rescore_global_records(records):
+    """Recompute lattice and reconstruction correctness from saved records.
+
+    Does not run recognition, change acceptance decisions, or modify the
+    original records or report. Use summarize_global on the returned records
+    to compare the corrected scores with historical scores in memory.
+    """
+    rescored = []
+    for record in records:
+        lattice = None if record["lattice"] is None else _score_lattice(
+            record["lattice"], record["target_geometry"],
+        )
+        rescored.append({
+            **record,
+            "lattice": lattice,
+            "correct": _geometry_correct(
+                record["rows_correct"], record["columns_correct"], lattice, record["boundaries"],
+            ),
+        })
+    return rescored
 
 
 def summarize_global(records):
@@ -562,6 +599,7 @@ def evaluate_global_run(run, *, device, evaluation_root=None, seed=42, fresh=Fal
         "seed": seed,
         "perturbation": PERTURBATION,
         "lattice_tolerance": LATTICE_TOLERANCE,
+        "lattice_alignment": LATTICE_ALIGNMENT,
         "initial_padding": INITIAL_PADDING,
         "search_settings": asdict(search_settings),
         "acceptance_policy": "lattice_and_boundary",
@@ -626,7 +664,8 @@ def load_saved_global_evaluation(evaluation_root):
     try:
         settings = json.loads((destination / "metadata.json").read_text(encoding="utf-8"))["settings"]
         if (settings["schema"] != REPORT_VERSION or settings["perturbation"] != PERTURBATION
-                or settings["lattice_tolerance"] != LATTICE_TOLERANCE or settings["initial_padding"] != INITIAL_PADDING):
+                or settings["lattice_tolerance"] != LATTICE_TOLERANCE or settings["initial_padding"] != INITIAL_PADDING
+                or settings.get("lattice_alignment", LATTICE_ALIGNMENT) != LATTICE_ALIGNMENT):
             raise ValueError("unsupported global evaluation protocol")
         entries, summary, identity = _dataset_snapshot(Path(settings["dataset_root"]))
         if identity != settings["global_identity"] or file_hash(settings["checkpoint"]) != settings["checkpoint_sha256"]:
