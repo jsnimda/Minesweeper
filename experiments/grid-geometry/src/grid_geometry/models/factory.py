@@ -3,6 +3,7 @@
 from .axial import PhaseGridUNetAxial
 from .dilated import PhaseGridUNetDilated, validate_dilated_parameters
 from .directional import PhaseGridUNetDirectional, validate_directional_kernel_size
+from .hybrid_lite import PhaseGridUNetHybridLite
 from .lattice import PhaseGridUNetLattice
 from .unet import BASELINE_MODEL_ID, REPRESENTATION_ID, PhaseGridUNet
 
@@ -10,6 +11,7 @@ AXIAL_MODEL_ID = "PhaseGridUNetAxial"
 DILATED_MODEL_ID = "PhaseGridUNetDilated"
 DIRECTIONAL_MODEL_ID = "PhaseGridUNetDirectional"
 LATTICE_MODEL_ID = "PhaseGridUNetLattice"
+HYBRID_LITE_MODEL_ID = "PhaseGridUNetHybridLite"
 
 
 def architecture_spec(architecture=BASELINE_MODEL_ID, parameters=None):
@@ -19,6 +21,7 @@ def architecture_spec(architecture=BASELINE_MODEL_ID, parameters=None):
         DILATED_MODEL_ID,
         DIRECTIONAL_MODEL_ID,
         LATTICE_MODEL_ID,
+        HYBRID_LITE_MODEL_ID,
     ):
         raise ValueError(f"unknown phase architecture: {architecture!r}")
     if parameters is None:
@@ -28,9 +31,9 @@ def architecture_spec(architecture=BASELINE_MODEL_ID, parameters=None):
     defaults = {}
     if architecture == AXIAL_MODEL_ID:
         defaults = {"max_relative_distance": 47}
-    if architecture in (DILATED_MODEL_ID, LATTICE_MODEL_ID):
+    if architecture in (DILATED_MODEL_ID, LATTICE_MODEL_ID, HYBRID_LITE_MODEL_ID):
         defaults.update(context_channels=40, dilations=[1, 2, 4, 8])
-    if architecture in (DIRECTIONAL_MODEL_ID, LATTICE_MODEL_ID):
+    if architecture in (DIRECTIONAL_MODEL_ID, LATTICE_MODEL_ID, HYBRID_LITE_MODEL_ID):
         defaults["directional_kernel_size"] = 15
     if set(parameters) - set(defaults):
         raise ValueError(f"unknown {architecture} architecture parameter")
@@ -39,10 +42,10 @@ def architecture_spec(architecture=BASELINE_MODEL_ID, parameters=None):
         value = params["max_relative_distance"]
         if type(value) is not int or value < 0:
             raise ValueError("max_relative_distance must be a nonnegative integer")
-    if architecture in (DILATED_MODEL_ID, LATTICE_MODEL_ID):
+    if architecture in (DILATED_MODEL_ID, LATTICE_MODEL_ID, HYBRID_LITE_MODEL_ID):
         channels, dilations = validate_dilated_parameters(params["context_channels"], params["dilations"])
         params.update(context_channels=channels, dilations=dilations)
-    if architecture in (DIRECTIONAL_MODEL_ID, LATTICE_MODEL_ID):
+    if architecture in (DIRECTIONAL_MODEL_ID, LATTICE_MODEL_ID, HYBRID_LITE_MODEL_ID):
         validate_directional_kernel_size(params["directional_kernel_size"])
     return architecture, params
 
@@ -57,7 +60,9 @@ def create_model(architecture=BASELINE_MODEL_ID, parameters=None):
         return PhaseGridUNetDilated(**params)
     if architecture == DIRECTIONAL_MODEL_ID:
         return PhaseGridUNetDirectional(**params)
-    return PhaseGridUNetLattice(**params)
+    if architecture == LATTICE_MODEL_ID:
+        return PhaseGridUNetLattice(**params)
+    return PhaseGridUNetHybridLite(**params)
 
 
 def checkpoint_spec(checkpoint):

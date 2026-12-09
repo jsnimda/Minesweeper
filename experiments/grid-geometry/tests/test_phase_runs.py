@@ -180,6 +180,7 @@ def test_independent_evaluation_dataset(saved_run, monkeypatch, checkpoint):
     "PhaseGridUNetDilated",
     "PhaseGridUNetDirectional",
     "PhaseGridUNetLattice",
+    "PhaseGridUNetHybridLite",
 ])
 def test_evaluation_loads_supported_architecture(saved_run, monkeypatch, model_id):
     from grid_geometry.models import factory

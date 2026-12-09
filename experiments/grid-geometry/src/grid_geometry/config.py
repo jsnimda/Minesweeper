@@ -6,6 +6,7 @@ MODEL_NAMES = {
     "PhaseGridUNetDilated": "dilated",
     "PhaseGridUNetDirectional": "directional",
     "PhaseGridUNetLattice": "lattice",
+    "PhaseGridUNetHybridLite": "hybrid_lite",
 }
 
 
