@@ -11,6 +11,7 @@ import json
 import math
 from pathlib import Path
 import random
+import tempfile
 
 from PIL import Image
 
@@ -169,17 +170,58 @@ def _observation_identity(destination):
     }
 
 
-def generate_global_dataset(destination, count, config=None):
-    """Append an independent screenshot dataset to an existing named dataset.
-
-    Uses the supplied generation configuration's seed, sampling, PNG settings,
-    progress and retry budget. Full screenshots are generated sequentially to
-    bound peak memory. The observation counts and workers are not used.
-    """
-    from synthetic_scenes.generation import export_directory, sample_attempt_seed, write_json
+def _generate_one(task, *, config, render, start_attempt=0, retries=None, extra_excluded=()):
+    """Render and export one candidate using only its own deterministic seeds."""
+    from synthetic_scenes.generation import excluded_boards, sample_attempt_seed
     from synthetic_scenes.png_encoding import export_png
-    from synthetic_scenes.provenance import run_provenance
     from synthetic_scenes.source_rejection import SourceRejected
+
+    index, category = task["index"], task["category"]
+    sample_id = f"{index:06d}"
+    selection = random.Random(sample_attempt_seed(config.seed, "global", index, 0, "selection"))
+    desktop_probability = {"small_complete": 0.8, "medium_complete": 0.5, "large_complete": 0.2}[category]
+    mode = "desktop" if selection.random() < desktop_probability else "game"
+    excluded = excluded_boards(task["excluded_path"])
+    retries = Counter(retries)
+    last_error = None
+    for attempt in range(start_attempt, config.max_attempts):
+        seed = sample_attempt_seed(config.seed, "global", index, attempt, "scene")
+        try:
+            image, entry, details = render(random.Random(seed), category, mode, config)
+            _check_entry(entry)
+            if entry["board_id"] in excluded or entry["board_id"] in extra_excluded:
+                raise SourceRejected("duplicate board identity", reason="identity_overlap")
+        except SourceRejected as exc:
+            last_error = exc
+            retries[exc.reason] += 1
+            continue
+        break
+    else:
+        raise RuntimeError(f"could not generate global/{sample_id} after {config.max_attempts} attempts") from last_error
+    entry.update(
+        sample_id=sample_id,
+        image=f"images/{sample_id}.png",
+    )
+    export_png(image, Path(task["root"]) / entry["image"], encoder="pillow", compression=config.png_compression)
+    return entry, {
+        "sample_id": sample_id,
+        "attempt_seed": seed,
+        "attempt": attempt,
+        "retries": dict(retries),
+        **details,
+    }
+
+
+def generate_global_dataset(destination, count, config=None):
+    """Append independent screenshots using the shared bounded worker pool.
+
+    Workers exclude observation identities. The caller accepts results in sample
+    order and resumes any same-global identity collision at the next attempt,
+    preserving the sequential seed stream and retry budget for each sample.
+    Observation counts are not used.
+    """
+    from synthetic_scenes.generation import export_directory, publish_exclusion_snapshot, worker_pool, write_json
+    from synthetic_scenes.provenance import run_provenance
     from .sampling_config import GenerationConfig
 
     destination = Path(destination)
@@ -193,48 +235,38 @@ def generate_global_dataset(destination, count, config=None):
     categories = [name for name, amount in counts.items() for _ in range(amount)]
     entries, provenance = [], []
     seen = set(excluded)
-    # Use an independent seed namespace; no observation sample seeds are reused.
+    workers = min(config.workers, count)
+    # Worker results carry metadata only; each worker writes its own PNG.
     with export_directory(root, record_manifest_failure=False) as output:
         (output / "images").mkdir()
-        indices = enumerate(categories)
-        if config.progress:
-            from tqdm import tqdm
-            indices = tqdm(indices, total=count, desc="global", unit="screenshot")
-        for index, category in indices:
-            sample_id = f"{index:06d}"
-            selection = random.Random(sample_attempt_seed(config.seed, "global", index, 0, "selection"))
-            desktop_probability = {"small_complete": 0.8, "medium_complete": 0.5, "large_complete": 0.2}[category]
-            mode = "desktop" if selection.random() < desktop_probability else "game"
-            last_error = None
-            retries = Counter()
-            for attempt in range(config.max_attempts):
-                seed = sample_attempt_seed(config.seed, "global", index, attempt, "scene")
-                try:
-                    image, entry, details = _render_complete(random.Random(seed), category, mode, config)
-                    _check_entry(entry)
-                    if entry["board_id"] in seen:
-                        raise SourceRejected("duplicate board identity", reason="identity_overlap")
-                except SourceRejected as exc:
-                    last_error = exc
-                    retries[exc.reason] += 1
-                    continue
-                break
-            else:
-                raise RuntimeError(f"could not generate global/{sample_id} after {config.max_attempts} attempts") from last_error
-            entry.update(
-                sample_id=sample_id,
-                image=f"images/{sample_id}.png",
-            )
-            export_png(image, output / entry["image"], encoder="pillow", compression=config.png_compression)
-            seen.add(entry["board_id"])
-            entries.append(entry)
-            provenance.append({
-                "sample_id": sample_id,
-                "attempt_seed": seed,
-                "attempt": attempt,
-                "retries": dict(retries),
-                **details,
-            })
+        with tempfile.TemporaryDirectory(prefix="global-identities-") as temporary:
+            exclusion = publish_exclusion_snapshot(temporary, "global", excluded)
+            tasks = [{
+                "split": "global",
+                "index": index,
+                "category": category,
+                "excluded_path": str(exclusion),
+                "root": str(output),
+            } for index, category in enumerate(categories)]
+            with worker_pool(workers, _generate_one, config=config, render=_render_complete) as collect:
+                with collect(tasks, split="global", count=count, unit="screenshot", progress=config.progress) as results:
+                    for task, (entry, details) in zip(tasks, results, strict=True):
+                        if entry["board_id"] in seen:
+                            retries = Counter(details["retries"])
+                            retries["identity_overlap"] += 1
+                            # Only this sample's file is replaced, after its worker
+                            # has finished. Other samples have distinct paths.
+                            entry, details = _generate_one(
+                                task,
+                                config=config,
+                                render=_render_complete,
+                                start_attempt=details["attempt"] + 1,
+                                retries=retries,
+                                extra_excluded=seen,
+                            )
+                        seen.add(entry["board_id"])
+                        entries.append(entry)
+                        provenance.append(details)
         if _observation_identity(destination) != identity:
             raise ValueError("observation dataset identity changed during global generation")
         write_json(output / "generation.json", {
@@ -242,6 +274,7 @@ def generate_global_dataset(destination, count, config=None):
             "count": count,
             "category_counts": counts,
             "seed": config.seed,
+            "workers": workers,
             "font_split": "test",
             "png_compression": config.png_compression,
             "max_attempts": config.max_attempts,

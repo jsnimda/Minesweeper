@@ -1,4 +1,4 @@
-"""Notebook reporting must support local-only and saved global evaluation."""
+"""Reporting and diagnostics for local-only and saved global evaluation."""
 from types import SimpleNamespace
 
 import matplotlib.pyplot as plt

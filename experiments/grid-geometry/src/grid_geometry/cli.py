@@ -59,7 +59,7 @@ def build_parser():
     generation_mode.add_argument("--global-only", action="store_true", help="Generate only global screenshots for an existing dataset")
     generation_mode.add_argument("--no-global", action="store_true", help="Generate only train, val and test observations")
     generate.add_argument("--seed", type=nonnegative, help="Override preset seed")
-    generate.add_argument("--workers", type=positive, default=os.process_cpu_count() or 1, help="Observation generation workers (global generation is sequential)")
+    generate.add_argument("--workers", type=positive, default=os.process_cpu_count() or 1, help="Observation and global generation workers (1 = sequential)")
     generate.add_argument("--png-compression", type=nonnegative, choices=range(10), default=1, metavar="0-9")
 
     train = commands.add_parser("train", help="Train a fresh geometry model")
@@ -116,7 +116,7 @@ def run_generate(args):
     if not args.no_global:
         from .dataset.global_dataset import generate_global_dataset
 
-        print(f"Generating {global_count} global screenshots: seed={config.seed}; PNG compression={args.png_compression}", flush=True)
+        print(f"Generating {global_count} global screenshots: seed={config.seed}; workers={args.workers}; PNG compression={args.png_compression}", flush=True)
         manifest = generate_global_dataset(destination, global_count, config)
         print(f"Generated global screenshots: {manifest.parent}")
 

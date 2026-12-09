@@ -1,6 +1,8 @@
 """Independent screenshot generation and validation using mocked rendering."""
+from dataclasses import replace
 import json
 import random
+import shutil
 
 from PIL import Image
 import pytest
@@ -140,3 +142,70 @@ def test_missing_parent_is_not_created(tmp_path):
     with pytest.raises(FileNotFoundError):
         module.generate_global_dataset(root, 10)
     assert not root.exists()
+
+
+def fake_render_with_collisions(rng, category, mode, config):
+    """Pickleable renderer for spawned workers, including deterministic retries."""
+    from synthetic_scenes.generation import sample_attempt_seed
+    from synthetic_scenes.source_rejection import SourceRejected
+
+    def is_attempt(index, attempt):
+        seed = sample_attempt_seed(config.seed, "global", index, attempt, "scene")
+        return rng.getstate() == random.Random(seed).getstate()
+
+    if is_attempt(2, 0):
+        raise SourceRejected("synthetic source rejection", reason="source_extent")
+    shared = is_attempt(0, 0) or is_attempt(1, 0)
+    excluded = is_attempt(1, 1)
+    image, entry, details = fake_render(rng, category, mode, config)
+    image.paste(tuple(rng.randrange(256) for _ in range(3)), (0, 0, *image.size))
+    if shared:
+        entry["board_id"] = "shared-board"
+    elif excluded:
+        entry["board_id"] = "existing-board"
+    return image, entry, details
+
+
+def test_parallel_matches_sequential_including_identity_retries(dataset, tmp_path_factory, monkeypatch):
+    root, config = dataset
+    parallel = tmp_path_factory.mktemp("parallel-global")
+    shutil.copytree(root, parallel, dirs_exist_ok=True)
+    monkeypatch.setattr(module, "_render_complete", fake_render_with_collisions)
+    sequential_manifest = module.generate_global_dataset(root, 4, config)
+    parallel_manifest = module.generate_global_dataset(parallel, 4, replace(config, workers=3))
+    assert sequential_manifest.read_bytes() == parallel_manifest.read_bytes()
+    serial_metadata = json.loads((sequential_manifest.parent / "generation.json").read_text())
+    parallel_metadata = json.loads((parallel_manifest.parent / "generation.json").read_text())
+    assert serial_metadata["workers"] == 1
+    assert parallel_metadata["workers"] == 3
+    assert serial_metadata["samples"] == parallel_metadata["samples"]
+    assert parallel_metadata["samples"][1]["attempt"] == 2
+    assert parallel_metadata["samples"][1]["retries"] == {"identity_overlap": 2}
+    assert parallel_metadata["samples"][2]["retries"] == {"source_extent": 1}
+    for image in (sequential_manifest.parent / "images").iterdir():
+        assert image.read_bytes() == (parallel_manifest.parent / "images" / image.name).read_bytes()
+    assert module.validate_global_dataset(root) == module.validate_global_dataset(parallel)
+
+
+def broken_worker_render(*args):
+    raise RuntimeError("parallel renderer failed")
+
+
+def test_parallel_failure_preserves_incomplete_marker(dataset, monkeypatch):
+    root, config = dataset
+    monkeypatch.setattr(module, "_render_complete", broken_worker_render)
+    with pytest.raises(RuntimeError, match="parallel renderer failed"):
+        module.generate_global_dataset(root, 3, replace(config, workers=2))
+    assert (root / "global/_INCOMPLETE").exists()
+    assert not (root / "global/manifest.json").exists()
+    with pytest.raises(ValueError, match="incomplete"):
+        module.validate_global_dataset(root)
+
+
+def test_parallel_identity_retry_exhaustion(dataset, monkeypatch):
+    root, config = dataset
+    monkeypatch.setattr(module, "_render_complete", fake_render_with_collisions)
+    with pytest.raises(RuntimeError, match="global/000001 after 1 attempts"):
+        module.generate_global_dataset(root, 3, replace(config, workers=2, max_attempts=1))
+    assert (root / "global/_INCOMPLETE").exists()
+    assert not (root / "global/manifest.json").exists()

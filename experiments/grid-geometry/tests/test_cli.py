@@ -107,7 +107,7 @@ def test_generate_global_only(tmp_path, monkeypatch):
     destination.mkdir()
     manifest = destination / "manifest.jsonl"
     manifest.write_text("existing observations")
-    args = parse("generate", "--preset", "development", "--dataset-name", "custom", "--global-only", "--global", "13", "--seed", "7", "--png-compression", "5")
+    args = parse("generate", "--preset", "development", "--dataset-name", "custom", "--global-only", "--global", "13", "--seed", "7", "--workers", "3", "--png-compression", "5")
     with (
         patch("grid_geometry.dataset.generator.generate_dataset") as generate,
         patch("grid_geometry.dataset.global_dataset.generate_global_dataset") as generate_global,
@@ -116,7 +116,7 @@ def test_generate_global_only(tmp_path, monkeypatch):
     generate.assert_not_called()
     config = generate_global.call_args.args[2]
     generate_global.assert_called_once_with(destination, 13, config)
-    assert (config.seed, config.png_compression) == (7, 5)
+    assert (config.seed, config.png_compression, config.workers) == (7, 5, 3)
     assert manifest.read_text() == "existing observations"
 
 
