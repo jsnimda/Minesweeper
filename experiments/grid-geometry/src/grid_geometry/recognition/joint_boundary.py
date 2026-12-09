@@ -227,3 +227,346 @@ def extract_evidence(occupancy, boundaries, known, *, pitch_x, pitch_y, origin_x
         boundary_settings.max_residual_cells,
         rectangular_settings.max_search_work,
     )
+
+
+@dataclass(frozen=True)
+class ReconstructionSettings:
+    """Provisional per-source proposal budget; no acceptance thresholds."""
+    candidates_per_source: int = 4
+
+    def __post_init__(self):
+        if type(self.candidates_per_source) is not int or self.candidates_per_source < 1:
+            raise ValueError("candidates_per_source must be a positive integer")
+
+
+@dataclass(frozen=True)
+class SideCandidate:
+    index: int
+    sources: tuple
+    occupancy_support: float
+    boundary_support: float
+
+
+@dataclass(frozen=True)
+class SideMeasurement:
+    lattice_index: int
+    lattice_coordinate: float
+    physical_position: float | None
+    residual_cells: float | None
+    probability: float | None
+    coverage: float
+    observed: int
+    expected: int
+    signed_evidence: float
+    score: float
+    transition: float | None
+    transition_coverage: float
+
+
+@dataclass(frozen=True)
+class GeometryHypothesis:
+    indices: tuple
+    edges: tuple
+    rows: int
+    columns: int
+    occupancy_score: float
+    boundary_score: float
+    score: float
+    interior_observed_area: float
+    interior_coverage: float
+    mean_interior_occupancy: float | None
+    explained_occupancy_fraction: float | None
+    unexplained_exterior_occupancy: float
+    signed_occupancy: float
+    sides: dict
+    candidate_sources: dict
+
+
+@dataclass(frozen=True)
+class ReconstructionResult:
+    hypothesis: GeometryHypothesis | None
+    alternative: GeometryHypothesis | None
+    side_alternatives: dict
+    score_margin: float | None
+    side_margins: dict
+    changed_indices: tuple
+    tie_count: int
+    candidates: dict
+    status: str
+    reason: str | None
+    diagnostics: dict
+
+
+class _WorkLimit(Exception):
+    pass
+
+
+def reconstruct(evidence, *, settings=None, boundary_settings=None, rectangular_settings=None, cache=True):
+    """Rank a bounded set of rectangles without deciding board acceptance.
+
+    Results are complete only when every combination of retained candidates was
+    evaluated. Candidate proposals are bounded and are not an exhaustive search
+    of all lattice rectangles. Indices always refer to the original lattice.
+    """
+    from itertools import product
+
+    settings = ReconstructionSettings() if settings is None else settings
+    boundary_settings = BoundarySettings() if boundary_settings is None else boundary_settings
+    rectangular_settings = RectangularSettings() if rectangular_settings is None else rectangular_settings
+    if boundary_settings.max_residual_cells != evidence.max_residual_cells:
+        raise ValueError("boundary search tolerance differs from extracted evidence")
+    if type(cache) is not bool:
+        raise ValueError("cache must be boolean")
+    budget = min(evidence.max_work, rectangular_settings.max_search_work)
+    stats = {
+        "work": 0,
+        "work_limit": budget,
+        "candidate_counts": {},
+        "evaluated_combinations": 0,
+        "boundary_queries": 0,
+        "cache_hits": 0,
+    }
+    candidates = {}
+    memo = {}
+    sides = ("left", "right", "top", "bottom")
+    cells = evidence.cells
+    rows, columns = cells.coverage.shape
+    total_mass = float(cells.integrated_occupancy.sum())
+
+    def charge(amount):
+        if stats["work"] + amount > budget:
+            raise _WorkLimit
+        stats["work"] += amount
+
+    def query(side, index, first, last, coordinate=None):
+        key = (side, index, first, last, coordinate)
+        if cache and key in memo:
+            charge(1)
+            stats["cache_hits"] += 1
+            return memo[key]
+        vertical = side in ("left", "right")
+        edges = cells.y_edges if vertical else cells.x_edges
+        offset = cells.y_start if vertical else cells.x_start
+        lo, hi = first - offset, last - offset
+        lengths = np.diff(edges[lo:hi + 1])
+        # Upper-bound the pixel samples visited by boundary_interval, including
+        # interpolation's two input pixels and small fractional segment edges.
+        count = int(np.ceil(.6 * lengths + 2).sum())
+        pitch_edges = cells.x_edges if vertical else cells.y_edges
+        band = 1 if coordinate is not None else math.ceil(2 * evidence.max_residual_cells * (pitch_edges[1] - pitch_edges[0])) + 2
+        charge(max(1, count * band * (2 if coordinate is not None else 1)))
+        stats["boundary_queries"] += 1
+        result = evidence.boundary_interval(side, index, first, last, physical_coordinate=coordinate)
+        if cache:
+            memo[key] = result
+        return result
+
+    def positive_scores(result):
+        if not result.expected:
+            return np.zeros(len(result.positions))
+        return np.maximum(0., np.where(result.observed > 0,
+                                      (2 * result.response - result.observed) / result.expected, 0.))
+
+    def proposal_candidates(side):
+        vertical = side in ("left", "right")
+        strip = evidence.transitions[side]
+        line_start = cells.x_start if vertical else cells.y_start
+        segment_start = cells.y_start if vertical else cells.x_start
+        nlines, nsegments = strip.transition.shape
+        occupancy_scores = []
+        boundary_scores = []
+        for line in range(nlines):
+            charge(nsegments + 1)
+            valid = np.isfinite(strip.transition[line])
+            support = np.minimum(strip.interior_coverage[line], strip.exterior_coverage[line])
+            values = np.where(valid, np.maximum(strip.transition[line], 0.) * support, 0.)
+            # Sum supported positive transitions without requiring the whole
+            # observation to contain a board side.
+            occupancy_score = float(values.sum())
+            boundary_score = 0.
+            for segment in range(nsegments):
+                measured = query(side, line_start + line, segment_start + segment, segment_start + segment + 1)
+                scores = positive_scores(measured)
+                if len(scores):
+                    boundary_score = max(boundary_score, float(scores.max()))
+            occupancy_scores.append(occupancy_score)
+            boundary_scores.append(boundary_score)
+        selected = {}
+        for source, scores in (("occupancy", occupancy_scores), ("boundary", boundary_scores)):
+            ranked = sorted(range(nlines), key=lambda i: (-scores[i], i))
+            for i in [i for i in ranked if scores[i] > 0][:settings.candidates_per_source]:
+                selected.setdefault(i, set()).add(source)
+        # Edges of actually observed cells are visible extent proposals, never
+        # assertions that a physical boundary exists at those coordinates.
+        observed = cells.observed_area > 0
+        axis = np.any(observed, axis=0 if vertical else 1)
+        indices = np.flatnonzero(axis)
+        if len(indices):
+            extent = int(indices[0]) if side in ("left", "top") else int(indices[-1]) + 1
+            selected.setdefault(extent, set()).add("visible_extent")
+        return tuple(SideCandidate(line_start + i, tuple(sorted(sources)), occupancy_scores[i], boundary_scores[i])
+                     for i, sources in sorted(selected.items()))
+
+    def side_measurement(side, index, first, last):
+        result = query(side, index, first, last)
+        scores = positive_scores(result)
+        available = np.flatnonzero(result.observed > 0)
+        chosen = None
+        if len(available):
+            chosen = min(available, key=lambda i: (-scores[i], -result.observed[i],
+                                                   abs(result.residual_cells[i]), result.positions[i]))
+        line = result.lattice_coordinate
+        if chosen is None:
+            position, probability, observed, score = None, None, 0, 0.
+        else:
+            observed = int(result.observed[chosen])
+            probability = float(result.mean[chosen])
+            score = float(scores[chosen])
+            position = float(result.positions[chosen])
+            # Parabolic refinement uses the same coverage-weighted evidence;
+            # accept only when it retains support and does not worsen the score.
+            if (0 < chosen < len(scores) - 1 and result.observed[chosen - 1] > 0
+                    and result.observed[chosen + 1] > 0):
+                a, b, c = (float(v) for v in scores[chosen - 1:chosen + 2])
+                curvature = a - 2 * b + c
+                if curvature < -1e-12 and b > a and b > c:
+                    proposed = position + float(np.clip(.5 * (a - c) / curvature, -.5, .5))
+                    try:
+                        refined = query(side, index, first, last, proposed)
+                    except ValueError:
+                        refined = None
+                    if refined is not None and refined.observed[0] >= observed:
+                        refined_score = float(positive_scores(refined)[0])
+                        if refined_score >= score:
+                            position = float(refined.positions[0])
+                            probability = float(refined.mean[0])
+                            observed = int(refined.observed[0])
+                            score = refined_score
+        coverage = observed / result.expected if result.expected else 0.
+        signed = coverage * (2 * probability - 1) if probability is not None else 0.
+        # Weak or absent responses are retained diagnostically, but they do not
+        # claim a physical termination.
+        physical = position if score > 0 else None
+        strip = evidence.transitions[side]
+        vertical = side in ("left", "right")
+        line_offset = index - (cells.x_start if vertical else cells.y_start)
+        segment_offset = cells.y_start if vertical else cells.x_start
+        a, b = first - segment_offset, last - segment_offset
+        charge(b - a)
+        values = strip.transition[line_offset, a:b]
+        weights = np.minimum(strip.interior_coverage[line_offset, a:b], strip.exterior_coverage[line_offset, a:b])
+        mask = np.isfinite(values) & (weights > 0)
+        transition = float(np.average(values[mask], weights=weights[mask])) if mask.any() else None
+        transition_coverage = float(weights[mask].sum() / (b - a))
+        pitch = (cells.x_edges[1] - cells.x_edges[0]) if vertical else (cells.y_edges[1] - cells.y_edges[0])
+        return SideMeasurement(index, line, physical, (physical - line) / pitch if physical is not None else None,
+                               probability, coverage, observed, result.expected, signed, score,
+                               transition, transition_coverage)
+
+    try:
+        for side in sides:
+            candidates[side] = proposal_candidates(side)
+            stats["candidate_counts"][side] = len(candidates[side])
+        if total_mass <= 0 or not all(candidates.values()):
+            return ReconstructionResult(None, None, {}, None, {}, (), 0, candidates, "no_evidence",
+                                        "no occupied mass or viable side candidates", stats)
+        best = None
+        alternative = None
+        tie_count = 0
+        side_alternatives = {side: None for side in sides}
+        # Retaining only ranked alternatives bounds memory; candidates are unique
+        # by lattice index, so no rectangle can be enumerated twice.
+        def rank(hypothesis):
+            return (-hypothesis.score, hypothesis.indices)
+        for left, right, top, bottom in product(*(candidates[s] for s in sides)):
+            charge(1)
+            if left.index >= right.index or top.index >= bottom.index:
+                continue
+            l, r = left.index - cells.x_start, right.index - cells.x_start
+            t, b = top.index - cells.y_start, bottom.index - cells.y_start
+            mass, area, signed = evidence.rectangle_totals(l, t, r, b)
+            denominator = area + total_mass - mass
+            if area <= 0 or denominator <= 0:
+                continue
+            occupancy_score = mass / denominator
+            measurements = {
+                "left": side_measurement("left", left.index, top.index, bottom.index),
+                "right": side_measurement("right", right.index, top.index, bottom.index),
+                "top": side_measurement("top", top.index, left.index, right.index),
+                "bottom": side_measurement("bottom", bottom.index, left.index, right.index),
+            }
+            boundary_score = sum(m.score for m in measurements.values()) / 4
+            h = GeometryHypothesis(
+                (left.index, top.index, right.index, bottom.index),
+                (float(cells.x_edges[l]), float(cells.y_edges[t]), float(cells.x_edges[r]), float(cells.y_edges[b])),
+                b - t,
+                r - l,
+                occupancy_score,
+                boundary_score,
+                occupancy_score + boundary_settings.boundary_weight * boundary_score,
+                area,
+                area / ((r - l) * (b - t) * cells.full_area),
+                mass / area,
+                mass / total_mass,
+                max(0., total_mass - mass),
+                signed,
+                measurements,
+                {side: candidate.sources for side, candidate in zip(sides, (left, right, top, bottom))},
+            )
+            stats["evaluated_combinations"] += 1
+            if best is None or h.score > best.score:
+                best, alternative = h, best
+                tie_count = 1
+            elif rank(h) < rank(best):
+                best, alternative = h, best
+                tie_count += 1
+            else:
+                if h.score == best.score:
+                    tie_count += 1
+                if alternative is None or rank(h) < rank(alternative):
+                    alternative = h
+            # Per-side alternatives depend on the final winner, so compute them
+            # in a second pass below without retaining every hypothesis.
+        if best is None:
+            return ReconstructionResult(None, None, {}, None, {}, (), 0, candidates, "no_evidence",
+                                        "no supported valid rectangle", stats)
+        # A second bounded pass reuses cached measurements and keeps only the
+        # strongest rectangle changing each side of the final winner.
+        for left, right, top, bottom in product(*(candidates[s] for s in sides)):
+            charge(1)
+            indices = (left.index, top.index, right.index, bottom.index)
+            if left.index >= right.index or top.index >= bottom.index or indices == best.indices:
+                continue
+            l, r = left.index - cells.x_start, right.index - cells.x_start
+            t, b = top.index - cells.y_start, bottom.index - cells.y_start
+            mass, area, signed = evidence.rectangle_totals(l, t, r, b)
+            denominator = area + total_mass - mass
+            if area <= 0 or denominator <= 0:
+                continue
+            measurements = {
+                "left": side_measurement("left", left.index, top.index, bottom.index),
+                "right": side_measurement("right", right.index, top.index, bottom.index),
+                "top": side_measurement("top", top.index, left.index, right.index),
+                "bottom": side_measurement("bottom", bottom.index, left.index, right.index),
+            }
+            boundary_score = sum(m.score for m in measurements.values()) / 4
+            h = GeometryHypothesis(indices, (float(cells.x_edges[l]), float(cells.y_edges[t]), float(cells.x_edges[r]), float(cells.y_edges[b])),
+                                   b - t, r - l, mass / denominator, boundary_score,
+                                   mass / denominator + boundary_settings.boundary_weight * boundary_score,
+                                   area, area / ((r-l)*(b-t)*cells.full_area), mass / area, mass / total_mass,
+                                   max(0., total_mass-mass), signed, measurements,
+                                   {side: candidate.sources for side, candidate in zip(sides, (left, right, top, bottom))})
+            for side, position in (("left", 0), ("top", 1), ("right", 2), ("bottom", 3)):
+                if indices[position] != best.indices[position]:
+                    previous = side_alternatives[side]
+                    if previous is None or rank(h) < rank(previous):
+                        side_alternatives[side] = h
+        margin = best.score - alternative.score if alternative is not None else None
+        side_margins = {side: best.score - h.score if h is not None else None for side, h in side_alternatives.items()}
+        changed = tuple(side for side, i in (("left", 0), ("top", 1), ("right", 2), ("bottom", 3))
+                        if alternative is not None and alternative.indices[i] != best.indices[i])
+        return ReconstructionResult(best, alternative, side_alternatives, margin, side_margins, changed,
+                                    tie_count, candidates, "complete", None, stats)
+    except _WorkLimit:
+        return ReconstructionResult(None, None, {}, None, {}, (), 0, candidates, "incomplete",
+                                    "aggregate reconstruction work limit exceeded", stats)
