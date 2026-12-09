@@ -38,7 +38,8 @@ def search_boundary_lattice(
     A valid pitch smaller than 16 px is acceptable without further downscaling,
     including when the estimate crosses 32 px between adjacent scales. If
     no preferred scale succeeds, retain the last valid larger-pitch trial.
-    The local decoder's supported pitch range and search limits are unchanged.
+    The compact lattice estimator uses the existing supported pitch range and
+    search limits, without requiring local rectangle validation.
     """
     return search_lattice(
         image,
@@ -48,6 +49,7 @@ def search_boundary_lattice(
         settings,
         input_representation=input_representation,
         preferred_max_pitch=PREFERRED_MAX_PITCH,
+        phase_only=True,
     )
 
 

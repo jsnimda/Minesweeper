@@ -90,3 +90,55 @@ def test_compact_predictor_matches_dense_output_and_batch_order():
     with pytest.raises(ValueError, match="one known mask"):
         predictor.predict_batch_compact(images, masks[:-1])
     assert predictor.calls == 5
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda", "mps"])
+def test_preliminary_predictor_projects_on_device_and_retains_dense_fields(device, monkeypatch):
+    from grid_geometry.evaluation import global_evaluate
+    from grid_geometry.recognition import phase_evidence
+    from grid_geometry.recognition.adaptive_search import SearchSettings
+    from grid_geometry.recognition.boundary_planning import search_boundary_lattice
+    from PIL import Image
+
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    if device == "mps" and not torch.backends.mps.is_available():
+        pytest.skip("MPS unavailable")
+
+    class Model(torch.nn.Module):
+        def forward(self, tensor):
+            y = (torch.arange(tensor.shape[2], device=tensor.device) + .5) * (2 * torch.pi / 12)
+            x = (torch.arange(tensor.shape[3], device=tensor.device) + .5) * (2 * torch.pi / 12)
+            result = tensor.new_full((tensor.shape[0], 9, *tensor.shape[2:]), -8.)
+            result[:, 0] = x.cos() * .8
+            result[:, 1] = x.sin() * .8
+            result[:, 2] = y.cos()[:, None] * .8
+            result[:, 3] = y.sin()[:, None] * .8
+            result[:, 4] = 8
+            return result
+
+    projection_calls = []
+
+    def project(fields, masks):
+        projection_calls.append(fields.device.type)
+        return project_phase_batch(fields, masks)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("must reuse the device projection, not project again on CPU")
+
+    monkeypatch.setattr(global_evaluate, "project_phase_batch", project)
+    monkeypatch.setattr(phase_evidence, "project_phase_batch", unexpected)
+    predictor = ModelPredictor(Model(), torch.device(device))
+    result = search_boundary_lattice(
+        Image.new("RGB", (128, 128)), (0, 0, 128, 128), 0, predictor,
+        SearchSettings(input_size=(128, 128), max_trials=1),
+    )
+    assert result.termination == "accepted"
+    assert result.selected_trial.source_pitch == pytest.approx((12, 12), abs=.05)
+    assert predictor.calls == predictor.forward_passes == 1
+    assert projection_calls == [device]
+    retained = result.selected_trial.observation.full_fields
+    np.testing.assert_array_equal(retained, predictor(np.zeros((128, 128, 3), dtype=np.uint8)))
+    with pytest.raises(ValueError, match="boolean known mask"):
+        predictor.predict_with_phase(np.zeros((128, 128, 3), dtype=np.uint8), np.zeros((128, 128)))
+    assert predictor.calls == 2

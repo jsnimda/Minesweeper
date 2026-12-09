@@ -347,14 +347,19 @@ class ModelPredictor:
         still receive all nine fields from predict_batch. Dense phase maps
         are not retained by this path; a dense fallback would need inference.
         """
-        if len(known_masks) != len(canvases):
-            raise ValueError("expected one known mask per canvas")
-        for canvas, mask in zip(canvases, known_masks):
-            if np.shape(mask) != np.shape(canvas)[:2] or np.asarray(mask).dtype != np.bool_:
-                raise ValueError("expected a boolean known mask matching each canvas")
         return self._predict_batches(canvases, known_masks=known_masks)
 
-    def _predict_batches(self, canvases, *, known_masks=None):
+    def predict_with_phase(self, canvas, known_mask):
+        """Project preliminary phase on device but keep dense fields for reuse."""
+        return self._predict_batches((canvas,), known_masks=(known_mask,), retain_dense=True)[0]
+
+    def _predict_batches(self, canvases, *, known_masks=None, retain_dense=False):
+        if known_masks is not None:
+            if len(known_masks) != len(canvases):
+                raise ValueError("expected one known mask per canvas")
+            for canvas, mask in zip(canvases, known_masks):
+                if np.shape(mask) != np.shape(canvas)[:2] or np.asarray(mask).dtype != np.bool_:
+                    raise ValueError("expected a boolean known mask matching each canvas")
         outputs = []
         for first in range(0, len(canvases), self.batch_size):
             start = perf_counter()
@@ -372,11 +377,14 @@ class ModelPredictor:
                     masks = torch.from_numpy(np.stack(known_masks[first:first + len(images)])).to(self.device)
                     x, y = project_phase_batch(fields, masks)
                     phase = phase_projections_to_cpu(x, y)
-                    occupancy_boundary = fields[:, 4:].contiguous().cpu().numpy()
-                    outputs.extend(
-                        CompactPrediction(phase=projection, occupancy_boundary=values)
-                        for projection, values in zip(phase, occupancy_boundary)
-                    )
+                    if retain_dense:
+                        outputs.extend(zip(fields.cpu().numpy(), phase))
+                    else:
+                        occupancy_boundary = fields[:, 4:].contiguous().cpu().numpy()
+                        outputs.extend(
+                            CompactPrediction(phase=projection, occupancy_boundary=values)
+                            for projection, values in zip(phase, occupancy_boundary)
+                        )
             self.inference_ms += (perf_counter() - start) * 1000
             self.calls += len(images)
             self.forward_passes += 1

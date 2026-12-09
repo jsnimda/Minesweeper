@@ -11,6 +11,7 @@ from grid_geometry.recognition.boundary_planning import (
     search_boundary_lattice,
 )
 from grid_geometry.recognition.observation_planning import known_rectangle
+from grid_geometry.recognition.tiles import periodic_distance
 
 
 @pytest.mark.parametrize(
@@ -106,7 +107,19 @@ def _search(monkeypatch, estimates, *, preferred=True):
             local_valid=hypothesis is not None,
         )
 
+    def phase_handoff(tile, fields, **kwargs):
+        estimate = estimates[len(calls) - 1]
+        lattice = None
+        if estimate is not None:
+            pitch = tile.pitch_to_screen(estimate)
+            origin = tile.input_to_screen((3.25, 4.75))
+            lattice = adaptive_search.SourceLattice(*origin, *pitch)
+        return adaptive_search.PreliminaryPhaseObservation(
+            lattice, known_rectangle(tile.known_mask), None, fields, None,
+        )
+
     monkeypatch.setattr(adaptive_search, "observation_from_prepared", handoff)
+    monkeypatch.setattr(adaptive_search, "_phase_observation", phase_handoff)
     search = search_boundary_lattice if preferred else adaptive_search.search_lattice
     result = search(
         Image.new("RGB", (1600, 1600)),
@@ -137,7 +150,7 @@ def test_preferred_scale_and_fallback(monkeypatch, estimates, selected):
     assert result.selected_trial is result.trials[selected]
     assert result.selected_trial_index == selected
     expected = estimates[selected]
-    assert result.selected_trial.candidate_pitch == expected
+    assert result.selected_trial.candidate_pitch == pytest.approx(expected)
     assert (result.lattice.pitch_x, result.lattice.pitch_y) == pytest.approx(
         result.selected_trial.source_pitch,
     )
@@ -159,3 +172,67 @@ def test_no_valid_scale(monkeypatch):
     assert result.selected_trial is None
     assert result.lattice is None
     assert len(calls) == 2
+
+
+def test_phase_only_search_uses_actual_scale_and_ignores_local_extent(monkeypatch):
+    # Odd requested dimensions yield distinct actual scales, not nominal .5.
+    # A missing occupancy row band interrupts the local rectangle without
+    # destroying its periodic phase evidence.
+    box = (-12, -8, 193, 199)
+    scale = (102 / 205, 104 / 207)
+    pitch = (25., 26.)
+    origin = (3.2, 5.6)
+    settings = adaptive_search.SearchSettings(input_size=(144, 144), initial_scale=.5, max_trials=1)
+
+    def predict(canvas):
+        y, x = np.indices(canvas.shape[:2], dtype=np.float32)
+        x = 2 * np.pi * (box[0] + (x + .5) / scale[0] - origin[0]) / pitch[0]
+        y = 2 * np.pi * (box[1] + (y + .5) / scale[1] - origin[1]) / pitch[1]
+        fields = np.zeros((9, *canvas.shape[:2]), dtype=np.float32)
+        fields[:4] = np.stack((np.cos(x), np.sin(x), np.cos(y), np.sin(y)))
+        fields[4] = 1
+        fields[4, 40:60] = 0
+        return fields, canvas.copy()
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("preliminary search must not decode or validate a local rectangle")
+
+    monkeypatch.setattr(adaptive_search, "observation_from_prepared", unexpected)
+    result = search_boundary_lattice(Image.new("RGB", (200, 200)), box, 0, predict, settings)
+    assert result.termination == "accepted"
+    trial = result.selected_trial
+    assert trial.actual_scale == pytest.approx(scale)
+    assert trial.source_pitch == pytest.approx(pitch, abs=.08)
+    assert trial.candidate_pitch == pytest.approx(np.multiply(pitch, scale), abs=.04)
+    assert trial.known_box == known_rectangle(trial.prepared.known_mask)
+    assert trial.decoder_status == "fitted"
+    assert periodic_distance(result.lattice.origin_x, origin[0], pitch[0]) < .5
+    assert periodic_distance(result.lattice.origin_y, origin[1], pitch[1]) < .5
+    observation = trial.observation
+    assert observation.full_fields.shape == (9, 144, 144)
+    np.testing.assert_array_equal(observation.input_array, np.asarray(trial.prepared.image))
+    x0, y0, x1, y1 = trial.known_box
+    assert not observation.phase.x_support[:x0].any()
+    assert not observation.phase.x_support[x1:].any()
+    assert not observation.phase.y_support[:y0].any()
+    assert not observation.phase.y_support[y1:].any()
+    assert not observation.phase.y_support[40:60].any()
+
+
+@pytest.mark.parametrize("box, reason", [
+    ((0, 0, 100, 100), "insufficient_or_ambiguous_phase_evidence"),
+    ((120, 120, 220, 220), "empty known rectangle"),
+])
+def test_phase_only_search_rejects_missing_evidence(box, reason):
+    result = search_boundary_lattice(
+        Image.new("RGB", (100, 100)), box, 0,
+        lambda canvas: np.zeros((9, *canvas.shape[:2]), dtype=np.float32),
+        adaptive_search.SearchSettings(max_trials=1),
+    )
+    assert result.termination == "trial_limit"
+    assert result.selected_trial is None and result.lattice is None
+    assert result.trials[0].reasons == (reason,)
+    assert result.trials[0].candidate_pitch is None
+    assert result.trials[0].source_pitch is None
+    assert not result.trials[0].local_accepted
+    assert result.trials[0].decoder_status == "unresolved"
