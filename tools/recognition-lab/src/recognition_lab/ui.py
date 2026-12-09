@@ -770,7 +770,7 @@ class MainWindow(QMainWindow):
                     tr = self.canvas.transform
                     viewport = (*tr.to_image(0, 0), *tr.to_image(self.canvas.width(), self.canvas.height()))
                     draw_cells(canvas, cell_result.board, cell_mode, cell_opacity, magnification, viewport)
-                draw(canvas, result, layers, None, style, magnification, dpr)
+                draw(canvas, result, layers, style, magnification, dpr)
                 draw_selection(canvas, bounds, magnification, dpr, style.opacity)
                 draw_cell_outline(canvas, selected_bounds(cell_result.board if cell_result else None, cell_selection, 'Source image'), magnification, dpr)
             self.canvas.set_visualization(visualize)
@@ -955,7 +955,7 @@ class MainWindow(QMainWindow):
         upstream = result.result if isinstance(result, CompleteRecognition) else result
         if guard and isinstance(upstream, RecognitionResult):
             for index, grid in enumerate(upstream.grids, 1):
-                validation = grid.validation
+                validation = grid.compact_result
                 if validation is not None:
                     self.log_event('info', label, f'Grid {index}: global {getattr(validation, "status", "unavailable")}; accepted={getattr(validation, "accepted", "unavailable")}; reasons={getattr(validation, "reasons", "unavailable")}', job)
     @Slot(str, str, int, int)
@@ -1129,7 +1129,7 @@ class MainWindow(QMainWindow):
                     selected_item = item
                 for child in data.children:
                     add_item(item, child)
-                item.setExpanded(data.identity.kind not in ('observations', 'observation', 'hypothesis'))
+                item.setExpanded(True)
             for data in explorer_items(self.recognition.snapshot):
                 add_item(self.result_tree, data)
             if selected_item is not None:

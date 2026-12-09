@@ -2,7 +2,7 @@
 from types import SimpleNamespace
 
 from recognition_lab.pipeline import Settings
-from recognition_lab.provenance import DetectionProvenance, GeometryProvenance, stage_mismatches, tile_selection
+from recognition_lab.provenance import DetectionProvenance, GeometryProvenance, stage_mismatches
 from recognition_lab.recognition_state import RecognitionSelection
 from recognition_lab.results import Crop, Detection, GeometryResult, RecognitionResult
 from recognition_lab.ui import MainWindow, Worker
@@ -22,8 +22,7 @@ def result_fixture():
     detection = Detection('grid', .9, (1.25, 2.5, 20.75, 22.5))
     det = DetectionProvenance('auto', 'cpu', '/model/yolo.pt', 1, 1280, .25)
     geo = GeometryProvenance('auto', 'cpu', '/model/phase.pt', 2, 20, 8)
-    grid = GeometryResult(0, Crop((0, 0, 24, 24), False), None, None, None, None, [],
-                          phase_data={'observations': [object(), object()]})
+    grid = GeometryResult(0, Crop((0, 0, 24, 24), False), None)
     return RecognitionResult([detection], [grid], detection_provenance=det, geometry_provenance=geo)
 
 
@@ -99,13 +98,12 @@ def test_close_during_worker_is_deferred(monkeypatch):
     assert messages == ['notice', 'ignored']
 
 
-def test_geometry_update_preserves_detection_provenance_selection_and_resets_tile():
+def test_geometry_update_preserves_detection_provenance_selection_and_replaces_grid():
     state = RecognitionSelection(); previous = result_fixture()
     state.replace(previous); old_grid = previous.grids[0]
     state.select(state.snapshot.roots[0].children[0].id)
     next_geometry = GeometryProvenance('cpu', 'cpu', '/model/new-phase.pt', 3, 12, 8)
-    new_grid = GeometryResult(0, Crop((0, 0, 24, 24), False), None, None, None, None, [],
-                              phase_data={'observations': [object(), object(), object()]})
+    new_grid = GeometryResult(0, Crop((0, 0, 24, 24), False), None)
     updated = RecognitionResult(list(previous.detections), [new_grid],
                                 detection_provenance=previous.detection_provenance,
                                 geometry_provenance=next_geometry)
@@ -113,7 +111,7 @@ def test_geometry_update_preserves_detection_provenance_selection_and_resets_til
     assert state.resolve() is previous.detections[0]
     assert state.snapshot.result.detection_provenance is previous.detection_provenance
     assert state.snapshot.result.geometry_provenance is next_geometry
-    assert tile_selection(state.grid(), old_grid, 1) == ((0, 2), 0)
+    assert state.grid() is new_grid and state.grid() is not old_grid
 
 
 def test_pending_settings_unload_and_replacement_preserve_snapshot():

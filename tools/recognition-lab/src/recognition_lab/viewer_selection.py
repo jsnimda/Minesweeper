@@ -37,44 +37,12 @@ def hit_detection(snapshot, transform, point, image_size, detections_visible):
 
 def geometry_extent(grid):
     """Existing screenshot-space hypothesis edges; never derive extent from lattice."""
-    if grid.hypotheses:
-        xs, ys = grid.hypotheses[0][:2]
+    edges = grid.candidate_edges
+    if edges is not None:
+        xs, ys = edges
         if len(xs) and len(ys):
             return valid_bounds((xs[0], ys[0], xs[-1], ys[-1]))
     return None
-
-
-def observation_source_bounds(grid, observation):
-    """Map the known observation rectangle from crop space to screenshot pixels."""
-    box = getattr(observation, 'box', None)
-    transform = grid.heatmap_transform
-    if box is None or transform is None:
-        return None
-    try:
-        x0, y0, x1, y1 = box
-        a = observation_to_source(grid, observation, 0, 0)
-        b = observation_to_source(grid, observation, x1-x0, y1-y0)
-        return valid_bounds((*a, *b))
-    except (AttributeError, TypeError, ValueError, ZeroDivisionError):
-        return None
-
-
-def observation_to_source(grid, observation, x, y):
-    """Map decoder-local coordinates through the actual crop transform."""
-    tr, (left, top) = observation_transform(grid, observation)
-    ox, oy = observation.box[:2]
-    return (left + (ox + x - tr.offset[0])/tr.scale_x,
-            top + (oy + y - tr.offset[1])/tr.scale_y)
-
-
-def observation_transform(grid, observation):
-    phase = grid.phase_data if isinstance(grid.phase_data, dict) else {}
-    adaptive = phase.get('adaptive')
-    if adaptive is not None:
-        for trial in adaptive.search.trials:
-            if trial.observation is observation:
-                return trial.prepared.crop_transform, trial.prepared.requested_box[:2]
-    return grid.heatmap_transform, grid.crop.box[:2]
 
 
 def selection_region(snapshot, identity, layers=None):
@@ -88,15 +56,8 @@ def selection_region(snapshot, identity, layers=None):
     grid = snapshot.grid(identity)
     if grid is None:
         return None
-    if identity.kind in ('observation', 'hypothesis'):
-        if layers is not None and not layers.get('tiles'):
-            return None
-        return observation_source_bounds(grid, snapshot.observation(identity))
     extent = geometry_extent(grid)
-    phase = grid.phase_data if isinstance(grid.phase_data, dict) else None
-    global_phase = phase.get('global') if phase else None
-    board_visible = (layers is None or layers.get('boundaries') or layers.get('centers')
-                     or (layers.get('cell_support') and getattr(global_phase, 'cell_occupancy', None) is not None))
+    board_visible = layers is None or layers.get('boundaries') or layers.get('centers')
     if extent is not None and board_visible:
         return extent
     if layers is None or layers.get('crops'):

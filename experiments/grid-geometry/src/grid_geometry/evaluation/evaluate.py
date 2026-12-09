@@ -240,13 +240,12 @@ def performance_record(started, durations, sample_count):
     durations = dict(durations)
     durations["overhead"] = max(0.0, elapsed - sum(durations.values()))
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "semantics": (
             "Host perf_counter intervals without explicit accelerator synchronization; intervals "
             "may include earlier asynchronous work. Inference includes the finite-output check. "
             "Target metrics include target and mask transfers to the inference device. "
-            "Compact local recognition includes activation, device projection, vector transfer and scoring; "
-            "The historical global_recognition timing key is retained at zero. "
+            "Compact local recognition includes activation, device projection, vector transfer and scoring. "
             "Preparation begins at evaluate entry. "
             "Report includes aggregation, serialization and report write. Total ends "
             "after the report write and before the performance sidecar write; wrapper "
@@ -263,10 +262,9 @@ def evaluate(checkpoint, dataset_root, split='val', device='auto', limit=None, s
     from tqdm.auto import tqdm
 
     started = time.perf_counter()
-    # Keep the historical performance schema; single-crop global recognition is no longer executed.
     durations = {name: 0.0 for name in (
         "preparation", "sample_loading", "inference", "target_metrics",
-        "local_recognition", "global_recognition", "report",
+        "local_recognition", "report",
     )}
     if limit is not None and limit <= 0: raise ValueError('limit must be positive')
     if output and Path(output).exists(): raise FileExistsError(output)

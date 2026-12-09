@@ -6,7 +6,7 @@ from time import perf_counter
 import traceback
 import numpy as np
 from PIL import Image
-from .results import CellRecognition, CompleteRecognition, CompactGeometryValidation, Crop, Detection, GeometryResult, RecognitionResult
+from .results import CellRecognition, CompleteRecognition, Crop, Detection, GeometryResult, RecognitionResult
 from .provenance import DetectionProvenance, GeometryProvenance, require_settings
 from .model_identity import fingerprint_before_load, identity_after_load
 
@@ -224,7 +224,6 @@ class Pipeline:
             box = adaptive.plan.prepared.requested_box if adaptive.plan is not None else adaptive.search.domain
             crop = Crop(box, box[0] < 0 or box[1] < 0 or box[2] > source.width or box[3] > source.height)
             candidate = adaptive.candidate_geometry
-            hypotheses = [] if candidate is None else [(candidate.x_edges, candidate.y_edges, 0.0)]
             search = adaptive.boundary_search
             consensus = None if adaptive.validation is None else adaptive.validation.consensus
             diagnostics = {
@@ -262,11 +261,6 @@ class Pipeline:
             output.grids.append(GeometryResult(
                 detection_index=index,
                 crop=crop,
-                heatmaps=None,
-                heatmap_transform=None,
-                decoding=None,
-                validation=CompactGeometryValidation(adaptive),
-                hypotheses=hypotheses,
                 timings=times,
                 diagnostics=diagnostics,
                 compact_result=adaptive,

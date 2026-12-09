@@ -319,16 +319,21 @@ def test_saved_inspection_rejects_changed_provenance(inspectable_evaluation, dam
         evaluation_runs.load_saved_evaluation(destination)
 
 
-def test_historical_evaluator_remains_inspectable(inspectable_evaluation):
+@pytest.mark.parametrize("fingerprint", [
+    "1c7276085e669a3447d96d89b7bd76c4014df97e145472e4450f5259e9428e0a",
+    "04b44f874489cf5832720cd96a39f240ee291955423c890a6e7ec98b29df7f4b",
+])
+def test_historical_evaluator_remains_inspectable(inspectable_evaluation, fingerprint):
     destination, _, _ = inspectable_evaluation
     path = destination / "test" / "metadata.json"
     metadata = json.loads(path.read_text())
-    metadata["settings"]["evaluator_sha256"] = "1c7276085e669a3447d96d89b7bd76c4014df97e145472e4450f5259e9428e0a"
+    metadata["settings"]["evaluator_sha256"] = fingerprint
     path.write_text(json.dumps(metadata))
     assert evaluation_runs.load_saved_evaluation(destination)["performance"]["test"] is None
 
 
-def test_saved_performance_and_hash_validation(inspectable_evaluation):
+@pytest.mark.parametrize("version", [1, 2])
+def test_saved_performance_and_hash_validation(inspectable_evaluation, version):
     destination, _, _ = inspectable_evaluation
     directory = destination / "test"
     path = directory / "report.performance.json"
@@ -338,12 +343,14 @@ def test_saved_performance_and_hash_validation(inspectable_evaluation):
         "inference": 1.0,
         "target_metrics": 1.0,
         "local_recognition": 1.0,
-        "global_recognition": 1.0,
         "report": 1.0,
         "overhead": 1.0,
     }
-    detail = {"schema_version": 1, "seconds": 8.0, "durations": durations,
-              "samples": 1, "samples_per_second": 0.125}
+    if version == 1:
+        durations["global_recognition"] = 1.0
+    seconds = sum(durations.values())
+    detail = {"schema_version": version, "seconds": seconds, "durations": durations,
+              "samples": 1, "samples_per_second": 1 / seconds}
     path.write_text(json.dumps(detail))
     metadata_path = directory / "metadata.json"
     metadata = json.loads(metadata_path.read_text())
@@ -360,6 +367,8 @@ def test_performance_accounting_and_throughput(monkeypatch):
 
     monkeypatch.setattr(module.time, "perf_counter", lambda: 20.0)
     result = module.performance_record(10.0, {"preparation": 2.0, "inference": 5.0}, 4)
+    assert result["schema_version"] == 2
+    assert "global_recognition" not in result["durations"]
     assert result["seconds"] == 10.0
     assert result["durations"]["overhead"] == 3.0
     assert sum(result["durations"].values()) == result["seconds"]

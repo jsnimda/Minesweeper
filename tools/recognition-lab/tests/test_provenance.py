@@ -8,7 +8,7 @@ import pytest
 
 from recognition_lab.pipeline import Pipeline, Settings
 from recognition_lab.provenance import (DetectionProvenance, GeometryProvenance, validation_errors,
-                                        stage_mismatches, stage_summary, tile_index_range, tile_selection)
+                                        stage_mismatches, stage_summary)
 from recognition_lab.results import Crop, Detection, GeometryResult, RecognitionResult
 from recognition_lab.recognition_state import ResultSnapshot
 from recognition_lab.inspector import inspector_sections
@@ -116,16 +116,8 @@ def test_model_reload_identity_and_paths(monkeypatch, tmp_path):
     assert pipeline.yolo_id is None and pipeline.yolo_path is None
 
 
-def test_tile_ranges_and_inspector_provenance():
-    assert tile_index_range(None) is None
-    grid = GeometryResult(0, Crop((0, 0, 10, 10), False), None, None, None, None, [], phase_data={'observations': []})
-    assert tile_index_range(grid) is None
-    grid.phase_data['observations'] = [object(), object()]
-    assert tile_index_range(grid) == (0, 1)
-    assert tile_selection(grid, grid, 1) == ((0, 1), 1)
-    assert tile_selection(grid, grid, 2) == ((0, 1), 0)
-    assert tile_selection(grid, None, 1) == ((0, 1), 0)
-    assert tile_selection(None, grid, 1) == (None, 0)
+def test_inspector_provenance():
+    grid = GeometryResult(0, Crop((0, 0, 10, 10), False), None)
     det, geo = detection_provenance(), geometry_provenance()
     result = RecognitionResult([Detection('grid', .8, (0, 0, 10, 10))], [grid], {}, det, geo)
     snapshot = ResultSnapshot(result)

@@ -8,7 +8,7 @@ def values(sections):
 
 
 def sample():
-    grid = GeometryResult(0, Crop((1, 2, 31, 42), False), None, None, None, None, [])
+    grid = GeometryResult(0, Crop((1, 2, 31, 42), False), None)
     return RecognitionResult([Detection('grid', .9876543210987654, (1.125, 2.25, 30.5, 40.75))], [grid])
 
 

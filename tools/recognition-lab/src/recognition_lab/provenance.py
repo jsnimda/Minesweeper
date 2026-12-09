@@ -92,21 +92,6 @@ def stage_mismatches(settings, provenance, loaded_path, model_id, editable_path)
     return tuple(differences)
 
 
-def tile_index_range(grid):
-    phase = grid.phase_data if grid is not None else None
-    observations = phase.get('observations') if isinstance(phase, dict) else None
-    return (0, len(observations) - 1) if observations is not None and len(observations) else None
-
-
-def tile_selection(grid, previous_grid, previous_index):
-    """Keep a valid index for the same geometry; otherwise start at zero."""
-    limits = tile_index_range(grid)
-    if limits is None:
-        return None, 0
-    index = previous_index if grid is previous_grid and limits[0] <= previous_index <= limits[1] else 0
-    return limits, index
-
-
 def stage_summary(label, settings, provenance, loaded_path, model_id, editable_path):
     if provenance is None:
         return f'{label}: no recorded completed configuration'

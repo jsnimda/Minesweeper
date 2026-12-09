@@ -20,8 +20,9 @@ def fixture(accepted=True):
     image = Image.fromarray(np.arange(20 * 30 * 3, dtype=np.uint8).reshape(20, 30, 3))
     detection = Detection('grid', .9, (4, 2, 29, 19))
     x, y = np.array([-1., 5.5, 18.25, 29.]), np.array([2.25, 9.5, 19.])
-    grid = GeometryResult(0, Crop((4, 2, 29, 19), False), None, None, None,
-                          SimpleNamespace(accepted=accepted), [(x, y, 1.)])
+    grid = GeometryResult(0, Crop((4, 2, 29, 19), False),
+                          SimpleNamespace(accepted=accepted, final_lattice=None,
+                                          candidate_geometry=SimpleNamespace(x_edges=x, y_edges=y)))
     result = RecognitionResult([detection], [grid], detection_provenance=DetectionProvenance('cpu', 'cpu', '/d', 1, 1280, .25),
                                geometry_provenance=GeometryProvenance('cpu', 'cpu', '/g', 2, 0, 8))
     return image, result, grid
@@ -53,8 +54,8 @@ def test_native_frame_accepted_geometry_and_row_major_cells(architecture):
     board = output.board
     assert output.source_image is image and output.source_result is result and output.grid is grid
     assert output.model_id == 3 and output.duration_ms >= 0 and output.execution_device == 'cpu'
-    np.testing.assert_array_equal(board.x_edges, grid.hypotheses[0][0])
-    np.testing.assert_array_equal(board.y_edges, grid.hypotheses[0][1])
+    np.testing.assert_array_equal(board.x_edges, grid.candidate_edges[0])
+    np.testing.assert_array_equal(board.y_edges, grid.candidate_edges[1])
     np.testing.assert_array_equal(board.extraction_valid, [[False, True, True], [False, True, True]])
     np.testing.assert_array_equal(board.source_rectangles[1, 2], [18.25, 9.5, 29., 19.])
     assert board.visible_predictions.shape == (2, 3) and board.cell_images.shape == (2, 3, 32, 32, 3)
@@ -73,7 +74,7 @@ def test_pipeline_passes_full_rgb_image_and_global_edges(monkeypatch):
     output = pipeline.recognize_cells(image, result, grid)
     assert output.board is board and observed[0][0] is pipeline.cell
     np.testing.assert_array_equal(observed[0][1], np.asarray(image))
-    assert observed[0][2] is grid.hypotheses[0][0] and observed[0][3] is grid.hypotheses[0][1]
+    assert observed[0][2] is grid.candidate_edges[0] and observed[0][3] is grid.candidate_edges[1]
 
 
 def test_prerequisites_and_rejected_or_foreign_geometry():
@@ -89,14 +90,15 @@ def test_prerequisites_and_rejected_or_foreign_geometry():
         pipeline.recognize_cells(image, result, None)
     with pytest.raises(ValueError, match='current geometry'):
         pipeline.recognize_cells(image, RecognitionResult(), grid)
-    grid.validation.accepted = False
+    grid.compact_result.accepted = False
     with pytest.raises(ValueError, match='accepted geometry'):
         pipeline.recognize_cells(image, result, grid)
 
 
 def test_selection_invalidates_only_on_grid_or_snapshot_change():
     _, result, grid = fixture()
-    second = GeometryResult(1, grid.crop, None, None, None, SimpleNamespace(accepted=True), grid.hypotheses)
+    second = GeometryResult(1, grid.crop, SimpleNamespace(accepted=True, final_lattice=None,
+                          candidate_geometry=grid.compact_result.candidate_geometry))
     result.detections.append(Detection('grid', .8, (1, 1, 5, 5)))
     result.grids.append(second)
     selection = RecognitionSelection()
@@ -128,7 +130,7 @@ def test_stale_geometry_and_selection_prerequisites():
     with pytest.raises(ValueError, match='model has changed'):
         pipeline.recognize_cells(image, result, grid)
     pipeline.phase_id -= 1
-    grid.validation.accepted = False
+    grid.compact_result.accepted = False
     assert 'accepted grid geometry' in MainWindow.cell_prerequisites(window)
     selection.select(None)
     assert 'a selected grid with geometry' in MainWindow.cell_prerequisites(window)

@@ -11,9 +11,9 @@ from recognition_lab.viewer_selection import (bracket_dimensions, hit_detection,
 from recognition_lab.viewport import ViewportTransform, fit_region, physical_scale, MAX_MAGNIFICATION
 
 
-def grid(index, crop=(4, 5, 80, 90), hypotheses=None):
-    return GeometryResult(index, Crop(crop, False), None, None, SimpleNamespace(status='fitted'),
-                          SimpleNamespace(accepted=False, status='rejected', lattice=object()), hypotheses or [])
+def grid(index, crop=(4, 5, 80, 90)):
+    return GeometryResult(index, Crop(crop, False), SimpleNamespace(accepted=False, status='rejected',
+                          final_lattice=object(), candidate_geometry=None, boundary_search=None))
 
 
 def state():
@@ -59,11 +59,12 @@ def test_selection_regions_and_visibility():
     assert selection_region(snapshot, geometry.id) == (4, 5, 80, 90)
     assert selection_region(snapshot, lattice.id, {'crops': True}) == (4, 5, 80, 90)
     assert selection_region(snapshot, geometry.id, {'boundaries': True}) is None
-    selection.snapshot.result.grids[0].hypotheses = [(np.array([12.25, 37.5]), np.array([13.75, 39.125]), 0)]
+    selection.snapshot.result.grids[0].compact_result.candidate_geometry = SimpleNamespace(
+        x_edges=np.array([12.25, 37.5]), y_edges=np.array([13.75, 39.125]))
     assert selection_region(snapshot, geometry.id, {'boundaries': True}) == (12.25, 13.75, 37.5, 39.125)
     assert selection_region(snapshot, geometry.id, {'crops': True}) == (4, 5, 80, 90)
     selection.snapshot.result.grids[0].crop = Crop((0, 0, 0, 0), False)
-    selection.snapshot.result.grids[0].hypotheses = []
+    selection.snapshot.result.grids[0].compact_result.candidate_geometry = None
     assert selection_region(snapshot, geometry.id) is None
     assert selection_region(snapshot, None) is None
 
@@ -94,7 +95,7 @@ def test_region_fit_padding_limits_and_invalid_bounds():
 
 
 def test_viewer_geometry_is_not_filtered_and_desktop_has_no_brackets():
-    from recognition_lab.rendering import draw, draw_viewer_visualization, RecognitionStyle
+    from recognition_lab.rendering import draw, RecognitionStyle
 
     class Canvas:
         def __init__(self): self.rectangles = []; self.lines = []
@@ -105,8 +106,7 @@ def test_viewer_geometry_is_not_filtered_and_desktop_has_no_brackets():
     first, second = grid(0), grid(1, crop=(90, 95, 140, 150))
     result = RecognitionResult(grids=[first, second])
     canvas = Canvas()
-    draw_viewer_visualization(canvas, result, {'crops': True}, 0, first, 'None', 0,
-                              RecognitionStyle(), 1, 1, first)
+    draw(canvas, result, {'crops': True}, RecognitionStyle(), 1, 1)
     assert len(canvas.rectangles) == 2
     desktop = Canvas()
     draw(desktop, result, {'crops': True})

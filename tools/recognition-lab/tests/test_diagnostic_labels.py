@@ -1,16 +1,21 @@
 import pytest
+import skia
 
-from recognition_lab.rendering import RecognitionStyle, diagnostic_label
+from recognition_lab.rendering import RecognitionStyle, draw
+from recognition_lab.results import Detection, RecognitionResult
 
 
-@pytest.mark.parametrize('dpr,magnification,expected_size', [(1., 2., 6.), (2., 2., 12.), (3., 6., 6.)])
-def test_diagnostic_label_logical_pixel_size_and_overlap(dpr, magnification, expected_size):
+@pytest.mark.parametrize('dpr,magnification', [(1., 2.), (2., 2.), (3., 6.)])
+def test_detection_labels_use_logical_pixel_size_and_avoid_overlap(dpr, magnification):
     class Canvas:
         def __init__(self): self.rects = []; self.fonts = []
-        def drawRect(self, rect, paint): self.rects.append(rect)
+        def drawRect(self, rect, paint):
+            if paint.getStyle() == skia.Paint.kFill_Style:
+                self.rects.append(rect)
         def drawString(self, text, x, y, font, paint): self.fonts.append(font.getSize())
-    canvas = Canvas(); occupied = []
-    for _ in range(2):
-        diagnostic_label(canvas, 'evidence', 10., 20., 0xffffffff, RecognitionStyle(), magnification, dpr, occupied)
-    assert canvas.fonts == pytest.approx([expected_size, expected_size])
-    assert len(canvas.rects) == 2 and occupied[1][1] > occupied[0][3]
+    canvas = Canvas()
+    detections = [Detection('grid', .9, (10., 20., 50., 60.)) for _ in range(2)]
+    draw(canvas, RecognitionResult(detections), {'detections': True},
+         RecognitionStyle(), magnification, dpr)
+    assert canvas.fonts == pytest.approx([13*dpr/magnification]*2)
+    assert len(canvas.rects) == 2 and canvas.rects[1].top() > canvas.rects[0].bottom()

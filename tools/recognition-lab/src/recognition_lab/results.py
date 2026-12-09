@@ -1,7 +1,5 @@
 """Recognition data and coordinate transforms, independent of the GUI."""
 from dataclasses import dataclass, field
-import math
-import numpy as np
 from .provenance import DetectionProvenance, GeometryProvenance
 
 
@@ -24,25 +22,6 @@ class Crop:
     box: tuple[int, int, int, int]
     clipped: bool
 
-    def to_image(self, points):
-        return np.asarray(points, dtype=float) + np.array(self.box[:2])
-
-
-def crop_box(box, image_size, padding):
-    if padding < 0:
-        raise ValueError('Padding must be nonnegative')
-    x1, y1, x2, y2 = box
-    if not all(math.isfinite(v) for v in box) or x2 <= x1 or y2 <= y1:
-        raise ValueError('Invalid detection box')
-    raw = (math.floor(x1 - padding), math.floor(y1 - padding),
-           math.ceil(x2 + padding), math.ceil(y2 + padding))
-    w, h = image_size
-    clipped = (max(0, min(w, raw[0])), max(0, min(h, raw[1])),
-               max(0, min(w, raw[2])), max(0, min(h, raw[3])))
-    if clipped[0] >= clipped[2] or clipped[1] >= clipped[3]:
-        raise ValueError('Grid proposal lies outside the image')
-    return Crop(clipped, raw != clipped)
-
 
 @dataclass
 class Detection:
@@ -51,52 +30,26 @@ class Detection:
     box: tuple[float, float, float, float]
 
 
-@dataclass(frozen=True)
-class CompactGeometryValidation:
-    """Presentation view over the shared result, never an additional validator."""
-    result: object
-
-    @property
-    def status(self):
-        return self.result.status
-
-    @property
-    def accepted(self):
-        return self.result.accepted
-
-    @property
-    def geometry(self):
-        return self.result.candidate_geometry
-
-    @property
-    def lattice(self):
-        return self.result.final_lattice
-
-    @property
-    def reasons(self):
-        return self.result.reasons
-
-
 @dataclass
 class GeometryResult:
     detection_index: int
     crop: Crop
-    heatmaps: np.ndarray | None
-    heatmap_transform: object
-    decoding: object
-    validation: object
-    hypotheses: list
+    compact_result: object | None
     timings: dict = field(default_factory=dict)
     diagnostics: dict = field(default_factory=dict)
-    phase_data: object | None = None
-    compact_result: object | None = None
+
+    @property
+    def candidate_edges(self):
+        """The shared recognizer's screenshot-coordinate candidate, even if rejected."""
+        geometry = None if self.compact_result is None else self.compact_result.candidate_geometry
+        return None if geometry is None else (geometry.x_edges, geometry.y_edges)
 
     @property
     def accepted_geometry(self):
         """Screenshot-coordinate edges only when complete validation passed."""
-        if self.validation is None or not self.validation.accepted or not self.hypotheses:
+        if self.compact_result is None or not self.compact_result.accepted:
             return None
-        return self.hypotheses[0][:2]
+        return self.candidate_edges
 
 
 @dataclass

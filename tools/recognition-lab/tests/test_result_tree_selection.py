@@ -6,7 +6,6 @@ from recognition_lab.results import Crop, Detection, GeometryResult, Recognition
 
 def test_result_tree_updates_the_authoritative_selection():
     from recognition_lab.ui import MainWindow
-    from recognition_lab.results import CompactGeometryValidation
 
     compact = SimpleNamespace(
         status="rejected",
@@ -18,11 +17,6 @@ def test_result_tree_updates_the_authoritative_selection():
     grid = GeometryResult(
         detection_index=0,
         crop=Crop((0, 0, 30, 30), False),
-        heatmaps=None,
-        heatmap_transform=None,
-        decoding=None,
-        validation=CompactGeometryValidation(compact),
-        hypotheses=[],
         compact_result=compact,
     )
     result = RecognitionResult([Detection("grid", 1.0, (0, 0, 30, 30))], [grid])
@@ -42,7 +36,7 @@ def test_result_tree_updates_the_authoritative_selection():
     item = SimpleNamespace(data=lambda column, role: validation.id)
     MainWindow.selection_changed(window, item, None)
     assert state.selected == validation.id
-    assert state.resolve() is grid.validation
+    assert state.resolve() is grid.compact_result
     assert state.grid() is grid
     assert calls == ["diagnostics", "redraw", "empty", "actions"]
 

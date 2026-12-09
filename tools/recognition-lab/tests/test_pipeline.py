@@ -24,29 +24,50 @@ def test_empty_detection_result():
 def test_only_validated_geometry_is_exposed():
     from types import SimpleNamespace
     import numpy as np
-    edges = (np.array([1., 2., 3.]), np.array([4., 5.]), 1.)
-    grid = GeometryResult(0, Crop((0, 0, 8, 8), False), None, None, None,
-                          SimpleNamespace(accepted=False), [edges])
+    edges = (np.array([1., 2., 3.]), np.array([4., 5.]))
+    grid = GeometryResult(0, Crop((0, 0, 8, 8), False),
+                          SimpleNamespace(accepted=False, candidate_geometry=SimpleNamespace(x_edges=edges[0], y_edges=edges[1])))
     assert grid.accepted_geometry is None
-    grid.validation = SimpleNamespace(accepted=True)
+    grid.compact_result.accepted = True
     assert grid.accepted_geometry[0] is edges[0]
     assert grid.accepted_geometry[1] is edges[1]
+    grid.compact_result.candidate_geometry = None
+    assert grid.candidate_edges is None and grid.accepted_geometry is None
 
 
-@pytest.mark.parametrize('decoder_status', ['fitted', None])
-def test_phase_overlay_accepts_validated_edges(decoder_status):
+def test_compact_overlay_accepts_validated_edges():
     from types import SimpleNamespace
     import numpy as np
     import skia
     from recognition_lab.rendering import draw
-    from grid_geometry.preprocessing import ImageTransform
-    edges = (np.array([12., 20., 28.]), np.array([12., 20., 28.]), 1.)
-    phase = {'global': SimpleNamespace(cell_occupancy=np.ones((2, 2))), 'observations': []}
-    grid = GeometryResult(0, Crop((0, 0, 40, 40), False), np.zeros((1, 1, 1)),
-                          ImageTransform((40, 40), (40, 40), (40, 40), (0, 0)),
-                          SimpleNamespace(status=decoder_status) if decoder_status else None,
-                          SimpleNamespace(accepted=True, status='accepted'),
-                          [edges], phase_data=phase)
+    edges = np.array([12., 20., 28.])
+    compact = SimpleNamespace(status='accepted', accepted=True, boundary_search=None,
+                              candidate_geometry=SimpleNamespace(x_edges=edges, y_edges=edges))
+    grid = GeometryResult(0, Crop((0, 0, 40, 40), False), compact)
     surface = skia.Surface(40, 40)
     draw(surface.getCanvas(), RecognitionResult(grids=[grid]),
-         {'boundaries': True, 'centers': True, 'cell_support': True})
+         {'boundaries': True, 'centers': True})
+
+
+def test_compact_overlay_uses_each_observation_source_transform():
+    from types import SimpleNamespace
+    from PIL import Image
+    from grid_geometry.recognition.observation_planning import prepare_observations
+    from recognition_lab.rendering import draw
+
+    image = Image.new('RGB', (200, 200))
+    first = prepare_observations(image, (-10, 20, 70, 100), scale=.5, tile_size=(40, 40)).tiles[0]
+    second = prepare_observations(image, (60, 80, 140, 160), scale=.5, tile_size=(40, 40)).tiles[0]
+    compact = SimpleNamespace(status='rejected', accepted=False, candidate_geometry=None,
+                              boundary_search=SimpleNamespace(observations=[
+                                  SimpleNamespace(prepared=first), SimpleNamespace(prepared=second)]))
+    grid = GeometryResult(0, Crop((-10, 20, 70, 100), True), compact)
+
+    class Canvas:
+        def __init__(self): self.rectangles = []
+        def drawRect(self, rect, paint):
+            self.rectangles.append((rect.left(), rect.top(), rect.right(), rect.bottom()))
+
+    canvas = Canvas()
+    draw(canvas, RecognitionResult(grids=[grid]), {'tiles': True})
+    assert canvas.rectangles == [(-10, 20, 70, 100), (60, 80, 140, 160)]

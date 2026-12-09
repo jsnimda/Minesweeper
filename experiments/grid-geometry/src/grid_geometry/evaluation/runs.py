@@ -18,6 +18,7 @@ from grid_geometry.models.factory import checkpoint_spec
 from grid_geometry.paths import _directory_name
 
 HISTORICAL_EVALUATOR_SHA256 = {
+    "04b44f874489cf5832720cd96a39f240ee291955423c890a6e7ec98b29df7f4b",  # D.7.7b–e compact evaluator
     "1c7276085e669a3447d96d89b7bd76c4014df97e145472e4450f5259e9428e0a",  # D.7.5 compact evaluator
     "312928b6615db2a4d236acbe94ac9381be4b8c95f0b7c942e15ac918d5a8c92f",
     "408d63c0bddf9465831a0d0660b3cd5305c94aebb9eb37ce9da59aa53f2efb25",
@@ -322,10 +323,13 @@ def load_saved_evaluation(evaluation_root):
                     raise ValueError("performance record changed")
                 detail = json.loads(performance_path.read_text())
                 durations = detail.get("durations")
-                if (detail.get("schema_version") != 1 or detail.get("samples") != len(sample_ids)
-                        or not isinstance(durations, dict)
-                        or set(durations) != {"preparation", "sample_loading", "inference", "target_metrics",
-                                              "local_recognition", "global_recognition", "report", "overhead"}
+                version = detail.get("schema_version")
+                timing_keys = {"preparation", "sample_loading", "inference", "target_metrics",
+                               "local_recognition", "report", "overhead"}
+                if version == 1:
+                    timing_keys.add("global_recognition")
+                if (type(version) is not int or version not in (1, 2) or detail.get("samples") != len(sample_ids)
+                        or not isinstance(durations, dict) or set(durations) != timing_keys
                         or any(type(v) not in (int, float) or not math.isfinite(v) or v < 0
                                for v in [detail.get("seconds"), *durations.values()])):
                     raise ValueError("invalid performance record")

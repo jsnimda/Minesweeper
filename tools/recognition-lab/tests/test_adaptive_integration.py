@@ -66,9 +66,9 @@ def test_pipeline_calls_shared_recognizer_for_grid_detections(monkeypatch):
     for grid, (_, compact) in zip(result.grids, calls):
         assert grid.compact_result is compact
         assert grid.accepted_geometry is None
-        assert grid.phase_data is grid.heatmaps is grid.heatmap_transform is None
+        assert grid.candidate_edges is None
         assert grid.diagnostics["inference inputs"] == 1
-        assert grid.validation.status == "search_unresolved"
+        assert grid.compact_result.status == "search_unresolved"
 
 
 @pytest.mark.parametrize("accepted", [False, True])
@@ -99,8 +99,8 @@ def test_candidate_edges_and_acceptance_are_not_transformed(monkeypatch, accepte
     )
     grid = result.grids[0]
     assert grid.compact_result is adaptive and grid.crop.clipped
-    assert grid.hypotheses[0][0] is geometry.x_edges
-    assert grid.hypotheses[0][1] is geometry.y_edges
+    assert grid.candidate_edges[0] is geometry.x_edges
+    assert grid.candidate_edges[1] is geometry.y_edges
     assert (grid.accepted_geometry is not None) == accepted
     if accepted:
         assert grid.accepted_geometry[0] is geometry.x_edges

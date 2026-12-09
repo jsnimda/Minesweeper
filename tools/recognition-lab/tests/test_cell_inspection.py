@@ -110,7 +110,7 @@ def test_highlight_uses_exact_bounds_and_screen_consistent_strokes():
 def test_click_priority_modes_and_detection_fallback():
     b = board()
     detection = Detection('grid', .9, (0, 0, 10, 10))
-    grid = GeometryResult(0, Crop((0, 0, 10, 10), False), None, None, None, None, [])
+    grid = GeometryResult(0, Crop((0, 0, 10, 10), False), None)
     result = RecognitionResult([detection], [grid])
     selection = RecognitionSelection(); selection.replace(result)
     selected_detection = selection.snapshot.roots[0].id

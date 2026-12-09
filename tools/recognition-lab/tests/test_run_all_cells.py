@@ -11,8 +11,9 @@ from recognition_lab.ui import MainWindow
 
 
 def grid(index, accepted):
-    return GeometryResult(index, Crop((0, 0, 10, 10), False), None, None, None,
-                          SimpleNamespace(accepted=accepted), [([0., 10.], [0., 10.], 1.)])
+    return GeometryResult(index, Crop((0, 0, 10, 10), False),
+                          SimpleNamespace(accepted=accepted, final_lattice=None,
+                                          candidate_geometry=SimpleNamespace(x_edges=[0., 10.], y_edges=[0., 10.])))
 
 
 def setup_pipeline(accepted, *, cell=True):

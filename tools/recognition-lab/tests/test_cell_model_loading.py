@@ -69,8 +69,9 @@ def test_replacement_failures_and_other_model_state(tmp_path):
     pipeline.yolo, pipeline.phase = detector, geometry
     selection = RecognitionSelection()
     detection = Detection('grid', .9, (0, 0, 10, 10))
-    grid = GeometryResult(0, Crop((0, 0, 10, 10), False), None, None, None,
-                          SimpleNamespace(accepted=True), [([0., 10.], [0., 10.], 1.)])
+    grid = GeometryResult(0, Crop((0, 0, 10, 10), False),
+                          SimpleNamespace(accepted=True, final_lattice=None,
+                                          candidate_geometry=SimpleNamespace(x_edges=[0., 10.], y_edges=[0., 10.])))
     result = RecognitionResult([detection], [grid])
     selection.replace(result)
     snapshot = selection.snapshot

@@ -1,7 +1,5 @@
 from types import SimpleNamespace
 
-import numpy as np
-
 from recognition_lab.recognition_state import RecognitionSelection, ResultId, ResultSnapshot
 from recognition_lab.results import Crop, Detection, GeometryResult, RecognitionResult
 
@@ -11,9 +9,8 @@ def detection(name='grid'):
 
 
 def geometry(index, accepted=None, lattice=None):
-    validation = None if accepted is None else SimpleNamespace(accepted=accepted, lattice=lattice)
-    return GeometryResult(index, Crop((1, 2, 30, 40), False), np.array([[[.123456789]]]),
-                          object(), object(), validation, [])
+    compact = None if accepted is None else SimpleNamespace(accepted=accepted, final_lattice=lattice, candidate_geometry=None)
+    return GeometryResult(index, Crop((1, 2, 30, 40), False), compact)
 
 
 def test_empty_and_detection_only_results():
@@ -40,15 +37,14 @@ def test_geometry_association_validation_and_original_data():
     assert snapshot.resolve(first.id) is grids[0]
     assert [child.id.kind for child in first.children] == ['lattice', 'validation']
     assert snapshot.resolve(first.children[0].id) is lattice
-    assert snapshot.resolve(first.children[1].id) is grids[0].validation
+    assert snapshot.resolve(first.children[1].id) is grids[0].compact_result
     assert snapshot.grid(first.children[1].id) is grids[0]
     assert snapshot.detection_index(first.children[0].id) == 1
     second, incomplete = snapshot.roots[2].children
     assert snapshot.resolve(second.children[0].id).accepted is False
     assert incomplete.children == ()
-    assert snapshot.resolve(incomplete.id).validation is None
-    assert snapshot.resolve(first.id).heatmaps is grids[0].heatmaps
-    assert snapshot.resolve(first.id).heatmaps[0, 0, 0] == .123456789
+    assert snapshot.resolve(incomplete.id).compact_result is None
+    assert snapshot.resolve(first.id).compact_result is grids[0].compact_result
     assert snapshot.resolve(snapshot.roots[1].id).box == (1.125, 2.25, 30.5, 40.75)
 
 
@@ -78,7 +74,7 @@ def test_selection_replacement_and_geometry_update():
     assert state.detection_index() == 1 and state.resolve() is second and state.grid() is grid
     derived = state.snapshot.roots[1].children[0].children[0].id
     state.select(derived)
-    assert state.resolve() is grid.validation.lattice
+    assert state.resolve() is grid.compact_result.final_lattice
     state.replace(RecognitionResult([first, second], [geometry(1, False)]), geometry_update=True)
     assert state.resolve() is second and state.snapshot.resolve(derived) is None
     old = state.selected
