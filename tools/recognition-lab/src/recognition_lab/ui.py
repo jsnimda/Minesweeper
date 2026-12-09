@@ -16,6 +16,9 @@ from .recognition_state import RecognitionSelection
 from .explorer import explorer_items
 from .viewer_selection import hit_detection, image_point, selection_region
 from .observation_view import mask_image
+from .dense_inspection import (DenseRequest, predict_dense, unavailable_reason, channel_image,
+                               prediction_overview, overview_size, OVERVIEW_MODE, CHANNEL_MODES, PREDICTION_MODES,
+                               PHASE_LEGEND, PROBABILITY_LEGEND)
 from .inspector import inspector_sections, property_report
 from .rendering import draw, draw_selection, RecognitionStyle
 from .viewer import ImageViewer, surface_pixmap
@@ -135,6 +138,7 @@ class MainWindow(QMainWindow):
         self.pipeline = Pipeline(); self.frame = None; self.recognition = RecognitionSelection()
         self.generation = 0; self.worker = None; self.folder_files = []; self.capture_in_progress = False
         self.next_job = 0; self.operation = None; self.session_log = SessionLog()
+        self._dense_request = None
         self.app_settings = QSettings('Minesweeper Recognition Lab', 'Recognition Lab')
         self.preferences = self.read_preferences()
         self.system_style = QApplication.style().objectName()
@@ -175,6 +179,7 @@ class MainWindow(QMainWindow):
             ('geometry', 'Run geometry', lambda: self.run('geometry')),
             ('all', 'Run all', lambda: self.run('all')),
             ('cells', 'Recognize cells', self.run_cells),
+            ('dense', 'Inspect prediction', self.run_dense_inspection),
             ('overlay', 'Toggle desktop overlay', self.toggle_overlay),
             ('fit', 'Fit to window', self.canvas.fit),
             ('actual', 'Actual size', self.actual_size),
@@ -467,9 +472,19 @@ class MainWindow(QMainWindow):
             x, y = inspection.pixel
             r, g, b, _ = inspection.rgba
             detail = f'Pixel: {x}, {y} | RGB: {r}, {g}, {b}'
-        if self._view_kind in ('observation', 'mask'):
+        if self._view_kind == 'prediction_overview':
+            self.cursor_status.setText('Prediction overview · Montage pixels; select a channel for pixel inspection')
+            self.cursor_status.setToolTip('The overview contains labels and gutters, not a model-input coordinate space.')
+            return
+        if self._view_kind in ('observation', 'mask', 'prediction'):
             snapshot = self.recognition.snapshot
             tile = None if snapshot is None else snapshot.prepared(self.recognition.selected)
+            if self._view_kind == 'prediction' and inspection.pixel is not None:
+                dense = self.recognition.dense_prediction
+                if dense is not None:
+                    x, y = inspection.pixel
+                    channel = CHANNEL_MODES.index(self.content_mode.currentText())
+                    detail = f'Pixel: {x}, {y} | Value: {dense.fields[channel, y, x]:.6f}'
             text = f'Model input: {inspection.x:.3f}, {inspection.y:.3f} | {detail}'
             if tile is not None and inspection.pixel is not None:
                 sx, sy = tile.input_to_screen((inspection.x, inspection.y))
@@ -495,9 +510,11 @@ class MainWindow(QMainWindow):
     def setup_viewer_toolbar(self):
         bar = self.viewer_toolbar
         bar.setIconSize(QSize(16, 16))
-        self.content_mode = QComboBox(); self.content_mode.addItems(['Source image', 'Recognized board', 'Observation input', 'Known mask'])
-        self.content_mode.setToolTip('Select a preliminary trial or observation in the result tree to inspect its input or mask.')
+        self.content_mode = QComboBox(); self.content_mode.addItems(['Source image', 'Recognized board', 'Observation input', 'Known mask', *PREDICTION_MODES])
+        self.content_mode.setToolTip('Select a trial or observation to inspect its input or mask. Click Inspect prediction to compute dense channels.')
         bar.addWidget(self.content_mode)
+        bar.addAction(self.actions['dense'])
+        bar.widgetForAction(self.actions['dense']).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         bar.addSeparator()
         self.zoom_out = QAction('Zoom out', self); self.zoom_out.setToolTip('Zoom out at viewport center')
         self.zoom_out.triggered.connect(lambda: self.canvas.zoom_by(1 / WHEEL_STEP_FACTOR))
@@ -604,6 +621,7 @@ class MainWindow(QMainWindow):
                         'yolo': 'Run grid detection', 'geometry': 'Run geometry on detected grids',
                         'all': 'Run detection and geometry; recognize the first accepted grid when a cell model is loaded',
                         'cells': 'Recognize cells in the selected accepted grid',
+                        'dense': 'Re-infer nine dense channels for the selected observation',
                         'fit': 'Fit the image to the workspace',
                         'actual': 'View the image at actual size', 'focus': 'Show or hide the workspace panels',
                         'preferences': 'Change application preferences', 'save': 'Save the original image'}
@@ -718,12 +736,15 @@ class MainWindow(QMainWindow):
         self.actions['all'].setEnabled(image and yolo_loaded and phase_loaded and idle and not errors['all'])
         cell_errors = self.cell_prerequisites()
         self.actions['cells'].setEnabled(idle and not cell_errors)
+        dense_reason = unavailable_reason(self.recognition, self.pipeline)
+        self.actions['dense'].setEnabled(idle and image and dense_reason is None)
         common = ([] if image else ['an image']) + ([] if idle else ['the current operation to finish'])
         self.update_command_tips({
             'yolo': common + ([] if yolo_loaded else ['the YOLO model']) + errors['yolo'],
             'geometry': common + ([] if grids else ['detected grids']) + ([] if phase_loaded else ['the PhaseGridUNet model']) + errors['geometry'],
             'all': common + ([] if yolo_loaded else ['the YOLO model']) + ([] if phase_loaded else ['the PhaseGridUNet model']) + errors['all'],
             'cells': ([] if idle else ['the current operation to finish']) + cell_errors,
+            'dense': ([] if idle else ['the current operation to finish']) + ([dense_reason] if dense_reason else []),
         })
         self.update_settings_status(settings)
         self.actions['overlay'].setEnabled(not capturing and ((result and mapped) or self.overlay.isVisible()))
@@ -803,7 +824,20 @@ class MainWindow(QMainWindow):
         board_mode = mode == 'Recognized board'
         board_result = self.recognition.cell_result
         tile = None
-        if source or board_mode:
+        dense = None
+        if mode in PREDICTION_MODES:
+            dense = self.recognition.dense_prediction
+            kind = 'prediction_overview' if mode == OVERVIEW_MODE else 'prediction'
+            key = (kind, mode, dense)
+            image = None
+            dimensions = None
+            if dense is not None:
+                tile = dense.request.tile
+                h, w = dense.fields.shape[1:]
+                dimensions = overview_size(w, h) if mode == OVERVIEW_MODE else (w, h)
+                if key != self._view_key:
+                    image = prediction_overview(dense.fields) if mode == OVERVIEW_MODE else channel_image(dense.fields, CHANNEL_MODES.index(mode))
+        elif source or board_mode:
             board_image = self._cell_cache.get(board_result, build=board_mode)
             image = self.frame.image if source and self.frame is not None else (board_image if board_mode else None)
             kind = 'source' if source else 'board'
@@ -820,7 +854,7 @@ class MainWindow(QMainWindow):
             if tile is not None and key != self._view_key:
                 image = mask_image(tile) if kind == 'mask' else tile.image
         if self.frame is not None:
-            space = 'Screenshot' if source else 'Board' if board_mode else 'Model input'
+            space = 'Screenshot' if source else 'Board' if board_mode else 'Montage' if kind == 'prediction_overview' else 'Model input'
             self.image_status.setText(f'{space}: {dimensions[0]} × {dimensions[1]}' if dimensions else f'{space}: —')
             self.image_status.setToolTip(f'Source image: {self.frame.image.width} × {self.frame.image.height}')
         if key != self._view_key:
@@ -848,6 +882,20 @@ class MainWindow(QMainWindow):
                 self.content_label.setText(f'Recognized board · Model predictions, not verified game state · '
                                            f'{board.rows} × {board.columns} · {valid} valid, {board.rows * board.columns - valid} invalid')
             self.legend_label.clear(); self.legend_label.hide()
+        elif mode in PREDICTION_MODES:
+            self.legend_label.clear(); self.legend_label.hide()
+            if dense is None:
+                self.content_label.setText(f'{mode} · Select predicted evidence and click Inspect prediction')
+            else:
+                request = dense.request
+                leaf = 'Trial' if request.identity.kind == 'trial' else 'Observation'
+                legend = (PHASE_LEGEND + '; ' + PROBABILITY_LEGEND if mode == OVERVIEW_MODE else
+                          PHASE_LEGEND if CHANNEL_MODES.index(mode) < 4 else PROBABILITY_LEGEND)
+                self.content_label.setText(f'{mode} · {leaf} {request.identity.subindex} · Diagnostic re-inference · '
+                                           f'{request.provenance.resolved_device} · {dense.duration_ms:.1f} ms · '
+                                           f'{"Montage pixels" if mode == OVERVIEW_MODE else "Model-input pixels"}')
+                self.legend_label.setText(legend + ' · Unknown pixels shown unmasked')
+                self.legend_label.show()
         else:
             self.legend_label.clear(); self.legend_label.hide()
             if tile is None:
@@ -901,7 +949,7 @@ class MainWindow(QMainWindow):
     def set_frame(self, frame):
         self.generation += 1; self.overlay.hide(); self.frame = frame; self.recognition.replace(None)
         self._view_states.clear(); self._view_kind = None; self._view_key = None
-        if self.content_mode.currentText() in ('Observation input', 'Known mask'):
+        if self.content_mode.currentText() in ('Observation input', 'Known mask', *PREDICTION_MODES):
             # A new screenshot has no observation evidence yet.
             self.content_mode.blockSignals(True)
             try:
@@ -1009,6 +1057,8 @@ class MainWindow(QMainWindow):
         _, label, guard, _ = operation
         if guard and generation != self.generation:
             self.log_event('warning', label, f'Obsolete failure ignored: {details}', job); return
+        if label == 'dense inspection' and not self._dense_request.is_current(self.recognition, self.pipeline):
+            self.log_event('warning', label, f'Obsolete observation failure ignored: {details}', job); return
         self.log_event('error', label, details, job)
         if label == 'cell recognition' and self.recognition.cell_revision == self._cell_job_revision:
             self.recognition.cell_status = f'Cell recognition failed: {error}'
@@ -1019,12 +1069,15 @@ class MainWindow(QMainWindow):
         if self.sender() is not self.worker: return
         self.worker = None
         self.operation = None
+        self._dense_request = None
         self.update_action_states()
         self.statusBar().showMessage('Ready')
     def model_action(self, key, load):
         if self.worker is not None: return
         if not load:
-            getattr(self.pipeline, 'unload_'+key)(); self.invalidate_cells(); self.log_event('info', f'{key} model', 'Unloaded'); self.update_loaded(); return
+            getattr(self.pipeline, 'unload_'+key)()
+            if key == 'phase': self.recognition.clear_dense()
+            self.invalidate_cells(); self.log_event('info', f'{key} model', 'Unloaded'); self.update_loaded(); return
         path = {'yolo': self.yolo_path, 'phase': self.phase_path, 'cell': self.cell_path}[key].text()
         device = self.device.currentText()
         def action():
@@ -1033,6 +1086,7 @@ class MainWindow(QMainWindow):
             else: self.pipeline.load_cell(path, device)
         verb = 'replacement' if getattr(self.pipeline, key) is not None else 'load'
         def loaded(_):
+            if key == 'phase': self.recognition.clear_dense()
             self.invalidate_cells()
             self.update_loaded()
             identity = getattr(self.pipeline, key + '_identity')
@@ -1086,6 +1140,34 @@ class MainWindow(QMainWindow):
             result.timings['job wall ms'] = (perf_counter()-start)*1000
             return result
         self.start_worker(action, lambda result: self.accept_result(result, geometry_update=mode == 'geometry'), operation=f'{mode} recognition')
+    def run_dense_inspection(self):
+        if self.worker is not None or self.capture_in_progress:
+            return
+        reason = unavailable_reason(self.recognition, self.pipeline)
+        if reason:
+            QMessageBox.warning(self, 'Inspect prediction', reason)
+            return
+        pipeline = self.pipeline
+        self.recognition.clear_dense()
+        # Capture after invalidating any earlier inspection of this selection.
+        request = DenseRequest.capture(self.recognition, pipeline)
+        self._dense_request = request
+        self.show_diagnostics(); self.redraw()
+
+        def completed(value):
+            if value.request is not request or not request.is_current(self.recognition, self.pipeline):
+                self.log_event('info', 'dense inspection', 'Obsolete observation or model; completion ignored', self.next_job)
+                return
+            self.recognition.dense_prediction = value
+            self.content_mode.setCurrentText(OVERVIEW_MODE)
+            self.show_diagnostics(); self.redraw()
+            self.log_event('info', 'dense inspection',
+                           f'Diagnostic re-inference: {value.duration_ms:.1f} ms; {value.payload_bytes} host bytes; '
+                           f'load ID {request.provenance.model_id}; SHA-256 '
+                           f'{request.provenance.checkpoint_sha256 or request.provenance.fingerprint_status}', self.next_job)
+
+        self.start_worker(lambda: predict_dense(pipeline, request), completed, operation='dense inspection')
+
     def run_cells(self):
         if self.worker is not None: return
         errors = self.cell_prerequisites()
@@ -1298,6 +1380,14 @@ class MainWindow(QMainWindow):
             timing += f'\n\nCell recognition total ms (inclusive): {cell.duration_ms:.1f}'
             timing += '\n' + '\n'.join(f'Cell {key.replace("_", " ")} ms: {value * 1000:.1f}'
                                        for key, value in vars(cell.board.timing).items())
+        dense = self.recognition.dense_prediction
+        if dense is not None:
+            provenance = dense.request.provenance
+            details += (f'\n\nDiagnostic re-inference (not original prediction):\n'
+                        f'Model load ID: {provenance.model_id}\nCheckpoint: {provenance.checkpoint_path}\n'
+                        f'SHA-256: {provenance.checkpoint_sha256 or provenance.fingerprint_status}\n'
+                        f'Device: {provenance.resolved_device}\nDense host output: {dense.payload_bytes} bytes')
+            timing += f'\n\nDiagnostic re-inference wall ms (separate): {dense.duration_ms:.1f}'
         self.diagnostics.setPlainText(details)
         self.performance.setPlainText(timing)
     def toggle_overlay(self):

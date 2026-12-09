@@ -189,13 +189,14 @@ def test_run_all_action_enabled_without_cell_model():
     pipeline, _, _, _ = setup_pipeline([True], cell=False)
     actions = defaultdict(Widget)
     window = SimpleNamespace(worker=None, capture_in_progress=False, frame=SimpleNamespace(mapping=None),
-        result=None, pipeline=pipeline, actions=actions, settings=lambda: Settings(device='cpu'),
+        result=None, pipeline=pipeline, actions=actions, recognition=RecognitionSelection(), settings=lambda: Settings(device='cpu'),
         cell_prerequisites=lambda: ['a loaded cell model'], update_command_tips=lambda *args: None,
         update_settings_status=lambda *args: None, overlay=SimpleNamespace(isVisible=lambda: False),
         file_list=Widget(), zoom_out=Widget(), zoom_in=Widget(), zoom_selector=Widget(),
         sampling_action=Widget(), toolbar_pixel_grid=Widget(), focus_state=None)
     MainWindow.update_action_states(window)
     assert actions['all'].enabled and not actions['cells'].enabled
+    assert not actions['dense'].enabled
 
 
 def test_run_all_uses_single_guarded_worker_and_clears_old_cells(monkeypatch):

@@ -118,6 +118,8 @@ class RecognitionSelection:
         self._cell_result = None
         self._selected_cell = None
         self._cell_selection_owner = None
+        self.dense_revision = 0
+        self.dense_prediction = None
         self.cell_revision = 0
         self.cell_status = 'No cell recognition result.'
 
@@ -155,15 +157,23 @@ class RecognitionSelection:
         self.cell_revision += 1
         self.cell_status = status
 
+    def clear_dense(self):
+        self.dense_prediction = None
+        self.dense_revision += 1
+
     def select(self, identity):
         old_grid = self.grid()
+        old_selection = self.selected
         self.selected = identity if self.snapshot is not None and self.snapshot.node(identity) is not None else None
+        if self.selected != old_selection:
+            self.clear_dense()
         if self.grid() is not old_grid:
             self.clear_cells()
         return self.selected is not None
 
     def replace(self, result, *, geometry_update=False, fallback_to_first_grid=False):
         self.clear_cells()
+        self.clear_dense()
         old = self.snapshot
         old_index = old.detection_index(self.selected) if old is not None else None
         old_detection = old.result.detections[old_index] if old_index is not None else None

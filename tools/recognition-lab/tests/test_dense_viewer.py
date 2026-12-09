@@ -1,0 +1,104 @@
+"""Viewer and worker integration without loading checkpoints or starting a thread."""
+from types import SimpleNamespace
+
+import numpy as np
+from PIL import Image
+import pytest
+
+from recognition_lab.dense_inspection import CHANNEL_MODES, OVERVIEW_MODE, DenseRequest, predict_dense
+from recognition_lab.viewport import ViewportTransform
+from test_dense_inspection import fixture
+
+
+class Label:
+    def setText(self, text): self.text = text
+    def setToolTip(self, text): self.tip = text
+    def clear(self): self.text = ''
+    def hide(self): self.visible = False
+    def show(self): self.visible = True
+
+
+class Choice:
+    def __init__(self, text): self.text = text
+    def currentText(self): return self.text
+    def setCurrentText(self, text): self.text = text
+
+
+class Canvas:
+    image_size = None
+    transform = ViewportTransform()
+    mode = 'fit'
+    _dpr = 1.0
+    calls = 0
+
+    def width(self): return 400
+    def height(self): return 300
+    def fit(self): self.mode = 'fit'
+    def set_image(self, image):
+        self.calls += 1
+        self.image = image
+        self.image_size = None if image is None else image.size
+        self.transform = ViewportTransform()
+        self.mode = 'fit'
+    def set_transform(self, transform):
+        self.transform = transform
+        self.mode = 'manual'
+
+
+def test_dense_view_modes_and_pixel_inspection():
+    from recognition_lab.ui import MainWindow
+    state, pipeline, groups, _, _ = fixture()
+    state.dense_prediction = predict_dense(pipeline, DenseRequest.capture(state, pipeline))
+    canvas = Canvas()
+    window = SimpleNamespace(recognition=state, pipeline=pipeline, canvas=canvas,
+                             content_mode=Choice(OVERVIEW_MODE), frame=SimpleNamespace(image=Image.new('RGB', (200, 200))),
+                             _view_kind=None, _view_key=None, _view_states={},
+                             content_label=Label(), legend_label=Label(), image_status=Label(), cursor_status=Label())
+    update = lambda: MainWindow.update_viewer_content(window)
+    update()
+    assert canvas.image_size == (136, 196)
+    assert 'Montage pixels' in window.content_label.text and 'Diagnostic re-inference' in window.content_label.text
+    update(); assert canvas.calls == 1
+    MainWindow.update_cursor_status(window, SimpleNamespace(pixel=(2, 2), rgba=(0, 0, 0, 255), x=2.5, y=2.5))
+    assert 'Montage pixels' in window.cursor_status.text and 'Screenshot:' not in window.cursor_status.text
+    window.content_mode.text = CHANNEL_MODES[0]; update()
+    assert canvas.image_size == (40, 40) and 'Model-input pixels' in window.content_label.text
+    assert window.legend_label.visible and 'Blue' in window.legend_label.text
+    transform = ViewportTransform(3, 13, 17)
+    canvas.set_transform(transform)
+    window.content_mode.text = CHANNEL_MODES[4]; update()
+    assert canvas.transform == transform and 'Black' in window.legend_label.text
+    MainWindow.update_cursor_status(window, SimpleNamespace(pixel=(10, 10), rgba=(0, 0, 0, 255), x=10.5, y=10.5))
+    assert 'Value: 0.500000' in window.cursor_status.text and 'Screenshot:' in window.cursor_status.text
+    assert len(pipeline.phase.inputs) == 1
+    state.select(groups['observations'].children[1].id); update()
+    assert canvas.image is None and 'Inspect prediction' in window.content_label.text
+
+
+@pytest.mark.parametrize('obsolete', [None, 'selection', 'away_back', 'snapshot', 'model'])
+def test_dense_worker_publication_is_explicit_and_guarded(obsolete):
+    from recognition_lab.ui import MainWindow
+    state, pipeline, groups, _, _ = fixture()
+    pending = []; logs = []
+    window = SimpleNamespace(recognition=state, pipeline=pipeline, worker=None, capture_in_progress=False,
+                             next_job=1, content_mode=Choice('Source image'), show_diagnostics=lambda: None,
+                             redraw=lambda: None, log_event=lambda *args: logs.append(args),
+                             start_worker=lambda fn, done, **kwargs: pending.append((fn, done, kwargs)))
+    MainWindow.run_dense_inspection(window)
+    assert len(pending) == 1 and not pipeline.phase.inputs and state.dense_prediction is None
+    fn, done, options = pending[0]
+    assert options['operation'] == 'dense inspection'
+    value = fn()
+    if obsolete in ('selection', 'away_back'):
+        previous = state.selected
+        state.select(groups['observations'].children[0].id)
+        if obsolete == 'away_back': state.select(previous)
+    elif obsolete == 'snapshot': state.replace(state.snapshot.result)
+    elif obsolete == 'model': pipeline.phase_id += 1
+    done(value)
+    if obsolete:
+        assert state.dense_prediction is None and window.content_mode.text == 'Source image'
+        assert 'ignored' in logs[-1][2]
+    else:
+        assert state.dense_prediction is value and window.content_mode.text == OVERVIEW_MODE
+        assert 'host bytes' in logs[-1][2]
