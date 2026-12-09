@@ -180,6 +180,12 @@ class DiagnosticGallery:
                 print("Saved accepted dimensions:", joint.get("accepted_dimensions"),
                       "; sides:", joint.get("sides"), "; physical errors:", record["global"].get("physical_boundaries"),
                       "; rejection reasons:", record["global"].get("reasons"))
+                print("Saved alternatives:", joint.get("alternative"),
+                      "; side alternatives:", joint.get("side_alternatives"),
+                      "; score margins:", joint.get("score_margin"), joint.get("side_margins"),
+                      "; ties:", joint.get("tie_count"), "; changed sides:", joint.get("changed_indices"),
+                      "; reconstruction:", joint.get("status"), joint.get("reason"),
+                      "; work:", joint.get("work"), "; measurements:", joint.get("measurements"))
             else:
                 print("Saved strategy:", record["global"].get("strategy", "legacy or unavailable"))
             errors = [f"{kind} {axis}={record[f'{kind}_error_{axis}']:.2f} px"
