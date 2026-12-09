@@ -16,6 +16,7 @@ from .recognition_state import RecognitionSelection
 from .explorer import explorer_items
 from .viewer_selection import hit_detection, image_point, selection_region
 from .observation_view import mask_image
+from .performance_report import performance_report
 from .phase_panel import PhasePanel
 from .boundary_panel import BoundaryPanel
 from .dense_inspection import (DenseRequest, predict_dense, unavailable_reason, channel_image,
@@ -1133,7 +1134,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, 'Invalid settings', '\n'.join(errors)); return
         self.invalidate_cells()
         if mode in ('geometry', 'all') and previous is not None:
-            self.accept_result(RecognitionResult(list(previous.detections), [], dict(previous.timings),
+            self.accept_result(RecognitionResult(list(previous.detections), [], previous.detection_timings(),
                                                   previous.detection_provenance, None), geometry_update=True)
         if mode == 'all':
             pipeline = self.pipeline
@@ -1147,6 +1148,7 @@ class MainWindow(QMainWindow):
             result = self.pipeline.detect(image, settings) if mode in ('all','yolo') else previous
             if mode in ('all','geometry'): result = self.pipeline.geometry(image, result, settings)
             result.timings['job wall ms'] = (perf_counter()-start)*1000
+            result.job_scope = mode
             return result
         self.start_worker(action, lambda result: self.accept_result(result, geometry_update=mode == 'geometry'), operation=f'{mode} recognition')
     def run_dense_inspection(self):
@@ -1379,18 +1381,10 @@ class MainWindow(QMainWindow):
         self.cell_status.setText(self.recognition.cell_status)
         if not self.frame: return
         details = self.frame.diagnostics
-        timing = ''
-        if self.result:
-            timing = '\n'.join(f'{k}{" (inclusive)" if k == "job wall ms" else ""}: {v:.1f}' for k,v in self.result.timings.items())
-            grid = self.selected_grid()
-            if grid:
-                details += '\n\nSelected grid:\n' + '\n'.join(f'{k}: {v}' for k,v in grid.diagnostics.items())
-                timing += '\n\nSelected grid:\n' + '\n'.join(f'{k}: {v:.1f}' for k,v in grid.timings.items())
+        grid = self.selected_grid() if self.result else None
+        if grid is not None:
+            details += '\n\nSelected grid:\n' + '\n'.join(f'{k}: {v}' for k,v in grid.diagnostics.items())
         cell = self.recognition.cell_result
-        if cell is not None:
-            timing += f'\n\nCell recognition total ms (inclusive): {cell.duration_ms:.1f}'
-            timing += '\n' + '\n'.join(f'Cell {key.replace("_", " ")} ms: {value * 1000:.1f}'
-                                       for key, value in vars(cell.board.timing).items())
         dense = self.recognition.dense_prediction
         if dense is not None:
             provenance = dense.request.provenance
@@ -1398,9 +1392,8 @@ class MainWindow(QMainWindow):
                         f'Model load ID: {provenance.model_id}\nCheckpoint: {provenance.checkpoint_path}\n'
                         f'SHA-256: {provenance.checkpoint_sha256 or provenance.fingerprint_status}\n'
                         f'Device: {provenance.resolved_device}\nDense host output: {dense.payload_bytes} bytes')
-            timing += f'\n\nDiagnostic re-inference wall ms (separate): {dense.duration_ms:.1f}'
         self.diagnostics.setPlainText(details)
-        self.performance.setPlainText(timing)
+        self.performance.setPlainText(performance_report(self.result, grid, cell, dense))
     def toggle_overlay(self):
         if self.overlay.isVisible(): self.overlay.hide(); return
         try:

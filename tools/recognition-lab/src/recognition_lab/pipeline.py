@@ -107,6 +107,8 @@ class Pipeline:
                     details = traceback.format_exc()[-12000:]
         require_models()
         result.timings['job wall ms'] = (perf_counter() - started) * 1000
+        result.job_scope = 'all'
+        result.job_cell_status = status
         return CompleteRecognition(result, cell, status, error, details)
 
     def recognize_cells(self, image, result, grid):
@@ -199,7 +201,7 @@ class Pipeline:
             checkpoint_sha256=self.phase_identity.sha256 if self.phase_identity else None,
             fingerprint_status=self.phase_identity.fingerprint_status if self.phase_identity else "unavailable",
         )
-        return RecognitionResult(list(result.detections), [], dict(result.timings),
+        return RecognitionResult(list(result.detections), [], result.detection_timings(),
                                  result.detection_provenance, provenance)
 
     def geometry(self, image, result, settings):

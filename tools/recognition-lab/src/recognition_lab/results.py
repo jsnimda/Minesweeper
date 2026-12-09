@@ -59,6 +59,13 @@ class RecognitionResult:
     timings: dict = field(default_factory=dict)
     detection_provenance: DetectionProvenance | None = None
     geometry_provenance: GeometryProvenance | None = None
+    job_scope: str | None = None
+    job_cell_status: str | None = None
+
+    def detection_timings(self):
+        """Carry only upstream detection timings into a new geometry job."""
+        return {key: value for key, value in self.timings.items()
+                if key == "YOLO wall ms" or key.startswith("YOLO reported ")}
 
 
 @dataclass(frozen=True)
