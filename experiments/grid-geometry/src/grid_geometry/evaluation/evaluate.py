@@ -519,8 +519,11 @@ def performance_record(started, durations, sample_count):
     return {
         "schema_version": 1,
         "semantics": (
-            "Host perf_counter intervals without accelerator synchronization; intervals "
-            "may include earlier asynchronous work. Preparation begins at evaluate entry. "
+            "Host perf_counter intervals without explicit accelerator synchronization; intervals "
+            "may include earlier asynchronous work. Inference includes the finite-output check. "
+            "Target metrics include target and mask transfers to the inference device. "
+            "Local recognition includes the prediction transfer to CPU. "
+            "Preparation begins at evaluate entry. "
             "Report includes aggregation, serialization and report write. Total ends "
             "after the report write and before the performance sidecar write; wrapper "
             "provenance and metadata writes are outside this scope."
@@ -558,15 +561,23 @@ def evaluate(checkpoint, dataset_root, split='val', device='auto', limit=None, s
             s = dataset.load_sample(int(index))
             durations["sample_loading"] += time.perf_counter() - mark
             mark = time.perf_counter()
-            logits = model(s.image.unsqueeze(0).to(device)).cpu()
+            logits = model(s.image.unsqueeze(0).to(device))
+            if not torch.isfinite(logits).all():
+                raise FloatingPointError(f'non-finite output for {s.metadata["sample_id"]}')
             durations["inference"] += time.perf_counter() - mark
-            if not torch.isfinite(logits).all(): raise FloatingPointError(f'non-finite output for {s.metadata["sample_id"]}')
             mark = time.perf_counter()
-            metrics.update(logits, s.targets.unsqueeze(0), s.phase_mask.unsqueeze(0), s.occupancy_mask.unsqueeze(0), torch.tensor([s.metadata.get('geometry') is not None]),
-                           critical_mask=s.critical_mask.unsqueeze(0))
+            # Dense metrics use the inference device; only geometry needs NumPy.
+            metrics.update(
+                logits,
+                s.targets.unsqueeze(0).to(device),
+                s.phase_mask.unsqueeze(0).to(device),
+                s.occupancy_mask.unsqueeze(0).to(device),
+                torch.tensor([s.metadata.get("geometry") is not None], device=device),
+                critical_mask=s.critical_mask.unsqueeze(0).to(device),
+            )
             durations["target_metrics"] += time.perf_counter() - mark
             mark = time.perf_counter()
-            fields = phase_predictions(logits)[0].numpy()
+            fields = phase_predictions(logits.cpu())[0].numpy()
             decoded, validation = local_recognition(s.metadata, fields)
             record = geometry_record(s.metadata, decoded, validation)
             durations["local_recognition"] += time.perf_counter() - mark

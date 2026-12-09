@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 import torch
 
@@ -7,8 +8,13 @@ from grid_geometry.evaluation.reporting import target_prediction_summary
 from grid_geometry.training.train import checkpoint_occupancy_objective
 
 
-@pytest.mark.parametrize('objective', ['masked_bce', 'balanced_bce'])
-def test_evaluate_forwards_critical_mask_and_resolves_loss(monkeypatch, objective):
+@pytest.mark.parametrize("objective", ["masked_bce", "balanced_bce"])
+@pytest.mark.parametrize("device", [
+    "cpu",
+    pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable")),
+    pytest.param("mps", marks=pytest.mark.skipif(not torch.backends.mps.is_available(), reason="MPS unavailable")),
+])
+def test_evaluate_forwards_critical_mask_and_resolves_loss(monkeypatch, objective, device):
     class Sample:
         image = torch.zeros(3, 1, 2)
         targets = torch.zeros(9, 1, 2)
@@ -32,7 +38,8 @@ def test_evaluate_forwards_critical_mask_and_resolves_loss(monkeypatch, objectiv
         def to(self, device): return self
         def eval(self): return self
         def __call__(self, image):
-            logits = torch.zeros(1, 9, 1, 2)
+            assert image.device.type == device
+            logits = torch.zeros(1, 9, 1, 2, device=image.device)
             logits[:, 4, 0, 0] = 2
             return logits
 
@@ -41,16 +48,37 @@ def test_evaluate_forwards_critical_mask_and_resolves_loss(monkeypatch, objectiv
         config['occupancy_objective'] = objective
     state = {'config': config}
     monkeypatch.setattr(module, 'PhaseDataset', Dataset)
-    monkeypatch.setattr(module, 'select_device', lambda device: 'cpu')
     monkeypatch.setattr(module.torch, 'load', lambda *args, **kwargs: state)
     monkeypatch.setattr(module, 'load_checkpoint_model', lambda state: Model())
-    monkeypatch.setattr(module, 'local_recognition', lambda *args: (None, None))
+    update = module.TargetMetrics.update
+    metric_devices = []
+
+    def checked_update(self, logits, targets, phase_mask, occupancy_mask, positive, *, critical_mask):
+        tensors = (logits, targets, phase_mask, occupancy_mask, positive, critical_mask)
+        assert all(tensor.device == logits.device for tensor in tensors)
+        assert logits.device.type == device
+        metric_devices.append(logits.device.type)
+        return update(
+            self, logits, targets, phase_mask, occupancy_mask, positive,
+            critical_mask=critical_mask,
+        )
+
+    def checked_local_recognition(metadata, fields):
+        assert metric_devices == [device]
+        assert isinstance(fields, np.ndarray)
+        assert fields.shape == (9, 1, 2)
+        np.testing.assert_allclose(fields[4], [[torch.sigmoid(torch.tensor(2.)).item(), .5]])
+        return None, None
+
+    monkeypatch.setattr(module.TargetMetrics, "update", checked_update)
+    monkeypatch.setattr(module, "local_recognition", checked_local_recognition)
     monkeypatch.setattr(module, 'geometry_record', lambda metadata, *args: {'sample_id': 'one'})
     monkeypatch.setattr(module, 'summarize', lambda records: {})
     def forbidden(*args, **kwargs):
         raise AssertionError("local evaluation must not reconstruct a global rectangle")
     monkeypatch.setattr(module, "global_record", forbidden)
-    report = module.evaluate('checkpoint', 'dataset')
+    report = module.evaluate("checkpoint", "dataset", device=device)
+    assert metric_devices == [device]
     assert "global_geometry_single_crop" not in report
     assert "local_boundaries" in report and "local_boundaries" in report["records"][0]
     assert "global" not in report["records"][0]
@@ -58,7 +86,11 @@ def test_evaluate_forwards_critical_mask_and_resolves_loss(monkeypatch, objectiv
     assert sample.calls == 1
     assert result['occupancy_objective'] == objective
     assert result['occupancy_regions']['critical']['pixels'] == 1
-    assert result['occupancy_balanced_bce'] is not None
+    assert result['occupancy_balanced_bce'] == pytest.approx(
+        torch.nn.functional.softplus(torch.tensor([2., 0.])).mean().item(),
+        rel=1e-5,
+    )
+    assert result["occupancy_confusion"] == {"tp": 0, "fp": 2, "fn": 0, "tn": 0}
     expected = (result['occupancy_balanced_bce'] if objective == 'balanced_bce'
                 else result['occupancy_regions']['whole']['bce_mean'])
     assert result['occupancy_loss'] == pytest.approx(expected)
