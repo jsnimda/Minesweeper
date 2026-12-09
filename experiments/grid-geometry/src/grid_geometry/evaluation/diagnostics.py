@@ -3,7 +3,7 @@ import random
 import matplotlib.pyplot as plt
 from grid_geometry.dataset.loader import PhaseDataset
 from grid_geometry.models.factory import load_checkpoint_model
-from grid_geometry.evaluation.visualize import plot_sample
+from grid_geometry.evaluation.visualize import overlay_saved_global, plot_sample
 from grid_geometry.evaluation.reporting import realized_crop_category
 from grid_geometry.training.device import select_device
 
@@ -174,6 +174,14 @@ class DiagnosticGallery:
             print(f"Saved: local correct={record.get('local_correct')}, geometry correct={record.get('local_geometry_correct')}, "
                   f"local accepted={record.get('local_accepted')}; global correct={record['global'].get('correct')}, "
                   f"global accepted={record['global'].get('accepted')}")
+            joint = record["global"].get("joint_boundary")
+            if joint is not None:
+                print("Saved strategy: joint_boundary; candidate:", joint.get("candidate"))
+                print("Saved accepted dimensions:", joint.get("accepted_dimensions"),
+                      "; sides:", joint.get("sides"), "; physical errors:", record["global"].get("physical_boundaries"),
+                      "; rejection reasons:", record["global"].get("reasons"))
+            else:
+                print("Saved strategy:", record["global"].get("strategy", "legacy or unavailable"))
             errors = [f"{kind} {axis}={record[f'{kind}_error_{axis}']:.2f} px"
                       for kind in ("pitch", "alignment") for axis in ("x", "y")
                       if isinstance(record.get(f"{kind}_error_{axis}"), (int, float))]
@@ -186,5 +194,6 @@ class DiagnosticGallery:
             if sample_id not in self.figures:
                 self._prepare()
                 self.figures[sample_id] = plot_sample(self.model, self.dataset.load_sample(self.indices[sample_id]), device=self.device)
+                overlay_saved_global(self.figures[sample_id].axes[0], record["global"])
                 plt.close(self.figures[sample_id])
             display(self.figures[sample_id])

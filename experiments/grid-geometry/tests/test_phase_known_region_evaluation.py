@@ -89,7 +89,8 @@ def test_global_record_still_passes_crop_relative_observation(monkeypatch):
     def decode(values):
         assert values.shape == (9, 30, 30) and np.all(values == .25)
         return decoded
-    def recognize(observations, shape):
+    def recognize(observations, shape, settings):
+        assert settings.strategy == "d7.5"
         observation, = observations
         assert shape == (30, 30) and observation.box == (0, 0, 30, 30)
         assert observation.hypothesis is None and not observation.local_valid
@@ -100,4 +101,4 @@ def test_global_record_still_passes_crop_relative_observation(monkeypatch):
     monkeypatch.setattr(evaluation, 'recognize_global', recognize)
     result = evaluation.global_record({'known_box': [13, 24, 43, 54]}, fields)
     assert result == {'accepted': False, 'local_accepted': False, 'reasons': ['no evidence'],
-                      'correct': None, 'known_region': [13, 24, 43, 54]}
+                      'correct': None, 'strategy': 'd7.5', 'known_region': [13, 24, 43, 54]}

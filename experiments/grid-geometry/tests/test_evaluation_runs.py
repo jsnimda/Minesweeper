@@ -310,3 +310,129 @@ def test_performance_accounting_and_throughput(monkeypatch):
     assert sum(result["durations"].values()) == result["seconds"]
     assert result["samples"] == 4
     assert result["samples_per_second"] == 0.4
+
+
+def test_joint_settings_and_records_persist_and_reuse(inspectable_evaluation, monkeypatch, tmp_path):
+    from dataclasses import asdict
+    from grid_geometry.recognition.global_geometry import GlobalSettings
+
+    _, _, run = inspectable_evaluation
+    calls = []
+    def evaluate(checkpoint, root, *, split, output, limit, seed, global_strategy, **kwargs):
+        calls.append(global_strategy)
+        name = "002"
+        sides = {"left": {"eligible": True, "position": None, "confirmed": False,
+                          "error_px": None, "error_cells": None}}
+        report = {
+            "report_version": evaluation_runs.REPORT_VERSION,
+            "checkpoint": str(checkpoint),
+            "dataset_root": str(root),
+            "split": split,
+            "subset_seed": seed,
+            "subset_limit": limit,
+            "sample_ids": [name],
+            "records": [{"sample_id": name, "positive": False, "global": {
+                "local_accepted": False,
+                "joint_boundary": {"candidate": {"indices": [1, 1, 3, 3]}, "accepted_dimensions": None},
+                "physical_boundaries": sides,
+            }}],
+            "target_metrics": {"all": {"occupancy_confusion": {"tp": 0, "fp": 0, "fn": 0, "tn": 0}}},
+            "geometry": {},
+            "global_geometry_single_crop": {"strategy": global_strategy, "physical_boundaries": {"eligible": 1}},
+        }
+        output.write_text(json.dumps(report))
+        return report
+    monkeypatch.setattr(evaluation_runs, "evaluate", evaluate)
+    destination = tmp_path / "joint"
+    reports = evaluation_runs.evaluate_run(
+        run,
+        device="cpu",
+        limit=1,
+        seed=42,
+        splits=("test",),
+        evaluation_root=destination,
+        fresh=True,
+        global_strategy="joint_boundary",
+    )
+    settings = json.loads((destination / "test" / "metadata.json").read_text())["settings"]
+    assert settings["global_strategy"] == reports["test"]["global_geometry_single_crop"]["strategy"]
+    assert settings["recognition_settings"] == asdict(GlobalSettings(strategy="joint_boundary"))
+    assert settings["recognition_sha256"] == evaluation_runs.recognition_fingerprint()
+    record = reports["test"]["records"][0]["global"]
+    assert record["joint_boundary"]["accepted_dimensions"] is None
+    assert record["physical_boundaries"]["left"]["error_px"] is None
+    assert evaluation_runs.evaluate_run(
+        run,
+        device="cpu",
+        limit=1,
+        seed=42,
+        splits=("test",),
+        evaluation_root=destination,
+        global_strategy="joint_boundary",
+    ) == reports
+    assert calls == ["joint_boundary"]
+    with pytest.raises(ValueError, match="incompatible"):
+        evaluation_runs.evaluate_run(run, device="cpu", limit=1, seed=42, splits=("test",),
+                                     evaluation_root=destination, global_strategy="d7.5")
+    monkeypatch.setattr(evaluation_runs, "recognition_fingerprint", lambda: "changed")
+    with pytest.raises(ValueError, match="incompatible"):
+        evaluation_runs.evaluate_run(run, device="cpu", limit=1, seed=42, splits=("test",),
+                                     evaluation_root=destination, global_strategy="joint_boundary")
+
+
+def test_historical_schema_loads_but_cannot_be_reused(inspectable_evaluation, monkeypatch):
+    destination, _, run = inspectable_evaluation
+    path = destination / "test" / "metadata.json"
+    metadata = json.loads(path.read_text())
+    settings = metadata["settings"]
+    settings["evaluator_sha256"] = "f0c11462cd36ed531f2d63b147a5863fdafa77a968bc42b0233f35c7b1f59b82"
+    for key in ("global_strategy", "recognition_settings", "recognition_sha256"):
+        settings.pop(key)
+    path.write_text(json.dumps(metadata))
+    with monkeypatch.context() as context:
+        def forbidden(*args, **kwargs):
+            raise AssertionError("historical inspection must not construct current settings")
+        context.setattr(evaluation_runs, "GlobalSettings", forbidden)
+        loaded = evaluation_runs.load_saved_evaluation(destination)
+    assert "recognition_settings" not in loaded["settings"]["test"]
+    assert "recognition_sha256" not in loaded["settings"]["test"]
+    assert "physical_boundaries" not in loaded["reports"]["test"]["global_geometry_single_crop"]
+    with pytest.raises(ValueError, match="incompatible"):
+        evaluation_runs.evaluate_run(run, device="cpu", limit=1, seed=42, splits=("test",),
+                                     evaluation_root=destination)
+
+
+def test_reuse_rejects_changed_effective_recognition_settings(evaluation_run):
+    run, _ = evaluation_run
+    evaluation_runs.evaluate_run(run, device="cpu")
+    path = run.directory / "evaluation" / "val" / "metadata.json"
+    metadata = json.loads(path.read_text())
+    metadata["settings"]["recognition_settings"]["max_lattice_residual"] = .99
+    path.write_text(json.dumps(metadata))
+    with pytest.raises(ValueError, match="incompatible"):
+        evaluation_runs.evaluate_run(run, device="cpu")
+
+
+def test_fingerprint_changes_with_recognition_source(monkeypatch):
+    original = evaluation_runs.file_hash
+    before = evaluation_runs.recognition_fingerprint()
+    def changed(path):
+        if path.name == "joint_validation.py":
+            return "ab" * 32
+        return original(path)
+    monkeypatch.setattr(evaluation_runs, "file_hash", changed)
+    assert evaluation_runs.recognition_fingerprint() != before
+
+
+def test_inspection_rejects_strategy_mismatch_and_missing_recognition_metadata(inspectable_evaluation):
+    destination, _, _ = inspectable_evaluation
+    path = destination / "test" / "metadata.json"
+    metadata = json.loads(path.read_text())
+    metadata["settings"]["global_strategy"] = "joint_boundary"
+    path.write_text(json.dumps(metadata))
+    with pytest.raises(ValueError, match="incompatible"):
+        evaluation_runs.load_saved_evaluation(destination)
+    metadata["settings"].pop("recognition_sha256")
+    path.write_text(json.dumps(metadata))
+    with pytest.raises(ValueError, match="incompatible"):
+        evaluation_runs.load_saved_evaluation(destination)

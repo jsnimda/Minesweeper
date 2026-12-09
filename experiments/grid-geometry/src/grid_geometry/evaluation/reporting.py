@@ -394,3 +394,37 @@ def grouped_evaluation(records, metadata, dataset_config):
         return [(label, groups[label]) for label in labels]
     return {dimension: {label: group_summary(group) for label, group in ordered_groups(dimension, groups)}
             for dimension, groups in grouped.items()}
+
+
+def physical_boundary_summary(records):
+    """Summarize observable physical sides without assigning missing errors."""
+    names = ("left", "right", "top", "bottom")
+    available = [r["global"]["physical_boundaries"] for r in records
+                 if isinstance(r.get("global", {}).get("physical_boundaries"), dict)]
+    if not available:
+        return None
+
+    def summarize(sides):
+        eligible = [s for s in sides if s.get("eligible") is True]
+        recovered = [s for s in eligible if s.get("position") is not None]
+        confirmed = [s for s in eligible if s.get("confirmed") is True and s.get("position") is not None]
+        def mean(items, key):
+            values = [s[key] for s in items if s.get(key) is not None]
+            return {"count": len(values), "mean": sum(values) / len(values) if values else None}
+        return {
+            "eligible": len(eligible),
+            "recovered": len(recovered),
+            "confirmed": len(confirmed),
+            "recovery_rate": _count_rate(len(recovered), len(eligible)),
+            "confirmation_rate": _count_rate(len(confirmed), len(eligible)),
+            "error_px": mean(recovered, "error_px"),
+            "error_cells": mean(recovered, "error_cells"),
+            "confirmed_error_px": mean(confirmed, "error_px"),
+            "confirmed_error_cells": mean(confirmed, "error_cells"),
+            "confirmed_unobservable": sum(s.get("confirmed") is True for s in sides if s.get("eligible") is False),
+        }
+    by_side = {name: summarize([item[name] for item in available if name in item]) for name in names}
+    return {
+        "aggregate": summarize([item[name] for item in available for name in names if name in item]),
+        "by_side": by_side,
+    }

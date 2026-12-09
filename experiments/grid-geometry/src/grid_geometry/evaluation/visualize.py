@@ -68,3 +68,46 @@ def plot_sample(model, sample, device='cpu'):
             ax.set_title(f"{label}: {side} boundary")
             fig.colorbar(view, ax=ax, fraction=.046, pad=.04)
     fig.tight_layout(); return fig
+
+
+def overlay_saved_global(ax, global_record):
+    """Overlay saved sample-coordinate joint geometry without rerunning decoding."""
+    from matplotlib.patches import Rectangle
+
+    joint = global_record.get("joint_boundary") or {}
+    candidate = joint.get("candidate") or {}
+    edges = candidate.get("edges")
+    if edges is not None and len(edges) == 4:
+        left, top, right, bottom = edges
+        ax.add_patch(Rectangle(
+            (left, top),
+            right - left,
+            bottom - top,
+            fill=False,
+            edgecolor="magenta",
+            linestyle="--",
+            linewidth=1.5,
+            label="saved candidate lattice",
+        ))
+    else:
+        return
+    labels = set()
+    for name in ("left", "right", "top", "bottom"):
+        side = (joint.get("sides") or {}).get(name) or {}
+        position = side.get("physical_position")
+        if position is None:
+            continue
+        confirmed = side.get("confirmed") is True
+        label = "saved confirmed physical side" if confirmed else "saved unconfirmed physical side"
+        kwargs = {
+            "color": "deepskyblue" if confirmed else "orange",
+            "linestyle": "-" if confirmed else ":",
+            "linewidth": 2,
+            "label": label if label not in labels else "_nolegend_",
+        }
+        if name in ("left", "right"):
+            ax.plot((position, position), (top, bottom), **kwargs)
+        else:
+            ax.plot((left, right), (position, position), **kwargs)
+        labels.add(label)
+    ax.legend(fontsize="small")

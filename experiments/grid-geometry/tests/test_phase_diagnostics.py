@@ -141,11 +141,24 @@ def test_gallery_reuses_selected_prediction(monkeypatch):
             return self
     monkeypatch.setattr(diagnostics, "PhaseDataset", Dataset)
     monkeypatch.setattr(diagnostics, "select_device", lambda device: "cpu")
-    monkeypatch.setattr(diagnostics, "plot_sample", lambda *args, **kwargs: object())
+    axis = object()
+    figure = SimpleNamespace(axes=[axis])
+    plots, overlays, displayed = [], [], []
+    def plot(*args, **kwargs):
+        plots.append((args, kwargs))
+        return figure
+    monkeypatch.setattr(diagnostics, "plot_sample", plot)
+    monkeypatch.setattr(diagnostics, "overlay_saved_global", lambda ax, saved: overlays.append((ax, saved)))
     monkeypatch.setattr(diagnostics.plt, "close", lambda figure: None)
-    monkeypatch.setattr(ipython_display, "display", lambda figure: None)
+    monkeypatch.setattr(ipython_display, "display", lambda figure: displayed.append(figure))
     item = record("a")
     gallery = diagnostics.DiagnosticGallery(SimpleNamespace(dataset_root="data", model=Model()), [item], {"a": {}}, "test", "cpu")
+    # A historical record has no joint reconstruction diagnostics.
+    assert "joint_boundary" not in item["global"]
     gallery.show([item], limit=1)
     gallery.show([item], limit=1)
     assert calls == [0]
+    assert len(plots) == 1
+    assert overlays == [(axis, item["global"])]
+    assert displayed == [figure, figure]
+    assert gallery.figures["a"] is figure

@@ -251,22 +251,60 @@ def local_recognition(metadata, fields):
     return replace(decoded, hypotheses=hypotheses, frequency_candidates=candidates), local
 
 
+def physical_boundary_record(metadata, sides):
+    """Compare physical sides only where target generation observes them."""
+    geometry = metadata.get("geometry")
+    if geometry is None:
+        return {side: {"eligible": False, "observable": False, "target": None,
+                       "position": (sides.get(side) or {}).get("physical_position"),
+                       "confirmed": bool((sides.get(side) or {}).get("confirmed")),
+                       "error_px": None, "error_cells": None} for side in SIDES}
+    left, top, right, bottom = geometry["visible_box"]
+    x0, y0, x1, y1 = metadata["known_box"]
+    result = {}
+    for name, coordinate, low, high, along_low, along_high, known_low, known_high, pitch in (
+        ("left", left, x0, x1, top, bottom, y0, y1, geometry["pitch_x"]),
+        ("top", top, y0, y1, left, right, x0, x1, geometry["pitch_y"]),
+        ("right", right, x0, x1, top, bottom, y0, y1, geometry["pitch_x"]),
+        ("bottom", bottom, y0, y1, left, right, x0, x1, geometry["pitch_y"]),
+    ):
+        # Match target generation's inclusive tangential center selection and
+        # half-open known box. No side is observable without a sampled center.
+        first = max(math.ceil(along_low - .5), math.ceil(known_low - .5))
+        last = min(math.floor(along_high - .5), math.ceil(known_high - .5) - 1)
+        eligible = bool(low <= coordinate < high and first <= last)
+        side = sides.get(name) or {}
+        position = side.get("physical_position")
+        error = abs(float(position) - coordinate) if eligible and position is not None else None
+        result[name] = {
+            "eligible": eligible,
+            "observable": eligible,
+            "target": float(coordinate) if eligible else None,
+            "position": float(position) if position is not None else None,
+            "confirmed": bool(side.get("confirmed")),
+            "error_px": error,
+            "error_cells": error / pitch if error is not None else None,
+        }
+    return result
+
+
 def global_record(metadata, fields, strategy="d7.5"):
     """Evaluate the lab's single-crop global stage on known source pixels."""
     values, (x0, y0, x1, y1) = known_region(metadata, fields)
     if min(values.shape[1:]) < 2:
-        return {'accepted': False, 'local_accepted': False, 'reasons': ['known region too small'], 'correct': None}
+        record = {'accepted': False, 'local_accepted': False, 'reasons': ['known region too small'],
+                  'correct': None, 'strategy': strategy}
+        if strategy == "joint_boundary":
+            record["physical_boundaries"] = physical_boundary_record(metadata, {})
+        return record
     decoded = decode_phase(values)
     h = decoded.hypotheses[0] if decoded.hypotheses else None
     local = validate_phase(values, h, decoder_status=decoded.status) if h else None
     observation = TileObservation((0, 0, x1-x0, y1-y0), h, bool(local and local.local_accepted),
                                   local.local_reasons if local else decoded.reasons, values)
-    if strategy == "d7.5":
-        result = recognize_global([observation], values.shape[1:])
-    else:
-        result = recognize_global([observation], values.shape[1:], GlobalSettings(strategy=strategy))
+    result = recognize_global([observation], values.shape[1:], GlobalSettings(strategy=strategy))
     record = {'accepted': result.accepted, 'reasons': list(result.reasons), 'correct': None,
-              'local_accepted': bool(local and local.local_accepted), 'known_region': [x0, y0, x1, y1]}
+              'strategy': strategy, 'local_accepted': bool(local and local.local_accepted), 'known_region': [x0, y0, x1, y1]}
     if strategy == "boundary_aware":
         diagnostic = result.experimental
         record["boundary_aware"] = {
@@ -290,6 +328,53 @@ def global_record(metadata, fields, strategy="d7.5"):
             sides[name] = translated
         record["boundary_aware"]["sides"] = sides
         record["boundary_aware"]["incomplete"] = result.incomplete
+    if strategy == "joint_boundary":
+        reconstruction = result.experimental.get("reconstruction") or {}
+        def translated_hypothesis(hypothesis):
+            if hypothesis is None:
+                return None
+            result_h = {key: hypothesis.get(key) for key in (
+                "indices", "rows", "columns", "occupancy_score", "boundary_score", "score",
+                "interior_observed_area", "interior_coverage", "mean_interior_occupancy",
+                "explained_occupancy_fraction", "unexplained_exterior_occupancy", "signed_occupancy",
+                "candidate_sources",
+            )}
+            edges = hypothesis.get("edges")
+            result_h["edges"] = [float(v) + offset for v, offset in zip(edges, (x0, y0, x0, y0))] if edges else None
+            return result_h
+        geom = result.geometry
+        sides = {}
+        for name, item in result.boundaries.items():
+            entry = dict(item)
+            offset = x0 if name in ("left", "right") else y0
+            if entry.get("physical_position") is not None:
+                entry["physical_position"] = float(entry["physical_position"]) + offset
+            sides[name] = entry
+        def json_value(value):
+            if isinstance(value, np.generic):
+                return value.item()
+            if isinstance(value, dict):
+                return {key: json_value(item) for key, item in value.items()}
+            if isinstance(value, (list, tuple)):
+                return [json_value(item) for item in value]
+            return value
+        record["joint_boundary"] = json_value({
+            "candidate": translated_hypothesis(reconstruction.get("hypothesis")),
+            "alternative": translated_hypothesis(reconstruction.get("alternative")),
+            "side_alternatives": {side: translated_hypothesis(h) for side, h in (reconstruction.get("side_alternatives") or {}).items()},
+            "accepted_dimensions": [int(geom.rows), int(geom.columns)] if result.accepted and geom is not None else None,
+            "sides": sides,
+            "incomplete": bool(result.incomplete),
+            "status": reconstruction.get("status"),
+            "reason": reconstruction.get("reason"),
+            "score_margin": reconstruction.get("score_margin"),
+            "side_margins": reconstruction.get("side_margins"),
+            "tie_count": reconstruction.get("tie_count"),
+            "changed_indices": reconstruction.get("changed_indices"),
+            "work": reconstruction.get("diagnostics"),
+            "measurements": result.measurements,
+        })
+        record["physical_boundaries"] = physical_boundary_record(metadata, sides)
     if metadata.get('complete') and metadata.get('geometry') and result.geometry is not None:
         g, geom = metadata['geometry'], result.geometry
         rows, columns = metadata['board_dimensions']
@@ -391,6 +476,9 @@ def evaluate(checkpoint, dataset_root, split='val', device='auto', limit=None, s
     if global_geometry:
         report['global_geometry_single_crop'] = summarize_global(records)
         report['global_geometry_single_crop']['strategy'] = global_strategy
+        if global_strategy == "joint_boundary":
+            from .reporting import physical_boundary_summary
+            report['global_geometry_single_crop']['physical_boundaries'] = physical_boundary_summary(records)
     if output:
         path = Path(output)
         with path.open('x', encoding='utf-8') as f: json.dump(report, f, indent=2, allow_nan=False)
@@ -406,7 +494,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--checkpoint', required=True); p.add_argument('--dataset-root', required=True); p.add_argument('--split', choices=('train','val','test'), default='val'); p.add_argument('--device', default='auto'); p.add_argument('--limit', type=int); p.add_argument('--seed', type=int, default=42); p.add_argument('--output', required=True)
     p.add_argument('--global-geometry', action='store_true', help='also evaluate the final single-crop global recognition stage')
-    p.add_argument('--global-strategy', choices=('d7.5', 'd7.6', 'boundary_aware'), default='d7.5')
+    p.add_argument('--global-strategy', choices=('d7.5', 'd7.6', 'boundary_aware', 'joint_boundary'), default='d7.5')
     a = p.parse_args(); evaluate(a.checkpoint, a.dataset_root, a.split, a.device, a.limit, a.seed, a.output, a.global_geometry, a.global_strategy)
 
 

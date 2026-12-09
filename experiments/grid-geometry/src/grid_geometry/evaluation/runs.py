@@ -1,13 +1,14 @@
 import hashlib
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import numpy as np
 import torch
 
 from grid_geometry.evaluation.evaluate import REPORT_VERSION, evaluate
+from grid_geometry.recognition.global_geometry import GlobalSettings
 from grid_geometry.training.train import dataset_identity
 from grid_geometry.training.device import select_device
 from grid_geometry.dataset.validation import _validate_dataset, validate_saved_dataset
@@ -16,6 +17,7 @@ from grid_geometry.paths import _directory_name
 
 HISTORICAL_EVALUATOR_SHA256 = {
     "d69abeea305aa88c2afbdbf5173af0b3db635de5972429174e65031824737005",
+    "f0c11462cd36ed531f2d63b147a5863fdafa77a968bc42b0233f35c7b1f59b82",
 }
 
 
@@ -24,6 +26,18 @@ def file_hash(path):
     with Path(path).open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(chunk)
+    return digest.hexdigest()
+
+
+def recognition_fingerprint():
+    """Hash relative names and contents, independent of checkout location."""
+    package = Path(__file__).parents[1]
+    paths = sorted((package / "recognition").glob("*.py"))
+    paths += [package / name for name in ("representation.py", "spatial.py", "preprocessing.py", "geometry.py")]
+    digest = hashlib.sha256()
+    for path in sorted(paths):
+        digest.update(str(path.relative_to(package)).encode("utf-8") + b"\0")
+        digest.update(bytes.fromhex(file_hash(path)))
     return digest.hexdigest()
 
 
@@ -48,8 +62,10 @@ def read_completed(destination, expected, required):
         raise ValueError(f"Incomplete, legacy, or incompatible evaluation at {destination}. {hint}") from error
 
 
-def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, checkpoint_path=None, splits=("val", "test"), fresh=False):
+def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, checkpoint_path=None, splits=("val", "test"), fresh=False, global_strategy="d7.5"):
     """Evaluate or reuse splits; fresh reserves a new root before inference."""
+    recognition_settings = asdict(GlobalSettings(strategy=global_strategy))
+    fingerprint = recognition_fingerprint()
     splits = tuple(splits)
     if not splits or len(set(splits)) != len(splits) or any(s not in ("val", "test") for s in splits):
         raise ValueError("splits must contain distinct validation or test splits")
@@ -71,6 +87,8 @@ def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, chec
                     "inventory": inventory([p for p in (saved_root / split).glob("*") if p.suffix in (".png", ".json")], saved_root),
                     "split": split, "limit": limit, "seed": seed,
                     "device": str(select_device(device)), "global_geometry": True,
+                    "global_strategy": global_strategy, "recognition_settings": recognition_settings,
+                    "recognition_sha256": fingerprint,
                     "evaluator_sha256": file_hash(Path(__file__).with_name("evaluate.py")),
                     "metrics_sha256": file_hash(Path(__file__).parents[1] / "training" / "metrics.py"),
                     "equivalent_boundaries_sha256": file_hash(Path(__file__).parents[1] / "dataset" / "equivalent_boundaries.py")}
@@ -79,7 +97,8 @@ def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, chec
             expected["training_dataset_identity"] = run.training_dataset_identity
         if destination.exists():
             report = read_completed(destination, expected, ("records", "sample_ids", "target_metrics", "geometry", "global_geometry_single_crop"))
-            if (report.get("report_version") != REPORT_VERSION or report.get("split") != split or not isinstance(report["records"], list)
+            if (report.get("global_geometry_single_crop", {}).get("strategy", "d7.5") != global_strategy
+                    or report.get("report_version") != REPORT_VERSION or report.get("split") != split or not isinstance(report["records"], list)
                     or not isinstance(report["sample_ids"], list)
                     or not all(k in report.get("target_metrics", {}).get("all", {}).get("occupancy_confusion", {}) for k in ("tp", "fp", "fn", "tn"))
                     or len(report["records"]) != len(report["sample_ids"])
@@ -92,7 +111,8 @@ def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, chec
             print(f"Evaluation destination: {destination}")
             report = evaluate(best_path, saved_root, split=split, device=device,
                               limit=limit, seed=seed,
-                              output=destination / "report.json", global_geometry=True)
+                              output=destination / "report.json", global_geometry=True,
+                              global_strategy=global_strategy)
             metadata = {"settings": expected, "report_sha256": file_hash(destination / "report.json")}
             performance_path = destination / "report.performance.json"
             if performance_path.is_file():
@@ -129,7 +149,10 @@ def load_saved_evaluation(evaluation_root):
                 "metrics_sha256", "equivalent_boundaries_sha256",
             }
             named = {"checkpoint", "training_dataset_identity"}
-            if not isinstance(settings, dict) or set(settings) not in (required, required | named):
+            recognition_keys = {"global_strategy", "recognition_settings", "recognition_sha256"}
+            if not isinstance(settings, dict) or set(settings) not in (
+                required, required | named, required | recognition_keys, required | named | recognition_keys,
+            ):
                 raise ValueError("unsupported evaluation settings")
             if (settings["schema"] != 3 or settings["split"] != split
                     or settings["global_geometry"] is not True
@@ -147,6 +170,16 @@ def load_saved_evaluation(evaluation_root):
             report = read_completed(destination, settings, (
                 "records", "sample_ids", "target_metrics", "geometry", "global_geometry_single_crop",
             ))
+            strategy = report.get("global_geometry_single_crop", {}).get("strategy", "d7.5")
+            if strategy not in ("d7.5", "d7.6", "boundary_aware", "joint_boundary"):
+                raise ValueError("unknown saved strategy")
+            if "global_strategy" in settings:
+                if (settings["global_strategy"] != strategy
+                        or not isinstance(settings["recognition_settings"], dict)
+                        or settings["recognition_settings"].get("strategy") != strategy
+                        or not isinstance(settings["recognition_sha256"], str)
+                        or len(settings["recognition_sha256"]) != 64):
+                    raise ValueError("inconsistent recognition settings")
             dataset_root = Path(settings["dataset_root"])
             dataset_key = (str(dataset_root), settings["dataset_identity"])
             if verified_dataset is None:
