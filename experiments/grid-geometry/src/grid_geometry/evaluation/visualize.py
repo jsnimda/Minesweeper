@@ -111,3 +111,21 @@ def overlay_saved_global(ax, global_record):
             ax.plot((left, right), (position, position), **kwargs)
         labels.add(label)
     ax.legend(fontsize="small")
+
+
+def overlay_saved_local_boundaries(ax, sides):
+    """Mark saved physical peaks and snapped coordinates in sample space."""
+    labels = set()
+    for side, value in sides.items():
+        draw = ax.axvline if side in ("left", "right") else ax.axhline
+        for key, color, style, label in (
+            ("position", "deepskyblue", "-", "saved physical peak"),
+            ("snapped_coordinate", "magenta", "--", "saved snapped edge"),
+        ):
+            coordinate = value.get(key)
+            if coordinate is not None:
+                draw(coordinate, color=color, linestyle=style, linewidth=1.5,
+                     label=label if label not in labels else "_nolegend_")
+                labels.add(label)
+    if labels:
+        ax.legend(fontsize="small")

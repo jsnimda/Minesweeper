@@ -87,11 +87,20 @@ def _recognition_report_valid(report, global_strategy):
             and {"all", "central", "by_direction", "negative"} <= summary.keys())
 
 
+def require_evaluation_identity(settings, checkpoint, dataset_root, training_identity):
+    """Ensure sibling reports refer to the same checkpoint and dataset."""
+    if (Path(settings["dataset_root"]).resolve() != Path(dataset_root).resolve()
+            or settings["checkpoint_sha256"] != file_hash(checkpoint)
+            or ("checkpoint" in settings and Path(settings["checkpoint"]).resolve() != Path(checkpoint).resolve())
+            or ("training_dataset_identity" in settings and settings["training_dataset_identity"] != training_identity)):
+        raise ValueError("Evaluation siblings use different inputs; choose a different evaluation name")
+
+
 def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, checkpoint_path=None, splits=("val", "test"), fresh=False, global_strategy="d7.5"):
     """Evaluate or reuse splits; None selects direct local boundary evaluation.
 
     The legacy strategy argument remains supported until notebook migration.
-    Fresh reserves a new root before inference.
+    Fresh reserves a new root before inference, or adds splits to a validated global-only root.
     """
     global_geometry = global_strategy is not None
     recognition_settings = (asdict(GlobalSettings(strategy=global_strategy)) if global_geometry else {
@@ -108,7 +117,13 @@ def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, chec
         raise ValueError("limit must be positive or None")
     evaluation_root = Path(evaluation_root) if evaluation_root is not None else run.directory / "evaluation"
     if fresh:
-        evaluation_root.mkdir(parents=True, exist_ok=False)
+        if evaluation_root.is_dir() and not evaluation_root.is_symlink() and set(p.name for p in evaluation_root.iterdir()) == {"global"}:
+            from .global_evaluate import load_saved_global_evaluation
+
+            global_report = load_saved_global_evaluation(evaluation_root)
+            require_evaluation_identity(global_report["settings"], best_path, saved_root, run.training_dataset_identity)
+        else:
+            evaluation_root.mkdir(parents=True, exist_ok=False)
     elif evaluation_root != run.directory / "evaluation" and evaluation_root.exists():
         if (any(not (evaluation_root / split).is_dir() for split in splits)
                 or any((evaluation_root / split).exists() for split in ("val", "test") if split not in splits)):

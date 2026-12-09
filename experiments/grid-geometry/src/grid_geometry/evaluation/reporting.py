@@ -10,17 +10,25 @@ def recognition_counts(records):
     partial = [r for r in positives if not r['complete']]
     negative = [r for r in records if not r['positive']]
     local_tp = sum(bool(r['local_accepted'] and r['local_correct'] is True) for r in positives)
-    complete_tp = sum(bool(r['global']['accepted'] and r['global']['correct'] is True) for r in complete)
-    return {
+    counts = {
         'Local lattice precision': (local_tp, sum(bool(r['local_accepted']) for r in records)),
         'Local lattice recall': (local_tp, len(positives)),
-        'Complete board precision': (complete_tp, sum(bool(r['global']['accepted']) for r in records)),
-        'Complete board recall': (complete_tp, len(complete)),
-        'Partial board false acceptance rate': (sum(bool(r['global']['accepted']) for r in partial), len(partial)),
-        'Negative false acceptance rate': (sum(bool(r['global']['accepted']) for r in negative), len(negative)),
-    } | ({'Local geometry precision': (sum(bool(r['local_accepted'] and r['local_geometry_correct'] is True) for r in positives), sum(bool(r['local_accepted']) for r in records)),
-          'Local geometry recall': (sum(bool(r['local_accepted'] and r['local_geometry_correct'] is True) for r in positives), len(positives))}
-         if all('local_geometry_correct' in r for r in positives) else {})
+    }
+    if all("global" in r for r in records):
+        complete_tp = sum(bool(r["global"]["accepted"] and r["global"]["correct"] is True) for r in complete)
+        counts.update({
+            "Complete board precision": (complete_tp, sum(bool(r["global"]["accepted"]) for r in records)),
+            "Complete board recall": (complete_tp, len(complete)),
+            "Partial board false acceptance rate": (sum(bool(r["global"]["accepted"]) for r in partial), len(partial)),
+            "Negative false acceptance rate": (sum(bool(r["global"]["accepted"]) for r in negative), len(negative)),
+        })
+    if all("local_geometry_correct" in r for r in positives):
+        geometry_tp = sum(bool(r["local_accepted"] and r["local_geometry_correct"] is True) for r in positives)
+        counts.update({
+            "Local geometry precision": (geometry_tp, sum(bool(r["local_accepted"]) for r in records)),
+            "Local geometry recall": (geometry_tp, len(positives)),
+        })
+    return counts
 
 
 def outcome_matrix(records):
@@ -134,7 +142,7 @@ def _count_rate(numerator, denominator):
 def dimension_recovery(records):
     """Exact global dimensions, conditional on geometry and over all complete crops."""
     complete = [r for r in records if r["positive"] and r.get("complete") is True]
-    if any("correct" not in r["global"] for r in complete):
+    if any("global" not in r for r in records) or any("correct" not in r["global"] for r in complete):
         return {
             "eligible_complete": len(complete),
             "recovered_geometry": None,
@@ -213,6 +221,9 @@ def recognition_summary(records, *, include_details=True):
         ("complete_board", complete, "global", lambda r: r["global"]["accepted"]),
     ):
         if name == "complete_board":
+            if any("global" not in r for r in records):
+                result[name] = None
+                continue
             values = [r["global"].get("correct") for r in group]
             available = all("correct" in r["global"] for r in group)
         else:

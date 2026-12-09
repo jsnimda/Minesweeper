@@ -3,7 +3,7 @@ import random
 import matplotlib.pyplot as plt
 from grid_geometry.dataset.loader import PhaseDataset
 from grid_geometry.models.factory import load_checkpoint_model
-from grid_geometry.evaluation.visualize import overlay_saved_global, plot_sample
+from grid_geometry.evaluation.visualize import overlay_saved_global, overlay_saved_local_boundaries, plot_sample
 from grid_geometry.evaluation.reporting import realized_crop_category
 from grid_geometry.training.device import select_device
 
@@ -33,7 +33,7 @@ def visualize_predictions(reports, metadata_by_split, saved_root, best_state, DE
     select(first(lambda r, m: r["positive"] and r.get("local_geometry_correct") is not True), "local geometry failure")
     select(first(lambda r, m: r["positive"] and r.get("local_geometry_correct") is True and not r["local_accepted"]), "correct local geometry rejected")
     select(first(lambda r, m: r["positive"] and r.get("local_geometry_correct") is False and r["local_accepted"]), "incorrect local geometry accepted")
-    select(first(lambda r, m: not r["positive"] and (r["local_accepted"] or r["global"]["accepted"])), "false acceptance")
+    select(first(lambda r, m: not r["positive"] and (r["local_accepted"] or r.get("global", {}).get("accepted", False))), "false acceptance")
     print(f"Visualization split: {DIAGNOSTIC_SPLIT}; failure selection: {len(records)} evaluated samples, limit={EVALUATION_LIMIT}, seed={EVALUATION_SEED}")
     print(f"Selected {len(selected)} distinct samples")
     dataset = PhaseDataset(saved_root, DIAGNOSTIC_SPLIT, require_nonempty=True)
@@ -131,20 +131,26 @@ def failure_selection(records, metadata, category):
     predicates = {
         "lattice_rejected": lambda r: r["positive"] and r.get("local_correct") is True and not r["local_accepted"],
         "geometry_rejected": lambda r: r["positive"] and r.get("local_geometry_correct") is True and not r["local_accepted"],
-        "complete_rejected": lambda r: r["positive"] and r.get("complete") and r["global"].get("correct") is True and not r["global"]["accepted"],
+        "complete_rejected": lambda r: r["positive"] and r.get("complete") and r.get("global", {}).get("correct") is True and not r["global"]["accepted"],
         "lattice_missing": lambda r: r["positive"] and "local_correct" in r and r["local_correct"] is None,
         "geometry_missing": lambda r: r["positive"] and "local_geometry_correct" in r and r["local_geometry_correct"] is None,
-        "complete_missing": lambda r: r["positive"] and r.get("complete") and "correct" in r["global"] and r["global"]["correct"] is None,
+        "complete_missing": lambda r: r["positive"] and r.get("complete") and "correct" in r.get("global", {}) and r["global"]["correct"] is None,
         "lattice_incorrect_rejected": lambda r: r["positive"] and r.get("local_correct") is False and not r["local_accepted"],
         "geometry_incorrect_rejected": lambda r: r["positive"] and r.get("local_geometry_correct") is False and not r["local_accepted"],
-        "complete_incorrect_rejected": lambda r: r["positive"] and r.get("complete") and r["global"].get("correct") is False and not r["global"]["accepted"],
+        "complete_incorrect_rejected": lambda r: r["positive"] and r.get("complete") and r.get("global", {}).get("correct") is False and not r["global"]["accepted"],
         "lattice_incorrect": lambda r: r["positive"] and r["local_accepted"] and r.get("local_correct") is False,
         "geometry_incorrect": lambda r: r["positive"] and r["local_accepted"] and r.get("local_geometry_correct") is False,
-        "complete_incorrect": lambda r: r["positive"] and r.get("complete") and r["global"]["accepted"] and r["global"].get("correct") is False,
-        "negative": lambda r: not r["positive"] and r.get("category") == "negative" and (r["local_accepted"] or r["global"]["accepted"]),
-        "hard_negative": lambda r: not r["positive"] and r.get("category") == "hard_negative" and (r["local_accepted"] or r["global"]["accepted"]),
-        "partial": lambda r: r["positive"] and not r.get("complete") and r["global"]["accepted"],
+        "complete_incorrect": lambda r: r["positive"] and r.get("complete") and r.get("global", {}).get("accepted", False) and r["global"].get("correct") is False,
+        "negative": lambda r: not r["positive"] and r.get("category") == "negative" and (r["local_accepted"] or r.get("global", {}).get("accepted", False)),
+        "hard_negative": lambda r: not r["positive"] and r.get("category") == "hard_negative" and (r["local_accepted"] or r.get("global", {}).get("accepted", False)),
+        "partial": lambda r: r["positive"] and not r.get("complete") and r.get("global", {}).get("accepted", False),
     }
+    predicates.update({
+        "boundary_missing": lambda r: any(s["eligible"] and s["position"] is None for s in r.get("local_boundaries", {}).values()),
+        "boundary_incorrect": lambda r: any(s["eligible"] and s["integer_error"] not in (None, 0) for s in r.get("local_boundaries", {}).values()),
+        "boundary_unsnapped": lambda r: any(s["eligible"] and s["position"] is not None and s["integer_error"] is None for s in r.get("local_boundaries", {}).values()),
+        "boundary_false_detection": lambda r: any(not s["eligible"] and s["position"] is not None for s in r.get("local_boundaries", {}).values()),
+    })
     def severity(r):
         if category == "lattice_incorrect":
             g = metadata[r["sample_id"]].get("geometry") or {}
@@ -205,28 +211,37 @@ class DiagnosticGallery:
             selection = f"; selection: {', '.join(reasons)}" if reasons else ""
             print(f"{sample_id}{selection}; sampling objective: {item.get('objective') or 'unavailable'}; "
                   f"realized crop category: {crop_category(item) or 'unavailable'}")
-            print(f"Saved: local correct={record.get('local_correct')}, geometry correct={record.get('local_geometry_correct')}, "
-                  f"local accepted={record.get('local_accepted')}; global correct={record['global'].get('correct')}, "
-                  f"global accepted={record['global'].get('accepted')}")
-            joint = record["global"].get("joint_boundary")
-            if joint is not None:
-                candidate = joint.get("candidate") or {}
-                print("Saved strategy: joint_boundary; candidate dimensions:",
-                      (candidate.get("rows"), candidate.get("columns")),
-                      "; Saved accepted dimensions:", joint.get("accepted_dimensions"),
-                      "; score:", candidate.get("score"), "; ambiguity margin:", joint.get("score_margin"))
+            global_record = record.get("global")
+            if global_record is None:
+                print(f"Saved: local correct={record.get('local_correct')}, geometry correct={record.get('local_geometry_correct')}, "
+                      f"local accepted={record.get('local_accepted')}")
                 print("Saved physical sides:", {
-                    side: {"confirmed": value.get("confirmed"), "state": value.get("state"),
-                           "position": value.get("physical_position")}
-                    for side, value in (joint.get("sides") or {}).items()
-                }, "; physical errors:", {
-                    side: value.get("error_px")
-                    for side, value in (record["global"].get("physical_boundaries") or {}).items()
-                }, "; rejection reasons:", record["global"].get("reasons"))
-                if self.detailed:
-                    print("Saved reconstruction details:", joint)
+                    side: {key: value[key] for key in ("eligible", "position", "expected_index", "predicted_index", "integer_error")}
+                    for side, value in record.get("local_boundaries", {}).items()
+                })
             else:
-                print("Saved strategy:", record["global"].get("strategy", "legacy or unavailable"))
+                print(f"Saved: local correct={record.get('local_correct')}, geometry correct={record.get('local_geometry_correct')}, "
+                      f"local accepted={record.get('local_accepted')}; global correct={global_record.get('correct')}, "
+                      f"global accepted={global_record.get('accepted')}")
+                joint = global_record.get("joint_boundary")
+                if joint is not None:
+                    candidate = joint.get("candidate") or {}
+                    print("Saved strategy: joint_boundary; candidate dimensions:",
+                          (candidate.get("rows"), candidate.get("columns")),
+                          "; Saved accepted dimensions:", joint.get("accepted_dimensions"),
+                          "; score:", candidate.get("score"), "; ambiguity margin:", joint.get("score_margin"))
+                    print("Saved physical sides:", {
+                        side: {"confirmed": value.get("confirmed"), "state": value.get("state"),
+                               "position": value.get("physical_position")}
+                        for side, value in (joint.get("sides") or {}).items()
+                    }, "; physical errors:", {
+                        side: value.get("error_px")
+                        for side, value in (global_record.get("physical_boundaries") or {}).items()
+                    }, "; rejection reasons:", global_record.get("reasons"))
+                    if self.detailed:
+                        print("Saved reconstruction details:", joint)
+                else:
+                    print("Saved strategy:", global_record.get("strategy", "legacy or unavailable"))
             errors = [f"{kind} {axis}={record[f'{kind}_error_{axis}']:.2f} px"
                       for kind in ("pitch", "alignment") for axis in ("x", "y")
                       if isinstance(record.get(f"{kind}_error_{axis}"), (int, float))]
@@ -239,6 +254,9 @@ class DiagnosticGallery:
             if sample_id not in self.figures:
                 self._prepare()
                 self.figures[sample_id] = plot_sample(self.model, self.dataset.load_sample(self.indices[sample_id]), device=self.device)
-                overlay_saved_global(self.figures[sample_id].axes[0], record["global"])
+                if global_record is not None:
+                    overlay_saved_global(self.figures[sample_id].axes[0], global_record)
+                else:
+                    overlay_saved_local_boundaries(self.figures[sample_id].axes[0], record.get("local_boundaries", {}))
                 plt.close(self.figures[sample_id])
             display(self.figures[sample_id])

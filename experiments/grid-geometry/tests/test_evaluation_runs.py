@@ -530,3 +530,30 @@ def test_direct_local_run_reuse_and_saved_inspection(inspectable_evaluation, mon
     with pytest.raises(ValueError, match="incompatible"):
         evaluation_runs.evaluate_run(run, **{**kwargs, "global_strategy": "d7.5"})
     assert calls == ["test"]
+
+
+def test_fresh_observations_can_follow_matching_global_report(evaluation_run, tmp_path, monkeypatch):
+    from grid_geometry.evaluation import global_evaluate
+
+    run, calls = evaluation_run
+    run.training_dataset_identity = "training identity"
+    destination = tmp_path / "combined"
+    (destination / "global").mkdir(parents=True)
+    settings = {
+        "checkpoint": str(run.best_path),
+        "checkpoint_sha256": evaluation_runs.file_hash(run.best_path),
+        "dataset_root": str(run.dataset_root),
+        "training_dataset_identity": run.training_dataset_identity,
+    }
+    monkeypatch.setattr(global_evaluate, "load_saved_global_evaluation", lambda root: {"settings": settings})
+    settings["dataset_root"] = str(tmp_path / "different")
+    with pytest.raises(ValueError, match="different inputs"):
+        evaluation_runs.evaluate_run(run, device="cpu", evaluation_root=destination, fresh=True)
+    assert calls == []
+    settings["dataset_root"] = str(run.dataset_root)
+    evaluation_runs.evaluate_run(run, device="cpu", evaluation_root=destination, fresh=True)
+    assert calls == ["val", "test"]
+    assert (destination / "global").is_dir()
+    with pytest.raises(FileExistsError):
+        evaluation_runs.evaluate_run(run, device="cpu", evaluation_root=destination, fresh=True)
+    assert calls == ["val", "test"]
