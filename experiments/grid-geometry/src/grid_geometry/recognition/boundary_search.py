@@ -4,7 +4,7 @@ Search only expected sides. Each initial tile/side chain contributes at most
 one recovered measurement, and retries never create new search chains. Keep
 all unique observations for later lattice consensus and coverage accounting.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from numbers import Real
 
@@ -156,6 +156,53 @@ def _extends_known_region(previous, candidate, movement):
     return new[axis + 2] > old[axis + 2] + 1e-9
 
 
+def _infer_observation(tile, predict, input_representation):
+    fields = input_array = None
+    if tile.known_mask.any():
+        prediction = predict(np.asarray(tile.image))
+        fields, input_array = prediction if isinstance(prediction, tuple) else (prediction, None)
+        fields = _fields(fields)
+        width, height = tile.image.size
+        if fields.shape[1:] != (height, width):
+            raise ValueError("prediction shape must match model canvas")
+    return BoundarySearchObservation(
+        prepared=tile,
+        full_fields=fields,
+        input_array=input_array,
+        input_representation=input_representation,
+    )
+
+
+def extend_boundary_observations(search, tiles, predict, *, input_representation=None):
+    """Append coverage-only tiles, retaining search chains and initial indices.
+
+    Reuse the same geometric cache contract as directed search. Additional
+    observations do not initiate searches or contribute boundary votes.
+    Counts describe calls to the supplied predictor (which may itself cache).
+    """
+    observations = list(search.observations)
+    cache = {_key(observation.prepared) for observation in observations}
+    calls = reused = 0
+    for tile in tiles:
+        key = _key(tile)
+        if key in cache:
+            reused += 1
+            continue
+        if not tile.known_mask.any():
+            continue
+        observation = _infer_observation(tile, predict, input_representation)
+        observations.append(observation)
+        cache.add(key)
+        calls += 1
+    return replace(
+        search,
+        observations=tuple(observations),
+        model_calls=search.model_calls + calls,
+        additional_model_calls=search.additional_model_calls + calls,
+        reused_observations=search.reused_observations + reused,
+    )
+
+
 def search_boundaries(
     image,
     plan: BoundaryTilePlan,
@@ -206,22 +253,10 @@ def search_boundaries(
         if key in cache:
             reused += 1
             return cache[key]
-        fields = input_array = None
-        if tile.known_mask.any():
-            prediction = predict(np.asarray(tile.image))
-            fields, input_array = prediction if isinstance(prediction, tuple) else (prediction, None)
-            fields = _fields(fields)
-            width, height = tile.image.size
-            if fields.shape[1:] != (height, width):
-                raise ValueError("prediction shape must match model canvas")
-            model_calls += 1
+        observation = _infer_observation(tile, predict, input_representation)
+        model_calls += int(observation.full_fields is not None)
         index = len(observations)
-        observations.append(BoundarySearchObservation(
-            prepared=tile,
-            full_fields=fields,
-            input_array=input_array,
-            input_representation=input_representation,
-        ))
+        observations.append(observation)
         cache[key] = index
         return index
 

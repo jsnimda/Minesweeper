@@ -1,0 +1,188 @@
+"""Compose the real boundary-first stages with deterministic target fields."""
+import numpy as np
+from PIL import Image
+import pytest
+
+from grid_geometry.dataset.targets import PhaseGeometry, phase_targets
+from grid_geometry.recognition import boundary_recognition
+from grid_geometry.recognition.adaptive_search import SearchSettings
+from grid_geometry.recognition.boundary_recognition import recognize_boundary_adaptive
+from grid_geometry.recognition.boundary_search import (
+    BoundarySearchObservation,
+    BoundarySearchResult,
+    extend_boundary_observations,
+)
+from grid_geometry.recognition.observation_planning import prepare_observations
+
+
+def _image():
+    # Encode source coordinates so the oracle can derive each crop transform
+    # from RGB alone. Blue distinguishes real pixels from off-source padding.
+    y, x = np.indices((256, 256), dtype=np.uint8)
+    return Image.fromarray(np.stack((x, y, np.full_like(x, 255)), axis=-1))
+
+
+def _oracle(geometry, *, omit_boundaries=False):
+    calls = []
+
+    def predict(canvas):
+        calls.append(canvas.copy())
+        known = canvas[:, :, 2] == 255
+        ys, xs = np.nonzero(known)
+        if not len(xs):
+            return np.zeros((9, *known.shape), dtype=np.float32)
+        x, y = int(xs[0]), int(ys[0])
+        left = int(canvas[y, x, 0]) - x
+        top = int(canvas[y, x, 1]) - y
+        local = geometry.transformed(1, 1, -left, -top)
+        fields, phase_mask, _ = phase_targets(
+            (canvas.shape[1], canvas.shape[0]), local, known_mask=known,
+        )
+        fields[:4, ~phase_mask] = 0
+        if omit_boundaries:
+            fields[5:] = 0
+        return fields
+
+    return predict, calls
+
+
+SETTINGS = SearchSettings(input_size=(144, 144), max_trials=1)
+
+
+@pytest.mark.parametrize("reuse", [True, False])
+def test_single_tile_full_pipeline_and_preliminary_reuse(reuse):
+    box = (80, 80, 176, 176)
+    geometry = PhaseGeometry(80, 80, 12, 12, box)
+    predict, calls = _oracle(geometry)
+    result = recognize_boundary_adaptive(
+        _image(), box, 24, predict,
+        search_settings=SETTINGS, reuse_preliminary=reuse,
+    )
+    assert result.accepted, result.reasons
+    assert result.plan.prepared.layout == (1, 1)
+    assert result.selected_scale == 1.0
+    assert result.accepted_geometry is result.candidate_geometry
+    assert (result.candidate_geometry.columns, result.candidate_geometry.rows) == (8, 8)
+    assert result.physical_box == pytest.approx(box, abs=0.1)
+    assert result.candidate_geometry.x_edges[[0, -1]] == pytest.approx((80, 176), abs=0.5)
+    assert result.candidate_geometry.y_edges[[0, -1]] == pytest.approx((80, 176), abs=0.5)
+    assert result.validation.consensus.total_disagreement == 0
+    assert result.validation.occupancy.coverage == pytest.approx(1)
+    assert result.final_lattice.pitch_x == pytest.approx(12, abs=0.1)
+    assert result.final_lattice.pitch_y == pytest.approx(12, abs=0.1)
+    assert result.reused_predictions == int(reuse)
+    assert result.final_model_calls == int(not reuse)
+    assert result.coverage_model_calls == 0
+    assert result.total_model_calls == len(calls) == 1 + int(not reuse)
+
+
+@pytest.mark.parametrize("repair", [True, False])
+def test_multitile_outward_search_and_corner_coverage(monkeypatch, repair):
+    box = (32, 40, 224, 208)
+    geometry = PhaseGeometry(32, 40, 12, 12, box)
+    predict, calls = _oracle(geometry)
+    if not repair:
+        monkeypatch.setattr(
+            boundary_recognition, "extend_boundary_observations",
+            lambda search, *args, **kwargs: search,
+        )
+    # The initial 15% margin cannot reach the true top or left boundary.
+    # Independent outward searches leave a corner hole in the fused raster.
+    result = recognize_boundary_adaptive(
+        _image(), (68, 76, 224, 208), 0, predict,
+        search_settings=SETTINGS,
+    )
+    assert result.accepted == repair, result.reasons
+    assert result.plan.prepared.layout == (2, 2)
+    assert result.physical_box == pytest.approx(box, abs=0.1)
+    assert (result.candidate_geometry.columns, result.candidate_geometry.rows) == (16, 14)
+    assert result.validation.consensus.total_disagreement == 0
+    if repair:
+        assert result.accepted_geometry is result.candidate_geometry
+        assert result.validation.occupancy.coverage == pytest.approx(1)
+        assert result.coverage_model_calls > 0
+        assert len(result.boundary_search.observations) > len(result.lattice_evidence.observations)
+    else:
+        assert result.accepted_geometry is None
+        assert "insufficient_coverage" in result.reasons
+        assert result.validation.occupancy.coverage < 1
+        assert result.coverage_model_calls == 0
+    assert len(result.boundary_search.chains) == 8
+    assert result.total_model_calls == len(calls)
+    assert any(len(chain.attempts) > 1 for chain in result.boundary_search.chains)
+
+
+def test_unresolved_preliminary_does_not_plan_final_tiles(monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("final planning must not run after failed preliminary search")
+
+    monkeypatch.setattr(boundary_recognition, "prepare_boundary_observations", unexpected)
+    result = recognize_boundary_adaptive(
+        _image(), (80, 80, 176, 176), 0,
+        lambda canvas: np.zeros((9, *canvas.shape[:2]), dtype=np.float32),
+        search_settings=SETTINGS,
+    )
+    assert result.status == "search_unresolved"
+    assert result.plan is None
+    assert result.accepted_geometry is None
+    assert result.total_model_calls == 1
+
+
+def test_missing_final_lattice_does_not_fall_back_to_preliminary():
+    box = (80, 80, 176, 176)
+    oracle, calls = _oracle(PhaseGeometry(80, 80, 12, 12, box))
+    count = 0
+
+    def predict(canvas):
+        nonlocal count
+        count += 1
+        if count == 1:
+            return oracle(canvas)
+        return np.zeros((9, *canvas.shape[:2]), dtype=np.float32)
+
+    result = recognize_boundary_adaptive(
+        _image(), box, 24, predict, search_settings=SETTINGS, reuse_preliminary=False,
+    )
+    assert result.search.lattice is not None
+    assert result.status == "no_final_lattice"
+    assert result.final_lattice is None
+    assert result.reasons == ("missing_lattice",)
+    assert result.accepted_geometry is None
+    assert result.total_model_calls == count
+
+
+def test_missing_boundary_is_not_invented_from_occupancy():
+    box = (80, 80, 176, 176)
+    predict, calls = _oracle(PhaseGeometry(80, 80, 12, 12, box), omit_boundaries=True)
+    result = recognize_boundary_adaptive(
+        _image(), box, 24, predict, search_settings=SETTINGS,
+    )
+    assert result.status == "rejected"
+    assert result.final_lattice is not None
+    assert result.candidate_geometry is None
+    assert result.accepted_geometry is None
+    assert "missing_left_boundary" in result.reasons
+    assert result.total_model_calls == len(calls)
+
+
+def test_coverage_extension_reuses_geometric_observations():
+    image = _image()
+    first = prepare_observations(image, (20, 20, 60, 60), tile_size=(40, 40)).tiles[0]
+    extra = prepare_observations(image, (40, 40, 80, 80), tile_size=(40, 40)).tiles[0]
+    empty = prepare_observations(image, (-80, -80, -40, -40), tile_size=(40, 40)).tiles[0]
+    fields = np.zeros((9, 40, 40), dtype=np.float32)
+    search = BoundarySearchResult((BoundarySearchObservation(first, fields),), (), (0,), 1, 0, 0)
+    calls = []
+
+    def predict(canvas):
+        calls.append(canvas)
+        return fields
+
+    result = extend_boundary_observations(search, (first, extra, extra, empty), predict)
+    assert len(calls) == 1
+    assert len(result.observations) == 2
+    assert result.initial_indices == search.initial_indices
+    assert result.chains == search.chains
+    assert result.model_calls == 2
+    assert result.additional_model_calls == 1
+    assert result.reused_observations == 2
