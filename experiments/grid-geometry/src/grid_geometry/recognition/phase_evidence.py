@@ -1,0 +1,82 @@
+"""Compact, mask-aware phase evidence from activated batched predictions.
+
+Keep the original input-canvas coordinates: sample i is at i + 0.5.
+Unknown or unsupported samples have zero support. Alignment into a shared
+raster is a separate operation and uses each prepared tile's transform.
+"""
+from dataclasses import dataclass
+import math
+
+import numpy as np
+import torch
+
+from ..representation import CHANNEL_COUNT
+
+
+@dataclass(frozen=True)
+class PhaseProjection:
+    x: np.ndarray
+    x_support: np.ndarray
+    y: np.ndarray
+    y_support: np.ndarray
+
+
+@dataclass(frozen=True)
+class CompactPrediction:
+    phase: PhaseProjection
+    occupancy_boundary: np.ndarray  # Occupancy, left, right, top, bottom.
+
+
+def project_phase_batch(fields, known_masks, *, occupancy_threshold=0.5):
+    """Return packed real-valued X and Y projections on the input device.
+
+    Inputs are finite activated (B, 9, H, W) fields and boolean (B, H, W)
+    known masks on the same device. The outputs have shapes (B, 3, W) and
+    (B, 3, H), with rows real, imaginary and support. This uses the same
+    occupancy and magnitude weighting as decoder.directional_signal, without
+    needing complex tensor operations on the accelerator or a host sync.
+    """
+    if (fields.ndim != 4 or fields.shape[1] != CHANNEL_COUNT
+            or min(fields.shape) < 1 or not fields.is_floating_point()):
+        raise ValueError("expected floating fields of shape (B, 9, H, W)")
+    if (known_masks.shape != (fields.shape[0], *fields.shape[2:])
+            or known_masks.dtype != torch.bool or known_masks.device != fields.device):
+        raise ValueError("expected matching boolean known masks on the fields device")
+    if not math.isfinite(occupancy_threshold) or not 0 <= occupancy_threshold <= 1:
+        raise ValueError("invalid occupancy threshold")
+
+    # Match the existing float32 NumPy projection, even for lower precision
+    # model outputs. Do not materialize any dense complex arrays.
+    values = fields[:, :5].float()
+    occupancy = values[:, 4]
+    occupancy = torch.where(known_masks & (occupancy >= occupancy_threshold), occupancy, 0.0)
+    projections = []
+    for first, dimension in ((0, 1), (2, 2)):
+        real = values[:, first]
+        imaginary = values[:, first + 1]
+        magnitude = torch.sqrt(real.square() + imaginary.square())
+        weights = occupancy * magnitude
+        support = weights.sum(dim=dimension)
+        denominator = support.clamp_min(1e-12)
+        projected_real = (real * weights).sum(dim=dimension) / denominator
+        projected_imaginary = (imaginary * weights).sum(dim=dimension) / denominator
+        projections.append(torch.stack((projected_real, projected_imaginary, support), dim=1))
+    return projections[0], projections[1]
+
+
+def phase_projections_to_cpu(x, y):
+    """Transfer only compact phase vectors, preserving batch order and zeros."""
+    if (x.ndim != 3 or y.ndim != 3 or x.shape[1] != 3 or y.shape[1] != 3
+            or x.shape[0] != y.shape[0]):
+        raise ValueError("expected matching packed phase projection batches")
+    x = x.detach().cpu().numpy()
+    y = y.detach().cpu().numpy()
+    return tuple(
+        PhaseProjection(
+            x=x_values[0] + 1j * x_values[1],
+            x_support=x_values[2],
+            y=y_values[0] + 1j * y_values[1],
+            y_support=y_values[2],
+        )
+        for x_values, y_values in zip(x, y)
+    )

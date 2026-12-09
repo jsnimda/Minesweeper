@@ -22,6 +22,7 @@ from ..recognition.boundary_recognition import recognize_boundary_adaptive
 from ..recognition.boundary_snap import snap_boundary
 from ..recognition.boundary_validation import BoundaryAcceptanceSettings
 from ..recognition.observation_planning import known_rectangle
+from ..recognition.phase_evidence import CompactPrediction, phase_projections_to_cpu, project_phase_batch
 from ..training.device import select_device
 from .runs import file_hash, read_completed, recognition_fingerprint
 
@@ -337,6 +338,23 @@ class ModelPredictor:
 
     def predict_batch(self, canvases):
         """Bound memory by batch size; return fields in input order."""
+        return self._predict_batches(canvases)
+
+    def predict_batch_compact(self, canvases, known_masks):
+        """Project phase on device and transfer only compact phase evidence.
+
+        This opt-in path is for the global phase decoder. Existing callers
+        still receive all nine fields from predict_batch. Dense phase maps
+        are not retained by this path; a dense fallback would need inference.
+        """
+        if len(known_masks) != len(canvases):
+            raise ValueError("expected one known mask per canvas")
+        for canvas, mask in zip(canvases, known_masks):
+            if np.shape(mask) != np.shape(canvas)[:2] or np.asarray(mask).dtype != np.bool_:
+                raise ValueError("expected a boolean known mask matching each canvas")
+        return self._predict_batches(canvases, known_masks=known_masks)
+
+    def _predict_batches(self, canvases, *, known_masks=None):
         outputs = []
         for first in range(0, len(canvases), self.batch_size):
             start = perf_counter()
@@ -347,8 +365,18 @@ class ModelPredictor:
                 logits = self.model(tensor)
                 if not torch.isfinite(logits).all():
                     raise FloatingPointError("nonfinite global model prediction")
-                fields = phase_predictions(logits).cpu().numpy()
-            outputs.extend(fields)
+                fields = phase_predictions(logits)
+                if known_masks is None:
+                    outputs.extend(fields.cpu().numpy())
+                else:
+                    masks = torch.from_numpy(np.stack(known_masks[first:first + len(images)])).to(self.device)
+                    x, y = project_phase_batch(fields, masks)
+                    phase = phase_projections_to_cpu(x, y)
+                    occupancy_boundary = fields[:, 4:].contiguous().cpu().numpy()
+                    outputs.extend(
+                        CompactPrediction(phase=projection, occupancy_boundary=values)
+                        for projection, values in zip(phase, occupancy_boundary)
+                    )
             self.inference_ms += (perf_counter() - start) * 1000
             self.calls += len(images)
             self.forward_passes += 1

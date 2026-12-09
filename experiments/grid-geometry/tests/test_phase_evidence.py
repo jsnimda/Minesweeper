@@ -1,0 +1,92 @@
+import numpy as np
+import pytest
+import torch
+
+from grid_geometry.evaluation.global_evaluate import ModelPredictor
+from grid_geometry.recognition.decoder import directional_signal
+from grid_geometry.recognition.phase_evidence import phase_projections_to_cpu, project_phase_batch
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda", "mps"])
+def test_batch_projection_matches_legacy_known_crop(device):
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    if device == "mps" and not torch.backends.mps.is_available():
+        pytest.skip("MPS unavailable")
+    rng = np.random.default_rng(42)
+    fields = rng.uniform(-1, 1, size=(3, 9, 19, 31)).astype(np.float32)
+    fields[:, 4:] = (fields[:, 4:] + 1) / 2
+    masks = np.zeros((3, 19, 31), dtype=bool)
+    masks[0, 2:17, 4:29] = True
+    masks[1] = True
+    # The third tile is entirely unknown, even with confident predictions.
+    x, y = project_phase_batch(torch.from_numpy(fields).to(device), torch.from_numpy(masks).to(device))
+    assert x.shape == (3, 3, 31) and y.shape == (3, 3, 19)
+    assert x.device.type == y.device.type == device
+    actual = phase_projections_to_cpu(x, y)
+    for index, (x0, y0, x1, y1) in enumerate(((4, 2, 29, 17), (0, 0, 31, 19))):
+        crop = fields[index, :, y0:y1, x0:x1]
+        for axis, lo, hi in (("x", x0, x1), ("y", y0, y1)):
+            expected, support = directional_signal(crop, axis)
+            signal = getattr(actual[index], axis)
+            weight = getattr(actual[index], f"{axis}_support")
+            np.testing.assert_allclose(signal[lo:hi], expected, rtol=2e-5, atol=2e-6)
+            np.testing.assert_allclose(weight[lo:hi], support, rtol=2e-5, atol=2e-6)
+            assert not signal[:lo].any() and not signal[hi:].any()
+            assert not weight[:lo].any() and not weight[hi:].any()
+    assert not actual[2].x.any() and not actual[2].y.any()
+    assert not actual[2].x_support.any() and not actual[2].y_support.any()
+
+
+def test_projection_preserves_phase_coordinates_and_occupancy_threshold():
+    fields = torch.zeros((1, 9, 7, 13))
+    phase = 2 * torch.pi * (torch.arange(13) + 0.5) / 8
+    fields[0, 0] = phase.cos()
+    fields[0, 1] = phase.sin()
+    fields[0, 2] = 1
+    fields[0, 4] = 0.49
+    fields[0, 4, 2:5, 4:11] = 0.5
+    masks = torch.ones((1, 7, 13), dtype=torch.bool)
+    (projection,) = phase_projections_to_cpu(*project_phase_batch(fields, masks))
+    np.testing.assert_allclose(projection.x[4:11], np.exp(1j * phase[4:11].numpy()), atol=1e-6)
+    np.testing.assert_allclose(projection.x_support[4:11], 1.5, atol=1e-6)
+    np.testing.assert_allclose(projection.y_support[2:5], 3.5, atol=1e-6)
+    assert not projection.x[:4].any() and not projection.x[11:].any()
+    assert not projection.y[:2].any() and not projection.y[5:].any()
+
+
+def test_projection_rejects_invalid_mask_and_threshold():
+    fields = torch.zeros((2, 9, 7, 13))
+    masks = torch.ones((2, 7, 13), dtype=torch.bool)
+    with pytest.raises(ValueError, match="known masks"):
+        project_phase_batch(fields, masks.float())
+    with pytest.raises(ValueError, match="known masks"):
+        project_phase_batch(fields, masks[:, :, :-1])
+    with pytest.raises(ValueError, match="threshold"):
+        project_phase_batch(fields, masks, occupancy_threshold=float("nan"))
+
+
+def test_compact_predictor_matches_dense_output_and_batch_order():
+    class Model(torch.nn.Module):
+        def forward(self, tensor):
+            return tensor[:, :1].expand(-1, 9, -1, -1)
+
+    images = [np.full((16, 24, 3), i * 50, dtype=np.uint8) for i in range(5)]
+    masks = [np.ones((16, 24), dtype=bool) for _ in images]
+    masks[3][:, :4] = False
+    dense = ModelPredictor(Model(), torch.device("cpu"), batch_size=2).predict_batch(images)
+    predictor = ModelPredictor(Model(), torch.device("cpu"), batch_size=2)
+    compact = predictor.predict_batch_compact(images, masks)
+    assert len(compact) == 5
+    assert predictor.calls == 5 and predictor.forward_passes == 3
+    for index, result in enumerate(compact):
+        np.testing.assert_array_equal(result.occupancy_boundary, dense[index][4:])
+        expected = dense[index].copy()
+        expected[4, ~masks[index]] = 0
+        for axis in ("x", "y"):
+            signal, support = directional_signal(expected, axis)
+            np.testing.assert_allclose(getattr(result.phase, axis), signal, atol=1e-6)
+            np.testing.assert_allclose(getattr(result.phase, f"{axis}_support"), support, atol=1e-5)
+    with pytest.raises(ValueError, match="one known mask"):
+        predictor.predict_batch_compact(images, masks[:-1])
+    assert predictor.calls == 5
