@@ -26,10 +26,17 @@ class GlobalSettings:
     strategy: str = 'd7.5'
     rectangular: 'RectangularSettings' = field(default_factory=lambda: RectangularSettings())
     boundary: 'BoundarySettings' = field(default_factory=lambda: BoundarySettings())
+    joint: object = None
 
     def __post_init__(self):
-        if self.strategy not in ('d7.5', 'd7.6', 'boundary_aware'):
+        if self.strategy not in ('d7.5', 'd7.6', 'boundary_aware', 'joint_boundary'):
             raise ValueError('unknown global recognition strategy')
+        if self.strategy == 'joint_boundary':
+            from .joint_boundary import ReconstructionSettings
+            if self.joint is None:
+                object.__setattr__(self, 'joint', ReconstructionSettings())
+            elif not isinstance(self.joint, ReconstructionSettings):
+                raise ValueError('joint must be ReconstructionSettings')
 
 
 @dataclass(frozen=True)
@@ -353,15 +360,24 @@ def _recognize_baseline(observations, shape, settings, occupancy, weights):
 
 def recognize_global(observations, shape, settings=GlobalSettings()):
     """Fuse all probability channels while retaining occupancy-only decisions."""
-    if settings.strategy not in ("d7.5", "d7.6", "boundary_aware"):
+    if settings.strategy not in ("d7.5", "d7.6", "boundary_aware", "joint_boundary"):
         raise ValueError("unknown global recognition strategy")
-    if settings.strategy in ("d7.6", "boundary_aware") and (len(shape) != 2 or any(type(n) is not int or n <= 0 for n in shape)):
+    if settings.strategy in ("d7.6", "boundary_aware", "joint_boundary") and (len(shape) != 2 or any(type(n) is not int or n <= 0 for n in shape)):
         raise ValueError("experimental fusion shape must contain two positive integer dimensions")
     retain = settings.strategy in ("d7.6", "boundary_aware") and settings.rectangular.retain_fusion_diagnostics
     fused = fuse_occupancy(observations, shape, retain_diagnostics=retain)
     probabilities, weights = fused[:2]
     occupancy = probabilities[0]
-    if settings.strategy == "d7.5":
+    if settings.strategy == "joint_boundary":
+        from .joint_validation import recognize_joint
+        try:
+            lattice = consensus(observations)
+        except (ValueError, OverflowError, FloatingPointError) as exc:
+            result = GlobalResult(None, None, False, (f"invalid lattice evidence: {exc}",), occupancy, weights,
+                                  strategy="joint_boundary")
+        else:
+            result = recognize_joint(observations, shape, settings, probabilities, weights, lattice)
+    elif settings.strategy == "d7.5":
         result = _recognize_baseline(observations, shape, settings, occupancy, weights)
     else:
         try:

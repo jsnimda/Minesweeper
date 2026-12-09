@@ -51,6 +51,7 @@ class AdaptiveResult:
     final_preparation_ms: float = 0.
     final_observation_ms: float = 0.
     global_ms: float = 0.
+    physical_sides: dict = field(default_factory=dict)
 
     @property
     def actual_scale(self):
@@ -73,6 +74,21 @@ def _screen_lattice(lattice, transform, crop):
     return SourceLattice(lattice.origin_x / transform.scale_x + crop[0],
                          lattice.origin_y / transform.scale_y + crop[1],
                          lattice.pitch_x / transform.scale_x, lattice.pitch_y / transform.scale_y)
+
+
+
+def _screen_physical_sides(boundaries, transform, crop):
+    """Translate joint side measurements from scaled crop to source coordinates."""
+    result = {}
+    for side, evidence in boundaries.items():
+        value = evidence.get("physical_position")
+        scale, offset = ((transform.scale_x, crop[0]) if side in ("left", "right")
+                         else (transform.scale_y, crop[1]))
+        result[side] = {
+            **evidence,
+            "physical_position": None if value is None else value / scale + offset,
+        }
+    return result
 
 
 def recognize_adaptive(image, detection_box, initial_padding, predict, *,
@@ -136,7 +152,9 @@ def recognize_adaptive(image, detection_box, initial_padding, predict, *,
     lattice = _screen_lattice(result.lattice, plan.transform, crop)
     status = ('accepted' if result.accepted else 'no_final_lattice' if result.lattice is None
               else 'rejected')
+    physical_sides = (_screen_physical_sides(result.boundaries, plan.transform, crop)
+                      if result.strategy == "joint_boundary" else {})
     return AdaptiveResult(status, search, search.selected_scale, crop, (px, py), plan,
                           tuple(observations), tuple(sources), model_calls, reused, result,
                           candidate, accepted, lattice, result.reasons, search_ms, preparation_ms,
-                          observation_ms, global_ms)
+                          observation_ms, global_ms, physical_sides)
