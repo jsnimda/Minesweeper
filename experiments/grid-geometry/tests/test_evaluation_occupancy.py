@@ -1,6 +1,9 @@
+from contextlib import nullcontext
+
 import numpy as np
 import pytest
 import torch
+import tqdm.auto
 
 from grid_geometry.dataset.targets import CRITICAL_REGION_DEFINITION
 from grid_geometry.evaluation import evaluate as module
@@ -8,13 +11,14 @@ from grid_geometry.evaluation.reporting import target_prediction_summary
 from grid_geometry.training.train import checkpoint_occupancy_objective
 
 
+@pytest.mark.parametrize("progress", [True, False])
 @pytest.mark.parametrize("objective", ["masked_bce", "balanced_bce"])
 @pytest.mark.parametrize("device", [
     "cpu",
     pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable")),
     pytest.param("mps", marks=pytest.mark.skipif(not torch.backends.mps.is_available(), reason="MPS unavailable")),
 ])
-def test_evaluate_forwards_critical_mask_and_resolves_loss(monkeypatch, objective, device):
+def test_evaluate_forwards_critical_mask_and_resolves_loss(monkeypatch, objective, device, progress):
     class Sample:
         image = torch.zeros(3, 1, 2)
         targets = torch.zeros(9, 1, 2)
@@ -77,7 +81,15 @@ def test_evaluate_forwards_critical_mask_and_resolves_loss(monkeypatch, objectiv
     def forbidden(*args, **kwargs):
         raise AssertionError("local evaluation must not reconstruct a global rectangle")
     monkeypatch.setattr(module, "global_record", forbidden)
-    report = module.evaluate("checkpoint", "dataset", device=device)
+    progress_calls = []
+
+    def observation_progress(indices, *, desc, unit, disable):
+        progress_calls.append((list(indices), desc, unit, disable))
+        return nullcontext(indices)
+
+    monkeypatch.setattr(tqdm.auto, "tqdm", observation_progress)
+    report = module.evaluate("checkpoint", "dataset", device=device, progress=progress)
+    assert progress_calls == [([0], "val observations", "observation", not progress)]
     assert metric_devices == [device]
     assert "global_geometry_single_crop" not in report
     assert "local_boundaries" in report and "local_boundaries" in report["records"][0]

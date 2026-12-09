@@ -96,7 +96,7 @@ def require_evaluation_identity(settings, checkpoint, dataset_root, training_ide
         raise ValueError("Evaluation siblings use different inputs; choose a different evaluation name")
 
 
-def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, checkpoint_path=None, splits=("val", "test"), fresh=False, global_strategy="d7.5"):
+def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, checkpoint_path=None, splits=("val", "test"), fresh=False, global_strategy="d7.5", progress=True):
     """Evaluate or reuse splits; None selects direct local boundary evaluation.
 
     The legacy strategy argument remains supported until notebook migration.
@@ -167,7 +167,8 @@ def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, chec
             report = evaluate(best_path, saved_root, split=split, device=device,
                               limit=limit, seed=seed,
                               output=destination / "report.json", global_geometry=global_geometry,
-                              global_strategy=global_strategy if global_geometry else "d7.5")
+                              global_strategy=global_strategy if global_geometry else "d7.5",
+                              progress=progress)
             metadata = {"settings": expected, "report_sha256": file_hash(destination / "report.json")}
             performance_path = destination / "report.performance.json"
             if performance_path.is_file():

@@ -535,7 +535,9 @@ def performance_record(started, durations, sample_count):
     }
 
 
-def evaluate(checkpoint, dataset_root, split='val', device='auto', limit=None, seed=42, output=None, global_geometry=False, global_strategy='d7.5'):
+def evaluate(checkpoint, dataset_root, split='val', device='auto', limit=None, seed=42, output=None, global_geometry=False, global_strategy='d7.5', *, progress=True):
+    from tqdm.auto import tqdm
+
     started = time.perf_counter()
     durations = {name: 0.0 for name in (
         "preparation", "sample_loading", "inference", "target_metrics",
@@ -555,8 +557,8 @@ def evaluate(checkpoint, dataset_root, split='val', device='auto', limit=None, s
     metrics = TargetMetrics(state['config']['occupancy_weight'], state['config']['boundary_weight'],
                             occupancy_objective=objective); records = []
     durations["preparation"] += time.perf_counter() - started
-    with torch.inference_mode():
-        for index in indices:
+    with tqdm(indices, desc=f"{split} observations", unit="observation", disable=not progress) as observations, torch.inference_mode():
+        for index in observations:
             mark = time.perf_counter()
             s = dataset.load_sample(int(index))
             durations["sample_loading"] += time.perf_counter() - mark
