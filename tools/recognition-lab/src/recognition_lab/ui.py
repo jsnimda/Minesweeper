@@ -17,11 +17,12 @@ from .explorer import explorer_items
 from .viewer_selection import hit_detection, image_point, selection_region
 from .observation_view import mask_image
 from .phase_panel import PhasePanel
+from .boundary_panel import BoundaryPanel
 from .dense_inspection import (DenseRequest, predict_dense, unavailable_reason, channel_image,
                                prediction_overview, overview_size, OVERVIEW_MODE, CHANNEL_MODES, PREDICTION_MODES,
                                PHASE_LEGEND, PROBABILITY_LEGEND)
 from .inspector import inspector_sections, property_report
-from .rendering import draw, draw_selection, RecognitionStyle
+from .rendering import draw, draw_selection, draw_boundary_diagnostics, RecognitionStyle
 from .viewer import ImageViewer, surface_pixmap
 from .preferences import DEFAULTS, PreferencesDialog
 from .appearance import apply_appearance
@@ -376,6 +377,9 @@ class MainWindow(QMainWindow):
         diagnostic_tabs.addTab(self.diagnostics, 'Diagnostics'); diagnostic_tabs.addTab(self.performance, 'Performance')
         self.phase_panel = PhasePanel()
         diagnostic_tabs.addTab(self.phase_panel, 'Phase / FFT')
+        self.boundary_panel = BoundaryPanel()
+        self.boundary_panel.overlay_changed.connect(self.redraw)
+        diagnostic_tabs.addTab(self.boundary_panel, 'Boundaries')
         log_panel = QWidget(); log_layout = QVBoxLayout(log_panel)
         self.log_view = QTextEdit(); self.log_view.setReadOnly(True)
         log_layout.addWidget(self.log_view)
@@ -803,12 +807,14 @@ class MainWindow(QMainWindow):
                                   CONFIDENCE_LEGEND if cell_mode == 'Confidence' else 'Cell visualization off'))
         cell_opacity = self.cell_opacity.value() / 100
         if self._view_kind == 'source':
+            boundary_overlay = self.boundary_panel.overlay_for(self.recognition.snapshot, self.recognition.selected)
             def visualize(canvas, magnification, dpr):
                 if cell_result is not None:
                     tr = self.canvas.transform
                     viewport = (*tr.to_image(0, 0), *tr.to_image(self.canvas.width(), self.canvas.height()))
                     draw_cells(canvas, cell_result.board, cell_mode, cell_opacity, magnification, viewport)
                 draw(canvas, result, layers, style, magnification, dpr)
+                draw_boundary_diagnostics(canvas, boundary_overlay, style, magnification, dpr)
                 draw_selection(canvas, bounds, magnification, dpr, style.opacity)
                 draw_cell_outline(canvas, selected_bounds(cell_result.board if cell_result else None, cell_selection, 'Source image'), magnification, dpr)
             self.canvas.set_visualization(visualize)
@@ -1367,6 +1373,7 @@ class MainWindow(QMainWindow):
 
     def show_diagnostics(self):
         self.phase_panel.set_context(self.recognition.snapshot, self.recognition.selected)
+        self.boundary_panel.set_context(self.recognition.snapshot, self.recognition.selected)
         self.update_inspector()
         self.cell_inspector.set_selection(self.recognition.cell_result, self.recognition.selected_cell)
         self.cell_status.setText(self.recognition.cell_status)

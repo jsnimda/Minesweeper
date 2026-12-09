@@ -157,3 +157,27 @@ def draw_selection(canvas, bounds, magnification, dpr, opacity):
         paint = skia.Paint(Color=color, StrokeWidth=width, AntiAlias=True)
         for segment in segments:
             canvas.drawLine(*segment, paint)
+
+
+def draw_boundary_diagnostics(canvas, overlay, style, magnification, dpr):
+    """Optional source-view-only diagnostic reference lines, never desktop output."""
+    if overlay is None or style.opacity <= 0:
+        return
+    width = style.dimension(2*dpr if style.mode == 'screen' else 2, magnification)
+    colors = {'stored_peak': 0xff39ad79, 'diagnostic_peak': 0xffb778dc,
+              'vote': 0xffe49a43, 'consensus': 0xff38d9ed}
+    for bounds, selected in overlay.boxes:
+        if selected:
+            continue
+        paint = skia.Paint(Color=style.color(0xff72aaff), AntiAlias=True,
+                           Style=skia.Paint.kStroke_Style, StrokeWidth=width)
+        canvas.drawRect(skia.Rect.MakeLTRB(*bounds), paint)
+    # Draw consensus last, so its reference line remains visible; overlapping
+    # vote positions are still reported individually in the panel.
+    for segment, kind in overlay.lines:
+        paint = skia.Paint(Color=style.color(colors[kind]), AntiAlias=True,
+                           StrokeWidth=width*(1.5 if kind == 'consensus' else 1.0))
+        canvas.drawLine(*segment, paint)
+    for bounds, selected in overlay.boxes:
+        if selected:
+            draw_selection(canvas, bounds, magnification, dpr, style.opacity)
