@@ -44,6 +44,53 @@ def test_dataset_masks_and_negative(tmp_path):
     assert b.occupancy_mask.any() and not b.targets.any()
 
 
+def test_training_adapter_collates_critical_masks(tmp_path):
+    dataset(tmp_path)
+    adapted = TrainingDataset(PhaseDataset(tmp_path, "train"))
+    image, targets, phase, known, positive, critical = next(iter(DataLoader(adapted, batch_size=2)))
+    assert critical.shape == known.shape == phase.shape == (2, 32, 32)
+    assert critical.dtype == torch.bool
+    assert not (critical & ~known).any()
+    assert critical[0].any() and not critical[1].any()
+    assert image.shape[1] == 3 and targets.shape[1] == 9
+    assert positive.tolist() == [True, False]
+
+
+@pytest.mark.parametrize("objective", ["masked_bce", "balanced_bce"])
+@pytest.mark.parametrize("training", [False, True])
+def test_run_epoch_forwards_critical_mask(tmp_path, monkeypatch, objective, training):
+    dataset(tmp_path)
+    loader = DataLoader(TrainingDataset(PhaseDataset(tmp_path, "train")), batch_size=2)
+    model = torch.nn.Conv2d(3, 9, 1)
+    optimizer = torch.optim.SGD(model.parameters(), lr=.01) if training else None
+    seen = []
+    original = trainer.phase_loss
+
+    def recording_loss(*args, **kwargs):
+        seen.append((kwargs["critical_mask"].clone(), kwargs["occupancy_objective"]))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(trainer, "phase_loss", recording_loss)
+    result = run_epoch(model, loader, torch.device("cpu"), 1., optimizer,
+                       occupancy_objective=objective, progress=False)["metrics"]["all"]
+    assert len(seen) == 1 and seen[0][1] == objective
+    assert seen[0][0].dtype == torch.bool and seen[0][0][0].any() and not seen[0][0][1].any()
+    assert result["occupancy_objective"] == objective
+    assert result["occupancy_regions"]["critical"]["pixels"] == int(seen[0][0].sum())
+    assert result["occupancy_balanced_bce"] is not None
+    if objective == "balanced_bce":
+        assert result["occupancy_loss"] == pytest.approx(result["occupancy_balanced_bce"])
+    else:
+        assert result["occupancy_loss"] == pytest.approx(result["occupancy_regions"]["whole"]["bce_mean"])
+
+
+def test_objective_defaults_and_invalid_values():
+    assert Config("data", "run").occupancy_objective == "balanced_bce"
+    assert Config("data", "run", occupancy_objective="masked_bce").occupancy_objective == "masked_bce"
+    with pytest.raises(ValueError, match="occupancy_objective"):
+        Config("data", "run", occupancy_objective="invalid")
+
+
 def test_metrics_circular_aggregation_and_empty_phase():
     m = TargetMetrics(); target = torch.zeros(2,9,1,1); target[:,0] = -1; target[:,1] = .01; target[:,2] = 1
     logits = torch.zeros_like(target); logits[:,0] = -5; logits[:,1] = -.01; logits[:,2] = 5
@@ -108,7 +155,7 @@ def test_global_summary_separates_complete_partial_and_negative():
 
 def fake_epochs(monkeypatch, values):
     values = iter(values)
-    def run(model, loader, device, weight, optimizer=None, scaler=None, amp=False, *, boundary_weight=1.0, epoch=None):
+    def run(model, loader, device, weight, optimizer=None, scaler=None, amp=False, *, boundary_weight=1.0, epoch=None, occupancy_objective="masked_bce"):
         if optimizer is not None:
             optimizer.step()
             value = 1.0
@@ -117,6 +164,38 @@ def fake_epochs(monkeypatch, values):
         return {'metrics': {'all': {'loss': value, 'phase_loss': value, 'occupancy_loss': value, 'boundary_loss': value}},
                 'seconds': 0., 'successful_updates': int(optimizer is not None), 'skipped_updates': 0}
     monkeypatch.setattr(trainer, 'run_epoch', run)
+
+
+def test_objective_checkpoint_and_historical_resume(tmp_path, monkeypatch):
+    root = tmp_path / "data"
+    root.mkdir()
+    dataset(root)
+    out = tmp_path / "run"
+    fake_epochs(monkeypatch, [1.])
+    train(Config(str(root), str(out), epochs=1, device="cpu"))
+    last = torch.load(out / "last.pt", map_location="cpu", weights_only=False)
+    assert last["config"]["occupancy_objective"] == "balanced_bce"
+    assert last["supervision"] == {
+        "occupancy_objective": "balanced_bce",
+        "critical_region": trainer.CRITICAL_REGION_DEFINITION,
+    }
+    with pytest.raises(ValueError, match="occupancy_objective"):
+        train(Config(str(root), str(out), epochs=2, device="cpu", occupancy_objective="masked_bce"), resume=True)
+    # Recreate the metadata shape of a historical masked-BCE checkpoint.
+    for name in ("last.pt", "best.pt"):
+        state = torch.load(out / name, map_location="cpu", weights_only=False)
+        del state["config"]["occupancy_objective"]
+        del state["supervision"]
+        torch.save(state, out / name)
+    with pytest.raises(ValueError, match="occupancy_objective"):
+        train(Config(str(root), str(out), epochs=2, device="cpu", occupancy_objective="balanced_bce"), resume=True)
+    fake_epochs(monkeypatch, [.9])
+    history = train(Config(str(root), str(out), epochs=2, device="cpu"), resume=True)
+    resumed = torch.load(out / "last.pt", map_location="cpu", weights_only=False)
+    assert resumed["config"]["occupancy_objective"] == "masked_bce"
+    assert resumed["supervision"]["occupancy_objective"] == "masked_bce"
+    assert [row["validation"]["metrics"]["all"]["loss"] for row in history] == [1., .9]
+    assert resumed["best"] == .9 and resumed["best_epoch"] == 2
 
 
 def test_early_stopping_ties_and_resume(tmp_path, monkeypatch, capsys):
@@ -327,7 +406,7 @@ def test_nonfinite_batch_logits_loss_and_gradients(monkeypatch):
         run_epoch(model, loader(image), device, 1., epoch=2)
     with torch.no_grad(): model.weight.fill_(1.)
     original = trainer.phase_loss
-    monkeypatch.setattr(trainer, 'phase_loss', lambda *args: SimpleNamespace(total=model.weight * float('nan')))
+    monkeypatch.setattr(trainer, 'phase_loss', lambda *args, **kwargs: SimpleNamespace(total=model.weight * float('nan')))
     with pytest.raises(FloatingPointError, match='non-finite loss'):
         run_epoch(model, loader(image), device, 1.)
     monkeypatch.setattr(trainer, 'phase_loss', original)

@@ -101,6 +101,15 @@ def test_training_forwarding_and_epoch_horizon(tmp_path, monkeypatch):
     assert config.call_args.args[3]["amp"] is True
 
 
+def test_training_uses_automatic_occupancy_objective(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "RUNS_DIR", tmp_path)
+    with patch("grid_geometry.training.runs.training_config") as config, patch("grid_geometry.training.runs.prepare_and_train"):
+        cli.run_train(parse("train"))
+        assert "occupancy_objective" not in config.call_args.args[3]
+    with pytest.raises(SystemExit):
+        parse("train", "--occupancy-objective", "masked_bce")
+
+
 
 def test_evaluate_is_not_a_unified_command():
     with pytest.raises(SystemExit):

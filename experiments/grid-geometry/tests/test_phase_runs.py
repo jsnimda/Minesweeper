@@ -1,10 +1,32 @@
 import json
+from pathlib import Path
 
 import pytest
 
 from grid_geometry.training import runs
 from grid_geometry.evaluation import runs as evaluation_runs
 from grid_geometry.models.unet import BASELINE_MODEL_ID, REPRESENTATION_ID
+from grid_geometry.config import training_options
+
+
+@pytest.mark.parametrize("preset", ["smoke", "development"])
+def test_workflow_preset_uses_automatic_objective(tmp_path, preset):
+    options = training_options(preset)
+    assert "occupancy_objective" not in options
+    config = runs.training_config(tmp_path, preset, "run", options)
+    assert config.occupancy_objective == "balanced_bce"
+    assert not config._objective_explicit
+
+
+def test_training_notebook_uses_automatic_objective():
+    notebook = json.loads((Path(__file__).parents[1] / "notebooks" / "02_train.ipynb").read_text())
+    cell = next(cell for cell in notebook["cells"]
+                if cell["cell_type"] == "code" and "training_config(PROJECT" in "".join(cell["source"]))
+    source = "".join(cell["source"])
+    assert source.startswith("PRESET = ")
+    assert "OCCUPANCY_OBJECTIVE" not in source
+    assert '"occupancy_objective"' not in source
+    assert "config.occupancy_objective" in source
 
 
 def test_training_config_and_fresh_run_preflight(tmp_path, monkeypatch):

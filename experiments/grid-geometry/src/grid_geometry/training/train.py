@@ -10,7 +10,7 @@ Accelerator operations are not synchronized for timing. CUDA memory counters
 are allocator snapshots and process-lifetime peaks, not total device usage.
 """
 import argparse
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 import hashlib
 import json
 import math
@@ -28,7 +28,8 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 
 from ..dataset.loader import PhaseDataset
-from .loss import phase_loss, validate_loss_weight
+from ..dataset.targets import CRITICAL_REGION_DEFINITION
+from .loss import phase_loss, validate_loss_weight, validate_occupancy_objective
 from .metrics import TargetMetrics
 from ..models.unet import BASELINE_MODEL_ID, REPRESENTATION_ID, PhaseGridUNet, load_phase_weights
 from ..models.factory import architecture_spec, checkpoint_spec, create_model, load_checkpoint_model
@@ -57,6 +58,7 @@ class Config:
     device: str = 'auto'
     amp: bool = False
     occupancy_weight: float = 1.0
+    occupancy_objective: str | None = None
     boundary_weight: float = 1.0
     selection_metric: str = 'loss'
     patience: int | None = 20
@@ -64,6 +66,11 @@ class Config:
     architecture_parameters: dict = field(default_factory=dict)
 
     def __post_init__(self):
+        # None means use the new-run default, or the checkpoint's value on resume.
+        object.__setattr__(self, "_objective_explicit", self.occupancy_objective is not None)
+        if self.occupancy_objective is None:
+            object.__setattr__(self, "occupancy_objective", "balanced_bce")
+        validate_occupancy_objective(self.occupancy_objective)
         _, parameters = architecture_spec(self.architecture, self.architecture_parameters)
         object.__setattr__(self, 'architecture_parameters', parameters)
         if any(type(v) is not int or v < low for v, low in ((self.batch_size, 1), (self.workers, 0), (self.epochs, 1), (self.step_size, 1), (self.cosine_t_max, 1), (self.seed, 0))) or self.seed >= 2**32:
@@ -108,15 +115,17 @@ class TrainingDataset:
 
     def __getitem__(self, index):
         sample = self.dataset.load_sample(index)
-        return sample.image, sample.targets, sample.phase_mask, sample.occupancy_mask, sample.metadata.get('geometry') is not None
+        return (sample.image, sample.targets, sample.phase_mask, sample.occupancy_mask,
+                sample.metadata.get("geometry") is not None, sample.critical_mask)
 
 
-def run_epoch(model, loader, device, weight, optimizer=None, scaler=None, amp=False, *, boundary_weight=1.0, epoch=None, progress=None):
+def run_epoch(model, loader, device, weight, optimizer=None, scaler=None, amp=False, *,
+              boundary_weight=1.0, epoch=None, progress=None, occupancy_objective="masked_bce"):
     """Optimize independently normalized batches; report pixel-weighted epoch metrics."""
     training = optimizer is not None
     split = 'train' if training else 'validation'
     model.train(training)
-    metrics = TargetMetrics(weight, boundary_weight)
+    metrics = TargetMetrics(weight, boundary_weight, occupancy_objective=occupancy_objective)
     start = time.perf_counter()
     successful, skipped, samples = 0, 0, 0
     timing = Timings()
@@ -127,13 +136,20 @@ def run_epoch(model, loader, device, weight, optimizer=None, scaler=None, amp=Fa
     while True:
         started = time.perf_counter()
         try:
-            image, target, pm, om, positive = next(iterator)
+            batch = next(iterator)
         except StopIteration:
             break
         timing.add("retrieval", started)
+        if len(batch) == 5:
+            image, target, pm, om, positive = batch
+            critical = None
+        else:
+            image, target, pm, om, positive, critical = batch
         started = time.perf_counter()
         context = f'{split} epoch {epoch if epoch is not None else "?"}, batch {i+1}, device {device}'
         image, target, pm, om = (v.to(device) for v in (image, target, pm, om))
+        if critical is not None:
+            critical = critical.to(device)
         if not torch.isfinite(image).all() or not torch.isfinite(target).all():
             raise ValueError(f'non-finite inputs or targets: {context}')
         if not om.flatten(1).any(1).all() or (pm & ~om).any():
@@ -149,7 +165,11 @@ def run_epoch(model, loader, device, weight, optimizer=None, scaler=None, amp=Fa
                 logits = model(image)
             if not torch.isfinite(logits).all():
                 raise FloatingPointError(f'non-finite logits: {context}')
-            loss = phase_loss(logits, target, pm, om, weight, boundary_weight)
+            loss = phase_loss(
+                logits, target, pm, om, weight, boundary_weight,
+                critical_mask=critical,
+                occupancy_objective=occupancy_objective,
+            )
             if not torch.isfinite(loss.total):
                 raise FloatingPointError(f'non-finite loss: {context}')
             timing.add("forward_loss", started)
@@ -182,7 +202,7 @@ def run_epoch(model, loader, device, weight, optimizer=None, scaler=None, amp=Fa
                     successful += 1
                 timing.add("optimizer", started)
         started = time.perf_counter()
-        metrics.update(logits, target, pm, om, positive.to(device))
+        metrics.update(logits, target, pm, om, positive.to(device), critical_mask=critical)
         timing.add("metrics", started)
         samples += image.shape[0]
         i += 1
@@ -250,6 +270,7 @@ def _summary(state):
         rates[split] = samples / seconds if samples is not None and seconds is not None and seconds > 0 else None
     final = history[-1] if history else None
     return {'completed_epochs': state['epoch'], 'epoch_limit': config['epochs'],
+            'occupancy_objective': config.get('occupancy_objective', 'masked_bce'),
             'best_epoch': state.get('best_epoch'), 'selection_metric': config['selection_metric'],
             'best_value': state['best'], 'epochs_without_improvement': state.get('epochs_without_improvement'),
             'patience': config.get('patience'), 'stopping_reason': state.get('stopping_reason'),
@@ -306,6 +327,9 @@ def _recover_sidecars(out, state, best_epoch):
             raise ValueError('best.pt is missing or inconsistent; last.pt does not contain the best weights')
         if checkpoint_spec(best_state) != checkpoint_spec(state):
             raise ValueError('best.pt architecture differs from last.pt')
+        if (best_state.get("config", {}).get("occupancy_objective", "masked_bce") !=
+                state["config"].get("occupancy_objective", "masked_bce")):
+            raise ValueError("best.pt occupancy objective differs from last.pt")
         weights = best_state['model']
         if (not isinstance(weights, dict) or weights.keys() != state['model'].keys() or
                 any(not isinstance(weights[k], torch.Tensor) or weights[k].shape != v.shape
@@ -326,6 +350,24 @@ def _restore_scaler(scaler, saved_scaler, effective_amp):
 
 def train(config, resume=False, *, invocation_start=None, preflight_seconds=None):
     invocation_start = time.perf_counter() if invocation_start is None else invocation_start
+    resume_load_seconds = 0.0
+    if resume:
+        resume_load_start = time.perf_counter()
+        checkpoint_path = Path(config.output_dir) / "last.pt"
+        if not checkpoint_path.is_file():
+            raise FileNotFoundError(f"no checkpoint to resume: {checkpoint_path}")
+        saved = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
+        saved_objective = saved["config"].get("occupancy_objective", "masked_bce")
+        validate_occupancy_objective(saved_objective)
+        if config._objective_explicit and config.occupancy_objective != saved_objective:
+            raise ValueError("resume configuration differs: occupancy_objective")
+        config = replace(config, occupancy_objective=saved_objective)
+        supervision = saved.get("supervision")
+        if supervision is not None and (not isinstance(supervision, dict) or
+                                        supervision.get("occupancy_objective") != saved_objective or
+                                        supervision.get("critical_region") != CRITICAL_REGION_DEFINITION):
+            raise ValueError("resume checkpoint supervision metadata differs")
+        resume_load_seconds = time.perf_counter() - resume_load_start
     breakdown = {}
     if preflight_seconds is not None:
         breakdown["preflight"] = preflight_seconds
@@ -363,7 +405,7 @@ def train(config, resume=False, *, invocation_start=None, preflight_seconds=None
     scaler = torch.amp.GradScaler('cuda', enabled=effective_amp)
     breakdown["optimizer_scheduler_scaler_setup"] = time.perf_counter() - started
     print(f'Dataset: {root}\nOutput: {out}\nArchitecture: {config.architecture} {config.architecture_parameters}; '
-          'occupancy target: pixel coverage', flush=True)
+          f'occupancy target: pixel coverage; objective: {config.occupancy_objective}', flush=True)
     print(f'Samples: train {len(datasets[0])}, validation {len(datasets[1])}; input {datasets[0].dataset.size}; parameters {sum(p.numel() for p in model.parameters()):,}\n'
           f'Device: requested {config.device}, resolved {device}; AMP: requested {config.amp}, effective {effective_amp}\n'
           f'Batch size {config.batch_size}, workers {config.workers}, epochs {config.epochs}; optimizer {config.optimizer}, lr {config.learning_rate:g}, weight decay {config.weight_decay:g}, scheduler {config.scheduler}'
@@ -374,11 +416,12 @@ def train(config, resume=False, *, invocation_start=None, preflight_seconds=None
     no_op = False
     if resume:
         started = time.perf_counter()
-        ckpt = torch.load(last, map_location='cpu', weights_only=False)
+        ckpt = saved
         version = ckpt.get('checkpoint_version')
         if type(version) is not int or version != CHECKPOINT_VERSION:
             raise ValueError(f'unsupported phase checkpoint version: {version}')
         old = dict(ckpt['config']); new = asdict(config)
+        old.setdefault('occupancy_objective', 'masked_bce')
         old.setdefault('architecture', BASELINE_MODEL_ID)
         old.setdefault('architecture_parameters', {})
         if old.get('scheduler') in ('none', 'step'):
@@ -405,7 +448,7 @@ def train(config, resume=False, *, invocation_start=None, preflight_seconds=None
         _restore_scaler(scaler, ckpt.get('scaler'), effective_amp)
         random.setstate(ckpt['python_rng']); np.random.set_state(ckpt['numpy_rng']); torch.set_rng_state(ckpt['torch_rng'].cpu())
         if device.type == 'cuda' and ckpt['cuda_rng'] is not None: torch.cuda.set_rng_state_all([s.cpu() for s in ckpt['cuda_rng']])
-        breakdown["resume_restoration"] = time.perf_counter() - started
+        breakdown["resume_restoration"] = resume_load_seconds + time.perf_counter() - started
         if ckpt.get('stopping_reason') == 'early_stopping' or (config.patience is not None and counter >= config.patience):
             print(f'Run already stopped by early stopping at epoch {start_epoch}; best epoch {best_epoch}', flush=True)
             no_op = True
@@ -443,10 +486,21 @@ def train(config, resume=False, *, invocation_start=None, preflight_seconds=None
         loaders = [DataLoader(ds, batch_size=config.batch_size, shuffle=idx == 0, num_workers=config.workers, worker_init_fn=_seed_worker, generator=torch.Generator().manual_seed(config.seed + epoch * 2 + idx)) for idx, ds in enumerate(datasets)]
         learning_rate = opt.param_groups[0]['lr']
         started = time.perf_counter()
-        tr = run_epoch(model, loaders[0], device, config.occupancy_weight, opt, scaler, effective_amp, boundary_weight=config.boundary_weight, epoch=epoch+1)
+        tr = run_epoch(
+            model, loaders[0], device, config.occupancy_weight, opt, scaler, effective_amp,
+            boundary_weight=config.boundary_weight,
+            epoch=epoch+1,
+            occupancy_objective=config.occupancy_objective,
+        )
         breakdown["training_split"] = breakdown.get("training_split", 0.0) + time.perf_counter() - started
         started = time.perf_counter()
-        val = run_epoch(model, loaders[1], device, config.occupancy_weight, amp=effective_amp, boundary_weight=config.boundary_weight, epoch=epoch+1)
+        val = run_epoch(
+            model, loaders[1], device, config.occupancy_weight,
+            amp=effective_amp,
+            boundary_weight=config.boundary_weight,
+            epoch=epoch+1,
+            occupancy_objective=config.occupancy_objective,
+        )
         breakdown["validation_split"] = breakdown.get("validation_split", 0.0) + time.perf_counter() - started
         train_timing = tr.pop("_timing", None)
         validation_timing = val.pop("_timing", None)
@@ -473,6 +527,10 @@ def train(config, resume=False, *, invocation_start=None, preflight_seconds=None
                         'performance': {'epoch_seconds': epoch_seconds, 'elapsed_seconds': elapsed,
                                         'estimated_remaining_seconds': remaining}})
         state = {'checkpoint_version': CHECKPOINT_VERSION, 'model_id': config.architecture, 'architecture_parameters': dict(config.architecture_parameters), 'representation_id': REPRESENTATION_ID, 'model': {k:v.detach().cpu() for k,v in model.state_dict().items()}, 'optimizer': opt.state_dict(), 'scheduler': scheduler.state_dict() if scheduler else None, 'scaler': scaler.state_dict(), 'epoch': epoch+1, 'best': best, 'best_epoch': best_epoch, 'epochs_without_improvement': counter, 'stopping_reason': reason, 'amp_requested': config.amp, 'amp_effective': effective_amp, 'history': history, 'config': asdict(config), 'dataset_identity': identity, 'python_rng': random.getstate(), 'numpy_rng': np.random.get_state(), 'torch_rng': torch.get_rng_state(), 'cuda_rng': torch.cuda.get_rng_state_all() if device.type == 'cuda' else None, 'environment': {'python': platform.python_version(), 'torch': torch.__version__, 'platform': platform.platform(), 'device': str(device)}}
+        state["supervision"] = {
+            "occupancy_objective": config.occupancy_objective,
+            "critical_region": CRITICAL_REGION_DEFINITION,
+        }
         state['device_memory'] = _device_memory(device)
         state_seconds = time.perf_counter() - state_start
         started = time.perf_counter()

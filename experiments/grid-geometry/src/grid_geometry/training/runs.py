@@ -69,6 +69,8 @@ def load_saved_run(runs_dir, run_name):
     config = state.get("config")
     if not isinstance(config, dict) or not config.get("dataset_root"):
         raise ValueError("Saved checkpoint lacks dataset configuration")
+    config = dict(config)
+    config.setdefault("occupancy_objective", "masked_bce")
     if not isinstance(state.get("dataset_identity"), str) or not state["dataset_identity"]:
         raise ValueError("Saved checkpoint lacks dataset identity")
     root = Path(config["dataset_root"]).resolve()
@@ -82,6 +84,8 @@ def load_saved_run(runs_dir, run_name):
         raise ValueError("Best and last checkpoints have different dataset identities")
     if checkpoint_spec(state) != checkpoint_spec(best_state):
         raise ValueError("Best and last checkpoints have different architectures")
+    if best_state.get("config", {}).get("occupancy_objective", "masked_bce") != config["occupancy_objective"]:
+        raise ValueError("Best and last checkpoints have different occupancy objectives")
     history = state["history"]
     if not history:
         raise ValueError("Saved checkpoint has no training history")

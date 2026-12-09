@@ -24,7 +24,7 @@ def plot_history(history, best_epoch=None):
         ("Occupancy loss", ("occupancy_loss",)),
         ("Boundary loss", ("boundary_loss",)),
         ("Phase angular error (% pitch)", ("phase_mae_radians_x", "phase_mae_radians_y")),
-        ("Occupancy IoU", ("iou",)),
+        ("Occupancy IoU", ("critical_iou", "noncritical_iou", "iou")),
         ("Boundary precision and recall", ("boundary_precision", "boundary_recall")),
     )
     fig, axes = plt.subplots(2, 4, figsize=(18, 8), constrained_layout=True)

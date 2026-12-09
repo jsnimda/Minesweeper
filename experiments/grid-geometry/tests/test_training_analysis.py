@@ -6,6 +6,21 @@ import pytest
 from grid_geometry.training.analysis import history_rows, metric_value, performance_totals, selected_epochs, side_rows
 
 
+def test_regional_history_allows_legacy_and_new_epochs():
+    old = {"validation": {"metrics": {"all": {"iou": .9}}}}
+    new = {"validation": {"metrics": {"all": {
+        "iou": .95,
+        "occupancy_regions": {"critical": {"iou": .6, "bce_mean": .2},
+                              "noncritical": {"iou": .98, "bce_mean": .1}},
+        "occupancy_balanced_bce": .15,
+    }}}}
+    assert metric_value(old, "validation", "critical_iou") is None
+    assert metric_value(old, "validation", "iou") == .9
+    assert metric_value(new, "validation", "critical_iou") == .6
+    assert metric_value(new, "validation", "noncritical_bce_mean") == .1
+    assert metric_value(new, "validation", "occupancy_balanced_bce") == .15
+
+
 def test_best_and_final_epochs_preserve_missing_metrics():
     history = [
         {

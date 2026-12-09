@@ -11,7 +11,12 @@ METRICS = (
     ("Boundary loss", "boundary_loss"),
     ("Phase X error (% pitch)", "phase_mae_radians_x"),
     ("Phase Y error (% pitch)", "phase_mae_radians_y"),
-    ("Occupancy IoU", "iou"),
+    ("Critical occupancy IoU", "critical_iou"),
+    ("Noncritical occupancy IoU", "noncritical_iou"),
+    ("Whole occupancy IoU", "iou"),
+    ("Critical occupancy BCE", "critical_bce_mean"),
+    ("Noncritical occupancy BCE", "noncritical_bce_mean"),
+    ("Balanced occupancy BCE", "occupancy_balanced_bce"),
     ("Boundary precision", "boundary_precision"),
     ("Boundary recall", "boundary_recall"),
 )
@@ -21,7 +26,12 @@ def metric_value(row, split, key):
     """Get a target metric, converting phase errors to percentage of pitch."""
     if row is None:
         return None
-    value = row.get(split, {}).get("metrics", {}).get("all", {}).get(key)
+    metrics = row.get(split, {}).get("metrics", {}).get("all", {})
+    if key.startswith(("critical_", "noncritical_")):
+        region, statistic = key.split("_", 1)
+        value = (metrics.get("occupancy_regions", {}).get(region) or {}).get(statistic)
+    else:
+        value = metrics.get(key)
     if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value):
         return None
     if key in ("phase_mae_radians_x", "phase_mae_radians_y"):
@@ -116,6 +126,7 @@ def show_run_summary(run):
         ("Architecture", state.get("model_id")),
         ("Resolved architecture parameters", state.get("architecture_parameters")),
         ("Representation", state.get("representation_id")),
+        ("Occupancy objective", run.config.get("occupancy_objective", "masked_bce")),
         ("Dataset directory", run.dataset_root),
         ("Dataset identity", state.get("dataset_identity")),
         ("Dataset revision", dataset.get("generator_revision")),
