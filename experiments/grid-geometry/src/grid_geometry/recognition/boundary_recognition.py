@@ -14,7 +14,7 @@ from .boundary_consensus import reconstruct_boundary_consensus
 from .boundary_evidence import (
     BoundaryLatticeEvidence,
     BoundaryOccupancyEvidence,
-    estimate_boundary_lattice,
+    estimate_compact_boundary_lattice,
     fuse_boundary_occupancy,
 )
 from .boundary_planning import (
@@ -30,6 +30,7 @@ from .boundary_validation import (
 )
 from .global_geometry import GlobalGeometry
 from .observation_planning import known_rectangle
+from .phase_evidence import CompactPrediction, compact_from_fields
 
 
 @dataclass(frozen=True)
@@ -149,8 +150,10 @@ def recognize_boundary_adaptive(
     """Run the complete boundary-first geometry pipeline on one screenshot.
 
     Predictor contract matches recognize_adaptive: RGB HWC uint8 -> activated
-    nine channels, or (fields, actual model input). Reuse preliminary outputs
-    only for exact RGB canvas matches, assuming deterministic inference.
+    nine channels, or (fields, actual model input). A predictor may expose
+    predict_batch_compact(canvases, known_masks) to project phase on device.
+    Reuse compact preliminary outputs only for exact RGB and mask matches,
+    assuming deterministic inference.
     The new observation always retains its own known mask and transform.
 
     Candidate and accepted GlobalGeometry edges are in screenshot coordinates.
@@ -174,6 +177,7 @@ def recognize_boundary_adaptive(
         predict,
         search_settings,
         input_representation=input_representation,
+        compact_phase=True,
     )
     search_ms = (perf_counter() - start) * 1000
     if search.termination != "accepted" or search.lattice is None or search.selected_scale is None:
@@ -196,49 +200,58 @@ def recognize_boundary_adaptive(
     model_calls = reused = 0
 
     batch_predictor = getattr(predict, "predict_batch", None)
+    compact_predictor = getattr(predict, "predict_batch_compact", None)
     old = preliminary.observation
     old_canvas = np.asarray(preliminary.prepared.image)
 
-    def predict_final_batch(canvases):
+    def predict_final_batch(canvases, known_masks):
         nonlocal model_calls, reused
         outputs = [None] * len(canvases)
         missing = []
-        for index, canvas in enumerate(canvases):
-            if (reuse_preliminary and old.full_fields is not None
-                    and np.array_equal(canvas, old_canvas)):
+        for index, (canvas, mask) in enumerate(zip(canvases, known_masks)):
+            if (reuse_preliminary and old.compact_prediction is not None
+                    and np.array_equal(canvas, old_canvas)
+                    and np.array_equal(mask, preliminary.prepared.known_mask)):
                 reused += 1
-                outputs[index] = (old.full_fields, old.input_array)
+                outputs[index] = old.compact_prediction
             else:
                 missing.append(index)
         if missing:
             inputs = [canvases[index] for index in missing]
-            if callable(batch_predictor) and len(inputs) > 1:
-                predictions = list(batch_predictor(inputs))
+            masks = [known_masks[index] for index in missing]
+            if callable(compact_predictor):
+                predictions = list(compact_predictor(inputs, masks))
             else:
-                predictions = [predict(canvas) for canvas in inputs]
-            if len(predictions) != len(missing):
-                raise ValueError("predictor must return one prediction per canvas")
+                if callable(batch_predictor) and len(inputs) > 1:
+                    dense = list(batch_predictor(inputs))
+                else:
+                    dense = [predict(canvas) for canvas in inputs]
+                if len(dense) != len(inputs):
+                    raise ValueError("predictor must return one prediction per canvas")
+                predictions = [
+                    compact_from_fields(value[0] if isinstance(value, tuple) else value, mask)
+                    for value, mask in zip(dense, masks)
+                ]
+            if len(predictions) != len(missing) or any(not isinstance(value, CompactPrediction) for value in predictions):
+                raise ValueError("predictor must return one compact prediction per canvas")
             model_calls += len(missing)
             for index, prediction in zip(missing, predictions):
                 outputs[index] = prediction
         return outputs
 
-    def predict_final(canvas):
-        return predict_final_batch((canvas,))[0]
-
     start = perf_counter()
     observations = search_boundaries(
         image,
         plan,
-        predict_final,
+        predict,
         scale=search.selected_scale,
         input_representation=input_representation,
-        predict_batch=predict_final_batch,
+        predict_compact_batch=predict_final_batch,
         reference_pitch=(search.lattice.pitch_x, search.lattice.pitch_y),
     )
     observation_ms = (perf_counter() - start) * 1000
     start = perf_counter()
-    lattice_evidence = estimate_boundary_lattice(observations)
+    lattice_evidence = estimate_compact_boundary_lattice(observations)
     lattice = lattice_evidence.lattice
     lattice_done = perf_counter()
     consensus = reconstruct_boundary_consensus(observations, lattice)
@@ -276,9 +289,9 @@ def recognize_boundary_adaptive(
         observations = extend_boundary_observations(
             observations,
             tiles,
-            predict_final,
+            predict,
             input_representation=input_representation,
-            predict_batch=predict_final_batch,
+            predict_compact_batch=predict_final_batch,
         )
         coverage_calls = model_calls - before
         if len(observations.observations) > count:

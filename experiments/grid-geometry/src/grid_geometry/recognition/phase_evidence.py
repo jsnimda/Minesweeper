@@ -80,3 +80,35 @@ def phase_projections_to_cpu(x, y):
         )
         for x_values, y_values in zip(x, y)
     )
+
+
+def validate_compact_prediction(prediction, shape):
+    """Check compact evidence at the model-canvas boundary."""
+    if not isinstance(prediction, CompactPrediction):
+        raise ValueError("expected CompactPrediction")
+    height, width = shape
+    phase = prediction.phase
+    if (not isinstance(phase, PhaseProjection)
+            or np.shape(phase.x) != (width,) or np.shape(phase.x_support) != (width,)
+            or np.shape(phase.y) != (height,) or np.shape(phase.y_support) != (height,)):
+        raise ValueError("phase projection must match the model canvas")
+    values = np.asarray(prediction.occupancy_boundary)
+    if (values.shape != (CHANNEL_COUNT - 4, height, width)
+            or not np.isfinite(values).all() or np.any(values < 0) or np.any(values > 1)):
+        raise ValueError("expected five finite probability maps matching the model canvas")
+    return prediction
+
+
+def compact_from_fields(fields, known_mask, *, projection=None):
+    """Adapt a dense CPU callback without retaining its dense phase allocation."""
+    from .decoder import _fields
+
+    values = _fields(fields)
+    if values.shape[1:] != known_mask.shape:
+        raise ValueError("prediction shape must match model canvas")
+    if projection is None:
+        with torch.inference_mode():
+            (projection,) = phase_projections_to_cpu(*project_phase_batch(
+                torch.tensor(values[None]), torch.tensor(known_mask[None]),
+            ))
+    return CompactPrediction(phase=projection, occupancy_boundary=values[4:].copy())

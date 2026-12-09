@@ -16,6 +16,7 @@ from .boundary_planning import BoundaryTilePlan
 from .boundary_snap import BoundaryPeak, extract_boundary_peak
 from .decoder import DecoderSettings, _fields
 from .observation_planning import PreparedTile, known_rectangle, prepare_observations
+from .phase_evidence import CompactPrediction, validate_compact_prediction
 
 
 CLOSE_EDGE = 0.10
@@ -38,6 +39,17 @@ class BoundarySearchObservation:
     full_fields: np.ndarray | None
     input_array: np.ndarray | None = None
     input_representation: str | None = None
+    compact_prediction: CompactPrediction | None = None
+
+    @property
+    def occupancy_boundary(self):
+        if self.compact_prediction is not None:
+            return self.compact_prediction.occupancy_boundary
+        return None if self.full_fields is None else self.full_fields[4:]
+
+    @property
+    def predicted(self):
+        return self.compact_prediction is not None or self.full_fields is not None
 
 
 @dataclass(frozen=True)
@@ -140,8 +152,10 @@ def _shifted_box(tile, movement, scale):
 
 
 def _observation(tile, prediction, input_representation):
-    fields = input_array = None
-    if prediction is not None:
+    fields = input_array = compact = None
+    if isinstance(prediction, CompactPrediction):
+        compact = validate_compact_prediction(prediction, tile.known_mask.shape)
+    elif prediction is not None:
         fields, input_array = prediction if isinstance(prediction, tuple) else (prediction, None)
         fields = _fields(fields)
         width, height = tile.image.size
@@ -152,14 +166,18 @@ def _observation(tile, prediction, input_representation):
         full_fields=fields,
         input_array=input_array,
         input_representation=input_representation,
+        compact_prediction=compact,
     )
 
 
-def _infer_observations(tiles, predict, input_representation, predict_batch=None):
+def _infer_observations(tiles, predict, input_representation, predict_batch=None, predict_compact_batch=None):
     """Infer known tiles in order; preserve empty entries and per-tile transforms."""
     known = [bool(tile.known_mask.any()) for tile in tiles]
     canvases = [np.asarray(tile.image) for tile, valid in zip(tiles, known) if valid]
-    if predict_batch is not None and canvases:
+    if predict_compact_batch is not None and canvases:
+        masks = [tile.known_mask for tile, valid in zip(tiles, known) if valid]
+        predictions = list(predict_compact_batch(canvases, masks))
+    elif predict_batch is not None and canvases:
         predictions = list(predict_batch(canvases))
     else:
         predictions = [predict(canvas) for canvas in canvases]
@@ -173,7 +191,7 @@ def _infer_observations(tiles, predict, input_representation, predict_batch=None
 
 
 def extend_boundary_observations(
-    search, tiles, predict, *, input_representation=None, predict_batch=None,
+    search, tiles, predict, *, input_representation=None, predict_batch=None, predict_compact_batch=None,
 ):
     """Append coverage-only tiles, retaining search chains and initial indices.
 
@@ -194,7 +212,7 @@ def extend_boundary_observations(
             continue
         pending.append(tile)
         cache.add(key)
-    observations.extend(_infer_observations(pending, predict, input_representation, predict_batch))
+    observations.extend(_infer_observations(pending, predict, input_representation, predict_batch, predict_compact_batch))
     calls = len(pending)
     return replace(
         search,
@@ -270,12 +288,15 @@ def search_boundaries(
     scale: float,
     input_representation=None,
     predict_batch=None,
+    predict_compact_batch=None,
     reference_pitch=None,
 ) -> BoundarySearchResult:
     """Search the four expected sides collectively, batching by iteration.
 
     ``predict`` accepts RGB HWC uint8 and returns nine activated fields or
     (fields, input_array). ``predict_batch`` accepts ordered RGB canvases.
+    ``predict_compact_batch`` accepts the same canvases and their known masks,
+    returning compact phase evidence and the five spatial maps.
     Each side moves its entire initial row/column by 70% of the canvas at
     most three times. Unclipped retries preserve black padding and known
     masks. Unique geometries share a prediction across all sides and rounds.
@@ -326,9 +347,9 @@ def search_boundaries(
                 cache[key] = len(observations) + len(pending)
                 pending.append(tile)
             indices.append(cache[key])
-        inferred = _infer_observations(pending, predict, input_representation, predict_batch)
+        inferred = _infer_observations(pending, predict, input_representation, predict_batch, predict_compact_batch)
         observations.extend(inferred)
-        model_calls += sum(observation.full_fields is not None for observation in inferred)
+        model_calls += sum(observation.predicted for observation in inferred)
         return tuple(indices)
 
     initial_indices = observe_batch(tiles)
@@ -358,7 +379,7 @@ def search_boundaries(
                     continue
                 observation = observations[index]
                 tile = observation.prepared
-                fields = observation.full_fields
+                fields = observation.occupancy_boundary
                 if fields is None:
                     member.attempts.append(BoundarySearchAttempt(index, None, None))
                     member.status = "no_known_pixels"
@@ -366,12 +387,12 @@ def search_boundaries(
                 peak_key = (index, side)
                 if peak_key not in peak_cache:
                     peak_cache[peak_key] = extract_boundary_peak(
-                        fields[5 + _SIDES.index(side)],
+                        fields[1 + _SIDES.index(side)],
                         side,
                         known_mask=tile.known_mask,
                     )
                 peak = peak_cache[peak_key]
-                movement = _next_movement(side, peak, fields[4], tile.known_mask)
+                movement = _next_movement(side, peak, fields[0], tile.known_mask)
                 member.attempts.append(BoundarySearchAttempt(index, peak, movement))
                 member.status = "ambiguous_occupancy"
                 if movement is None and peak is not None:

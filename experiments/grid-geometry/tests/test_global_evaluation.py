@@ -209,11 +209,17 @@ def test_new_diagnostics_do_not_change_historical_summary_shape():
     historical = evaluator.summarize_global([record])["all"]
     assert "forward_passes" not in historical["model_calls"]
     assert "decoding_timings_ms" not in historical
+    assert "phase_lattice_methods" not in historical
+    assert "prediction_payload_bytes" not in historical
     record["model_calls"]["forward_passes"] = 3
     record["decoding_timings_ms"] = {"lattice": 2.5}
+    record["phase_lattice"] = {"method": "global"}
+    record["prediction_payload_bytes"] = 2048
     current = evaluator.summarize_global([record])["all"]
     assert current["model_calls"]["forward_passes"]["total"] == 3
     assert current["decoding_timings_ms"]["lattice"]["total"] == 2.5
+    assert current["phase_lattice_methods"] == {"global": 1}
+    assert current["prediction_payload_bytes"]["total"] == 2048
 
 
 @pytest.fixture
@@ -356,4 +362,7 @@ def test_screenshot_evaluation_runs_real_adaptive_pipeline(tmp_path):
     assert record["candidate"]["rows"] == record["candidate"]["columns"] == 8
     assert record["model_calls"]["total"] == predict.calls
     assert record["search"]["observations"]
+    assert all(item["predicted"] for item in record["search"]["observations"])
+    assert record["phase_lattice"]["method"] == "global"
+    assert len(record["phase_lattice"]["checks"]) == record["search"]["unique_observations"] - record["search"]["coverage_observations"]
     json.dumps(evaluator._json_value(records), allow_nan=False)

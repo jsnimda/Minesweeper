@@ -1,6 +1,7 @@
 """Source-coordinate lattice consensus and occupancy evidence for boundary search.
 
-Use the existing local decoder and lattice consensus without re-inference.
+Fit compact global phase evidence, or use the existing local decoder for
+standalone dense callers. Neither path requires re-inference.
 Align only occupancy, at the initial planning raster's actual scale. Retry
 crops can have different actual x/y scales and fractional raster offsets.
 """
@@ -9,17 +10,19 @@ from time import perf_counter
 
 import numpy as np
 
-from ..representation import CHANNEL_COUNT
 from .boundary_search import BoundarySearchResult
+from .global_phase import GlobalPhaseResult, PhaseObservation, estimate_global_phase_lattice
+from .phase_evidence import PhaseProjection, compact_from_fields
 from .observation_planning import known_rectangle, observation_from_prepared
 from .tiles import LatticeConsensus, TileObservation, consensus
 
 
 @dataclass(frozen=True)
 class BoundaryLatticeEvidence:
-    observations: tuple[TileObservation, ...]
+    observations: tuple[TileObservation | PhaseObservation, ...]
     lattice: LatticeConsensus | None
     timings_ms: dict | None = None
+    global_phase: GlobalPhaseResult | None = None
 
 
 @dataclass(frozen=True)
@@ -73,6 +76,30 @@ def estimate_boundary_lattice(search: BoundarySearchResult) -> BoundaryLatticeEv
     return BoundaryLatticeEvidence(tuple(observations), lattice, timings)
 
 
+def estimate_compact_boundary_lattice(search: BoundarySearchResult) -> BoundaryLatticeEvidence:
+    """Fit one source lattice from compact signals; retain observation indices."""
+    observations = []
+    for observation in search.observations:
+        tile = observation.prepared
+        if observation.compact_prediction is not None:
+            phase = observation.compact_prediction.phase
+        elif observation.full_fields is not None:
+            phase = compact_from_fields(observation.full_fields, tile.known_mask).phase
+        else:
+            # Empty observations retain their index and reference raster but
+            # cannot vote. Coverage-only tiles are appended after this fit.
+            width, height = tile.image.size
+            phase = PhaseProjection(
+                x=np.zeros(width, dtype=np.complex64),
+                x_support=np.zeros(width, dtype=np.float32),
+                y=np.zeros(height, dtype=np.complex64),
+                y_support=np.zeros(height, dtype=np.float32),
+            )
+        observations.append(PhaseObservation.from_prepared(phase, tile))
+    result = estimate_global_phase_lattice(observations)
+    return BoundaryLatticeEvidence(tuple(observations), result.lattice, result.timings_ms, result)
+
+
 def _taper(positions, size):
     return np.minimum(1.0, np.minimum(positions + 1, size - positions) / 32.0)
 
@@ -113,17 +140,17 @@ def fuse_boundary_occupancy(search: BoundarySearchResult) -> BoundaryOccupancyEv
     reference = search.observations[search.initial_indices[0]].prepared
     parts = []
     for observation in search.observations:
-        if observation.full_fields is None:
+        if not observation.predicted:
             continue
         tile = observation.prepared
         box = known_rectangle(tile.known_mask)
         if box is None:
             continue
         x0, y0, x1, y1 = box
-        values = np.asarray(observation.full_fields)
-        if values.shape != (CHANNEL_COUNT, *tile.known_mask.shape):
+        values = np.asarray(observation.occupancy_boundary)
+        if values.shape != (5, *tile.known_mask.shape):
             raise ValueError("prediction shape must match model canvas")
-        occupancy = values[4, y0:y1, x0:x1]
+        occupancy = values[0, y0:y1, x0:x1]
         if not np.isfinite(occupancy).all() or np.any((occupancy < 0) | (occupancy > 1)):
             raise ValueError("known occupancy must contain finite probabilities")
         extent = reference.screen_to_input(tile.input_to_screen(box))

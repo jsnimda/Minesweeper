@@ -32,6 +32,7 @@ def search_boundary_lattice(
     settings=SearchSettings(),
     *,
     input_representation=None,
+    compact_phase=False,
 ):
     """Prefer 16–32 px with the default halving sequence; retain valid fallbacks.
 
@@ -50,6 +51,7 @@ def search_boundary_lattice(
         input_representation=input_representation,
         preferred_max_pitch=PREFERRED_MAX_PITCH,
         phase_only=True,
+        compact_phase=compact_phase,
     )
 
 

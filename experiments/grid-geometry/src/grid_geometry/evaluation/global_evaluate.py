@@ -121,7 +121,7 @@ def _observation_record(observation):
         "source_box": list(tile.input_to_screen((0, 0, width, height))),
         "known_source_box": None if known is None else list(tile.input_to_screen(known)),
         "actual_scale": [tile.crop_transform.scale_x, tile.crop_transform.scale_y],
-        "predicted": observation.full_fields is not None,
+        "predicted": observation.predicted,
     }
 
 
@@ -150,7 +150,14 @@ def recognition_record(result, metadata):
     correct = bool(rows_correct and columns_correct and lattice is not None
                    and lattice["correct"] and all(side["exact"] for side in boundaries.values()))
     search = result.boundary_search
+    phase = None if result.lattice_evidence is None else result.lattice_evidence.global_phase
     return {
+        **({"phase_lattice": {
+            "method": phase.method,
+            "reasons": list(phase.reasons),
+            "signal_lengths": None if phase.signals is None else [len(axis.signal) for axis in phase.signals],
+            "checks": [[None if check is None else asdict(check) for check in pair] for pair in phase.checks],
+        }} if phase is not None else {}),
         "status": result.status,
         "accepted": result.accepted,
         "reasons": list(result.reasons),
@@ -273,6 +280,11 @@ def _summarize_group(records):
         "correct_rejected": correct - correct_accepted,
         "incorrect_or_missing_rejected": count - len(accepted) - (correct - correct_accepted),
         "statuses": dict(Counter(r["status"] for r in records)),
+        **({"phase_lattice_methods": dict(Counter(
+            r["phase_lattice"]["method"] for r in records if "phase_lattice" in r
+        ))} if any("phase_lattice" in r for r in records) else {}),
+        **({"prediction_payload_bytes": _distribution(r.get("prediction_payload_bytes") for r in records)}
+           if any("prediction_payload_bytes" in r for r in records) else {}),
         "reasons": dict(Counter(reason for r in records for reason in r["reasons"])),
         "lattice": {
             "available": len(lattices),
@@ -333,6 +345,7 @@ class ModelPredictor:
         self.inference_ms = 0.0
         self.calls = 0  # Number of input images, not forward passes.
         self.forward_passes = 0
+        self.prediction_payload_bytes = 0  # Host output size, not measured bus traffic.
 
     def __call__(self, canvas):
         return self.predict_batch((canvas,))[0]
@@ -374,14 +387,20 @@ class ModelPredictor:
                 fields = phase_predictions(logits)
                 if known_masks is None:
                     outputs.extend(fields.cpu().numpy())
+                    self.prediction_payload_bytes += fields.numel() * fields.element_size()
                 else:
                     masks = torch.from_numpy(np.stack(known_masks[first:first + len(images)])).to(self.device)
                     x, y = project_phase_batch(fields, masks)
                     phase = phase_projections_to_cpu(x, y)
+                    self.prediction_payload_bytes += x.numel() * x.element_size() + y.numel() * y.element_size()
                     if retain_dense:
                         outputs.extend(zip(fields.cpu().numpy(), phase))
+                        self.prediction_payload_bytes += fields.numel() * fields.element_size()
                     else:
-                        occupancy_boundary = fields[:, 4:].contiguous().cpu().numpy()
+                        occupancy_boundary = fields[:, 4:].to(
+                            "cpu", copy=True, memory_format=torch.contiguous_format,
+                        ).numpy()
+                        self.prediction_payload_bytes += occupancy_boundary.nbytes
                         outputs.extend(
                             CompactPrediction(phase=projection, occupancy_boundary=values)
                             for projection, values in zip(phase, occupancy_boundary)
@@ -408,6 +427,7 @@ def evaluate_screenshots(root, entries, predict, *, seed=42, search_settings=Sea
         inference_before = predict.inference_ms
         calls_before = predict.calls
         passes_before = getattr(predict, "forward_passes", None)
+        bytes_before = getattr(predict, "prediction_payload_bytes", None)
         start = perf_counter()
         result = recognize_boundary_adaptive(
             image, box, INITIAL_PADDING, predict,
@@ -418,6 +438,10 @@ def evaluate_screenshots(root, entries, predict, *, seed=42, search_settings=Sea
         if predict.calls - calls_before != result.total_model_calls:
             raise RuntimeError("global recognition model call accounting mismatch")
         record = recognition_record(result, entry)
+        if result.status == "search_unresolved":
+            record["phase_lattice"] = {"method": "not_attempted", "reasons": list(result.reasons)}
+        if bytes_before is not None:
+            record["prediction_payload_bytes"] = predict.prediction_payload_bytes - bytes_before
         if passes_before is not None:
             record["model_calls"]["forward_passes"] = predict.forward_passes - passes_before
         if result.decoding_timings_ms is not None:
@@ -565,9 +589,10 @@ def evaluate_global_run(run, *, device, evaluation_root=None, seed=42, fresh=Fal
         "elapsed_seconds": perf_counter() - started,
         "timing_semantics": (
             "Recognition wall time includes inference, preparation and decoding; inference is a nested interval "
-            "including tensor preparation, transfer, forward pass, device activation and CPU transfer. "
+            "including tensor preparation, transfer, forward pass, device activation, optional phase projection and CPU transfer. "
             "Model calls count input images; forward_passes counts actual batches. Decoding subtimings "
-            "are nested within the global stage (local decoder subtimings within local_observations). Stage timings "
+            "are nested within the global stage (phase alignment, FFT, coherence and fallback within lattice). "
+            "Prediction payload bytes count host output arrays, not measured bus traffic. Stage timings "
             "are host intervals. Elapsed includes dataset validation, hashing, model loading and aggregation, "
             "but excludes final identity verification and report writes. No warmup is excluded."
         ),

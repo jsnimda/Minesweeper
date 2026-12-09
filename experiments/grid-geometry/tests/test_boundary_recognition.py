@@ -13,6 +13,7 @@ from grid_geometry.recognition.boundary_search import (
     extend_boundary_observations,
 )
 from grid_geometry.recognition.observation_planning import prepare_observations
+from grid_geometry.recognition.phase_evidence import compact_from_fields
 
 
 def _image():
@@ -74,6 +75,9 @@ def test_single_tile_full_pipeline_and_preliminary_reuse(reuse):
     assert result.final_model_calls == int(not reuse)
     assert result.coverage_model_calls == 0
     assert result.total_model_calls == len(calls) == 1 + int(not reuse)
+    assert result.lattice_evidence.global_phase.method == "global"
+    assert result.search.selected_trial.observation.full_fields is None
+    assert all(observation.full_fields is None for observation in result.boundary_search.observations)
 
 
 @pytest.mark.parametrize("repair", [True, False])
@@ -212,3 +216,70 @@ def test_batch_integration_preserves_geometry_and_image_count():
     assert actual.global_ms == pytest.approx(sum(timings[key] for key in (
         "lattice", "boundary_consensus", "occupancy_fusion", "rectangle_validation",
     )))
+
+
+def test_compact_predictor_drives_search_and_coverage_without_dense_decoding(monkeypatch):
+    from grid_geometry.recognition import boundary_evidence
+
+    box = (32, 40, 224, 208)
+    oracle, calls = _oracle(PhaseGeometry(32, 40, 12, 12, box))
+    batches = []
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("compact recognition must not request dense predictions or decode local rectangles")
+
+    class Predictor:
+        __call__ = unexpected
+        predict_batch = unexpected
+        predict_with_phase = unexpected
+
+        def predict_batch_compact(self, canvases, known_masks):
+            batches.append(len(canvases))
+            outputs = []
+            for canvas, mask in zip(canvases, known_masks):
+                np.testing.assert_array_equal(mask, canvas[:, :, 2] == 255)
+                outputs.append(compact_from_fields(oracle(canvas), mask))
+            return outputs
+
+    monkeypatch.setattr(boundary_evidence, "observation_from_prepared", unexpected)
+    result = recognize_boundary_adaptive(
+        _image(), (68, 76, 224, 208), 0, Predictor(),
+        search_settings=SETTINGS,
+    )
+    assert result.accepted, result.reasons
+    assert result.lattice_evidence.global_phase.method == "global"
+    assert result.physical_box == pytest.approx(box, abs=.1)
+    assert (result.accepted_geometry.rows, result.accepted_geometry.columns) == (14, 16)
+    assert result.total_model_calls == sum(batches) == len(calls)
+    assert batches[0] == 1 and batches[1] > 1
+    assert result.coverage_model_calls > 0
+    assert result.coverage_observation_count > 0
+    assert len(result.lattice_evidence.global_phase.checks) == len(result.lattice_evidence.observations)
+    assert all(trial.observation.full_fields is None for trial in result.search.trials)
+    assert all(observation.full_fields is None for observation in result.boundary_search.observations)
+    assert all(observation.compact_prediction is not None for observation in result.boundary_search.observations if observation.predicted)
+    assert {"signal_alignment", "global_fft", "global_coherence"} <= result.decoding_timings_ms.keys()
+
+
+def test_identical_rgb_with_different_known_masks_does_not_reuse_compact_prediction():
+    image = Image.new("RGB", (144, 144))
+    fields = phase_targets((144, 144), PhaseGeometry(36, 36, 12, 12, (36, 36, 108, 108)))[0]
+    masks = []
+
+    class Predictor:
+        def __call__(self, canvas):
+            pytest.fail("must use compact prediction")
+
+        def predict_batch_compact(self, canvases, known_masks):
+            assert all(not canvas.any() for canvas in canvases)
+            masks.extend(mask.copy() for mask in known_masks)
+            return [compact_from_fields(fields, mask) for mask in known_masks]
+
+    result = recognize_boundary_adaptive(
+        image, (0, 0, 96, 96), 0, Predictor(), search_settings=SETTINGS,
+    )
+    assert result.search.termination == "accepted"
+    assert len(masks) >= 2
+    assert not np.array_equal(masks[0], masks[1])
+    assert result.reused_predictions == 0
+    assert result.total_model_calls == len(masks)
