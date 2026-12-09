@@ -161,25 +161,45 @@ def observe_tiles(rgb, tile, overlap, predict, *, retain_artifacts=False, input_
     return observations, (len(xs), len(ys))
 
 
-def consensus(observations, *, pitch_tolerance=.05, phase_tolerance=.20):
+def consensus(observations, *, pitch_tolerance=.05, phase_tolerance=.20, source_transforms=None):
     """Select the largest pairwise-compatible seed cluster, retaining conflicts.
 
     Phase origins are global boundary coordinates modulo pitch; they cannot be
     averaged until unwrapped against a common reference. No fields are averaged.
+    Optional source_transforms contains one (offset_x, offset_y, scale_x,
+    scale_y) per observation, mapping crop coordinates to source coordinates
+    by division by scale followed by addition of offset. Transform the local
+    pitch and origin before comparing lattices from independently sized crops.
+    Without transforms, retain the original shared-raster coordinate system.
     """
+    if source_transforms is not None:
+        transforms = np.asarray(source_transforms, dtype=float)
+        if (transforms.shape != (len(observations), 4)
+                or not np.isfinite(transforms).all() or np.any(transforms[:, 2:] <= 0)):
+            raise ValueError("invalid source transforms")
+    else:
+        transforms = None
     valid = [(i, o) for i, o in enumerate(observations) if o.local_valid]
     if not valid:
         return None
-    def axes(o):
+    def axes(index, o):
         h = o.hypothesis
         result = []
-        for extent, start, end in ((h.x, o.box[0], o.box[2]), (h.y, o.box[1], o.box[3])):
+        for axis, extent in enumerate((h.x, h.y)):
+            start, end = o.box[axis], o.box[axis + 2]
             origin = extent.origin + start
-            anchor = origin + round(((start + end) / 2 - origin) / extent.pitch) * extent.pitch
-            result.append((extent.pitch, anchor))
+            pitch = extent.pitch
+            if transforms is not None:
+                offset, scale = transforms[index, axis], transforms[index, axis + 2]
+                start, end = start / scale + offset, end / scale + offset
+                origin, pitch = origin / scale + offset, pitch / scale
+            anchor = origin + round(((start + end) / 2 - origin) / pitch) * pitch
+            result.append((pitch, anchor))
         return result
-    def compatible(a, b):
-        for (p, x), (q, y) in zip(axes(a), axes(b)):
+    coordinates = {i: axes(i, o) for i, o in valid}
+
+    def compatible(i, j):
+        for (p, x), (q, y) in zip(coordinates[i], coordinates[j]):
             # Compare phases at the midpoint; extrapolating each fitted origin
             # from its own tile to coordinate zero amplifies pitch error.
             middle = (x + y) / 2
@@ -188,7 +208,7 @@ def consensus(observations, *, pitch_tolerance=.05, phase_tolerance=.20):
             if abs(p - q) / min(p, q) > pitch_tolerance or periodic_distance(xa, yb, (p + q) / 2) > phase_tolerance * min(p, q):
                 return False
         return True
-    clusters = [[(j, b) for j, b in valid if compatible(a, b)] for _, a in valid]
+    clusters = [[(j, b) for j, b in valid if compatible(i, j)] for i, _ in valid]
     clusters.sort(key=len, reverse=True)
     chosen = clusters[0]
     # A conflicting cluster with the same support is not a unique solution.
@@ -196,7 +216,7 @@ def consensus(observations, *, pitch_tolerance=.05, phase_tolerance=.20):
     ambiguous = any(len(c) == len(chosen) and {i for i, _ in c} != chosen_ids for c in clusters[1:])
     result, residuals = [], []
     for axis in range(2):
-        pairs = [axes(o)[axis] for _, o in chosen]
+        pairs = [coordinates[i][axis] for i, _ in chosen]
         pitch = float(np.median([p for p, _ in pairs]))
         reference = pairs[0][1]
         positions = np.array([x for _, x in pairs])
