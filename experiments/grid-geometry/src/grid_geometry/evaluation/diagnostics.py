@@ -93,6 +93,39 @@ def representative_selection(records, metadata, *, seed=42, random_examples=5):
     return chosen, unavailable
 
 
+def bounded_representatives(selected, limit):
+    """Prioritize crop diversity before filling remaining representative slots."""
+    if type(limit) is not int or limit < 0:
+        raise ValueError("representative limit must be a nonnegative integer")
+    chosen = {}
+    for category in ("complete", "interior", "side", "corner", "negative", "hard_negative"):
+        # Side or corner supplies a partial boundary example; a second can fill
+        # a remaining slot after the other categories have been considered.
+        if category == "corner" and any("side" in reasons for reasons in chosen.values()):
+            continue
+        entry = next(((name, reasons) for name, reasons in selected.items() if category in reasons), None)
+        if entry is not None and (entry[0] in chosen or len(chosen) < limit):
+            chosen[entry[0]] = entry[1]
+    for name, reasons in selected.items():
+        if len(chosen) >= limit:
+            break
+        chosen.setdefault(name, reasons)
+    return chosen
+
+
+def select_failure_examples(groups, categories, limit):
+    """Apply per-category limits, preserving all reasons for duplicate samples."""
+    if type(limit) is not int or limit < 0:
+        raise ValueError("failure limit must be a nonnegative integer")
+    if len(set(categories)) != len(categories) or any(category not in groups for category in categories):
+        raise ValueError("failure categories must be distinct known categories")
+    chosen = {}
+    for category in categories:
+        for record in groups[category][:limit]:
+            chosen.setdefault(record["sample_id"], []).append(category)
+    return chosen
+
+
 def failure_selection(records, metadata, category):
     """Select known failures; None correctness is never treated as False."""
     predicates = {
@@ -137,13 +170,14 @@ def failure_selection(records, metadata, category):
 
 class DiagnosticGallery:
     """Display saved decisions alongside selected-sample reconstruction."""
-    def __init__(self, run, records, metadata, split, device, *, visualize=True):
+    def __init__(self, run, records, metadata, split, device, *, visualize=True, detailed=False):
         self.run = run
         self.records = {r["sample_id"]: r for r in records}
         self.metadata = metadata
         self.split = split
         self.device_requested = device
         self.visualize = visualize
+        self.detailed = detailed
         self.dataset = None
         self.model = None
         self.figures = {}
@@ -176,16 +210,21 @@ class DiagnosticGallery:
                   f"global accepted={record['global'].get('accepted')}")
             joint = record["global"].get("joint_boundary")
             if joint is not None:
-                print("Saved strategy: joint_boundary; candidate:", joint.get("candidate"))
-                print("Saved accepted dimensions:", joint.get("accepted_dimensions"),
-                      "; sides:", joint.get("sides"), "; physical errors:", record["global"].get("physical_boundaries"),
-                      "; rejection reasons:", record["global"].get("reasons"))
-                print("Saved alternatives:", joint.get("alternative"),
-                      "; side alternatives:", joint.get("side_alternatives"),
-                      "; score margins:", joint.get("score_margin"), joint.get("side_margins"),
-                      "; ties:", joint.get("tie_count"), "; changed sides:", joint.get("changed_indices"),
-                      "; reconstruction:", joint.get("status"), joint.get("reason"),
-                      "; work:", joint.get("work"), "; measurements:", joint.get("measurements"))
+                candidate = joint.get("candidate") or {}
+                print("Saved strategy: joint_boundary; candidate dimensions:",
+                      (candidate.get("rows"), candidate.get("columns")),
+                      "; Saved accepted dimensions:", joint.get("accepted_dimensions"),
+                      "; score:", candidate.get("score"), "; ambiguity margin:", joint.get("score_margin"))
+                print("Saved physical sides:", {
+                    side: {"confirmed": value.get("confirmed"), "state": value.get("state"),
+                           "position": value.get("physical_position")}
+                    for side, value in (joint.get("sides") or {}).items()
+                }, "; physical errors:", {
+                    side: value.get("error_px")
+                    for side, value in (record["global"].get("physical_boundaries") or {}).items()
+                }, "; rejection reasons:", record["global"].get("reasons"))
+                if self.detailed:
+                    print("Saved reconstruction details:", joint)
             else:
                 print("Saved strategy:", record["global"].get("strategy", "legacy or unavailable"))
             errors = [f"{kind} {axis}={record[f'{kind}_error_{axis}']:.2f} px"

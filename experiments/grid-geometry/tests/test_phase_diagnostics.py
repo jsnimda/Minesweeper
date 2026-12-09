@@ -162,3 +162,62 @@ def test_gallery_reuses_selected_prediction(monkeypatch):
     assert overlays == [(axis, item["global"])]
     assert displayed == [figure, figure]
     assert gallery.figures["a"] is figure
+
+
+def test_bounded_representatives_prioritize_diversity_and_keep_reasons():
+    from grid_geometry.evaluation.diagnostics import bounded_representatives
+
+    selected = {
+        "random": ["random"],
+        "complete": ["complete", "random"],
+        "interior": ["interior"],
+        "side": ["side"],
+        "corner": ["corner"],
+        "negative": ["negative"],
+        "hard": ["hard_negative"],
+    }
+    result = bounded_representatives(selected, 5)
+    assert list(result) == ["complete", "interior", "side", "negative", "hard"]
+    assert result["complete"] == ["complete", "random"]
+    assert bounded_representatives(selected, 5) == result
+    assert bounded_representatives(selected, 0) == {}
+
+
+def test_failure_selection_deduplicates_and_retains_reasons():
+    import pytest
+    from grid_geometry.evaluation.diagnostics import select_failure_examples
+
+    a, b, c = ({"sample_id": name} for name in ("a", "b", "c"))
+    groups = {"first": [a, b], "second": [a, c]}
+    assert select_failure_examples(groups, ("first", "second"), 2) == {
+        "a": ["first", "second"],
+        "b": ["first"],
+        "c": ["second"],
+    }
+    assert select_failure_examples(groups, (), 3) == {}
+    with pytest.raises(ValueError):
+        select_failure_examples(groups, ("missing",), 1)
+    with pytest.raises(ValueError):
+        select_failure_examples(groups, ("first",), -1)
+
+
+def test_joint_gallery_concise_and_optional_details(capsys):
+    from types import SimpleNamespace
+    from grid_geometry.evaluation.diagnostics import DiagnosticGallery
+
+    item = record("joint")
+    item["global"]["joint_boundary"] = {
+        "candidate": {"rows": 2, "columns": 3, "score": .8},
+        "accepted_dimensions": None,
+        "sides": {},
+        "alternative": {"indices": [1, 2, 3, 4]},
+        "score_margin": .1,
+    }
+    gallery = DiagnosticGallery(SimpleNamespace(), [item], {"joint": {}}, "test", "cpu", visualize=False)
+    gallery.show([item])
+    output = capsys.readouterr().out
+    assert "candidate dimensions" in output and "ambiguity margin" in output
+    assert "Saved reconstruction details" not in output
+    detailed = DiagnosticGallery(SimpleNamespace(), [item], {"joint": {}}, "test", "cpu", visualize=False, detailed=True)
+    detailed.show([item])
+    assert "Saved reconstruction details" in capsys.readouterr().out
