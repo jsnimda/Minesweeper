@@ -16,6 +16,7 @@ from .recognition_state import RecognitionSelection
 from .explorer import explorer_items
 from .viewer_selection import hit_detection, image_point, selection_region
 from .observation_view import mask_image
+from .phase_panel import PhasePanel
 from .dense_inspection import (DenseRequest, predict_dense, unavailable_reason, channel_image,
                                prediction_overview, overview_size, OVERVIEW_MODE, CHANNEL_MODES, PREDICTION_MODES,
                                PHASE_LEGEND, PROBABILITY_LEGEND)
@@ -373,6 +374,8 @@ class MainWindow(QMainWindow):
         self.diagnostics.setPlaceholderText('No image diagnostics available.')
         self.performance.setPlaceholderText('No timing information available.')
         diagnostic_tabs.addTab(self.diagnostics, 'Diagnostics'); diagnostic_tabs.addTab(self.performance, 'Performance')
+        self.phase_panel = PhasePanel()
+        diagnostic_tabs.addTab(self.phase_panel, 'Phase / FFT')
         log_panel = QWidget(); log_layout = QVBoxLayout(log_panel)
         self.log_view = QTextEdit(); self.log_view.setReadOnly(True)
         log_layout.addWidget(self.log_view)
@@ -1363,6 +1366,7 @@ class MainWindow(QMainWindow):
         menu.exec(self.inspect.viewport().mapToGlobal(position))
 
     def show_diagnostics(self):
+        self.phase_panel.set_context(self.recognition.snapshot, self.recognition.selected)
         self.update_inspector()
         self.cell_inspector.set_selection(self.recognition.cell_result, self.recognition.selected_cell)
         self.cell_status.setText(self.recognition.cell_status)
