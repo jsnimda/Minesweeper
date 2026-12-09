@@ -2,6 +2,9 @@
 from dataclasses import dataclass
 from numbers import Number
 
+from .observation_view import canvas_bounds, observation_role
+from grid_geometry.recognition.observation_planning import known_rectangle
+
 
 @dataclass(frozen=True)
 class Property:
@@ -57,6 +60,63 @@ def _inspector_sections(snapshot, identity):
     if grid is None:
         return ()
     compact = grid.compact_result
+    tile = snapshot.prepared(identity)
+    if tile is not None:
+        known = known_rectangle(tile.known_mask)
+        sections = [_section('Observation input', [
+            ('Coordinate space', 'Model-input pixels'),
+            ('Canvas size (px)', tile.image.size),
+            ('Known rectangle (input px)', known),
+            ('Known pixels', int(tile.known_mask.sum())),
+            ('Total pixels', int(tile.known_mask.size)),
+            ('Known fraction', float(tile.known_mask.mean())),
+            ('Actual scale X', tile.crop_transform.scale_x),
+            ('Actual scale Y', tile.crop_transform.scale_y),
+            ('Canvas bounds (screenshot px)', canvas_bounds(tile)),
+            ('Known bounds (screenshot px)', None if known is None else
+             tuple(map(float, tile.input_to_screen(known)))),
+            ('Requested crop (screenshot px)', tile.requested_box),
+        ])]
+        if identity.kind == 'trial':
+            lattice = data.observation.lattice
+            sections.insert(0, _section('Preliminary trial', [
+                ('Index (zero-based)', identity.subindex), ('Requested scale', data.scale),
+                ('Covers search domain', data.covers_domain),
+                ('Selected', compact.search.selected_trial is data),
+                ('Local lattice fitted', data.local_accepted), ('Reasons', _reasons(data.reasons)),
+                ('Pitch (input px)', data.candidate_pitch), ('Pitch (screenshot px)', data.source_pitch),
+                ('Origin (screenshot px)', None if lattice is None else (lattice.origin_x, lattice.origin_y)),
+                ('Inference (ms)', data.inference_ms), ('Recognition (ms)', data.recognition_ms),
+            ]))
+        else:
+            search = compact.boundary_search
+            role = observation_role(search, identity.subindex)
+            sides = sorted({chain.side for chain in search.chains
+                            if chain.initial_index == identity.subindex})
+            sections.insert(0, _section('Boundary-search observation', [
+                ('Index (zero-based)', identity.subindex), ('Role', role),
+                ('Compact evidence available', data.predicted),
+                ('Initially assigned sides', tuple(sides) if role == 'Initial' else None),
+            ]))
+        return tuple(sections)
+    if identity.kind == 'preliminary':
+        return (_section('Preliminary search', [
+            ('Search domain (screenshot px)', data.domain), ('Trials', len(data.trials)),
+            ('Termination', data.termination), ('Selected scale', data.selected_scale),
+            ('Selected trial', None if data.selected_trial is None else data.selected_trial.index),
+        ]),)
+    if identity.kind == 'plan':
+        return (_section('Initial observation plan', [
+            ('Requested region (screenshot px)', data.prepared.requested_box),
+            ('Layout (columns, rows)', data.prepared.layout), ('Tiles', len(data.prepared.tiles)),
+        ]),)
+    if identity.kind == 'observations':
+        initial = len(set(data.initial_indices))
+        return (_section('Boundary-search observations', [
+            ('Unique observations', len(data.observations)), ('Initial', initial),
+            ('Retry-only', len(data.observations) - initial),
+            ('With compact evidence', sum(obs.predicted for obs in data.observations)),
+        ]),)
     if compact is not None:
         geometry = compact.candidate_geometry
         lattice = compact.final_lattice

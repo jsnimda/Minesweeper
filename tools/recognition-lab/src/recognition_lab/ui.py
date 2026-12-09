@@ -15,6 +15,7 @@ from .session_log import SessionLog
 from .recognition_state import RecognitionSelection
 from .explorer import explorer_items
 from .viewer_selection import hit_detection, image_point, selection_region
+from .observation_view import mask_image
 from .inspector import inspector_sections, property_report
 from .rendering import draw, draw_selection, RecognitionStyle
 from .viewer import ImageViewer, surface_pixmap
@@ -311,7 +312,8 @@ class MainWindow(QMainWindow):
         self.layer_widgets = {}
         for key, label in [('detections', 'Detections'), ('crops', 'Initial observation region'),
                            ('boundaries', 'Grid boundaries'), ('centers', 'Cell centers'),
-                           ('tiles', 'Final observation layout')]:
+                           ('tiles', 'Observation layout'), ('initial_tiles', 'Initial tiles (blue)'),
+                           ('retry_tiles', 'Retry tiles (orange)')]:
             check = QCheckBox(label); check.setChecked(key != 'tiles')
             check.toggled.connect(self.redraw); self.layer_widgets[key] = check; layers_form.addRow(check)
         self.actions['grid'].setChecked(self.layer_widgets['boundaries'].isChecked())
@@ -465,6 +467,17 @@ class MainWindow(QMainWindow):
             x, y = inspection.pixel
             r, g, b, _ = inspection.rgba
             detail = f'Pixel: {x}, {y} | RGB: {r}, {g}, {b}'
+        if self._view_kind in ('observation', 'mask'):
+            snapshot = self.recognition.snapshot
+            tile = None if snapshot is None else snapshot.prepared(self.recognition.selected)
+            text = f'Model input: {inspection.x:.3f}, {inspection.y:.3f} | {detail}'
+            if tile is not None and inspection.pixel is not None:
+                sx, sy = tile.input_to_screen((inspection.x, inspection.y))
+                x, y = inspection.pixel
+                text += f' | Screenshot: {sx:.3f}, {sy:.3f} | {"Known" if tile.known_mask[y, x] else "Unknown"}'
+            self.cursor_status.setText(text)
+            self.cursor_status.setToolTip('Model-input coordinates; screenshot mapping uses this observation’s transform.')
+            return
         self.set_cursor_with_cell(f'Cursor: {inspection.x:.3f}, {inspection.y:.3f} | {detail}', inspection)
 
     def set_cursor_with_cell(self, text, inspection):
@@ -482,7 +495,8 @@ class MainWindow(QMainWindow):
     def setup_viewer_toolbar(self):
         bar = self.viewer_toolbar
         bar.setIconSize(QSize(16, 16))
-        self.content_mode = QComboBox(); self.content_mode.addItems(['Source image', 'Recognized board'])
+        self.content_mode = QComboBox(); self.content_mode.addItems(['Source image', 'Recognized board', 'Observation input', 'Known mask'])
+        self.content_mode.setToolTip('Select a preliminary trial or observation in the result tree to inspect its input or mask.')
         bar.addWidget(self.content_mode)
         bar.addSeparator()
         self.zoom_out = QAction('Zoom out', self); self.zoom_out.setToolTip('Zoom out at viewport center')
@@ -784,24 +798,37 @@ class MainWindow(QMainWindow):
         self.overlay.update()
 
     def update_viewer_content(self):
-        source = self.content_mode.currentText() == 'Source image'
-        board_mode = not source
+        mode = self.content_mode.currentText()
+        source = mode == 'Source image'
+        board_mode = mode == 'Recognized board'
         board_result = self.recognition.cell_result
-        board_image = self._cell_cache.get(board_result, build=board_mode)
-        image = self.frame.image if source and self.frame is not None else (board_image if board_mode else None)
-        kind = 'source' if source else 'board'
-        key = (kind, id(self.frame) if source else id(board_result))
-        if self.frame is not None:
+        tile = None
+        if source or board_mode:
+            board_image = self._cell_cache.get(board_result, build=board_mode)
+            image = self.frame.image if source and self.frame is not None else (board_image if board_mode else None)
+            kind = 'source' if source else 'board'
+            key = (kind, id(self.frame) if source else id(board_result))
             dimensions = image.size if image is not None else None
-            space = 'Screenshot' if source else 'Board'
+        else:
+            kind = 'mask' if mode == 'Known mask' else 'observation'
+            snapshot = self.recognition.snapshot
+            identity = self.recognition.selected
+            tile = None if snapshot is None else snapshot.prepared(identity)
+            key = (kind, identity if tile is not None else None)
+            dimensions = tile.image.size if tile is not None else None
+            image = None
+            if tile is not None and key != self._view_key:
+                image = mask_image(tile) if kind == 'mask' else tile.image
+        if self.frame is not None:
+            space = 'Screenshot' if source else 'Board' if board_mode else 'Model input'
             self.image_status.setText(f'{space}: {dimensions[0]} × {dimensions[1]}' if dimensions else f'{space}: —')
             self.image_status.setToolTip(f'Source image: {self.frame.image.width} × {self.frame.image.height}')
         if key != self._view_key:
             if self._view_kind is not None and self.canvas.image_size is not None:
                 self._view_states[self._view_kind] = (self.canvas.image_size, self.canvas.transform, self.canvas.mode,
                                                        (self.canvas.width(), self.canvas.height()), self.canvas._dpr)
-            self.canvas.set_image(image)
             self._view_kind, self._view_key = kind, key
+            self.canvas.set_image(image)
             old = self._view_states.get(kind)
             if image is not None and old is not None and old[0] == image.size:
                 _, transform, navigation_mode, size, dpr = old
@@ -821,6 +848,15 @@ class MainWindow(QMainWindow):
                 self.content_label.setText(f'Recognized board · Model predictions, not verified game state · '
                                            f'{board.rows} × {board.columns} · {valid} valid, {board.rows * board.columns - valid} invalid')
             self.legend_label.clear(); self.legend_label.hide()
+        else:
+            self.legend_label.clear(); self.legend_label.hide()
+            if tile is None:
+                self.content_label.setText(f'{mode} · Select a trial or observation in the result tree')
+            else:
+                identity = self.recognition.selected
+                leaf = 'Trial' if identity.kind == 'trial' else 'Observation'
+                detail = ' · White = known, black = unknown' if kind == 'mask' else ' · Retained RGB canvas'
+                self.content_label.setText(f'{mode} · {leaf} {identity.subindex} · Model-input pixels{detail}')
 
     def change_opacity(self, value): self.overlay.setWindowOpacity(value)
     @property
@@ -865,6 +901,13 @@ class MainWindow(QMainWindow):
     def set_frame(self, frame):
         self.generation += 1; self.overlay.hide(); self.frame = frame; self.recognition.replace(None)
         self._view_states.clear(); self._view_kind = None; self._view_key = None
+        if self.content_mode.currentText() in ('Observation input', 'Known mask'):
+            # A new screenshot has no observation evidence yet.
+            self.content_mode.blockSignals(True)
+            try:
+                self.content_mode.setCurrentText('Source image')
+            finally:
+                self.content_mode.blockSignals(False)
         self.canvas.set_image(frame.image)
         self.rebuild_result_tree(); self.show_diagnostics(); self.redraw()
         self.workspace.setCurrentWidget(self.viewer_container); self.canvas.fit()
@@ -1129,10 +1172,14 @@ class MainWindow(QMainWindow):
                     selected_item = item
                 for child in data.children:
                     add_item(item, child)
-                item.setExpanded(True)
+                item.setExpanded(data.identity.kind not in ('preliminary', 'observations'))
             for data in explorer_items(self.recognition.snapshot):
                 add_item(self.result_tree, data)
             if selected_item is not None:
+                parent = selected_item.parent()
+                while parent is not None:
+                    parent.setExpanded(True)
+                    parent = parent.parent()
                 self.result_tree.setCurrentItem(selected_item)
                 self.result_tree.scrollToItem(selected_item)
         finally:

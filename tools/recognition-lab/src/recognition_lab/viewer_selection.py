@@ -1,6 +1,8 @@
 """Source-space selection and logical-pointer policies, independent of Qt."""
 import math
 
+from .observation_view import canvas_bounds
+
 
 def valid_bounds(bounds):
     try:
@@ -53,6 +55,14 @@ def selection_region(snapshot, identity, layers=None):
         if layers is not None and not layers.get('detections'):
             return None
         return valid_bounds(snapshot.resolve(identity).box)
+    tile = snapshot.prepared(identity)
+    if tile is not None:
+        # An explicit observation selection is visible even with layout layers off.
+        return valid_bounds(canvas_bounds(tile))
+    if identity.kind == 'plan':
+        return valid_bounds(snapshot.resolve(identity).prepared.requested_box)
+    if identity.kind == 'preliminary':
+        return valid_bounds(snapshot.resolve(identity).domain)
     grid = snapshot.grid(identity)
     if grid is None:
         return None

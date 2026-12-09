@@ -107,3 +107,71 @@ def test_source_and_board_viewport_states_and_no_replacement_for_same_result():
     assert "unavailable" in window.content_label.text
     MainWindow.update_viewer_content(window)
     assert canvas.calls == 4
+
+
+def test_observation_and_mask_viewports_preserve_navigation_and_reject_stale_selection():
+    from recognition_lab.ui import MainWindow
+    from test_observation_explorer import example, nodes
+
+    class Canvas:
+        image_size = None
+        transform = ViewportTransform()
+        mode = 'fit'
+        _dpr = 1.0
+        calls = 0
+
+        def width(self): return 400
+        def height(self): return 300
+        def fit(self): self.mode = 'fit'
+        def set_image(self, image):
+            self.calls += 1
+            self.image = image
+            self.image_size = None if image is None else image.size
+            self.transform = ViewportTransform()
+            self.mode = 'fit'
+        def set_transform(self, transform):
+            self.transform = transform
+            self.mode = 'manual'
+
+    class Label:
+        def setText(self, text): self.text = text
+        def setToolTip(self, text): pass
+        def clear(self): pass
+        def hide(self): pass
+
+    result, trials, boundary = example()
+    state = RecognitionSelection(); state.replace(result)
+    trial = nodes(state.snapshot)['preliminary'].children[0].id
+    retry = nodes(state.snapshot)['observations'].children[1].id
+    state.select(trial)
+    choice = SimpleNamespace(text='Observation input')
+    choice.currentText = lambda: choice.text
+    canvas = Canvas()
+    window = SimpleNamespace(content_mode=choice, recognition=state, canvas=canvas,
+                             frame=SimpleNamespace(image=Image.new('RGB', (200, 200))),
+                             _cell_cache=SimpleNamespace(get=lambda result, build: None),
+                             _view_key=None, _view_kind=None, _view_states={},
+                             content_label=Label(), legend_label=Label(), image_status=Label())
+    update = lambda: MainWindow.update_viewer_content(window)
+    update()
+    assert canvas.image is trials[0].prepared.image
+    assert window.image_status.text == 'Model input: 40 × 40'
+    assert canvas.calls == 1
+    transform = ViewportTransform(2, 7, 9)
+    canvas.set_transform(transform)
+    update()
+    assert canvas.calls == 1 and canvas.transform == transform
+    choice.text = 'Known mask'; update()
+    assert np.array_equal(np.asarray(canvas.image)[:, :, 0] == 255, trials[0].prepared.known_mask)
+    mask_transform = ViewportTransform(3, 13, 17)
+    canvas.set_transform(mask_transform)
+    state.select(retry); update()
+    assert canvas.transform == mask_transform
+    assert np.array_equal(np.asarray(canvas.image)[:, :, 0] == 255, boundary.observations[1].prepared.known_mask)
+    choice.text = 'Observation input'; update()
+    assert canvas.transform == transform and canvas.image is boundary.observations[1].prepared.image
+    state.replace(result, geometry_update=True); update()
+    assert canvas.image is None and 'Select a trial or observation' in window.content_label.text
+    assert not state.select(retry)
+    update()
+    assert canvas.image is None

@@ -6,6 +6,7 @@ import math
 import skia
 
 from .viewer_selection import bracket_dimensions, valid_bounds
+from .observation_view import canvas_bounds, INITIAL_COLOR, RETRY_COLOR
 
 DETECTION_COLORS = {'game_region': 0xffe75c32, 'game_content': 0xff21a878, 'grid': 0xff1683c7, 'mine counter': 0xffb84669, 'timer': 0xff8a5abd, 'reset button': 0xffad6200}
 
@@ -99,12 +100,18 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
         if layers.get('crops'):
             canvas.drawRect(skia.Rect.MakeLTRB(*grid.crop.box), stroke)
         if layers.get("tiles") and compact is not None and compact.boundary_search is not None:
-            stroke.setColor(color_with_opacity(0xff72aaff))
-            for observation in compact.boundary_search.observations:
-                tile = observation.prepared
-                width, height = tile.image.size
-                box = tile.input_to_screen((0, 0, width, height))
-                canvas.drawRect(skia.Rect.MakeLTRB(*map(float, box)), stroke)
+            search = compact.boundary_search
+            initial = set(search.initial_indices)
+            for index, observation in enumerate(search.observations):
+                is_initial = index in initial
+                if not layers.get('initial_tiles' if is_initial else 'retry_tiles', True):
+                    continue
+                tile_color = INITIAL_COLOR if is_initial else RETRY_COLOR
+                stroke.setColor(color_with_opacity(tile_color))
+                box = canvas_bounds(observation.prepared)
+                canvas.drawRect(skia.Rect.MakeLTRB(*box), stroke)
+                if interactive:
+                    label(f'Obs {index} · {"initial" if is_initial else "retry"}', box[0], box[1], tile_color)
             stroke.setColor(color_with_opacity(color))
         edges = grid.candidate_edges
         if edges is None:

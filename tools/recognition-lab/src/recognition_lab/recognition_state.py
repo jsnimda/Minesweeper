@@ -15,7 +15,8 @@ from .results import RecognitionResult
 class ResultId:
     snapshot: object
     kind: str
-    index: int
+    index: int  # Geometry index for geometry-derived nodes.
+    subindex: int | None = None  # Trial or unique observation index.
 
 
 @dataclass(frozen=True)
@@ -38,6 +39,19 @@ class ResultSnapshot:
             children = []
             compact = grid.compact_result
             if compact is not None:
+                search = getattr(compact, 'search', None)
+                if search is not None:
+                    trials = [self._node('trial', index, trial, grid.detection_index, subindex=i)
+                              for i, trial in enumerate(search.trials)]
+                    children.append(self._node('preliminary', index, search, grid.detection_index, trials))
+                plan = getattr(compact, 'plan', None)
+                if plan is not None:
+                    children.append(self._node('plan', index, plan, grid.detection_index))
+                boundary_search = getattr(compact, 'boundary_search', None)
+                if boundary_search is not None:
+                    observations = [self._node('observation', index, observation, grid.detection_index, subindex=i)
+                                    for i, observation in enumerate(boundary_search.observations)]
+                    children.append(self._node('observations', index, boundary_search, grid.detection_index, observations))
                 lattice = compact.final_lattice
                 if lattice is not None:
                     children.append(self._node('lattice', index, lattice, grid.detection_index))
@@ -52,8 +66,8 @@ class ResultSnapshot:
             roots.append(self._node('detection', index, detection, index, geometry_by_detection.get(index, ())))
         self.roots = tuple(roots + orphans)
 
-    def _node(self, kind, index, data, detection_index, children=()):
-        identity = ResultId(self._token, kind, index)
+    def _node(self, kind, index, data, detection_index, children=(), *, subindex=None):
+        identity = ResultId(self._token, kind, index, subindex)
         node = ResultNode(identity, tuple(children))
         self._nodes[identity] = node
         self._data[identity] = data
@@ -66,6 +80,13 @@ class ResultSnapshot:
 
     def resolve(self, identity):
         return self._data.get(identity) if isinstance(identity, ResultId) else None
+
+    def prepared(self, identity):
+        """Return the original model canvas owner for a live leaf selection only."""
+        node = self.node(identity)
+        if node is None or identity.kind not in ('trial', 'observation'):
+            return None
+        return self.resolve(identity).prepared
 
     def detection_id(self, index):
         identity = ResultId(self._token, 'detection', index)

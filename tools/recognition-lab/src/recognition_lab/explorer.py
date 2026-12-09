@@ -44,6 +44,27 @@ def explorer_items(snapshot):
             summary = 'Incomplete · validation unavailable' if compact is None else _validation_status(compact)
             if compact is not None and compact.candidate_geometry is None:
                 summary += ' · extent unavailable'
+        elif identity.kind == 'preliminary':
+            label = 'Preliminary search'
+            summary = f'{len(data.trials)} trials · {data.termination}'
+        elif identity.kind == 'trial':
+            label = f'Trial {identity.subindex}'
+            search = snapshot.grid(identity).compact_result.search
+            status = ('Selected' if search.selected_trial is data else
+                      'Fitted' if data.local_accepted else 'Unresolved')
+            summary = f'Scale {data.scale:g} · {status}'
+        elif identity.kind == 'plan':
+            label = 'Initial observation plan'
+            nx, ny = data.prepared.layout
+            summary = f'{nx} × {ny} tiles'
+        elif identity.kind == 'observations':
+            label = 'Observations'
+            summary = f'{len(data.observations)} unique · {len(set(data.initial_indices))} initial'
+        elif identity.kind == 'observation':
+            label = f'Observation {identity.subindex}'
+            search = snapshot.grid(identity).compact_result.boundary_search
+            role = 'Initial' if identity.subindex in search.initial_indices else 'Retry'
+            summary = f'{role} · {"Evidence available" if data.predicted else "No prediction"}'
         elif identity.kind == 'lattice':
             label = 'Fitted lattice'
             # Consensus has pitch and origin, but no board dimensions. A global
