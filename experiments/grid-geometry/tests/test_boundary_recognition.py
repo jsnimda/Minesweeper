@@ -7,12 +7,6 @@ from grid_geometry.dataset.targets import PhaseGeometry, phase_targets
 from grid_geometry.recognition import boundary_recognition
 from grid_geometry.recognition.adaptive_search import SearchSettings
 from grid_geometry.recognition.boundary_recognition import recognize_boundary_adaptive
-from grid_geometry.recognition.boundary_search import (
-    BoundarySearchObservation,
-    BoundarySearchResult,
-    extend_boundary_observations,
-)
-from grid_geometry.recognition.observation_planning import prepare_observations
 from grid_geometry.recognition.phase_evidence import compact_from_fields
 
 
@@ -68,12 +62,10 @@ def test_single_tile_full_pipeline_and_preliminary_reuse(reuse):
     assert result.candidate_geometry.x_edges[[0, -1]] == pytest.approx((80, 176), abs=0.5)
     assert result.candidate_geometry.y_edges[[0, -1]] == pytest.approx((80, 176), abs=0.5)
     assert result.validation.consensus.total_disagreement == 0
-    assert result.validation.occupancy is None
     assert result.final_lattice.pitch_x == pytest.approx(12, abs=0.1)
     assert result.final_lattice.pitch_y == pytest.approx(12, abs=0.1)
     assert result.reused_predictions == int(reuse)
     assert result.final_model_calls == int(not reuse)
-    assert result.coverage_model_calls == 0
     assert result.total_model_calls == len(calls) == 1 + int(not reuse)
     assert result.lattice_evidence.global_phase.method == "global"
     assert result.search.selected_trial.observation.full_fields is None
@@ -95,10 +87,7 @@ def test_multitile_outward_search_accepts_without_corner_coverage():
     assert result.physical_box == pytest.approx(box, abs=0.1)
     assert (result.candidate_geometry.columns, result.candidate_geometry.rows) == (16, 14)
     assert result.validation.consensus.total_disagreement == 0
-    assert result.validation.occupancy is None
-    assert result.occupancy_evidence is None
     assert result.accepted_geometry is result.candidate_geometry
-    assert result.coverage_model_calls == result.coverage_observation_count == 0
     assert len(result.boundary_search.observations) == len(result.lattice_evidence.observations)
     # A pixel inside the recovered top-left corner is genuinely unobserved.
     for observation in result.boundary_search.observations:
@@ -164,29 +153,6 @@ def test_missing_boundary_is_not_invented_from_occupancy():
     assert result.total_model_calls == len(calls)
 
 
-def test_coverage_extension_reuses_geometric_observations():
-    image = _image()
-    first = prepare_observations(image, (20, 20, 60, 60), tile_size=(40, 40)).tiles[0]
-    extra = prepare_observations(image, (40, 40, 80, 80), tile_size=(40, 40)).tiles[0]
-    empty = prepare_observations(image, (-80, -80, -40, -40), tile_size=(40, 40)).tiles[0]
-    fields = np.zeros((9, 40, 40), dtype=np.float32)
-    search = BoundarySearchResult((BoundarySearchObservation(first, fields),), (), (0,), 1, 0, 0)
-    calls = []
-
-    def predict(canvas):
-        calls.append(canvas)
-        return fields
-
-    result = extend_boundary_observations(search, (first, extra, extra, empty), predict)
-    assert len(calls) == 1
-    assert len(result.observations) == 2
-    assert result.initial_indices == search.initial_indices
-    assert result.chains == search.chains
-    assert result.model_calls == 2
-    assert result.additional_model_calls == 1
-    assert result.reused_observations == 2
-
-
 def test_batch_integration_preserves_geometry_and_image_count():
     box = (32, 32, 224, 212)
     geometry = PhaseGeometry(32, 32, 12, 12, box)
@@ -214,7 +180,7 @@ def test_batch_integration_preserves_geometry_and_image_count():
 
 
 def test_compact_predictor_drives_search_without_dense_decoding_or_fusion(monkeypatch):
-    from grid_geometry.recognition import boundary_evidence, boundary_search
+    from grid_geometry.recognition import boundary_search
 
     box = (32, 40, 224, 208)
     oracle, calls = _oracle(PhaseGeometry(32, 40, 12, 12, box))
@@ -236,9 +202,6 @@ def test_compact_predictor_drives_search_without_dense_decoding_or_fusion(monkey
                 outputs.append(compact_from_fields(oracle(canvas), mask))
             return outputs
 
-    monkeypatch.setattr(boundary_evidence, "observation_from_prepared", unexpected)
-    monkeypatch.setattr(boundary_evidence, "fuse_boundary_occupancy", unexpected)
-    monkeypatch.setattr(boundary_search, "extend_boundary_observations", unexpected)
     monkeypatch.setattr(boundary_search, "extract_boundary_peak", unexpected)
     result = recognize_boundary_adaptive(
         _image(), (68, 76, 224, 208), 0, Predictor(),
@@ -250,9 +213,6 @@ def test_compact_predictor_drives_search_without_dense_decoding_or_fusion(monkey
     assert (result.accepted_geometry.rows, result.accepted_geometry.columns) == (14, 16)
     assert result.total_model_calls == sum(batches) == len(calls)
     assert batches[0] == 1 and batches[1] > 1
-    assert result.coverage_model_calls == result.coverage_observation_count == 0
-    assert result.validation.occupancy is None
-    assert result.occupancy_evidence is None
     assert "occupancy_fusion" not in result.decoding_timings_ms
     assert all(observation.occupancy is None for observation in result.boundary_search.observations)
     assert len(result.lattice_evidence.global_phase.checks) == len(result.lattice_evidence.observations)

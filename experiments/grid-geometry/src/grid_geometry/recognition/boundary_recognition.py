@@ -13,7 +13,6 @@ from .adaptive_search import SearchResult, SearchSettings, SourceLattice
 from .boundary_consensus import reconstruct_boundary_consensus
 from .boundary_evidence import (
     BoundaryLatticeEvidence,
-    BoundaryOccupancyEvidence,
     estimate_compact_boundary_lattice,
 )
 from .boundary_planning import (
@@ -38,18 +37,15 @@ class BoundaryAdaptiveResult:
     plan: BoundaryTilePlan | None = None
     boundary_search: BoundarySearchResult | None = None
     lattice_evidence: BoundaryLatticeEvidence | None = None
-    occupancy_evidence: BoundaryOccupancyEvidence | None = None  # Historical/reference result only.
     validation: BoundaryValidationResult | None = None
     candidate_geometry: GlobalGeometry | None = None
     reasons: tuple[str, ...] = ()
     final_model_calls: int = 0
     reused_predictions: int = 0
-    coverage_model_calls: int = 0
     search_ms: float = 0.0
     final_preparation_ms: float = 0.0
     final_observation_ms: float = 0.0
     global_ms: float = 0.0
-    coverage_ms: float = 0.0
     decoding_timings_ms: dict | None = None
 
     @property
@@ -74,12 +70,6 @@ class BoundaryAdaptiveResult:
     @property
     def total_model_calls(self):
         return len(self.search.trials) + self.final_model_calls
-
-    @property
-    def coverage_observation_count(self):
-        if self.boundary_search is None or self.lattice_evidence is None:
-            return 0
-        return len(self.boundary_search.observations) - len(self.lattice_evidence.observations)
 
     @property
     def physical_box(self):
@@ -111,7 +101,7 @@ def recognize_boundary_adaptive(
 ) -> BoundaryAdaptiveResult:
     """Run the complete boundary-first geometry pipeline on one screenshot.
 
-    Predictor contract matches recognize_adaptive: RGB HWC uint8 -> activated
+    Predictor contract: RGB HWC uint8 -> activated
     nine channels, or (fields, actual model input). A predictor may expose
     predict_batch_compact(canvases, known_masks) to project phase and boundaries on device.
     Reuse compact preliminary outputs only for exact RGB and mask matches,

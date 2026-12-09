@@ -1,5 +1,4 @@
 """Global evaluation protocol, scoring, inference adapter and saved reports."""
-from dataclasses import replace
 import json
 from types import SimpleNamespace
 
@@ -15,7 +14,7 @@ from grid_geometry.recognition.boundary_consensus import BoundaryConsensusResult
 from grid_geometry.recognition.boundary_evidence import BoundaryLatticeEvidence
 from grid_geometry.recognition.boundary_recognition import BoundaryAdaptiveResult
 from grid_geometry.recognition.boundary_snap import snap_boundary
-from grid_geometry.recognition.boundary_validation import BoundaryOccupancy, BoundaryValidationResult
+from grid_geometry.recognition.boundary_validation import BoundaryValidationResult
 from grid_geometry.recognition.geometry_result import GlobalGeometry
 from grid_geometry.recognition.lattice_consensus import LatticeConsensus
 
@@ -64,8 +63,7 @@ def _result(*, accepted=True, shift=0, missing_side=None):
         8 + 12 * np.arange(x0, x1 + 1), 12 + 12 * np.arange(y0, y1 + 1),
         (x0, x1), (y0, y1),
     )
-    occupancy = None if missing_side else BoundaryOccupancy(100, 100, 95, 100)
-    validation = BoundaryValidationResult(consensus, occupancy, bool(accepted), reasons)
+    validation = BoundaryValidationResult(consensus, bool(accepted), reasons)
     return BoundaryAdaptiveResult(
         status="accepted" if accepted else "rejected",
         search=SearchResult((0, 0, 160, 144), (), "accepted", 1.0, SourceLattice(8, 12, 12, 12)),
@@ -212,6 +210,27 @@ def test_acceptance_and_reconstruction_have_distinct_denominators():
     assert summary["by_category"]["small_complete"]["samples"] == 3
 
 
+def test_historical_occupancy_measurements_remain_readable():
+    current = _record(_result())
+    assert current["occupancy"] is None
+    historical = {
+        **current,
+        "occupancy": {
+            "rectangle_area": 100.0,
+            "observed_area": 100.0,
+            "interior_mass": 95.0,
+            "total_mass": 100.0,
+            "interior_confidence": 0.95,
+            "explained_fraction": 0.95,
+            "coverage": 1.0,
+        },
+    }
+    summary = evaluator.summarize_global([current, historical])["all"]["occupancy"]
+    for key, value in (("interior_confidence", 0.95), ("explained_fraction", 0.95), ("coverage", 1.0)):
+        assert summary[key]["count"] == 1
+        assert summary[key]["mean"] == pytest.approx(value)
+
+
 def test_unresolved_preliminary_search():
     result = BoundaryAdaptiveResult(
         status="search_unresolved",
@@ -322,8 +341,7 @@ def test_global_run_uses_only_perturbed_box_and_can_reuse_saved_report(saved_run
         assert box == expected and padding == 0
         assert acceptance_settings.max_total_disagreement == 0
         calls.append(box)
-        result = _result()
-        return replace(result, validation=replace(result.validation, occupancy=None))
+        return _result()
 
     monkeypatch.setattr(evaluator, "recognize_boundary_adaptive", recognize)
     root = run.directory / "evaluation"

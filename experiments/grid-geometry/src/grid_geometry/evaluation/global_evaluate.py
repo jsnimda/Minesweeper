@@ -143,7 +143,6 @@ def recognition_record(result, metadata):
     """Score resolved sides even if no complete candidate can be constructed."""
     validation = result.validation
     consensus = None if validation is None else validation.consensus
-    occupancy = None if validation is None else validation.occupancy
     lattice = _lattice_record(result.final_lattice, metadata["geometry"])
     boundaries = _boundary_record(consensus, metadata)
     geometry = result.candidate_geometry
@@ -183,12 +182,7 @@ def recognition_record(result, metadata):
         "vote_count": 0 if consensus is None else consensus.vote_count,
         "total_disagreement": None if consensus is None else consensus.total_disagreement,
         "mean_disagreement": None if consensus is None else consensus.mean_disagreement,
-        "occupancy": None if occupancy is None else {
-            **asdict(occupancy),
-            "interior_confidence": occupancy.interior_confidence,
-            "explained_fraction": occupancy.explained_fraction,
-            "coverage": occupancy.coverage,
-        },
+        "occupancy": None,  # Retained report field; current recognition does not fuse occupancy.
         "search": {
             "termination": result.search.termination,
             "selected_scale": result.selected_scale,
@@ -205,9 +199,9 @@ def recognition_record(result, metadata):
             "unique_observations": 0 if search is None else len(search.observations),
             "reused_observations": 0 if search is None else search.reused_observations,
             "retry_observations": 0 if search is None else (
-                len(search.observations) - len(set(search.initial_indices)) - result.coverage_observation_count
+                len(search.observations) - len(set(search.initial_indices))
             ),
-            "coverage_observations": result.coverage_observation_count,
+            "coverage_observations": 0,
             "initial_indices": [] if search is None else list(search.initial_indices),
             "observations": [] if search is None else [_observation_record(observation) for observation in search.observations],
             "chains": [] if search is None else [{
@@ -222,7 +216,7 @@ def recognition_record(result, metadata):
             "total": result.total_model_calls,
             "preliminary": len(result.search.trials),
             "final": result.final_model_calls,
-            "coverage": result.coverage_model_calls,
+            "coverage": 0,
             "reused_predictions": result.reused_predictions,
         },
         "timing_ms": {
@@ -230,7 +224,7 @@ def recognition_record(result, metadata):
             "final_preparation": result.final_preparation_ms,
             "final_observation": result.final_observation_ms,
             "global": result.global_ms,
-            "coverage": result.coverage_ms,
+            "coverage": 0.0,
         },
     }
 

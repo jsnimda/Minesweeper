@@ -3,7 +3,7 @@ import math
 
 from synthetic_scenes.sampling.utils import choose
 
-from ..recognition.adaptive_recognition import AdaptiveSettings
+from .observation_layout import OBSERVATION_TILE_SIZE, OBSERVATION_OVERLAP
 from ..recognition.observation_planning import known_rectangle, prepare_observations
 from synthetic_scenes.source_rejection import SourceRejected
 
@@ -23,10 +23,9 @@ def preprocess_negative(image, annotations, provenance, rng):
     objective = provenance['objective']
     if objective not in ('negative', 'hard_negative') or annotations['boards']:
         raise ValueError('negative source must have a negative objective and no boards')
-    settings = AdaptiveSettings()
     scale = choose(rng, {1.0: 80, .5: 20})
-    width = min(image.width, math.floor(settings.tile_size[0] / scale))
-    height = min(image.height, math.floor(settings.tile_size[1] / scale))
+    width = min(image.width, math.floor(OBSERVATION_TILE_SIZE[0] / scale))
+    height = min(image.height, math.floor(OBSERVATION_TILE_SIZE[1] / scale))
     if width <= 0 or height <= 0:
         raise SourceRejected('negative screenshot has no content')
     app = provenance.get('designated_application')
@@ -44,7 +43,7 @@ def preprocess_negative(image, annotations, provenance, rng):
         x = rng.randint(0, image.width - width)
         y = rng.randint(0, image.height - height)
     crop = (x, y, x + width, y + height)
-    plan = prepare_observations(image, crop, scale=scale, tile_size=settings.tile_size, overlap=settings.overlap)
+    plan = prepare_observations(image, crop, scale=scale, tile_size=OBSERVATION_TILE_SIZE, overlap=OBSERVATION_OVERLAP)
     if len(plan.tiles) != 1:
         raise ValueError('negative crop does not fit one tile')
     tile = plan.tiles[0]

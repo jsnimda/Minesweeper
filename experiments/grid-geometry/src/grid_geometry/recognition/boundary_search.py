@@ -200,39 +200,6 @@ def _infer_observations(tiles, predict, input_representation, predict_batch=None
     )
 
 
-def extend_boundary_observations(
-    search, tiles, predict, *, input_representation=None, predict_batch=None, predict_compact_batch=None,
-):
-    """Append coverage-only tiles, retaining search chains and initial indices.
-
-    Reuse the same geometric cache contract as directed search. Additional
-    observations do not initiate searches or contribute boundary votes.
-    Counts describe calls to the supplied predictor (which may itself cache).
-    """
-    observations = list(search.observations)
-    cache = {_key(observation.prepared) for observation in observations}
-    reused = 0
-    pending = []
-    for tile in tiles:
-        key = _key(tile)
-        if key in cache:
-            reused += 1
-            continue
-        if not tile.known_mask.any():
-            continue
-        pending.append(tile)
-        cache.add(key)
-    observations.extend(_infer_observations(pending, predict, input_representation, predict_batch, predict_compact_batch))
-    calls = len(pending)
-    return replace(
-        search,
-        observations=tuple(observations),
-        model_calls=search.model_calls + calls,
-        additional_model_calls=search.additional_model_calls + calls,
-        reused_observations=search.reused_observations + reused,
-    )
-
-
 @dataclass
 class _ChainState:
     initial_index: int
@@ -318,7 +285,7 @@ def search_boundaries(
     observations must request the same direction. No direction is forced on
     ties. Recovered measurements are frozen, not counted again on later
     shifts; unresolved members of a resolved group do not invent votes.
-    Final snapping, disagreement and coverage validation remain unchanged.
+    Final snapping and disagreement validation remain separate.
     """
     if not isinstance(image, Image.Image) or image.mode != "RGB":
         raise ValueError("image must be an RGB PIL image")

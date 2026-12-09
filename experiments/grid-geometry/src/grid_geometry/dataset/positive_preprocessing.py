@@ -35,7 +35,8 @@ def preprocess_positive(image, annotations, provenance, rng):
     Raises ValueError when the source has no supported scale or eligible tile.
     The caller is responsible for retrying with an independent screenshot.
     """
-    from ..recognition.adaptive_recognition import AdaptiveSettings
+    from .observation_layout import OBSERVATION_TILE_SIZE, OBSERVATION_OVERLAP
+    from ..recognition.adaptive_search import SearchSettings
     from ..recognition.decoder import DecoderSettings
     from ..recognition.observation_planning import known_rectangle, prepare_observations
 
@@ -47,11 +48,11 @@ def preprocess_positive(image, annotations, provenance, rng):
     crop = (math.floor(left - px), math.floor(top - py),
             math.ceil(right + px), math.ceil(bottom + py))
     width, height = crop[2] - crop[0], crop[3] - crop[1]
-    settings = AdaptiveSettings()
+    settings = SearchSettings()
     decoder = DecoderSettings()
     scale = None
-    for index in range(settings.search.max_trials):
-        candidate = settings.search.initial_scale * settings.search.scale_multiplier ** index
+    for index in range(settings.max_trials):
+        candidate = settings.initial_scale * settings.scale_multiplier ** index
         sx = max(1, round(width * candidate)) / width
         sy = max(1, round(height * candidate)) / height
         if (decoder.min_pitch <= geometry.pitch_x * sx <= decoder.max_pitch
@@ -61,7 +62,7 @@ def preprocess_positive(image, annotations, provenance, rng):
     if scale is None:
         raise SourceRejected('no inference scale supports both source pitches')
     plan = prepare_observations(image, crop, scale=scale,
-                                tile_size=settings.tile_size, overlap=settings.overlap)
+                                tile_size=OBSERVATION_TILE_SIZE, overlap=OBSERVATION_OVERLAP)
     eligible = []
     for tile in plan.tiles:
         origin = tile.screen_to_input((geometry.origin_x, geometry.origin_y))
