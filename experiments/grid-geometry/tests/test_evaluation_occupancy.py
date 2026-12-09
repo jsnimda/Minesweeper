@@ -47,7 +47,14 @@ def test_evaluate_forwards_critical_mask_and_resolves_loss(monkeypatch, objectiv
     monkeypatch.setattr(module, 'local_recognition', lambda *args: (None, None))
     monkeypatch.setattr(module, 'geometry_record', lambda metadata, *args: {'sample_id': 'one'})
     monkeypatch.setattr(module, 'summarize', lambda records: {})
-    result = module.evaluate('checkpoint', 'dataset')['target_metrics']['all']
+    def forbidden(*args, **kwargs):
+        raise AssertionError("local evaluation must not reconstruct a global rectangle")
+    monkeypatch.setattr(module, "global_record", forbidden)
+    report = module.evaluate('checkpoint', 'dataset')
+    assert "global_geometry_single_crop" not in report
+    assert "local_boundaries" in report and "local_boundaries" in report["records"][0]
+    assert "global" not in report["records"][0]
+    result = report['target_metrics']['all']
     assert sample.calls == 1
     assert result['occupancy_objective'] == objective
     assert result['occupancy_regions']['critical']['pixels'] == 1

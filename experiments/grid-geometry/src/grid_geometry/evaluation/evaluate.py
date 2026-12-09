@@ -16,6 +16,7 @@ from ..dataset.loader import PhaseDataset
 from ..dataset.targets import PhaseGeometry
 from ..dataset.equivalent_boundaries import equivalent_boundaries
 from ..recognition.decoder import DecodeResult, decode_phase
+from ..recognition.boundary_snap import extract_boundary_peak, snap_boundary
 from ..training.metrics import TargetMetrics
 from ..training.train import checkpoint_occupancy_objective
 from ..models.unet import phase_predictions
@@ -289,6 +290,111 @@ def physical_boundary_record(metadata, sides):
     return result
 
 
+
+LOCAL_BOUNDARY_MARGIN = 0.15
+
+
+def local_boundary_record(metadata, fields, hypothesis):
+    """Measure predicted physical sides without reconstructing a rectangle.
+
+    The known crop only masks predictions; target visibility and the central
+    subset are determined independently from annotations. Snap using the
+    predicted lattice, then express its edge in the ground-truth index system.
+    """
+    values, box = known_region(metadata, fields)
+    x0, y0, _, _ = box
+    targets = physical_boundary_record(
+        {**metadata, "known_box": box}, {},
+    )
+    geometry = metadata.get("geometry")
+    height, width = fields.shape[1:]
+    sides = {}
+    for side, channel, axis, offset, length in (
+        ("left", 5, "x", x0, width),
+        ("right", 6, "x", x0, width),
+        ("top", 7, "y", y0, height),
+        ("bottom", 8, "y", y0, height),
+    ):
+        target = targets[side]["target"]
+        eligible = targets[side]["eligible"]
+        peak = extract_boundary_peak(values[channel], side) if min(values.shape[1:]) > 0 else None
+        position = peak.physical_position + offset if peak is not None else None
+        extent = getattr(hypothesis, axis) if hypothesis is not None else None
+        snapped = snap_boundary(position, origin=extent.origin, pitch=extent.pitch) if position is not None and extent is not None else None
+        central = bool(eligible and LOCAL_BOUNDARY_MARGIN <= target / length <= 1 - LOCAL_BOUNDARY_MARGIN)
+        expected_index = predicted_index = integer_error = physical_error = physical_error_cells = None
+        if eligible:
+            pitch = geometry[f"pitch_{axis}"]
+            origin = geometry[f"origin_{axis}"]
+            rows, columns = metadata["board_dimensions"]
+            expected_index = {"left": 0, "top": 0, "right": columns, "bottom": rows}[side]
+            if position is not None:
+                physical_error = abs(position - target)
+                physical_error_cells = physical_error / pitch
+            if snapped is not None:
+                predicted_index = snap_boundary(snapped.lattice_coordinate, origin=origin, pitch=pitch).lattice_index
+                integer_error = abs(predicted_index - expected_index)
+        sides[side] = {
+            "eligible": eligible,
+            "central": central,
+            "target": target,
+            "position": position,
+            "snapped_coordinate": snapped.lattice_coordinate if snapped is not None else None,
+            "expected_index": expected_index,
+            "predicted_index": predicted_index,
+            "integer_error": integer_error,
+            "exact": integer_error == 0 if integer_error is not None else None,
+            "error_px": physical_error,
+            "error_cells": physical_error_cells,
+            "supporting_pixels": peak.supporting_pixels if peak is not None else 0,
+        }
+    return sides
+
+
+def summarize_local_boundaries(records):
+    """Aggregate side counts; missing measurements stay in the denominator."""
+    def rate(n, d):
+        return n / d if d else None
+
+    def summarize_sides(items):
+        eligible = [s for s in items if s["eligible"]]
+        recovered = [s for s in eligible if s["position"] is not None]
+        snapped = [s for s in eligible if s["integer_error"] is not None]
+        exact = sum(s["exact"] is True for s in snapped)
+        absent = [s for s in items if not s["eligible"]]
+        false = sum(s["position"] is not None for s in absent)
+        total_error = sum(s["integer_error"] for s in snapped)
+        return {
+            "eligible": len(eligible),
+            "recovered": len(recovered),
+            "missing": len(eligible) - len(recovered),
+            "snapped": len(snapped),
+            "exact": exact,
+            "incorrect": len(snapped) - exact,
+            "recovery_rate": rate(len(recovered), len(eligible)),
+            "exact_accuracy": rate(exact, len(eligible)),
+            "total_integer_error": total_error if snapped else None,
+            "mean_integer_error": rate(total_error, len(snapped)),
+            "mean_error_px": rate(sum(s["error_px"] for s in recovered), len(recovered)),
+            "mean_error_cells": rate(sum(s["error_cells"] for s in recovered), len(recovered)),
+            "absent": len(absent),
+            "false_detections": false,
+            "false_detection_rate": rate(false, len(absent)),
+        }
+
+    def breakdown(items):
+        return {
+            "all": summarize_sides(items),
+            "central": summarize_sides([s for s in items if s["central"]]),
+        }
+
+    by_direction = {side: [r["local_boundaries"][side] for r in records] for side in SIDES}
+    return {
+        **breakdown([s for items in by_direction.values() for s in items]),
+        "by_direction": {side: breakdown(items) for side, items in by_direction.items()},
+        "negative": summarize_sides([s for r in records if not r.get("positive", False) for s in r["local_boundaries"].values()]),
+    }
+
 def global_record(metadata, fields, strategy="d7.5"):
     """Evaluate the lab's single-crop global stage on known source pixels."""
     values, (x0, y0, x1, y1) = known_region(metadata, fields)
@@ -464,6 +570,11 @@ def evaluate(checkpoint, dataset_root, split='val', device='auto', limit=None, s
             decoded, validation = local_recognition(s.metadata, fields)
             record = geometry_record(s.metadata, decoded, validation)
             durations["local_recognition"] += time.perf_counter() - mark
+            if not global_geometry:
+                mark = time.perf_counter()
+                hypothesis = decoded.hypotheses[0] if decoded and decoded.hypotheses else None
+                record["local_boundaries"] = local_boundary_record(s.metadata, fields, hypothesis)
+                durations["local_recognition"] += time.perf_counter() - mark
             if global_geometry:
                 mark = time.perf_counter()
                 record['global'] = global_record(s.metadata, fields, global_strategy)
@@ -477,6 +588,9 @@ def evaluate(checkpoint, dataset_root, split='val', device='auto', limit=None, s
                   'line_selection': 'nearest ground-truth lattice line; half-pitch ties toward increasing coordinates',
                   'boundary_order': list(SIDES)},
               'checkpoint': str(checkpoint), 'dataset_root': str(dataset_root), 'split': split, 'subset_seed': seed, 'subset_limit': limit, 'sample_ids': [r['sample_id'] for r in records], 'target_metrics': metrics.compute(), 'geometry': summarize(records), 'records': records}
+    if not global_geometry:
+        report["local_boundaries"] = summarize_local_boundaries(records)
+        report["local_geometry_criteria"]["physical_boundary_central_margin"] = LOCAL_BOUNDARY_MARGIN
     if global_geometry:
         report['global_geometry_single_crop'] = summarize_global(records)
         report['global_geometry_single_crop']['strategy'] = global_strategy

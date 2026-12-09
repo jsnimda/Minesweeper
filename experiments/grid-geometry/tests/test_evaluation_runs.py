@@ -476,3 +476,57 @@ def test_reuse_requires_regional_metrics(inspectable_evaluation):
     path.write_text(json.dumps(metadata))
     with pytest.raises(ValueError, match="Incomplete"):
         evaluation_runs.evaluate_run(run, device="cpu", limit=1, seed=42, splits=("test",), evaluation_root=destination)
+
+
+
+def test_direct_local_run_reuse_and_saved_inspection(inspectable_evaluation, monkeypatch, tmp_path):
+    _, _, run = inspectable_evaluation
+    calls = []
+
+    def evaluate(checkpoint, root, *, split, output, limit, seed, global_geometry, **kwargs):
+        assert not global_geometry
+        calls.append(split)
+        names = ["001", "002", "003"]
+        indices = np.sort(np.random.default_rng(seed).choice(3, limit or 3, replace=False))
+        ids = [names[int(index)] for index in indices]
+        sides = {side: {
+            "eligible": False,
+            "central": False,
+            "position": None,
+            "integer_error": None,
+            "exact": None,
+        } for side in ("left", "top", "right", "bottom")}
+        report = {
+            "report_version": evaluation_runs.REPORT_VERSION,
+            "checkpoint": str(checkpoint),
+            "dataset_root": str(root),
+            "split": split,
+            "subset_seed": seed,
+            "subset_limit": limit,
+            "sample_ids": ids,
+            "records": [{"sample_id": name, "positive": False, "local_boundaries": sides} for name in ids],
+            "target_metrics": regional_metrics(),
+            "geometry": {},
+            "local_boundaries": {"all": {}, "central": {}, "by_direction": {}, "negative": {}},
+        }
+        output.write_text(json.dumps(report))
+        return report
+
+    monkeypatch.setattr(evaluation_runs, "evaluate", evaluate)
+    destination = tmp_path / "local"
+    kwargs = {
+        "device": "cpu",
+        "evaluation_root": destination,
+        "splits": ("test",),
+        "global_strategy": None,
+    }
+    first = evaluation_runs.evaluate_run(run, **kwargs)
+    assert evaluation_runs.evaluate_run(run, **kwargs) == first
+    assert calls == ["test"]
+    saved = evaluation_runs.load_saved_evaluation(destination)
+    assert saved["reports"] == first
+    assert saved["settings"]["test"]["global_geometry"] is False
+    assert saved["settings"]["test"]["global_strategy"] is None
+    with pytest.raises(ValueError, match="incompatible"):
+        evaluation_runs.evaluate_run(run, **{**kwargs, "global_strategy": "d7.5"})
+    assert calls == ["test"]

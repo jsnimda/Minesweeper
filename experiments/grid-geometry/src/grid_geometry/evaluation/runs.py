@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from grid_geometry.evaluation.evaluate import REPORT_VERSION, evaluate
+from grid_geometry.evaluation.evaluate import LOCAL_BOUNDARY_MARGIN, REPORT_VERSION, SIDES, evaluate
 from grid_geometry.recognition.global_geometry import GlobalSettings
 from grid_geometry.training.train import dataset_identity, checkpoint_occupancy_objective
 from grid_geometry.dataset.targets import CRITICAL_REGION_DEFINITION
@@ -17,6 +17,7 @@ from grid_geometry.models.factory import checkpoint_spec
 from grid_geometry.paths import _directory_name
 
 HISTORICAL_EVALUATOR_SHA256 = {
+    "408d63c0bddf9465831a0d0660b3cd5305c94aebb9eb37ce9da59aa53f2efb25",
     "d69abeea305aa88c2afbdbf5173af0b3db635de5972429174e65031824737005",
     "f0c11462cd36ed531f2d63b147a5863fdafa77a968bc42b0233f35c7b1f59b82",
 }
@@ -67,9 +68,37 @@ def read_completed(destination, expected, required):
         raise ValueError(f"Incomplete, legacy, or incompatible evaluation at {destination}. {hint}") from error
 
 
+def _recognition_record_valid(record, global_geometry):
+    if not isinstance(record, dict) or (record.get("positive") and "equivalent_boundaries" not in record):
+        return False
+    if global_geometry:
+        return isinstance(record.get("global"), dict) and "local_accepted" in record["global"]
+    sides = record.get("local_boundaries")
+    return ("global" not in record and isinstance(sides, dict) and set(sides) == set(SIDES)
+            and all(isinstance(side, dict) and {"eligible", "central", "position", "integer_error", "exact"} <= side.keys()
+                    for side in sides.values()))
+
+
+def _recognition_report_valid(report, global_strategy):
+    if global_strategy is not None:
+        return report.get("global_geometry_single_crop", {}).get("strategy", "d7.5") == global_strategy
+    summary = report.get("local_boundaries")
+    return ("global_geometry_single_crop" not in report and isinstance(summary, dict)
+            and {"all", "central", "by_direction", "negative"} <= summary.keys())
+
+
 def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, checkpoint_path=None, splits=("val", "test"), fresh=False, global_strategy="d7.5"):
-    """Evaluate or reuse splits; fresh reserves a new root before inference."""
-    recognition_settings = asdict(GlobalSettings(strategy=global_strategy))
+    """Evaluate or reuse splits; None selects direct local boundary evaluation.
+
+    The legacy strategy argument remains supported until notebook migration.
+    Fresh reserves a new root before inference.
+    """
+    global_geometry = global_strategy is not None
+    recognition_settings = (asdict(GlobalSettings(strategy=global_strategy)) if global_geometry else {
+        "strategy": None,
+        "physical_boundary_central_margin": LOCAL_BOUNDARY_MARGIN,
+    })
+    recognition_key = "global_geometry_single_crop" if global_geometry else "local_boundaries"
     fingerprint = recognition_fingerprint()
     splits = tuple(splits)
     if not splits or len(set(splits)) != len(splits) or any(s not in ("val", "test") for s in splits):
@@ -93,7 +122,7 @@ def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, chec
                     "dataset_root": str(saved_root), "dataset_identity": dataset_identity(saved_root),
                     "inventory": inventory([p for p in (saved_root / split).glob("*") if p.suffix in (".png", ".json")], saved_root),
                     "split": split, "limit": limit, "seed": seed,
-                    "device": str(select_device(device)), "global_geometry": True,
+                    "device": str(select_device(device)), "global_geometry": global_geometry,
                     "global_strategy": global_strategy, "recognition_settings": recognition_settings,
                     "recognition_sha256": fingerprint,
                     "evaluator_sha256": file_hash(Path(__file__).with_name("evaluate.py")),
@@ -103,8 +132,8 @@ def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, chec
             expected["checkpoint"] = str(best_path)
             expected["training_dataset_identity"] = run.training_dataset_identity
         if destination.exists():
-            report = read_completed(destination, expected, ("records", "sample_ids", "target_metrics", "geometry", "global_geometry_single_crop"))
-            if (report.get("global_geometry_single_crop", {}).get("strategy", "d7.5") != global_strategy
+            report = read_completed(destination, expected, ("records", "sample_ids", "target_metrics", "geometry", recognition_key))
+            if (not _recognition_report_valid(report, global_strategy)
                     or any(not isinstance(group, dict) or group.get("occupancy_objective") != objective
                            or "occupancy_balanced_bce" not in group
                            or not isinstance(group.get("occupancy_regions"), dict)
@@ -114,8 +143,7 @@ def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, chec
                     or not isinstance(report["sample_ids"], list)
                     or not all(k in report.get("target_metrics", {}).get("all", {}).get("occupancy_confusion", {}) for k in ("tp", "fp", "fn", "tn"))
                     or len(report["records"]) != len(report["sample_ids"])
-                    or any(not isinstance(r, dict) or not isinstance(r.get("global"), dict) or "local_accepted" not in r["global"]
-                           or (r.get("positive") and "equivalent_boundaries" not in r) for r in report["records"])):
+                    or any(not _recognition_record_valid(r, global_geometry) for r in report["records"])):
                 raise ValueError(f"Incomplete evaluation report at {destination}; preserve it by moving the directory elsewhere or choose a different evaluation name")
             print(f"Loaded evaluation: {destination}")
         else:
@@ -123,8 +151,8 @@ def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, chec
             print(f"Evaluation destination: {destination}")
             report = evaluate(best_path, saved_root, split=split, device=device,
                               limit=limit, seed=seed,
-                              output=destination / "report.json", global_geometry=True,
-                              global_strategy=global_strategy)
+                              output=destination / "report.json", global_geometry=global_geometry,
+                              global_strategy=global_strategy if global_geometry else "d7.5")
             metadata = {"settings": expected, "report_sha256": file_hash(destination / "report.json")}
             performance_path = destination / "report.performance.json"
             if performance_path.is_file():
@@ -167,7 +195,7 @@ def load_saved_evaluation(evaluation_root):
             if not isinstance(settings, dict) or set(settings) not in (*allowed, *(item | regional_keys for item in allowed)):
                 raise ValueError("unsupported evaluation settings")
             if (settings["schema"] != 3 or settings["split"] != split
-                    or settings["global_geometry"] is not True
+                    or type(settings["global_geometry"]) is not bool
                     or not isinstance(settings["device"], str)
                     or type(settings["seed"]) is not int
                     or (settings["limit"] is not None
@@ -180,12 +208,18 @@ def load_saved_evaluation(evaluation_root):
             if ((not historical_pair and settings["metrics_sha256"] != file_hash(Path(__file__).parents[1] / "training" / "metrics.py"))
                     or settings["equivalent_boundaries_sha256"] != file_hash(Path(__file__).parents[1] / "dataset" / "equivalent_boundaries.py")):
                 raise ValueError("incompatible metric implementation")
+            global_geometry = settings["global_geometry"]
+            recognition_key = "global_geometry_single_crop" if global_geometry else "local_boundaries"
             report = read_completed(destination, settings, (
-                "records", "sample_ids", "target_metrics", "geometry", "global_geometry_single_crop",
+                "records", "sample_ids", "target_metrics", "geometry", recognition_key,
             ))
-            strategy = report.get("global_geometry_single_crop", {}).get("strategy", "d7.5")
-            if strategy not in ("d7.5", "d7.6", "boundary_aware", "joint_boundary"):
+            strategy = report.get("global_geometry_single_crop", {}).get("strategy", "d7.5") if global_geometry else None
+            if global_geometry and strategy not in ("d7.5", "d7.6", "boundary_aware", "joint_boundary"):
                 raise ValueError("unknown saved strategy")
+            if not global_geometry and (settings.get("global_strategy", "missing") is not None
+                    or not _recognition_report_valid(report, None)
+                    or settings.get("recognition_settings") != {"strategy": None, "physical_boundary_central_margin": LOCAL_BOUNDARY_MARGIN}):
+                raise ValueError("inconsistent local boundary settings")
             if "global_strategy" in settings:
                 if (settings["global_strategy"] != strategy
                         or not isinstance(settings["recognition_settings"], dict)
@@ -222,8 +256,7 @@ def load_saved_evaluation(evaluation_root):
                     or report.get("subset_seed") != settings["seed"]
                     or report["sample_ids"] != sample_ids or not isinstance(records, list)
                     or [r.get("sample_id") for r in records] != sample_ids
-                    or any(not isinstance(r.get("global"), dict) or "local_accepted" not in r["global"]
-                           or (r.get("positive") and "equivalent_boundaries" not in r) for r in records)
+                    or any(not _recognition_record_valid(r, global_geometry) for r in records)
                     or not all(k in report.get("target_metrics", {}).get("all", {}).get("occupancy_confusion", {})
                                for k in ("tp", "fp", "fn", "tn"))):
                 raise ValueError("incomplete or inconsistent report")

@@ -33,6 +33,7 @@ def dataset(root):
             Image.fromarray(np.zeros((32,32,3),dtype=np.uint8)).save(folder / (name+'.png'))
             geometry = {'origin_x':4., 'origin_y':4., 'pitch_x':8., 'pitch_y':8., 'visible_box':[4.,4.,28.,28.]} if positive else None
             (folder / (name+'.json')).write_text(json.dumps({'sample_id':name,'split':split,'board_id':'board' if positive else None,'geometry':geometry,
+                "board_dimensions": [3, 3] if positive else None,
                 'known_box':[0,0,28,30], 'known_pixel_fraction':28*30/(32*32)}))
 
 
