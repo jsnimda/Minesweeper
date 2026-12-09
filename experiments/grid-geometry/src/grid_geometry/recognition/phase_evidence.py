@@ -12,6 +12,7 @@ import torch
 
 from ..representation import CHANNEL_COUNT
 from .boundary_projection import boundary_projections_to_cpu, project_boundary_batch
+from .occupancy_evidence import occupancy_movement_statistics
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,7 @@ class CompactPrediction:
     phase: PhaseProjection
     occupancy: np.ndarray
     boundaries: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]  # Left, right, top, bottom.
+    occupancy_statistics: np.ndarray | None = None  # Whole, left, right, top, bottom.
 
 
 def project_phase_batch(fields, known_masks, *, occupancy_threshold=0.5):
@@ -98,6 +100,11 @@ def validate_compact_prediction(prediction, shape):
     if (values.shape != (height, width)
             or not np.isfinite(values).all() or np.any(values < 0) or np.any(values > 1)):
         raise ValueError("expected a finite occupancy map matching the model canvas")
+    if prediction.occupancy_statistics is not None:
+        statistics = np.asarray(prediction.occupancy_statistics)
+        if (statistics.shape != (5,) or not np.isfinite(statistics).all()
+                or np.any(statistics < 0) or np.any(statistics > 1)):
+            raise ValueError("expected five finite occupancy movement statistics in [0, 1]")
     if len(prediction.boundaries) != 4:
         raise ValueError("expected four boundary projections")
     for projection, length, extent in zip(
@@ -131,4 +138,5 @@ def compact_from_fields(fields, known_mask, *, projection=None):
         phase=projection,
         occupancy=values[4].copy(),
         boundaries=boundaries,
+        occupancy_statistics=occupancy_movement_statistics(values[4], known_mask),
     )

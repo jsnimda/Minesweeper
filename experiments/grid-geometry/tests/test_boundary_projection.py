@@ -5,7 +5,7 @@ import torch
 
 from grid_geometry.recognition.boundary_projection import boundary_projections_to_cpu, project_boundary_batch
 from grid_geometry.recognition.boundary_snap import extract_boundary_peak, extract_projected_boundary_peak
-from grid_geometry.recognition.phase_evidence import compact_from_fields, validate_compact_prediction
+from grid_geometry.recognition.phase_evidence import validate_compact_prediction
 
 
 SIDES = ("left", "right", "top", "bottom")
@@ -72,10 +72,12 @@ def test_projected_peak_preserves_dense_selection(side, case):
     elif case == "threshold":
         values[:, 5] = 0
         values[:2, 5] = 0.5
-    compact = compact_from_fields(fields, known)
-    validate_compact_prediction(compact, known.shape)
+    # Test boundary projections independently of occupancy movement statistics,
+    # which require the rectangular known masks used by prepared tiles.
+    x, y = project_boundary_batch(torch.from_numpy(fields[None]), torch.from_numpy(known[None]))
+    (boundaries,) = boundary_projections_to_cpu(x, y)
     expected = extract_boundary_peak(fields[channel], side, known_mask=known)
-    actual = extract_projected_boundary_peak(compact.boundaries[channel - 5], side, known_mask=known)
+    actual = extract_projected_boundary_peak(boundaries[channel - 5], side, known_mask=known)
     assert actual == expected
     if case in ("separate_tie", "unequal_masks", "weak"):
         assert actual is None
@@ -133,11 +135,17 @@ def test_model_predictor_projects_boundaries_on_device(device, monkeypatch):
     outputs = predictor.predict_batch_compact(images, masks)
     assert calls == [device, device]
     assert predictor.calls == 3 and predictor.forward_passes == 2
-    expected_bytes = 3 * (16 * 24 * 4 + 3 * (16 + 24) * 4 + 6 * (16 + 24) * (4 if device == "mps" else 8))
+    expected_bytes = 3 * (
+        16 * 24 * 4
+        + 3 * (16 + 24) * 4
+        + 6 * (16 + 24) * (4 if device == "mps" else 8)
+        + 5 * 4
+    )
     assert predictor.prediction_payload_bytes == expected_bytes
     for output, mask in zip(outputs, masks):
         validate_compact_prediction(output, mask.shape)
         np.testing.assert_array_equal(output.occupancy, np.full(mask.shape, 0.5))
+        np.testing.assert_array_equal(output.occupancy_statistics, np.full(5, 0.5))
         for side, projection in zip(SIDES, output.boundaries):
             axis = 0 if side in ("left", "right") else 1
             np.testing.assert_array_equal(projection[1], mask.sum(axis=axis))

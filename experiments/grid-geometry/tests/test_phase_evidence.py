@@ -4,6 +4,7 @@ import torch
 
 from grid_geometry.evaluation.global_evaluate import ModelPredictor
 from grid_geometry.recognition.decoder import directional_signal
+from grid_geometry.recognition.occupancy_evidence import occupancy_movement_statistics
 from grid_geometry.recognition.boundary_snap import extract_boundary_peak, extract_projected_boundary_peak
 from grid_geometry.recognition.phase_evidence import phase_projections_to_cpu, project_phase_batch
 
@@ -80,9 +81,14 @@ def test_compact_predictor_matches_dense_output_and_batch_order():
     compact = predictor.predict_batch_compact(images, masks)
     assert len(compact) == 5
     assert predictor.calls == 5 and predictor.forward_passes == 3
-    assert predictor.prediction_payload_bytes == 5 * (16 * 24 * 4 + 3 * (16 + 24) * 4 + 6 * (16 + 24) * 8)
+    assert predictor.prediction_payload_bytes == 5 * (16 * 24 * 4 + 3 * (16 + 24) * 4 + 6 * (16 + 24) * 8 + 5 * 4)
     for index, result in enumerate(compact):
         np.testing.assert_array_equal(result.occupancy, dense[index][4])
+        np.testing.assert_allclose(
+            result.occupancy_statistics,
+            occupancy_movement_statistics(dense[index][4], masks[index]),
+            atol=1e-6,
+        )
         for channel, side, packed in zip(range(5, 9), ("left", "right", "top", "bottom"), result.boundaries):
             assert extract_projected_boundary_peak(packed, side, known_mask=masks[index]) == extract_boundary_peak(
                 dense[index][channel], side, known_mask=masks[index],

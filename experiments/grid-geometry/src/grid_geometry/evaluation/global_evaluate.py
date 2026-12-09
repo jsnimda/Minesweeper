@@ -22,6 +22,7 @@ from ..recognition.boundary_recognition import recognize_boundary_adaptive
 from ..recognition.boundary_snap import snap_boundary
 from ..recognition.boundary_validation import BoundaryAcceptanceSettings
 from ..recognition.observation_planning import known_rectangle
+from ..recognition.occupancy_evidence import project_occupancy_batch
 from ..recognition.boundary_projection import boundary_projections_to_cpu, project_boundary_batch
 from ..recognition.phase_evidence import CompactPrediction, phase_projections_to_cpu, project_phase_batch
 from ..training.device import select_device
@@ -356,7 +357,7 @@ class ModelPredictor:
         return self._predict_batches(canvases)
 
     def predict_batch_compact(self, canvases, known_masks):
-        """Transfer compact phase/boundary vectors and one occupancy map.
+        """Transfer compact phase/boundary vectors, movement means and occupancy.
 
         Existing dense callers still receive all nine fields from predict_batch.
         The compact path does not retain dense phase or boundary maps.
@@ -400,13 +401,20 @@ class ModelPredictor:
                         bx, by = project_boundary_batch(fields, masks)
                         boundaries = boundary_projections_to_cpu(bx, by)
                         self.prediction_payload_bytes += bx.numel() * bx.element_size() + by.numel() * by.element_size()
+                        statistics = project_occupancy_batch(fields, masks).cpu().numpy()
+                        self.prediction_payload_bytes += statistics.nbytes
                         occupancy = fields[:, 4].to(
                             "cpu", copy=True, memory_format=torch.contiguous_format,
                         ).numpy()
                         self.prediction_payload_bytes += occupancy.nbytes
                         outputs.extend(
-                            CompactPrediction(phase=projection, occupancy=values, boundaries=sides)
-                            for projection, values, sides in zip(phase, occupancy, boundaries)
+                            CompactPrediction(
+                                phase=projection,
+                                occupancy=values,
+                                boundaries=sides,
+                                occupancy_statistics=means,
+                            )
+                            for projection, values, sides, means in zip(phase, occupancy, boundaries, statistics)
                         )
             self.inference_ms += (perf_counter() - start) * 1000
             self.calls += len(images)

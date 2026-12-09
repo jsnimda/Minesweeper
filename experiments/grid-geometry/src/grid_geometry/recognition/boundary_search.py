@@ -16,15 +16,15 @@ from .boundary_planning import BoundaryTilePlan
 from .boundary_snap import BoundaryPeak, extract_boundary_peak, extract_projected_boundary_peak
 from .decoder import DecoderSettings, _fields
 from .observation_planning import PreparedTile, known_rectangle, prepare_observations
+from .occupancy_evidence import CLOSE_EDGE, MOVEMENT_SIDES, occupancy_movement_statistics
 from .phase_evidence import CompactPrediction, validate_compact_prediction
 
 
-CLOSE_EDGE = 0.10
 SEARCH_STRIDE = 0.70
 GROUP_AGREEMENT_PITCH_FRACTION = 0.25
 MAX_SEARCH_MOVEMENTS = 3
 
-_SIDES = ("left", "right", "top", "bottom")
+_SIDES = MOVEMENT_SIDES
 _OPPOSITE = {
     "left": "right",
     "right": "left",
@@ -46,6 +46,10 @@ class BoundarySearchObservation:
         if self.compact_prediction is not None:
             return self.compact_prediction.occupancy
         return None if self.full_fields is None else self.full_fields[4]
+
+    @property
+    def occupancy_statistics(self):
+        return None if self.compact_prediction is None else self.compact_prediction.occupancy_statistics
 
     def boundary_peak(self, side):
         index = _SIDES.index(side)
@@ -98,7 +102,7 @@ def _axis(side):
     return 0 if side in ("left", "right") else 1
 
 
-def _next_movement(side, peak, occupancy, known):
+def _next_movement(side, peak, occupancy, known, *, statistics=None):
     """Return a direction or None; a missing peak never casts a vote.
 
     Use the expected side's outward-facing known strip (10% of the known
@@ -108,25 +112,20 @@ def _next_movement(side, peak, occupancy, known):
     These occupancy heuristics are provisional, not acceptance thresholds.
     """
     axis = _axis(side)
-    size = occupancy.shape[1 - axis]
+    size = known.shape[1 - axis]
     if peak is not None:
         if peak.physical_position < CLOSE_EDGE * size:
             return "left" if axis == 0 else "top"
         if peak.physical_position > (1 - CLOSE_EDGE) * size:
             return "right" if axis == 0 else "bottom"
         return None
-    box = known_rectangle(known)
-    if box is None:
+    if not known.any():
         return None
-    x0, y0, x1, y1 = box
-    values = occupancy[y0:y1, x0:x1]
-    if axis == 1:
-        values = values.T
-    width = max(1, math.ceil(CLOSE_EDGE * values.shape[1]))
-    strip = values[:, :width] if side in ("left", "top") else values[:, -width:]
-    if float(strip.mean()) >= 0.5:
+    if statistics is None:
+        statistics = occupancy_movement_statistics(occupancy, known)
+    if float(statistics[1 + _SIDES.index(side)]) >= 0.5:
         return side
-    if float(values.mean()) < 0.5:
+    if float(statistics[0]) < 0.5:
         return _OPPOSITE[side]
     return None
 
@@ -307,7 +306,8 @@ def search_boundaries(
     ``predict`` accepts RGB HWC uint8 and returns nine activated fields or
     (fields, input_array). ``predict_batch`` accepts ordered RGB canvases.
     ``predict_compact_batch`` accepts the same canvases and their known masks,
-    returning compact phase evidence and the five spatial maps.
+    returning compact phase/boundary evidence, occupancy movement statistics
+    and the dense occupancy map for final validation.
     Each side moves its entire initial row/column by 70% of the canvas at
     most three times. Unclipped retries preserve black padding and known
     masks. Unique geometries share a prediction across all sides and rounds.
@@ -399,7 +399,10 @@ def search_boundaries(
                 if peak_key not in peak_cache:
                     peak_cache[peak_key] = observation.boundary_peak(side)
                 peak = peak_cache[peak_key]
-                movement = _next_movement(side, peak, occupancy, tile.known_mask)
+                movement = _next_movement(
+                    side, peak, occupancy, tile.known_mask,
+                    statistics=observation.occupancy_statistics,
+                )
                 member.attempts.append(BoundarySearchAttempt(index, peak, movement))
                 member.status = "ambiguous_occupancy"
                 if movement is None and peak is not None:
