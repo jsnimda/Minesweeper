@@ -96,6 +96,14 @@ def target_prediction_summary(report, group="all"):
         "boundary_precision", "boundary_recall",
     )
     result = {key: metrics.get(key) for key in keys}
+    result['occupancy_objective'] = metrics.get('occupancy_objective')
+    result['occupancy_balanced_bce'] = metrics.get('occupancy_balanced_bce')
+    regions = metrics.get('occupancy_regions') or {}
+    result['occupancy_regions'] = {
+        region: {key: (regions.get(region) or {}).get(key)
+                 for key in ('pixels', 'precision', 'recall', 'iou', 'bce_mean')}
+        for region in ('critical', 'noncritical', 'whole')
+    }
     for axis in ("x", "y"):
         angle = result[f"phase_mae_radians_{axis}"]
         result[f"phase_displacement_percent_pitch_{axis}"] = (

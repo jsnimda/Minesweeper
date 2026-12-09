@@ -7,6 +7,13 @@ import pytest
 from grid_geometry.evaluation import runs as evaluation_runs
 
 
+def regional_metrics():
+    group = {"occupancy_objective": "masked_bce", "occupancy_balanced_bce": None,
+             "occupancy_regions": {"whole": None, "critical": None, "noncritical": None},
+             "occupancy_confusion": {"tp": 0, "fp": 0, "fn": 0, "tn": 0}}
+    return {name: dict(group) for name in ("all", "positive", "negative")}
+
+
 @pytest.fixture
 def evaluation_run(tmp_path, monkeypatch):
     root = tmp_path / "dataset"
@@ -16,10 +23,11 @@ def evaluation_run(tmp_path, monkeypatch):
     checkpoint.write_bytes(b"weights")
     run = SimpleNamespace(directory=tmp_path / "run", best_path=checkpoint, dataset_root=root)
     calls = []
+    monkeypatch.setattr(evaluation_runs.torch, "load", lambda *args, **kwargs: {"config": {}})
     def evaluate(checkpoint, root, *, split, output, **kwargs):
         calls.append(split)
         report = {"report_version": evaluation_runs.REPORT_VERSION, "split": split, "records": [{"global": {"local_accepted": False}}], "sample_ids": ["one"],
-                  "target_metrics": {"all": {"occupancy_confusion": {"tp": 0, "fp": 0, "fn": 0, "tn": 0}}}, "geometry": {}, "global_geometry_single_crop": {}}
+                  "target_metrics": regional_metrics(), "geometry": {}, "global_geometry_single_crop": {}}
         output.write_text(json.dumps(report))
         return report
     monkeypatch.setattr(evaluation_runs, "evaluate", evaluate)
@@ -209,7 +217,7 @@ def inspectable_evaluation(tmp_path, monkeypatch):
             "subset_limit": limit,
             "sample_ids": ids,
             "records": [{"sample_id": name, "positive": False, "global": {"local_accepted": False}} for name in ids],
-            "target_metrics": {"all": {"occupancy_confusion": {"tp": 0, "fp": 0, "fn": 0, "tn": 0}}},
+            "target_metrics": regional_metrics(),
             "geometry": {},
             "global_geometry_single_crop": {},
         }
@@ -336,7 +344,7 @@ def test_joint_settings_and_records_persist_and_reuse(inspectable_evaluation, mo
                 "joint_boundary": {"candidate": {"indices": [1, 1, 3, 3]}, "accepted_dimensions": None},
                 "physical_boundaries": sides,
             }}],
-            "target_metrics": {"all": {"occupancy_confusion": {"tp": 0, "fp": 0, "fn": 0, "tn": 0}}},
+            "target_metrics": regional_metrics(),
             "geometry": {},
             "global_geometry_single_crop": {"strategy": global_strategy, "physical_boundaries": {"eligible": 1}},
         }
@@ -436,3 +444,35 @@ def test_inspection_rejects_strategy_mismatch_and_missing_recognition_metadata(i
     path.write_text(json.dumps(metadata))
     with pytest.raises(ValueError, match="incompatible"):
         evaluation_runs.load_saved_evaluation(destination)
+
+
+def test_pre_m7_fingerprints_inspect_only(inspectable_evaluation):
+    destination, _, run = inspectable_evaluation
+    path = destination / "test" / "metadata.json"
+    metadata = json.loads(path.read_text())
+    settings = metadata["settings"]
+    settings["evaluator_sha256"], settings["metrics_sha256"] = evaluation_runs.PRE_M7_FINGERPRINT
+    settings.pop("occupancy_objective")
+    settings.pop("critical_region")
+    path.write_text(json.dumps(metadata))
+    assert evaluation_runs.load_saved_evaluation(destination)["reports"]["test"]
+    with pytest.raises(ValueError, match="incompatible"):
+        evaluation_runs.evaluate_run(run, device="cpu", limit=1, seed=42, splits=("test",), evaluation_root=destination)
+    settings["metrics_sha256"] = "invalid"
+    path.write_text(json.dumps(metadata))
+    with pytest.raises(ValueError, match="incompatible"):
+        evaluation_runs.load_saved_evaluation(destination)
+
+
+def test_reuse_requires_regional_metrics(inspectable_evaluation):
+    destination, _, run = inspectable_evaluation
+    report_path = destination / "test" / "report.json"
+    report = json.loads(report_path.read_text())
+    del report["target_metrics"]["all"]["occupancy_regions"]
+    report_path.write_text(json.dumps(report))
+    path = destination / "test" / "metadata.json"
+    metadata = json.loads(path.read_text())
+    metadata["report_sha256"] = evaluation_runs.file_hash(report_path)
+    path.write_text(json.dumps(metadata))
+    with pytest.raises(ValueError, match="Incomplete"):
+        evaluation_runs.evaluate_run(run, device="cpu", limit=1, seed=42, splits=("test",), evaluation_root=destination)

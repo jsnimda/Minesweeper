@@ -1,4 +1,5 @@
 import json
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -74,7 +75,8 @@ def saved_run(tmp_path, monkeypatch):
             "dataset_identity": "identity", "model_id": BASELINE_MODEL_ID, "representation_id": REPRESENTATION_ID,
             "history": [{"epoch": 1}], "epoch": 1, "best_epoch": 1, "best": 0.5,
             "environment": {"device": "cpu"}, "amp_effective": False}
-    best = {"dataset_identity": "identity", "model_id": BASELINE_MODEL_ID, "representation_id": REPRESENTATION_ID}
+    best = {"config": deepcopy(last["config"]), "dataset_identity": "identity",
+            "model_id": BASELINE_MODEL_ID, "representation_id": REPRESENTATION_ID}
     monkeypatch.setattr(runs.torch, "load", lambda path, **kwargs: last if path.name == "last.pt" else best)
     monkeypatch.setattr(runs, "validate_saved_dataset", lambda path: {"input_size": [384, 384]})
     monkeypatch.setattr(runs, "dataset_identity", lambda path: "identity")
@@ -151,7 +153,7 @@ def configure_v2_evaluation(saved_run, monkeypatch):
     for state in (last, best):
         state["model_id"] = AXIAL_MODEL_ID
         state["architecture_parameters"] = dict(parameters)
-    last["config"].update(architecture=AXIAL_MODEL_ID, architecture_parameters=dict(parameters))
+        state["config"].update(architecture=AXIAL_MODEL_ID, architecture_parameters=dict(parameters))
     monkeypatch.setattr(evaluation_runs, "_validate_dataset", lambda path: (
         {"split_counts": {"train": 0, "val": 0, "test": 1}},
         {"input_size": [384, 384]},
@@ -198,8 +200,8 @@ def test_evaluation_loads_supported_architecture(saved_run, monkeypatch, model_i
     _, parameters = factory.architecture_spec(model_id)
     for state in (last, best):
         state["model_id"] = model_id
-        state["architecture_parameters"] = parameters
-    last["config"].update(architecture=model_id, architecture_parameters=parameters)
+        state["architecture_parameters"] = deepcopy(parameters)
+        state["config"].update(architecture=model_id, architecture_parameters=deepcopy(parameters))
     loaded = object()
     monkeypatch.setattr(factory, "load_checkpoint_model", lambda state: loaded)
     monkeypatch.setattr(evaluation_runs, "_validate_dataset", lambda path: (
@@ -262,3 +264,26 @@ def test_v2_evaluation_propagates_strict_state_loading_errors(saved_run, monkeyp
     monkeypatch.setattr(architectures, "create_model", lambda *args: Model())
     with pytest.raises(RuntimeError, match="incompatible state"):
         evaluation_runs.load_evaluation_run(root_dir, "run", root)
+
+
+@pytest.mark.parametrize("damage, message", [
+    ("missing_config", "lacks training configuration"),
+    ("invalid_objective", "occupancy_objective"),
+    ("conflicting_objective", "different occupancy objectives"),
+    ("conflicting_supervision", "supervision metadata differs"),
+])
+def test_evaluation_rejects_selected_checkpoint_objective_metadata(saved_run, damage, message):
+    root_dir, root, _, last, best = saved_run
+    assert last["config"] is not best["config"]
+    assert "occupancy_objective" not in last["config"]
+    assert "occupancy_objective" not in best["config"]
+    if damage == "missing_config":
+        del best["config"]
+    elif damage == "invalid_objective":
+        best["config"]["occupancy_objective"] = "invalid"
+    elif damage == "conflicting_objective":
+        best["config"]["occupancy_objective"] = "balanced_bce"
+    else:
+        best["supervision"] = {"occupancy_objective": "balanced_bce", "critical_region": "invalid"}
+    with pytest.raises(ValueError, match=message):
+        evaluation_runs.load_evaluation_run(root_dir, "run", root, "best")

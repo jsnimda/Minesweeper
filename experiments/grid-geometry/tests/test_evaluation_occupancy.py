@@ -1,0 +1,81 @@
+import pytest
+import torch
+
+from grid_geometry.dataset.targets import CRITICAL_REGION_DEFINITION
+from grid_geometry.evaluation import evaluate as module
+from grid_geometry.evaluation.reporting import target_prediction_summary
+from grid_geometry.training.train import checkpoint_occupancy_objective
+
+
+@pytest.mark.parametrize('objective', ['masked_bce', 'balanced_bce'])
+def test_evaluate_forwards_critical_mask_and_resolves_loss(monkeypatch, objective):
+    class Sample:
+        image = torch.zeros(3, 1, 2)
+        targets = torch.zeros(9, 1, 2)
+        phase_mask = torch.zeros(1, 2, dtype=torch.bool)
+        occupancy_mask = torch.ones(1, 2, dtype=torch.bool)
+        metadata = {'sample_id': 'one', 'geometry': None}
+        calls = 0
+
+        @property
+        def critical_mask(self):
+            self.calls += 1
+            return torch.tensor([[True, False]])
+
+    sample = Sample()
+    class Dataset:
+        def __init__(self, *args, **kwargs): pass
+        def __len__(self): return 1
+        def load_sample(self, index): return sample
+
+    class Model:
+        def to(self, device): return self
+        def eval(self): return self
+        def __call__(self, image):
+            logits = torch.zeros(1, 9, 1, 2)
+            logits[:, 4, 0, 0] = 2
+            return logits
+
+    config = {'occupancy_weight': 1., 'boundary_weight': 1.}
+    if objective == 'balanced_bce':
+        config['occupancy_objective'] = objective
+    state = {'config': config}
+    monkeypatch.setattr(module, 'PhaseDataset', Dataset)
+    monkeypatch.setattr(module, 'select_device', lambda device: 'cpu')
+    monkeypatch.setattr(module.torch, 'load', lambda *args, **kwargs: state)
+    monkeypatch.setattr(module, 'load_checkpoint_model', lambda state: Model())
+    monkeypatch.setattr(module, 'local_recognition', lambda *args: (None, None))
+    monkeypatch.setattr(module, 'geometry_record', lambda metadata, *args: {'sample_id': 'one'})
+    monkeypatch.setattr(module, 'summarize', lambda records: {})
+    result = module.evaluate('checkpoint', 'dataset')['target_metrics']['all']
+    assert sample.calls == 1
+    assert result['occupancy_objective'] == objective
+    assert result['occupancy_regions']['critical']['pixels'] == 1
+    assert result['occupancy_balanced_bce'] is not None
+    expected = (result['occupancy_balanced_bce'] if objective == 'balanced_bce'
+                else result['occupancy_regions']['whole']['bce_mean'])
+    assert result['occupancy_loss'] == pytest.approx(expected)
+    assert result['loss'] == pytest.approx((result['phase_loss'] or 0.) + result['occupancy_loss'] + result['boundary_loss'])
+
+
+def test_objective_metadata_validation():
+    assert checkpoint_occupancy_objective({'config': {}}) == 'masked_bce'
+    state = {'config': {'occupancy_objective': 'balanced_bce'},
+             'supervision': {'occupancy_objective': 'balanced_bce', 'critical_region': CRITICAL_REGION_DEFINITION}}
+    assert checkpoint_occupancy_objective(state) == 'balanced_bce'
+    state['supervision']['occupancy_objective'] = 'masked_bce'
+    with pytest.raises(ValueError): checkpoint_occupancy_objective(state)
+    with pytest.raises(ValueError): checkpoint_occupancy_objective({'config': {'occupancy_objective': 'invalid'}})
+
+
+def test_reporting_missing_and_present_regions():
+    old = target_prediction_summary({'target_metrics': {'all': {}}})
+    assert old['occupancy_regions']['critical']['iou'] is None
+    assert old['occupancy_objective'] is None
+    new = target_prediction_summary({'target_metrics': {'all': {
+        'occupancy_objective': 'balanced_bce', 'occupancy_balanced_bce': .3,
+        'occupancy_regions': {'critical': {'pixels': 2, 'iou': .5}},
+    }}})
+    assert new['occupancy_regions']['critical']['iou'] == .5
+    assert new['occupancy_regions']['noncritical']['iou'] is None
+    assert new['occupancy_balanced_bce'] == .3

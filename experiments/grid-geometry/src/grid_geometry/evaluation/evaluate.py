@@ -17,6 +17,7 @@ from ..dataset.targets import PhaseGeometry
 from ..dataset.equivalent_boundaries import equivalent_boundaries
 from ..recognition.decoder import DecodeResult, decode_phase
 from ..training.metrics import TargetMetrics
+from ..training.train import checkpoint_occupancy_objective
 from ..models.unet import phase_predictions
 from ..models.factory import load_checkpoint_model
 from ..recognition.validation import validate_phase
@@ -441,7 +442,9 @@ def evaluate(checkpoint, dataset_root, split='val', device='auto', limit=None, s
     device = select_device(device)
     state = torch.load(checkpoint, map_location='cpu', weights_only=False)
     model = load_checkpoint_model(state).to(device).eval()
-    metrics = TargetMetrics(state['config']['occupancy_weight'], state['config']['boundary_weight']); records = []
+    objective = checkpoint_occupancy_objective(state)
+    metrics = TargetMetrics(state['config']['occupancy_weight'], state['config']['boundary_weight'],
+                            occupancy_objective=objective); records = []
     durations["preparation"] += time.perf_counter() - started
     with torch.inference_mode():
         for index in indices:
@@ -453,7 +456,8 @@ def evaluate(checkpoint, dataset_root, split='val', device='auto', limit=None, s
             durations["inference"] += time.perf_counter() - mark
             if not torch.isfinite(logits).all(): raise FloatingPointError(f'non-finite output for {s.metadata["sample_id"]}')
             mark = time.perf_counter()
-            metrics.update(logits, s.targets.unsqueeze(0), s.phase_mask.unsqueeze(0), s.occupancy_mask.unsqueeze(0), torch.tensor([s.metadata.get('geometry') is not None]))
+            metrics.update(logits, s.targets.unsqueeze(0), s.phase_mask.unsqueeze(0), s.occupancy_mask.unsqueeze(0), torch.tensor([s.metadata.get('geometry') is not None]),
+                           critical_mask=s.critical_mask.unsqueeze(0))
             durations["target_metrics"] += time.perf_counter() - mark
             mark = time.perf_counter()
             fields = phase_predictions(logits)[0].numpy()

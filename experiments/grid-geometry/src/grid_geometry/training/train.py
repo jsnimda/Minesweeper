@@ -39,6 +39,21 @@ from .performance import Timings, empty_performance, load_performance, write_per
 CHECKPOINT_VERSION = 1
 
 
+def checkpoint_occupancy_objective(state):
+    """Resolve and validate the objective recorded by a training checkpoint."""
+    config = state.get('config')
+    if not isinstance(config, dict):
+        raise ValueError('checkpoint lacks training configuration')
+    objective = config.get('occupancy_objective', 'masked_bce')
+    validate_occupancy_objective(objective)
+    supervision = state.get('supervision')
+    if supervision is not None and (not isinstance(supervision, dict) or
+                                    supervision.get('occupancy_objective') != objective or
+                                    supervision.get('critical_region') != CRITICAL_REGION_DEFINITION):
+        raise ValueError('checkpoint supervision metadata differs')
+    return objective
+
+
 @dataclass(frozen=True)
 class Config:
     dataset_root: str
@@ -357,16 +372,10 @@ def train(config, resume=False, *, invocation_start=None, preflight_seconds=None
         if not checkpoint_path.is_file():
             raise FileNotFoundError(f"no checkpoint to resume: {checkpoint_path}")
         saved = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
-        saved_objective = saved["config"].get("occupancy_objective", "masked_bce")
-        validate_occupancy_objective(saved_objective)
+        saved_objective = checkpoint_occupancy_objective(saved)
         if config._objective_explicit and config.occupancy_objective != saved_objective:
             raise ValueError("resume configuration differs: occupancy_objective")
         config = replace(config, occupancy_objective=saved_objective)
-        supervision = saved.get("supervision")
-        if supervision is not None and (not isinstance(supervision, dict) or
-                                        supervision.get("occupancy_objective") != saved_objective or
-                                        supervision.get("critical_region") != CRITICAL_REGION_DEFINITION):
-            raise ValueError("resume checkpoint supervision metadata differs")
         resume_load_seconds = time.perf_counter() - resume_load_start
     breakdown = {}
     if preflight_seconds is not None:

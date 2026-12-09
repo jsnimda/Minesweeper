@@ -9,7 +9,8 @@ import torch
 
 from grid_geometry.evaluation.evaluate import REPORT_VERSION, evaluate
 from grid_geometry.recognition.global_geometry import GlobalSettings
-from grid_geometry.training.train import dataset_identity
+from grid_geometry.training.train import dataset_identity, checkpoint_occupancy_objective
+from grid_geometry.dataset.targets import CRITICAL_REGION_DEFINITION
 from grid_geometry.training.device import select_device
 from grid_geometry.dataset.validation import _validate_dataset, validate_saved_dataset
 from grid_geometry.models.factory import checkpoint_spec
@@ -19,6 +20,10 @@ HISTORICAL_EVALUATOR_SHA256 = {
     "d69abeea305aa88c2afbdbf5173af0b3db635de5972429174e65031824737005",
     "f0c11462cd36ed531f2d63b147a5863fdafa77a968bc42b0233f35c7b1f59b82",
 }
+PRE_M7_FINGERPRINT = (
+    '71751d860f8a0b7d4c7d7bbfc8440543bdcc1bf87c4d649717c04ca7dcf18c0b',
+    '19da704d6f52868df35179ca1b645e4a3e3e5da8bef6c31d525cc1e0ede5e249',
+)
 
 
 def file_hash(path):
@@ -79,10 +84,12 @@ def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, chec
         if (any(not (evaluation_root / split).is_dir() for split in splits)
                 or any((evaluation_root / split).exists() for split in ("val", "test") if split not in splits)):
             raise ValueError(f"Incomplete evaluation at {evaluation_root}; preserve it and choose a different evaluation name")
+    objective = checkpoint_occupancy_objective(torch.load(best_path, map_location='cpu', weights_only=False))
     reports = {}
     for split in splits:
         destination = evaluation_root / split
-        expected = {"schema": 3, "checkpoint_sha256": file_hash(best_path),
+        expected = {"schema": 3, "occupancy_objective": objective,
+                    "critical_region": CRITICAL_REGION_DEFINITION, "checkpoint_sha256": file_hash(best_path),
                     "dataset_root": str(saved_root), "dataset_identity": dataset_identity(saved_root),
                     "inventory": inventory([p for p in (saved_root / split).glob("*") if p.suffix in (".png", ".json")], saved_root),
                     "split": split, "limit": limit, "seed": seed,
@@ -98,6 +105,11 @@ def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, chec
         if destination.exists():
             report = read_completed(destination, expected, ("records", "sample_ids", "target_metrics", "geometry", "global_geometry_single_crop"))
             if (report.get("global_geometry_single_crop", {}).get("strategy", "d7.5") != global_strategy
+                    or any(not isinstance(group, dict) or group.get("occupancy_objective") != objective
+                           or "occupancy_balanced_bce" not in group
+                           or not isinstance(group.get("occupancy_regions"), dict)
+                           or set(group["occupancy_regions"]) != {"whole", "critical", "noncritical"}
+                           for group in (report.get("target_metrics", {}).get(name) for name in ("all", "positive", "negative")))
                     or report.get("report_version") != REPORT_VERSION or report.get("split") != split or not isinstance(report["records"], list)
                     or not isinstance(report["sample_ids"], list)
                     or not all(k in report.get("target_metrics", {}).get("all", {}).get("occupancy_confusion", {}) for k in ("tp", "fp", "fn", "tn"))
@@ -150,9 +162,9 @@ def load_saved_evaluation(evaluation_root):
             }
             named = {"checkpoint", "training_dataset_identity"}
             recognition_keys = {"global_strategy", "recognition_settings", "recognition_sha256"}
-            if not isinstance(settings, dict) or set(settings) not in (
-                required, required | named, required | recognition_keys, required | named | recognition_keys,
-            ):
+            regional_keys = {"occupancy_objective", "critical_region"}
+            allowed = (required, required | named, required | recognition_keys, required | named | recognition_keys)
+            if not isinstance(settings, dict) or set(settings) not in (*allowed, *(item | regional_keys for item in allowed)):
                 raise ValueError("unsupported evaluation settings")
             if (settings["schema"] != 3 or settings["split"] != split
                     or settings["global_geometry"] is not True
@@ -162,9 +174,10 @@ def load_saved_evaluation(evaluation_root):
                         and (type(settings["limit"]) is not int or settings["limit"] <= 0))):
                 raise ValueError("invalid evaluation settings")
             current_evaluator = file_hash(Path(__file__).with_name("evaluate.py"))
-            if settings["evaluator_sha256"] not in HISTORICAL_EVALUATOR_SHA256 | {current_evaluator}:
+            historical_pair = (settings["evaluator_sha256"], settings["metrics_sha256"]) == PRE_M7_FINGERPRINT
+            if not historical_pair and settings["evaluator_sha256"] not in HISTORICAL_EVALUATOR_SHA256 | {current_evaluator}:
                 raise ValueError("incompatible evaluator")
-            if (settings["metrics_sha256"] != file_hash(Path(__file__).parents[1] / "training" / "metrics.py")
+            if ((not historical_pair and settings["metrics_sha256"] != file_hash(Path(__file__).parents[1] / "training" / "metrics.py"))
                     or settings["equivalent_boundaries_sha256"] != file_hash(Path(__file__).parents[1] / "dataset" / "equivalent_boundaries.py")):
                 raise ValueError("incompatible metric implementation")
             report = read_completed(destination, settings, (
@@ -230,6 +243,10 @@ def load_saved_evaluation(evaluation_root):
                         or ("training_dataset_identity" in settings
                             and settings["training_dataset_identity"] != last["dataset_identity"])):
                     raise ValueError("checkpoint training identity or architecture changed")
+                if "occupancy_objective" in settings and (
+                        settings["occupancy_objective"] != checkpoint_occupancy_objective(selected)
+                        or settings["critical_region"] != CRITICAL_REGION_DEFINITION):
+                    raise ValueError("checkpoint supervision differs")
                 verified_checkpoint = checkpoint_key
             elif verified_checkpoint != checkpoint_key:
                 raise ValueError("split checkpoints differ")
@@ -302,6 +319,8 @@ def load_evaluation_run(runs_dir, run_name, dataset_root, checkpoint="best"):
     spec = checkpoint_spec(state)
     if checkpoint_spec(selected) != spec:
         raise ValueError("Selected and last checkpoints have different architectures")
+    if checkpoint_occupancy_objective(state) != checkpoint_occupancy_objective(selected):
+        raise ValueError("Selected and last checkpoints have different occupancy objectives")
     model = load_checkpoint_model(selected)
     root = Path(dataset_root).resolve()
     verification, dataset_config = _validate_dataset(root)
