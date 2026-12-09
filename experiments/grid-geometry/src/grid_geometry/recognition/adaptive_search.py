@@ -95,6 +95,15 @@ class SearchResult:
     termination: str
     selected_scale: float | None = None
     lattice: SourceLattice | None = None
+    selected_trial_index: int | None = None
+
+    @property
+    def selected_trial(self):
+        """The trial providing the selected lattice, including an earlier fallback."""
+        if self.termination != "accepted":
+            return None
+        index = -1 if self.selected_trial_index is None else self.selected_trial_index
+        return self.trials[index]
 
 
 def _axis_window(lo, hi, center, limit):
@@ -103,12 +112,19 @@ def _axis_window(lo, hi, center, limit):
     return start, start+length
 
 
-def search_lattice(image, detection_box, padding, predict, settings=SearchSettings(), *, input_representation=None):
+def search_lattice(image, detection_box, padding, predict, settings=SearchSettings(), *,
+                   input_representation=None, preferred_max_pitch=None):
     """Search one fixed-canvas observation per scale.
 
     ``predict`` receives an RGB uint8 HWC array and returns activated nine-channel
     fields, or (fields, actual input array), as in observe_tiles. Exceptions from
     inference and recognition propagate to the caller.
+
+    With no preferred maximum, retain the first locally accepted scale as
+    before. Otherwise continue downscaling accepted but oversized pitches.
+    Stop at the first accepted scale with both pitches at or below the
+    preferred maximum (smaller valid pitches need no further downscaling).
+    If the search is exhausted, retain the latest accepted oversized trial.
     """
     import numpy as np
     if not isinstance(image, Image.Image) or image.mode != 'RGB':
@@ -120,11 +136,19 @@ def search_lattice(image, detection_box, padding, predict, settings=SearchSettin
         raise ValueError('padding must be finite and nonnegative')
     if not callable(predict) or not isinstance(settings, SearchSettings):
         raise ValueError('invalid prediction callable or settings')
+    if preferred_max_pitch is not None and (
+        not isinstance(preferred_max_pitch, Real)
+        or isinstance(preferred_max_pitch, bool)
+        or not math.isfinite(preferred_max_pitch)
+        or preferred_max_pitch <= 0
+    ):
+        raise ValueError("preferred_max_pitch must be finite and positive")
     x0, y0, x1, y1 = (float(v) for v in values)
     domain = (math.floor(x0-padding), math.floor(y0-padding), math.ceil(x1+padding), math.ceil(y1+padding))
     center_x, center_y = (x0+x1)/2, (y0+y1)/2
     trials = []
     first_coverage = None
+    fallback = None
     for index in range(settings.max_trials):
         scale = settings.initial_scale * settings.scale_multiplier**index
         if scale <= 0:
@@ -158,9 +182,16 @@ def search_lattice(image, detection_box, padding, predict, settings=SearchSettin
             origin = tile.input_to_screen((ox+h.x.origin, oy+h.y.origin))
             pitch = tile.pitch_to_screen((h.x.pitch, h.y.pitch))
             lattice = SourceLattice(float(origin[0]), float(origin[1]), float(pitch[0]), float(pitch[1]))
-            return SearchResult(domain, tuple(trials), 'accepted', scale, lattice)
+            if preferred_max_pitch is None or max(h.x.pitch, h.y.pitch) <= preferred_max_pitch:
+                return SearchResult(domain, tuple(trials), "accepted", scale, lattice, index)
+            fallback = (index, scale, lattice)
         if index + 1 == settings.max_trials:
-            return SearchResult(domain, tuple(trials), 'trial_limit')
+            termination = "trial_limit"
+            break
         if first_coverage is not None and index-first_coverage >= settings.post_coverage_trials:
-            return SearchResult(domain, tuple(trials), 'domain_coverage_limit')
-    return SearchResult(domain, tuple(trials), 'trial_limit')
+            termination = "domain_coverage_limit"
+            break
+    if fallback is not None:
+        index, scale, lattice = fallback
+        return SearchResult(domain, tuple(trials), "accepted", scale, lattice, index)
+    return SearchResult(domain, tuple(trials), termination)
