@@ -26,9 +26,9 @@ class PhaseProjection:
 @dataclass(frozen=True)
 class CompactPrediction:
     phase: PhaseProjection
-    occupancy: np.ndarray
+    occupancy: np.ndarray | None  # Optional dense reference evidence; absent in active recognition.
     boundaries: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]  # Left, right, top, bottom.
-    occupancy_statistics: np.ndarray | None = None  # Whole, left, right, top, bottom.
+    occupancy_statistics: np.ndarray  # Whole, left, right, top, bottom.
 
 
 def project_phase_batch(fields, known_masks, *, occupancy_threshold=0.5):
@@ -96,15 +96,15 @@ def validate_compact_prediction(prediction, shape):
             or np.shape(phase.x) != (width,) or np.shape(phase.x_support) != (width,)
             or np.shape(phase.y) != (height,) or np.shape(phase.y_support) != (height,)):
         raise ValueError("phase projection must match the model canvas")
-    values = np.asarray(prediction.occupancy)
-    if (values.shape != (height, width)
-            or not np.isfinite(values).all() or np.any(values < 0) or np.any(values > 1)):
-        raise ValueError("expected a finite occupancy map matching the model canvas")
-    if prediction.occupancy_statistics is not None:
-        statistics = np.asarray(prediction.occupancy_statistics)
-        if (statistics.shape != (5,) or not np.isfinite(statistics).all()
-                or np.any(statistics < 0) or np.any(statistics > 1)):
-            raise ValueError("expected five finite occupancy movement statistics in [0, 1]")
+    if prediction.occupancy is not None:
+        values = np.asarray(prediction.occupancy)
+        if (values.shape != (height, width)
+                or not np.isfinite(values).all() or np.any(values < 0) or np.any(values > 1)):
+            raise ValueError("expected a finite occupancy map matching the model canvas")
+    statistics = np.asarray(prediction.occupancy_statistics)
+    if (statistics.shape != (5,) or not np.isfinite(statistics).all()
+            or np.any(statistics < 0) or np.any(statistics > 1)):
+        raise ValueError("expected five finite occupancy movement statistics in [0, 1]")
     if len(prediction.boundaries) != 4:
         raise ValueError("expected four boundary projections")
     for projection, length, extent in zip(
@@ -122,7 +122,7 @@ def validate_compact_prediction(prediction, shape):
 
 
 def compact_from_fields(fields, known_mask, *, projection=None):
-    """Adapt a dense CPU callback without retaining dense phase or boundary maps."""
+    """Adapt a dense CPU callback without retaining any dense prediction maps."""
     from .decoder import _fields
 
     values = _fields(fields)
@@ -136,7 +136,7 @@ def compact_from_fields(fields, known_mask, *, projection=None):
         (boundaries,) = boundary_projections_to_cpu(*project_boundary_batch(tensor, mask))
     return CompactPrediction(
         phase=projection,
-        occupancy=values[4].copy(),
+        occupancy=None,
         boundaries=boundaries,
         occupancy_statistics=occupancy_movement_statistics(values[4], known_mask),
     )

@@ -306,8 +306,7 @@ def search_boundaries(
     ``predict`` accepts RGB HWC uint8 and returns nine activated fields or
     (fields, input_array). ``predict_batch`` accepts ordered RGB canvases.
     ``predict_compact_batch`` accepts the same canvases and their known masks,
-    returning compact phase/boundary evidence, occupancy movement statistics
-    and the dense occupancy map for final validation.
+    returning compact phase/boundary evidence and occupancy movement statistics.
     Each side moves its entire initial row/column by 70% of the canvas at
     most three times. Unclipped retries preserve black padding and known
     masks. Unique geometries share a prediction across all sides and rounds.
@@ -391,7 +390,7 @@ def search_boundaries(
                 observation = observations[index]
                 tile = observation.prepared
                 occupancy = observation.occupancy
-                if occupancy is None:
+                if not observation.predicted:
                     member.attempts.append(BoundarySearchAttempt(index, None, None))
                     member.status = "no_known_pixels"
                     continue

@@ -95,11 +95,12 @@ def test_compact_search_preserves_dense_movement(side, probability, monkeypatch)
     assert compact.observations[-1].prepared.requested_box == dense.observations[-1].prepared.requested_box
 
 
-def test_compact_prediction_validates_optional_movement_statistics():
+def test_compact_prediction_requires_valid_movement_statistics():
     fields = np.zeros((9, 8, 13), dtype=np.float32)
     mask = np.ones((8, 13), dtype=bool)
     prediction = compact_from_fields(fields, mask)
     np.testing.assert_array_equal(prediction.occupancy_statistics, np.zeros(5))
-    for invalid in (np.zeros(4), np.full(5, np.nan), np.full(5, 1.1)):
+    assert prediction.occupancy is None
+    for invalid in (None, np.zeros(4), np.full(5, np.nan), np.full(5, 1.1)):
         with pytest.raises(ValueError, match="occupancy movement statistics"):
             validate_compact_prediction(replace(prediction, occupancy_statistics=invalid), mask.shape)

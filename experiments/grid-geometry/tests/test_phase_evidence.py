@@ -81,9 +81,9 @@ def test_compact_predictor_matches_dense_output_and_batch_order():
     compact = predictor.predict_batch_compact(images, masks)
     assert len(compact) == 5
     assert predictor.calls == 5 and predictor.forward_passes == 3
-    assert predictor.prediction_payload_bytes == 5 * (16 * 24 * 4 + 3 * (16 + 24) * 4 + 6 * (16 + 24) * 8 + 5 * 4)
+    assert predictor.prediction_payload_bytes == 5 * (3 * (16 + 24) * 4 + 6 * (16 + 24) * 8 + 5 * 4)
     for index, result in enumerate(compact):
-        np.testing.assert_array_equal(result.occupancy, dense[index][4])
+        assert result.occupancy is None
         np.testing.assert_allclose(
             result.occupancy_statistics,
             occupancy_movement_statistics(dense[index][4], masks[index]),

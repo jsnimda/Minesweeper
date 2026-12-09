@@ -20,7 +20,7 @@ from ..models.unet import phase_predictions
 from ..recognition.adaptive_search import SearchSettings
 from ..recognition.boundary_recognition import recognize_boundary_adaptive
 from ..recognition.boundary_snap import snap_boundary
-from ..recognition.boundary_validation import BoundaryAcceptanceSettings
+from ..recognition.boundary_validation import BoundaryGeometrySettings
 from ..recognition.observation_planning import known_rectangle
 from ..recognition.occupancy_evidence import project_occupancy_batch
 from ..recognition.boundary_projection import boundary_projections_to_cpu, project_boundary_batch
@@ -357,10 +357,10 @@ class ModelPredictor:
         return self._predict_batches(canvases)
 
     def predict_batch_compact(self, canvases, known_masks):
-        """Transfer compact phase/boundary vectors, movement means and occupancy.
+        """Transfer only compact phase/boundary vectors and movement means.
 
         Existing dense callers still receive all nine fields from predict_batch.
-        The compact path does not retain dense phase or boundary maps.
+        The compact path does not retain any dense prediction maps.
         """
         return self._predict_batches(canvases, known_masks=known_masks)
 
@@ -403,18 +403,14 @@ class ModelPredictor:
                         self.prediction_payload_bytes += bx.numel() * bx.element_size() + by.numel() * by.element_size()
                         statistics = project_occupancy_batch(fields, masks).cpu().numpy()
                         self.prediction_payload_bytes += statistics.nbytes
-                        occupancy = fields[:, 4].to(
-                            "cpu", copy=True, memory_format=torch.contiguous_format,
-                        ).numpy()
-                        self.prediction_payload_bytes += occupancy.nbytes
                         outputs.extend(
                             CompactPrediction(
                                 phase=projection,
-                                occupancy=values,
+                                occupancy=None,
                                 boundaries=sides,
                                 occupancy_statistics=means,
                             )
-                            for projection, values, sides, means in zip(phase, occupancy, boundaries, statistics)
+                            for projection, sides, means in zip(phase, boundaries, statistics)
                         )
             self.inference_ms += (perf_counter() - start) * 1000
             self.calls += len(images)
@@ -423,7 +419,7 @@ class ModelPredictor:
 
 
 def evaluate_screenshots(root, entries, predict, *, seed=42, search_settings=SearchSettings(),
-                         acceptance_settings=BoundaryAcceptanceSettings(), progress=True):
+                         acceptance_settings=BoundaryGeometrySettings(), progress=True):
     """Evaluate all manifest entries once; predictor and settings are annotation-free."""
     records = []
     if progress:
@@ -531,7 +527,7 @@ def _load_report(destination, settings, entries, summary):
 
 
 def evaluate_global_run(run, *, device, evaluation_root=None, seed=42, fresh=False,
-                        search_settings=SearchSettings(), acceptance_settings=BoundaryAcceptanceSettings(),
+                        search_settings=SearchSettings(), acceptance_settings=BoundaryGeometrySettings(),
                         progress=True, batch_size=DEFAULT_INFERENCE_BATCH_SIZE):
     """Evaluate or reuse the global child of an evaluation root.
 
@@ -540,7 +536,7 @@ def evaluate_global_run(run, *, device, evaluation_root=None, seed=42, fresh=Fal
     """
     if type(seed) is not int or seed < 0:
         raise ValueError("seed must be a nonnegative integer")
-    if not isinstance(search_settings, SearchSettings) or not isinstance(acceptance_settings, BoundaryAcceptanceSettings):
+    if not isinstance(search_settings, SearchSettings) or not isinstance(acceptance_settings, BoundaryGeometrySettings):
         raise ValueError("invalid recognition settings")
     if type(batch_size) is not int or batch_size < 1:
         raise ValueError("inference batch size must be a positive integer")
@@ -568,6 +564,7 @@ def evaluate_global_run(run, *, device, evaluation_root=None, seed=42, fresh=Fal
         "lattice_tolerance": LATTICE_TOLERANCE,
         "initial_padding": INITIAL_PADDING,
         "search_settings": asdict(search_settings),
+        "acceptance_policy": "lattice_and_boundary",
         "acceptance_settings": asdict(acceptance_settings),
         "recognition_sha256": recognition_fingerprint(),
         "model_source_sha256": {path.name: file_hash(path) for path in sorted(
@@ -600,7 +597,7 @@ def evaluate_global_run(run, *, device, evaluation_root=None, seed=42, fresh=Fal
         "elapsed_seconds": perf_counter() - started,
         "timing_semantics": (
             "Recognition wall time includes inference, preparation and decoding; inference is a nested interval "
-            "including tensor preparation, transfer, forward pass, device activation, optional phase projection and CPU transfer. "
+            "including tensor preparation, transfer, forward pass, device activation, compact evidence projection and CPU transfer. "
             "Model calls count input images; forward_passes counts actual batches. Decoding subtimings "
             "are nested within the global stage (phase alignment, FFT, coherence and fallback within lattice). "
             "Prediction payload bytes count host output arrays, not measured bus traffic. Stage timings "

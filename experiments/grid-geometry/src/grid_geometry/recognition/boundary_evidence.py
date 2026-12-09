@@ -147,6 +147,8 @@ def fuse_boundary_occupancy(search: BoundarySearchResult) -> BoundaryOccupancyEv
         if box is None:
             continue
         x0, y0, x1, y1 = box
+        if observation.occupancy is None:
+            raise ValueError("occupancy fusion requires dense reference predictions")
         values = np.asarray(observation.occupancy)
         if values.shape != tile.known_mask.shape:
             raise ValueError("prediction shape must match model canvas")

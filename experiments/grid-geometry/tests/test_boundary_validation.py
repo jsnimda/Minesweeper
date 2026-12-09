@@ -13,8 +13,10 @@ from grid_geometry.recognition.boundary_consensus import (
 from grid_geometry.recognition.boundary_snap import snap_boundary
 from grid_geometry.recognition.boundary_validation import (
     BoundaryAcceptanceSettings,
+    BoundaryGeometrySettings,
     measure_boundary_occupancy,
     validate_boundary_rectangle,
+    validate_boundary_geometry,
 )
 from grid_geometry.recognition.global_geometry import fuse_occupancy
 from grid_geometry.recognition.tiles import TileObservation
@@ -204,3 +206,34 @@ def test_invalid_settings(kwargs):
 def test_invalid_fused_evidence(values, weights):
     with pytest.raises(ValueError):
         measure_boundary_occupancy(values, weights, source_box=(0, 0, 2, 2), rectangle_box=(0, 0, 2, 2))
+
+
+def test_geometry_acceptance_without_occupancy():
+    result = validate_boundary_geometry(_consensus())
+    assert result.accepted and result.occupancy is None
+    assert result.reasons == ()
+    result = validate_boundary_geometry(_consensus(outlier=True))
+    assert not result.accepted and result.reasons == ("boundary_disagreement",)
+    assert result.consensus.rectangle is not None
+    assert validate_boundary_geometry(
+        _consensus(outlier=True), settings=BoundaryGeometrySettings(max_total_disagreement=1),
+    ).accepted
+
+
+@pytest.mark.parametrize("reason", ["missing_lattice", "ambiguous_lattice", "missing_top_boundary", "ambiguous_left_boundary"])
+def test_geometry_acceptance_preserves_unresolved_consensus_reasons(reason):
+    result = validate_boundary_geometry(BoundaryConsensusResult({}, None, (reason,)))
+    assert not result.accepted and result.occupancy is None
+    assert result.reasons == (reason,)
+
+
+def test_geometry_acceptance_rejects_invalid_rectangle_and_unknown_disagreement():
+    consensus = _consensus()
+    invalid = replace(consensus, rectangle=replace(consensus.rectangle, x_indices=(2, 2)))
+    assert validate_boundary_geometry(invalid).reasons == ("invalid_rectangle",)
+    invalid = replace(consensus, rectangle=replace(consensus.rectangle, physical_box=(2, 2, 1, 10)))
+    assert validate_boundary_geometry(invalid).reasons == ("invalid_rectangle",)
+    unresolved = replace(consensus, sides={})
+    assert validate_boundary_geometry(unresolved).reasons == ("unresolved_boundary_consensus",)
+    with pytest.raises(ValueError, match="nonnegative integer"):
+        BoundaryGeometrySettings(max_total_disagreement=-1)

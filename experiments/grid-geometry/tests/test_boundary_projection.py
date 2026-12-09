@@ -136,15 +136,14 @@ def test_model_predictor_projects_boundaries_on_device(device, monkeypatch):
     assert calls == [device, device]
     assert predictor.calls == 3 and predictor.forward_passes == 2
     expected_bytes = 3 * (
-        16 * 24 * 4
-        + 3 * (16 + 24) * 4
+        3 * (16 + 24) * 4
         + 6 * (16 + 24) * (4 if device == "mps" else 8)
         + 5 * 4
     )
     assert predictor.prediction_payload_bytes == expected_bytes
     for output, mask in zip(outputs, masks):
         validate_compact_prediction(output, mask.shape)
-        np.testing.assert_array_equal(output.occupancy, np.full(mask.shape, 0.5))
+        assert output.occupancy is None
         np.testing.assert_array_equal(output.occupancy_statistics, np.full(5, 0.5))
         for side, projection in zip(SIDES, output.boundaries):
             axis = 0 if side in ("left", "right") else 1

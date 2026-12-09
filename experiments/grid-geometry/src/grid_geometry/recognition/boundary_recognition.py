@@ -1,7 +1,7 @@
 """Boundary-first adaptive recognition in screenshot coordinates.
 
 The detector initializes scale selection and tile planning only. Subsequent
-boundary searches, consensus and coverage repair use model evidence. Keep
+boundary searches and consensus use compact model evidence. Keep
 this entry point independent of the legacy crop-relative GlobalResult.
 """
 from dataclasses import dataclass
@@ -15,21 +15,19 @@ from .boundary_evidence import (
     BoundaryLatticeEvidence,
     BoundaryOccupancyEvidence,
     estimate_compact_boundary_lattice,
-    fuse_boundary_occupancy,
 )
 from .boundary_planning import (
     BoundaryTilePlan,
     prepare_boundary_observations,
     search_boundary_lattice,
 )
-from .boundary_search import BoundarySearchResult, extend_boundary_observations, search_boundaries
+from .boundary_search import BoundarySearchResult, search_boundaries
 from .boundary_validation import (
-    BoundaryAcceptanceSettings,
+    BoundaryGeometrySettings,
     BoundaryValidationResult,
-    validate_boundary_rectangle,
+    validate_boundary_geometry,
 )
 from .global_geometry import GlobalGeometry
-from .observation_planning import known_rectangle
 from .phase_evidence import CompactPrediction, compact_from_fields
 
 
@@ -40,7 +38,7 @@ class BoundaryAdaptiveResult:
     plan: BoundaryTilePlan | None = None
     boundary_search: BoundarySearchResult | None = None
     lattice_evidence: BoundaryLatticeEvidence | None = None
-    occupancy_evidence: BoundaryOccupancyEvidence | None = None
+    occupancy_evidence: BoundaryOccupancyEvidence | None = None  # Historical/reference result only.
     validation: BoundaryValidationResult | None = None
     candidate_geometry: GlobalGeometry | None = None
     reasons: tuple[str, ...] = ()
@@ -100,42 +98,6 @@ def _geometry(rectangle, lattice):
     )
 
 
-def _intersects_gap(tile, rectangle, evidence):
-    """Select tiles whose known area intersects unobserved candidate area.
-
-    Use the fused raster's pixel-edge convention. A partial intersection with
-    an unknown pixel is sufficient. Do not count padding as new evidence.
-    """
-    known = known_rectangle(tile.known_mask)
-    if known is None:
-        return False
-    extent = tile.input_to_screen(known)
-    lo = np.maximum(extent[:2], rectangle[:2])
-    hi = np.minimum(extent[2:], rectangle[2:])
-    if np.any(hi <= lo):
-        return False
-    source = np.asarray(evidence.source_box)
-    if np.any(lo < source[:2] - 1e-9) or np.any(hi > source[2:] + 1e-9):
-        return True
-    h, w = evidence.weights.shape
-    scale = np.array((w, h)) / (source[2:] - source[:2])
-    x0, y0 = np.maximum(0, np.floor((lo - source[:2]) * scale + 1e-9)).astype(int)
-    x1, y1 = np.minimum((w, h), np.ceil((hi - source[:2]) * scale - 1e-9)).astype(int)
-    return bool(np.any(evidence.weights[y0:y1, x0:x1] == 0))
-
-
-def _validate(consensus, evidence, settings):
-    if evidence is None and consensus.rectangle is not None:
-        return BoundaryValidationResult(consensus, None, False, ("missing_occupancy",))
-    return validate_boundary_rectangle(
-        consensus,
-        None if evidence is None else evidence.occupancy,
-        None if evidence is None else evidence.weights,
-        source_box=None if evidence is None else evidence.source_box,
-        settings=settings,
-    )
-
-
 def recognize_boundary_adaptive(
     image,
     detection_box,
@@ -143,7 +105,7 @@ def recognize_boundary_adaptive(
     predict,
     *,
     search_settings=SearchSettings(),
-    acceptance_settings=BoundaryAcceptanceSettings(),
+    acceptance_settings=BoundaryGeometrySettings(),
     reuse_preliminary=True,
     input_representation=None,
 ) -> BoundaryAdaptiveResult:
@@ -159,14 +121,12 @@ def recognize_boundary_adaptive(
     Candidate and accepted GlobalGeometry edges are in screenshot coordinates.
     The initial plan and each search observation retain their own transforms;
     they are not interchangeable with legacy crop-relative GlobalResult.
-    If coverage is insufficient, make one additional plan from the recovered
-    physical rectangle and infer only tiles intersecting missing known area.
-    Those tiles provide occupancy only, not new lattice or boundary votes.
+    Acceptance requires reliable lattice and boundary consensus, not full
+    spatial coverage. No dense occupancy fusion or coverage repair is run.
     No recursive search, alternative rectangles, or preliminary lattice fallback.
-    Remaining gaps cause rejection under the default coverage requirement.
     """
     if (not isinstance(search_settings, SearchSettings)
-            or not isinstance(acceptance_settings, BoundaryAcceptanceSettings)
+            or not isinstance(acceptance_settings, BoundaryGeometrySettings)
             or type(reuse_preliminary) is not bool):
         raise ValueError("invalid boundary recognition settings")
     start = perf_counter()
@@ -257,47 +217,15 @@ def recognize_boundary_adaptive(
     consensus = reconstruct_boundary_consensus(observations, lattice)
     candidate = _geometry(consensus.rectangle, lattice)
     consensus_done = perf_counter()
-    occupancy = fuse_boundary_occupancy(observations) if candidate is not None else None
-    fusion_done = perf_counter()
-    validation = _validate(consensus, occupancy, acceptance_settings)
+    validation = validate_boundary_geometry(consensus, settings=acceptance_settings)
     validation_done = perf_counter()
     global_ms = (validation_done - start) * 1000
     decoding_timings = {
         "lattice": (lattice_done - start) * 1000,
         "boundary_consensus": (consensus_done - lattice_done) * 1000,
-        "occupancy_fusion": (fusion_done - consensus_done) * 1000,
-        "rectangle_validation": (validation_done - fusion_done) * 1000,
+        "rectangle_validation": (validation_done - consensus_done) * 1000,
         **(lattice_evidence.timings_ms or {}),
     }
-
-    coverage_ms = 0.0
-    coverage_calls = 0
-    if "insufficient_coverage" in validation.reasons and occupancy is not None:
-        start = perf_counter()
-        before = model_calls
-        rectangle = consensus.rectangle.physical_box
-        coverage_plan = prepare_boundary_observations(
-            image,
-            rectangle,
-            scale=search.selected_scale,
-            tile_size=search_settings.input_size,
-        )
-        tiles = tuple(
-            tile for tile in coverage_plan.prepared.tiles if _intersects_gap(tile, rectangle, occupancy)
-        )
-        count = len(observations.observations)
-        observations = extend_boundary_observations(
-            observations,
-            tiles,
-            predict,
-            input_representation=input_representation,
-            predict_compact_batch=predict_final_batch,
-        )
-        coverage_calls = model_calls - before
-        if len(observations.observations) > count:
-            occupancy = fuse_boundary_occupancy(observations)
-            validation = _validate(consensus, occupancy, acceptance_settings)
-        coverage_ms = (perf_counter() - start) * 1000
 
     if validation.accepted:
         status = "accepted"
@@ -311,17 +239,14 @@ def recognize_boundary_adaptive(
         plan=plan,
         boundary_search=observations,
         lattice_evidence=lattice_evidence,
-        occupancy_evidence=occupancy,
         validation=validation,
         candidate_geometry=candidate,
         reasons=validation.reasons,
         final_model_calls=model_calls,
         reused_predictions=reused,
-        coverage_model_calls=coverage_calls,
         search_ms=search_ms,
         final_preparation_ms=preparation_ms,
         final_observation_ms=observation_ms,
         global_ms=global_ms,
-        coverage_ms=coverage_ms,
         decoding_timings_ms=decoding_timings,
     )

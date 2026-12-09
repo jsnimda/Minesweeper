@@ -1,4 +1,5 @@
 """Global evaluation protocol, scoring, inference adapter and saved reports."""
+from dataclasses import replace
 import json
 from types import SimpleNamespace
 
@@ -261,8 +262,10 @@ def test_global_run_uses_only_perturbed_box_and_can_reuse_saved_report(saved_run
     def recognize(image, box, padding, predict, *, search_settings, acceptance_settings):
         assert image.mode == "RGB" and image.size == (160, 144)
         assert box == expected and padding == 0
+        assert acceptance_settings.max_total_disagreement == 0
         calls.append(box)
-        return _result()
+        result = _result()
+        return replace(result, validation=replace(result.validation, occupancy=None))
 
     monkeypatch.setattr(evaluator, "recognize_boundary_adaptive", recognize)
     root = run.directory / "evaluation"
@@ -271,6 +274,9 @@ def test_global_run_uses_only_perturbed_box_and_can_reuse_saved_report(saved_run
     report = evaluator.evaluate_global_run(run, device="cpu", progress=False)
     assert len(calls) == 1
     assert report["summary"]["all"]["correct_accepted"] == 1
+    assert report["settings"]["acceptance_policy"] == "lattice_and_boundary"
+    assert report["settings"]["acceptance_settings"] == {"max_total_disagreement": 0}
+    assert report["records"][0]["occupancy"] is None
     assert report["records"][0]["detection_box"] == list(expected)
     assert (root / "val" / "existing.txt").read_text() == "keep"
     assert evaluator.evaluate_global_run(run, device="cpu", progress=False) == report
@@ -364,5 +370,11 @@ def test_screenshot_evaluation_runs_real_adaptive_pipeline(tmp_path):
     assert record["search"]["observations"]
     assert all(item["predicted"] for item in record["search"]["observations"])
     assert record["phase_lattice"]["method"] == "global"
+    assert record["occupancy"] is None
+    assert record["model_calls"]["coverage"] == 0
+    assert record["search"]["coverage_observations"] == 0
+    assert "occupancy_fusion" not in record["decoding_timings_ms"]
+    for distribution in evaluator.summarize_global(records)["all"]["occupancy"].values():
+        assert distribution["count"] == 0 and distribution["mean"] is None
     assert len(record["phase_lattice"]["checks"]) == record["search"]["unique_observations"] - record["search"]["coverage_observations"]
     json.dumps(evaluator._json_value(records), allow_nan=False)
