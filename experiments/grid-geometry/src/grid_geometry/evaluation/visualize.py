@@ -5,11 +5,11 @@ import numpy as np
 import torch
 
 from ..models.unet import phase_predictions
-from .evaluate import boundary_record, local_recognition
 from .reporting import realized_crop_category
 
 
-def plot_sample(model, sample, device='cpu', *, compact=False):
+def plot_sample(model, sample, device='cpu'):
+    """Replay model channels only; overlay saved decisions separately."""
     import matplotlib.pyplot as plt
     from matplotlib.patches import Rectangle
     model.eval()
@@ -17,25 +17,17 @@ def plot_sample(model, sample, device='cpu', *, compact=False):
         pred = phase_predictions(model(sample.image[None].to(device)))[0].cpu().numpy()
     target = sample.targets.numpy(); mask = sample.phase_mask.numpy()
     known = sample.occupancy_mask.numpy()
-    decoded, validation = (None, None) if compact else local_recognition(sample.metadata, pred)
     fig, axes = plt.subplots(5, 4, figsize=(16, 18))
     axes[0, 0].imshow(sample.image.permute(1,2,0)); axes[0,0].set_title('Image and geometry')
     g = sample.metadata.get('geometry')
     if g:
         l,t,r,b = g['visible_box']; axes[0,0].add_patch(Rectangle((l,t),r-l,b-t, fill=False, edgecolor='lime', label='physical board' if sample.metadata.get('complete') else 'visible board extent (may be censored)'))
-        sides = {} if compact else boundary_record(sample.metadata, decoded.hypotheses[0] if decoded.hypotheses else None)['sides']
-        for name, side in sides.items():
-            for coordinate in side['targets']:
-                draw = axes[0, 0].axvline if name in ('left', 'right') else axes[0, 0].axhline
-                draw(coordinate, color='cyan', linestyle=':', linewidth=1, label='GT equivalent lines' if name == 'left' and coordinate == side['targets'][0] else None)
-    if decoded is not None and decoded.hypotheses:
-        h=decoded.hypotheses[0]; axes[0,0].add_patch(Rectangle((h.x.origin,h.y.origin),h.x.end-h.x.origin,h.y.end-h.y.origin,fill=False,edgecolor='red',label='decoded equivalent extent'))
     box = sample.metadata.get('known_box')
     if box:
         x0, y0, x1, y1 = box
         axes[0, 0].add_patch(Rectangle((x0, y0), x1-x0, y1-y0, fill=False, edgecolor='yellow', linestyle='--', label='known region'))
     axes[0,0].set_xlim(0, sample.image.shape[2]); axes[0,0].set_ylim(sample.image.shape[1], 0)
-    if g or (decoded is not None and decoded.hypotheses): axes[0,0].legend()
+    if g or box: axes[0,0].legend()
     panels = [(np.ma.masked_where(~mask, target[0]), 'GT x cosine', -1, 1, 'coolwarm'),
               (np.ma.masked_where(~known, pred[0]), 'Pred x cosine (known)', -1, 1, 'coolwarm'),
               (np.ma.masked_where(~mask, target[2]), 'GT y cosine', -1, 1, 'coolwarm'),
@@ -60,8 +52,7 @@ def plot_sample(model, sample, device='cpu', *, compact=False):
         f"{sample.metadata['sample_id']}\n"
         f"sampling objective: {sample.metadata.get('objective') or 'unavailable'}\n"
         f"realized crop category: {realized_crop_category(sample.metadata) or 'unavailable'}\n"
-        + ("Saved compact decisions shown separately" if compact else
-           f"decoder: {decoded.status}\nvalidation: {validation.reasons if validation else 'no hypothesis'}"),
+        "Saved recognition decisions shown separately",
         va='top', wrap=True,
     )
     for row, (label, maps) in enumerate((("Ground truth", target), ("Prediction", pred))):
@@ -153,3 +144,27 @@ def overlay_saved_local_lattice(ax, lattice, known_box):
              linewidth=.65, alpha=.65,
              label="saved periodic lattice (known region)" if axis == "x" else "_nolegend_")
     ax.legend(fontsize="small")
+
+
+def overlay_saved_equivalent_boundaries(ax, record):
+    """Display historical equivalent extents and targets from the saved record."""
+    sides = (record.get("equivalent_boundaries") or {}).get("sides", {})
+    if not sides:
+        return
+    labels = set()
+    for side in ("left", "top", "right", "bottom"):
+        values = sides.get(side, {})
+        draw = ax.axvline if side in ("left", "right") else ax.axhline
+        for coordinate in values.get("targets", ()):
+            label = "saved equivalent target"
+            draw(coordinate, color="cyan", linestyle=":", linewidth=1,
+                 label=label if label not in labels else "_nolegend_")
+            labels.add(label)
+        coordinate = values.get("predicted")
+        if coordinate is not None:
+            label = "saved equivalent extent"
+            draw(coordinate, color="red", linestyle="--", linewidth=1,
+                 label=label if label not in labels else "_nolegend_")
+            labels.add(label)
+    if labels:
+        ax.legend(fontsize="small")

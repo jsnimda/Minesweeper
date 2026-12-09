@@ -79,12 +79,8 @@ def test_evaluate_forwards_critical_mask_and_resolves_loss(monkeypatch, objectiv
 
     monkeypatch.setattr(module.TargetMetrics, "update", checked_update)
     monkeypatch.setattr(module, "compact_local_record", checked_local_recognition)
-    def forbidden(*args, **kwargs):
-        raise AssertionError("local evaluation must not reconstruct a global rectangle")
-    monkeypatch.setattr(module, "global_record", forbidden)
-    monkeypatch.setattr(module, "local_recognition", forbidden)
-    monkeypatch.setattr(module, "decode_phase", forbidden)
-    monkeypatch.setattr(module, "validate_phase", forbidden)
+    for name in ("global_record", "local_recognition", "decode_phase", "validate_phase"):
+        assert not hasattr(module, name)
     progress_calls = []
 
     def observation_progress(indices, *, desc, unit, disable):

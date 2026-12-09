@@ -14,7 +14,6 @@ from torch.utils.data import DataLoader
 from grid_geometry.dataset.loader import PhaseDataset
 from grid_geometry.dataset.config_identity import config_fingerprint, GENERATOR_REVISION
 from grid_geometry.representation import REPRESENTATION_ID
-from grid_geometry.evaluation.evaluate import geometry_record, summarize
 from grid_geometry.training.metrics import TargetMetrics
 from grid_geometry.training.train import Config, TrainingDataset, run_epoch, train
 import grid_geometry.training.train as trainer
@@ -113,14 +112,6 @@ def test_positive_without_phase_supervision():
     assert result['positive']['occupancy_loss'] is not None
 
 
-def test_geometry_categorization():
-    result = SimpleNamespace(status='insufficient_evidence', hypotheses=(), reasons=('no support',))
-    records = [geometry_record({'sample_id':'a','geometry':{'origin_x': 0, 'origin_y': 0, 'pitch_x': 8, 'pitch_y': 8, 'visible_box': [0, 0, 24, 24]}, 'board_dimensions': [3, 3], 'known_box': [0, 0, 24, 24], 'complete':False},result,None), geometry_record({'sample_id':'b','geometry':None},result,None)]
-    summary = summarize(records)
-    assert summary['false_rejection_positive_rate'] == 1 and summary['false_acceptance_negative_rate'] == 0
-    assert summary['correct_among_accepted_positive'] is None
-
-
 def test_cpu_training_and_resume(tmp_path):
     root = tmp_path / 'data'; root.mkdir(); dataset(root)
     config = Config(str(root), str(tmp_path/'run'), batch_size=2, epochs=1, device='cpu')
@@ -138,20 +129,6 @@ def test_cpu_training_and_resume(tmp_path):
         assert row['train']['counts']['retrieval'] == 1
         assert 'optimizer' not in row['validation']['durations']
         assert sum(row['train']['durations'].values()) == pytest.approx(row['train']['seconds'])
-
-
-def test_global_summary_separates_complete_partial_and_negative():
-    from grid_geometry.evaluation.evaluate import summarize_global
-    records = [
-        {'positive': True, 'complete': True, 'global': {'accepted': True, 'correct': True, 'rows_correct': True, 'columns_correct': True}},
-        {'positive': True, 'complete': False, 'global': {'accepted': False, 'correct': None}},
-        {'positive': False, 'complete': None, 'global': {'accepted': False, 'correct': None}},
-    ]
-    summary = summarize_global(records)
-    assert summary['complete_correct_accepted'] == 1
-    assert summary['complete_with_geometry'] == 1
-    assert summary['partial_samples'] == 1
-    assert summary['negative_accepted'] == 0
 
 
 def fake_epochs(monkeypatch, values):

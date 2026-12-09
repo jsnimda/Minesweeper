@@ -14,6 +14,36 @@ def regional_metrics():
     return {name: dict(group) for name in ("all", "positive", "negative")}
 
 
+def compact_report(checkpoint, root, split, ids, *, limit=None, seed=42):
+    sides = {side: {
+        "eligible": False,
+        "central": False,
+        "position": None,
+        "integer_error": None,
+        "exact": None,
+    } for side in evaluation_runs.SIDES}
+    return {
+        "report_version": evaluation_runs.COMPACT_REPORT_VERSION,
+        "local_policy": evaluation_runs.LOCAL_POLICY,
+        "local_geometry_criteria": {"lattice_alignment": evaluation_runs.LOCAL_ALIGNMENT},
+        "checkpoint": str(checkpoint),
+        "dataset_root": str(root),
+        "split": split,
+        "subset_seed": seed,
+        "subset_limit": limit,
+        "sample_ids": ids,
+        "records": [{
+            "sample_id": name,
+            "positive": False,
+            "local_policy": evaluation_runs.LOCAL_POLICY,
+            "local_boundaries": sides,
+        } for name in ids],
+        "target_metrics": regional_metrics(),
+        "geometry": {},
+        "local_boundaries": {"all": {}, "central": {}, "by_direction": {}, "negative": {}},
+    }
+
+
 @pytest.fixture
 def evaluation_run(tmp_path, monkeypatch):
     root = tmp_path / "dataset"
@@ -26,8 +56,8 @@ def evaluation_run(tmp_path, monkeypatch):
     monkeypatch.setattr(evaluation_runs.torch, "load", lambda *args, **kwargs: {"config": {}})
     def evaluate(checkpoint, root, *, split, output, **kwargs):
         calls.append(split)
-        report = {"report_version": evaluation_runs.REPORT_VERSION, "split": split, "records": [{"global": {"local_accepted": False}}], "sample_ids": ["one"],
-                  "target_metrics": regional_metrics(), "geometry": {}, "global_geometry_single_crop": {}}
+        assert "global_strategy" not in kwargs and "global_geometry" not in kwargs
+        report = compact_report(checkpoint, root, split, ["one"], limit=kwargs.get("limit"), seed=kwargs.get("seed", 42))
         output.write_text(json.dumps(report))
         return report
     monkeypatch.setattr(evaluation_runs, "evaluate", evaluate)
@@ -59,7 +89,7 @@ def test_previous_evaluator_fingerprint_is_rejected(evaluation_run):
     assert calls == ["val", "test"]
 
 
-@pytest.mark.parametrize("damage", ["missing_metadata", "missing_report", "changed_report", "missing_global"])
+@pytest.mark.parametrize("damage", ["missing_metadata", "missing_report", "changed_report", "missing_local_boundaries"])
 def test_reject_incomplete_or_corrupt_report(evaluation_run, damage):
     run, calls = evaluation_run
     evaluation_runs.evaluate_run(run, device="cpu")
@@ -73,7 +103,7 @@ def test_reject_incomplete_or_corrupt_report(evaluation_run, damage):
     else:
         report_path = directory / "report.json"
         report = json.loads(report_path.read_text())
-        del report["records"][0]["global"]
+        del report["records"][0]["local_boundaries"]
         report_path.write_text(json.dumps(report))
         metadata_path = directory / "metadata.json"
         metadata = json.loads(metadata_path.read_text())
@@ -208,19 +238,8 @@ def inspectable_evaluation(tmp_path, monkeypatch):
         names = ["001", "002", "003"]
         indices = np.sort(np.random.default_rng(seed).choice(3, limit or 3, replace=False))
         ids = [names[int(index)] for index in indices]
-        report = {
-            "report_version": evaluation_runs.REPORT_VERSION,
-            "checkpoint": str(checkpoint),
-            "dataset_root": str(root),
-            "split": split,
-            "subset_seed": seed,
-            "subset_limit": limit,
-            "sample_ids": ids,
-            "records": [{"sample_id": name, "positive": False, "global": {"local_accepted": False}} for name in ids],
-            "target_metrics": regional_metrics(),
-            "geometry": {},
-            "global_geometry_single_crop": {},
-        }
+        assert "global_strategy" not in kwargs and "global_geometry" not in kwargs
+        report = compact_report(checkpoint, root, split, ids, limit=limit, seed=seed)
         output.write_text(json.dumps(report))
         return report
     monkeypatch.setattr(evaluation_runs, "evaluate", evaluate)
@@ -229,6 +248,34 @@ def inspectable_evaluation(tmp_path, monkeypatch):
         run, device="cpu", limit=1, seed=42, splits=("test",),
         evaluation_root=destination, fresh=True,
     )
+    return destination, dataset, run
+
+
+@pytest.fixture
+def historical_evaluation(inspectable_evaluation):
+    destination, dataset, run = inspectable_evaluation
+    report_path = destination / "test" / "report.json"
+    metadata_path = destination / "test" / "metadata.json"
+    report = json.loads(report_path.read_text())
+    report["report_version"] = evaluation_runs.REPORT_VERSION
+    report.pop("local_policy")
+    report.pop("local_geometry_criteria")
+    report.pop("local_boundaries")
+    report["global_geometry_single_crop"] = {"strategy": "d7.5"}
+    for record in report["records"]:
+        record.pop("local_policy")
+        record.pop("local_boundaries")
+        record["global"] = {"local_accepted": False}
+    report_path.write_text(json.dumps(report))
+    metadata = json.loads(metadata_path.read_text())
+    metadata["settings"].update({
+        "global_geometry": True,
+        "global_strategy": "d7.5",
+        "recognition_settings": {"strategy": "d7.5"},
+        "evaluator_sha256": "f0c11462cd36ed531f2d63b147a5863fdafa77a968bc42b0233f35c7b1f59b82",
+    })
+    metadata["report_sha256"] = evaluation_runs.file_hash(report_path)
+    metadata_path.write_text(json.dumps(metadata))
     return destination, dataset, run
 
 
@@ -276,7 +323,7 @@ def test_historical_evaluator_remains_inspectable(inspectable_evaluation):
     destination, _, _ = inspectable_evaluation
     path = destination / "test" / "metadata.json"
     metadata = json.loads(path.read_text())
-    metadata["settings"]["evaluator_sha256"] = next(iter(evaluation_runs.HISTORICAL_EVALUATOR_SHA256))
+    metadata["settings"]["evaluator_sha256"] = "1c7276085e669a3447d96d89b7bd76c4014df97e145472e4450f5259e9428e0a"
     path.write_text(json.dumps(metadata))
     assert evaluation_runs.load_saved_evaluation(destination)["performance"]["test"] is None
 
@@ -320,76 +367,10 @@ def test_performance_accounting_and_throughput(monkeypatch):
     assert result["samples_per_second"] == 0.4
 
 
-def test_joint_settings_and_records_persist_and_reuse(inspectable_evaluation, monkeypatch, tmp_path):
-    from dataclasses import asdict
-    from grid_geometry.recognition.global_geometry import GlobalSettings
-
-    _, _, run = inspectable_evaluation
-    calls = []
-    def evaluate(checkpoint, root, *, split, output, limit, seed, global_strategy, **kwargs):
-        calls.append(global_strategy)
-        name = "002"
-        sides = {"left": {"eligible": True, "position": None, "confirmed": False,
-                          "error_px": None, "error_cells": None}}
-        report = {
-            "report_version": evaluation_runs.REPORT_VERSION,
-            "checkpoint": str(checkpoint),
-            "dataset_root": str(root),
-            "split": split,
-            "subset_seed": seed,
-            "subset_limit": limit,
-            "sample_ids": [name],
-            "records": [{"sample_id": name, "positive": False, "global": {
-                "local_accepted": False,
-                "joint_boundary": {"candidate": {"indices": [1, 1, 3, 3]}, "accepted_dimensions": None},
-                "physical_boundaries": sides,
-            }}],
-            "target_metrics": regional_metrics(),
-            "geometry": {},
-            "global_geometry_single_crop": {"strategy": global_strategy, "physical_boundaries": {"eligible": 1}},
-        }
-        output.write_text(json.dumps(report))
-        return report
-    monkeypatch.setattr(evaluation_runs, "evaluate", evaluate)
-    destination = tmp_path / "joint"
-    reports = evaluation_runs.evaluate_run(
-        run,
-        device="cpu",
-        limit=1,
-        seed=42,
-        splits=("test",),
-        evaluation_root=destination,
-        fresh=True,
-        global_strategy="joint_boundary",
-    )
-    settings = json.loads((destination / "test" / "metadata.json").read_text())["settings"]
-    assert settings["global_strategy"] == reports["test"]["global_geometry_single_crop"]["strategy"]
-    assert settings["recognition_settings"] == asdict(GlobalSettings(strategy="joint_boundary"))
-    assert settings["recognition_sha256"] == evaluation_runs.recognition_fingerprint()
-    record = reports["test"]["records"][0]["global"]
-    assert record["joint_boundary"]["accepted_dimensions"] is None
-    assert record["physical_boundaries"]["left"]["error_px"] is None
-    assert evaluation_runs.evaluate_run(
-        run,
-        device="cpu",
-        limit=1,
-        seed=42,
-        splits=("test",),
-        evaluation_root=destination,
-        global_strategy="joint_boundary",
-    ) == reports
-    assert calls == ["joint_boundary"]
-    with pytest.raises(ValueError, match="incompatible"):
-        evaluation_runs.evaluate_run(run, device="cpu", limit=1, seed=42, splits=("test",),
-                                     evaluation_root=destination, global_strategy="d7.5")
-    monkeypatch.setattr(evaluation_runs, "recognition_fingerprint", lambda: "changed")
-    with pytest.raises(ValueError, match="incompatible"):
-        evaluation_runs.evaluate_run(run, device="cpu", limit=1, seed=42, splits=("test",),
-                                     evaluation_root=destination, global_strategy="joint_boundary")
 
 
-def test_historical_schema_loads_but_cannot_be_reused(inspectable_evaluation, monkeypatch):
-    destination, _, run = inspectable_evaluation
+def test_historical_schema_loads_but_cannot_be_reused(historical_evaluation, monkeypatch):
+    destination, _, run = historical_evaluation
     path = destination / "test" / "metadata.json"
     metadata = json.loads(path.read_text())
     settings = metadata["settings"]
@@ -400,7 +381,7 @@ def test_historical_schema_loads_but_cannot_be_reused(inspectable_evaluation, mo
     with monkeypatch.context() as context:
         def forbidden(*args, **kwargs):
             raise AssertionError("historical inspection must not construct current settings")
-        context.setattr(evaluation_runs, "GlobalSettings", forbidden)
+        context.setattr(evaluation_runs, "evaluate", forbidden)
         loaded = evaluation_runs.load_saved_evaluation(destination)
     assert "recognition_settings" not in loaded["settings"]["test"]
     assert "recognition_sha256" not in loaded["settings"]["test"]
@@ -425,7 +406,7 @@ def test_fingerprint_changes_with_recognition_source(monkeypatch):
     original = evaluation_runs.file_hash
     before = evaluation_runs.recognition_fingerprint()
     def changed(path):
-        if path.name == "joint_validation.py":
+        if path.name == "boundary_recognition.py":
             return "ab" * 32
         return original(path)
     monkeypatch.setattr(evaluation_runs, "file_hash", changed)
@@ -446,8 +427,8 @@ def test_inspection_rejects_strategy_mismatch_and_missing_recognition_metadata(i
         evaluation_runs.load_saved_evaluation(destination)
 
 
-def test_pre_m7_fingerprints_inspect_only(inspectable_evaluation):
-    destination, _, run = inspectable_evaluation
+def test_pre_m7_fingerprints_inspect_only(historical_evaluation):
+    destination, _, run = historical_evaluation
     path = destination / "test" / "metadata.json"
     metadata = json.loads(path.read_text())
     settings = metadata["settings"]
@@ -483,34 +464,13 @@ def test_direct_local_run_reuse_and_saved_inspection(inspectable_evaluation, mon
     _, _, run = inspectable_evaluation
     calls = []
 
-    def evaluate(checkpoint, root, *, split, output, limit, seed, global_geometry, **kwargs):
-        assert not global_geometry
+    def evaluate(checkpoint, root, *, split, output, limit, seed, **kwargs):
+        assert "global_strategy" not in kwargs and "global_geometry" not in kwargs
         calls.append(split)
         names = ["001", "002", "003"]
         indices = np.sort(np.random.default_rng(seed).choice(3, limit or 3, replace=False))
         ids = [names[int(index)] for index in indices]
-        sides = {side: {
-            "eligible": False,
-            "central": False,
-            "position": None,
-            "integer_error": None,
-            "exact": None,
-        } for side in ("left", "top", "right", "bottom")}
-        report = {
-            "report_version": evaluation_runs.COMPACT_REPORT_VERSION,
-            "local_policy": evaluation_runs.LOCAL_POLICY,
-            "local_geometry_criteria": {"lattice_alignment": evaluation_runs.LOCAL_ALIGNMENT},
-            "checkpoint": str(checkpoint),
-            "dataset_root": str(root),
-            "split": split,
-            "subset_seed": seed,
-            "subset_limit": limit,
-            "sample_ids": ids,
-            "records": [{"sample_id": name, "positive": False, "local_policy": evaluation_runs.LOCAL_POLICY, "local_boundaries": sides} for name in ids],
-            "target_metrics": regional_metrics(),
-            "geometry": {},
-            "local_boundaries": {"all": {}, "central": {}, "by_direction": {}, "negative": {}},
-        }
+        report = compact_report(checkpoint, root, split, ids, limit=limit, seed=seed)
         output.write_text(json.dumps(report))
         return report
 
@@ -520,7 +480,6 @@ def test_direct_local_run_reuse_and_saved_inspection(inspectable_evaluation, mon
         "device": "cpu",
         "evaluation_root": destination,
         "splits": ("test",),
-        "global_strategy": None,
     }
     first = evaluation_runs.evaluate_run(run, **kwargs)
     assert evaluation_runs.evaluate_run(run, **kwargs) == first
@@ -529,7 +488,7 @@ def test_direct_local_run_reuse_and_saved_inspection(inspectable_evaluation, mon
     assert saved["reports"] == first
     assert saved["settings"]["test"]["global_geometry"] is False
     assert saved["settings"]["test"]["global_strategy"] is None
-    with pytest.raises(ValueError, match="incompatible"):
+    with pytest.raises(TypeError, match="global_strategy"):
         evaluation_runs.evaluate_run(run, **{**kwargs, "global_strategy": "d7.5"})
     assert calls == ["test"]
 
@@ -582,3 +541,26 @@ def test_fresh_observations_can_follow_matching_global_report(evaluation_run, tm
     with pytest.raises(FileExistsError):
         evaluation_runs.evaluate_run(run, device="cpu", evaluation_root=destination, fresh=True)
     assert calls == ["val", "test"]
+
+
+@pytest.mark.parametrize("strategy", ["d7.5", "d7.6", "boundary_aware", "joint_boundary"])
+def test_historical_strategies_are_inspectable_not_executable(historical_evaluation, strategy, monkeypatch):
+    destination, _, run = historical_evaluation
+    report_path = destination / "test" / "report.json"
+    metadata_path = destination / "test" / "metadata.json"
+    report = json.loads(report_path.read_text())
+    report["global_geometry_single_crop"]["strategy"] = strategy
+    report_path.write_text(json.dumps(report))
+    metadata = json.loads(metadata_path.read_text())
+    metadata["settings"]["global_strategy"] = strategy
+    metadata["settings"]["recognition_settings"]["strategy"] = strategy
+    metadata["report_sha256"] = evaluation_runs.file_hash(report_path)
+    metadata_path.write_text(json.dumps(metadata))
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("saved inspection must not run inference")
+
+    monkeypatch.setattr(evaluation_runs, "evaluate", forbidden)
+    assert evaluation_runs.load_saved_evaluation(destination)["reports"]["test"] == report
+    with pytest.raises(ValueError, match="incompatible"):
+        evaluation_runs.evaluate_run(run, device="cpu", limit=1, seed=42, splits=("test",), evaluation_root=destination)

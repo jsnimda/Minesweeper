@@ -1,7 +1,4 @@
 """Focused learned-evaluation strategy and physical-side reporting checks."""
-from types import SimpleNamespace
-
-import numpy as np
 import pytest
 
 from grid_geometry.evaluation import evaluate as evaluator
@@ -51,58 +48,8 @@ def test_physical_summary_denominators_and_legacy_unavailable():
     assert result["by_side"]["top"]["error_px"]["mean"] is None
 
 
-@pytest.mark.parametrize("strategy", ["d7.5", "d7.6", "boundary_aware", "joint_boundary"])
-def test_global_strategy_is_explicit(monkeypatch, strategy):
-    seen = []
-    monkeypatch.setattr(evaluator, "decode_phase", lambda _: SimpleNamespace(hypotheses=(), reasons=(), status="missing"))
-    def recognize(observations, shape, settings):
-        seen.append(settings.strategy)
-        return SimpleNamespace(accepted=False, reasons=(), geometry=None, experimental={}, boundaries={},
-                               incomplete=True, measurements={})
-    monkeypatch.setattr(evaluator, "recognize_global", recognize)
-    record = evaluator.global_record({"known_box": [0, 0, 4, 4], "geometry": None}, np.zeros((9, 4, 4)), strategy)
-    assert seen == [strategy]
-    assert record["strategy"] == strategy
-
-
 def test_fingerprint_deterministic():
     assert recognition_fingerprint() == recognition_fingerprint()
-
-
-def test_joint_saved_coordinates_and_json_compatibility(monkeypatch):
-    import json
-
-    monkeypatch.setattr(evaluator, "decode_phase", lambda _: SimpleNamespace(hypotheses=(), reasons=(), status="missing"))
-    hypothesis = {
-        "indices": (1, 2, 3, 4),
-        "edges": (1.25, 2.5, 9.25, 10.5),
-        "rows": 2,
-        "columns": 2,
-        "occupancy_score": np.float64(.8),
-    }
-    result = SimpleNamespace(
-        accepted=False,
-        reasons=("incomplete",),
-        geometry=SimpleNamespace(rows=2, columns=2),
-        experimental={"reconstruction": {"hypothesis": hypothesis, "status": "complete", "tie_count": 1}},
-        boundaries={"left": {"physical_position": 1.75, "confirmed": False}},
-        incomplete=True,
-        measurements={},
-    )
-    monkeypatch.setattr(evaluator, "recognize_global", lambda observations, shape, settings: result)
-    metadata = {
-        "known_box": [10, 20, 30, 40],
-        "geometry": {"visible_box": [11.25, 22.5, 19.25, 30.5], "pitch_x": 4., "pitch_y": 4.},
-        "complete": False,
-    }
-    record = evaluator.global_record(metadata, np.zeros((9, 40, 30)), "joint_boundary")
-    joint = record["joint_boundary"]
-    assert joint["candidate"]["indices"] == [1, 2, 3, 4]
-    assert joint["candidate"]["edges"] == [11.25, 22.5, 19.25, 30.5]
-    assert joint["accepted_dimensions"] is None
-    assert joint["sides"]["left"]["physical_position"] == 11.75
-    assert record["physical_boundaries"]["left"]["error_px"] == .5
-    json.dumps(record, allow_nan=False)
 
 
 def test_saved_overlay_uses_candidate_and_distinguishes_side_states():
@@ -160,3 +107,23 @@ def test_gallery_prints_saved_decision_without_reconstruction(capsys):
     assert "global accepted=False" in output
     assert "accepted dimensions: None" in output
     assert gallery.model is None and not gallery.figures
+
+
+def test_historical_equivalent_overlay_uses_saved_lines_only():
+    from unittest.mock import MagicMock
+    from grid_geometry.evaluation.visualize import overlay_saved_equivalent_boundaries
+
+    ax = MagicMock()
+    record = {"equivalent_boundaries": {"sides": {
+        "left": {"targets": [10., 20.], "predicted": 19.75},
+        "top": {"targets": [30.], "predicted": None},
+    }}}
+    overlay_saved_equivalent_boundaries(ax, record)
+    assert [call.args[0] for call in ax.axvline.call_args_list] == [10., 20., 19.75]
+    assert [call.args[0] for call in ax.axhline.call_args_list] == [30.]
+    assert ax.axvline.call_args_list[-1].kwargs["label"] == "saved equivalent extent"
+    missing = MagicMock()
+    overlay_saved_equivalent_boundaries(missing, {})
+    missing.axvline.assert_not_called()
+    missing.axhline.assert_not_called()
+    missing.legend.assert_not_called()

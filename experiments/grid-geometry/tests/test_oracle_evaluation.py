@@ -73,40 +73,6 @@ def test_negative_oracle_is_zero():
 
 
 @pytest.mark.parametrize("category", ["complete", "partial", "negative"])
-def test_oracle_recognition_uses_fields_and_known_crop_only(category, monkeypatch):
-    metadata = observation(category)
-    fields, _, _, _ = oracle_fields(metadata)
-    original_decode = evaluate.decode_phase
-    seen = []
-
-    def decode(values):
-        # The decoder receives only the nine fields cropped to the known region.
-        x0, y0, x1, y1 = metadata["known_box"]
-        np.testing.assert_array_equal(values, fields[:, y0:y1, x0:x1])
-        seen.append(values.shape)
-        return original_decode(values)
-
-    monkeypatch.setattr(evaluate, "decode_phase", decode)
-    decoded, validation = evaluate.local_recognition(metadata, fields)
-    local = evaluate.geometry_record(metadata, decoded, validation)
-    global_result = evaluate.global_record(metadata, fields, "boundary_aware")
-    assert len(seen) == 2
-    assert local["sample_id"] == category
-    if category == "negative":
-        assert not local["local_accepted"]
-        assert not global_result["accepted"]
-        assert local["local_correct"] is None
-        assert global_result["correct"] is None
-    else:
-        assert local["local_correct"] is True
-        if category == "complete":
-            assert global_result["correct"] is True
-        else:
-            assert global_result["correct"] is None
-            assert not global_result["accepted"]
-
-
-@pytest.mark.parametrize("category", ["complete", "partial", "negative"])
 def test_compact_local_oracle_without_legacy_decoder(category, monkeypatch):
     import torch
 
@@ -118,8 +84,10 @@ def test_compact_local_oracle_without_legacy_decoder(category, monkeypatch):
     def forbidden(*args, **kwargs):
         raise AssertionError("compact evaluation must not invoke legacy recognition")
 
-    monkeypatch.setattr(evaluate, "decode_phase", forbidden)
-    monkeypatch.setattr(evaluate, "validate_phase", forbidden)
+    from grid_geometry.recognition import decoder, validation
+
+    monkeypatch.setattr(decoder, "decode_phase", forbidden)
+    monkeypatch.setattr(validation, "validate_phase", forbidden)
     record = evaluate.compact_local_record(
         metadata, torch.from_numpy(fields[None]), torch.from_numpy(known),
     )
