@@ -22,7 +22,7 @@ def recognition_counts(records):
             "Partial board false acceptance rate": (sum(bool(r["global"]["accepted"]) for r in partial), len(partial)),
             "Negative false acceptance rate": (sum(bool(r["global"]["accepted"]) for r in negative), len(negative)),
         })
-    if all("local_geometry_correct" in r for r in positives):
+    if not any("local_policy" in r for r in records) and all("local_geometry_correct" in r for r in positives):
         geometry_tp = sum(bool(r["local_accepted"] and r["local_geometry_correct"] is True) for r in positives)
         counts.update({
             "Local geometry precision": (geometry_tp, sum(bool(r["local_accepted"]) for r in records)),
@@ -170,7 +170,7 @@ def equivalent_boundary_summary(records):
     """Summarize saved equivalent-line localization before and after acceptance."""
     positives = [r for r in records if r["positive"]]
     sides = ("left", "right", "top", "bottom")
-    if any(not isinstance(r.get("equivalent_boundaries"), dict)
+    if any("local_policy" in r for r in records) or any(not isinstance(r.get("equivalent_boundaries"), dict)
            or not isinstance(r["equivalent_boundaries"].get("sides"), dict)
            or any(side not in r["equivalent_boundaries"]["sides"] for side in sides)
            for r in positives):
@@ -228,7 +228,7 @@ def recognition_summary(records, *, include_details=True):
             available = all("correct" in r["global"] for r in group)
         else:
             values = [r.get(key) for r in group]
-            available = all(key in r for r in group)
+            available = all(key in r for r in group) and not (name == "local_geometry" and any("local_policy" in r for r in records))
         if not available:
             result[name] = None
             continue

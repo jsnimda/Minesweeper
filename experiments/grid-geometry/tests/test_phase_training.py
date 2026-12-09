@@ -641,9 +641,6 @@ def test_v2_evaluation_uses_saved_architecture(tmp_path, monkeypatch):
              'config': {'architecture': 'PhaseGridUNetAxial', 'architecture_parameters': {'max_relative_distance': 2},
                         'occupancy_weight': 1., 'boundary_weight': 1.}}
     path = tmp_path / 'best.pt'; torch.save(state, path)
-    monkeypatch.setattr(evaluator, 'local_recognition', lambda metadata, fields: (None, None))
-    monkeypatch.setattr(evaluator, 'geometry_record', lambda metadata, decoded, validation: {'sample_id': metadata['sample_id']})
-    monkeypatch.setattr(evaluator, 'summarize', lambda records: {'samples': len(records)})
     report = evaluator.evaluate(path, root, split='val', device='cpu', limit=1)
     assert len(report['records']) == 1 and report['geometry']['samples'] == 1
     assert report['target_metrics']['all']['occupancy_pixels'] > 0

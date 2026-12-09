@@ -67,20 +67,24 @@ def test_evaluate_forwards_critical_mask_and_resolves_loss(monkeypatch, objectiv
             critical_mask=critical_mask,
         )
 
-    def checked_local_recognition(metadata, fields):
+    compact = module.compact_local_record
+
+    def checked_local_recognition(metadata, fields, known_mask):
         assert metric_devices == [device]
-        assert isinstance(fields, np.ndarray)
-        assert fields.shape == (9, 1, 2)
-        np.testing.assert_allclose(fields[4], [[torch.sigmoid(torch.tensor(2.)).item(), .5]])
-        return None, None
+        assert isinstance(fields, torch.Tensor)
+        assert fields.device.type == device
+        assert fields.shape == (1, 9, 1, 2)
+        np.testing.assert_allclose(fields[0, 4].cpu().numpy(), [[torch.sigmoid(torch.tensor(2.)).item(), .5]])
+        return compact(metadata, fields, known_mask)
 
     monkeypatch.setattr(module.TargetMetrics, "update", checked_update)
-    monkeypatch.setattr(module, "local_recognition", checked_local_recognition)
-    monkeypatch.setattr(module, 'geometry_record', lambda metadata, *args: {'sample_id': 'one'})
-    monkeypatch.setattr(module, 'summarize', lambda records: {})
+    monkeypatch.setattr(module, "compact_local_record", checked_local_recognition)
     def forbidden(*args, **kwargs):
         raise AssertionError("local evaluation must not reconstruct a global rectangle")
     monkeypatch.setattr(module, "global_record", forbidden)
+    monkeypatch.setattr(module, "local_recognition", forbidden)
+    monkeypatch.setattr(module, "decode_phase", forbidden)
+    monkeypatch.setattr(module, "validate_phase", forbidden)
     progress_calls = []
 
     def observation_progress(indices, *, desc, unit, disable):

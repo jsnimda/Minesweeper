@@ -104,3 +104,70 @@ def test_oracle_recognition_uses_fields_and_known_crop_only(category, monkeypatc
         else:
             assert global_result["correct"] is None
             assert not global_result["accepted"]
+
+
+@pytest.mark.parametrize("category", ["complete", "partial", "negative"])
+def test_compact_local_oracle_without_legacy_decoder(category, monkeypatch):
+    import torch
+
+    metadata = observation(category)
+    fields, _, _, known = oracle_fields(metadata)
+    # Deliberately strong unknown-pixel responses must not enter projections.
+    fields[:, ~known] = 1.0
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("compact evaluation must not invoke legacy recognition")
+
+    monkeypatch.setattr(evaluate, "decode_phase", forbidden)
+    monkeypatch.setattr(evaluate, "validate_phase", forbidden)
+    record = evaluate.compact_local_record(
+        metadata, torch.from_numpy(fields[None]), torch.from_numpy(known),
+    )
+    assert record["local_policy"] == evaluate.LOCAL_POLICY
+    assert "equivalent_boundaries" not in record
+    assert "local_geometry_correct" not in record
+    assert "global" not in record
+    if category == "negative":
+        assert not record["local_accepted"]
+        assert record["local_correct"] is None
+        assert record["local_lattice"] is None
+    else:
+        assert record["local_accepted"]
+        assert record["local_correct"] is True
+        assert record["local_lattice"]["pitch_x"] == pytest.approx(20., abs=.2)
+        assert record["local_lattice"]["pitch_y"] == pytest.approx(20., abs=.2)
+    for side in record["local_boundaries"].values():
+        if category == "complete":
+            assert side["eligible"] and side["exact"] is True
+        else:
+            assert not side["eligible"] and side["position"] is None
+
+
+def test_compact_local_alignment_is_translation_and_origin_invariant():
+    for dx, dy in ((0., 0.), (1954., 853.), (-1107., -169.)):
+        # The annotated first board edge is outside the local observation.
+        # The local anchor is at x=100+dx, y=100+dy.
+        geometry = {
+            "origin_x": -100. + dx,
+            "origin_y": -100. + dy,
+            "pitch_x": 20.,
+            "pitch_y": 20.,
+            "visible_box": (-100. + dx, -100. + dy, 300. + dx, 300. + dy),
+        }
+        box = (40. + dx, 40. + dy, 160. + dx, 160. + dy)
+        axes = {
+            "x": ((100.5 + dx) % 20.125, 20.125),
+            "y": ((99.25 + dy) % 19.95, 19.95),
+        }
+        result = evaluate.score_local_lattice(axes, geometry, box)
+        assert result["local_correct"] is True
+        assert result["alignment_error_x"] == pytest.approx(.5)
+        assert result["alignment_error_y"] == pytest.approx(.75)
+        assert result["alignment_anchor_x"] == pytest.approx(100. + dx)
+        assert result["alignment_anchor_y"] == pytest.approx(100. + dy)
+        shifted = {axis: (origin + 17 * pitch, pitch) for axis, (origin, pitch) in axes.items()}
+        equivalent = evaluate.score_local_lattice(shifted, geometry, box)
+        assert equivalent["alignment_error_x"] == pytest.approx(result["alignment_error_x"])
+        assert equivalent["alignment_error_y"] == pytest.approx(result["alignment_error_y"])
+        wrong = {**axes, "x": (axes["x"][0] + 5., axes["x"][1])}
+        assert evaluate.score_local_lattice(wrong, geometry, box)["local_correct"] is False

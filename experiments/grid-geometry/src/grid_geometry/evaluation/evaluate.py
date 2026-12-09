@@ -16,7 +16,12 @@ from ..dataset.loader import PhaseDataset
 from ..dataset.targets import PhaseGeometry
 from ..dataset.equivalent_boundaries import equivalent_boundaries
 from ..recognition.decoder import DecodeResult, decode_phase
-from ..recognition.boundary_snap import extract_boundary_peak, snap_boundary
+from ..recognition.boundary_snap import (
+    extract_boundary_peak, extract_projected_boundary_peak, snap_boundary,
+)
+from ..recognition.boundary_projection import project_boundary_batch, boundary_projections_to_cpu
+from ..recognition.phase_evidence import project_phase_batch, phase_projections_to_cpu
+from ..recognition.global_phase import PhaseObservation, estimate_local_phase_lattice
 from ..training.metrics import TargetMetrics
 from ..training.train import checkpoint_occupancy_objective
 from ..models.unet import phase_predictions
@@ -26,7 +31,10 @@ from ..recognition.global_geometry import GlobalSettings, recognize_global
 from ..recognition.tiles import TileObservation
 from ..training.device import select_device
 
-REPORT_VERSION = 3
+REPORT_VERSION = 3  # Historical single-crop and dense local reports.
+COMPACT_REPORT_VERSION = 4
+LOCAL_POLICY = "compact_lattice_and_physical_sides"
+LOCAL_ALIGNMENT = "nearest_predicted_edge_at_visible_target_anchor"
 BOUNDARY_TOLERANCE_PX = 1.5
 SIDES = ('left', 'top', 'right', 'bottom')
 
@@ -303,24 +311,32 @@ def local_boundary_record(metadata, fields, hypothesis):
     """
     values, box = known_region(metadata, fields)
     x0, y0, _, _ = box
-    targets = physical_boundary_record(
-        {**metadata, "known_box": box}, {},
-    )
+    peaks = {}
+    for side, channel, offset in (("left", 5, x0), ("right", 6, x0), ("top", 7, y0), ("bottom", 8, y0)):
+        peak = extract_boundary_peak(values[channel], side) if min(values.shape[1:]) > 0 else None
+        peaks[side] = replace(peak, physical_position=peak.physical_position + offset) if peak is not None else None
+    lattice = ({axis: (getattr(hypothesis, axis).origin, getattr(hypothesis, axis).pitch)
+                for axis in ("x", "y")} if hypothesis is not None else None)
+    return _score_local_boundaries(metadata, box, fields.shape[1:], peaks, lattice)
+
+
+def _score_local_boundaries(metadata, box, shape, peaks, lattice):
+    targets = physical_boundary_record({**metadata, "known_box": box}, {})
     geometry = metadata.get("geometry")
-    height, width = fields.shape[1:]
+    height, width = shape
     sides = {}
-    for side, channel, axis, offset, length in (
-        ("left", 5, "x", x0, width),
-        ("right", 6, "x", x0, width),
-        ("top", 7, "y", y0, height),
-        ("bottom", 8, "y", y0, height),
+    for side, axis, length in (
+        ("left", "x", width),
+        ("right", "x", width),
+        ("top", "y", height),
+        ("bottom", "y", height),
     ):
         target = targets[side]["target"]
         eligible = targets[side]["eligible"]
-        peak = extract_boundary_peak(values[channel], side) if min(values.shape[1:]) > 0 else None
-        position = peak.physical_position + offset if peak is not None else None
-        extent = getattr(hypothesis, axis) if hypothesis is not None else None
-        snapped = snap_boundary(position, origin=extent.origin, pitch=extent.pitch) if position is not None and extent is not None else None
+        peak = peaks[side]
+        position = peak.physical_position if peak is not None else None
+        extent = lattice[axis] if lattice is not None else None
+        snapped = snap_boundary(position, origin=extent[0], pitch=extent[1]) if position is not None and extent is not None else None
         central = bool(eligible and LOCAL_BOUNDARY_MARGIN <= target / length <= 1 - LOCAL_BOUNDARY_MARGIN)
         expected_index = predicted_index = integer_error = physical_error = physical_error_cells = None
         if eligible:
@@ -349,6 +365,78 @@ def local_boundary_record(metadata, fields, hypothesis):
             "supporting_pixels": peak.supporting_pixels if peak is not None else 0,
         }
     return sides
+
+
+def compact_local_record(metadata, fields, known_mask):
+    """Score one observation using the production compact phase and side evidence.
+
+    Fields are activated (1, 9, H, W) on the inference device. The CPU mask is
+    the same known-pixel mask used by target metrics. Neither annotations nor
+    target visibility participate in fitting or selecting peaks.
+    """
+    height, width = fields.shape[2:]
+    mask = known_mask.numpy()
+    device_mask = known_mask.unsqueeze(0).to(fields.device)
+    (phase,) = phase_projections_to_cpu(*project_phase_batch(fields, device_mask))
+    (projections,) = boundary_projections_to_cpu(*project_boundary_batch(fields, device_mask))
+    lattice = estimate_local_phase_lattice(PhaseObservation(phase, (0., 0.), (1., 1.)))
+    peaks = {
+        side: extract_projected_boundary_peak(projection, side, known_mask=mask)
+        for side, projection in zip(("left", "right", "top", "bottom"), projections)
+    }
+    axes = ({axis: (getattr(lattice, f"origin_{axis}"), getattr(lattice, f"pitch_{axis}"))
+             for axis in ("x", "y")} if lattice is not None else None)
+    geometry = metadata.get("geometry")
+    accepted = lattice is not None
+    record = {
+        "sample_id": metadata["sample_id"],
+        "positive": geometry is not None,
+        "complete": metadata.get("complete"),
+        "category": metadata.get("category", "unknown"),
+        "pitch_bin": metadata.get("actual_pitch_bin_x"),
+        "local_policy": LOCAL_POLICY,
+        "decoder_status": "fitted" if accepted else "insufficient_evidence",
+        "decoder_reasons": [] if accepted else ["no reliable compact lattice"],
+        "local_accepted": accepted,
+        "local_correct": None,
+        "local_lattice": None if axes is None else {
+            f"{key}_{axis}": float(value)
+            for axis, (origin, pitch) in axes.items()
+            for key, value in (("origin", origin), ("pitch", pitch))
+        },
+    }
+    # Preserve the existing pixel-center known-region scoring convention.
+    box = metadata.get("known_box", (0, 0, width, height))
+    x0, y0, x1, y1 = (math.ceil(float(value) - .5) for value in box)
+    box = (max(0, x0), max(0, y0), min(width, x1), min(height, y1))
+    record["local_boundaries"] = _score_local_boundaries(metadata, box, (height, width), peaks, axes)
+    if geometry is not None and axes is not None:
+        record.update(score_local_lattice(axes, geometry, box))
+    return record
+
+
+def score_local_lattice(axes, geometry, box):
+    """Measure pitch and phase at a grid line near the observed board center."""
+    record = {}
+    errors = []
+    for axis, low, high, visible_low, visible_high in (
+        ("x", box[0], box[2], geometry["visible_box"][0], geometry["visible_box"][2]),
+        ("y", box[1], box[3], geometry["visible_box"][1], geometry["visible_box"][3]),
+    ):
+        origin, pitch = axes[axis]
+        target_pitch = geometry[f"pitch_{axis}"]
+        # Anchor at the true grid line nearest the observed board center,
+        # not a potentially distant off-canvas first board edge.
+        center = (max(low, visible_low) + min(high, visible_high)) / 2
+        anchor = snap_boundary(center, origin=geometry[f"origin_{axis}"], pitch=target_pitch).lattice_coordinate
+        alignment = abs(snap_boundary(anchor, origin=origin, pitch=pitch).lattice_coordinate - anchor)
+        pitch_error = abs(pitch - target_pitch)
+        record[f"alignment_anchor_{axis}"] = float(anchor)
+        record[f"pitch_error_{axis}"] = float(pitch_error)
+        record[f"alignment_error_{axis}"] = float(alignment)
+        errors.extend((pitch_error / target_pitch, alignment / target_pitch))
+    record["local_correct"] = bool(max(errors) <= .10)
+    return record
 
 
 def summarize_local_boundaries(records):
@@ -522,7 +610,8 @@ def performance_record(started, durations, sample_count):
             "Host perf_counter intervals without explicit accelerator synchronization; intervals "
             "may include earlier asynchronous work. Inference includes the finite-output check. "
             "Target metrics include target and mask transfers to the inference device. "
-            "Local recognition includes the prediction transfer to CPU. "
+            "Compact local recognition includes activation, device projection, vector transfer and scoring; "
+            "explicit historical single-crop evaluation includes dense prediction transfer. "
             "Preparation begins at evaluate entry. "
             "Report includes aggregation, serialization and report write. Total ends "
             "after the report write and before the performance sidecar write; wrapper "
@@ -568,7 +657,7 @@ def evaluate(checkpoint, dataset_root, split='val', device='auto', limit=None, s
                 raise FloatingPointError(f'non-finite output for {s.metadata["sample_id"]}')
             durations["inference"] += time.perf_counter() - mark
             mark = time.perf_counter()
-            # Dense metrics use the inference device; only geometry needs NumPy.
+            # Dense metrics stay on the inference device; compact geometry transfers vectors only.
             metrics.update(
                 logits,
                 s.targets.unsqueeze(0).to(device),
@@ -579,31 +668,38 @@ def evaluate(checkpoint, dataset_root, split='val', device='auto', limit=None, s
             )
             durations["target_metrics"] += time.perf_counter() - mark
             mark = time.perf_counter()
-            fields = phase_predictions(logits.cpu())[0].numpy()
-            decoded, validation = local_recognition(s.metadata, fields)
-            record = geometry_record(s.metadata, decoded, validation)
-            durations["local_recognition"] += time.perf_counter() - mark
-            if not global_geometry:
-                mark = time.perf_counter()
-                hypothesis = decoded.hypotheses[0] if decoded and decoded.hypotheses else None
-                record["local_boundaries"] = local_boundary_record(s.metadata, fields, hypothesis)
-                durations["local_recognition"] += time.perf_counter() - mark
             if global_geometry:
+                # Historical explicit single-crop evaluation remains available.
+                fields = phase_predictions(logits.cpu())[0].numpy()
+                decoded, validation = local_recognition(s.metadata, fields)
+                record = geometry_record(s.metadata, decoded, validation)
+                durations["local_recognition"] += time.perf_counter() - mark
                 mark = time.perf_counter()
-                record['global'] = global_record(s.metadata, fields, global_strategy)
+                record["global"] = global_record(s.metadata, fields, global_strategy)
                 durations["global_recognition"] += time.perf_counter() - mark
+            else:
+                record = compact_local_record(s.metadata, phase_predictions(logits), s.occupancy_mask)
+                durations["local_recognition"] += time.perf_counter() - mark
             records.append(record)
+    from .reporting import recognition_summary
+
     mark = time.perf_counter()
-    report = {'report_version': REPORT_VERSION,
+    report = {'report_version': REPORT_VERSION if global_geometry else COMPACT_REPORT_VERSION,
               'local_geometry_criteria': {'lattice_pitch_and_alignment_max_fraction': .10,
                   'boundary_localization_max_px': BOUNDARY_TOLERANCE_PX,
                   'midpoint_tolerance_fraction': .05,
                   'line_selection': 'nearest ground-truth lattice line; half-pitch ties toward increasing coordinates',
                   'boundary_order': list(SIDES)},
-              'checkpoint': str(checkpoint), 'dataset_root': str(dataset_root), 'split': split, 'subset_seed': seed, 'subset_limit': limit, 'sample_ids': [r['sample_id'] for r in records], 'target_metrics': metrics.compute(), 'geometry': summarize(records), 'records': records}
+              'checkpoint': str(checkpoint), 'dataset_root': str(dataset_root), 'split': split, 'subset_seed': seed, 'subset_limit': limit, 'sample_ids': [r['sample_id'] for r in records], 'target_metrics': metrics.compute(), 'geometry': summarize(records) if global_geometry else recognition_summary(records), 'records': records}
     if not global_geometry:
+        report["local_policy"] = LOCAL_POLICY
+        report["local_geometry_criteria"] = {
+            "lattice_pitch_and_alignment_max_fraction": .10,
+            "lattice_alignment": LOCAL_ALIGNMENT,
+            "physical_boundary_central_margin": LOCAL_BOUNDARY_MARGIN,
+            "boundary_order": list(SIDES),
+        }
         report["local_boundaries"] = summarize_local_boundaries(records)
-        report["local_geometry_criteria"]["physical_boundary_central_margin"] = LOCAL_BOUNDARY_MARGIN
     if global_geometry:
         report['global_geometry_single_crop'] = summarize_global(records)
         report['global_geometry_single_crop']['strategy'] = global_strategy

@@ -497,14 +497,16 @@ def test_direct_local_run_reuse_and_saved_inspection(inspectable_evaluation, mon
             "exact": None,
         } for side in ("left", "top", "right", "bottom")}
         report = {
-            "report_version": evaluation_runs.REPORT_VERSION,
+            "report_version": evaluation_runs.COMPACT_REPORT_VERSION,
+            "local_policy": evaluation_runs.LOCAL_POLICY,
+            "local_geometry_criteria": {"lattice_alignment": evaluation_runs.LOCAL_ALIGNMENT},
             "checkpoint": str(checkpoint),
             "dataset_root": str(root),
             "split": split,
             "subset_seed": seed,
             "subset_limit": limit,
             "sample_ids": ids,
-            "records": [{"sample_id": name, "positive": False, "local_boundaries": sides} for name in ids],
+            "records": [{"sample_id": name, "positive": False, "local_policy": evaluation_runs.LOCAL_POLICY, "local_boundaries": sides} for name in ids],
             "target_metrics": regional_metrics(),
             "geometry": {},
             "local_boundaries": {"all": {}, "central": {}, "by_direction": {}, "negative": {}},
@@ -529,6 +531,29 @@ def test_direct_local_run_reuse_and_saved_inspection(inspectable_evaluation, mon
     assert saved["settings"]["test"]["global_strategy"] is None
     with pytest.raises(ValueError, match="incompatible"):
         evaluation_runs.evaluate_run(run, **{**kwargs, "global_strategy": "d7.5"})
+    assert calls == ["test"]
+
+
+    # Historical dense local reports remain inspectable, not reusable as new
+    # compact evaluations. Do not reinterpret their saved decisions.
+    report_path = destination / "test" / "report.json"
+    metadata_path = destination / "test" / "metadata.json"
+    historical = json.loads(report_path.read_text())
+    historical["report_version"] = evaluation_runs.REPORT_VERSION
+    historical.pop("local_policy")
+    historical["local_geometry_criteria"].pop("lattice_alignment")
+    for record in historical["records"]:
+        record.pop("local_policy")
+    report_path.write_text(json.dumps(historical))
+    metadata = json.loads(metadata_path.read_text())
+    metadata["settings"]["evaluator_sha256"] = "312928b6615db2a4d236acbe94ac9381be4b8c95f0b7c942e15ac918d5a8c92f"
+    metadata["settings"]["recognition_settings"].pop("local_policy")
+    metadata["settings"]["recognition_settings"].pop("lattice_alignment")
+    metadata["report_sha256"] = evaluation_runs.file_hash(report_path)
+    metadata_path.write_text(json.dumps(metadata))
+    assert evaluation_runs.load_saved_evaluation(destination)["reports"]["test"] == historical
+    with pytest.raises(ValueError, match="incompatible"):
+        evaluation_runs.evaluate_run(run, **kwargs)
     assert calls == ["test"]
 
 

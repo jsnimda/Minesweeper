@@ -7,7 +7,9 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from grid_geometry.evaluation.evaluate import LOCAL_BOUNDARY_MARGIN, REPORT_VERSION, SIDES, evaluate
+from grid_geometry.evaluation.evaluate import (
+    COMPACT_REPORT_VERSION, LOCAL_ALIGNMENT, LOCAL_BOUNDARY_MARGIN, LOCAL_POLICY, REPORT_VERSION, SIDES, evaluate,
+)
 from grid_geometry.recognition.global_geometry import GlobalSettings
 from grid_geometry.training.train import dataset_identity, checkpoint_occupancy_objective
 from grid_geometry.dataset.targets import CRITICAL_REGION_DEFINITION
@@ -17,6 +19,7 @@ from grid_geometry.models.factory import checkpoint_spec
 from grid_geometry.paths import _directory_name
 
 HISTORICAL_EVALUATOR_SHA256 = {
+    "312928b6615db2a4d236acbe94ac9381be4b8c95f0b7c942e15ac918d5a8c92f",
     "408d63c0bddf9465831a0d0660b3cd5305c94aebb9eb37ce9da59aa53f2efb25",
     "d69abeea305aa88c2afbdbf5173af0b3db635de5972429174e65031824737005",
     "f0c11462cd36ed531f2d63b147a5863fdafa77a968bc42b0233f35c7b1f59b82",
@@ -69,7 +72,8 @@ def read_completed(destination, expected, required):
 
 
 def _recognition_record_valid(record, global_geometry):
-    if not isinstance(record, dict) or (record.get("positive") and "equivalent_boundaries" not in record):
+    if not isinstance(record, dict) or (record.get("positive") and "equivalent_boundaries" not in record
+                                        and (global_geometry or record.get("local_policy") != LOCAL_POLICY)):
         return False
     if global_geometry:
         return isinstance(record.get("global"), dict) and "local_accepted" in record["global"]
@@ -83,6 +87,11 @@ def _recognition_report_valid(report, global_strategy):
     if global_strategy is not None:
         return report.get("global_geometry_single_crop", {}).get("strategy", "d7.5") == global_strategy
     summary = report.get("local_boundaries")
+    if report.get("report_version") == COMPACT_REPORT_VERSION:
+        if (report.get("local_policy") != LOCAL_POLICY
+                or report.get("local_geometry_criteria", {}).get("lattice_alignment") != LOCAL_ALIGNMENT
+                or any(r.get("local_policy") != LOCAL_POLICY for r in report.get("records", ()))):
+            return False
     return ("global_geometry_single_crop" not in report and isinstance(summary, dict)
             and {"all", "central", "by_direction", "negative"} <= summary.keys())
 
@@ -106,6 +115,8 @@ def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, chec
     recognition_settings = (asdict(GlobalSettings(strategy=global_strategy)) if global_geometry else {
         "strategy": None,
         "physical_boundary_central_margin": LOCAL_BOUNDARY_MARGIN,
+        "local_policy": LOCAL_POLICY,
+        "lattice_alignment": LOCAL_ALIGNMENT,
     })
     recognition_key = "global_geometry_single_crop" if global_geometry else "local_boundaries"
     fingerprint = recognition_fingerprint()
@@ -154,7 +165,8 @@ def evaluate_run(run, *, device, limit=None, seed=42, evaluation_root=None, chec
                            or not isinstance(group.get("occupancy_regions"), dict)
                            or set(group["occupancy_regions"]) != {"whole", "critical", "noncritical"}
                            for group in (report.get("target_metrics", {}).get(name) for name in ("all", "positive", "negative")))
-                    or report.get("report_version") != REPORT_VERSION or report.get("split") != split or not isinstance(report["records"], list)
+                    or report.get("report_version") != (REPORT_VERSION if global_geometry else COMPACT_REPORT_VERSION)
+                    or report.get("split") != split or not isinstance(report["records"], list)
                     or not isinstance(report["sample_ids"], list)
                     or not all(k in report.get("target_metrics", {}).get("all", {}).get("occupancy_confusion", {}) for k in ("tp", "fp", "fn", "tn"))
                     or len(report["records"]) != len(report["sample_ids"])
@@ -234,7 +246,11 @@ def load_saved_evaluation(evaluation_root):
                 raise ValueError("unknown saved strategy")
             if not global_geometry and (settings.get("global_strategy", "missing") is not None
                     or not _recognition_report_valid(report, None)
-                    or settings.get("recognition_settings") != {"strategy": None, "physical_boundary_central_margin": LOCAL_BOUNDARY_MARGIN}):
+                    or settings.get("recognition_settings") != {
+                        "strategy": None, "physical_boundary_central_margin": LOCAL_BOUNDARY_MARGIN,
+                        **({"local_policy": LOCAL_POLICY, "lattice_alignment": LOCAL_ALIGNMENT}
+                           if report.get("local_policy") == LOCAL_POLICY else {}),
+                    }):
                 raise ValueError("inconsistent local boundary settings")
             if "global_strategy" in settings:
                 if (settings["global_strategy"] != strategy
@@ -266,7 +282,8 @@ def load_saved_evaluation(evaluation_root):
             ))
             sample_ids = [names[int(index)] for index in indices]
             records = report["records"]
-            if (report.get("report_version") != REPORT_VERSION or report.get("split") != split
+            if (report.get("report_version") != (COMPACT_REPORT_VERSION if report.get("local_policy") == LOCAL_POLICY else REPORT_VERSION)
+                    or report.get("split") != split
                     or report.get("dataset_root") != settings["dataset_root"]
                     or report.get("subset_limit") != settings["limit"]
                     or report.get("subset_seed") != settings["seed"]

@@ -145,3 +145,21 @@ def test_performance_summary_preserves_scope_and_zero_denominators():
     empty = performance_summary({"seconds": 0, "samples": 0, "durations": {"overhead": 0}})
     assert empty["operations"]["overhead"]["percent"] is None
     assert empty["operations"]["overhead"]["seconds_per_sample"] is None
+
+
+def test_compact_protocol_does_not_report_legacy_extent_metrics_even_for_negatives():
+    for positive in (True, False):
+        item = {
+            "sample_id": "compact",
+            "positive": positive,
+            "complete": False,
+            "local_accepted": positive,
+            "local_correct": True if positive else None,
+            "local_policy": "compact_lattice_and_physical_sides",
+        }
+        summary = recognition_summary([item])
+        assert summary["local_geometry"] is None
+        assert summary["equivalent_boundaries"] is None
+        assert summary["complete_board"] is None
+        assert "Local geometry recall" not in summary["counts"]
+        assert summary["local_lattice"]["correct_accepted"]["numerator"] == int(positive)

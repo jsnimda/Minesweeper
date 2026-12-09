@@ -3,7 +3,9 @@ import random
 import matplotlib.pyplot as plt
 from grid_geometry.dataset.loader import PhaseDataset
 from grid_geometry.models.factory import load_checkpoint_model
-from grid_geometry.evaluation.visualize import overlay_saved_global, overlay_saved_local_boundaries, plot_sample
+from grid_geometry.evaluation.visualize import (
+    overlay_saved_global, overlay_saved_local_boundaries, overlay_saved_local_lattice, plot_sample,
+)
 from grid_geometry.evaluation.reporting import realized_crop_category
 from grid_geometry.training.device import select_device
 
@@ -253,10 +255,17 @@ class DiagnosticGallery:
             print("Reconstructed prediction; saved decisions above remain authoritative.")
             if sample_id not in self.figures:
                 self._prepare()
-                self.figures[sample_id] = plot_sample(self.model, self.dataset.load_sample(self.indices[sample_id]), device=self.device)
+                self.figures[sample_id] = plot_sample(
+                    self.model, self.dataset.load_sample(self.indices[sample_id]), device=self.device,
+                    **({"compact": True} if record.get("local_policy") else {}),
+                )
                 if global_record is not None:
                     overlay_saved_global(self.figures[sample_id].axes[0], global_record)
                 else:
+                    if record.get("local_policy"):
+                        overlay_saved_local_lattice(
+                            self.figures[sample_id].axes[0], record.get("local_lattice"), item.get("known_box"),
+                        )
                     overlay_saved_local_boundaries(self.figures[sample_id].axes[0], record.get("local_boundaries", {}))
                 plt.close(self.figures[sample_id])
             display(self.figures[sample_id])
