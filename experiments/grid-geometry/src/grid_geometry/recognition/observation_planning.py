@@ -13,7 +13,7 @@ from PIL import Image
 from ..geometry import coordinate_array, validate_size
 from ..representation import CHANNEL_COUNT
 from ..preprocessing import DEFAULT_CANVAS_SIZE, ImageTransform
-from .tiles import adaptive_tile_starts
+from .tile_layout import adaptive_tile_starts
 
 
 @dataclass(frozen=True)

@@ -11,7 +11,7 @@ from statistics import median
 from .adaptive_search import SourceLattice
 from .boundary_search import BoundarySearchResult
 from .boundary_snap import SnappedBoundary, snap_boundary
-from .tiles import LatticeConsensus
+from .lattice_consensus import LatticeConsensus
 
 
 _SIDES = ("left", "right", "top", "bottom")

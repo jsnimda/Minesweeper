@@ -17,7 +17,7 @@ from grid_geometry.recognition.boundary_search import (
 )
 from grid_geometry.recognition.boundary_snap import BoundaryPeak
 from grid_geometry.recognition.observation_planning import prepare_observations
-from grid_geometry.recognition.tiles import LatticeConsensus
+from grid_geometry.recognition.lattice_consensus import LatticeConsensus
 
 
 LATTICE = SourceLattice(2.0, 3.0, 10.0, 20.0)

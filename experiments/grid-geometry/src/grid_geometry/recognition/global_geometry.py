@@ -7,6 +7,7 @@ from dataclasses import dataclass, field, replace
 import math
 import numpy as np
 
+from .geometry_result import GlobalGeometry
 from .tiles import consensus
 from ..representation import CHANNEL_COUNT
 
@@ -87,20 +88,6 @@ class BoundarySettings:
                 raise ValueError(f"{name} must be finite and nonnegative")
             if name != "boundary_weight" and value > 1:
                 raise ValueError(f"{name} must not exceed one")
-
-
-@dataclass(frozen=True)
-class GlobalGeometry:
-    x_edges: np.ndarray
-    y_edges: np.ndarray
-    x_indices: tuple[int, int]
-    y_indices: tuple[int, int]
-
-    @property
-    def columns(self): return len(self.x_edges) - 1
-
-    @property
-    def rows(self): return len(self.y_edges) - 1
 
 
 @dataclass(frozen=True)

@@ -14,7 +14,8 @@ from .boundary_search import BoundarySearchResult
 from .global_phase import GlobalPhaseResult, PhaseObservation, estimate_global_phase_lattice
 from .phase_evidence import PhaseProjection, compact_from_fields
 from .observation_planning import known_rectangle, observation_from_prepared
-from .tiles import LatticeConsensus, TileObservation, consensus
+from .lattice_consensus import LatticeConsensus
+from .tiles import TileObservation, consensus
 
 
 @dataclass(frozen=True)

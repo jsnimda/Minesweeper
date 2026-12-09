@@ -12,7 +12,7 @@ import numpy as np
 
 from .decoder import DecoderSettings, frequency_candidates
 from .phase_evidence import PhaseProjection
-from .tiles import LatticeConsensus, _consensus_coordinates
+from .lattice_consensus import LatticeConsensus, _consensus_coordinates
 
 
 @dataclass(frozen=True)

@@ -13,7 +13,7 @@ from grid_geometry.recognition.global_phase import (
 )
 from grid_geometry.recognition.observation_planning import prepare_observations
 from grid_geometry.recognition.phase_evidence import PhaseProjection
-from grid_geometry.recognition.tiles import periodic_distance
+from grid_geometry.recognition.lattice_consensus import periodic_distance
 
 
 def observation(offset=(0, 0), scale=(1, 1), size=(192, 192), pitch=(17.3, 19.7), origin=(3.2, 5.6), weight=1.):

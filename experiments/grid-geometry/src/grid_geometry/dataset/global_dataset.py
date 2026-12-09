@@ -16,7 +16,7 @@ import tempfile
 from PIL import Image
 
 from .targets import PhaseGeometry
-from .tiled_evaluation_generate import read_excluded_ids
+from .identity import read_excluded_ids
 from .validation import validate_saved_dataset
 
 

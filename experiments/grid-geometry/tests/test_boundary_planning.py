@@ -11,7 +11,7 @@ from grid_geometry.recognition.boundary_planning import (
     search_boundary_lattice,
 )
 from grid_geometry.recognition.observation_planning import known_rectangle
-from grid_geometry.recognition.tiles import periodic_distance
+from grid_geometry.recognition.lattice_consensus import periodic_distance
 
 
 @pytest.mark.parametrize(

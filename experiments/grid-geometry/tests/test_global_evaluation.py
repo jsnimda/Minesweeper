@@ -16,8 +16,8 @@ from grid_geometry.recognition.boundary_evidence import BoundaryLatticeEvidence
 from grid_geometry.recognition.boundary_recognition import BoundaryAdaptiveResult
 from grid_geometry.recognition.boundary_snap import snap_boundary
 from grid_geometry.recognition.boundary_validation import BoundaryOccupancy, BoundaryValidationResult
-from grid_geometry.recognition.global_geometry import GlobalGeometry
-from grid_geometry.recognition.tiles import LatticeConsensus
+from grid_geometry.recognition.geometry_result import GlobalGeometry
+from grid_geometry.recognition.lattice_consensus import LatticeConsensus
 
 
 def _entry(sample_id="000000"):

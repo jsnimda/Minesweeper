@@ -5,7 +5,8 @@ import pytest
 
 from grid_geometry.recognition.global_geometry import fuse_occupancy
 from grid_geometry.recognition.observation_planning import prepare_observations
-from grid_geometry.recognition.tiles import TileObservation, adaptive_tile_starts, tile_starts
+from grid_geometry.recognition.tile_layout import adaptive_tile_starts, tile_starts
+from grid_geometry.recognition.tiles import TileObservation
 from grid_geometry.preprocessing import preprocess_image
 
 

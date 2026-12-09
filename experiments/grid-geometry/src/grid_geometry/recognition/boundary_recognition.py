@@ -27,7 +27,7 @@ from .boundary_validation import (
     BoundaryValidationResult,
     validate_boundary_geometry,
 )
-from .global_geometry import GlobalGeometry
+from .geometry_result import GlobalGeometry
 from .phase_evidence import CompactPrediction, compact_from_fields
 
 
