@@ -3,6 +3,12 @@
 from pathlib import Path
 
 
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DATASETS_DIR = PROJECT_ROOT / "datasets"
+RUNS_DIR = PROJECT_ROOT / "runs"
+EVALUATIONS_DIR = PROJECT_ROOT / "evaluations"
+
+
 def project_directory(cwd):
     """Find the project when invoked from its root or notebook directory."""
     project = Path(cwd).resolve()
