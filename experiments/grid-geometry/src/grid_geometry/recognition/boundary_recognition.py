@@ -151,7 +151,7 @@ def recognize_boundary_adaptive(
 
     Predictor contract matches recognize_adaptive: RGB HWC uint8 -> activated
     nine channels, or (fields, actual model input). A predictor may expose
-    predict_batch_compact(canvases, known_masks) to project phase on device.
+    predict_batch_compact(canvases, known_masks) to project phase and boundaries on device.
     Reuse compact preliminary outputs only for exact RGB and mask matches,
     assuming deterministic inference.
     The new observation always retains its own known mask and transform.

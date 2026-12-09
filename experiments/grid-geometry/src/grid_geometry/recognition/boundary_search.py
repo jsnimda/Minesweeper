@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image
 
 from .boundary_planning import BoundaryTilePlan
-from .boundary_snap import BoundaryPeak, extract_boundary_peak
+from .boundary_snap import BoundaryPeak, extract_boundary_peak, extract_projected_boundary_peak
 from .decoder import DecoderSettings, _fields
 from .observation_planning import PreparedTile, known_rectangle, prepare_observations
 from .phase_evidence import CompactPrediction, validate_compact_prediction
@@ -42,10 +42,21 @@ class BoundarySearchObservation:
     compact_prediction: CompactPrediction | None = None
 
     @property
-    def occupancy_boundary(self):
+    def occupancy(self):
         if self.compact_prediction is not None:
-            return self.compact_prediction.occupancy_boundary
-        return None if self.full_fields is None else self.full_fields[4:]
+            return self.compact_prediction.occupancy
+        return None if self.full_fields is None else self.full_fields[4]
+
+    def boundary_peak(self, side):
+        index = _SIDES.index(side)
+        if self.compact_prediction is not None:
+            return extract_projected_boundary_peak(
+                self.compact_prediction.boundaries[index], side,
+                known_mask=self.prepared.known_mask,
+            )
+        return extract_boundary_peak(
+            self.full_fields[5 + index], side, known_mask=self.prepared.known_mask,
+        )
 
     @property
     def predicted(self):
@@ -379,20 +390,16 @@ def search_boundaries(
                     continue
                 observation = observations[index]
                 tile = observation.prepared
-                fields = observation.occupancy_boundary
-                if fields is None:
+                occupancy = observation.occupancy
+                if occupancy is None:
                     member.attempts.append(BoundarySearchAttempt(index, None, None))
                     member.status = "no_known_pixels"
                     continue
                 peak_key = (index, side)
                 if peak_key not in peak_cache:
-                    peak_cache[peak_key] = extract_boundary_peak(
-                        fields[1 + _SIDES.index(side)],
-                        side,
-                        known_mask=tile.known_mask,
-                    )
+                    peak_cache[peak_key] = observation.boundary_peak(side)
                 peak = peak_cache[peak_key]
-                movement = _next_movement(side, peak, fields[0], tile.known_mask)
+                movement = _next_movement(side, peak, occupancy, tile.known_mask)
                 member.attempts.append(BoundarySearchAttempt(index, peak, movement))
                 member.status = "ambiguous_occupancy"
                 if movement is None and peak is not None:

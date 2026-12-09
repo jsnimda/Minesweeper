@@ -22,6 +22,7 @@ from ..recognition.boundary_recognition import recognize_boundary_adaptive
 from ..recognition.boundary_snap import snap_boundary
 from ..recognition.boundary_validation import BoundaryAcceptanceSettings
 from ..recognition.observation_planning import known_rectangle
+from ..recognition.boundary_projection import boundary_projections_to_cpu, project_boundary_batch
 from ..recognition.phase_evidence import CompactPrediction, phase_projections_to_cpu, project_phase_batch
 from ..training.device import select_device
 from .runs import file_hash, read_completed, recognition_fingerprint
@@ -355,11 +356,10 @@ class ModelPredictor:
         return self._predict_batches(canvases)
 
     def predict_batch_compact(self, canvases, known_masks):
-        """Project phase on device and transfer only compact phase evidence.
+        """Transfer compact phase/boundary vectors and one occupancy map.
 
-        This opt-in path is for the global phase decoder. Existing callers
-        still receive all nine fields from predict_batch. Dense phase maps
-        are not retained by this path; a dense fallback would need inference.
+        Existing dense callers still receive all nine fields from predict_batch.
+        The compact path does not retain dense phase or boundary maps.
         """
         return self._predict_batches(canvases, known_masks=known_masks)
 
@@ -397,13 +397,16 @@ class ModelPredictor:
                         outputs.extend(zip(fields.cpu().numpy(), phase))
                         self.prediction_payload_bytes += fields.numel() * fields.element_size()
                     else:
-                        occupancy_boundary = fields[:, 4:].to(
+                        bx, by = project_boundary_batch(fields, masks)
+                        boundaries = boundary_projections_to_cpu(bx, by)
+                        self.prediction_payload_bytes += bx.numel() * bx.element_size() + by.numel() * by.element_size()
+                        occupancy = fields[:, 4].to(
                             "cpu", copy=True, memory_format=torch.contiguous_format,
                         ).numpy()
-                        self.prediction_payload_bytes += occupancy_boundary.nbytes
+                        self.prediction_payload_bytes += occupancy.nbytes
                         outputs.extend(
-                            CompactPrediction(phase=projection, occupancy_boundary=values)
-                            for projection, values in zip(phase, occupancy_boundary)
+                            CompactPrediction(phase=projection, occupancy=values, boundaries=sides)
+                            for projection, values, sides in zip(phase, occupancy, boundaries)
                         )
             self.inference_ms += (perf_counter() - start) * 1000
             self.calls += len(images)

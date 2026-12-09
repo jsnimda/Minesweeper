@@ -147,10 +147,10 @@ def fuse_boundary_occupancy(search: BoundarySearchResult) -> BoundaryOccupancyEv
         if box is None:
             continue
         x0, y0, x1, y1 = box
-        values = np.asarray(observation.occupancy_boundary)
-        if values.shape != (5, *tile.known_mask.shape):
+        values = np.asarray(observation.occupancy)
+        if values.shape != tile.known_mask.shape:
             raise ValueError("prediction shape must match model canvas")
-        occupancy = values[0, y0:y1, x0:x1]
+        occupancy = values[y0:y1, x0:x1]
         if not np.isfinite(occupancy).all() or np.any((occupancy < 0) | (occupancy > 1)):
             raise ValueError("known occupancy must contain finite probabilities")
         extent = reference.screen_to_input(tile.input_to_screen(box))

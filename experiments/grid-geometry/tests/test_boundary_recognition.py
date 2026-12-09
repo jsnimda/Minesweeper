@@ -219,7 +219,7 @@ def test_batch_integration_preserves_geometry_and_image_count():
 
 
 def test_compact_predictor_drives_search_and_coverage_without_dense_decoding(monkeypatch):
-    from grid_geometry.recognition import boundary_evidence
+    from grid_geometry.recognition import boundary_evidence, boundary_search
 
     box = (32, 40, 224, 208)
     oracle, calls = _oracle(PhaseGeometry(32, 40, 12, 12, box))
@@ -242,6 +242,7 @@ def test_compact_predictor_drives_search_and_coverage_without_dense_decoding(mon
             return outputs
 
     monkeypatch.setattr(boundary_evidence, "observation_from_prepared", unexpected)
+    monkeypatch.setattr(boundary_search, "extract_boundary_peak", unexpected)
     result = recognize_boundary_adaptive(
         _image(), (68, 76, 224, 208), 0, Predictor(),
         search_settings=SETTINGS,

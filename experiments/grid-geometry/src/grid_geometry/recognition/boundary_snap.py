@@ -75,6 +75,31 @@ def extract_boundary_peak(
     response = masked.sum(axis=0, dtype=np.float64)
     observed = known.sum(axis=0)
     support = (masked >= min_probability).sum(axis=0)
+    return _peak_from_projection(response, observed, support, side, known, min_support_pixels)
+
+
+def extract_projected_boundary_peak(projection, side, *, known_mask, min_support_pixels=2):
+    """Extract a peak from response, known count and >=0.5 support vectors.
+
+    The original mask remains necessary: equal counts do not imply identical
+    tangential support for ties or subpixel interpolation.
+    """
+    if side not in ("left", "right", "top", "bottom"):
+        raise ValueError("unknown boundary side")
+    if type(min_support_pixels) is not int or min_support_pixels < 1:
+        raise ValueError("min_support_pixels must be a positive integer")
+    known = np.asarray(known_mask)
+    if known.ndim != 2 or known.dtype != np.bool_ or min(known.shape) < 1:
+        raise ValueError("known_mask must be a nonempty boolean map")
+    if side in ("top", "bottom"):
+        known = known.T
+    values = np.asarray(projection)
+    if values.shape != (3, known.shape[1]):
+        raise ValueError("boundary projection must match the known mask")
+    return _peak_from_projection(*values, side, known, min_support_pixels)
+
+
+def _peak_from_projection(response, observed, support, side, known, min_support_pixels):
     eligible = support >= min_support_pixels
     if not eligible.any():
         return None

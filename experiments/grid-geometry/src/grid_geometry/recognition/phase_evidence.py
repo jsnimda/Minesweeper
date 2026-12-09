@@ -11,6 +11,7 @@ import numpy as np
 import torch
 
 from ..representation import CHANNEL_COUNT
+from .boundary_projection import boundary_projections_to_cpu, project_boundary_batch
 
 
 @dataclass(frozen=True)
@@ -24,7 +25,8 @@ class PhaseProjection:
 @dataclass(frozen=True)
 class CompactPrediction:
     phase: PhaseProjection
-    occupancy_boundary: np.ndarray  # Occupancy, left, right, top, bottom.
+    occupancy: np.ndarray
+    boundaries: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]  # Left, right, top, bottom.
 
 
 def project_phase_batch(fields, known_masks, *, occupancy_threshold=0.5):
@@ -92,23 +94,41 @@ def validate_compact_prediction(prediction, shape):
             or np.shape(phase.x) != (width,) or np.shape(phase.x_support) != (width,)
             or np.shape(phase.y) != (height,) or np.shape(phase.y_support) != (height,)):
         raise ValueError("phase projection must match the model canvas")
-    values = np.asarray(prediction.occupancy_boundary)
-    if (values.shape != (CHANNEL_COUNT - 4, height, width)
+    values = np.asarray(prediction.occupancy)
+    if (values.shape != (height, width)
             or not np.isfinite(values).all() or np.any(values < 0) or np.any(values > 1)):
-        raise ValueError("expected five finite probability maps matching the model canvas")
+        raise ValueError("expected a finite occupancy map matching the model canvas")
+    if len(prediction.boundaries) != 4:
+        raise ValueError("expected four boundary projections")
+    for projection, length, extent in zip(
+        prediction.boundaries, (width, width, height, height), (height, height, width, width),
+    ):
+        packed = np.asarray(projection)
+        if packed.shape != (3, length) or not np.isfinite(packed).all():
+            raise ValueError("boundary projection must match the model canvas")
+        response, observed, support = packed
+        if (np.any(packed < 0) or np.any(observed > extent) or np.any(support > observed)
+                or np.any(response > observed) or np.any(observed != np.floor(observed))
+                or np.any(support != np.floor(support))):
+            raise ValueError("invalid boundary projection response or counts")
     return prediction
 
 
 def compact_from_fields(fields, known_mask, *, projection=None):
-    """Adapt a dense CPU callback without retaining its dense phase allocation."""
+    """Adapt a dense CPU callback without retaining dense phase or boundary maps."""
     from .decoder import _fields
 
     values = _fields(fields)
     if values.shape[1:] != known_mask.shape:
         raise ValueError("prediction shape must match model canvas")
-    if projection is None:
-        with torch.inference_mode():
-            (projection,) = phase_projections_to_cpu(*project_phase_batch(
-                torch.tensor(values[None]), torch.tensor(known_mask[None]),
-            ))
-    return CompactPrediction(phase=projection, occupancy_boundary=values[4:].copy())
+    with torch.inference_mode():
+        tensor = torch.tensor(values[None])
+        mask = torch.tensor(known_mask[None])
+        if projection is None:
+            (projection,) = phase_projections_to_cpu(*project_phase_batch(tensor, mask))
+        (boundaries,) = boundary_projections_to_cpu(*project_boundary_batch(tensor, mask))
+    return CompactPrediction(
+        phase=projection,
+        occupancy=values[4].copy(),
+        boundaries=boundaries,
+    )
