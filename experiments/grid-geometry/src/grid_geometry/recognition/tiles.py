@@ -198,6 +198,26 @@ def consensus(observations, *, pitch_tolerance=.05, phase_tolerance=.20, source_
         return result
     coordinates = {i: axes(i, o) for i, o in valid}
 
+    def confidence(index, axis):
+        hypothesis = observations[index].hypothesis
+        evidence = hypothesis.x_evidence if axis == 0 else hypothesis.y_evidence
+        return max(.01, evidence.coherence * evidence.magnitude)
+
+    return _consensus_coordinates(
+        coordinates, confidence, len(observations),
+        pitch_tolerance=pitch_tolerance, phase_tolerance=phase_tolerance,
+    )
+
+
+def _consensus_coordinates(coordinates, confidence, count, *, pitch_tolerance=.05, phase_tolerance=.20):
+    """Shared numeric consensus of source (pitch, nearby edge anchor) pairs.
+
+    Keys are original observation indices. Confidence is evaluated lazily for
+    the weighted long-baseline fit. No local rectangle is required here.
+    """
+    if not coordinates:
+        return None
+
     def compatible(i, j):
         for (p, x), (q, y) in zip(coordinates[i], coordinates[j]):
             # Compare phases at the midpoint; extrapolating each fitted origin
@@ -208,15 +228,15 @@ def consensus(observations, *, pitch_tolerance=.05, phase_tolerance=.20, source_
             if abs(p - q) / min(p, q) > pitch_tolerance or periodic_distance(xa, yb, (p + q) / 2) > phase_tolerance * min(p, q):
                 return False
         return True
-    clusters = [[(j, b) for j, b in valid if compatible(i, j)] for i, _ in valid]
+    clusters = [[j for j in coordinates if compatible(i, j)] for i in coordinates]
     clusters.sort(key=len, reverse=True)
     chosen = clusters[0]
     # A conflicting cluster with the same support is not a unique solution.
-    chosen_ids = {i for i, _ in chosen}
-    ambiguous = any(len(c) == len(chosen) and {i for i, _ in c} != chosen_ids for c in clusters[1:])
+    chosen_ids = set(chosen)
+    ambiguous = any(len(c) == len(chosen) and set(c) != chosen_ids for c in clusters[1:])
     result, residuals = [], []
     for axis in range(2):
-        pairs = [coordinates[i][axis] for i, _ in chosen]
+        pairs = [coordinates[i][axis] for i in chosen]
         pitch = float(np.median([p for p, _ in pairs]))
         reference = pairs[0][1]
         positions = np.array([x for _, x in pairs])
@@ -224,10 +244,8 @@ def consensus(observations, *, pitch_tolerance=.05, phase_tolerance=.20, source_
         # Long-baseline fit is useful only when the span constrains pitch;
         # local phase observations alone cannot resolve an integer alias.
         if len(pairs) >= 3 and np.ptp(indices) >= 4:
-            confidence = [max(.01, (o.hypothesis.x_evidence if axis == 0 else o.hypothesis.y_evidence).coherence *
-                              (o.hypothesis.x_evidence if axis == 0 else o.hypothesis.y_evidence).magnitude)
-                          for _, o in chosen]
-            fitted_pitch, fitted_origin = np.polyfit(indices, positions, 1, w=np.sqrt(confidence))
+            weights = [confidence(i, axis) for i in chosen]
+            fitted_pitch, fitted_origin = np.polyfit(indices, positions, 1, w=np.sqrt(weights))
             if abs(fitted_pitch-pitch) <= pitch_tolerance*pitch:
                 pitch = float(fitted_pitch)
                 reference = float(fitted_origin)
@@ -235,7 +253,7 @@ def consensus(observations, *, pitch_tolerance=.05, phase_tolerance=.20, source_
         origin = float(np.median(aligned))
         residuals.append(float(np.max(np.abs(aligned-origin))))
         result.extend((pitch, origin % pitch))
-    indices = tuple(i for i, _ in chosen)
+    indices = tuple(chosen)
     return LatticeConsensus(result[0], result[2], result[1], result[3], indices,
-                            tuple(i for i in range(len(observations)) if i not in indices), ambiguous,
+                            tuple(i for i in range(count) if i not in indices), ambiguous,
                             residuals[0], residuals[1])

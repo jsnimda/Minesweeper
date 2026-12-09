@@ -193,18 +193,25 @@ def _refine(signal, support, centers, step, min_pitch, max_pitch, *, interpolate
     return candidates
 
 
-def frequency_candidates(signal, support, *, min_pitch=6., max_pitch=64., limit=4):
-    """Estimate frequencies using FFT proposals and local complex correlation."""
+def frequency_candidates(signal, support, *, min_pitch=6., max_pitch=64., limit=4, refinement="search"):
+    """Estimate frequencies using FFT proposals and local complex correlation.
+
+    Interpolated refinement reuses the three-bin log-spectrum estimate when
+    available; the default retains the bounded correlation search.
+    """
     signal = np.asarray(signal, dtype=np.complex128)
     support = np.asarray(support, dtype=np.float64)
     if signal.ndim != 1 or signal.shape != support.shape or not np.isfinite(signal).all() or not np.isfinite(support).all() or np.any(support < 0):
         raise ValueError("signal and nonnegative support must be finite matching vectors")
-    if not 2 <= min_pitch < max_pitch or type(limit) is not int or limit < 1:
+    if not 2 <= min_pitch < max_pitch or type(limit) is not int or limit < 1 or refinement not in ("search", "interpolated"):
         raise ValueError("invalid pitch range or limit")
     if not np.any(support > 0) or not np.any(np.abs(signal) > 0):
         return []
-    centers, step = _proposals(signal, support, min_pitch, max_pitch, limit)
-    return _refine(signal, support, centers, step, min_pitch, max_pitch)
+    proposals = _proposals(signal, support, min_pitch, max_pitch, limit, interpolate=refinement == "interpolated")
+    return _refine(
+        signal, support, proposals[0], proposals[1], min_pitch, max_pitch,
+        interpolated=proposals[2] if len(proposals) == 3 else None,
+    )
 
 
 def _occupancy_profiles(occupancy, threshold):
