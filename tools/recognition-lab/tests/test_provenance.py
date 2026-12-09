@@ -18,10 +18,8 @@ def detection_provenance(path='/models/yolo.pt', model_id=1):
     return DetectionProvenance('auto', 'cpu', path, model_id, 1280, .25)
 
 
-def geometry_provenance(mode='whole'):
-    return GeometryProvenance('auto', 'cpu', '/models/phase.pt', 2, 20, mode,
-                              384 if mode == 'tiled' else None, 96 if mode == 'tiled' else None,
-                              (384, 384) if mode == 'whole' else None)
+def geometry_provenance():
+    return GeometryProvenance('auto', 'cpu', '/models/phase.pt', 2, 0, 8)
 
 
 def test_provenance_is_immutable():
@@ -33,10 +31,9 @@ def test_provenance_is_immutable():
 @pytest.mark.parametrize(('settings', 'stage', 'valid'), [
     (Settings(imgsz=0), 'detection', False), (Settings(confidence=float('nan')), 'detection', False),
     (Settings(device='bad'), 'geometry', False), (Settings(padding=-1), 'geometry', False),
-    (Settings(mode='bad'), 'geometry', False), (Settings(mode='tiled', tile=383), 'geometry', False),
-    (Settings(mode='tiled', overlap=-1), 'geometry', False), (Settings(mode='tiled', overlap=384), 'geometry', False),
-    (Settings(mode='tiled', overlap=383), 'geometry', True), (Settings(mode='tiled', overlap=0), 'geometry', True),
-    (Settings(tile=0, overlap=-5), 'geometry', True), (Settings(mode='bad', padding=-1), 'detection', True),
+    (Settings(batch_size=0), 'geometry', False), (Settings(batch_size=129), 'geometry', False),
+    (Settings(batch_size=1), 'geometry', True), (Settings(batch_size=128), 'geometry', True),
+    (Settings(batch_size=True), 'geometry', False), (Settings(batch_size=0, padding=-1), 'detection', True),
     (Settings(imgsz=0), 'geometry', True), (Settings(imgsz=0), 'all', False),
 ])
 def test_stage_validation(settings, stage, valid):
@@ -55,9 +52,9 @@ def test_device_availability_and_mismatch_policy():
     assert 'loaded checkpoint' in stage_mismatches(Settings(), det, None, None, det.checkpoint_path)
     assert stage_mismatches(Settings(), None, None, None, '') is None
     geo = geometry_provenance()
-    assert stage_mismatches(Settings(tile=128, overlap=999), geo, geo.checkpoint_path, 2, geo.checkpoint_path) == ()
-    tiled = geometry_provenance('tiled')
-    assert 'tile overlap' in stage_mismatches(Settings(mode='tiled', overlap=95), tiled, tiled.checkpoint_path, 2, tiled.checkpoint_path)
+    assert stage_mismatches(Settings(), geo, geo.checkpoint_path, 2, geo.checkpoint_path) == ()
+    assert 'inference batch size' in stage_mismatches(Settings(batch_size=16), geo, geo.checkpoint_path, 2, geo.checkpoint_path)
+    assert 'initial search padding' in stage_mismatches(Settings(padding=1), geo, geo.checkpoint_path, 2, geo.checkpoint_path)
     text = stage_summary('Detection', Settings(), det, det.checkpoint_path, 1, det.checkpoint_path)
     assert 'requested device auto; resolved device cpu' in text
     assert 'no recorded completed configuration' in stage_summary('Geometry', Settings(), None, None, None, '')
@@ -91,13 +88,15 @@ def test_pipeline_capture_and_geometry_lifecycle(monkeypatch):
     # A non-grid detection avoids inference while exercising the actual stage boundary.
     source = Detection('timer', .8, (1, 2, 8, 9))
     detection.detections[:] = [source]
-    geometry = pipeline.geometry(None, detection, Settings())
+    from PIL import Image
+    image = Image.new("RGB", (20, 20))
+    geometry = pipeline.geometry(image, detection, Settings())
     assert geometry.detections[0] is source
     assert geometry.detection_provenance is detection.detection_provenance
-    assert geometry.geometry_provenance == replace(geometry_provenance(), model_id=8, whole_input_size=None)
-    again = pipeline.geometry(None, geometry, Settings(mode='tiled'))
+    assert geometry.geometry_provenance == replace(geometry_provenance(), model_id=8)
+    again = pipeline.geometry(image, geometry, Settings(batch_size=16))
     assert again.detection_provenance is detection.detection_provenance
-    assert again.geometry_provenance == replace(geometry_provenance('tiled'), model_id=8)
+    assert again.geometry_provenance == replace(geometry_provenance(), model_id=8, batch_size=16)
     new_detection = pipeline.detect(None, Settings())
     assert new_detection.geometry_provenance is None
     assert detection.detection_provenance is geometry.detection_provenance
@@ -154,14 +153,9 @@ def test_failed_or_invalid_inference_preserves_previous_result(monkeypatch):
     assert previous.detection_provenance == detection_provenance()
 
 
-def test_global_strategy_is_validated_and_compared_with_recorded_run():
-    from dataclasses import replace
-    assert Settings().strategy == 'd7.5'
-    assert not validation_errors(Settings(strategy='d7.6'), 'geometry')
-    assert validation_errors(Settings(strategy='invalid'), 'geometry')
-    recorded = GeometryProvenance('auto', 'cpu', '/models/phase.pt', 2, 20, 'whole', strategy='d7.6')
-    differences = stage_mismatches(Settings(), recorded, recorded.checkpoint_path, 2, recorded.checkpoint_path)
-    assert 'global strategy' in differences
-    text = stage_summary('Geometry', Settings(), recorded, recorded.checkpoint_path, 2, recorded.checkpoint_path)
-    assert 'global strategy d7.6' in text
-    assert 'global strategy' not in stage_mismatches(replace(Settings(), strategy='d7.6'), recorded, recorded.checkpoint_path, 2, recorded.checkpoint_path)
+def test_compact_settings_are_recorded_without_legacy_selectors():
+    settings = Settings()
+    assert not hasattr(settings, "mode") and not hasattr(settings, "strategy")
+    recorded = geometry_provenance()
+    assert "compact boundary-first" in stage_summary("Geometry", settings, recorded, recorded.checkpoint_path, 2, recorded.checkpoint_path)
+    assert "inference batch size" in stage_mismatches(replace(settings, batch_size=16), recorded, recorded.checkpoint_path, 2, recorded.checkpoint_path)

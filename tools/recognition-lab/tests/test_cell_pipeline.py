@@ -23,7 +23,7 @@ def fixture(accepted=True):
     grid = GeometryResult(0, Crop((4, 2, 29, 19), False), None, None, None,
                           SimpleNamespace(accepted=accepted), [(x, y, 1.)])
     result = RecognitionResult([detection], [grid], detection_provenance=DetectionProvenance('cpu', 'cpu', '/d', 1, 1280, .25),
-                               geometry_provenance=GeometryProvenance('cpu', 'cpu', '/g', 2, 0, 'whole'))
+                               geometry_provenance=GeometryProvenance('cpu', 'cpu', '/g', 2, 0, 8))
     return image, result, grid
 
 

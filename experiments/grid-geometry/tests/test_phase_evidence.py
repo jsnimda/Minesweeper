@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import torch
 
-from grid_geometry.evaluation.global_evaluate import ModelPredictor
+from grid_geometry.recognition.predictor import ModelPredictor
 from grid_geometry.recognition.decoder import directional_signal
 from grid_geometry.recognition.occupancy_evidence import occupancy_movement_statistics
 from grid_geometry.recognition.boundary_snap import extract_boundary_peak, extract_projected_boundary_peak
@@ -106,7 +106,7 @@ def test_compact_predictor_matches_dense_output_and_batch_order():
 
 @pytest.mark.parametrize("device", ["cpu", "cuda", "mps"])
 def test_preliminary_predictor_projects_on_device_and_retains_dense_fields(device, monkeypatch):
-    from grid_geometry.evaluation import global_evaluate
+    from grid_geometry.recognition import predictor as predictor_module
     from grid_geometry.recognition import phase_evidence
     from grid_geometry.recognition.adaptive_search import SearchSettings
     from grid_geometry.recognition.boundary_planning import search_boundary_lattice
@@ -138,7 +138,7 @@ def test_preliminary_predictor_projects_on_device_and_retains_dense_fields(devic
     def unexpected(*args, **kwargs):
         pytest.fail("must reuse the device projection, not project again on CPU")
 
-    monkeypatch.setattr(global_evaluate, "project_phase_batch", project)
+    monkeypatch.setattr(predictor_module, "project_phase_batch", project)
     monkeypatch.setattr(phase_evidence, "project_phase_batch", unexpected)
     predictor = ModelPredictor(Model(), torch.device(device))
     result = search_boundary_lattice(

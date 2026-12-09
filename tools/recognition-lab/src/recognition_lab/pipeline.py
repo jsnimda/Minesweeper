@@ -6,7 +6,7 @@ from time import perf_counter
 import traceback
 import numpy as np
 from PIL import Image
-from .results import CellRecognition, CompleteRecognition, Crop, Detection, GeometryResult, RecognitionResult, crop_box
+from .results import CellRecognition, CompleteRecognition, CompactGeometryValidation, Crop, Detection, GeometryResult, RecognitionResult
 from .provenance import DetectionProvenance, GeometryProvenance, require_settings
 from .model_identity import fingerprint_before_load, identity_after_load
 
@@ -20,11 +20,8 @@ class Settings:
     device: str = 'auto'
     imgsz: int = 1280
     confidence: float = .25
-    padding: int = 20
-    mode: str = 'whole'
-    tile: int = 384
-    overlap: int = 96
-    strategy: str = 'd7.5'
+    padding: int = 0
+    batch_size: int = 8
 
 
 def device_for(name):
@@ -191,225 +188,88 @@ class Pipeline:
                                  detection_provenance=provenance)
 
     def _geometry_output(self, result, settings, device):
-        """Create stage metadata without copying detection objects or old geometry."""
-        tiled = settings.mode in ('tiled', 'adaptive')
-        search_settings = None
-        if settings.mode == 'adaptive':
-            from grid_geometry.recognition.adaptive_search import SearchSettings
-            search_settings = SearchSettings()
+        """Record the fixed compact recognition policy and actual batch limit."""
         provenance = GeometryProvenance(
-            settings.device, device, str(self.phase_path) if self.phase_path is not None else None,
-            self.phase_id, settings.padding, settings.mode,
-            tile=settings.tile if tiled else None, overlap=settings.overlap if tiled else None,
-            whole_input_size=(384, 384) if not tiled and any(d.name == 'grid' for d in result.detections) else None,
+            requested_device=settings.device,
+            resolved_device=device,
+            checkpoint_path=str(self.phase_path) if self.phase_path is not None else None,
+            model_id=self.phase_id,
+            padding=settings.padding,
+            batch_size=settings.batch_size,
             checkpoint_sha256=self.phase_identity.sha256 if self.phase_identity else None,
-            fingerprint_status=self.phase_identity.fingerprint_status if self.phase_identity else 'unavailable',
-            strategy=settings.strategy, adaptive_search_settings=search_settings)
+            fingerprint_status=self.phase_identity.fingerprint_status if self.phase_identity else "unavailable",
+        )
         return RecognitionResult(list(result.detections), [], dict(result.timings),
                                  result.detection_provenance, provenance)
 
     def geometry(self, image, result, settings):
-        """Run the phase model on a resized crop, preserving diagnostic proposals."""
-        import torch
-        from grid_geometry.recognition.decoder import DecoderSettings, decode_phase
-        from grid_geometry.models.unet import phase_predictions
-        from grid_geometry.recognition.global_geometry import GlobalSettings, recognize_global
-        from grid_geometry.recognition.tiles import TileObservation
-        from grid_geometry.recognition.validation import validate_phase
-        from grid_geometry.preprocessing import ImageTransform, preprocess_image
+        """Use the same compact boundary-first recognizer as global evaluation."""
+        from grid_geometry.recognition.boundary_recognition import recognize_boundary_adaptive
+        from grid_geometry.recognition.predictor import ModelPredictor
+
         if self.phase is None:
-            raise RuntimeError('Load a PhaseGridUNet model first')
-        require_settings(settings, 'geometry')
-        if settings.mode == 'tiled':
-            return self.phase_tiles(image, result, settings)
-        if settings.mode == 'adaptive':
-            return self.phase_adaptive(image, result, settings)
-        if settings.mode != 'whole':
-            raise ValueError('PhaseGridUNet supports whole or tiled mode')
+            raise RuntimeError("Load a PhaseGridUNet model first")
+        require_settings(settings, "geometry")
         device = device_for(settings.device)
         model = self.phase.to(device).eval()
         output = self._geometry_output(result, settings, device)
         started = perf_counter()
+        source = image.convert("RGB")
         for index, detection in enumerate(result.detections):
-            if detection.name != 'grid':
+            if detection.name != "grid":
                 continue
             begin = perf_counter()
-            crop = crop_box(detection.box, image.size, settings.padding)
-            patch = image.crop(crop.box)
-            canvas, tr = preprocess_image(patch, (384, 384))
-            # Retain the exact unbatched CPU model input: RGB CHW float32 / 255.
-            data = np.asarray(canvas, dtype=np.float32).transpose(2, 0, 1).copy() / 255
-            tensor = torch.from_numpy(data[None]).to(device)
-            if device == 'cuda': torch.cuda.synchronize()
-            if device == 'mps': torch.mps.synchronize()
-            forward = perf_counter()
-            with torch.inference_mode():
-                values = phase_predictions(model(tensor)).cpu().numpy()[0]
-            if device == 'cuda': torch.cuda.synchronize()
-            if device == 'mps': torch.mps.synchronize()
-            forward_ms = (perf_counter() - forward) * 1000
-            left, top = tr.offset
-            rw, rh = tr.resized_size
-            # Exclude artificial padding: it cannot establish a board termination.
-            fields = values[:, top:top+rh, left:left+rw]
-            transform = ImageTransform(patch.size, tr.resized_size, tr.resized_size, (0, 0))
-            t = perf_counter()
-            decoded = decode_phase(fields, DecoderSettings(scale_x=tr.scale_x, scale_y=tr.scale_y))
-            local = validate_phase(fields, decoded.hypotheses[0], decoder_status=decoded.status) if decoded.hypotheses else None
-            observation = TileObservation((0, 0, rw, rh), decoded.hypotheses[0] if decoded.hypotheses else None,
-                                          bool(local and local.local_accepted), local.local_reasons if local else decoded.reasons, fields,
-                                          input_array=data, input_transform=tr, full_fields=values,
-                                          decoding=decoded, local_validation=local,
-                                          input_representation='RGB CHW float32 divided by 255', resize_method='bilinear')
-            validation = recognize_global([observation], (rh, rw), GlobalSettings(strategy=settings.strategy))
-            processing_ms = (perf_counter() - t) * 1000
-            hypotheses = []
-            if validation.geometry is not None:
-                xs = validation.geometry.x_edges / tr.scale_x + crop.box[0]
-                ys = validation.geometry.y_edges / tr.scale_y + crop.box[1]
-                hypotheses.append((xs, ys, decoded.hypotheses[0].score))
-            diagnostics = {'mode': settings.mode, 'global strategy': validation.strategy, 'image dimensions': image.size,
-                           'crop dimensions': patch.size, 'model input dimensions': canvas.size,
-                           'valid resized region': (left, top, left+rw, top+rh),
-                           'local valid': bool(local and local.local_accepted),
-                           'local reasons': local.local_reasons if local else ('no hypothesis',),
-                           'global lattice': validation.lattice,
-                           'terminations (resized crop coordinates)': validation.boundaries,
-                           'support': validation.measurements,
-                           'decoder reasons': decoded.reasons}
-            times = {'phase forward ms': forward_ms, 'decode and validation ms': processing_ms,
-                     'total grid geometry ms': (perf_counter()-begin)*1000}
-            output.grids.append(GeometryResult(index, crop, fields, transform, decoded, validation, hypotheses, times, diagnostics,
-                                               {'global': validation, 'observations': [observation]}))
-        output.timings['geometry wall ms'] = (perf_counter()-started)*1000
-        return output
-
-    def phase_adaptive(self, image, result, settings):
-        """Run the shared adaptive search and reconstruction for each grid."""
-        import torch
-        from grid_geometry.models.unet import phase_predictions
-        from grid_geometry.recognition.adaptive_recognition import AdaptiveSettings, recognize_adaptive
-        from grid_geometry.recognition.global_geometry import GlobalSettings
-        from grid_geometry.preprocessing import ImageTransform
-        if self.phase is None:
-            raise RuntimeError('Load a PhaseGridUNet model first')
-        require_settings(settings, 'geometry')
-        if settings.mode != 'adaptive':
-            raise ValueError('Adaptive inference requires adaptive mode')
-        device = device_for(settings.device)
-        model = self.phase.to(device).eval()
-        output = self._geometry_output(result, settings, device)
-        start = perf_counter()
-        source = image.convert('RGB')
-        for index, detection in enumerate(result.detections):
-            if detection.name != 'grid':
-                continue
-            forward_ms = [0.]
-            def predict(canvas):
-                data = torch.from_numpy(canvas.transpose(2, 0, 1).copy()).float().div_(255)
-                tensor = data.unsqueeze(0).to(device)
-                if device == 'cuda': torch.cuda.synchronize()
-                if device == 'mps': torch.mps.synchronize()
-                before = perf_counter()
-                with torch.inference_mode():
-                    fields = phase_predictions(model(tensor)).cpu().numpy()[0]
-                if device == 'cuda': torch.cuda.synchronize()
-                if device == 'mps': torch.mps.synchronize()
-                forward_ms[0] += (perf_counter()-before)*1000
-                return fields, data.numpy()
-            adaptive = recognize_adaptive(source, detection.box, settings.padding, predict,
-                settings=AdaptiveSettings(tile_size=(settings.tile, settings.tile), overlap=settings.overlap),
-                global_settings=GlobalSettings(strategy=settings.strategy),
-                input_representation='RGB CHW float32 divided by 255')
-            box = adaptive.final_crop or adaptive.search.domain
+            predictor = ModelPredictor(model, device, batch_size=settings.batch_size)
+            adaptive = recognize_boundary_adaptive(source, detection.box, settings.padding, predictor)
+            box = adaptive.plan.prepared.requested_box if adaptive.plan is not None else adaptive.search.domain
             crop = Crop(box, box[0] < 0 or box[1] < 0 or box[2] > source.width or box[3] > source.height)
-            size = (box[2]-box[0], box[3]-box[1])
-            transform = adaptive.plan.transform if adaptive.plan is not None else ImageTransform(size, size, size, (0, 0))
             candidate = adaptive.candidate_geometry
-            hypotheses = [] if candidate is None else [(candidate.x_edges, candidate.y_edges, 0.)]
-            diagnostics = {'mode': 'adaptive', 'global strategy': settings.strategy,
-                           'adaptive status': adaptive.status, 'search termination': adaptive.search.termination,
-                           'attempted scales': tuple(t.scale for t in adaptive.search.trials),
-                           'search domain (screenshot px)': adaptive.search.domain,
-                           'preliminary lattice (screenshot px)': adaptive.search.lattice,
-                           'selected scale': adaptive.selected_scale, 'final crop (screenshot px)': adaptive.final_crop,
-                           'pitch padding (source px)': adaptive.pitch_padding,
-                           'actual final scale (x, y)': adaptive.actual_scale,
-                           'tile layout (columns, rows)': adaptive.plan.layout if adaptive.plan else None,
-                           'final tile boxes (scaled crop px)': tuple(t.box for t in adaptive.plan.tiles) if adaptive.plan else (),
-                           'preliminary model calls': len(adaptive.search.trials),
-                           'final model calls': adaptive.final_model_calls, 'reused predictions': adaptive.reused_predictions}
-            diagnostics['preliminary trials'] = tuple(
-                (t.index, t.scale, t.actual_scale, t.source_box, t.known_box, t.local_accepted, t.reasons)
-                for t in adaptive.search.trials)
-            if adaptive.plan:
-                xs = sorted({t.box[0] for t in adaptive.plan.tiles})
-                ys = sorted({t.box[1] for t in adaptive.plan.tiles})
-                diagnostics['tile strides (x, y) model px'] = (tuple(np.diff(xs)), tuple(np.diff(ys)))
-                diagnostics['tile overlaps (x, y) model px'] = (tuple(settings.tile-d for d in np.diff(xs)), tuple(settings.tile-d for d in np.diff(ys)))
-                diagnostics['final scaled crop dimensions'] = adaptive.plan.transform.resized_size
-            times = {'phase forward ms': forward_ms[0], 'search wall ms': adaptive.search_ms,
-                     'final preparation ms': adaptive.final_preparation_ms,
-                     'final observation ms': adaptive.final_observation_ms, 'global recognition ms': adaptive.global_ms}
-            output.grids.append(GeometryResult(index, crop, None, transform, None, adaptive.global_result,
-                hypotheses, times, diagnostics, {'global': adaptive.global_result,
-                    'observations': adaptive.observations, 'adaptive': adaptive}))
-        output.timings['geometry wall ms'] = (perf_counter()-start)*1000
-        return output
-
-    def phase_tiles(self, image, result, settings):
-        """Run tiled phase inference and strict global geometry validation."""
-        import torch
-        from grid_geometry.models.unet import phase_predictions
-        from grid_geometry.recognition.tiles import observe_tiles
-        from grid_geometry.recognition.global_geometry import GlobalSettings, recognize_global
-        from grid_geometry.preprocessing import ImageTransform
-        if self.phase is None:
-            raise RuntimeError('Load a PhaseGridUNet model first')
-        require_settings(settings, 'geometry')
-        if settings.mode != 'tiled':
-            raise ValueError('Tiled inference requires tiled mode')
-        device = device_for(settings.device)
-        model = self.phase.to(device).eval()
-        output = self._geometry_output(result, settings, device)
-        start = perf_counter()
-        for index, detection in enumerate(result.detections):
-            if detection.name != 'grid':
-                continue
-            crop = crop_box(detection.box, image.size, settings.padding)
-            rgb = np.asarray(image.crop(crop.box))
-            height, width = rgb.shape[:2]
-            forward_ms = [0.0]
-            def predict(padded):
-                # Keep the same normalized CPU storage that feeds the model.
-                input_tensor = torch.from_numpy(padded.transpose(2, 0, 1).copy()).float().div_(255)
-                input_array = input_tensor.numpy()
-                tensor = input_tensor.unsqueeze(0).to(device)
-                if device == 'cuda': torch.cuda.synchronize()
-                if device == 'mps': torch.mps.synchronize()
-                before = perf_counter()
-                with torch.inference_mode():
-                    fields = phase_predictions(model(tensor)).cpu().numpy()[0]
-                if device == 'cuda': torch.cuda.synchronize()
-                if device == 'mps': torch.mps.synchronize()
-                forward_ms[0] += (perf_counter() - before) * 1000
-                return fields, input_array
-            t = perf_counter()
-            observations, layout = observe_tiles(rgb, settings.tile, settings.overlap, predict, retain_artifacts=True,
-                                                 input_representation='RGB CHW float32 divided by 255')
-            validation = recognize_global(observations, (height, width), GlobalSettings(strategy=settings.strategy))
-            processing_ms = (perf_counter() - t) * 1000 - forward_ms[0]
-            hypotheses = []
-            if validation.geometry is not None:
-                hypotheses.append((validation.geometry.x_edges + crop.box[0], validation.geometry.y_edges + crop.box[1], 0.0))
-            diagnostics = {'mode': 'tiled', 'global strategy': validation.strategy, 'image dimensions': image.size,
-                           'crop dimensions': (width, height), 'tile layout (columns, rows)': layout,
-                           'tile count': len(observations), 'local valid tiles': sum(o.local_valid for o in observations),
-                           'consensus': validation.lattice, 'terminations (crop coordinates)': validation.boundaries,
-                           'support': validation.measurements, 'complete-board validity': validation.accepted}
-            transform = ImageTransform((width, height), (width, height), (width, height), (0, 0))
-            output.grids.append(GeometryResult(index, crop, None, transform,
-                                               None, validation, hypotheses, {'phase forward ms': forward_ms[0], 'geometry processing ms': processing_ms}, diagnostics,
-                                               {'global': validation, 'observations': observations}))
-        output.timings['geometry wall ms'] = (perf_counter()-start)*1000
+            hypotheses = [] if candidate is None else [(candidate.x_edges, candidate.y_edges, 0.0)]
+            search = adaptive.boundary_search
+            consensus = None if adaptive.validation is None else adaptive.validation.consensus
+            diagnostics = {
+                "recognition policy": "compact boundary-first",
+                "status": adaptive.status,
+                "reasons": adaptive.reasons,
+                "search termination": adaptive.search.termination,
+                "attempted scales": tuple(trial.scale for trial in adaptive.search.trials),
+                "selected scale": adaptive.selected_scale,
+                "initial plan (screenshot px)": box,
+                "lattice (screenshot px)": adaptive.final_lattice,
+                "physical box (screenshot px)": adaptive.physical_box,
+                "candidate dimensions (rows, columns)": None if candidate is None else (candidate.rows, candidate.columns),
+                "initial tiles": None if adaptive.plan is None else len(adaptive.plan.prepared.tiles),
+                "final observations": None if search is None else len(search.observations),
+                "inference inputs": predictor.calls,
+                "forward passes": predictor.forward_passes,
+                "prediction payload bytes": predictor.prediction_payload_bytes,
+                "boundary disagreement": None if consensus is None else consensus.total_disagreement,
+            }
+            if consensus is not None:
+                for side, vote in consensus.sides.items():
+                    diagnostics[f"{side} boundary"] = (
+                        f"{vote.status}; index {vote.lattice_index}; position {vote.physical_position}; "
+                        f"votes {vote.vote_count}; disagreement {vote.disagreement}"
+                    )
+            times = {
+                "preliminary search ms": adaptive.search_ms,
+                "initial preparation ms": adaptive.final_preparation_ms,
+                "final inference and search ms": adaptive.final_observation_ms,
+                "global decoding ms": adaptive.global_ms,
+                "inference interval ms (inclusive)": predictor.inference_ms,
+                "total grid geometry ms": (perf_counter() - begin) * 1000,
+            }
+            output.grids.append(GeometryResult(
+                detection_index=index,
+                crop=crop,
+                heatmaps=None,
+                heatmap_transform=None,
+                decoding=None,
+                validation=CompactGeometryValidation(adaptive),
+                hypotheses=hypotheses,
+                timings=times,
+                diagnostics=diagnostics,
+                compact_result=adaptive,
+            ))
+        output.timings["geometry wall ms"] = (perf_counter() - started) * 1000
         return output

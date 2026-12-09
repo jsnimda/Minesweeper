@@ -123,6 +123,15 @@ def draw(canvas, result, layers, selected=None, style=DESKTOP_STYLE, magnificati
         stroke.setColor(color_with_opacity(color))
         if layers.get('crops'):
             canvas.drawRect(skia.Rect.MakeLTRB(*grid.crop.box), stroke)
+        compact = getattr(grid, "compact_result", None)
+        if compact is not None and compact.boundary_search is not None and layers.get("tiles"):
+            stroke.setColor(color_with_opacity(0xff72aaff))
+            for observation in compact.boundary_search.observations:
+                tile = observation.prepared
+                width, height = tile.image.size
+                box = tile.input_to_screen((0, 0, width, height))
+                canvas.drawRect(skia.Rect.MakeLTRB(*map(float, box)), stroke)
+            stroke.setColor(color_with_opacity(color))
         if grid.phase_data:
             tr = grid.heatmap_transform
             left, top = grid.crop.box[:2]

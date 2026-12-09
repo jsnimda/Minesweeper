@@ -110,7 +110,7 @@ def test_projection_rejects_invalid_shape_or_mask():
 
 @pytest.mark.parametrize("device", ["cpu", "cuda", "mps"])
 def test_model_predictor_projects_boundaries_on_device(device, monkeypatch):
-    from grid_geometry.evaluation import global_evaluate
+    from grid_geometry.recognition import predictor as predictor_module
 
     if device == "cuda" and not torch.cuda.is_available():
         pytest.skip("CUDA unavailable")
@@ -127,8 +127,8 @@ def test_model_predictor_projects_boundaries_on_device(device, monkeypatch):
         calls.append(fields.device.type)
         return project_boundary_batch(fields, masks)
 
-    monkeypatch.setattr(global_evaluate, "project_boundary_batch", project)
-    predictor = global_evaluate.ModelPredictor(Model(), torch.device(device), batch_size=2)
+    monkeypatch.setattr(predictor_module, "project_boundary_batch", project)
+    predictor = predictor_module.ModelPredictor(Model(), torch.device(device), batch_size=2)
     images = [np.zeros((16, 24, 3), dtype=np.uint8) for _ in range(3)]
     masks = [np.ones((16, 24), dtype=bool) for _ in images]
     masks[1][:, :4] = False

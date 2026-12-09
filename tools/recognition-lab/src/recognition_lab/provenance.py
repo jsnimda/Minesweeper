@@ -4,13 +4,6 @@ import math
 from pathlib import Path
 
 
-def geometry_setting_labels(mode):
-    """Visible setting labels reflect the mode being configured."""
-    if mode == 'adaptive':
-        return 'Initial search padding (px)', 'Minimum tile overlap (px)'
-    return 'Crop padding (px)', 'Tile overlap'
-
-
 @dataclass(frozen=True)
 class DetectionProvenance:
     requested_device: str
@@ -31,14 +24,9 @@ class GeometryProvenance:
     checkpoint_path: str | None
     model_id: int | None
     padding: int
-    mode: str
-    tile: int | None = None
-    overlap: int | None = None
-    whole_input_size: tuple[int, int] | None = None
+    batch_size: int = 8
     checkpoint_sha256: str | None = None
     fingerprint_status: str = 'unavailable'
-    strategy: str = 'd7.5'
-    adaptive_search_settings: object | None = None
 
 
 def validation_errors(settings, stage, available_devices=None):
@@ -56,17 +44,10 @@ def validation_errors(settings, stage, available_devices=None):
         if not isinstance(settings.confidence, (int, float)) or isinstance(settings.confidence, bool) or not math.isfinite(settings.confidence) or not 0 <= settings.confidence <= 1:
             errors.append('Confidence must be between 0 and 1')
     if stage in ('geometry', 'all'):
-        if settings.strategy not in ('d7.5', 'd7.6', 'boundary_aware'):
-            errors.append('Choose a supported global geometry strategy')
         if type(settings.padding) is not int or not 0 <= settings.padding <= 2000:
-            errors.append('Crop padding must be an integer from 0 to 2000 pixels')
-        if settings.mode not in ('whole', 'tiled', 'adaptive'):
-            errors.append('Choose whole, tiled or adaptive geometry mode')
-        if settings.mode in ('tiled', 'adaptive'):
-            if type(settings.tile) is not int or settings.tile != 384:
-                errors.append('Tiled geometry requires 384-pixel tiles')
-            if type(settings.overlap) is not int or not 0 <= settings.overlap < 384:
-                errors.append('Tile overlap must be an integer from 0 to 383 pixels')
+            errors.append('Initial search padding must be an integer from 0 to 2000 pixels')
+        if type(settings.batch_size) is not int or not 1 <= settings.batch_size <= 128:
+            errors.append('Inference batch size must be an integer from 1 to 128')
     return tuple(errors)
 
 
@@ -105,10 +86,8 @@ def stage_mismatches(settings, provenance, loaded_path, model_id, editable_path)
         pairs = [('YOLO image size', settings.imgsz, provenance.requested_image_size),
                  ('confidence', settings.confidence, provenance.confidence)]
     else:
-        pairs = [('crop padding', settings.padding, provenance.padding), ('geometry mode', settings.mode, provenance.mode),
-                 ('global strategy', settings.strategy, provenance.strategy)]
-        if settings.mode == provenance.mode and settings.mode in ('tiled', 'adaptive'):
-            pairs += [('tile size', settings.tile, provenance.tile), ('tile overlap', settings.overlap, provenance.overlap)]
+        pairs = [('initial search padding', settings.padding, provenance.padding),
+                 ('inference batch size', settings.batch_size, provenance.batch_size)]
     differences.extend(label for label, current, old in pairs if current != old)
     return tuple(differences)
 
@@ -139,9 +118,6 @@ def stage_summary(label, settings, provenance, loaded_path, model_id, editable_p
     if isinstance(provenance, DetectionProvenance):
         detail = f'requested size {provenance.requested_image_size}; confidence {provenance.confidence}'
     else:
-        detail = f'mode {provenance.mode}; padding {provenance.padding}; global strategy {provenance.strategy}'
-        if provenance.mode in ('tiled', 'adaptive'):
-            detail += f'; tile {provenance.tile}; overlap {provenance.overlap}'
-        else:
-            detail += f'; input size {provenance.whole_input_size}'
+        detail = (f'compact boundary-first; initial search padding {provenance.padding}; '
+                  f'inference batch size {provenance.batch_size}')
     return f'{label}: {state}\n{common}\n{detail}'

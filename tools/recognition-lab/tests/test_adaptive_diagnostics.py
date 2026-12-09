@@ -9,8 +9,6 @@ from grid_geometry.recognition.adaptive_search import SearchResult, SearchTrial,
 from grid_geometry.recognition.observation_planning import prepare_observations, observation_from_prepared
 from recognition_lab.explorer import explorer_items
 from recognition_lab.inspector import inspector_sections
-from recognition_lab.provenance import geometry_setting_labels, stage_mismatches, GeometryProvenance
-from recognition_lab.pipeline import Settings
 from recognition_lab.recognition_state import RecognitionSelection
 from recognition_lab.rendering import adaptive_overlay_rectangles
 from recognition_lab.results import Crop, Detection, GeometryResult, RecognitionResult
@@ -89,15 +87,6 @@ def test_final_layout_and_local_labels():
     # Zero fields do not provide a decoder hypothesis; local status is unavailable.
     assert tree.children[0].children[0].label.startswith('Trial 0 — 0.5x')
     assert tree.children[1].children[0].label.startswith('Tile 1')
-
-
-def test_setting_labels_do_not_change_recorded_provenance():
-    assert geometry_setting_labels('adaptive') == ('Initial search padding (px)', 'Minimum tile overlap (px)')
-    assert geometry_setting_labels('whole') == geometry_setting_labels('tiled') == ('Crop padding (px)', 'Tile overlap')
-    recorded = GeometryProvenance('cpu', 'cpu', '/tmp/model', 1, 20, 'adaptive', tile=384, overlap=96)
-    assert 'tile overlap' in stage_mismatches(Settings(device='cpu', mode='adaptive', overlap=80), recorded,
-                                               '/tmp/model', 1, '/tmp/model')
-    assert recorded.overlap == 96
 
 
 def test_explorer_displays_local_status_without_changing_identity():

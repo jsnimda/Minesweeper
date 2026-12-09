@@ -21,7 +21,7 @@ class SignalSpy:
 def result_fixture():
     detection = Detection('grid', .9, (1.25, 2.5, 20.75, 22.5))
     det = DetectionProvenance('auto', 'cpu', '/model/yolo.pt', 1, 1280, .25)
-    geo = GeometryProvenance('auto', 'cpu', '/model/phase.pt', 2, 20, 'tiled', 384, 96)
+    geo = GeometryProvenance('auto', 'cpu', '/model/phase.pt', 2, 20, 8)
     grid = GeometryResult(0, Crop((0, 0, 24, 24), False), None, None, None, None, [],
                           phase_data={'observations': [object(), object()]})
     return RecognitionResult([detection], [grid], detection_provenance=det, geometry_provenance=geo)
@@ -103,7 +103,7 @@ def test_geometry_update_preserves_detection_provenance_selection_and_resets_til
     state = RecognitionSelection(); previous = result_fixture()
     state.replace(previous); old_grid = previous.grids[0]
     state.select(state.snapshot.roots[0].children[0].id)
-    next_geometry = GeometryProvenance('cpu', 'cpu', '/model/new-phase.pt', 3, 12, 'whole', whole_input_size=(384, 384))
+    next_geometry = GeometryProvenance('cpu', 'cpu', '/model/new-phase.pt', 3, 12, 8)
     new_grid = GeometryResult(0, Crop((0, 0, 24, 24), False), None, None, None, None, [],
                               phase_data={'observations': [object(), object(), object()]})
     updated = RecognitionResult(list(previous.detections), [new_grid],

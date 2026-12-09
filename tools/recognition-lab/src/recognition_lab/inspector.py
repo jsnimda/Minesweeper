@@ -312,6 +312,31 @@ def _inspector_sections(snapshot, identity):
     grid = snapshot.grid(identity)
     if grid is None:
         return ()
+    compact = getattr(grid, "compact_result", None)
+    if compact is not None:
+        geometry = compact.candidate_geometry
+        lattice = compact.final_lattice
+        sections = [_section('Compact geometry', [
+            ('Status', compact.status), ('Accepted', compact.accepted),
+            ('Reasons', _reasons(compact.reasons)), ('Coordinate space', 'Screenshot pixels'),
+            ('Rows', None if geometry is None else geometry.rows),
+            ('Columns', None if geometry is None else geometry.columns),
+            ('Physical box (px)', compact.physical_box),
+            ('Origin X (px)', getattr(lattice, 'origin_x', None)),
+            ('Origin Y (px)', getattr(lattice, 'origin_y', None)),
+            ('Pitch X (px)', getattr(lattice, 'pitch_x', None)),
+            ('Pitch Y (px)', getattr(lattice, 'pitch_y', None)),
+            ('Selected scale', compact.selected_scale),
+            ('Search termination', compact.search.termination),
+        ])]
+        if compact.validation is not None:
+            consensus = compact.validation.consensus
+            sections.append(_section('Boundary consensus', [('Total disagreement (cells)', consensus.total_disagreement)]))
+            for side, vote in consensus.sides.items():
+                sections.append(_section(side.title(), [('Status', vote.status), ('Index', vote.lattice_index),
+                    ('Position (px)', vote.physical_position), ('Votes', vote.vote_count),
+                    ('Disagreement (cells)', vote.disagreement)]))
+        return tuple(sections)
     detection_index = snapshot.detection_index(identity)
     detection = snapshot.result.detections[detection_index] if detection_index is not None else None
     validation = grid.validation
@@ -415,17 +440,9 @@ def inspector_sections(snapshot, identity):
                   ('Effective YOLO image size', provenance.effective_image_size),
                   ('Confidence threshold', provenance.confidence)]
         else:
-            pairs += [('Crop padding (px)', provenance.padding), ('Geometry mode', provenance.mode),
-                  ('Tile size (px)', provenance.tile), ('Tile overlap (px)', provenance.overlap),
-                  ('Whole-mode input size (px)', provenance.whole_input_size),
-                  ('Adaptive search settings', provenance.adaptive_search_settings)]
-            search_settings = provenance.adaptive_search_settings
-            if provenance.mode == 'adaptive' and search_settings is not None:
-                pairs += [('Search model input size (px)', search_settings.input_size),
-                          ('Search initial scale', search_settings.initial_scale),
-                          ('Search scale multiplier', search_settings.scale_multiplier),
-                          ('Maximum search trials', search_settings.max_trials),
-                          ('Post-coverage trials', search_settings.post_coverage_trials)]
+            pairs += [('Recognition policy', 'Compact boundary-first'),
+                      ('Initial search padding (px)', provenance.padding),
+                      ('Inference batch size', provenance.batch_size)]
         extra = _section('Inference provenance', pairs)
     sections += (extra,)
     grid = snapshot.grid(identity)

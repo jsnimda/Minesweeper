@@ -51,6 +51,32 @@ class Detection:
     box: tuple[float, float, float, float]
 
 
+@dataclass(frozen=True)
+class CompactGeometryValidation:
+    """Presentation view over the shared result, never an additional validator."""
+    result: object
+
+    @property
+    def status(self):
+        return self.result.status
+
+    @property
+    def accepted(self):
+        return self.result.accepted
+
+    @property
+    def geometry(self):
+        return self.result.candidate_geometry
+
+    @property
+    def lattice(self):
+        return self.result.final_lattice
+
+    @property
+    def reasons(self):
+        return self.result.reasons
+
+
 @dataclass
 class GeometryResult:
     detection_index: int
@@ -63,6 +89,7 @@ class GeometryResult:
     timings: dict = field(default_factory=dict)
     diagnostics: dict = field(default_factory=dict)
     phase_data: object | None = None
+    compact_result: object | None = None
 
     @property
     def accepted_geometry(self):
