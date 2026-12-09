@@ -8,7 +8,7 @@ from PIL import Image
 
 from ..geometry import coordinate_array, validate_size
 from ..preprocessing import DEFAULT_CANVAS_SIZE
-from .observation_planning import known_rectangle, prepare_observations, observation_from_prepared
+from .observation_planning import known_rectangle, prepare_observations
 
 
 @dataclass(frozen=True)
@@ -59,37 +59,16 @@ class PreliminaryPhaseObservation:
 
 def _phase_observation(tile, fields, *, input_array=None, projection=None):
     import numpy as np
-    import torch
 
-    from .decoder import _fields
     from .global_phase import PhaseObservation, estimate_local_phase_lattice
-    from .phase_evidence import (
-        CompactPrediction, phase_projections_to_cpu, project_phase_batch, validate_compact_prediction,
-    )
+    from .phase_evidence import validate_compact_prediction
 
     width, height = tile.image.size
-    compact = None
-    if isinstance(fields, CompactPrediction):
-        compact = validate_compact_prediction(fields, (height, width))
-        values = None
-        projection = compact.phase
-    else:
-        values = _fields(fields)
-        if values.shape[1:] != (height, width):
-            raise ValueError("full fields must match the nine-channel model canvas")
+    compact = validate_compact_prediction(fields, (height, width))
+    projection = compact.phase
     box = known_rectangle(tile.known_mask)
     if input_array is None:
         input_array = np.asarray(tile.image).copy()
-    if projection is None:
-        # Plain prediction callbacks remain supported; only the model-backed
-        # predictor can project before transferring its dense fields to CPU.
-        with torch.inference_mode():
-            (projection,) = phase_projections_to_cpu(*project_phase_batch(
-                torch.tensor(values[None]), torch.tensor(tile.known_mask[None]),
-            ))
-    if (np.shape(projection.x) != (width,) or np.shape(projection.x_support) != (width,)
-            or np.shape(projection.y) != (height,) or np.shape(projection.y_support) != (height,)):
-        raise ValueError("phase projection must match the model canvas")
     fitted = None if box is None else estimate_local_phase_lattice(
         PhaseObservation.from_prepared(projection, tile),
     )
@@ -99,7 +78,7 @@ def _phase_observation(tile, fields, *, input_array=None, projection=None):
     reasons = () if lattice is not None else (
         "empty known rectangle" if box is None else "insufficient_or_ambiguous_phase_evidence",
     )
-    return PreliminaryPhaseObservation(lattice, box, projection, values, input_array, reasons, compact)
+    return PreliminaryPhaseObservation(lattice, box, projection, None, input_array, reasons, compact)
 
 
 @dataclass(frozen=True)
@@ -128,25 +107,17 @@ class SearchTrial:
 
     @property
     def decoder_status(self):
-        if isinstance(self.observation, PreliminaryPhaseObservation):
-            return "fitted" if self.local_accepted else "unresolved"
-        return getattr(self.observation.decoding, 'status', None)
+        return "fitted" if self.local_accepted else "unresolved"
 
     @property
     def candidate_pitch(self):
-        if isinstance(self.observation, PreliminaryPhaseObservation):
-            pitch = self.source_pitch
-            return None if pitch is None else tuple(map(float, self.prepared.pitch_to_input(pitch)))
-        h = self.observation.hypothesis
-        return None if h is None else (h.x.pitch, h.y.pitch)
+        pitch = self.source_pitch
+        return None if pitch is None else tuple(map(float, self.prepared.pitch_to_input(pitch)))
 
     @property
     def source_pitch(self):
-        if isinstance(self.observation, PreliminaryPhaseObservation):
-            lattice = self.observation.lattice
-            return None if lattice is None else (lattice.pitch_x, lattice.pitch_y)
-        pitch = self.candidate_pitch
-        return None if pitch is None else tuple(float(v) for v in self.prepared.pitch_to_screen(pitch))
+        lattice = self.observation.lattice
+        return None if lattice is None else (lattice.pitch_x, lattice.pitch_y)
 
     @property
     def local_accepted(self):
@@ -182,24 +153,13 @@ def _axis_window(lo, hi, center, limit):
 
 
 def search_lattice(image, detection_box, padding, predict, settings=SearchSettings(), *,
-                   input_representation=None, preferred_max_pitch=None, phase_only=False, compact_phase=False):
-    """Search one fixed-canvas observation per scale.
+                   preferred_max_pitch=None):
+    """Search one fixed-canvas observation per scale using compact lattice evidence.
 
-    ``predict`` receives an RGB uint8 HWC array and returns activated nine-channel
-    fields, or (fields, actual input array), as in observe_tiles. Exceptions from
-    inference and recognition propagate to the caller.
-
-    With no preferred maximum, retain the first locally accepted scale as
-    before. Otherwise continue downscaling accepted but oversized pitches.
-    Stop at the first accepted scale with both pitches at or below the
-    preferred maximum (smaller valid pitches need no further downscaling).
-    If the search is exhausted, retain the latest accepted oversized trial.
-    Boundary-first callers use phase_only to select by compact lattice evidence
-    without requiring a local rectangle. An optional predict_with_phase(canvas,
-    known_mask) returns (usual prediction, PhaseProjection) for device projection.
-    With compact_phase=True, prefer predict_batch_compact and retain only
-    compact evidence for exact canvas-and-mask reuse. The legacy dense
-    phase-only interface remains available to standalone callers.
+    Prefer device-side compact prediction. Plain dense callbacks are adapted
+    to compact evidence before fitting; no local rectangle is reconstructed.
+    If a preferred maximum is set, continue past oversized valid pitches and
+    retain the latest accepted oversized trial as a fallback.
     """
     import numpy as np
     if not isinstance(image, Image.Image) or image.mode != 'RGB':
@@ -209,9 +169,7 @@ def search_lattice(image, detection_box, padding, predict, settings=SearchSettin
         raise ValueError('invalid detection box')
     if not isinstance(padding, Real) or isinstance(padding, bool) or not math.isfinite(padding) or padding < 0:
         raise ValueError('padding must be finite and nonnegative')
-    if (not callable(predict) or not isinstance(settings, SearchSettings)
-            or type(phase_only) is not bool or type(compact_phase) is not bool
-            or (compact_phase and not phase_only)):
+    if not callable(predict) or not isinstance(settings, SearchSettings):
         raise ValueError('invalid prediction callable or settings')
     if preferred_max_pitch is not None and (
         not isinstance(preferred_max_pitch, Real)
@@ -245,9 +203,9 @@ def search_lattice(image, detection_box, padding, predict, settings=SearchSettin
         tile = plan.tiles[0]
         start = perf_counter()
         canvas = np.asarray(tile.image)
-        project_predict = getattr(predict, "predict_with_phase", None) if phase_only else None
+        project_predict = getattr(predict, "predict_with_phase", None)
         projection = None
-        compact_predict = getattr(predict, "predict_batch_compact", None) if phase_only and compact_phase else None
+        compact_predict = getattr(predict, "predict_batch_compact", None)
         if callable(compact_predict):
             (prediction,) = compact_predict((canvas,), (tile.known_mask,))
         elif callable(project_predict):
@@ -257,28 +215,15 @@ def search_lattice(image, detection_box, padding, predict, settings=SearchSettin
         inference_ms = (perf_counter()-start)*1000
         fields, input_array = prediction if isinstance(prediction, tuple) else (prediction, None)
         start = perf_counter()
-        if phase_only:
-            if compact_phase:
-                from .phase_evidence import CompactPrediction, compact_from_fields
+        from .phase_evidence import CompactPrediction, compact_from_fields
 
-                if not isinstance(fields, CompactPrediction):
-                    fields = compact_from_fields(fields, tile.known_mask, projection=projection)
-            observation = _phase_observation(tile, fields, input_array=input_array, projection=projection)
-        else:
-            observation = observation_from_prepared(tile, fields, input_array=input_array, input_representation=input_representation)
+        if not isinstance(fields, CompactPrediction):
+            fields = compact_from_fields(fields, tile.known_mask, projection=projection)
+        observation = _phase_observation(tile, fields, input_array=input_array, projection=projection)
         recognition_ms = (perf_counter()-start)*1000
         trial = SearchTrial(index, scale, box, covered, tile, observation, inference_ms, recognition_ms)
         trials.append(trial)
-        lattice = None
-        if phase_only:
-            lattice = observation.lattice
-        elif observation.local_valid and observation.hypothesis is not None:
-            h = observation.hypothesis
-            # Hypothesis origins are relative to the known rectangle, not canvas.
-            ox, oy = observation.known_box[:2]
-            origin = tile.input_to_screen((ox+h.x.origin, oy+h.y.origin))
-            pitch = tile.pitch_to_screen((h.x.pitch, h.y.pitch))
-            lattice = SourceLattice(float(origin[0]), float(origin[1]), float(pitch[0]), float(pitch[1]))
+        lattice = observation.lattice
         if lattice is not None:
             if preferred_max_pitch is None or max(trial.candidate_pitch) <= preferred_max_pitch:
                 return SearchResult(domain, tuple(trials), "accepted", scale, lattice, index)

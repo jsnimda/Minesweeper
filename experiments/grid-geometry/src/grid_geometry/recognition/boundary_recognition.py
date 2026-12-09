@@ -126,8 +126,6 @@ def recognize_boundary_adaptive(
         initial_padding,
         predict,
         search_settings,
-        input_representation=input_representation,
-        compact_phase=True,
     )
     search_ms = (perf_counter() - start) * 1000
     if search.termination != "accepted" or search.lattice is None or search.selected_scale is None:

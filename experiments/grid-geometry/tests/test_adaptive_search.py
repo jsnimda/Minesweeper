@@ -1,5 +1,4 @@
 """Preliminary search contracts without a checkpoint or device."""
-from types import SimpleNamespace
 
 import numpy as np
 from PIL import Image
@@ -10,18 +9,23 @@ from grid_geometry.recognition.observation_planning import known_rectangle
 from grid_geometry.dataset.targets import PhaseGeometry, phase_targets
 
 
-def fake_handoff(monkeypatch, accepted_at=None, *, complete=False):
+def fake_handoff(monkeypatch, accepted_at=None):
     calls = []
+
     def handoff(tile, fields, **kwargs):
         index = len(calls)
         calls.append(tile)
-        x = SimpleNamespace(origin=3.25, pitch=12.5)
-        y = SimpleNamespace(origin=4.75, pitch=14.5)
-        return SimpleNamespace(known_box=known_rectangle(tile.known_mask),
-            hypothesis=SimpleNamespace(x=x, y=y), local_valid=index == accepted_at,
-            decoding=SimpleNamespace(status='fitted'), reasons=('rejected',),
-            local_validation=SimpleNamespace(accepted=complete))
-    monkeypatch.setattr(search, 'observation_from_prepared', handoff)
+        box = known_rectangle(tile.known_mask)
+        lattice = None
+        if index == accepted_at:
+            origin = tile.input_to_screen((box[0] + 3.25, box[1] + 4.75))
+            pitch = tile.pitch_to_screen((12.5, 14.5))
+            lattice = search.SourceLattice(*origin, *pitch)
+        return search.PreliminaryPhaseObservation(
+            lattice, box, fields.phase, None, None, () if lattice else ('rejected',), fields,
+        )
+
+    monkeypatch.setattr(search, '_phase_observation', handoff)
     return calls
 
 
@@ -34,7 +38,7 @@ def predictor(calls):
 
 @pytest.mark.parametrize('success', [0, 1, 3])
 def test_first_locally_accepted_scale(monkeypatch, success):
-    fake_handoff(monkeypatch, success, complete=False)
+    fake_handoff(monkeypatch, success)
     calls = []
     result = search.search_lattice(Image.new('RGB', (4000, 4000)), (0, 0, 4000, 4000), 0, predictor(calls))
     assert result.termination == 'accepted' and result.selected_scale == .5**success
@@ -85,7 +89,7 @@ def test_fractional_domain_offsets_and_actual_scale(monkeypatch):
     assert not trial.prepared.known_mask[-1, -1]
 
 
-def test_actual_decoder_and_local_validation():
+def test_actual_compact_lattice_on_partial_board():
     # The left edge is cropped through the board: local acceptance is enough.
     geometry = PhaseGeometry(40.25, 38.75, 12, 12, (40.25, 38.75, 148.25, 146.75))
     fields = phase_targets((189, 188), geometry)[0][:, :, 50:]
@@ -97,7 +101,8 @@ def test_actual_decoder_and_local_validation():
     result = search.search_lattice(image, (0, 0, 139, 188), 0, predict)
     assert result.termination == 'accepted'
     assert result.trials[0].local_accepted
-    assert not result.trials[0].observation.local_validation.accepted
+    assert result.trials[0].observation.compact_prediction is not None
+    assert result.trials[0].observation.full_fields is None
     assert result.lattice.pitch_x == pytest.approx(12, rel=.02)
 
 

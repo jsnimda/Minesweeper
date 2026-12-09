@@ -105,7 +105,7 @@ def test_compact_predictor_matches_dense_output_and_batch_order():
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda", "mps"])
-def test_preliminary_predictor_projects_on_device_and_retains_dense_fields(device, monkeypatch):
+def test_preliminary_predictor_projects_on_device_and_retains_compact_evidence(device, monkeypatch):
     from grid_geometry.recognition import predictor as predictor_module
     from grid_geometry.recognition import phase_evidence
     from grid_geometry.recognition.adaptive_search import SearchSettings
@@ -149,8 +149,10 @@ def test_preliminary_predictor_projects_on_device_and_retains_dense_fields(devic
     assert result.selected_trial.source_pitch == pytest.approx((12, 12), abs=.05)
     assert predictor.calls == predictor.forward_passes == 1
     assert projection_calls == [device]
-    retained = result.selected_trial.observation.full_fields
-    np.testing.assert_array_equal(retained, predictor(np.zeros((128, 128, 3), dtype=np.uint8)))
+    observation = result.selected_trial.observation
+    assert observation.full_fields is None
+    assert observation.compact_prediction.occupancy is None
+    assert observation.compact_prediction.phase is observation.phase
     with pytest.raises(ValueError, match="boolean known mask"):
         predictor.predict_with_phase(np.zeros((128, 128, 3), dtype=np.uint8), np.zeros((128, 128)))
-    assert predictor.calls == 2
+    assert predictor.calls == 1

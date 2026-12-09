@@ -73,7 +73,7 @@ def test_negative_oracle_is_zero():
 
 
 @pytest.mark.parametrize("category", ["complete", "partial", "negative"])
-def test_compact_local_oracle_without_legacy_decoder(category, monkeypatch):
+def test_compact_local_oracle(category):
     import torch
 
     metadata = observation(category)
@@ -81,13 +81,6 @@ def test_compact_local_oracle_without_legacy_decoder(category, monkeypatch):
     # Deliberately strong unknown-pixel responses must not enter projections.
     fields[:, ~known] = 1.0
 
-    def forbidden(*args, **kwargs):
-        raise AssertionError("compact evaluation must not invoke legacy recognition")
-
-    from grid_geometry.recognition import decoder, validation
-
-    monkeypatch.setattr(decoder, "decode_phase", forbidden)
-    monkeypatch.setattr(validation, "validate_phase", forbidden)
     record = evaluate.compact_local_record(
         metadata, torch.from_numpy(fields[None]), torch.from_numpy(known),
     )

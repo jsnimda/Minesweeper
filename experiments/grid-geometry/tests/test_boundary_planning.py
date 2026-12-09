@@ -1,5 +1,4 @@
 """Initial boundary-aware planning and preferred scale selection."""
-from types import SimpleNamespace
 
 import numpy as np
 from PIL import Image
@@ -93,20 +92,6 @@ def _search(monkeypatch, estimates, *, preferred=True):
         calls.append(canvas.shape)
         return np.zeros((9, *canvas.shape[:2]), dtype=np.float32)
 
-    def handoff(tile, fields, **kwargs):
-        estimate = estimates[len(calls) - 1]
-        hypothesis = None
-        if estimate is not None:
-            hypothesis = SimpleNamespace(
-                x=SimpleNamespace(origin=3.25, pitch=estimate[0]),
-                y=SimpleNamespace(origin=4.75, pitch=estimate[1]),
-            )
-        return SimpleNamespace(
-            known_box=known_rectangle(tile.known_mask),
-            hypothesis=hypothesis,
-            local_valid=hypothesis is not None,
-        )
-
     def phase_handoff(tile, fields, **kwargs):
         estimate = estimates[len(calls) - 1]
         lattice = None
@@ -115,10 +100,10 @@ def _search(monkeypatch, estimates, *, preferred=True):
             origin = tile.input_to_screen((3.25, 4.75))
             lattice = adaptive_search.SourceLattice(*origin, *pitch)
         return adaptive_search.PreliminaryPhaseObservation(
-            lattice, known_rectangle(tile.known_mask), None, fields, None,
+            lattice, known_rectangle(tile.known_mask), fields.phase, None, None,
+            compact_prediction=fields,
         )
 
-    monkeypatch.setattr(adaptive_search, "observation_from_prepared", handoff)
     monkeypatch.setattr(adaptive_search, "_phase_observation", phase_handoff)
     search = search_boundary_lattice if preferred else adaptive_search.search_lattice
     result = search(
@@ -160,7 +145,7 @@ def test_preferred_scale_and_fallback(monkeypatch, estimates, selected):
         assert len(calls) == len(estimates)
 
 
-def test_legacy_search_still_stops_at_first_valid_trial(monkeypatch):
+def test_search_without_preference_stops_at_first_valid_trial(monkeypatch):
     result, calls = _search(monkeypatch, [(48.0, 50.0), (24.0, 25.0)], preferred=False)
     assert result.selected_scale == 1.0
     assert len(calls) == 1
@@ -174,7 +159,7 @@ def test_no_valid_scale(monkeypatch):
     assert len(calls) == 2
 
 
-def test_phase_only_search_uses_actual_scale_and_ignores_local_extent(monkeypatch):
+def test_compact_search_uses_actual_scale_and_ignores_local_extent():
     # Odd requested dimensions yield distinct actual scales, not nominal .5.
     # A missing occupancy row band interrupts the local rectangle without
     # destroying its periodic phase evidence.
@@ -194,10 +179,6 @@ def test_phase_only_search_uses_actual_scale_and_ignores_local_extent(monkeypatc
         fields[4, 40:60] = 0
         return fields, canvas.copy()
 
-    def unexpected(*args, **kwargs):
-        pytest.fail("preliminary search must not decode or validate a local rectangle")
-
-    monkeypatch.setattr(adaptive_search, "observation_from_prepared", unexpected)
     result = search_boundary_lattice(Image.new("RGB", (200, 200)), box, 0, predict, settings)
     assert result.termination == "accepted"
     trial = result.selected_trial
@@ -209,7 +190,8 @@ def test_phase_only_search_uses_actual_scale_and_ignores_local_extent(monkeypatc
     assert periodic_distance(result.lattice.origin_x, origin[0], pitch[0]) < .5
     assert periodic_distance(result.lattice.origin_y, origin[1], pitch[1]) < .5
     observation = trial.observation
-    assert observation.full_fields.shape == (9, 144, 144)
+    assert observation.full_fields is None
+    assert observation.compact_prediction.phase is observation.phase
     np.testing.assert_array_equal(observation.input_array, np.asarray(trial.prepared.image))
     x0, y0, x1, y1 = trial.known_box
     assert not observation.phase.x_support[:x0].any()
@@ -223,7 +205,7 @@ def test_phase_only_search_uses_actual_scale_and_ignores_local_extent(monkeypatc
     ((0, 0, 100, 100), "insufficient_or_ambiguous_phase_evidence"),
     ((120, 120, 220, 220), "empty known rectangle"),
 ])
-def test_phase_only_search_rejects_missing_evidence(box, reason):
+def test_compact_search_rejects_missing_evidence(box, reason):
     result = search_boundary_lattice(
         Image.new("RGB", (100, 100)), box, 0,
         lambda canvas: np.zeros((9, *canvas.shape[:2]), dtype=np.float32),

@@ -1,11 +1,10 @@
-"""Decode one axis-aligned board from activated phase and occupancy fields.
+"""Frequency estimation and activated phase-field input utilities.
 
 All coordinates are continuous image coordinates; pixel centers are half integer.
 The estimates and thresholds are experimental and are not calibrated probabilities.
 """
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import math
-from time import perf_counter
 
 import numpy as np
 
@@ -50,57 +49,6 @@ class DecoderSettings:
                 and type(self.joint_limit) is int and 1 <= self.joint_limit <= 16
                 and self.refinement in ("search", "interpolated")):
             raise ValueError("invalid decoder settings")
-
-
-@dataclass(frozen=True)
-class AxisExtent:
-    """Lattice-aligned local extent, plus independent termination evidence.
-
-    ``origin`` and ``end`` are equivalent boundaries, and can lie outside the
-    image. Visible coordinates are occupancy crossings, not lattice lines.
-    Censored sides do not establish a physical board termination.
-    """
-    origin: float
-    pitch: float
-    count: int
-    visible_start: float | None
-    visible_end: float | None
-    start_censored: bool
-    end_censored: bool
-
-    @property
-    def end(self):
-        return self.origin + self.count * self.pitch
-
-
-@dataclass(frozen=True)
-class GridHypothesis:
-    x: AxisExtent
-    y: AxisExtent
-    x_evidence: FrequencyCandidate
-    y_evidence: FrequencyCandidate
-    square_preference: float
-    prior_contribution: float
-    score: float
-
-    @property
-    def columns(self):
-        return self.x.count
-
-    @property
-    def rows(self):
-        return self.y.count
-
-
-@dataclass(frozen=True)
-class DecodeResult:
-    status: str
-    hypotheses: tuple[GridHypothesis, ...]
-    signals: dict = field(default_factory=dict)
-    frequency_candidates: dict = field(default_factory=dict)
-    occupancy_profiles: dict = field(default_factory=dict)
-    timings_ms: dict = field(default_factory=dict)
-    reasons: tuple[str, ...] = ()
 
 
 def _fields(fields):
@@ -212,115 +160,3 @@ def frequency_candidates(signal, support, *, min_pitch=6., max_pitch=64., limit=
         signal, support, proposals[0], proposals[1], min_pitch, max_pitch,
         interpolated=proposals[2] if len(proposals) == 3 else None,
     )
-
-
-def _occupancy_profiles(occupancy, threshold):
-    # Restrict the orthogonal mean to rows/columns containing evidence, avoiding
-    # dilution by large surrounding margins. Multiple components remain ambiguous.
-    active_rows = np.max(occupancy, axis=1) >= threshold
-    active_columns = np.max(occupancy, axis=0) >= threshold
-    if not active_rows.any() or not active_columns.any():
-        return None
-    return occupancy[active_rows].mean(axis=0), occupancy[:, active_columns].mean(axis=1)
-
-
-def _crossing(a, b, threshold):
-    return 0.5 if a == b else float(np.clip((threshold - a) / (b - a), 0, 1))
-
-
-def _profile_extent(profile, threshold):
-    active = np.flatnonzero(profile >= threshold)
-    if not active.size:
-        return None
-    first, last = int(active[0]), int(active[-1])
-    start_censored, end_censored = first == 0, last == len(profile) - 1
-    start = None if start_censored else first - .5 + _crossing(profile[first - 1], profile[first], threshold)
-    end = None if end_censored else last + .5 + _crossing(profile[last], profile[last + 1], threshold)
-    gaps = bool(np.any(profile[first:last + 1] < threshold))
-    return start, end, start_censored, end_censored, gaps
-
-
-def _axis_extent(candidate, profile_extent, length):
-    start, end, start_censored, end_censored, _ = profile_extent
-    pitch, phase = candidate.pitch, candidate.origin_mod_pitch
-    # Snap occupancy crossings for observed terminations and image edges for
-    # censored sides. Exact half-cell ties choose the greater lattice index.
-    # Do not clamp: the closest line can be outside the observed image.
-    first = math.floor(((0 if start_censored else start) - phase) / pitch + .5)
-    last = math.floor(((length if end_censored else end) - phase) / pitch + .5)
-    if last <= first:
-        return None
-    return AxisExtent(phase + first * pitch, pitch, last - first, start, end, start_censored, end_censored)
-
-
-def decode_phase(fields, settings: DecoderSettings = DecoderSettings()):
-    """Decode the known image rectangle, excluding any inference padding.
-
-    Callers with padded inputs must crop to the known rectangle first and
-    translate the resulting coordinates back if needed.
-    """
-    return _decode_phase_validated(_fields(fields), settings)
-
-
-def _decode_phase_validated(values, settings):
-    started = perf_counter()
-    timings = {}
-    x_signal, x_support = _directional_signal(values, "x", settings.occupancy_threshold)
-    y_signal, y_support = _directional_signal(values, "y", settings.occupancy_threshold)
-    profiles = _occupancy_profiles(values[4], settings.occupancy_threshold)
-    now = perf_counter(); timings['signal_extraction'] = (now - started) * 1000
-    signals = {"x": x_signal, "y": y_signal, "x_support": x_support, "y_support": y_support}
-    profile_map = {} if profiles is None else {"x": profiles[0], "y": profiles[1]}
-    if profiles is None or not x_support.any() or not y_support.any():
-        timings['total'] = (perf_counter() - started) * 1000
-        return DecodeResult("insufficient_evidence", (), signals, {}, profile_map, timings, ("no occupancy or phase support",))
-    proposal_data = [
-        _proposals(
-            signal, support, settings.min_pitch, settings.max_pitch, settings.frequency_limit,
-            interpolate=settings.refinement == "interpolated",
-        )
-        for signal, support in ((x_signal, x_support), (y_signal, y_support))
-    ]
-    next_time = perf_counter(); timings['frequency_proposals'] = (next_time - now) * 1000; now = next_time
-    candidates = [
-        _refine(
-            signal, support, proposal[0], proposal[1], settings.min_pitch, settings.max_pitch,
-            interpolated=proposal[2] if len(proposal) == 3 else None,
-        )
-        for (signal, support), proposal in zip(((x_signal, x_support), (y_signal, y_support)), proposal_data)
-    ]
-    next_time = perf_counter(); timings['pitch_refinement'] = (next_time - now) * 1000; now = next_time
-    candidate_map = {"x": tuple(candidates[0]), "y": tuple(candidates[1])}
-    valid = [[c for c in axis if c.magnitude >= settings.min_magnitude and c.coherence >= settings.min_coherence] for axis in candidates]
-    joint = []
-    for x in valid[0]:
-        for y in valid[1]:
-            ratio = math.log((x.pitch / settings.scale_x) / (y.pitch / settings.scale_y))
-            preference = math.exp(-(ratio * ratio) / (2 * settings.square_tau ** 2))
-            prior = settings.square_weight * preference
-            score = (x.coherence + y.coherence) / 2 + prior
-            joint.append((score, x, y, preference, prior))
-    joint.sort(key=lambda item: item[0], reverse=True)
-    joint = joint[:settings.joint_limit]
-    next_time = perf_counter(); timings['joint_candidates'] = (next_time - now) * 1000; now = next_time
-    extents = [_profile_extent(profile, settings.occupancy_threshold) for profile in profiles]
-    hypotheses = []
-    if all(extent is not None for extent in extents):
-        for score, x, y, preference, prior in joint:
-            x_extent = _axis_extent(x, extents[0], values.shape[2])
-            y_extent = _axis_extent(y, extents[1], values.shape[1])
-            if x_extent is not None and y_extent is not None:
-                hypotheses.append(GridHypothesis(x_extent, y_extent, x, y, preference, prior, score))
-    timings['extent_estimation'] = (perf_counter() - now) * 1000
-    reasons = []
-    if any(extent is not None and extent[4] for extent in extents):
-        reasons.append("disconnected occupancy profile")
-    if any(extent is not None and (extent[2] or extent[3]) for extent in extents):
-        reasons.append("image boundary censors termination")
-    if len(hypotheses) > 1 and hypotheses[0].score - hypotheses[1].score < settings.ambiguity_margin:
-        reasons.append("competing frequency hypotheses")
-    # Censoring describes extent, not frequency ambiguity.
-    ambiguous = any(reason != "image boundary censors termination" for reason in reasons)
-    status = "insufficient_evidence" if not hypotheses else ("ambiguous" if ambiguous else "fitted")
-    timings['total'] = (perf_counter() - started) * 1000
-    return DecodeResult(status, tuple(hypotheses), signals, candidate_map, profile_map, timings, tuple(reasons))

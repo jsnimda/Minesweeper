@@ -5,7 +5,7 @@ import pytest
 
 from grid_geometry.recognition.observation_planning import prepare_observations
 from grid_geometry.recognition.tile_layout import adaptive_tile_starts, tile_starts
-from grid_geometry.recognition.tiles import TileObservation
+from grid_geometry.recognition.phase_evidence import compact_from_fields
 from grid_geometry.preprocessing import preprocess_image
 
 
@@ -78,12 +78,12 @@ def test_scaling_and_round_trip(scale):
 def test_unknown_pixels_cannot_vote():
     plan = prepare_observations(Image.new('RGB', (10, 10)), (-2, 0, 10, 10), tile_size=(16, 16))
     tile = plan.tiles[0]
-    fields = np.ones((9, 10, 12), dtype=float)
-    observation = TileObservation(tile.box, None, False, fields=fields, known_mask=tile.tile_known_mask)
-    assert not observation.local_valid
+    fields = np.ones((9, 16, 16), dtype=np.float32)
+    prediction = compact_from_fields(fields, tile.known_mask)
     assert not tile.known_mask[:, :2].any()
-    with pytest.raises(ValueError, match='fully observed'):
-        TileObservation(tile.box, None, True, fields=fields, known_mask=tile.tile_known_mask)
+    assert not prediction.phase.x_support[:2].any()
+    assert not prediction.phase.x_support[12:].any()
+    assert not prediction.phase.y_support[10:].any()
 
 
 @pytest.mark.parametrize('scale', [0, -1, 1.01, float('nan'), True])
@@ -112,39 +112,23 @@ def test_fully_offscreen_and_invalid_crop():
             prepare_observations(image, box)
 
 
-def test_known_rectangle_handoff_and_coverage(monkeypatch):
-    from types import SimpleNamespace
-    from grid_geometry.recognition import tiles
-    from grid_geometry.recognition.observation_planning import observation_from_prepared
-    from grid_geometry.recognition.decoder import AxisExtent, FrequencyCandidate, GridHypothesis
-    from grid_geometry.dataset.targets import PhaseGeometry, phase_targets
+def test_known_rectangle_and_coverage():
+    from grid_geometry.recognition.observation_planning import known_rectangle
 
-    plan = prepare_observations(Image.new('RGB', (96, 96)), (-7, -9, 110, 110), tile_size=(128, 128))
-    tile = plan.tiles[0]
-    fields = np.zeros((9, 128, 128), dtype=np.float32)
-    fields[:, 9:105, 7:103] = phase_targets((96, 96), PhaseGeometry(-12, -12, 12, 12, (-12, -12, 108, 108)))[0]
-    axis = AxisExtent(-12, 12, 10, None, None, True, True)
-    evidence = FrequencyCandidate(12, 0, 1, 1)
-    hypothesis = GridHypothesis(axis, axis, evidence, evidence, 1, 0, 1)
-    monkeypatch.setattr(tiles, 'decode_phase', lambda f: SimpleNamespace(hypotheses=[hypothesis], status='fitted', reasons=()))
-    observation = observation_from_prepared(tile, fields)
-    assert observation.box == (7, 9, 103, 105)
-    assert observation.known_box == (7, 9, 103, 105)
-    assert observation.local_valid
-    assert observation.hypothesis.x.start_censored and observation.hypothesis.x.end_censored
-    assert observation.full_fields is fields and observation.input_array.shape == (128, 128, 3)
-    np.testing.assert_allclose(tile.input_to_screen(observation.known_box), (0, 0, 96, 96))
+    tile = prepare_observations(Image.new('RGB', (96, 96)), (-7, -9, 110, 110), tile_size=(128, 128)).tiles[0]
+    box = known_rectangle(tile.known_mask)
+    assert box == (7, 9, 103, 105)
+    np.testing.assert_allclose(tile.input_to_screen(box), (0, 0, 96, 96))
 
 
-def test_handoff_empty_small_and_downsampled():
-    from grid_geometry.recognition.observation_planning import observation_from_prepared, known_rectangle
+def test_known_rectangle_empty_small_and_downsampled():
+    from grid_geometry.recognition.observation_planning import known_rectangle
+
     image = Image.new('RGB', (10, 10))
     tile = prepare_observations(image, (20, 20, 30, 30), tile_size=(16, 16)).tiles[0]
-    empty = observation_from_prepared(tile, np.zeros((9, 16, 16)))
-    assert empty.fields is None and not empty.local_valid and empty.full_fields is not None
+    assert known_rectangle(tile.known_mask) is None
     tile = prepare_observations(image, (9, 0, 12, 5), tile_size=(16, 16)).tiles[0]
-    tiny = observation_from_prepared(tile, np.zeros((9, 16, 16)))
-    assert tiny.box == (0, 0, 1, 5) and not tiny.local_valid and tiny.decoding is None
+    assert known_rectangle(tile.known_mask) == (0, 0, 1, 5)
     tile = prepare_observations(Image.new('RGB', (80, 40)), (-8, 0, 72, 40), scale=.5, tile_size=(64, 32)).tiles[0]
     assert known_rectangle(tile.known_mask) == (5, 0, 40, 20)
     with pytest.raises(ValueError):
