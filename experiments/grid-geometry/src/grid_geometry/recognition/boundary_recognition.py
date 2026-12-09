@@ -234,6 +234,7 @@ def recognize_boundary_adaptive(
         scale=search.selected_scale,
         input_representation=input_representation,
         predict_batch=predict_final_batch,
+        reference_pitch=(search.lattice.pitch_x, search.lattice.pitch_y),
     )
     observation_ms = (perf_counter() - start) * 1000
     start = perf_counter()

@@ -106,6 +106,7 @@ def _boundary_record(consensus, metadata):
             "disagreement": None if vote is None else vote.disagreement,
             "agreement_fraction": None if vote is None else vote.agreement_fraction,
             "failed_chains": 0 if vote is None else vote.failed_chains,
+            "skipped_chains": 0 if vote is None else vote.skipped_chains,
             "duplicate_votes": 0 if vote is None else vote.duplicate_votes,
             "votes": [] if vote is None else [asdict(item) for item in vote.votes],
         }

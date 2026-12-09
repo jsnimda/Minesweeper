@@ -1,10 +1,11 @@
-"""Bounded directional searches from a boundary-aware initial tile plan.
+"""Collective directional searches from a boundary-aware initial tile plan.
 
-Search only expected sides. Each initial tile/side chain contributes at most
-one recovered measurement, and retries never create new search chains. Keep
-all unique observations for later lattice consensus and coverage accounting.
+Move each expected side's entire row or column together. Each initial
+tile/side chain contributes at most one recovered measurement. Batch unique
+retry observations across active sides and retain their spatial evidence.
 """
-from dataclasses import dataclass, replace
+from collections import Counter
+from dataclasses import dataclass, field, replace
 import math
 from numbers import Real
 
@@ -13,12 +14,13 @@ from PIL import Image
 
 from .boundary_planning import BoundaryTilePlan
 from .boundary_snap import BoundaryPeak, extract_boundary_peak
-from .decoder import _fields
+from .decoder import DecoderSettings, _fields
 from .observation_planning import PreparedTile, known_rectangle, prepare_observations
 
 
 CLOSE_EDGE = 0.10
-SEARCH_STRIDE = 0.50
+SEARCH_STRIDE = 0.70
+GROUP_AGREEMENT_PITCH_FRACTION = 0.25
 MAX_SEARCH_MOVEMENTS = 3
 
 _SIDES = ("left", "right", "top", "bottom")
@@ -42,7 +44,8 @@ class BoundarySearchObservation:
 class BoundarySearchAttempt:
     observation_index: int
     peak: BoundaryPeak | None
-    movement: str | None  # Requested movement; may be blocked by a search limit.
+    movement: str | None  # Individual requested movement.
+    group_movement: str | None = None  # Actual scheduled group movement.
 
 
 @dataclass(frozen=True)
@@ -169,10 +172,6 @@ def _infer_observations(tiles, predict, input_representation, predict_batch=None
     )
 
 
-def _infer_observation(tile, predict, input_representation):
-    return _infer_observations((tile,), predict, input_representation)[0]
-
-
 def extend_boundary_observations(
     search, tiles, predict, *, input_representation=None, predict_batch=None,
 ):
@@ -206,6 +205,63 @@ def extend_boundary_observations(
     )
 
 
+@dataclass
+class _ChainState:
+    initial_index: int
+    side: str
+    attempts: list[BoundarySearchAttempt] = field(default_factory=list)
+    source_position: float | None = None
+    status: str = "ambiguous_occupancy"
+
+    def finish(self):
+        return BoundarySearchChain(
+            initial_index=self.initial_index,
+            side=self.side,
+            attempts=tuple(self.attempts),
+            status=self.status,
+            source_position=self.source_position,
+        )
+
+
+@dataclass
+class _GroupState:
+    side: str
+    members: list[_ChainState]
+    indices: tuple[int, ...]
+    visited: set[tuple]
+    active: bool = True
+
+
+def _agreeing_majority(group, tolerance):
+    """Count unique initial tiles and distinct recovered observations only.
+
+    A strict majority must fit inside one physical-position interval. Keep
+    every actual recovered vote, including outliers, for final lattice snapping.
+    """
+    required = len({member.initial_index for member in group.members}) // 2 + 1
+    recovered = {
+        member.attempts[-1].observation_index: member.source_position
+        for member in group.members if member.source_position is not None
+    }
+    positions = sorted(recovered.values())
+    return any(
+        positions[i + required - 1] - positions[i] <= tolerance
+        for i in range(len(positions) - required + 1)
+    )
+
+
+def _group_movement(group):
+    # Unresolved members without usable evidence abstain, but are included in
+    # the denominator. Duplicate observation identities cannot outvote others.
+    requests = {
+        member.attempts[-1].observation_index: member.attempts[-1].movement
+        for member in group.members if member.source_position is None
+    }
+    counts = Counter(direction for direction in requests.values() if direction is not None)
+    movement, count = max(counts.items(), key=lambda item: item[1], default=(None, 0))
+    return movement if count * 2 > len(requests) else None
+
+
 def search_boundaries(
     image,
     plan: BoundaryTilePlan,
@@ -214,24 +270,24 @@ def search_boundaries(
     scale: float,
     input_representation=None,
     predict_batch=None,
+    reference_pitch=None,
 ) -> BoundarySearchResult:
-    """Infer initial tiles, then search each expected side independently.
+    """Search the four expected sides collectively, batching by iteration.
 
-    ``predict`` follows the existing adaptive predictor contract: RGB HWC
-    uint8 canvas -> nine activated fields, or (fields, input_array). No YOLO
-    coordinates or ground truth are needed. Retries use the original image
-    at the selected nominal scale, retaining their individual actual transforms
-    and masks. Do not infer empty tiles. Reuse geometric tile identities
-    with identical known support within this invocation (assuming a
-    deterministic predictor). Optional ``predict_batch`` receives ordered
-    RGB canvases for initial tiles; directed retries remain sequential.
+    ``predict`` accepts RGB HWC uint8 and returns nine activated fields or
+    (fields, input_array). ``predict_batch`` accepts ordered RGB canvases.
+    Each side moves its entire initial row/column by 70% of the canvas at
+    most three times. Unclipped retries preserve black padding and known
+    masks. Unique geometries share a prediction across all sides and rounds.
 
-    A chain permits at most three half-observation movements in total, even
-    if its direction changes. A recovered peak lies within the central 80%
-    of the canvas; it is a measurement, not a confirmed physical termination.
-    Near-edge attempts are retained but do not cast additional votes. The
-    caller must still deduplicate terminal observation/side pairs across
-    chains, establish lattice consensus, and validate rectangle coverage.
+    A strict majority of distinct initial tiles with agreeing central peaks
+    stops a side. Agreement uses a quarter of the preliminary source pitch
+    (or the minimum supported working pitch converted to source units for
+    standalone callers). Otherwise a strict majority of unresolved distinct
+    observations must request the same direction. No direction is forced on
+    ties. Recovered measurements are frozen, not counted again on later
+    shifts; unresolved members of a resolved group do not invent votes.
+    Final snapping, disagreement and coverage validation remain unchanged.
     """
     if not isinstance(image, Image.Image) or image.mode != "RGB":
         raise ValueError("image must be an RGB PIL image")
@@ -247,55 +303,66 @@ def search_boundaries(
         if any(side not in _SIDES for side in sides) or len(set(sides)) != len(sides):
             raise ValueError("invalid expected sides")
 
+    if reference_pitch is None:
+        reference_pitch = (DecoderSettings().min_pitch / scale,) * 2
+    if (len(reference_pitch) != 2
+            or any(not math.isfinite(pitch) or pitch <= 0 for pitch in reference_pitch)):
+        raise ValueError("reference pitch must contain two positive finite values")
+
     observations = []
     cache = {}
     peak_cache = {}
     model_calls = reused = 0
 
-    def observe(tile):
+    def observe_batch(requested):
         nonlocal model_calls, reused
-        key = _key(tile)
-        if key in cache:
-            reused += 1
-            return cache[key]
-        observation = _infer_observation(tile, predict, input_representation)
-        model_calls += int(observation.full_fields is not None)
-        index = len(observations)
-        observations.append(observation)
-        cache[key] = index
-        return index
+        indices = []
+        pending = []
+        for tile in requested:
+            key = _key(tile)
+            if key in cache:
+                reused += 1
+            else:
+                cache[key] = len(observations) + len(pending)
+                pending.append(tile)
+            indices.append(cache[key])
+        inferred = _infer_observations(pending, predict, input_representation, predict_batch)
+        observations.extend(inferred)
+        model_calls += sum(observation.full_fields is not None for observation in inferred)
+        return tuple(indices)
 
-    # Reserve stable indices before batched inference; duplicates and empty
-    # canvases never consume an additional model input.
-    initial_indices = []
-    pending = []
-    for tile in tiles:
-        key = _key(tile)
-        if key in cache:
-            reused += 1
-        else:
-            cache[key] = len(pending)
-            pending.append(tile)
-        initial_indices.append(cache[key])
-    observations.extend(_infer_observations(pending, predict, input_representation, predict_batch))
-    initial_indices = tuple(initial_indices)
-    model_calls = sum(observation.full_fields is not None for observation in observations)
+    initial_indices = observe_batch(tiles)
     initial_model_calls = model_calls
-    chains = []
-    for initial_index, sides in zip(initial_indices, plan.expected_sides):
-        for side in sides:
-            index = initial_index
-            visited = {index}
-            attempts = []
-            source_position = None
-            for step in range(MAX_SEARCH_MOVEMENTS + 1):
+    chains = [
+        _ChainState(initial_index, side)
+        for initial_index, sides in zip(initial_indices, plan.expected_sides)
+        for side in sides
+    ]
+    groups = []
+    for side in _SIDES:
+        members = [chain for chain in chains if chain.side == side]
+        if members:
+            indices = tuple(member.initial_index for member in members)
+            groups.append(_GroupState(side, members, indices, {indices}))
+
+    for step in range(MAX_SEARCH_MOVEMENTS + 1):
+        pending_groups = []
+        requested = []
+        for group in groups:
+            if not group.active:
+                continue
+            side = group.side
+            axis = _axis(side)
+            for member, index in zip(group.members, group.indices):
+                if member.source_position is not None:
+                    continue
                 observation = observations[index]
                 tile = observation.prepared
                 fields = observation.full_fields
                 if fields is None:
-                    attempts.append(BoundarySearchAttempt(index, None, None))
-                    status = "no_known_pixels"
-                    break
+                    member.attempts.append(BoundarySearchAttempt(index, None, None))
+                    member.status = "no_known_pixels"
+                    continue
                 peak_key = (index, side)
                 if peak_key not in peak_cache:
                     peak_cache[peak_key] = extract_boundary_peak(
@@ -305,52 +372,76 @@ def search_boundaries(
                     )
                 peak = peak_cache[peak_key]
                 movement = _next_movement(side, peak, fields[4], tile.known_mask)
-                attempts.append(BoundarySearchAttempt(index, peak, movement))
-                if movement is None:
-                    if peak is None:
-                        status = "ambiguous_occupancy"
-                    else:
-                        axis = _axis(side)
-                        point = (peak.physical_position, 0) if axis == 0 else (0, peak.physical_position)
-                        source_position = float(tile.input_to_screen(point)[axis])
-                        status = "recovered"
-                    break
-                if step == MAX_SEARCH_MOVEMENTS:
-                    status = "movement_limit"
-                    break
-                box = _shifted_box(tile, movement, scale)
+                member.attempts.append(BoundarySearchAttempt(index, peak, movement))
+                member.status = "ambiguous_occupancy"
+                if movement is None and peak is not None:
+                    point = (peak.physical_position, 0) if axis == 0 else (0, peak.physical_position)
+                    member.source_position = float(tile.input_to_screen(point)[axis])
+                    member.status = "recovered"
+
+            unresolved = [member for member in group.members if member.source_position is None]
+            if not unresolved:
+                group.active = False
+                continue
+            tolerance = GROUP_AGREEMENT_PITCH_FRACTION * reference_pitch[axis]
+            if _agreeing_majority(group, tolerance):
+                for member in unresolved:
+                    member.status = "group_resolved"
+                group.active = False
+                continue
+            movement = _group_movement(group)
+            if movement is None:
+                for member in unresolved:
+                    if member.attempts[-1].movement is not None:
+                        member.status = "conflicting_movement"
+                group.active = False
+                continue
+            if step == MAX_SEARCH_MOVEMENTS:
+                for member in unresolved:
+                    member.status = "movement_limit"
+                group.active = False
+                continue
+
+            candidates = []
+            for index in group.indices:
+                tile = observations[index].prepared
                 retry = prepare_observations(
                     image,
-                    box,
+                    _shifted_box(tile, movement, scale),
                     scale=scale,
                     tile_size=tile.image.size,
                     overlap=0,
                 )
                 if retry.layout != (1, 1):
                     raise RuntimeError("boundary retry exceeded model input")
-                candidate = retry.tiles[0]
-                # Reframing existing pixels can improve a near-edge peak.
-                # Keep the regular stride and black padding; stop only when
-                # there is no known screenshot evidence left.
-                if not candidate.known_mask.any():
-                    status = "no_known_pixels"
-                    break
-                previous_index = cache.get(_key(candidate))
-                if previous_index in visited:
-                    status = "repeated_observation"
-                    break
-                index = observe(candidate)
-                visited.add(index)
-            chains.append(BoundarySearchChain(
-                initial_index=initial_index,
-                side=side,
-                attempts=tuple(attempts),
-                status=status,
-                source_position=source_position,
-            ))
+                candidates.append(retry.tiles[0])
+            if not any(candidate.known_mask.any() for candidate in candidates):
+                for member in unresolved:
+                    member.status = "no_known_pixels"
+                group.active = False
+                continue
+            previous = tuple(cache.get(_key(candidate)) for candidate in candidates)
+            if previous in group.visited:
+                for member in unresolved:
+                    member.status = "repeated_observation"
+                group.active = False
+                continue
+            for member in unresolved:
+                member.attempts[-1] = replace(member.attempts[-1], group_movement=movement)
+            pending_groups.append((group, len(requested), len(candidates)))
+            requested.extend(candidates)
+        if not pending_groups:
+            break
+        # All sides choose movements using the preceding round's predictions.
+        # Reserve unique identities before invoking the shared batched predictor.
+        indices = observe_batch(requested)
+        for group, start, count in pending_groups:
+            group.indices = indices[start:start + count]
+            group.visited.add(group.indices)
+
     return BoundarySearchResult(
         observations=tuple(observations),
-        chains=tuple(chains),
+        chains=tuple(chain.finish() for chain in chains),
         initial_indices=initial_indices,
         model_calls=model_calls,
         additional_model_calls=model_calls - initial_model_calls,

@@ -33,6 +33,7 @@ class SideConsensus:
     disagreement: int | None
     failed_chains: int
     duplicate_votes: int
+    skipped_chains: int = 0
 
     @property
     def lattice_index(self):
@@ -98,7 +99,7 @@ class BoundaryConsensusResult:
         return None if total is None else total / self.vote_count
 
 
-def _side_consensus(side, votes, failed, duplicates):
+def _side_consensus(side, votes, failed, duplicates, skipped):
     votes = tuple(votes)
     counts = Counter(v.snapped.lattice_index for v in votes)
     maximum = max(counts.values(), default=0)
@@ -119,6 +120,7 @@ def _side_consensus(side, votes, failed, duplicates):
         disagreement=disagreement,
         failed_chains=failed,
         duplicate_votes=duplicates,
+        skipped_chains=skipped,
     )
 
 
@@ -131,7 +133,8 @@ def reconstruct_boundary_consensus(
     The caller supplies a shared lattice in *source* coordinates, not a
     crop-relative or tile-input lattice. Search chains already store their
     terminal physical position in that coordinate system. Count each unique
-    terminal (observation index, side) once; retain failed chain counts and
+    terminal (observation index, side) once; retain failed and early-stopped
+    chain counts separately, and
     all distinct successful votes, including outliers. Never use earlier
     attempts or invent votes for missing boundaries. No vote is filtered on
     the basis of whether its tile contributed a local lattice inlier.
@@ -158,12 +161,16 @@ def reconstruct_boundary_consensus(
     votes = {side: {} for side in _SIDES}
     failed = dict.fromkeys(_SIDES, 0)
     duplicates = dict.fromkeys(_SIDES, 0)
+    skipped = dict.fromkeys(_SIDES, 0)
     for chain in search.chains:
         side = chain.side
         if side not in votes:
             raise ValueError("invalid search side")
         if not chain.recovered:
-            failed[side] += 1
+            if chain.status == "group_resolved":
+                skipped[side] += 1
+            else:
+                failed[side] += 1
             continue
         if not chain.attempts or chain.source_position is None:
             raise ValueError("recovered chain must contain a terminal measurement")
@@ -187,7 +194,7 @@ def reconstruct_boundary_consensus(
         votes[side][observation_index] = BoundaryVote(observation_index, snapped)
 
     sides = {
-        side: _side_consensus(side, votes[side].values(), failed[side], duplicates[side])
+        side: _side_consensus(side, votes[side].values(), failed[side], duplicates[side], skipped[side])
         for side in _SIDES
     }
     reasons = tuple(f"{s.status}_{s.side}_boundary" for s in sides.values() if s.status != "resolved")

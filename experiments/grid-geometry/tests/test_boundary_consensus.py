@@ -125,6 +125,20 @@ def test_failed_chains_never_vote_even_with_earlier_peaks():
     assert result.total_disagreement is None
 
 
+def test_group_resolved_chains_are_skipped_not_failed_or_voted():
+    search = _result(COMPLETE + (("left", None, 1), ("left", None, 2)))
+    skipped = replace(search.chains[-1], status="group_resolved")
+    result = reconstruct_boundary_consensus(
+        replace(search, chains=search.chains[:-1] + (skipped,)),
+        LATTICE,
+    )
+    left = result.sides["left"]
+    assert left.skipped_chains == 1
+    assert left.failed_chains == 1
+    assert left.vote_count == 1
+    assert result.rectangle is not None
+
+
 def test_earlier_successful_chain_attempt_is_not_an_extra_vote():
     search = _result(COMPLETE + (("left", 12.1, 1),))
     chain = replace(search.chains[-1], initial_index=0, attempts=(

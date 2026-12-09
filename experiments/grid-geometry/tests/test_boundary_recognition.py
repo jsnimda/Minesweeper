@@ -87,7 +87,7 @@ def test_multitile_outward_search_and_corner_coverage(monkeypatch, repair):
             lambda search, *args, **kwargs: search,
         )
     # The initial 15% margin cannot reach the true top or left boundary.
-    # Independent outward searches leave a corner hole in the fused raster.
+    # Outward side-group searches leave a corner hole in the fused raster.
     result = recognize_boundary_adaptive(
         _image(), (68, 76, 224, 208), 0, predict,
         search_settings=SETTINGS,
