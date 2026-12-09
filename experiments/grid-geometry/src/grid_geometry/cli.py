@@ -1,11 +1,11 @@
-"""Command-line access to geometry generation, training and evaluation."""
+"""Command-line access to geometry generation and training."""
 
 import argparse
 import json
 import os
 
 from .config import MODEL_NAMES, generation_preset, training_options
-from .paths import DATASETS_DIR, EVALUATIONS_DIR, PROJECT_ROOT, RUNS_DIR, _directory_name
+from .paths import DATASETS_DIR, PROJECT_ROOT, RUNS_DIR, _directory_name
 
 
 def nonnegative(value):
@@ -45,8 +45,8 @@ def model_parameters(value):
 
 def build_parser():
     parser = argparse.ArgumentParser(
-        description="Generate geometry datasets, train models and evaluate saved runs.",
-        epilog="Examples: grid-geometry generate --preset smoke; grid-geometry train --model PhaseGridUNetAxial; grid-geometry evaluate --checkpoint best",
+        description="Generate geometry datasets and train models.",
+        epilog="Examples: grid-geometry generate --preset smoke; grid-geometry train --model PhaseGridUNetAxial",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     generate = commands.add_parser("generate", help="Generate a synthetic geometry dataset")
@@ -72,15 +72,6 @@ def build_parser():
     train.add_argument("--seed", type=nonnegative, default=42)
     train.add_argument("--amp", action=argparse.BooleanOptionalAction, default=True)
 
-    evaluate = commands.add_parser("evaluate", help="Evaluate a saved geometry run")
-    evaluate.add_argument("--preset", choices=("smoke", "development"), default="smoke")
-    evaluate.add_argument("--run-name", type=directory_name, help="Run name (default: preset_dilated)")
-    evaluate.add_argument("--dataset-name", type=directory_name, help="Dataset name (default: preset)")
-    evaluate.add_argument("--checkpoint", choices=("best", "last"), default="best")
-    evaluate.add_argument("--evaluation-name", type=directory_name, help="Destination name (default: run_checkpoint_on_dataset)")
-    evaluate.add_argument("--device", choices=("auto", "cpu", "mps", "cuda"), default="auto")
-    evaluate.add_argument("--limit", type=positive, help="Maximum samples per evaluated split")
-    evaluate.add_argument("--seed", type=nonnegative, default=42)
     return parser
 
 
@@ -133,36 +124,11 @@ def run_train(args):
     print(f"Training artifacts: {destination}")
 
 
-def run_evaluate(args):
-    run_name = args.run_name or f"{args.preset}_dilated"
-    dataset_name = args.dataset_name or args.preset
-    evaluation_name = args.evaluation_name or f"{run_name}_{args.checkpoint}_on_{dataset_name}"
-    _directory_name(evaluation_name, "evaluation")
-    destination = EVALUATIONS_DIR / evaluation_name
-    require_new_destination(destination)
-    from .evaluation.runs import evaluate_run, load_evaluation_run
-
-    run = load_evaluation_run(RUNS_DIR, run_name, DATASETS_DIR / dataset_name, args.checkpoint)
-    splits = tuple(split for split in ("val", "test") if run.dataset_config[split] > 0)
-    print(f"Evaluating splits: {', '.join(splits)}; device={args.device}; limit per split={args.limit}; seed={args.seed}", flush=True)
-    evaluate_run(
-        run,
-        device=args.device,
-        limit=args.limit,
-        seed=args.seed,
-        evaluation_root=destination,
-        checkpoint_path=run.checkpoint_path,
-        splits=splits,
-        fresh=True,
-    )
-    print(f"Evaluation artifacts: {destination}")
-
-
 def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        {"generate": run_generate, "train": run_train, "evaluate": run_evaluate}[args.command](args)
+        {"generate": run_generate, "train": run_train}[args.command](args)
     except (ValueError, FileExistsError) as exc:
         parser.error(str(exc))
 

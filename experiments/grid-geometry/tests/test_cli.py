@@ -1,6 +1,5 @@
 """CLI presets, parsing and forwarding without executing workflows."""
 
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -29,16 +28,14 @@ def test_presets_are_independent():
 
 
 def test_defaults_and_parsing_does_not_execute_workflows():
-    with patch.object(cli, "run_generate") as generate, patch.object(cli, "run_train") as train, patch.object(cli, "run_evaluate") as evaluate:
+    with patch.object(cli, "run_generate") as generate, patch.object(cli, "run_train") as train:
         generation = parse("generate")
         training = parse("train")
-        evaluation = parse("evaluate")
+    assert (generation.command, training.command) == ("generate", "train")
     assert (generation.preset, generation.png_compression) == ("smoke", 1)
     assert (training.preset, training.model, training.device, training.amp) == ("smoke", "PhaseGridUNetDilated", "auto", True)
-    assert (evaluation.preset, evaluation.checkpoint, evaluation.limit, evaluation.seed) == ("smoke", "best", None, 42)
     generate.assert_not_called()
     train.assert_not_called()
-    evaluate.assert_not_called()
 
 
 @pytest.mark.parametrize("args", [
@@ -61,9 +58,6 @@ def test_defaults_and_parsing_does_not_execute_workflows():
     ("train", "--model-parameters", "{"),
     ("train", "--model-parameters", "[]"),
     ("train", "--device", "cuda:0"),
-    ("evaluate", "--device", "bad"),
-    ("evaluate", "--evaluation-name", ".."),
-    ("evaluate", "--limit", "0"),
 ])
 def test_invalid_arguments(args):
     with pytest.raises(SystemExit):
@@ -107,22 +101,15 @@ def test_training_forwarding_and_epoch_horizon(tmp_path, monkeypatch):
     assert config.call_args.args[3]["amp"] is True
 
 
-def test_evaluation_forwarding_test_only(tmp_path, monkeypatch):
-    monkeypatch.setattr(cli, "RUNS_DIR", tmp_path / "runs")
-    monkeypatch.setattr(cli, "DATASETS_DIR", tmp_path / "datasets")
-    monkeypatch.setattr(cli, "EVALUATIONS_DIR", tmp_path / "evaluations")
-    run = SimpleNamespace(dataset_config={"val": 0, "test": 10}, checkpoint_path=tmp_path / "last.pt")
-    args = parse("evaluate", "--run-name", "run", "--dataset-name", "data", "--checkpoint", "last", "--device", "cpu", "--limit", "3", "--seed", "9")
-    with patch("grid_geometry.evaluation.runs.load_evaluation_run", return_value=run) as load, patch("grid_geometry.evaluation.runs.evaluate_run") as evaluate:
-        cli.run_evaluate(args)
-    load.assert_called_once_with(tmp_path / "runs", "run", tmp_path / "datasets" / "data", "last")
-    evaluate.assert_called_once_with(run, device="cpu", limit=3, seed=9, evaluation_root=tmp_path / "evaluations" / "run_last_on_data", checkpoint_path=run.checkpoint_path, splits=("test",), fresh=True)
+
+def test_evaluate_is_not_a_unified_command():
+    with pytest.raises(SystemExit):
+        parse("evaluate")
 
 
 @pytest.mark.parametrize("command,attribute,name", [
     ("generate", "DATASETS_DIR", "smoke"),
     ("train", "RUNS_DIR", "smoke_dilated"),
-    ("evaluate", "EVALUATIONS_DIR", "smoke_dilated_best_on_smoke"),
 ])
 @pytest.mark.parametrize("kind", ["directory", "file", "dangling_symlink"])
 def test_existing_destinations_rejected(tmp_path, monkeypatch, command, attribute, name, kind):
@@ -135,4 +122,4 @@ def test_existing_destinations_rejected(tmp_path, monkeypatch, command, attribut
     else:
         destination.symlink_to(tmp_path / "missing")
     with pytest.raises(FileExistsError):
-        {"generate": cli.run_generate, "train": cli.run_train, "evaluate": cli.run_evaluate}[command](parse(command))
+        {"generate": cli.run_generate, "train": cli.run_train}[command](parse(command))
