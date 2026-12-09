@@ -54,8 +54,12 @@ def build_parser():
     generate.add_argument("--dataset-name", type=directory_name, help="Destination name (default: preset)")
     for split in ("train", "val", "test"):
         generate.add_argument(f"--{split}", type=nonnegative, help=f"Override {split} split count")
+    generate.add_argument("--global", dest="global_count", type=positive, help="Override global screenshot count")
+    generation_mode = generate.add_mutually_exclusive_group()
+    generation_mode.add_argument("--global-only", action="store_true", help="Generate only global screenshots for an existing dataset")
+    generation_mode.add_argument("--no-global", action="store_true", help="Generate only train, val and test observations")
     generate.add_argument("--seed", type=nonnegative, help="Override preset seed")
-    generate.add_argument("--workers", type=positive, default=os.process_cpu_count() or 1)
+    generate.add_argument("--workers", type=positive, default=os.process_cpu_count() or 1, help="Observation generation workers (global generation is sequential)")
     generate.add_argument("--png-compression", type=nonnegative, choices=range(10), default=1, metavar="0-9")
 
     train = commands.add_parser("train", help="Train a fresh geometry model")
@@ -82,18 +86,39 @@ def require_new_destination(path):
 
 def run_generate(args):
     destination = DATASETS_DIR / (args.dataset_name or args.preset)
-    require_new_destination(destination)
-    from .dataset.generator import generate_dataset
+    if args.global_only and any(getattr(args, split) is not None for split in ("train", "val", "test")):
+        raise ValueError("--global-only cannot be combined with --train, --val or --test")
+    if args.no_global and args.global_count is not None:
+        raise ValueError("--no-global cannot be combined with --global")
+    if args.global_only:
+        if not destination.is_dir():
+            raise ValueError(f"Global generation requires an existing observation dataset: {destination}")
+        require_new_destination(destination / "global")
+    else:
+        require_new_destination(destination)
+
     from .dataset.sampling_config import GenerationConfig
 
     options = generation_preset(args.preset)
+    global_count = options.pop("global")
+    if args.global_count is not None:
+        global_count = args.global_count
     for key in ("train", "val", "test", "seed"):
         if getattr(args, key) is not None:
             options[key] = getattr(args, key)
     config = GenerationConfig(**options, workers=args.workers, png_compression=args.png_compression)
-    print(f"Generating {args.preset}: {options}; workers={args.workers}; PNG compression={args.png_compression}", flush=True)
-    generate_dataset(destination, config)
-    print(f"Generated dataset: {destination}")
+    if not args.global_only:
+        from .dataset.generator import generate_dataset
+
+        print(f"Generating {args.preset}: {options}; workers={args.workers}; PNG compression={args.png_compression}", flush=True)
+        generate_dataset(destination, config)
+        print(f"Generated dataset: {destination}")
+    if not args.no_global:
+        from .dataset.global_dataset import generate_global_dataset
+
+        print(f"Generating {global_count} global screenshots: seed={config.seed}; PNG compression={args.png_compression}", flush=True)
+        manifest = generate_global_dataset(destination, global_count, config)
+        print(f"Generated global screenshots: {manifest.parent}")
 
 
 def run_train(args):

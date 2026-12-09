@@ -15,18 +15,21 @@ def generation_preset(name):
             "train": 80,
             "val": 20,
             "test": 20,
+            "global": 10,
             "seed": 42,
         },
         "development": {
             "train": 4000,
             "val": 500,
             "test": 500,
+            "global": 100,
             "seed": 43,
         },
         "evaluation_only": {
             "train": 0,
             "val": 0,
             "test": 1000,
+            "global": 200,
             "seed": 44,
         },
     }
