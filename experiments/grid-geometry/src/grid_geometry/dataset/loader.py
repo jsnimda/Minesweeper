@@ -9,7 +9,8 @@ import torch
 from torch.utils.data import Dataset
 
 from .config_identity import GENERATOR_REVISION, config_fingerprint
-from .targets import PhaseGeometry, known_mask_from_metadata, phase_targets, validate_boundary_parameters
+from .targets import (PhaseGeometry, critical_occupancy_mask, known_mask_from_metadata,
+                      phase_targets, validate_boundary_parameters)
 from ..representation import CHANNEL_COUNT, REPRESENTATION_ID
 
 
@@ -20,6 +21,15 @@ class PhaseSample:
     phase_mask: torch.Tensor
     occupancy_mask: torch.Tensor
     metadata: dict
+
+    @property
+    def critical_mask(self):
+        """Reconstruct the critical occupancy region without changing stored data."""
+        data = self.metadata.get('geometry')
+        geometry = PhaseGeometry(**data) if data is not None else None
+        height, width = self.occupancy_mask.shape
+        return torch.from_numpy(critical_occupancy_mask(
+            (width, height), geometry, self.occupancy_mask.numpy(), self.metadata['known_box']))
 
 
 class PhaseDataset(Dataset):

@@ -73,6 +73,51 @@ def known_mask_from_metadata(size, metadata):
     return known
 
 
+# Artifact metadata can refer to this identifier when the mask is used.
+CRITICAL_REGION_DEFINITION = "observable_physical_sides_one_pitch_v1"
+
+
+def critical_occupancy_mask(size, geometry, known_mask, observed_box=None):
+    """Return known pixel centers within one pitch of observable board sides.
+
+    Side visibility and tangential coverage follow the boundary target contract;
+    a crop edge is never treated as a physical side.
+    """
+    width, height = size
+    known = np.asarray(known_mask, dtype=bool)
+    if known.shape != (height, width):
+        raise ValueError("known_mask shape must match image")
+    result = np.zeros_like(known)
+    if geometry is None:
+        return result
+    if observed_box is None:
+        observed_box = (0., 0., float(width), float(height))
+    if len(observed_box) != 4 or not all(math.isfinite(v) for v in observed_box):
+        raise ValueError("observed_box must contain four finite coordinates")
+    ol, ot, ore, ob = observed_box
+    if ol > ore or ot > ob:
+        raise ValueError("invalid observed_box")
+    x = np.arange(width, dtype=np.float64) + .5
+    y = np.arange(height, dtype=np.float64) + .5
+    left, top, right, bottom = geometry.visible_box
+    observed = ((x[None, :] >= ol) & (x[None, :] < ore) &
+                (y[:, None] >= ot) & (y[:, None] < ob))
+    for vertical, side, pitch in ((True, left, geometry.pitch_x),
+                                  (True, right, geometry.pitch_x),
+                                  (False, top, geometry.pitch_y),
+                                  (False, bottom, geometry.pitch_y)):
+        lower, upper = (ol, ore) if vertical else (ot, ob)
+        if not lower <= side < upper:
+            continue
+        positions = x if vertical else y
+        index = min(len(positions) - 1, max(0, math.floor(side)))
+        side_known = known[:, index] if vertical else known[index, :]
+        segment = ((y >= top) & (y <= bottom)) if vertical else ((x >= left) & (x <= right))
+        strip = np.abs(positions - side) <= pitch
+        result |= (segment & side_known)[:, None] & strip[None, :] if vertical else strip[:, None] & (segment & side_known)[None, :]
+    return result & known & observed
+
+
 def sample_fractions(size, geometry, known_box=None):
     """Measure supervised coverage as a fraction of the entire model canvas.
 
