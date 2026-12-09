@@ -11,7 +11,7 @@ from grid_geometry.recognition.boundary_planning import BoundaryTilePlan
 from grid_geometry.recognition.boundary_search import search_boundaries
 from grid_geometry.recognition.observation_planning import prepare_observations
 from grid_geometry.recognition.occupancy_evidence import project_occupancy_batch
-from grid_geometry.recognition.phase_evidence import compact_from_fields, validate_compact_prediction
+from grid_geometry.recognition.phase_evidence import compact_from_fields, compact_oracle, validate_compact_prediction
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda", "mps"])
@@ -54,8 +54,7 @@ def test_occupancy_projection_rejects_invalid_inputs():
 
 @pytest.mark.parametrize("side", ["left", "right", "top", "bottom"])
 @pytest.mark.parametrize("probability", [0.0, 0.5, 1.0])
-def test_compact_search_preserves_dense_movement(side, probability, monkeypatch):
-    from grid_geometry.recognition import boundary_search
+def test_device_movement_statistics_preserve_reference_search(side, probability):
 
     image = Image.new("RGB", (200, 200))
     plan = BoundaryTilePlan(prepare_observations(
@@ -70,11 +69,8 @@ def test_compact_search_preserves_dense_movement(side, probability, monkeypatch)
     else:
         second[channel, 20, 5:35] = .9
     pending = iter((first, second))
-    dense = search_boundaries(image, plan, lambda _: next(pending), scale=1)
-    assert dense.chains[0].recovered and dense.additional_model_calls == 1
-
-    def unexpected(*args, **kwargs):
-        pytest.fail("compact search must use the supplied movement statistics")
+    reference = search_boundaries(image, plan, compact_oracle(lambda _: next(pending)), scale=1)
+    assert reference.chains[0].recovered and reference.additional_model_calls == 1
 
     pending = iter((first, second))
 
@@ -88,11 +84,10 @@ def test_compact_search_preserves_dense_movement(side, probability, monkeypatch)
             outputs.append(replace(prediction, occupancy_statistics=statistics))
         return outputs
 
-    monkeypatch.setattr(boundary_search, "occupancy_movement_statistics", unexpected)
-    compact = search_boundaries(image, plan, unexpected, scale=1, predict_compact_batch=predict_compact)
-    assert compact.chains == dense.chains
-    assert compact.model_calls == dense.model_calls
-    assert compact.observations[-1].prepared.requested_box == dense.observations[-1].prepared.requested_box
+    compact = search_boundaries(image, plan, predict_compact, scale=1)
+    assert compact.chains == reference.chains
+    assert compact.model_calls == reference.model_calls
+    assert compact.observations[-1].prepared.requested_box == reference.observations[-1].prepared.requested_box
 
 
 def test_compact_prediction_requires_valid_movement_statistics():
@@ -100,7 +95,6 @@ def test_compact_prediction_requires_valid_movement_statistics():
     mask = np.ones((8, 13), dtype=bool)
     prediction = compact_from_fields(fields, mask)
     np.testing.assert_array_equal(prediction.occupancy_statistics, np.zeros(5))
-    assert prediction.occupancy is None
     for invalid in (None, np.zeros(4), np.full(5, np.nan), np.full(5, 1.1)):
         with pytest.raises(ValueError, match="occupancy movement statistics"):
             validate_compact_prediction(replace(prediction, occupancy_statistics=invalid), mask.shape)

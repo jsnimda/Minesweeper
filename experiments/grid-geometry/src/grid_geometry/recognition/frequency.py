@@ -20,35 +20,28 @@ class FrequencyCandidate:
 
 
 @dataclass(frozen=True)
-class DecoderSettings:
+class LatticeSettings:
     min_pitch: float = 6.0
     max_pitch: float = 64.0
     frequency_limit: int = 4
-    joint_limit: int = 4
-    occupancy_threshold: float = .5
     min_magnitude: float = .15
     min_coherence: float = .5
     square_tau: float = .15
     square_weight: float = .08
-    scale_x: float = 1.0
-    scale_y: float = 1.0
     ambiguity_margin: float = .025
-    refinement: str = "search"
 
     def __post_init__(self):
-        numbers = (self.min_pitch, self.max_pitch, self.occupancy_threshold,
-                   self.min_magnitude, self.min_coherence, self.square_tau,
-                   self.square_weight, self.scale_x, self.scale_y, self.ambiguity_margin)
+        numbers = (self.min_pitch, self.max_pitch, self.min_magnitude,
+                   self.min_coherence, self.square_tau, self.square_weight,
+                   self.ambiguity_margin)
         if not all(math.isfinite(v) for v in numbers):
             raise ValueError("settings must be finite")
-        if not (2 <= self.min_pitch < self.max_pitch and 0 < self.occupancy_threshold < 1
+        if not (2 <= self.min_pitch < self.max_pitch
                 and 0 <= self.min_magnitude <= 2 and 0 <= self.min_coherence <= 1
                 and self.square_tau > 0 and 0 <= self.square_weight <= 1
-                and self.scale_x > 0 and self.scale_y > 0 and self.ambiguity_margin >= 0
-                and type(self.frequency_limit) is int and 1 <= self.frequency_limit <= 16
-                and type(self.joint_limit) is int and 1 <= self.joint_limit <= 16
-                and self.refinement in ("search", "interpolated")):
-            raise ValueError("invalid decoder settings")
+                and self.ambiguity_margin >= 0
+                and type(self.frequency_limit) is int and 1 <= self.frequency_limit <= 16):
+            raise ValueError("invalid lattice settings")
 
 
 def _fields(fields):

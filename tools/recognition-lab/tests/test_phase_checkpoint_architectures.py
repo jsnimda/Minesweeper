@@ -106,8 +106,7 @@ def test_loaded_models_use_shared_compact_predictor(tmp_path, monkeypatch, archi
     def recognize(image, box, padding, predict):
         assert isinstance(predict, ModelPredictor)
         canvas = np.full((384, 384, 3), (32, 128, 255), dtype=np.uint8)
-        (compact,) = predict.predict_batch_compact((canvas,), (np.ones((384, 384), dtype=bool),))
-        assert compact.occupancy is None
+        (compact,) = predict((canvas,), (np.ones((384, 384), dtype=bool),))
         return BoundaryAdaptiveResult(
             status="search_unresolved",
             search=SearchResult((0, 0, 40, 40), (), "trial_limit"),

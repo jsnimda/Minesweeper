@@ -4,6 +4,8 @@ import numpy as np
 from PIL import Image
 import pytest
 
+from grid_geometry.recognition.phase_evidence import compact_oracle
+
 from grid_geometry.recognition import adaptive_search
 from grid_geometry.recognition.boundary_planning import (
     prepare_boundary_observations,
@@ -100,8 +102,7 @@ def _search(monkeypatch, estimates, *, preferred=True):
             origin = tile.input_to_screen((3.25, 4.75))
             lattice = adaptive_search.SourceLattice(*origin, *pitch)
         return adaptive_search.PreliminaryPhaseObservation(
-            lattice, known_rectangle(tile.known_mask), fields.phase, None, None,
-            compact_prediction=fields,
+            lattice, known_rectangle(tile.known_mask), fields,
         )
 
     monkeypatch.setattr(adaptive_search, "_phase_observation", phase_handoff)
@@ -110,7 +111,7 @@ def _search(monkeypatch, estimates, *, preferred=True):
         Image.new("RGB", (1600, 1600)),
         (100, 100, 1500, 1500),
         0,
-        predict,
+        compact_oracle(predict),
         adaptive_search.SearchSettings(max_trials=len(estimates)),
     )
     return result, calls
@@ -177,9 +178,9 @@ def test_compact_search_uses_actual_scale_and_ignores_local_extent():
         fields[:4] = np.stack((np.cos(x), np.sin(x), np.cos(y), np.sin(y)))
         fields[4] = 1
         fields[4, 40:60] = 0
-        return fields, canvas.copy()
+        return fields
 
-    result = search_boundary_lattice(Image.new("RGB", (200, 200)), box, 0, predict, settings)
+    result = search_boundary_lattice(Image.new("RGB", (200, 200)), box, 0, compact_oracle(predict), settings)
     assert result.termination == "accepted"
     trial = result.selected_trial
     assert trial.actual_scale == pytest.approx(scale)
@@ -190,9 +191,7 @@ def test_compact_search_uses_actual_scale_and_ignores_local_extent():
     assert periodic_distance(result.lattice.origin_x, origin[0], pitch[0]) < .5
     assert periodic_distance(result.lattice.origin_y, origin[1], pitch[1]) < .5
     observation = trial.observation
-    assert observation.full_fields is None
     assert observation.compact_prediction.phase is observation.phase
-    np.testing.assert_array_equal(observation.input_array, np.asarray(trial.prepared.image))
     x0, y0, x1, y1 = trial.known_box
     assert not observation.phase.x_support[:x0].any()
     assert not observation.phase.x_support[x1:].any()
@@ -208,7 +207,7 @@ def test_compact_search_uses_actual_scale_and_ignores_local_extent():
 def test_compact_search_rejects_missing_evidence(box, reason):
     result = search_boundary_lattice(
         Image.new("RGB", (100, 100)), box, 0,
-        lambda canvas: np.zeros((9, *canvas.shape[:2]), dtype=np.float32),
+        compact_oracle(lambda canvas: np.zeros((9, *canvas.shape[:2]), dtype=np.float32)),
         adaptive_search.SearchSettings(max_trials=1),
     )
     assert result.termination == "trial_limit"

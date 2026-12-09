@@ -5,6 +5,8 @@ import numpy as np
 from PIL import Image
 import pytest
 
+from grid_geometry.recognition.phase_evidence import compact_oracle
+
 from grid_geometry.recognition.adaptive_search import SourceLattice
 from grid_geometry.recognition.boundary_consensus import reconstruct_boundary_consensus
 from grid_geometry.recognition.boundary_planning import BoundaryTilePlan
@@ -204,7 +206,7 @@ def test_actual_search_positions_snap_in_source_coordinates():
     fields[6, 5:35, 28] = 0.9
     fields[7, 8, 5:35] = 0.9
     fields[8, 28, 5:35] = 0.9
-    search = search_boundaries(image, plan, lambda _: fields, scale=0.5)
+    search = search_boundaries(image, plan, compact_oracle(lambda _: fields), scale=0.5)
     lattice = SourceLattice(6.0, 6.0, 10.0, 10.0)
     result = reconstruct_boundary_consensus(search, lattice)
     assert search.model_calls == 1

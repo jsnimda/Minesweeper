@@ -5,7 +5,7 @@ import torch
 
 from grid_geometry.dataset.targets import PhaseGeometry, phase_targets
 from grid_geometry.models.unet import PhaseGridUNet, phase_predictions
-from grid_geometry.recognition.decoder import directional_signal, frequency_candidates
+from grid_geometry.recognition.frequency import directional_signal, frequency_candidates
 from grid_geometry.training.loss import phase_loss
 from grid_geometry.models.unet import load_phase_weights
 

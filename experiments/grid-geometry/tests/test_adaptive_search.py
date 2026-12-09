@@ -4,6 +4,8 @@ import numpy as np
 from PIL import Image
 import pytest
 
+from grid_geometry.recognition.phase_evidence import compact_oracle
+
 from grid_geometry.recognition import adaptive_search as search
 from grid_geometry.recognition.observation_planning import known_rectangle
 from grid_geometry.dataset.targets import PhaseGeometry, phase_targets
@@ -22,7 +24,7 @@ def fake_handoff(monkeypatch, accepted_at=None):
             pitch = tile.pitch_to_screen((12.5, 14.5))
             lattice = search.SourceLattice(*origin, *pitch)
         return search.PreliminaryPhaseObservation(
-            lattice, box, fields.phase, None, None, () if lattice else ('rejected',), fields,
+            lattice, box, fields, () if lattice else ('rejected',),
         )
 
     monkeypatch.setattr(search, '_phase_observation', handoff)
@@ -33,7 +35,7 @@ def predictor(calls):
     def predict(image):
         calls.append(image)
         return np.zeros((9, image.shape[0], image.shape[1]), dtype=np.float32)
-    return predict
+    return compact_oracle(predict)
 
 
 @pytest.mark.parametrize('success', [0, 1, 3])
@@ -55,7 +57,7 @@ def test_exhaustion_and_errors(monkeypatch):
     def bad(_):
         raise RuntimeError('inference failure')
     with pytest.raises(RuntimeError, match='inference failure'):
-        search.search_lattice(Image.new('RGB', (10, 10)), (0, 0, 10, 10), 0, bad)
+        search.search_lattice(Image.new('RGB', (10, 10)), (0, 0, 10, 10), 0, compact_oracle(bad))
 
 
 @pytest.mark.parametrize('box,expected', [((0, 0, 100, 80), 2), ((0, 0, 400, 300), 3),
@@ -98,11 +100,10 @@ def test_actual_compact_lattice_on_partial_board():
         result = np.zeros((9, 384, 384), dtype=np.float32)
         result[:, :188, :139] = fields
         return result
-    result = search.search_lattice(image, (0, 0, 139, 188), 0, predict)
+    result = search.search_lattice(image, (0, 0, 139, 188), 0, compact_oracle(predict))
     assert result.termination == 'accepted'
     assert result.trials[0].local_accepted
     assert result.trials[0].observation.compact_prediction is not None
-    assert result.trials[0].observation.full_fields is None
     assert result.lattice.pitch_x == pytest.approx(12, rel=.02)
 
 
@@ -117,7 +118,7 @@ def test_invalid_box_and_padding():
     image = Image.new('RGB', (10, 10))
     for box, pad in [((0, 0, 0, 1), 0), ((0, 0, 1, float('nan')), 0), ((0, 0, 1, 1), -1)]:
         with pytest.raises(ValueError):
-            search.search_lattice(image, box, pad, lambda _: None)
+            search.search_lattice(image, box, pad, lambda canvases, masks: [])
 
 
 def test_empty_known_area_and_padding():
@@ -138,3 +139,16 @@ def test_success_when_first_trial_covers_domain(monkeypatch):
     calls = []
     result = search.search_lattice(Image.new('RGB', (100, 100)), (0, 0, 100, 100), 0, predictor(calls))
     assert result.trials[0].covers_domain and len(calls) == 1
+
+
+@pytest.mark.parametrize("outputs, message", [
+    ([], "one compact prediction per canvas"),
+    ([np.zeros((9, 32, 32), dtype=np.float32)], "expected CompactPrediction"),
+])
+def test_preliminary_rejects_invalid_compact_batch(outputs, message):
+    with pytest.raises(ValueError, match=message):
+        search.search_lattice(
+            Image.new("RGB", (32, 32)), (0, 0, 32, 32), 0,
+            lambda canvases, masks: outputs,
+            search.SearchSettings(input_size=(32, 32), max_trials=1),
+        )

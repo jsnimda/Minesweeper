@@ -5,7 +5,7 @@ import numpy as np
 
 from .boundary_search import BoundarySearchResult
 from .global_phase import GlobalPhaseResult, PhaseObservation, estimate_global_phase_lattice
-from .phase_evidence import PhaseProjection, compact_from_fields
+from .phase_evidence import PhaseProjection
 from .lattice_consensus import LatticeConsensus
 
 
@@ -24,8 +24,6 @@ def estimate_compact_boundary_lattice(search: BoundarySearchResult) -> BoundaryL
         tile = observation.prepared
         if observation.compact_prediction is not None:
             phase = observation.compact_prediction.phase
-        elif observation.full_fields is not None:
-            phase = compact_from_fields(observation.full_fields, tile.known_mask).phase
         else:
             # Empty observations retain their index and reference raster but
             # cannot vote.

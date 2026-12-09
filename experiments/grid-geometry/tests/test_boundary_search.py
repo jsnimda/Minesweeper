@@ -3,6 +3,8 @@ import numpy as np
 from PIL import Image
 import pytest
 
+from grid_geometry.recognition.phase_evidence import compact_from_fields, compact_oracle
+
 from grid_geometry.recognition.boundary_planning import BoundaryTilePlan
 from grid_geometry.recognition.boundary_search import search_boundaries
 from grid_geometry.recognition.observation_planning import prepare_observations
@@ -64,7 +66,7 @@ def test_near_edge_peak_moves_seventy_percent_of_canvas(side, first, second, dir
         _fields(peaks=((side, first),)),
         _fields(peaks=((side, second),)),
     )
-    result = search_boundaries(image, plan, predict, scale=1.0)
+    result = search_boundaries(image, plan, compact_oracle(predict), scale=1.0)
     chain = result.chains[0]
     assert chain.recovered
     assert chain.source_position == pytest.approx(source_position)
@@ -80,7 +82,7 @@ def test_expected_sides_only_and_central_peak_stops():
     image = Image.new("RGB", (200, 200))
     plan = _plan(image, (("left",),))
     predict, calls = _predictor(_fields(peaks=(("left", 15), ("right", 39))))
-    result = search_boundaries(image, plan, predict, scale=1.0)
+    result = search_boundaries(image, plan, compact_oracle(predict), scale=1.0)
     assert len(result.chains) == 1
     assert result.chains[0].side == "left"
     assert result.chains[0].source_position == pytest.approx(75.5)
@@ -102,7 +104,7 @@ def test_expected_sides_only_and_central_peak_stops():
 def test_missing_peak_uses_occupancy(side, occupancy, direction, box):
     image = Image.new("RGB", (200, 200))
     predict, calls = _predictor(_fields(occupancy), _fields(peaks=((side, 20),)))
-    result = search_boundaries(image, _plan(image, ((side,),)), predict, scale=1.0)
+    result = search_boundaries(image, _plan(image, ((side,),)), compact_oracle(predict), scale=1.0)
     chain = result.chains[0]
     assert chain.recovered
     assert chain.attempts[0].peak is None
@@ -116,7 +118,7 @@ def test_ambiguous_occupancy_does_not_force_movement_or_vote():
     fields = _fields(1.0)
     fields[4, :, :10] = 0.0
     predict, calls = _predictor(fields)
-    result = search_boundaries(image, _plan(image, (("left",),)), predict, scale=1.0)
+    result = search_boundaries(image, _plan(image, (("left",),)), compact_oracle(predict), scale=1.0)
     chain = result.chains[0]
     assert chain.status == "ambiguous_occupancy"
     assert chain.source_position is None
@@ -128,7 +130,7 @@ def test_three_movements_maximum_no_recursive_search():
     image = Image.new("RGB", (300, 300))
     plan = _plan(image, (("left",),), box=(100, 100, 140, 140))
     predict, calls = _predictor(*[_fields(1.0) for _ in range(4)])
-    result = search_boundaries(image, plan, predict, scale=1.0)
+    result = search_boundaries(image, plan, compact_oracle(predict), scale=1.0)
     assert result.chains[0].status == "movement_limit"
     assert result.chains[0].source_position is None
     assert len(result.chains) == 1
@@ -141,7 +143,7 @@ def test_three_movements_maximum_no_recursive_search():
 def test_cycle_terminates_without_repeated_inference():
     image = Image.new("RGB", (200, 200))
     predict, calls = _predictor(_fields(1.0), _fields(0.0))
-    result = search_boundaries(image, _plan(image, (("left",),)), predict, scale=1.0)
+    result = search_boundaries(image, _plan(image, (("left",),)), compact_oracle(predict), scale=1.0)
     assert result.chains[0].status == "repeated_observation"
     assert result.chains[0].source_position is None
     assert result.model_calls == len(calls) == 2
@@ -154,7 +156,7 @@ def test_shared_retry_is_inferred_only_once():
         _fields(peaks=(("left", 1), ("right", 2))),
         _fields(peaks=(("left", 29), ("right", 30))),
     )
-    result = search_boundaries(image, plan, predict, scale=1.0)
+    result = search_boundaries(image, plan, compact_oracle(predict), scale=1.0)
     assert result.model_calls == len(calls) == 2
     assert result.additional_model_calls == 1
     assert result.reused_observations == 1
@@ -167,7 +169,7 @@ def test_retry_can_reuse_initial_tile():
     image = Image.new("RGB", (200, 200))
     plan = _plan(image, (("left",), ()), box=(60, 60, 128, 100))
     predict, calls = _predictor(_fields(0.0), _fields(peaks=(("left", 20),)))
-    result = search_boundaries(image, plan, predict, scale=1.0)
+    result = search_boundaries(image, plan, compact_oracle(predict), scale=1.0)
     assert result.chains[0].recovered
     assert result.chains[0].attempts[-1].observation_index == 1
     assert result.model_calls == len(calls) == 2
@@ -182,7 +184,7 @@ def test_outside_shift_reframes_known_pixels_without_clamping():
         _fields(peaks=(("left", 3),)),
         _fields(peaks=(("left", 31),)),
     )
-    result = search_boundaries(image, plan, predict, scale=1.0)
+    result = search_boundaries(image, plan, compact_oracle(predict), scale=1.0)
     assert result.chains[0].recovered
     assert result.chains[0].source_position == pytest.approx(1.5)
     tile = result.observations[1].prepared
@@ -201,7 +203,7 @@ def test_outward_search_stops_only_when_known_pixels_are_exhausted():
         _fields(1.0, peaks=(("left", 5),)),
         _fields(1.0, peaks=(("left", 25),)),
     )
-    result = search_boundaries(image, plan, predict, scale=1.0)
+    result = search_boundaries(image, plan, compact_oracle(predict), scale=1.0)
     chain = result.chains[0]
     assert chain.status == "no_known_pixels"
     assert all(attempt.peak is None for attempt in chain.attempts)
@@ -216,13 +218,13 @@ def test_initial_predictions_are_batched_in_tile_order():
     predictions = (_fields(peaks=(("left", 12),)), _fields(peaks=(("right", 26),)))
     batches = []
 
-    def batch(canvases):
+    def batch(canvases, masks):
         batches.append(canvases)
-        return predictions
+        return [compact_from_fields(fields, mask) for fields, mask in zip(predictions, masks)]
 
     result = search_boundaries(
-        image, plan, lambda _: pytest.fail("unexpected single inference"),
-        scale=1.0, predict_batch=batch,
+        image, plan, batch,
+        scale=1.0,
     )
     assert len(batches) == 1 and len(batches[0]) == 2
     assert result.initial_indices == (0, 1)
@@ -235,33 +237,31 @@ def test_empty_initial_tile_is_not_inferred():
     image = Image.new("RGB", (200, 200))
     plan = _plan(image, (("left",),), box=(-80, 60, -40, 100))
     predict, calls = _predictor()
-    result = search_boundaries(image, plan, predict, scale=1.0)
+    result = search_boundaries(image, plan, compact_oracle(predict), scale=1.0)
     assert result.chains[0].status == "no_known_pixels"
-    assert result.observations[0].full_fields is None
+    assert result.observations[0].compact_prediction is None
     assert result.model_calls == len(calls) == 0
 
 
-def test_downscaled_retry_preserves_source_coordinates_and_input_artifact():
+def test_downscaled_retry_preserves_source_coordinates_and_prepared_image():
     image = Image.new("RGB", (300, 300))
     plan = _plan(image, (("left",),), box=(100, 100, 180, 180), scale=0.5)
-    input_array = np.zeros((3, 40, 40), dtype=np.float32)
     predict, calls = _predictor(
         _fields(peaks=(("left", 1),)),
-        (_fields(peaks=(("left", 29),)), input_array),
+        _fields(peaks=(("left", 29),)),
     )
     result = search_boundaries(
         image,
         plan,
-        predict,
+        compact_oracle(predict),
         scale=0.5,
-        input_representation="RGB CHW float32",
     )
     retry = result.observations[1]
     assert retry.prepared.requested_box == (44, 100, 124, 180)
     assert retry.prepared.crop_transform.scale_x == 0.5
     assert result.chains[0].source_position == pytest.approx(103.0)
-    assert retry.input_array is input_array
-    assert retry.input_representation == "RGB CHW float32"
+    assert retry.compact_prediction is not None
+    np.testing.assert_array_equal(np.asarray(retry.prepared.image), calls[1])
     assert len(calls) == 2
 
 
@@ -271,7 +271,7 @@ def test_invalid_expected_sides(sides):
     plan = _plan(image, sides)
     predict, _ = _predictor()
     with pytest.raises(ValueError, match="expected sides"):
-        search_boundaries(image, plan, predict, scale=1.0)
+        search_boundaries(image, plan, compact_oracle(predict), scale=1.0)
 
 
 @pytest.mark.parametrize("columns, expected", [((3, 4), 64.0), ((35, 36), 96.0)])
@@ -280,7 +280,7 @@ def test_close_edge_threshold_is_inclusive(columns, expected):
     fields = _fields()
     fields[5, 5:35, list(columns)] = 0.9
     predict, calls = _predictor(fields)
-    result = search_boundaries(image, _plan(image, (("left",),)), predict, scale=1.0)
+    result = search_boundaries(image, _plan(image, (("left",),)), compact_oracle(predict), scale=1.0)
     assert result.chains[0].recovered
     assert result.chains[0].source_position == pytest.approx(expected)
     assert len(calls) == 1
@@ -301,13 +301,13 @@ def test_collective_shift_moves_whole_group_including_recovered_tile(side):
     )
     batches = []
 
-    def batch(canvases):
+    def batch(canvases, masks):
         batches.append(len(canvases))
-        return [predict(canvas) for canvas in canvases]
+        return [compact_from_fields(predict(canvas), mask) for canvas, mask in zip(canvases, masks)]
 
     result = search_boundaries(
-        image, plan, lambda _: pytest.fail("unexpected single inference"),
-        scale=1.0, predict_batch=batch,
+        image, plan, batch,
+        scale=1.0,
     )
     assert batches == [3, 3]
     assert len(calls) == result.model_calls == 6
@@ -332,7 +332,7 @@ def test_agreeing_central_majority_stops_group_without_inventing_missing_vote():
         _fields(peaks=(("top", 16),)),
         _fields(1.0),
     )
-    result = search_boundaries(image, plan, predict, scale=1.0, reference_pitch=(12, 12))
+    result = search_boundaries(image, plan, compact_oracle(predict), scale=1.0, reference_pitch=(12, 12))
     assert len(calls) == 3
     assert result.additional_model_calls == 0
     assert [chain.status for chain in result.chains] == ["recovered", "recovered", "group_resolved"]
@@ -352,7 +352,7 @@ def test_conflicting_central_peaks_do_not_trigger_early_stop():
         _fields(),
         _fields(peaks=(("top", 30),)),
     )
-    result = search_boundaries(image, plan, predict, scale=1.0, reference_pitch=(12, 12))
+    result = search_boundaries(image, plan, compact_oracle(predict), scale=1.0, reference_pitch=(12, 12))
     assert len(calls) == 6
     assert all(chain.recovered for chain in result.chains)
     assert [chain.source_position for chain in result.chains] == pytest.approx([70.5, 80.5, 62.5])
@@ -362,7 +362,7 @@ def test_opposing_group_movements_stop_without_forcing_direction():
     image = Image.new("RGB", (200, 200))
     plan = _plan(image, (("top",),) * 2, box=(60, 60, 140, 100))
     predict, calls = _predictor(_fields(1.0), _fields(0.0))
-    result = search_boundaries(image, plan, predict, scale=1.0)
+    result = search_boundaries(image, plan, compact_oracle(predict), scale=1.0)
     assert len(calls) == 2
     assert all(chain.status == "conflicting_movement" for chain in result.chains)
     assert all(chain.source_position is None for chain in result.chains)
@@ -379,13 +379,13 @@ def test_collective_retries_batch_across_sides_and_iterations():
     )
     batches = []
 
-    def batch(canvases):
+    def batch(canvases, masks):
         batches.append(len(canvases))
-        return [predict(canvas) for canvas in canvases]
+        return [compact_from_fields(predict(canvas), mask) for canvas, mask in zip(canvases, masks)]
 
     result = search_boundaries(
-        image, plan, lambda _: pytest.fail("unexpected single inference"),
-        scale=1.0, predict_batch=batch,
+        image, plan, batch,
+        scale=1.0,
     )
     assert batches == [1, 2, 1]
     assert result.model_calls == len(calls) == 4
@@ -408,9 +408,23 @@ def test_majority_movement_overrides_one_opposing_request():
         _fields(1.0),
         *[_fields(peaks=(("top", 30),)) for _ in range(3)],
     )
-    result = search_boundaries(image, plan, predict, scale=1.0)
+    result = search_boundaries(image, plan, compact_oracle(predict), scale=1.0)
     assert len(calls) == 6
     assert all(chain.recovered for chain in result.chains)
     assert [chain.attempts[0].movement for chain in result.chains] == ["top", "bottom", "top"]
     assert all(chain.attempts[0].group_movement == "top" for chain in result.chains)
     assert all(chain.source_position == pytest.approx(62.5) for chain in result.chains)
+
+
+@pytest.mark.parametrize("outputs, message", [
+    ([], "one compact prediction per canvas"),
+    ([None], "expected CompactPrediction"),
+    ([_fields()], "expected CompactPrediction"),
+])
+def test_boundary_search_rejects_invalid_compact_batch(outputs, message):
+    image = Image.new("RGB", (200, 200))
+    with pytest.raises(ValueError, match=message):
+        search_boundaries(
+            image, _plan(image, (("left",),)),
+            lambda canvases, masks: outputs, scale=1.0,
+        )

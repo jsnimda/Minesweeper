@@ -3,12 +3,16 @@ from dataclasses import dataclass
 import math
 from numbers import Real
 from time import perf_counter
+from typing import TYPE_CHECKING
 
 from PIL import Image
 
 from ..geometry import coordinate_array, validate_size
 from ..preprocessing import DEFAULT_CANVAS_SIZE
-from .observation_planning import known_rectangle, prepare_observations
+from .observation_planning import PreparedTile, known_rectangle, prepare_observations
+
+if TYPE_CHECKING:
+    from .phase_evidence import CompactPrediction
 
 
 @dataclass(frozen=True)
@@ -46,29 +50,25 @@ class PreliminaryPhaseObservation:
     """Lattice-only result; no local rectangle or boundary validation implied."""
     lattice: SourceLattice | None
     known_box: tuple[int, int, int, int] | None
-    phase: object
-    full_fields: object
-    input_array: object
+    compact_prediction: "CompactPrediction"
     reasons: tuple[str, ...] = ()
-    compact_prediction: object = None
+
+    @property
+    def phase(self):
+        return self.compact_prediction.phase
 
     @property
     def local_valid(self):
         return self.lattice is not None
 
 
-def _phase_observation(tile, fields, *, input_array=None, projection=None):
-    import numpy as np
-
+def _phase_observation(tile, prediction):
     from .global_phase import PhaseObservation, estimate_local_phase_lattice
     from .phase_evidence import validate_compact_prediction
 
-    width, height = tile.image.size
-    compact = validate_compact_prediction(fields, (height, width))
+    compact = validate_compact_prediction(prediction, tile.known_mask.shape)
     projection = compact.phase
     box = known_rectangle(tile.known_mask)
-    if input_array is None:
-        input_array = np.asarray(tile.image).copy()
     fitted = None if box is None else estimate_local_phase_lattice(
         PhaseObservation.from_prepared(projection, tile),
     )
@@ -78,7 +78,7 @@ def _phase_observation(tile, fields, *, input_array=None, projection=None):
     reasons = () if lattice is not None else (
         "empty known rectangle" if box is None else "insufficient_or_ambiguous_phase_evidence",
     )
-    return PreliminaryPhaseObservation(lattice, box, projection, None, input_array, reasons, compact)
+    return PreliminaryPhaseObservation(lattice, box, compact, reasons)
 
 
 @dataclass(frozen=True)
@@ -87,8 +87,8 @@ class SearchTrial:
     scale: float
     source_box: tuple[int, int, int, int]
     covers_domain: bool
-    prepared: object
-    observation: object
+    prepared: PreparedTile
+    observation: PreliminaryPhaseObservation
     inference_ms: float
     recognition_ms: float
 
@@ -156,8 +156,8 @@ def search_lattice(image, detection_box, padding, predict, settings=SearchSettin
                    preferred_max_pitch=None):
     """Search one fixed-canvas observation per scale using compact lattice evidence.
 
-    Prefer device-side compact prediction. Plain dense callbacks are adapted
-    to compact evidence before fitting; no local rectangle is reconstructed.
+    The predictor accepts ordered RGB canvases and known masks and returns
+    one compact prediction per canvas.
     If a preferred maximum is set, continue past oversized valid pitches and
     retain the latest accepted oversized trial as a fallback.
     """
@@ -203,23 +203,12 @@ def search_lattice(image, detection_box, padding, predict, settings=SearchSettin
         tile = plan.tiles[0]
         start = perf_counter()
         canvas = np.asarray(tile.image)
-        project_predict = getattr(predict, "predict_with_phase", None)
-        projection = None
-        compact_predict = getattr(predict, "predict_batch_compact", None)
-        if callable(compact_predict):
-            (prediction,) = compact_predict((canvas,), (tile.known_mask,))
-        elif callable(project_predict):
-            prediction, projection = project_predict(canvas, tile.known_mask)
-        else:
-            prediction = predict(canvas)
+        predictions = list(predict((canvas,), (tile.known_mask,)))
+        if len(predictions) != 1:
+            raise ValueError("predictor must return one compact prediction per canvas")
         inference_ms = (perf_counter()-start)*1000
-        fields, input_array = prediction if isinstance(prediction, tuple) else (prediction, None)
         start = perf_counter()
-        from .phase_evidence import CompactPrediction, compact_from_fields
-
-        if not isinstance(fields, CompactPrediction):
-            fields = compact_from_fields(fields, tile.known_mask, projection=projection)
-        observation = _phase_observation(tile, fields, input_array=input_array, projection=projection)
+        observation = _phase_observation(tile, predictions[0])
         recognition_ms = (perf_counter()-start)*1000
         trial = SearchTrial(index, scale, box, covered, tile, observation, inference_ms, recognition_ms)
         trials.append(trial)

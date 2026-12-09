@@ -37,7 +37,7 @@ def preprocess_positive(image, annotations, provenance, rng):
     """
     from .observation_layout import OBSERVATION_TILE_SIZE, OBSERVATION_OVERLAP
     from ..recognition.adaptive_search import SearchSettings
-    from ..recognition.decoder import DecoderSettings
+    from ..recognition.frequency import LatticeSettings
     from ..recognition.observation_planning import known_rectangle, prepare_observations
 
     geometry = captured_geometry(annotations, provenance)
@@ -49,14 +49,14 @@ def preprocess_positive(image, annotations, provenance, rng):
             math.ceil(right + px), math.ceil(bottom + py))
     width, height = crop[2] - crop[0], crop[3] - crop[1]
     settings = SearchSettings()
-    decoder = DecoderSettings()
+    lattice = LatticeSettings()
     scale = None
     for index in range(settings.max_trials):
         candidate = settings.initial_scale * settings.scale_multiplier ** index
         sx = max(1, round(width * candidate)) / width
         sy = max(1, round(height * candidate)) / height
-        if (decoder.min_pitch <= geometry.pitch_x * sx <= decoder.max_pitch
-                and decoder.min_pitch <= geometry.pitch_y * sy <= decoder.max_pitch):
+        if (lattice.min_pitch <= geometry.pitch_x * sx <= lattice.max_pitch
+                and lattice.min_pitch <= geometry.pitch_y * sy <= lattice.max_pitch):
             scale = candidate
             break
     if scale is None:

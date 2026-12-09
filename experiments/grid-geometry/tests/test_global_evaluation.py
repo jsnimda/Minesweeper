@@ -255,9 +255,13 @@ def test_predictor_normalizes_rgb_and_activates_all_nine_channels():
     image = np.zeros((16, 16, 3), dtype=np.uint8)
     image[:, :, 0] = 255
     predict = evaluator.ModelPredictor(Model().eval(), torch.device("cpu"))
-    fields = predict(image)
-    assert fields.shape == (9, 16, 16)
-    assert np.all(fields[:4] == 0) and np.all(fields[4:] == 0.5)
+    (prediction,) = predict((image,), (np.ones((16, 16), dtype=bool),))
+    np.testing.assert_array_equal(prediction.phase.x, np.zeros(16))
+    np.testing.assert_array_equal(prediction.phase.y, np.zeros(16))
+    np.testing.assert_array_equal(prediction.occupancy_statistics, np.full(5, .5))
+    for packed in prediction.boundaries:
+        np.testing.assert_array_equal(packed[0], np.full(16, 8.))
+        np.testing.assert_array_equal(packed[1:], np.full((2, 16), 16.))
     assert predict.calls == 1 and predict.inference_ms >= 0
 
 
@@ -271,13 +275,18 @@ def test_predictor_batch_size_order_and_forward_pass_accounting():
 
     images = [np.full((16, 16, 3), i * 40, dtype=np.uint8) for i in range(5)]
     predictor = evaluator.ModelPredictor(Model(), torch.device("cpu"), batch_size=2)
-    actual = predictor.predict_batch(images)
+    actual = predictor(images, [np.ones((16, 16), dtype=bool) for _ in images])
     assert sizes == [2, 2, 1]
     assert predictor.calls == 5 and predictor.forward_passes == 3
-    for index, fields in enumerate(actual):
+    for index, prediction in enumerate(actual):
         value = torch.tensor(index * 40 / 255)
-        np.testing.assert_allclose(fields[:4], value.tanh().item(), atol=1e-7)
-        np.testing.assert_allclose(fields[4:], value.sigmoid().item(), atol=1e-7)
+        phase = value.tanh().item()
+        probability = value.sigmoid().item()
+        np.testing.assert_allclose(prediction.phase.x, phase + 1j * phase, atol=1e-7)
+        np.testing.assert_allclose(prediction.phase.y, phase + 1j * phase, atol=1e-7)
+        np.testing.assert_allclose(prediction.occupancy_statistics, probability, atol=1e-7)
+        for packed in prediction.boundaries:
+            np.testing.assert_allclose(packed[0], 16 * probability, atol=1e-6)
     with pytest.raises(ValueError, match="batch size"):
         evaluator.ModelPredictor(Model(), torch.device("cpu"), batch_size=0)
 
@@ -405,6 +414,7 @@ def test_failed_global_evaluation_is_not_reused(saved_run, monkeypatch):
 
 def test_screenshot_evaluation_runs_real_adaptive_pipeline(tmp_path):
     from grid_geometry.dataset.targets import PhaseGeometry, phase_targets
+    from grid_geometry.recognition.phase_evidence import compact_oracle
 
     box = (80, 80, 176, 176)
     geometry = PhaseGeometry(80, 80, 12, 12, box)
@@ -429,7 +439,10 @@ def test_screenshot_evaluation_runs_real_adaptive_pipeline(tmp_path):
         calls = 0
         inference_ms = 0.0
 
-        def __call__(self, canvas):
+        def __call__(self, canvases, known_masks):
+            return compact_oracle(self.predict_fields)(canvases, known_masks)
+
+        def predict_fields(self, canvas):
             self.calls += 1
             known = canvas[:, :, 2] == 255
             ys, xs = np.nonzero(known)

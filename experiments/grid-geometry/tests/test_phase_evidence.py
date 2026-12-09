@@ -3,7 +3,7 @@ import pytest
 import torch
 
 from grid_geometry.recognition.predictor import ModelPredictor
-from grid_geometry.recognition.decoder import directional_signal
+from grid_geometry.recognition.frequency import directional_signal
 from grid_geometry.recognition.occupancy_evidence import occupancy_movement_statistics
 from grid_geometry.recognition.boundary_snap import extract_boundary_peak, extract_projected_boundary_peak
 from grid_geometry.recognition.phase_evidence import phase_projections_to_cpu, project_phase_batch
@@ -76,14 +76,18 @@ def test_compact_predictor_matches_dense_output_and_batch_order():
     images = [np.full((16, 24, 3), i * 50, dtype=np.uint8) for i in range(5)]
     masks = [np.ones((16, 24), dtype=bool) for _ in images]
     masks[3][:, :4] = False
-    dense = ModelPredictor(Model(), torch.device("cpu"), batch_size=2).predict_batch(images)
+    from grid_geometry.models.unet import phase_predictions
+
+    tensor = torch.from_numpy(np.stack(images)).permute(0, 3, 1, 2).float().div_(255)
+    with torch.inference_mode():
+        dense = phase_predictions(Model()(tensor)).numpy()
     predictor = ModelPredictor(Model(), torch.device("cpu"), batch_size=2)
-    compact = predictor.predict_batch_compact(images, masks)
+    compact = predictor(images, masks)
     assert len(compact) == 5
     assert predictor.calls == 5 and predictor.forward_passes == 3
     assert predictor.prediction_payload_bytes == 5 * (3 * (16 + 24) * 4 + 6 * (16 + 24) * 8 + 5 * 4)
     for index, result in enumerate(compact):
-        assert result.occupancy is None
+        assert set(vars(result)) == {"phase", "boundaries", "occupancy_statistics"}
         np.testing.assert_allclose(
             result.occupancy_statistics,
             occupancy_movement_statistics(dense[index][4], masks[index]),
@@ -100,8 +104,9 @@ def test_compact_predictor_matches_dense_output_and_batch_order():
             np.testing.assert_allclose(getattr(result.phase, axis), signal, atol=1e-6)
             np.testing.assert_allclose(getattr(result.phase, f"{axis}_support"), support, atol=1e-5)
     with pytest.raises(ValueError, match="one known mask"):
-        predictor.predict_batch_compact(images, masks[:-1])
-    assert predictor.calls == 5
+        predictor(images, masks[:-1])
+    assert predictor([], []) == []
+    assert predictor.calls == 5 and predictor.forward_passes == 3
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda", "mps"])
@@ -150,9 +155,7 @@ def test_preliminary_predictor_projects_on_device_and_retains_compact_evidence(d
     assert predictor.calls == predictor.forward_passes == 1
     assert projection_calls == [device]
     observation = result.selected_trial.observation
-    assert observation.full_fields is None
-    assert observation.compact_prediction.occupancy is None
     assert observation.compact_prediction.phase is observation.phase
     with pytest.raises(ValueError, match="boolean known mask"):
-        predictor.predict_with_phase(np.zeros((128, 128, 3), dtype=np.uint8), np.zeros((128, 128)))
+        predictor((np.zeros((128, 128, 3), dtype=np.uint8),), (np.zeros((128, 128)),))
     assert predictor.calls == 1

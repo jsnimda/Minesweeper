@@ -10,7 +10,7 @@ from time import perf_counter
 
 import numpy as np
 
-from .decoder import DecoderSettings, frequency_candidates
+from .frequency import LatticeSettings, frequency_candidates
 from .phase_evidence import PhaseProjection
 from .lattice_consensus import LatticeConsensus, _consensus_coordinates
 
@@ -176,7 +176,7 @@ def _local_fit(observation, reference_scale, settings):
     return _select_pair(candidates, observation.scale, settings)
 
 
-def estimate_local_phase_lattice(observation, *, settings=DecoderSettings()):
+def estimate_local_phase_lattice(observation, *, settings=LatticeSettings()):
     """Estimate pitch/origin from one compact observation, without a rectangle.
 
     Settings' pitch limits are in this observation's input pixels. This is
@@ -254,7 +254,7 @@ def _check_lattice(observations, lattice, settings, phase_tolerance, min_inlier_
 
 
 def estimate_global_phase_lattice(
-    observations, *, settings=DecoderSettings(), phase_tolerance=.20,
+    observations, *, settings=LatticeSettings(), phase_tolerance=.20,
     min_inlier_fraction=.75, fallback=True,
 ):
     """Fit two global FFTs, validate original signals, optionally fall back.

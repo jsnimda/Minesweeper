@@ -26,7 +26,6 @@ class PhaseProjection:
 @dataclass(frozen=True)
 class CompactPrediction:
     phase: PhaseProjection
-    occupancy: np.ndarray | None  # Optional dense reference evidence; absent in active recognition.
     boundaries: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]  # Left, right, top, bottom.
     occupancy_statistics: np.ndarray  # Whole, left, right, top, bottom.
 
@@ -37,7 +36,7 @@ def project_phase_batch(fields, known_masks, *, occupancy_threshold=0.5):
     Inputs are finite activated (B, 9, H, W) fields and boolean (B, H, W)
     known masks on the same device. The outputs have shapes (B, 3, W) and
     (B, 3, H), with rows real, imaginary and support. This uses the same
-    occupancy and magnitude weighting as decoder.directional_signal, without
+    occupancy and magnitude weighting as frequency.directional_signal, without
     needing complex tensor operations on the accelerator or a host sync.
     """
     if (fields.ndim != 4 or fields.shape[1] != CHANNEL_COUNT
@@ -96,11 +95,6 @@ def validate_compact_prediction(prediction, shape):
             or np.shape(phase.x) != (width,) or np.shape(phase.x_support) != (width,)
             or np.shape(phase.y) != (height,) or np.shape(phase.y_support) != (height,)):
         raise ValueError("phase projection must match the model canvas")
-    if prediction.occupancy is not None:
-        values = np.asarray(prediction.occupancy)
-        if (values.shape != (height, width)
-                or not np.isfinite(values).all() or np.any(values < 0) or np.any(values > 1)):
-            raise ValueError("expected a finite occupancy map matching the model canvas")
     statistics = np.asarray(prediction.occupancy_statistics)
     if (statistics.shape != (5,) or not np.isfinite(statistics).all()
             or np.any(statistics < 0) or np.any(statistics > 1)):
@@ -121,9 +115,9 @@ def validate_compact_prediction(prediction, shape):
     return prediction
 
 
-def compact_from_fields(fields, known_mask, *, projection=None):
-    """Adapt a dense CPU callback without retaining any dense prediction maps."""
-    from .decoder import _fields
+def compact_from_fields(fields, known_mask):
+    """Project activated CPU reference fields into compact evidence."""
+    from .frequency import _fields
 
     values = _fields(fields)
     if values.shape[1:] != known_mask.shape:
@@ -131,12 +125,24 @@ def compact_from_fields(fields, known_mask, *, projection=None):
     with torch.inference_mode():
         tensor = torch.tensor(values[None])
         mask = torch.tensor(known_mask[None])
-        if projection is None:
-            (projection,) = phase_projections_to_cpu(*project_phase_batch(tensor, mask))
+        (projection,) = phase_projections_to_cpu(*project_phase_batch(tensor, mask))
         (boundaries,) = boundary_projections_to_cpu(*project_boundary_batch(tensor, mask))
     return CompactPrediction(
         phase=projection,
-        occupancy=None,
         boundaries=boundaries,
         occupancy_statistics=occupancy_movement_statistics(values[4], known_mask),
     )
+
+
+def compact_oracle(predict_fields):
+    """Explicitly adapt a per-canvas dense oracle to the compact batch contract.
+
+    Intended for constructed-field tests, not model-backed recognition.
+    """
+    def predict(canvases, known_masks):
+        if len(canvases) != len(known_masks):
+            raise ValueError("expected one known mask per canvas")
+        return [compact_from_fields(predict_fields(canvas), mask)
+                for canvas, mask in zip(canvases, known_masks)]
+
+    return predict

@@ -13,10 +13,10 @@ import numpy as np
 from PIL import Image
 
 from .boundary_planning import BoundaryTilePlan
-from .boundary_snap import BoundaryPeak, extract_boundary_peak, extract_projected_boundary_peak
-from .decoder import DecoderSettings, _fields
+from .boundary_snap import BoundaryPeak, extract_projected_boundary_peak
+from .frequency import LatticeSettings
 from .observation_planning import PreparedTile, known_rectangle, prepare_observations
-from .occupancy_evidence import CLOSE_EDGE, MOVEMENT_SIDES, occupancy_movement_statistics
+from .occupancy_evidence import CLOSE_EDGE, MOVEMENT_SIDES
 from .phase_evidence import CompactPrediction, validate_compact_prediction
 
 
@@ -36,35 +36,20 @@ _OPPOSITE = {
 @dataclass(frozen=True)
 class BoundarySearchObservation:
     prepared: PreparedTile
-    full_fields: np.ndarray | None
-    input_array: np.ndarray | None = None
-    input_representation: str | None = None
-    compact_prediction: CompactPrediction | None = None
-
-    @property
-    def occupancy(self):
-        if self.compact_prediction is not None:
-            return self.compact_prediction.occupancy
-        return None if self.full_fields is None else self.full_fields[4]
-
-    @property
-    def occupancy_statistics(self):
-        return None if self.compact_prediction is None else self.compact_prediction.occupancy_statistics
+    compact_prediction: CompactPrediction | None
 
     def boundary_peak(self, side):
         index = _SIDES.index(side)
-        if self.compact_prediction is not None:
-            return extract_projected_boundary_peak(
-                self.compact_prediction.boundaries[index], side,
-                known_mask=self.prepared.known_mask,
-            )
-        return extract_boundary_peak(
-            self.full_fields[5 + index], side, known_mask=self.prepared.known_mask,
+        if self.compact_prediction is None:
+            return None
+        return extract_projected_boundary_peak(
+            self.compact_prediction.boundaries[index], side,
+            known_mask=self.prepared.known_mask,
         )
 
     @property
     def predicted(self):
-        return self.compact_prediction is not None or self.full_fields is not None
+        return self.compact_prediction is not None
 
 
 @dataclass(frozen=True)
@@ -102,7 +87,7 @@ def _axis(side):
     return 0 if side in ("left", "right") else 1
 
 
-def _next_movement(side, peak, occupancy, known, *, statistics=None):
+def _next_movement(side, peak, known, statistics):
     """Return a direction or None; a missing peak never casts a vote.
 
     Use the expected side's outward-facing known strip (10% of the known
@@ -121,8 +106,6 @@ def _next_movement(side, peak, occupancy, known, *, statistics=None):
         return None
     if not known.any():
         return None
-    if statistics is None:
-        statistics = occupancy_movement_statistics(occupancy, known)
     if float(statistics[1 + _SIDES.index(side)]) >= 0.5:
         return side
     if float(statistics[0]) < 0.5:
@@ -161,41 +144,19 @@ def _shifted_box(tile, movement, scale):
     return x, y, x + source_width, y + source_height
 
 
-def _observation(tile, prediction, input_representation):
-    fields = input_array = compact = None
-    if isinstance(prediction, CompactPrediction):
-        compact = validate_compact_prediction(prediction, tile.known_mask.shape)
-    elif prediction is not None:
-        fields, input_array = prediction if isinstance(prediction, tuple) else (prediction, None)
-        fields = _fields(fields)
-        width, height = tile.image.size
-        if fields.shape[1:] != (height, width):
-            raise ValueError("prediction shape must match model canvas")
-    return BoundarySearchObservation(
-        prepared=tile,
-        full_fields=fields,
-        input_array=input_array,
-        input_representation=input_representation,
-        compact_prediction=compact,
-    )
-
-
-def _infer_observations(tiles, predict, input_representation, predict_batch=None, predict_compact_batch=None):
+def _infer_observations(tiles, predict):
     """Infer known tiles in order; preserve empty entries and per-tile transforms."""
     known = [bool(tile.known_mask.any()) for tile in tiles]
     canvases = [np.asarray(tile.image) for tile, valid in zip(tiles, known) if valid]
-    if predict_compact_batch is not None and canvases:
-        masks = [tile.known_mask for tile, valid in zip(tiles, known) if valid]
-        predictions = list(predict_compact_batch(canvases, masks))
-    elif predict_batch is not None and canvases:
-        predictions = list(predict_batch(canvases))
-    else:
-        predictions = [predict(canvas) for canvas in canvases]
-    if len(predictions) != len(canvases) or any(value is None for value in predictions):
-        raise ValueError("predictor must return one prediction per known canvas")
+    masks = [tile.known_mask for tile, valid in zip(tiles, known) if valid]
+    predictions = list(predict(canvases, masks)) if canvases else []
+    if len(predictions) != len(canvases):
+        raise ValueError("predictor must return one compact prediction per canvas")
     pending = iter(predictions)
     return tuple(
-        _observation(tile, next(pending) if valid else None, input_representation)
+        BoundarySearchObservation(
+            tile, validate_compact_prediction(next(pending), tile.known_mask.shape) if valid else None,
+        )
         for tile, valid in zip(tiles, known)
     )
 
@@ -263,17 +224,12 @@ def search_boundaries(
     predict,
     *,
     scale: float,
-    input_representation=None,
-    predict_batch=None,
-    predict_compact_batch=None,
     reference_pitch=None,
 ) -> BoundarySearchResult:
     """Search the four expected sides collectively, batching by iteration.
 
-    ``predict`` accepts RGB HWC uint8 and returns nine activated fields or
-    (fields, input_array). ``predict_batch`` accepts ordered RGB canvases.
-    ``predict_compact_batch`` accepts the same canvases and their known masks,
-    returning compact phase/boundary evidence and occupancy movement statistics.
+    The predictor accepts ordered RGB canvases and known masks, returning
+    compact phase/boundary evidence and occupancy movement statistics.
     Each side moves its entire initial row/column by 70% of the canvas at
     most three times. Unclipped retries preserve black padding and known
     masks. Unique geometries share a prediction across all sides and rounds.
@@ -302,7 +258,7 @@ def search_boundaries(
             raise ValueError("invalid expected sides")
 
     if reference_pitch is None:
-        reference_pitch = (DecoderSettings().min_pitch / scale,) * 2
+        reference_pitch = (LatticeSettings().min_pitch / scale,) * 2
     if (len(reference_pitch) != 2
             or any(not math.isfinite(pitch) or pitch <= 0 for pitch in reference_pitch)):
         raise ValueError("reference pitch must contain two positive finite values")
@@ -324,7 +280,7 @@ def search_boundaries(
                 cache[key] = len(observations) + len(pending)
                 pending.append(tile)
             indices.append(cache[key])
-        inferred = _infer_observations(pending, predict, input_representation, predict_batch, predict_compact_batch)
+        inferred = _infer_observations(pending, predict)
         observations.extend(inferred)
         model_calls += sum(observation.predicted for observation in inferred)
         return tuple(indices)
@@ -356,7 +312,6 @@ def search_boundaries(
                     continue
                 observation = observations[index]
                 tile = observation.prepared
-                occupancy = observation.occupancy
                 if not observation.predicted:
                     member.attempts.append(BoundarySearchAttempt(index, None, None))
                     member.status = "no_known_pixels"
@@ -366,8 +321,8 @@ def search_boundaries(
                     peak_cache[peak_key] = observation.boundary_peak(side)
                 peak = peak_cache[peak_key]
                 movement = _next_movement(
-                    side, peak, occupancy, tile.known_mask,
-                    statistics=observation.occupancy_statistics,
+                    side, peak, tile.known_mask,
+                    observation.compact_prediction.occupancy_statistics,
                 )
                 member.attempts.append(BoundarySearchAttempt(index, peak, movement))
                 member.status = "ambiguous_occupancy"

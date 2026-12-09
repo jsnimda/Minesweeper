@@ -27,7 +27,7 @@ from .boundary_validation import (
     validate_boundary_geometry,
 )
 from .geometry_result import GlobalGeometry
-from .phase_evidence import CompactPrediction, compact_from_fields
+from .phase_evidence import CompactPrediction
 
 
 @dataclass(frozen=True)
@@ -97,13 +97,11 @@ def recognize_boundary_adaptive(
     search_settings=SearchSettings(),
     acceptance_settings=BoundaryGeometrySettings(),
     reuse_preliminary=True,
-    input_representation=None,
 ) -> BoundaryAdaptiveResult:
     """Run the complete boundary-first geometry pipeline on one screenshot.
 
-    Predictor contract: RGB HWC uint8 -> activated
-    nine channels, or (fields, actual model input). A predictor may expose
-    predict_batch_compact(canvases, known_masks) to project phase and boundaries on device.
+    Predictor contract: ordered RGB HWC uint8 canvases and boolean known
+    masks -> one CompactPrediction per canvas in the same order.
     Reuse compact preliminary outputs only for exact RGB and mask matches,
     assuming deterministic inference.
     The new observation always retains its own known mask and transform.
@@ -147,8 +145,6 @@ def recognize_boundary_adaptive(
     preliminary = search.selected_trial
     model_calls = reused = 0
 
-    batch_predictor = getattr(predict, "predict_batch", None)
-    compact_predictor = getattr(predict, "predict_batch_compact", None)
     old = preliminary.observation
     old_canvas = np.asarray(preliminary.prepared.image)
 
@@ -157,7 +153,7 @@ def recognize_boundary_adaptive(
         outputs = [None] * len(canvases)
         missing = []
         for index, (canvas, mask) in enumerate(zip(canvases, known_masks)):
-            if (reuse_preliminary and old.compact_prediction is not None
+            if (reuse_preliminary
                     and np.array_equal(canvas, old_canvas)
                     and np.array_equal(mask, preliminary.prepared.known_mask)):
                 reused += 1
@@ -167,19 +163,7 @@ def recognize_boundary_adaptive(
         if missing:
             inputs = [canvases[index] for index in missing]
             masks = [known_masks[index] for index in missing]
-            if callable(compact_predictor):
-                predictions = list(compact_predictor(inputs, masks))
-            else:
-                if callable(batch_predictor) and len(inputs) > 1:
-                    dense = list(batch_predictor(inputs))
-                else:
-                    dense = [predict(canvas) for canvas in inputs]
-                if len(dense) != len(inputs):
-                    raise ValueError("predictor must return one prediction per canvas")
-                predictions = [
-                    compact_from_fields(value[0] if isinstance(value, tuple) else value, mask)
-                    for value, mask in zip(dense, masks)
-                ]
+            predictions = list(predict(inputs, masks))
             if len(predictions) != len(missing) or any(not isinstance(value, CompactPrediction) for value in predictions):
                 raise ValueError("predictor must return one compact prediction per canvas")
             model_calls += len(missing)
@@ -191,10 +175,8 @@ def recognize_boundary_adaptive(
     observations = search_boundaries(
         image,
         plan,
-        predict,
+        predict_final_batch,
         scale=search.selected_scale,
-        input_representation=input_representation,
-        predict_compact_batch=predict_final_batch,
         reference_pitch=(search.lattice.pitch_x, search.lattice.pitch_y),
     )
     observation_ms = (perf_counter() - start) * 1000

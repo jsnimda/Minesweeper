@@ -35,8 +35,7 @@ def test_pipeline_calls_shared_recognizer_for_grid_detections(monkeypatch):
         assert image.mode == "RGB"
         canvas = np.full((384, 384, 3), (32, 128, 255), dtype=np.uint8)
         mask = np.ones((384, 384), dtype=bool)
-        (compact,) = predict.predict_batch_compact((canvas,), (mask,))
-        assert compact.occupancy is None
+        (compact,) = predict((canvas,), (mask,))
         assert compact.phase.x.shape == (384,)
         assert compact.occupancy_statistics.shape == (5,)
         assert predict.calls == predict.forward_passes == 1

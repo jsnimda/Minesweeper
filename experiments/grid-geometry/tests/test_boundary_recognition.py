@@ -7,7 +7,7 @@ from grid_geometry.dataset.targets import PhaseGeometry, phase_targets
 from grid_geometry.recognition import boundary_recognition
 from grid_geometry.recognition.adaptive_search import SearchSettings
 from grid_geometry.recognition.boundary_recognition import recognize_boundary_adaptive
-from grid_geometry.recognition.phase_evidence import compact_from_fields
+from grid_geometry.recognition.phase_evidence import compact_from_fields, compact_oracle
 
 
 def _image():
@@ -50,7 +50,7 @@ def test_single_tile_full_pipeline_and_preliminary_reuse(reuse):
     geometry = PhaseGeometry(80, 80, 12, 12, box)
     predict, calls = _oracle(geometry)
     result = recognize_boundary_adaptive(
-        _image(), box, 24, predict,
+        _image(), box, 24, compact_oracle(predict),
         search_settings=SETTINGS, reuse_preliminary=reuse,
     )
     assert result.accepted, result.reasons
@@ -68,8 +68,8 @@ def test_single_tile_full_pipeline_and_preliminary_reuse(reuse):
     assert result.final_model_calls == int(not reuse)
     assert result.total_model_calls == len(calls) == 1 + int(not reuse)
     assert result.lattice_evidence.global_phase.method == "global"
-    assert result.search.selected_trial.observation.full_fields is None
-    assert all(observation.full_fields is None for observation in result.boundary_search.observations)
+    if reuse:
+        assert result.boundary_search.observations[0].compact_prediction is result.search.selected_trial.observation.compact_prediction
 
 
 def test_multitile_outward_search_accepts_without_corner_coverage():
@@ -79,7 +79,7 @@ def test_multitile_outward_search_accepts_without_corner_coverage():
     # The initial margin cannot reach the true top or left boundary.
     # Side-group searches leave a corner hole, which no longer needs repair.
     result = recognize_boundary_adaptive(
-        _image(), (68, 76, 224, 208), 0, predict,
+        _image(), (68, 76, 224, 208), 0, compact_oracle(predict),
         search_settings=SETTINGS,
     )
     assert result.accepted, result.reasons
@@ -107,7 +107,7 @@ def test_unresolved_preliminary_does_not_plan_final_tiles(monkeypatch):
     monkeypatch.setattr(boundary_recognition, "prepare_boundary_observations", unexpected)
     result = recognize_boundary_adaptive(
         _image(), (80, 80, 176, 176), 0,
-        lambda canvas: np.zeros((9, *canvas.shape[:2]), dtype=np.float32),
+        compact_oracle(lambda canvas: np.zeros((9, *canvas.shape[:2]), dtype=np.float32)),
         search_settings=SETTINGS,
     )
     assert result.status == "search_unresolved"
@@ -129,7 +129,7 @@ def test_missing_final_lattice_does_not_fall_back_to_preliminary():
         return np.zeros((9, *canvas.shape[:2]), dtype=np.float32)
 
     result = recognize_boundary_adaptive(
-        _image(), box, 24, predict, search_settings=SETTINGS, reuse_preliminary=False,
+        _image(), box, 24, compact_oracle(predict), search_settings=SETTINGS, reuse_preliminary=False,
     )
     assert result.search.lattice is not None
     assert result.status == "no_final_lattice"
@@ -143,7 +143,7 @@ def test_missing_boundary_is_not_invented_from_occupancy():
     box = (80, 80, 176, 176)
     predict, calls = _oracle(PhaseGeometry(80, 80, 12, 12, box), omit_boundaries=True)
     result = recognize_boundary_adaptive(
-        _image(), box, 24, predict, search_settings=SETTINGS,
+        _image(), box, 24, compact_oracle(predict), search_settings=SETTINGS,
     )
     assert result.status == "rejected"
     assert result.final_lattice is not None
@@ -157,17 +157,16 @@ def test_batch_integration_preserves_geometry_and_image_count():
     box = (32, 32, 224, 212)
     geometry = PhaseGeometry(32, 32, 12, 12, box)
     sequential, _ = _oracle(geometry)
-    expected = recognize_boundary_adaptive(_image(), box, 0, sequential, search_settings=SETTINGS)
+    expected = recognize_boundary_adaptive(_image(), box, 0, compact_oracle(sequential), search_settings=SETTINGS)
     predict, calls = _oracle(geometry)
     batches = []
 
-    def predict_batch(canvases):
+    def predict_batch(canvases, masks):
         batches.append(len(canvases))
-        return [predict(canvas) for canvas in canvases]
+        return [compact_from_fields(predict(canvas), mask) for canvas, mask in zip(canvases, masks)]
 
-    predict.predict_batch = predict_batch
-    actual = recognize_boundary_adaptive(_image(), box, 0, predict, search_settings=SETTINGS)
-    assert batches and batches[0] > 1
+    actual = recognize_boundary_adaptive(_image(), box, 0, predict_batch, search_settings=SETTINGS)
+    assert batches[0] == 1 and batches[1] > 1
     assert expected.accepted and actual.accepted
     assert actual.total_model_calls == expected.total_model_calls == len(calls)
     assert actual.physical_box == pytest.approx(expected.physical_box)
@@ -179,22 +178,13 @@ def test_batch_integration_preserves_geometry_and_image_count():
     )))
 
 
-def test_compact_predictor_drives_search_without_dense_decoding_or_fusion(monkeypatch):
-    from grid_geometry.recognition import boundary_search
-
+def test_compact_predictor_drives_search_without_dense_decoding_or_fusion():
     box = (32, 40, 224, 208)
     oracle, calls = _oracle(PhaseGeometry(32, 40, 12, 12, box))
     batches = []
 
-    def unexpected(*args, **kwargs):
-        pytest.fail("compact recognition must not request dense predictions or decode local rectangles")
-
     class Predictor:
-        __call__ = unexpected
-        predict_batch = unexpected
-        predict_with_phase = unexpected
-
-        def predict_batch_compact(self, canvases, known_masks):
+        def __call__(self, canvases, known_masks):
             batches.append(len(canvases))
             outputs = []
             for canvas, mask in zip(canvases, known_masks):
@@ -202,7 +192,6 @@ def test_compact_predictor_drives_search_without_dense_decoding_or_fusion(monkey
                 outputs.append(compact_from_fields(oracle(canvas), mask))
             return outputs
 
-    monkeypatch.setattr(boundary_search, "extract_boundary_peak", unexpected)
     result = recognize_boundary_adaptive(
         _image(), (68, 76, 224, 208), 0, Predictor(),
         search_settings=SETTINGS,
@@ -214,10 +203,7 @@ def test_compact_predictor_drives_search_without_dense_decoding_or_fusion(monkey
     assert result.total_model_calls == sum(batches) == len(calls)
     assert batches[0] == 1 and batches[1] > 1
     assert "occupancy_fusion" not in result.decoding_timings_ms
-    assert all(observation.occupancy is None for observation in result.boundary_search.observations)
     assert len(result.lattice_evidence.global_phase.checks) == len(result.lattice_evidence.observations)
-    assert all(trial.observation.full_fields is None for trial in result.search.trials)
-    assert all(observation.full_fields is None for observation in result.boundary_search.observations)
     assert all(observation.compact_prediction is not None for observation in result.boundary_search.observations if observation.predicted)
     assert {"signal_alignment", "global_fft", "global_coherence"} <= result.decoding_timings_ms.keys()
 
@@ -228,10 +214,7 @@ def test_identical_rgb_with_different_known_masks_does_not_reuse_compact_predict
     masks = []
 
     class Predictor:
-        def __call__(self, canvas):
-            pytest.fail("must use compact prediction")
-
-        def predict_batch_compact(self, canvases, known_masks):
+        def __call__(self, canvases, known_masks):
             assert all(not canvas.any() for canvas in canvases)
             masks.extend(mask.copy() for mask in known_masks)
             return [compact_from_fields(fields, mask) for mask in known_masks]
