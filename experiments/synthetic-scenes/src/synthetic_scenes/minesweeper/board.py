@@ -339,6 +339,7 @@ class CellState(IntEnum):
     EXPLODED_MINE = 12
     WRONG_FLAG = 13
     QUESTION_MARK = 14
+    FLAG_ON_MINE = 15  # Rendered appearance only; never returned by get_visible_cells.
 
 
 def get_visible_cells(game: dict) -> np.ndarray:

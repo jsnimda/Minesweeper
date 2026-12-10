@@ -20,13 +20,13 @@ def board(factorized=True):
     rectangles[..., 0], rectangles[..., 2] = x[:-1], x[1:]
     rectangles[..., 1], rectangles[..., 3] = y[:-1, None], y[1:, None]
     images = np.arange(rows * columns * 32 * 32 * 3, dtype=np.uint32).astype(np.uint8).reshape(rows, columns, 32, 32, 3)
-    visible = np.zeros((rows, columns, 15)); visible[..., 0] = .5; visible[..., 1:3] = .25
+    visible = np.zeros((rows, columns, 16)); visible[..., 0] = .5; visible[..., 1:3] = .25
     return SimpleNamespace(rows=rows, columns=columns, x_edges=x, y_edges=y,
         source_rectangles=rectangles, cell_images=images,
         extraction_valid=np.array([[True, False, True], [True, True, True]]),
         visible_predictions=np.arange(rows * columns).reshape(rows, columns), visible_probabilities=visible,
         surface_probabilities=np.tile([.25, .75], (rows, columns, 1)) if factorized else None,
-        content_probabilities=np.full((rows, columns, 14), 1/14) if factorized else None,
+        content_probabilities=np.full((rows, columns, 15), 1/15) if factorized else None,
         invalid_mass=np.full((rows, columns), .125) if factorized else None)
 
 
@@ -57,9 +57,9 @@ def test_selected_geometry_and_inspector_details():
     assert np.shares_memory(detail.patch, b.cell_images)
     np.testing.assert_array_equal(detail.patch, b.cell_images[1, 1])
     assert detail.prediction == VISIBLE_CLASSES[4] and detail.confidence == .5
-    assert len(detail.visible) == 15 and [name for name, _ in detail.visible] == list(VISIBLE_CLASSES)
+    assert len(detail.visible) == 16 and [name for name, _ in detail.visible] == list(VISIBLE_CLASSES)
     assert len(detail.surface) == 2 and {name for name, _ in detail.surface} == set(SURFACE_CLASSES)
-    assert len(detail.content) == 14 and [name for name, _ in detail.content] == list(CONTENT_CLASSES)
+    assert len(detail.content) == 15 and [name for name, _ in detail.content] == list(CONTENT_CLASSES)
     assert detail.invalid_mass == .125
     invalid = cell_details(b, (0, 1))
     assert not invalid.valid and invalid.prediction is invalid.confidence is invalid.visible is None
@@ -180,7 +180,7 @@ def test_inspector_empty_valid_and_invalid_states_without_rebuilding(monkeypatch
     module.CellInspector.set_selection(panel, result, None)
     assert 'select a cell' in panel.summary.text
     module.CellInspector.set_selection(panel, result, (1, 1))
-    assert len(sections) == 3 and len(sections[0][1]) == 15 and len(sections[2][1]) == 14
+    assert len(sections) == 3 and len(sections[0][1]) == 16 and len(sections[2][1]) == 15
     module.CellInspector.set_selection(panel, result, (1, 1))
     assert len(sections) == 3
     module.CellInspector.set_selection(panel, result, (0, 1))

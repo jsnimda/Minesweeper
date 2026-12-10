@@ -1,4 +1,4 @@
-"""Accounting for shared-sampler schema 3 exports."""
+"""Accounting for shared-sampler schema 4 exports."""
 from collections import Counter
 from time import perf_counter
 
@@ -7,6 +7,7 @@ import numpy as np
 from .loader import BoardMetadata
 from .constants import SPLITS
 from .statistics import DatasetStatistics
+from .schema import SCHEMA_VERSION
 
 
 def _metadata(annotation):
@@ -62,7 +63,7 @@ class GenerationReport:
                   for key in ('requested_boards', 'exported_boards', 'attempts', 'rejections')}
         totals['duration_seconds'] = elapsed
         totals['boards_per_second'] = totals['exported_boards'] / elapsed if elapsed else 0.
-        return {'schema_version': 3, 'generator_revision': self.revision, 'dataset_name': self.dataset_name,
+        return {'schema_version': SCHEMA_VERSION, 'generator_revision': self.revision, 'dataset_name': self.dataset_name,
                 'config_sha256': self.fingerprint, 'status': status, 'totals': totals, 'splits': splits,
                 'statistics': self.overall.summary(extraction_requested=False),
                 'identities': {'unique_boards': len(self.board_splits), 'unique_game_states': len(self.state_splits),

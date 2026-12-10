@@ -80,7 +80,7 @@ def _generate_one(task, *, root, config, manifest):
 
 
 def generate_dataset(destination: str | Path, config: GenerationConfig | None = None) -> dict:
-    """Export schema 3 boards using bounded workers and split-safe identities."""
+    """Export schema 4 boards using bounded workers and split-safe identities."""
     if config is None:
         config = GenerationConfig()
     if not isinstance(config, GenerationConfig):

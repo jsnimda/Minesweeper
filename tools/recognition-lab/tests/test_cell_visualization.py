@@ -20,7 +20,7 @@ def board():
 
 def test_canonical_labels_and_fixed_confidence_scale():
     assert set(STATE_LABELS) == set(VISIBLE_CLASSES)
-    assert len(set(STATE_LABELS.values())) == 15
+    assert len(set(STATE_LABELS.values())) == 16
     assert [confidence_color(x) for x in (0, .25, .5, .75, 1)] == [
         0xffff0000, 0xffff8000, 0xffffff00, 0xff80ff00, 0xff00ff00]
 
@@ -87,3 +87,14 @@ def test_cache_and_availability(monkeypatch):
     for mode in ('Model input', 'Model output', 'Recognized board'):
         assert not overlay_available(mode, first)
     assert not overlay_available('Source image', None)
+
+
+def test_flag_on_mine_is_rendered_distinctly():
+    b = SimpleNamespace(rows=1, columns=3,
+                        visible_predictions=np.array([[10, 11, 15]]),
+                        extraction_valid=np.ones((1, 3), dtype=bool))
+    pixels = np.asarray(render_board(b))
+    ordinary_flag, mine, composite = np.split(pixels, 3, axis=1)
+    assert not np.array_equal(composite, ordinary_flag)
+    assert not np.array_equal(composite, mine)
+    assert (composite[..., 0] > composite[..., 1]).any()

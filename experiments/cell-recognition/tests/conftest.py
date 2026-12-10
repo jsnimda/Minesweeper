@@ -16,7 +16,7 @@ from cell_recognition.labels import encode_cell_targets
 
 
 @pytest.fixture
-def record_v3():
+def record_v4():
     config = GenerationConfig(train=1, val=0, test=0)
     digest = config_fingerprint(config)
     manifest = {
@@ -67,8 +67,8 @@ def record_v3():
     return json.loads(json.dumps(manifest)), json.loads(json.dumps(annotation))
 
 @pytest.fixture
-def records(record_v3):
-    return deepcopy(record_v3)
+def records(record_v4):
+    return deepcopy(record_v4)
 
 
 @pytest.fixture
@@ -83,7 +83,7 @@ def set_targets():
 
 @pytest.fixture
 def completed_dataset(tmp_path, records):
-    """Write two deterministic schema-3 boards and a matching report."""
+    """Write two deterministic schema-4 boards and a matching report."""
     manifest, first = records
     config = GenerationConfig(train=2, val=0, test=0)
     digest = config_fingerprint(config)

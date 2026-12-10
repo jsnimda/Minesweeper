@@ -14,10 +14,10 @@ def test_model_counts_shapes_independence_and_gradients():
     assert isinstance(model.encoder, CellEncoder)
     assert str(model.encoder) == str(IndependentCellCNN().encoder)
     count = lambda module: sum(p.numel() for p in module.parameters())
-    assert (count(model.encoder), count(model.surface_head), count(model.content_head), count(model)) == (137680, 130, 910, 138720)
+    assert (count(model.encoder), count(model.surface_head), count(model.content_head), count(model)) == (137680, 130, 975, 138785)
     cells = torch.rand(3, 3, 32, 32, generator=torch.Generator().manual_seed(2))
     output = model(cells)
-    assert output.surface_logits.shape == (3, 2) and output.content_logits.shape == (3, 14)
+    assert output.surface_logits.shape == (3, 2) and output.content_logits.shape == (3, 15)
     assert all(torch.isfinite(x).all() for x in output)
     single = [model(x) for x in cells.split(1)]
     permutation = torch.tensor([2, 0, 1])
@@ -40,7 +40,7 @@ def test_model_input_validation(x, error):
 
 def test_loss_masks_sums_and_gradients():
     s = torch.tensor([[1., 2.], [2., 1.], [0., 0.]], requires_grad=True)
-    c = torch.arange(42, dtype=torch.float32).reshape(3, 14).requires_grad_()
+    c = torch.arange(45, dtype=torch.float32).reshape(3, 15).requires_grad_()
     surface = torch.tensor([1, SURFACE_IGNORE_INDEX, 999])
     content = torch.tensor([2, 3, 999])
     result = dual_head_cross_entropy(DualHeadOutput(s, c), surface, content,
@@ -57,7 +57,7 @@ def test_loss_masks_sums_and_gradients():
 
 
 def test_loss_empty_and_invalid():
-    output = DualHeadOutput(torch.zeros(2, 2, requires_grad=True), torch.zeros(2, 14, requires_grad=True))
+    output = DualHeadOutput(torch.zeros(2, 2, requires_grad=True), torch.zeros(2, 15, requires_grad=True))
     targets = torch.full((2,), -1, dtype=torch.long)
     valid = torch.ones(2, dtype=torch.bool)
     result = dual_head_cross_entropy(output, targets, torch.zeros(2, dtype=torch.long), ~valid, valid)
@@ -85,29 +85,44 @@ def test_mapping_agrees_with_encoder_and_every_pair():
             assert combinations == ((encoded.surface[0, visible], encoded.content[0, visible]),)
         for surface, content in combinations:
             s = torch.full((1, 2), -40.); s[0, surface] = 40
-            c = torch.full((1, 14), -40.); c[0, content] = 40
+            c = torch.full((1, 15), -40.); c[0, content] = 40
             assert decode_visible(DualHeadOutput(s, c)).visible_predictions.item() == visible
 
 
 def test_decoder_probabilities_invalid_argmax_and_extremes():
     # Unrevealed wins surface, while a digit wins content: that pair is invalid.
     s = torch.tensor([[0.6, 0.4]], dtype=torch.float64).log()
-    c = torch.tensor([[0.10, 0.50] + [0.01] * 7 + [0.15, 0.08, 0.01, 0.02, 0.02]], dtype=torch.float64)
+    c = torch.tensor([[0.10, 0.50] + [0.01] * 7 + [0.15, 0.08, 0.01, 0.02, 0.02, 0.03]], dtype=torch.float64)
     c = c / c.sum(dim=-1, keepdim=True)
     result = decode_visible(DualHeadOutput(s, c.log()))
     scores = result.visible_scores[0]
     torch.testing.assert_close(scores[VISIBLE_CLASSES.index('hidden')], s.exp()[0, 0] * c[0, 0])
     torch.testing.assert_close(scores[VISIBLE_CLASSES.index('revealed_empty')], s.exp()[0, 1] * c[0, 0])
     torch.testing.assert_close(scores[VISIBLE_CLASSES.index('one')], s.exp()[0, 1] * c[0, 1])
-    torch.testing.assert_close(scores[VISIBLE_CLASSES.index('flag')], c[0, CONTENT_CLASSES.index('flag')])
+    torch.testing.assert_close(scores[VISIBLE_CLASSES.index('flag')], s.exp()[0, 0] * c[0, CONTENT_CLASSES.index('flag')])
     assert result.visible_predictions.item() == VISIBLE_CLASSES.index('one')
     assert (scores >= 0).all()
     torch.testing.assert_close(scores.sum(), result.valid_mass[0])
     torch.testing.assert_close(result.valid_mass + result.invalid_mass, torch.ones(1, dtype=torch.float64))
     torch.testing.assert_close(result.conditional_visible_probabilities.sum(-1), torch.ones(1, dtype=torch.float64))
     extreme = decode_visible(DualHeadOutput(torch.tensor([[1000., -1000.], [-1000., 1000.]]),
-                                            torch.tensor([[-1000., 1000.] + [-1000.] * 12] * 2)))
+                                            torch.tensor([[-1000., 1000.] + [-1000.] * 13] * 2)))
     assert torch.isfinite(extreme.conditional_visible_probabilities).all()
     torch.testing.assert_close(extreme.conditional_visible_probabilities.sum(-1), torch.ones(2, dtype=torch.float64))
     with pytest.raises(ValueError, match='finite'):
-        decode_visible(DualHeadOutput(torch.tensor([[float('nan'), 0.]]), torch.zeros(1, 14)))
+        decode_visible(DualHeadOutput(torch.tensor([[float('nan'), 0.]]), torch.zeros(1, 15)))
+
+
+def test_flag_and_flag_on_mine_scores_are_surface_specific():
+    from cell_recognition.labels import valid_surface_content_pairs
+
+    pairs = valid_surface_content_pairs()
+    assert len(pairs) == 16 and sum(map(len, pairs)) == 16
+    s = torch.tensor([[.9, .1], [.1, .9]], dtype=torch.float64)
+    c = torch.ones((2, len(CONTENT_CLASSES)), dtype=torch.float64)
+    c[:, 9] = c[:, 14] = 50
+    c /= c.sum(dim=-1, keepdim=True)
+    result = decode_visible(DualHeadOutput(s.log(), c.log()))
+    torch.testing.assert_close(result.visible_scores[:, 10], s[:, 0] * c[:, 9])
+    torch.testing.assert_close(result.visible_scores[:, 15], s[:, 1] * c[:, 14])
+    assert result.visible_predictions.tolist() == [10, 15]

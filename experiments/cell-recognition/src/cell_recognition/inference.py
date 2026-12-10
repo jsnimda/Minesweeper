@@ -18,6 +18,7 @@ from .checkpoints import LoadedModel, REFERENCE_EXTRACTOR, TORCH_EXTRACTOR
 from .data.board import rgb_cells_to_tensor
 from .decoding import decode_visible
 from .extraction import _edges, extract_cells
+from .labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES
 from .models.architecture import (BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
                                   INDEPENDENT_ARCHITECTURE)
 from .torch_extraction import extract_cells_torch
@@ -158,9 +159,9 @@ def recognize_board(loaded: LoadedModel, image: np.ndarray, x_edges, y_edges) ->
                        else cpu_array(extracted.images))
         valid_array = cpu_array(valid).reshape(rows, columns)
         prediction_array = cpu_array(predictions).reshape(rows, columns).astype(np.int64, copy=False)
-        probability_array = cpu_array(probabilities).reshape(rows, columns, 15)
-        surface_array = None if surface is None else cpu_array(surface).reshape(rows, columns, 2)
-        content_array = None if content is None else cpu_array(content).reshape(rows, columns, 14)
+        probability_array = cpu_array(probabilities).reshape(rows, columns, len(VISIBLE_CLASSES))
+        surface_array = None if surface is None else cpu_array(surface).reshape(rows, columns, len(SURFACE_CLASSES))
+        content_array = None if content is None else cpu_array(content).reshape(rows, columns, len(CONTENT_CLASSES))
         invalid_array = None if invalid is None else cpu_array(invalid).reshape(rows, columns)
         rectangles = extracted.source_rectangles.copy()
         _synchronize(device)

@@ -73,8 +73,8 @@ def test_unexpected_error_is_not_rejected(tmp_path, monkeypatch):
     assert (root / INCOMPLETE_MARKER).exists()
 
 
-def test_retry_export_report_and_corruption(tmp_path, monkeypatch, record_v3):
-    _, original = record_v3
+def test_retry_export_report_and_corruption(tmp_path, monkeypatch, record_v4):
+    _, original = record_v4
     calls = []
     def sample(**kwargs):
         calls.append(kwargs['attempt'])
@@ -93,7 +93,7 @@ def test_retry_export_report_and_corruption(tmp_path, monkeypatch, record_v3):
     config = GenerationConfig(train=1, val=0, test=0, progress=False)
     summary = generator.generate_dataset(root, config)
     assert calls == [0, 1]
-    assert summary['schema_version'] == 3
+    assert summary['schema_version'] == 4
     assert summary['splits']['train']['rejection_reasons'] == {'source_fit': 1}
     result = validate_dataset(root, level='extraction')
     assert result['valid'] and result['generation_report']['status'] == 'matched'
@@ -114,8 +114,8 @@ def test_retry_export_report_and_corruption(tmp_path, monkeypatch, record_v3):
     assert not validate_dataset(root)['valid']
 
 
-def test_test_only_export_and_empty_split_validation(tmp_path, monkeypatch, record_v3):
-    _, original = record_v3
+def test_test_only_export_and_empty_split_validation(tmp_path, monkeypatch, record_v4):
+    _, original = record_v4
 
     def sample(**kwargs):
         return Image.new("RGB", (187, 187)), {}, {}
@@ -160,8 +160,8 @@ def test_destination_safety_and_config_interface(tmp_path):
     assert (root / 'keep').read_text() == 'keep'
 
 
-def test_cross_split_identity_is_retried(tmp_path, monkeypatch, record_v3):
-    _, original = record_v3
+def test_cross_split_identity_is_retried(tmp_path, monkeypatch, record_v4):
+    _, original = record_v4
     def sample(**kwargs):
         return Image.new('RGB', (187, 187)), {}, kwargs
     def annotation(image, annotations, provenance, *, split, sample_id, config_sha256, attempt):
@@ -233,8 +233,8 @@ def test_failed_observation_write_does_not_publish_directory(tmp_path, monkeypat
     assert (tmp_path / '.000000.pending').is_dir()
 
 
-def test_same_split_repeated_identity_is_permitted(tmp_path, monkeypatch, record_v3):
-    _, original = record_v3
+def test_same_split_repeated_identity_is_permitted(tmp_path, monkeypatch, record_v4):
+    _, original = record_v4
     def sample(**kwargs):
         return Image.new('RGB', (187, 187)), {}, kwargs
     def annotation(image, annotations, provenance, *, split, sample_id, config_sha256, attempt):

@@ -100,8 +100,9 @@ def test_lost_game_surface_annotations_distinguish_windows7_flags(style):
     _, _, board = _render(style, status='lost', progress=.85)
     states = np.asarray(board['cell_states'])
     surfaces = np.asarray(board['opened_surfaces'])
-    flags = states == CellState.FLAG
+    flags = states == (CellState.FLAG_ON_MINE if style == 'windows7' else CellState.FLAG)
     assert flags.any()
+    assert not (states == (CellState.FLAG if style == 'windows7' else CellState.FLAG_ON_MINE)).any()
     assert np.all(surfaces[flags] == (style == 'windows7'))
     for state in (CellState.MINE, CellState.EXPLODED_MINE, CellState.WRONG_FLAG):
         assert (states == state).any()

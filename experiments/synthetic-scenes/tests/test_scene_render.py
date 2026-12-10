@@ -19,7 +19,7 @@ def test_measured_region(style):
 
 @pytest.mark.parametrize('variant', ['classic', 'flower'])
 @pytest.mark.usefixtures("prepared_fonts")
-def test_lost_windows7_open_flags_keep_content_and_context(variant):
+def test_lost_windows7_open_flags_have_distinct_appearance(variant):
     content = {'rows': 9, 'columns': 9, 'mine_count': 10, 'status': 'lost',
                'progress': .85, 'seed': 42,
                'appearance': {'style': 'windows7', 'mine_variant': variant}}
@@ -29,10 +29,11 @@ def test_lost_windows7_open_flags_keep_content_and_context(variant):
     board = metadata['boards'][0]
     states = np.asarray(board['cell_states']).reshape(-1)
     opened = np.asarray(board['opened_surfaces']).reshape(-1)
-    opened_flags = (states == CellState.FLAG) & opened
-    ignored = states >= CellState.MINE
+    opened_flags = (states == CellState.FLAG_ON_MINE) & opened
+    ignored = np.isin(states, (CellState.MINE, CellState.EXPLODED_MINE, CellState.WRONG_FLAG, CellState.FLAG_ON_MINE))
     assert opened_flags.any()
-    assert set(states[ignored]) == {CellState.MINE, CellState.EXPLODED_MINE, CellState.WRONG_FLAG}
+    assert not (states == CellState.FLAG).any()
+    assert set(states[ignored]) == {CellState.MINE, CellState.EXPLODED_MINE, CellState.WRONG_FLAG, CellState.FLAG_ON_MINE}
     assert len(states) == content['rows'] * content['columns']
 
 

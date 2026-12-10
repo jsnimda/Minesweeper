@@ -47,7 +47,7 @@ def test_direct_extraction_and_model_agreement(board, architecture, extractor):
     assert result.cell_images.shape == (2, 3, 32, 32, 3) and result.cell_images.dtype == np.uint8
     assert result.extraction_valid.shape == (2, 3) and result.extraction_valid.dtype == np.bool_
     assert result.visible_predictions.shape == (2, 3) and result.visible_predictions.dtype == np.int64
-    assert result.visible_probabilities.shape == (2, 3, 15)
+    assert result.visible_probabilities.shape == (2, 3, 16)
     assert np.issubdtype(result.visible_probabilities.dtype, np.floating)
     np.testing.assert_allclose(result.visible_probabilities.sum(axis=-1), 1, atol=1e-6)
     np.testing.assert_array_equal(result.confidence, result.visible_probabilities.max(axis=-1))
@@ -78,11 +78,11 @@ def test_direct_extraction_and_model_agreement(board, architecture, extractor):
             decoded = decode_visible(output)
             probabilities, predictions = decoded.conditional_visible_probabilities, decoded.visible_predictions
             for actual, expected, shape in ((result.surface_probabilities, decoded.surface_probabilities, (2, 3, 2)),
-                                            (result.content_probabilities, decoded.content_probabilities, (2, 3, 14)),
+                                            (result.content_probabilities, decoded.content_probabilities, (2, 3, 15)),
                                             (result.invalid_mass, decoded.invalid_mass, (2, 3))):
                 assert actual.shape == shape
                 np.testing.assert_allclose(actual, expected.numpy().reshape(shape), atol=1e-7)
-    np.testing.assert_allclose(result.visible_probabilities, probabilities.numpy().reshape(2, 3, 15), atol=1e-7)
+    np.testing.assert_allclose(result.visible_probabilities, probabilities.numpy().reshape(2, 3, 16), atol=1e-7)
     np.testing.assert_array_equal(result.visible_predictions, predictions.numpy().reshape(2, 3))
 
 
@@ -123,8 +123,8 @@ def test_nonfinite_outputs_rejected(board, architecture, monkeypatch):
     loaded = loaded_model(architecture, REFERENCE_EXTRACTOR)
     def bad(*args):
         if architecture == INDEPENDENT_ARCHITECTURE:
-            return torch.full((6, 15), float("nan"))
-        return DualHeadOutput(torch.full((6, 2), float("inf")), torch.zeros(6, 14))
+            return torch.full((6, 16), float("nan"))
+        return DualHeadOutput(torch.full((6, 2), float("inf")), torch.zeros(6, 15))
     monkeypatch.setattr(loaded.model, "forward", bad)
     with pytest.raises(ValueError, match="finite"):
         recognize_board(loaded, *board)

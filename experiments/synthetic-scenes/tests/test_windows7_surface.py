@@ -133,7 +133,9 @@ def test_render_styles_preserve_geometry_and_content(monkeypatch, style):
     )
     assert image.size == baseline.size
     assert result == reference
-    assert np.array_equal(np.array(states).reshape(np.asarray(result['cell_states']).shape), result['cell_states'])
+    annotated = np.asarray(result['cell_states'])
+    drawn = np.array(states).reshape(annotated.shape)
+    assert np.array_equal(drawn, np.where(annotated == CellState.FLAG_ON_MINE, CellState.FLAG, annotated))
     assert CellState.FLAG in states and CellState.MINE in states
     assert any(1 <= state <= 8 for state in states)
 
@@ -201,7 +203,9 @@ def test_sampled_palette_preserves_geometry_and_content(lighting_style, covered_
     assert image.size == baseline.size
     for key in ('boxes', 'x_edges', 'y_edges', 'cell_boxes', 'cell_states', 'opened_surfaces'):
         assert result[key] == old[key]
-    assert np.array_equal(np.array(states).reshape(np.asarray(result['cell_states']).shape), result['cell_states'])
+    annotated = np.asarray(result['cell_states'])
+    drawn = np.array(states).reshape(annotated.shape)
+    assert np.array_equal(drawn, np.where(annotated == CellState.FLAG_ON_MINE, CellState.FLAG, annotated))
     assert CellState.FLAG in states and CellState.MINE in states
     assert any(1 <= state <= 8 for state in states)
     surfaces = result['style_parameters']['effective_palette']['surfaces']

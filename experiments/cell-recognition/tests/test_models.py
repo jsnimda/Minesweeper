@@ -30,9 +30,9 @@ def test_encoder_shapes_and_parameter_count(cells):
 def test_classifier_shapes_and_parameter_count(cells):
     model = IndependentCellCNN()
     num_classes = len(VISIBLE_CLASSES)
-    assert num_classes == 15
+    assert num_classes == 16
     assert isinstance(model.encoder, CellEncoder)
-    assert sum(p.numel() for p in model.parameters() if p.requires_grad) == 138_655
+    assert sum(p.numel() for p in model.parameters() if p.requires_grad) == 138_720
 
     with torch.no_grad():
         single = model(cells[:1])
@@ -92,3 +92,10 @@ def test_rejects_incompatible_input_shapes(model_class, shape):
 def test_rejects_nonfloating_input():
     with pytest.raises(TypeError, match="Expected floating-point RGB input"):
         CellEncoder()(torch.zeros((1, 3, 32, 32), dtype=torch.uint8))
+
+
+def test_legacy_taxonomy_is_not_silently_reinterpreted():
+    from cell_recognition.models import ModelSpec
+
+    with pytest.raises(ValueError, match='canonical-visible-v2'):
+        ModelSpec(output_taxonomy='canonical-visible-v1')

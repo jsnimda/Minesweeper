@@ -14,6 +14,7 @@ from .loader import (
 )
 from .constants import SPLITS
 from .statistics import DatasetStatistics
+from .schema import SCHEMA_VERSION
 
 
 _LEVELS = ("metadata", "images", "extraction")
@@ -109,7 +110,7 @@ def _compare_generation_report(root, report, manifest, split_stats, complete_ann
         report['errors'].append(_diagnostic('generation_report', message))
         result['mismatches'].append({'field': 'accounting', 'message': message})
 
-    for key, expected in (('schema_version', 3), ('status', 'complete'),
+    for key, expected in (('schema_version', SCHEMA_VERSION), ('status', 'complete'),
                           ('dataset_name', manifest['dataset_name']), ('config_sha256', manifest['config_sha256']),
                           ('generator_revision', manifest['provenance']['generator_revision']), ('failure', None)):
         compare((key,), expected)

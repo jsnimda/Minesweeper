@@ -318,6 +318,7 @@ class BoardAnnotation(TypedDict):
     x_edges: NotRequired[list[float]]
     y_edges: NotRequired[list[float]]
     cell_boxes: NotRequired[list[list[Box]]]
+    # Rendered appearance IDs; 15 denotes a flag drawn over a visible mine.
     cell_states: NotRequired[list[list[int]]]
     # Base surface selection, including Windows 7's lost-game opened flags.
     # Microsoft flag overlays do not change the covered surface category.

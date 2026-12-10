@@ -85,7 +85,7 @@ class _Dual(nn.Module):
         self.calls += 1
         count = images.shape[0]
         surface = torch.tensor([[1.0, 0.0]]).repeat(count, 1)
-        content = torch.arange(14, dtype=torch.float32).repeat(count, 1) / 10
+        content = torch.arange(15, dtype=torch.float32).repeat(count, 1) / 10
         return DualHeadOutput(surface, content)
 
 
@@ -97,7 +97,7 @@ def test_factorized_confidence_reuses_decoder_and_one_forward():
     assert model.calls == 1
     arrays = collector.arrays()
     output = DualHeadOutput(torch.tensor([[1.0, 0.0]]).repeat(2, 1),
-                            torch.arange(14, dtype=torch.float32).repeat(2, 1) / 10)
+                            torch.arange(15, dtype=torch.float32).repeat(2, 1) / 10)
     decoded = decode_visible(output)
     expected = decoded.conditional_visible_probabilities.gather(1, decoded.visible_predictions[:, None]).squeeze(1)
     np.testing.assert_allclose(arrays["confidence"], expected.numpy(), rtol=1e-6)
@@ -177,7 +177,7 @@ def test_named_evaluation_selection_creation_and_reuse(tmp_path, monkeypatch, mo
         "preprocessing": config.preprocessing,
         "dataset": {"dataset_name": "original"},
     }
-    manifest = {"dataset_name": "selected", "schema_version": 3, "config_sha256": "different"}
+    manifest = {"dataset_name": "selected", "schema_version": 4, "config_sha256": "different"}
 
     class Source:
         def __init__(self, root, split):

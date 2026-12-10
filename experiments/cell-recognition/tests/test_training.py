@@ -60,7 +60,7 @@ def _board(sample_id, targets, *, valid=None, split="val", style="microsoft",
     cells = visible.size
     metadata = BoardMetadata(
         {
-            "schema_version": 3, "sample_id": sample_id, "split": split,
+            "schema_version": 4, "sample_id": sample_id, "split": split,
             "source": {
                 "board_id": f"board-{sample_id}", "game_state_id": f"state-{sample_id}",
                 "status": status, "rendering": {"style": style},
@@ -87,7 +87,7 @@ def _model():
     return nn.Sequential(nn.Flatten(), nn.Linear(3, CLASSES))
 
 
-def _schema3_board(sample_id="s3", *, appearance="mixed", pitch=(12., 20.)):
+def _schema4_board(sample_id="s3", *, appearance="mixed", pitch=(12., 20.)):
     return _board(sample_id, [[HIDDEN, EMPTY, ONE]], valid=[True, True, False],
                   appearance=appearance, pitch=pitch)
 
@@ -99,9 +99,9 @@ def _schema3_board(sample_id="s3", *, appearance="mixed", pitch=(12., 20.)):
     (32., "[32, 48) px"), (47.999, "[32, 48) px"), (48., "≥48 px"),
 ])
 @pytest.mark.parametrize("appearance", ["default", "mixed"])
-def test_schema3_pitch_boundaries_use_smaller_axis(pitch, expected, appearance):
-    first = _schema3_board(appearance=appearance, pitch=(100., pitch))
-    second = _schema3_board(appearance=appearance, pitch=(pitch, 100.))
+def test_schema4_pitch_boundaries_use_smaller_axis(pitch, expected, appearance):
+    first = _schema4_board(appearance=appearance, pitch=(100., pitch))
+    second = _schema4_board(appearance=appearance, pitch=(pitch, 100.))
     for board in (first, second):
         groups = _strata(board.metadata)
         assert groups["appearance_mode"] == appearance
@@ -111,37 +111,37 @@ def test_schema3_pitch_boundaries_use_smaller_axis(pitch, expected, appearance):
         assert groups["numbered_presence"] == "has_numbered_cells"
 
 
-@pytest.mark.parametrize("version", [1, 2, 4])
+@pytest.mark.parametrize("version", [1, 2, 3, 5])
 def test_unsupported_schema_strata_are_rejected(version):
-    board = _schema3_board()
+    board = _schema4_board()
     board.metadata.annotation["schema_version"] = version
     with pytest.raises(ValueError, match="Unsupported dataset schema version"):
         _strata(board.metadata)
 
 
-def test_schema3_does_not_hide_missing_or_invalid_metadata():
-    board = _schema3_board()
+def test_schema4_does_not_hide_missing_or_invalid_metadata():
+    board = _schema4_board()
     del board.metadata.annotation["provenance"]["final_pitch"]
     with pytest.raises(KeyError, match="final_pitch"):
         _strata(board.metadata)
-    board = _schema3_board()
+    board = _schema4_board()
     del board.metadata.annotation["provenance"]["sampling"]
     with pytest.raises(KeyError, match="sampling"):
         _strata(board.metadata)
-    board = _schema3_board()
+    board = _schema4_board()
     del board.metadata.annotation["provenance"]["sampling"]["games"][0]["appearance"]["appearance_mode"]
     with pytest.raises(KeyError, match="appearance_mode"):
         _strata(board.metadata)
     for pitch in ((0, 1), (-1, 1), (float("nan"), 1), (float("inf"), 1), (True, 1)):
         with pytest.raises(ValueError, match="pitch"):
-            _strata(_schema3_board(pitch=pitch).metadata)
+            _strata(_schema4_board(pitch=pitch).metadata)
     with pytest.raises(ValueError, match="appearance"):
-        _strata(_schema3_board(appearance="unknown").metadata)
+        _strata(_schema4_board(appearance="unknown").metadata)
 
 
-def test_schema3_strata_do_not_change_metrics_or_validity_mask():
-    new = _schema3_board()
-    old = _schema3_board(appearance="default", pitch=(8., 9.))
+def test_schema4_strata_do_not_change_metrics_or_validity_mask():
+    new = _schema4_board()
+    old = _schema4_board(appearance="default", pitch=(8., 9.))
     predictions = torch.tensor([HIDDEN, HIDDEN, ONE])
     accumulators = []
     for board in (old, new):
@@ -154,8 +154,8 @@ def test_schema3_strata_do_not_change_metrics_or_validity_mask():
     assert accumulators[1].stratified()["actual_pitch_range_px"]["[12, 20) px"].boards == 1
 
 
-def test_schema3_training_validation_and_comparison_consumers():
-    board = _schema3_board(appearance="default", pitch=(8., 17.))
+def test_schema4_training_validation_and_comparison_consumers():
+    board = _schema4_board(appearance="default", pitch=(8., 17.))
     batch = collate_boards([board])
     model = _model()
     collector = ComparisonCollector()
@@ -393,7 +393,7 @@ def test_dual_head_epoch_aggregation_and_diagnostics():
         def __init__(self):
             super().__init__()
             self.s = nn.Parameter(torch.tensor([2., 0.]))
-            self.c = nn.Parameter(torch.tensor([0., 2.] + [0.] * 12))
+            self.c = nn.Parameter(torch.tensor([0., 2.] + [0.] * 13))
         def forward(self, x):
             return DualHeadOutput(self.s.expand(len(x), -1), self.c.expand(len(x), -1))
 
@@ -456,7 +456,7 @@ def test_dual_visible_nll_extreme_logits():
     from cell_recognition.decoding import decode_visible
     from cell_recognition.models import DualHeadOutput
     output = DualHeadOutput(torch.tensor([[1000., -1000.]]),
-                            torch.tensor([[-1000., 1000.] + [-1000.] * 12]))
+                            torch.tensor([[-1000., 1000.] + [-1000.] * 13]))
     decoded = decode_visible(output)
     assert torch.isfinite(decoded.conditional_visible_log_probabilities).all()
     assert -decoded.conditional_visible_log_probabilities[0, VISIBLE_CLASSES.index("mine")] > 1000

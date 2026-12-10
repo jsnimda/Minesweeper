@@ -1,4 +1,4 @@
-"""Saved schema 3 contracts, independent of synthetic rendering at read time."""
+"""Saved schema 4 contracts, independent of synthetic rendering at read time."""
 from copy import deepcopy
 import json
 import subprocess
@@ -15,8 +15,8 @@ from cell_recognition.labels import encode_cell_targets
 
 
 
-def test_schema3_roundtrip_and_progress_undershoot(record_v3):
-    manifest, annotation = record_v3
+def test_schema4_roundtrip_and_progress_undershoot(record_v4):
+    manifest, annotation = record_v4
     assert annotation['provenance']['generation_mode'] == 'balanced'
     assert annotation['provenance']['requested_scene']['windows'][0]['content']['generation_mode'] == 'balanced'
     assert config_fingerprint(validate_manifest(manifest)) == manifest['config_sha256']
@@ -29,8 +29,8 @@ def test_schema3_roundtrip_and_progress_undershoot(record_v3):
     assert config_fingerprint(_Snapshot(snapshot)) == manifest['config_sha256']
 
 
-def test_annotation_uses_renderer_mode_and_validation_checks_request(record_v3):
-    manifest, annotation = record_v3
+def test_annotation_uses_renderer_mode_and_validation_checks_request(record_v4):
+    manifest, annotation = record_v4
     source = annotation['source']
     rendering = source['rendering']
     board = {key: deepcopy(source[key]) for key in (
@@ -61,16 +61,16 @@ def test_annotation_uses_renderer_mode_and_validation_checks_request(record_v3):
     lambda a: a['provenance'].__setitem__('realized_progress', .5),
     lambda a: a['provenance']['fitted_scene']['windows'][0]['content'].__setitem__('seed', 99),
 ])
-def test_reject_inconsistent_annotations(record_v3, mutation):
-    manifest, annotation = record_v3
+def test_reject_inconsistent_annotations(record_v4, mutation):
+    manifest, annotation = record_v4
     mutation(annotation)
     with pytest.raises(ValueError):
         validate_annotation(annotation, manifest=manifest)
 
 
 @pytest.mark.parametrize('dimension', [170, 180])
-def test_budget_and_fingerprint(record_v3, dimension):
-    manifest, annotation = record_v3
+def test_budget_and_fingerprint(record_v4, dimension):
+    manifest, annotation = record_v4
     manifest['generation_config']['standalone_source_budget']['max_dimension'] = dimension
     manifest['config_sha256'] = config_fingerprint(_Snapshot(manifest['generation_config']))
     annotation['config_sha256'] = manifest['config_sha256']
@@ -82,8 +82,8 @@ def test_budget_and_fingerprint(record_v3, dimension):
 
 
 @pytest.mark.parametrize('status,revealed,progress', [('active', 20, .1), ('won', 65, 1.), ('lost', 20, .1)])
-def test_gameplay_visible_evidence_and_progress(record_v3, status, revealed, progress):
-    manifest, annotation = record_v3
+def test_gameplay_visible_evidence_and_progress(record_v4, status, revealed, progress):
+    manifest, annotation = record_v4
     states = [0] * revealed + [9] * (81 - revealed)
     if status == 'won':
         states = [0] * 65 + [10] * 16
@@ -117,8 +117,8 @@ class _Snapshot:
         return self.data
 
 
-def test_loader_and_reader_without_generation_package(record_v3, tmp_path):
-    manifest, annotation = record_v3
+def test_loader_and_reader_without_generation_package(record_v4, tmp_path):
+    manifest, annotation = record_v4
     (tmp_path / 'dataset.json').write_text(json.dumps(manifest))
     for split in ('train', 'val', 'test'):
         (tmp_path / split).mkdir()
@@ -148,8 +148,8 @@ assert BoardDataset(sys.argv[1], "train")[0].extract().extraction.valid.all()
     (1, False, [.7, .8], False),
     (.5, False, [.7, .8], False),
 ])
-def test_saved_capture_resize_branches(record_v3, probability, native, resize_range, allowed):
-    manifest, annotation = record_v3
+def test_saved_capture_resize_branches(record_v4, probability, native, resize_range, allowed):
+    manifest, annotation = record_v4
     capture_policy = manifest['generation_config']['sampling']['capture']
     if native:
         source = annotation['source']
@@ -186,16 +186,16 @@ def test_saved_capture_resize_branches(record_v3, probability, native, resize_ra
     ("gameplay", "question_mark_probability"), ("gameplay", "question_mark_count_range"),
     ("capture", "resize_probability"),
 ])
-def test_saved_generation_config_requires_current_policy_fields(record_v3, domain, field):
-    manifest, _ = record_v3
+def test_saved_generation_config_requires_current_policy_fields(record_v4, domain, field):
+    manifest, _ = record_v4
     data = manifest["generation_config"]
     del data["sampling"][domain][field]
     with pytest.raises(ValueError, match=field):
         SavedGenerationConfig(data)
 
 
-def test_saved_generation_config_accepts_explicit_current_options(record_v3):
-    manifest, _ = record_v3
+def test_saved_generation_config_accepts_explicit_current_options(record_v4):
+    manifest, _ = record_v4
     data = manifest["generation_config"]
     policy = data["sampling"]
     policy["board"]["min_effective_cell_size"] = None
@@ -210,15 +210,15 @@ def test_saved_generation_config_accepts_explicit_current_options(record_v3):
 
 
 @pytest.mark.parametrize('probability', [True, -.1, 1.1, float('nan'), '0.5'])
-def test_saved_capture_rejects_invalid_probability(record_v3, probability):
-    manifest, _ = record_v3
+def test_saved_capture_rejects_invalid_probability(record_v4, probability):
+    manifest, _ = record_v4
     manifest['generation_config']['sampling']['capture']['resize_probability'] = probability
     with pytest.raises(ValueError, match='resize_probability'):
         SavedGenerationConfig(manifest['generation_config'])
 
 
-def test_schema3_checks_conditional_cell_size_weights(record_v3):
-    manifest, annotation = record_v3
+def test_schema4_checks_conditional_cell_size_weights(record_v4):
+    manifest, annotation = record_v4
     policy = manifest['generation_config']['sampling']['board']
     weights = policy['cell_size_weights_by_longest_dimension'][0]['weights']
     weights['small'] = 0
@@ -233,8 +233,8 @@ def test_schema3_checks_conditional_cell_size_weights(record_v3):
     validate_annotation(annotation, manifest=manifest)
 
 
-def test_schema3_rejects_invalid_conditional_policy(record_v3):
-    manifest, _ = record_v3
+def test_schema4_rejects_invalid_conditional_policy(record_v4):
+    manifest, _ = record_v4
     data = manifest['generation_config']
     data['sampling']['board']['cell_size_weights_by_longest_dimension'][1]['range'][0] = 21
     with pytest.raises(ValueError, match='conditional cell size range'):

@@ -5,7 +5,7 @@ import pytest
 from cell_recognition.dataset.schema import config_fingerprint, validate_annotation, validate_manifest
 
 
-@pytest.mark.parametrize("version", [1, 2, 4])
+@pytest.mark.parametrize("version", [1, 2, 3, 5])
 def test_unsupported_schema_versions_are_rejected(records, version):
     manifest, annotation = records
     manifest["schema_version"] = version
@@ -18,7 +18,7 @@ def test_unsupported_schema_versions_are_rejected(records, version):
 
 def test_unsupported_generator_revision_is_rejected(records):
     manifest, _ = records
-    manifest["provenance"]["generator_revision"] = "cell-recognition-board-export-v5"
+    manifest["provenance"]["generator_revision"] = "cell-recognition-board-export-v4"
     with pytest.raises(ValueError, match="generator revision"):
         validate_manifest(manifest)
 
@@ -58,21 +58,21 @@ def test_invalid_digit_palettes_are_rejected(records, palette):
 
 
 @pytest.mark.parametrize('axis', ['x_edges', 'y_edges'])
-def test_schema3_rejects_inaccurate_interior_cell_boundaries(records, axis):
+def test_schema4_rejects_inaccurate_interior_cell_boundaries(records, axis):
     manifest, annotation = records
     annotation['source'][axis][1] += .25
     with pytest.raises(ValueError, match='cell boundaries'):
         validate_annotation(annotation, manifest=manifest)
 
 
-def test_schema3_rejects_native_size_inconsistent_with_pitch(records):
+def test_schema4_rejects_native_size_inconsistent_with_pitch(records):
     manifest, annotation = records
     annotation['source']['rendering']['native_size'][0] += 1
     with pytest.raises(ValueError, match='native dimensions'):
         validate_annotation(annotation, manifest=manifest)
 
 
-def test_schema3_requires_opened_surfaces_and_checks_targets(records, set_targets):
+def test_schema4_requires_opened_surfaces_and_checks_targets(records, set_targets):
     manifest, annotation = records
     assert annotation["targets"]["surface"][0][1] == 0
     assert annotation["targets"]["surface_valid"][0][1]
@@ -81,8 +81,8 @@ def test_schema3_requires_opened_surfaces_and_checks_targets(records, set_target
         validate_annotation(annotation, manifest=manifest)
     annotation["source"]["opened_surfaces"] = None
     set_targets(annotation)
-    assert annotation["targets"]["surface"][0][1] == -1
-    assert not annotation["targets"]["surface_valid"][0][1]
+    assert annotation["targets"]["surface"][0][1] == 0
+    assert annotation["targets"]["surface_valid"][0][1]
     with pytest.raises(ValueError, match="requires grid mode and opened surfaces"):
         validate_annotation(annotation, manifest=manifest)
 
@@ -113,7 +113,7 @@ def test_lost_game_question_mark_accounting(records, set_targets):
     (("source", "x_edges"), [-1, 1, 2, 3, 4, 5, 6, 7, 8, 9], "inside"),
     (("source", "y_edges"), [0, 1, 2, 3, 4, 5, 6, 7, 8, 188], "inside"),
     (("source", "y_edges"), [0, 1, 2, 3, 4, 5, 6, 7, 8, float("inf")], "finite"),
-    (("source", "cell_states"), [[15] * 9] * 9, "canonical integer IDs"),
+    (("source", "cell_states"), [[16] * 9] * 9, "canonical integer IDs"),
     (("source", "opened_surfaces"), [[True]], "opened_surfaces"),
     (("targets", "content"), [[14] * 9] * 9, "content targets"),
     (("targets", "surface"), [[-1] * 9] * 9, "surface targets"),
@@ -144,7 +144,7 @@ def test_annotation_requires_consistent_board_shape_and_provenance(records):
     states.append(last_state_row)
     opened.append(last_surface_row)
     del annotation["provenance"]["attempt_seed"]
-    with pytest.raises(ValueError, match="schema 3 provenance fields"):
+    with pytest.raises(ValueError, match="schema 4 provenance fields"):
         validate_annotation(annotation, manifest=manifest)
 
 
@@ -195,3 +195,30 @@ def test_mixed_integer_and_boolean_state_labels_are_rejected(records):
     annotation["source"]["cell_states"][0][0] = True
     with pytest.raises(ValueError, match="cell_states"):
         validate_annotation(annotation)
+
+
+def test_flag_on_mine_schema_roundtrip_and_flag_accounting(records, set_targets):
+    manifest, annotation = records
+    source, provenance = annotation['source'], annotation['provenance']
+    source['status'] = 'lost'
+    source['rendering'].update(style='windows7', renderer='windows7_hd', theme='blue')
+    source['cell_states'][0][1] = 15
+    source['opened_surfaces'][0][1] = True
+    source['cell_states'][1][0] = 12
+    source['opened_surfaces'][1][0] = True
+    provenance['sampling']['games'][0]['gameplay_category'] = 'finished'
+    for name in ('requested_scene', 'fitted_scene', 'resolved_scene'):
+        game = provenance[name]['windows'][0]['content']
+        game['status'] = 'lost'
+        game['appearance'].update(style='windows7', theme='blue')
+    set_targets(annotation)
+    restored = json.loads(json.dumps(annotation))
+    validate_annotation(restored, manifest=manifest)
+    assert restored['targets']['content'][0][1] == 14
+    assert restored['targets']['surface'][0][1] == 1
+    assert provenance['flag_count'] == 1
+    source['cell_states'][0][1] = 10
+    source['opened_surfaces'][0][1] = False
+    set_targets(annotation)
+    with pytest.raises(ValueError, match='must be annotated flag_on_mine'):
+        validate_annotation(annotation, manifest=manifest)

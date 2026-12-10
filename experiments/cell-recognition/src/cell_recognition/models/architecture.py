@@ -9,7 +9,7 @@ from .board_context import BoardContextNet
 INDEPENDENT_ARCHITECTURE = "independent-cell-cnn-v1"
 DUAL_HEAD_ARCHITECTURE = "dual-head-cell-cnn-v1"
 BOARD_CONTEXT_ARCHITECTURE = "board-context-net-v1"
-VISIBLE_TAXONOMY = "canonical-visible-v1"
+VISIBLE_TAXONOMY = "canonical-visible-v2"
 
 
 @dataclass(frozen=True)

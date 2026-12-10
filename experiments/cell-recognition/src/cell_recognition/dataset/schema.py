@@ -1,4 +1,4 @@
-"""JSON contract for complete synthetic board observations, schema version 3.
+"""JSON contract for complete synthetic board observations, schema version 4.
 
 Store dataset.json at the root and each observation as RGB image.png plus
 annotation.json under <split>/<sample_id>/. IDs are zero-based decimal
@@ -37,8 +37,8 @@ from ..labels import (
 from .constants import SPLITS, STATUSES, THEMES
 
 
-SCHEMA_VERSION = 3
-GENERATOR_REVISION = "cell-recognition-board-export-v4"
+SCHEMA_VERSION = 4
+GENERATOR_REVISION = "cell-recognition-board-export-v5"
 EVALUATION_POLICY = "synthetic_board_identity"
 INCOMPLETE_MARKER = "_INCOMPLETE"
 
@@ -135,7 +135,7 @@ def validate_manifest(manifest: dict) -> "SavedGenerationConfig":
     for name in ("generator_revision", "renderer_revision", "source_revision"):
         _text(provenance[name], name)
     if provenance["generator_revision"] != GENERATOR_REVISION:
-        raise ValueError('schema 3 requires the current generator revision')
+        raise ValueError('schema 4 requires the current generator revision')
     if type(provenance["environment"]) is not dict or not provenance["environment"]:
         raise ValueError("environment must describe the generation environment")
 
@@ -174,7 +174,7 @@ def _source(source):
     if type(style) is not str or style not in THEMES or rendering["theme"] not in THEMES[style]:
         raise ValueError("unsupported rendering style or theme")
     if rendering["mode"] != "grid":
-        raise ValueError("schema 3 requires grid mode and opened surfaces")
+        raise ValueError("schema 4 requires grid mode and opened surfaces")
     _text(rendering["renderer"], "renderer")
     _size(rendering["native_size"], "native_size")
     params = rendering["style_parameters"]
@@ -385,7 +385,7 @@ class SavedGenerationConfig:
 
 
 def build_annotation(image, annotations, provenance, *, split, sample_id, config_sha256, attempt):
-    """Build a schema 3 record from a completed source-generation attempt."""
+    """Build a schema 4 record from a completed source-generation attempt."""
     board, = annotations['boards']
     states, opened = board['cell_states'], board['opened_surfaces']
     targets = encode_cell_targets(states, opened_surfaces=opened)
@@ -423,7 +423,7 @@ def build_annotation(image, annotations, provenance, *, split, sample_id, config
                        'mine_count': mines, 'mine_density': mines / (rows * columns),
                        'generation_mode': board['generation_mode'], 'elapsed_seconds': game['elapsed_seconds'],
                        'revealed_count': int(np.count_nonzero(visible <= 8)),
-                       'flag_count': int(np.count_nonzero(np.isin(visible, (10, 13)))),
+                       'flag_count': int(np.count_nonzero(np.isin(visible, (10, 13, 15)))),
                        'visible_question_marks': int(np.count_nonzero(visible == 14))},
     }
 
@@ -456,19 +456,19 @@ def validate_provenance(annotation, states, final_pitch, config):
     try:
         _validate_provenance(annotation, states, final_pitch, config)
     except (KeyError, IndexError, TypeError, OverflowError, ZeroDivisionError) as exc:
-        raise ValueError(f'Invalid schema 3 provenance or saved policy: {exc}') from exc
+        raise ValueError(f'Invalid schema 4 provenance or saved policy: {exc}') from exc
 
 
 def _validate_provenance(annotation, states, final_pitch, config):
     source, p = annotation['source'], annotation['provenance']
     _fields(p, 'attempt attempt_seed requested_scene fitted_scene resolved_scene sampling capture_transform '
             'final_pitch requested_progress realized_progress mine_count mine_density generation_mode '
-            'elapsed_seconds revealed_count flag_count visible_question_marks', 'schema 3 provenance')
+            'elapsed_seconds revealed_count flag_count visible_question_marks', 'schema 4 provenance')
     _integer(p['attempt'], 'attempt')
     for name in ('mine_count', 'elapsed_seconds', 'revealed_count', 'flag_count', 'visible_question_marks'):
         _integer(p[name], name)
     if source['opened_surfaces'] is None or source['rendering']['mode'] != 'grid':
-        raise ValueError('schema 3 requires grid mode and opened surfaces')
+        raise ValueError('schema 4 requires grid mode and opened surfaces')
     width, height = source['image_size']
     if source['x_edges'][0] != 0 or source['y_edges'][0] != 0 or source['x_edges'][-1] != width or source['y_edges'][-1] != height:
         raise ValueError('grid must span the captured image')
@@ -514,13 +514,17 @@ def _validate_provenance(annotation, states, final_pitch, config):
     if not 0 < mines < area or not _close(p['mine_density'], mines / area):
         raise ValueError('invalid mine count or density')
     revealed = int(np.count_nonzero(states <= 8))
-    flags = int(np.count_nonzero(np.isin(states, (10, 13))))
+    flags = int(np.count_nonzero(np.isin(states, (10, 13, 15))))
     marks = int(np.count_nonzero(states == 14))
     safe = area - mines
     if ((revealed, flags, marks) != (p['revealed_count'], p['flag_count'], p['visible_question_marks'])
             or revealed > safe or not _close(p['realized_progress'], revealed / safe)):
         raise ValueError('visible counts or realized progress disagree with cells')
     status = source['status']
+    if np.any(states == 15) and not (status == 'lost' and source['rendering']['style'] == 'windows7'):
+        raise ValueError('flag_on_mine requires a Windows 7 lost-game appearance')
+    if status == 'lost' and source['rendering']['style'] == 'windows7' and np.any(states == 10):
+        raise ValueError('Windows 7 lost-game flags must be annotated flag_on_mine')
     if ((status == 'new' and (revealed != 0 or np.any(states != 9) or p['elapsed_seconds'] != 0))
             or (status == 'active' and not 0 < revealed < safe)
             or (status == 'won' and revealed != safe)

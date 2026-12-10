@@ -117,7 +117,7 @@ def _metadata(name, *, appearance="mixed", color="dark", colorfulness="vivid"):
     return SimpleNamespace(split="test", sample_id=name, board_id=source["board_id"],
                            game_state_id=source["game_state_id"], rows=2, columns=2,
                            rendering=source["rendering"], provenance=provenance,
-                           annotation={"schema_version": 3, "source": source})
+                           annotation={"schema_version": 4, "source": source})
 
 
 def test_current_metadata_and_supplemental_groups(saved):

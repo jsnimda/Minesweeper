@@ -128,6 +128,7 @@ def test_run_artifacts_and_dataset_independent_inference(experiment_config):
         ({"architecture": "other"}, ValueError, "Unknown.*architecture"),
         ({"labels": {**state["labels"], "visible": state["labels"]["visible"][::-1]}}, ValueError, "taxonomy"),
         ({"model_config": {**state["model_config"], "embedding_dim": 128}}, ValueError, "64-dimensional"),
+        ({"model_config": {**state["model_config"], "output_taxonomy": "canonical-visible-v1"}}, ValueError, "output taxonomy"),
         ({"model_state": {k: v for k, v in state["model_state"].items() if k != "head.bias"}},
          RuntimeError, "head.bias"),
     ):
@@ -334,7 +335,7 @@ def test_dual_config_checkpoint_and_resume(experiment_config):
     from cell_recognition.models.architecture import DUAL_HEAD_ARCHITECTURE
     config = replace(experiment_config, architecture=DUAL_HEAD_ARCHITECTURE, selection_metric=DUAL_SELECTION_METRIC)
     assert isinstance(create_model(config.model_spec), DualHeadCellCNN)
-    assert sum(p.numel() for p in create_model(config.model_spec).parameters()) == 138720
+    assert sum(p.numel() for p in create_model(config.model_spec).parameters()) == 138785
     with pytest.raises(ValueError, match="selection_metric"):
         replace(config, selection_metric="validation_mean_loss")
     with pytest.raises(ValueError, match="RGB 32"):
@@ -405,7 +406,7 @@ def test_board_context_config_registry_and_template(tmp_path):
     assert direct.selection_metric == DUAL_SELECTION_METRIC and direct.device == "auto"
     model = create_model(config.model_spec)
     assert isinstance(model, BoardContextNet)
-    assert sum(p.numel() for p in model.parameters()) == 148000
+    assert sum(p.numel() for p in model.parameters()) == 148129
     for change in ({"input_width": 16}, {"embedding_dim": 32}, {"output_taxonomy": "other"},
                    {"selection_metric": "validation_mean_loss"}):
         with pytest.raises(ValueError):

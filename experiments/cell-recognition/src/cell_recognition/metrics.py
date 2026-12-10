@@ -8,6 +8,7 @@ import numpy as np
 import torch
 from torch import Tensor
 
+from .dataset.schema import SCHEMA_VERSION
 from .data import PackedBoardBatch
 from .dataset.statistics import _progress_bin
 from .dataset.loader import BoardMetadata
@@ -162,17 +163,17 @@ class _BoardTotals:
 def _strata(metadata: BoardMetadata) -> dict[str, str]:
     numbered = int(np.count_nonzero(np.isin(metadata.visible, _NUMBERED_IDS)))
     version = metadata.annotation["schema_version"]
-    if version != 3:
+    if version != SCHEMA_VERSION:
         raise ValueError(f"Unsupported dataset schema version: {version!r}")
     sampling = metadata.provenance["sampling"]["games"][0]
     appearance = sampling["appearance"]["appearance_mode"]
     if appearance not in ("default", "mixed"):
-        raise ValueError("Invalid schema 3 appearance mode")
+        raise ValueError("Invalid schema 4 appearance mode")
     pitch = metadata.provenance["final_pitch"]
     if (not isinstance(pitch, (list, tuple)) or len(pitch) != 2
             or any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0
                    for value in pitch)):
-        raise ValueError("Invalid schema 3 final pitch")
+        raise ValueError("Invalid schema 4 final pitch")
     actual = min(pitch)
     appearance_and_pitch = {
         "appearance_mode": appearance,

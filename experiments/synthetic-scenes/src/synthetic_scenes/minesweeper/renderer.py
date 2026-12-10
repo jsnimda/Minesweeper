@@ -309,10 +309,14 @@ def render_board(
         raise ValueError(f"Default font {font_family!r} does not support weight {700 if bold else 400}")
     font = font_for(font_family, size*font_scale, bold)
 
+    # Share the overlay predicate between drawing and visual annotations.
+    mine_under_flags = (
+        (cells == CellState.FLAG) & (game["board"] == -1)
+        & (style == "windows7" and game["status"] == "lost")
+    )
+
     def draw_content(row, col, state):
-        mine_under_flag = (
-            style == "windows7" and game["status"] == "lost" and game["board"][row, col] == -1
-        )
+        mine_under_flag = bool(mine_under_flags[row, col])
         _draw_content(
             canvas, col * pitch, row * pitch, size, state, font, digit_colors, mine_under_flag,
             symbol_colors, font_sx, font_sy, font_dx, font_dy, resolved=resolved_symbols,
@@ -441,10 +445,12 @@ def render_board(
         'status': game['status'],
     }
     if cell_details:
+        appearances = cells.copy()
+        appearances[mine_under_flags] = CellState.FLAG_ON_MINE
         metadata.update(x_edges=_axis_edges(columns, pitch, gap),
                         y_edges=_axis_edges(rows, pitch, gap),
                         cell_boxes=_cell_boxes(rows, columns, size, pitch),
-                        cell_states=cells.tolist(), opened_surfaces=opened.tolist())
+                        cell_states=appearances.tolist(), opened_surfaces=opened.tolist())
     image = surface.makeImageSnapshot()
     return (image if native else image_to_pillow(image)), metadata
 

@@ -12,8 +12,8 @@ CELL_SIZE = 32
 STATE_LABELS = {'revealed_empty': 'E', 'one': '1', 'two': '2', 'three': '3',
                 'four': '4', 'five': '5', 'six': '6', 'seven': '7', 'eight': '8',
                 'hidden': 'H', 'flag': 'F', 'mine': 'M', 'exploded_mine': 'X',
-                'wrong_flag': 'WF', 'question_mark': '?'}
-STATE_LEGEND = 'E empty · 1–8 numbers · H hidden · F flag · M mine · X exploded · WF wrong flag · ? question · purple cross invalid'
+                'wrong_flag': 'WF', 'question_mark': '?', 'flag_on_mine': 'FM'}
+STATE_LEGEND = 'E empty · 1–8 numbers · H hidden · F flag · M mine · X exploded · WF wrong flag · FM flag on mine · ? question · purple cross invalid'
 CONFIDENCE_LEGEND = 'Maximum visible probability: 0 red · 0.5 yellow · 1 green; purple cross invalid. Not calibrated reliability.'
 NUMBER_COLORS = {'one': 0xff1647bb, 'two': 0xff17752e, 'three': 0xffc62828,
                  'four': 0xff291577, 'five': 0xff81231b, 'six': 0xff087d7d,
@@ -54,12 +54,12 @@ def _symbol(canvas, name, rect):
     """Draw vector flag and mine symbols in a standardized 32px cell."""
     x, y = rect.left(), rect.top()
     dark = _paint(0xff202020, StrokeWidth=2)
-    if name in ('mine', 'exploded_mine', 'wrong_flag'):
+    if name in ('mine', 'exploded_mine', 'wrong_flag', 'flag_on_mine'):
         canvas.drawCircle(x+16, y+17, 6, _paint(0xff202020))
         for dx, dy in ((0, 10), (10, 0), (7, 7), (7, -7)):
             canvas.drawLine(x+16-dx, y+17-dy, x+16+dx, y+17+dy, dark)
         canvas.drawCircle(x+14, y+14, 2, _paint(0xffffffff))
-    if name in ('flag', 'wrong_flag'):
+    if name in ('flag', 'wrong_flag', 'flag_on_mine'):
         canvas.drawLine(x+16, y+6, x+16, y+24, dark)
         canvas.drawLine(x+10, y+25, x+22, y+25, dark)
         path = skia.Path(); path.moveTo(x+16, y+6); path.lineTo(x+7, y+11); path.lineTo(x+16, y+15); path.close()
@@ -93,7 +93,7 @@ def render_board(board):
                     canvas.drawLine(rect.right()-1, rect.top()+1, rect.right()-1, rect.bottom()-1, _paint(0xff777777, StrokeWidth=3))
                 else:
                     canvas.drawRect(rect, _paint(0xff858585, Style=skia.Paint.kStroke_Style, StrokeWidth=1))
-                if name in ('flag', 'mine', 'exploded_mine', 'wrong_flag'):
+                if name in ('flag', 'mine', 'exploded_mine', 'wrong_flag', 'flag_on_mine'):
                     _symbol(canvas, name, rect)
                 elif name in NUMBER_COLORS or name == 'question_mark':
                     _text(canvas, STATE_LABELS[name], rect, NUMBER_COLORS.get(name, 0xff222222), 1, 23)

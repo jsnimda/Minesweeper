@@ -71,7 +71,7 @@ def test_validation_levels_stream_only_requested_evidence(completed_dataset, mon
     monkeypatch.setattr(loader.BoardSample, "extract", extract_spy)
     result = validate_dataset(root, level=level, output_height=3, output_width=5)
     assert result["valid"] and not result["errors"]
-    assert result["schema_version"] == 3 and result["config_sha256"] == manifest["config_sha256"]
+    assert result["schema_version"] == 4 and result["config_sha256"] == manifest["config_sha256"]
     assert result["checks"]["annotations"] and result["checks"]["identities"]
     assert result["checks"]["images"] == bool(images) and result["checks"]["extraction"] == bool(masks)
     assert len(opened) == images and len(extracted) == masks
@@ -163,7 +163,7 @@ def test_invalid_publication_is_reported_without_visiting_samples(completed_data
     elif problem == "incomplete":
         (root / INCOMPLETE_MARKER).touch()
     else:
-        manifest.update({"schema_version": 4} if problem == "version" else {"config_sha256": "f" * 64})
+        manifest.update({"schema_version": 3} if problem == "version" else {"config_sha256": "f" * 64})
         _write(root / "dataset.json", manifest)
     report = validate_dataset(root, level="extraction")
     assert not report["valid"] and message in report["errors"][0]["message"]

@@ -12,6 +12,7 @@ from synthetic_scenes.sampling.scene import sample_scene
 
 from .generation_config import GenerationConfig
 from .constants import SPLITS
+from ..labels import VISIBLE_CLASSES
 
 
 def _board(annotations, size, expected):
@@ -33,7 +34,7 @@ def _board(annotations, size, expected):
         if (not isinstance(matrix, list) or len(matrix) != rows
                 or any(not isinstance(row, list) or len(row) != columns for row in matrix)):
             raise SourceRejected(f'Invalid {key} matrix', reason='observation')
-    if any(type(v) is not int or not 0 <= v <= 14 for row in board['cell_states'] for v in row):
+    if any(type(v) is not int or not 0 <= v < len(VISIBLE_CLASSES) for row in board['cell_states'] for v in row):
         raise SourceRejected('Invalid visible cell state', reason='observation')
     if any(type(v) is not bool for row in board['opened_surfaces'] for v in row):
         raise SourceRejected('Invalid opened surface', reason='observation')

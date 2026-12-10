@@ -148,8 +148,10 @@ def test_custom_palette_changes_appearance_without_touching_game_geometry_or_ide
                 'x_edges', 'y_edges', 'cell_boxes', 'cell_states', 'opened_surfaces'):
         assert new[key] == old[key]
     states, opened = np.asarray(new['cell_states']), np.asarray(new['opened_surfaces'])
-    assert (states == CellState.FLAG).any()
-    assert np.all(opened[states == CellState.FLAG] == (style == 'windows7'))
+    flag = CellState.FLAG_ON_MINE if style == 'windows7' else CellState.FLAG
+    assert (states == flag).any()
+    assert not (states == (CellState.FLAG if style == 'windows7' else CellState.FLAG_ON_MINE)).any()
+    assert np.all(opened[states == flag] == (style == 'windows7'))
     assert {CellState.MINE, CellState.EXPLODED_MINE, CellState.WRONG_FLAG} <= set(states.ravel())
     assert new['style_parameters']['mine_variant'] == variant
     assert new['style_parameters']['palette_override'] == palette
@@ -176,12 +178,12 @@ def test_windows7_mine_ink_changes_both_ordinary_mines_and_opened_flags(variant)
     kinds = set()
     for row, states in enumerate(board['cell_states']):
         for column, state in enumerate(states):
-            if state in (CellState.MINE, CellState.FLAG, CellState.WRONG_FLAG, CellState.EXPLODED_MINE):
+            if state in (CellState.MINE, CellState.FLAG_ON_MINE, CellState.WRONG_FLAG, CellState.EXPLODED_MINE):
                 x, y, right, bottom = board['cell_boxes'][row][column]
                 if changed[y:bottom, x:right].any():
                     kinds.add(state)
                 changed[y:bottom, x:right] = False
-    assert {CellState.MINE, CellState.FLAG} <= kinds
+    assert {CellState.MINE, CellState.FLAG_ON_MINE} <= kinds
     assert not changed.any()
 
 

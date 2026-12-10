@@ -6,6 +6,7 @@ from statistics import median
 
 import numpy as np
 
+from .dataset.schema import SCHEMA_VERSION
 from .labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES
 from .metrics import _BoardTotals
 
@@ -155,7 +156,7 @@ def metadata_categories(metadata):
         "dimensions": f"{metadata.rows}×{metadata.columns}",
         "font_family": params.get("font_family") or "unavailable",
     }
-    if version != 3:
+    if version != SCHEMA_VERSION:
         raise ValueError(f"Unsupported dataset schema version: {version!r}")
     provenance = metadata.provenance
     appearance = provenance["sampling"]["games"][0]["appearance"]

@@ -1,4 +1,4 @@
-"""Contracts for the shared, deterministic schema-3 test dataset."""
+"""Contracts for the shared, deterministic schema-4 test dataset."""
 
 import json
 
@@ -8,10 +8,10 @@ from cell_recognition.dataset import BoardDataset, validate_dataset
 from cell_recognition.dataset.schema import config_fingerprint, validate_annotation, validate_manifest
 
 
-def test_shared_records_are_current(record_v3, records):
-    assert records == record_v3
+def test_shared_records_are_current(record_v4, records):
+    assert records == record_v4
     manifest, annotation = records
-    assert manifest["schema_version"] == annotation["schema_version"] == 3
+    assert manifest["schema_version"] == annotation["schema_version"] == 4
     assert "generation_config" in manifest and "sampling_config" not in manifest
     assert config_fingerprint(validate_manifest(manifest)) == manifest["config_sha256"]
     validate_annotation(annotation, manifest=manifest)

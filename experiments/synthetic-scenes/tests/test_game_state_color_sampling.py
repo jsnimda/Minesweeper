@@ -197,6 +197,7 @@ def test_windows7_flag_over_mine_rendering_contract(monkeypatch, flag_design, mi
     target_events = [event for event in events if event[1] == target]
     assert [event[0] for event in target_events] == ['mine', 'flag']
     assert before['opened_surfaces'][position[0]][position[1]]
+    assert before["cell_states"][position[0]][position[1]] == CellState.FLAG_ON_MINE
     events.clear()
     palette = BoardPalette(covered='#ffffff', revealed='#000000', flag_fill='#444444',
                            flag_ink='#666666', mine_body='#ffffff')

@@ -104,7 +104,7 @@ def test_surface_presence_rejects_invalid_supervised_target():
 
 @pytest.fixture
 def compatibility_inputs():
-    manifest = dict(dataset_name="smoke", schema_version=3, config_sha256="abc",
+    manifest = dict(dataset_name="smoke", schema_version=4, config_sha256="abc",
                     evaluation_policy="policy", provenance={"source": "fixture"}, labels=label_contract())
     identity = {key: manifest[key] for key in ("dataset_name", "schema_version", "config_sha256", "evaluation_policy", "provenance")}
     identity.update(manifest_sha256="manifest", inventory_sha256="inventory", split_counts={"train": 2, "val": 1})

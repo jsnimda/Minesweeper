@@ -4,11 +4,11 @@ import pytest
 from synthetic_scenes.minesweeper.board import CellState, generate_game, get_visible_cells
 
 
-def test_canonical_ids_append_question_mark():
+def test_canonical_ids_preserve_existing_indices():
     assert {state.name: int(state) for state in CellState} == {
         'REVEALED_EMPTY': 0, 'ONE': 1, 'TWO': 2, 'THREE': 3, 'FOUR': 4,
         'FIVE': 5, 'SIX': 6, 'SEVEN': 7, 'EIGHT': 8, 'HIDDEN': 9, 'FLAG': 10,
-        'MINE': 11, 'EXPLODED_MINE': 12, 'WRONG_FLAG': 13, 'QUESTION_MARK': 14,
+        'MINE': 11, 'EXPLODED_MINE': 12, 'WRONG_FLAG': 13, 'QUESTION_MARK': 14, 'FLAG_ON_MINE': 15,
     }
 
 
