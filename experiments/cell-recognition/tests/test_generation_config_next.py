@@ -22,10 +22,8 @@ def test_default_policy_overrides_only_requested_settings():
     assert policy.board.to_dict() == expected_board
     expected_game = shared.gameplay.to_dict() | {
         "generation_mode": "balanced",
-        "progress_category_weights": {"hidden": 0, "early": 0, "mid": 50, "late": 0, "finished": 50},
-        "progress_ranges": shared.gameplay.progress_ranges | {"mid": (.1, .9)},
-        "finished_status_weights": {"won": 40, "lost": 60},
-        "lost_progress_range": (.1, .9),
+        "progress_category_weights": {"hidden": 0, "early": 10, "mid": 35, "late": 15, "finished": 40},
+        "finished_status_weights": {"won": 10, "lost": 30},
     }
     assert policy.gameplay.to_dict() == expected_game
     for name in ("appearance", "desktop"):

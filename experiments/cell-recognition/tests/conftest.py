@@ -55,7 +55,7 @@ def record_v5():
                "jpeg_quality": None, "resampling": "LANCZOS"}
     sampling = {"games": [{"board": {"branch": "beginner", "rows": 9, "columns": 9, "mine_count": 16,
                                     "aspect_ratio": None, "cell_size_category": "small", "cell_size": 18},
-                           "gameplay_category": "mid", "generation_mode": "balanced",
+                           "gameplay_category": "late", "generation_mode": "balanced",
                            "appearance": {"appearance_mode": "mixed"}}], "capture": capture}
     provenance = {"attempt_seed": f"{config.seed}:train:0:0:scene", "requested_scene": scene,
                   "fitted_scene": scene, "resolved_scene": scene | {"layout": [{"index": 0, "cell_size": 18, "content_size": [178, 178]}]},
@@ -121,7 +121,7 @@ def completed_dataset(tmp_path, records):
     sampling = {"games": [{"board": {"branch": "variable", "rows": rows, "columns": columns,
                                     "mine_count": mines, "aspect_ratio": 1.2,
                                     "cell_size_category": "small", "cell_size": 18},
-                           "gameplay_category": "mid", "generation_mode": "balanced",
+                           "gameplay_category": "late", "generation_mode": "balanced",
                            "appearance": {"appearance_mode": "mixed"}}], "capture": capture}
     provenance = {"attempt_seed": f"{config.seed}:train:1:0:scene",
                   "requested_scene": scene, "fitted_scene": scene,

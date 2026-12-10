@@ -48,7 +48,7 @@ def _fake_pipeline(monkeypatch, *, target=13.6):
 
 
 def _unrestricted_config():
-    config = GenerationConfig()
+    config = GenerationConfig(normal_probability=0)
     board = replace(config.sampling.board, min_effective_cell_size=None)
     return replace(config, sampling=replace(config.sampling, board=board))
 
@@ -81,7 +81,7 @@ def test_shared_sampling_fitting_and_renderer(monkeypatch):
         splits.append(split)
         return {'appearance': {'style': 'classic'}, 'metadata': {'test': split}}
     monkeypatch.setattr(shared_scene, 'sample_appearance', appearance)
-    config = GenerationConfig()
+    config = GenerationConfig(normal_probability=0)
     image, annotations, info = source.generate_source(split='test', index=8, attempt=0, config=config)
     board = annotations['boards'][0]
     assert splits == ['test'] and len(annotations['boards']) == 1
@@ -185,7 +185,7 @@ def test_native_path_chooses_nearest_native_pitch_and_does_not_resize(monkeypatc
 def test_real_gapped_render_uses_full_lattice(monkeypatch, style, path, target):
     from cell_recognition.dataset.schema import build_annotation, config_fingerprint, validate_annotation
     from cell_recognition.dataset.schema import source_input_size
-    config = GenerationConfig()
+    config = GenerationConfig(normal_probability=0)
     policy = config.sampling
     board = replace(policy.board, board_size_weights={'beginner': 1})
     gameplay = replace(policy.gameplay, progress_category_weights={'finished': 1}, finished_status_weights={'won': 1})
@@ -202,3 +202,30 @@ def test_real_gapped_render_uses_full_lattice(monkeypatch, style, path, target):
     assert width == height and 8 <= width <= 32
     if path == 'scaled' and target > 32:
         assert width == 32
+
+
+@pytest.mark.parametrize('status', ['new', 'won', 'lost'])
+def test_normal_render_and_manifest_validation(monkeypatch, tmp_path, status):
+    from cell_recognition.dataset.generator import _manifest
+    from cell_recognition.dataset.schema import build_annotation, validate_annotation
+    config = GenerationConfig(normal_probability=1)
+    policy = config.sampling
+    board = replace(policy.board, board_size_weights={'beginner': 1})
+    gameplay = replace(config.normal_gameplay,
+                       progress_category_weights={'hidden' if status == 'new' else 'finished': 1},
+                       finished_status_weights={'lost' if status == 'lost' else 'won': 1})
+    appearance = replace(policy.appearance, style=replace(policy.appearance.style,
+                         board_style_weights={'classic': 1}, appearance_mode_weights={'default': 1}))
+    config = replace(config, normal_gameplay=gameplay,
+                     sampling=replace(policy, board=board, appearance=appearance))
+    monkeypatch.setattr(source, 'sample_pitch', lambda *args: ('scaled', 13.6))
+    image, annotations, provenance = source.generate_source(split='train', index=0, attempt=0, config=config)
+    manifest = _manifest(tmp_path / 'normal', config)
+    annotation = build_annotation(image, annotations, provenance, split='train', sample_id='000000',
+                                  config_sha256=manifest['config_sha256'], attempt=0)
+    validate_annotation(annotation, manifest=manifest)
+    assert annotation['provenance']['generation_mode'] == 'normal'
+    assert annotation['provenance']['mine_count'] == 10
+    assert annotation['source']['status'] == status
+    if status == 'new':
+        assert all(value == 9 for row in annotation['source']['cell_states'] for value in row)

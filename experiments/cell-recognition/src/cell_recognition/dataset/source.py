@@ -71,7 +71,7 @@ def generate_source(*, split, index, attempt, config):
         raise ValueError('Expected a valid split and nonnegative index and attempt')
     seed = sample_attempt_seed(config.seed, split, index, attempt, 'scene')
     rng = random.Random(seed)
-    sampled = sample_scene(rng, mode='grid', policy=config.sampling, split=split)
+    sampled = sample_scene(rng, mode='grid', policy=config.sample_policy(rng), split=split)
     request = sampled['scene']
     windows = request['windows']
     if len(windows) != 1 or windows[0].get('type') != 'minesweeper':

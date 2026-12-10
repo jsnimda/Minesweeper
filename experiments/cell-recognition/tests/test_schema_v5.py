@@ -99,7 +99,7 @@ def test_gameplay_visible_evidence_and_progress(record_v5, status, revealed, pro
              revealed_count=revealed, flag_count=16 if status == 'won' else 0, visible_question_marks=0)
     for name in ('requested_scene', 'fitted_scene', 'resolved_scene'):
         p[name]['windows'][0]['content'].update(status=status, progress=progress)
-    p['sampling']['games'][0]['gameplay_category'] = 'mid' if status == 'active' else 'finished'
+    p['sampling']['games'][0]['gameplay_category'] = 'early' if status == 'active' else 'finished'
     validate_annotation(annotation, manifest=manifest)
     if status == 'active':
         assert p['realized_progress'] > p['requested_progress']

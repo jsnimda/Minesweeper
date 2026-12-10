@@ -35,11 +35,12 @@ from ..labels import (
     encode_cell_targets,
 )
 from .constants import SPLITS, STATUSES, THEMES
+from .gameplay_mix import validate_normal_options
 from .pitch import padded_size, lattice_edges, capture_factor, validate_pitch_policy, extraction_size
 
 
 SCHEMA_VERSION = 5
-GENERATOR_REVISION = "cell-recognition-board-export-v6"
+GENERATOR_REVISION = "cell-recognition-board-export-v7"
 EVALUATION_POLICY = "synthetic_board_identity"
 INCOMPLETE_MARKER = "_INCOMPLETE"
 
@@ -294,12 +295,51 @@ def validate_annotation(annotation: dict, *, manifest: dict | None = None) -> No
     validate_provenance(annotation, states, final_pitch, config)
 
 
+def _validate_gameplay_policy(gameplay, mode):
+    _fields(gameplay, 'progress_category_weights progress_ranges finished_status_weights '
+            'lost_progress_range elapsed_seconds_range generation_mode question_mark_probability '
+            'question_mark_count_range', f'{mode} gameplay policy')
+    if gameplay['generation_mode'] != mode:
+        raise ValueError(f'Invalid generation_mode for {mode} branch')
+    for name, allowed in (
+        ('progress_category_weights', {'hidden', 'early', 'mid', 'late', 'finished'}),
+        ('finished_status_weights', {'won', 'lost'}),
+    ):
+        weights = gameplay[name]
+        if not isinstance(weights, dict) or not weights or not weights.keys() <= allowed:
+            raise ValueError(f'Invalid {name}')
+        for weight in weights.values():
+            _range(weight, (0, math.inf), name)
+        total = sum(weights.values())
+        _number(total, name)
+        if total <= 0:
+            raise ValueError(f'No enabled {name}')
+    ranges = gameplay['progress_ranges']
+    _fields(ranges, 'early mid late', 'progress_ranges')
+    for name, bounds in (*ranges.items(), ('lost_progress_range', gameplay['lost_progress_range'])):
+        if not isinstance(bounds, (tuple, list)) or len(bounds) != 2:
+            raise ValueError(f'Invalid {name} range')
+        for value in bounds:
+            _range(value, (0, 1), name)
+        if bounds[0] > bounds[1] or (name != 'lost_progress_range' and not 0 < bounds[0] <= bounds[1] < 1):
+            raise ValueError(f'Invalid {name} range')
+    for name, minimum in (('elapsed_seconds_range', 0), ('question_mark_count_range', 1)):
+        bounds = gameplay[name]
+        if (not isinstance(bounds, (tuple, list)) or len(bounds) != 2
+                or any(type(v) is not int or v < minimum for v in bounds) or bounds[0] > bounds[1]):
+            raise ValueError(f'Invalid {name}')
+    _range(gameplay['question_mark_probability'], (0, 1), 'question_mark_probability')
+
+
 class SavedGenerationConfig:
     """Validate the saved envelope without reimplementing shared policy classes."""
 
     def __init__(self, data):
         _fields(data, 'train val test seed workers png_compression max_attempts progress '
-                'standalone_source_budget sampling native_probability pitch_distribution', 'generation_config')
+                'standalone_source_budget sampling native_probability pitch_distribution '
+                'normal_probability normal_gameplay normal_mine_density_range normal_use_standard_mine_counts', 'generation_config')
+        validate_normal_options(data['normal_probability'], data['normal_mine_density_range'],
+                                data['normal_use_standard_mine_counts'])
         validate_pitch_policy(data["native_probability"], data["pitch_distribution"])
         self._data = deepcopy(data)
         for name in ('train', 'val', 'test', 'seed'):
@@ -324,10 +364,8 @@ class SavedGenerationConfig:
                          'aspect_ratio_weights', 'portrait_probability', 'mine_density_range', 'cell_size_distribution',
                          'board_dimension_distribution', 'use_standard_mine_counts', 'min_effective_cell_size'):
                 board[name]
-            for name in ('progress_category_weights', 'progress_ranges', 'finished_status_weights',
-                         'lost_progress_range', 'elapsed_seconds_range', 'generation_mode',
-                         'question_mark_probability', 'question_mark_count_range'):
-                gameplay[name]
+            _validate_gameplay_policy(gameplay, 'balanced')
+            _validate_gameplay_policy(data['normal_gameplay'], 'normal')
             for name in ('resize_range', 'brightness_range', 'contrast_range', 'blur_weights',
                          'jpeg_quality_weights', 'resampling_weights', 'resize_probability'):
                 capture[name]
@@ -523,11 +561,17 @@ def _validate_provenance(annotation, states, final_pitch, config):
             or (status == 'won' and revealed != safe)
             or (status == 'lost' and np.count_nonzero(states == 12) != 1)):
         raise ValueError('visible cells disagree with game status')
-    if p['generation_mode'] == 'balanced':
-        if status == 'active' and np.any(np.isin(states, (11, 12, 13))):
-            raise ValueError('active game displays a lost-game cell')
-        if status == 'won' and np.count_nonzero(states == 10) != mines:
-            raise ValueError('won game must display flags on all mines')
+    if p['generation_mode'] not in ('normal', 'balanced'):
+        raise ValueError('Invalid generation mode')
+    if status == 'active' and np.any(np.isin(states, (11, 12, 13))):
+        raise ValueError('active game displays a lost-game cell')
+    if status == 'won' and np.count_nonzero(states == 10) != mines:
+        raise ValueError('won game must display flags on all mines')
+    if p['generation_mode'] == 'normal':
+        limit = game.get('question_mark_limit', 0)
+        _integer(limit, 'question_mark_limit')
+        if marks > limit or (limit and status not in ('active', 'lost')):
+            raise ValueError('normal game question marks disagree with request')
     if config is None:
         return
     data = config.to_dict()
@@ -545,7 +589,16 @@ def _validate_provenance(annotation, states, final_pitch, config):
     expected_seed = f"{data['seed']}:{annotation['split']}:{int(annotation['sample_id'])}:{p['attempt']}:scene"
     if p['attempt_seed'] != expected_seed or p['attempt'] >= data['max_attempts']:
         raise ValueError('invalid attempt seed or attempt number')
-    _matches_policy(p, source, data['sampling'], game, before)
+    mode = p['generation_mode']
+    probability = data['normal_probability']
+    policy = data['sampling']
+    if mode == 'normal' and probability > 0:
+        policy = {**policy, 'gameplay': data['normal_gameplay'], 'board': {
+            **policy['board'], 'mine_density_range': data['normal_mine_density_range'],
+            'use_standard_mine_counts': data['normal_use_standard_mine_counts']}}
+    elif mode != 'balanced' or probability == 1:
+        raise ValueError('Generation mode disabled by saved policy')
+    _matches_policy(p, source, policy, game, before)
 
 
 def _matches_policy(p, source, policy, game, before):
@@ -623,6 +676,10 @@ def _matches_policy(p, source, policy, game, before):
         raise ValueError('generation mode disagrees with policy')
     if status != 'new':
         _range(p['elapsed_seconds'], gameplay['elapsed_seconds_range'], 'elapsed seconds')
+    if gameplay['generation_mode'] == 'normal' and game.get('question_mark_limit', 0):
+        if gameplay['question_mark_probability'] == 0:
+            raise ValueError('question mark requests disabled by saved policy')
+        _range(game['question_mark_limit'], gameplay['question_mark_count_range'], 'question_mark_limit')
     style_policy = policy['appearance']['style']
     _enabled(style_policy['board_style_weights'], source['rendering']['style'], 'board style')
     _enabled(style_policy['appearance_mode_weights'], sampled['appearance']['appearance_mode'], 'appearance mode')

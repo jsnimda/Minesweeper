@@ -16,7 +16,7 @@ from synthetic_scenes.source_rejection import SourceRejected
 
 
 def _local_config(**overrides):
-    config = GenerationConfig(train=2, val=1, test=0, progress=False)
+    config = GenerationConfig(train=2, val=1, test=0, progress=False, normal_probability=0)
     policy = config.sampling
     board = replace(policy.board, board_size_weights={'beginner': 1})
     gameplay = replace(policy.gameplay, progress_category_weights={'finished': 1},

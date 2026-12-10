@@ -1,6 +1,6 @@
 """Configuration for the forthcoming shared-sampler dataset generator."""
 from copy import deepcopy
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 
 from synthetic_scenes.generation_config import (DEFAULT_SEED, DEFAULT_WORKERS, DEFAULT_PNG_COMPRESSION,
     DEFAULT_PROGRESS, default_image_budget, validate_counts_and_seed, validate_workers_and_attempts,
@@ -12,13 +12,13 @@ from synthetic_scenes.sampling.policies.gameplay import GameplayPolicy
 from synthetic_scenes.sampling.policies.game_ui import GameUIPolicy
 from synthetic_scenes.sampling.policies.capture import CapturePolicy
 from .pitch import PITCH_BANDS, validate_pitch_policy
+from .gameplay_mix import validate_normal_options
 
 from .constants import PRESETS, PRESET_SEEDS, SPLITS
 
 
 def default_sampling_policy() -> SamplingPolicy:
     """Return the cell dataset's overrides of the shared sampling defaults."""
-    gameplay = GameplayPolicy()
     return SamplingPolicy(
         board=BoardPolicy(mine_density_range=(.20, .40), use_standard_mine_counts=False,
                           cell_size_distribution={"small": {"weight": 20, "range": (8, 19)},
@@ -31,10 +31,8 @@ def default_sampling_policy() -> SamplingPolicy:
                               resampling_weights={"BILINEAR": 40, "BICUBIC": 30, "LANCZOS": 20, "NEAREST": 10}),
         gameplay=GameplayPolicy(
             generation_mode="balanced",
-            progress_category_weights={"hidden": 0, "early": 0, "mid": 50, "late": 0, "finished": 50},
-            progress_ranges={**gameplay.progress_ranges, "mid": (.10, .90)},
-            finished_status_weights={"won": 40, "lost": 60},
-            lost_progress_range=(.10, .90),
+            progress_category_weights={"hidden": 0, "early": 10, "mid": 35, "late": 15, "finished": 40},
+            finished_status_weights={"won": 10, "lost": 30},
         ),
     )
 
@@ -52,7 +50,12 @@ class GenerationConfig:
     standalone_source_budget: dict = field(default_factory=default_image_budget)
     native_probability: float = .5
     pitch_distribution: tuple = PITCH_BANDS
+    # The shared sampling policy supplies the balanced branch and common domains.
     sampling: SamplingPolicy = field(default_factory=default_sampling_policy)
+    normal_probability: float = .6
+    normal_gameplay: GameplayPolicy = field(default_factory=GameplayPolicy)
+    normal_mine_density_range: tuple = (.10, .25)
+    normal_use_standard_mine_counts: bool = True
 
     def __post_init__(self):
         validate_counts_and_seed(self.train, self.val, self.test, self.seed)
@@ -67,18 +70,34 @@ class GenerationConfig:
         if (self.sampling.game_ui.game_zoom_weights != {1.: 1} or self.sampling.capture.resize_probability != 0
                 or self.sampling.board.cell_size_weights_by_longest_dimension is not None):
             raise ValueError("Pitch generation requires fixed zoom, disabled generic resizing and unconditional source sizes")
+        if not isinstance(self.normal_gameplay, GameplayPolicy) or self.normal_gameplay.generation_mode != "normal":
+            raise ValueError("normal_gameplay must be a normal GameplayPolicy")
+        if self.sampling.gameplay.generation_mode != "balanced":
+            raise ValueError("sampling.gameplay must describe the balanced branch")
+        object.__setattr__(self, "normal_mine_density_range", validate_normal_options(
+            self.normal_probability, self.normal_mine_density_range, self.normal_use_standard_mine_counts))
+        object.__setattr__(self, "normal_gameplay", deepcopy(self.normal_gameplay))
         object.__setattr__(self, "standalone_source_budget", deepcopy(budget))
         object.__setattr__(self, "sampling", deepcopy(self.sampling))
 
     def to_dict(self):
-        return {item.name: (self.sampling.to_dict() if item.name == "sampling" else deepcopy(getattr(self, item.name)))
+        return {item.name: (getattr(self, item.name).to_dict() if item.name in ("sampling", "normal_gameplay") else deepcopy(getattr(self, item.name)))
                 for item in fields(self)}
 
     @classmethod
     def from_dict(cls, data):
         values = deepcopy(data)
         values["sampling"] = SamplingPolicy.from_dict(values["sampling"])
+        values["normal_gameplay"] = GameplayPolicy.from_dict(values["normal_gameplay"])
         return cls(**values)
+
+    def sample_policy(self, rng) -> SamplingPolicy:
+        """Select one gameplay branch before sampling a complete scene."""
+        if self.normal_probability == 0 or (self.normal_probability < 1 and rng.random() >= self.normal_probability):
+            return self.sampling
+        return replace(self.sampling, gameplay=self.normal_gameplay, board=replace(
+            self.sampling.board, mine_density_range=self.normal_mine_density_range,
+            use_standard_mine_counts=self.normal_use_standard_mine_counts))
 
 
 def preset(name: str, **overrides) -> GenerationConfig:
