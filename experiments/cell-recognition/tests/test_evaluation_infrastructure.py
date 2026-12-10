@@ -17,6 +17,7 @@ from cell_recognition.labels import VISIBLE_CLASSES
 from cell_recognition.models.dual_head import DualHeadOutput
 from cell_recognition.training import evaluate_epoch
 from test_training import _board, _model, EMPTY, HIDDEN
+from test_experiment import experiment_config  # noqa: F401 (pytest fixture)
 
 
 def _report(metrics):
@@ -255,3 +256,94 @@ def test_detailed_collection_is_opt_in(monkeypatch):
     assert not calls
     evaluate_epoch(_model(), [batch], device="cpu", detailed_callback=PredictionCollector(False))
     assert calls == [torch.Size((2, len(VISIBLE_CLASSES)))]
+
+
+@pytest.mark.parametrize('method', ['hybrid', 'fractional'])
+def test_adaptive_saved_evaluation_and_gallery(experiment_config, tmp_path, monkeypatch, method):
+    """Real checkpoint, validated images, interleaved sizes and read-only reuse."""
+    from dataclasses import replace
+    from pathlib import Path
+    from shutil import copyfile
+
+    from cell_recognition.data import NativeBoardDataset, make_board_loader, collate_native_boards, prepare_native_batch
+    from cell_recognition.dataset import BoardDataset, validate_dataset
+    from cell_recognition.dataset.generation_config import GenerationConfig
+    from cell_recognition.dataset.generation_report import GenerationReport
+    from cell_recognition.dataset.schema import config_fingerprint, GENERATOR_REVISION
+    from cell_recognition.evaluation_visualize import EvaluationGallery
+    from cell_recognition.evaluation_diagnostics import evaluated_metadata, false_negatives
+    from cell_recognition.evaluation_reporting import grouped_metrics
+    from cell_recognition.experiment import run_experiment
+    from cell_recognition import evaluation_runs as runs
+    from test_adaptive_data import _rewrite_resolution
+    from test_experiment import _adaptive_config
+
+    config = _adaptive_config(experiment_config, extraction_method=method, cell_budget=2048)
+    training_root = Path(config.dataset_root)
+    _rewrite_resolution(training_root, '000001', body=18, path='scaled', requested=13.68)
+    run_experiment(config, progress=None)
+
+    root = tmp_path / 'evaluation-data'
+    for split in ('train', 'val', 'test'):
+        (root / split).mkdir(parents=True)
+    manifest = json.loads((training_root / 'dataset.json').read_text())
+    generation = replace(GenerationConfig.from_dict(manifest['generation_config']), train=0, val=3, test=0)
+    digest = config_fingerprint(generation)
+    manifest.update(generation_config=generation.to_dict(), config_sha256=digest)
+    (root / 'dataset.json').write_text(json.dumps(manifest))
+    report = GenerationReport(generation, manifest['dataset_name'], GENERATOR_REVISION, digest)
+    for index, original in enumerate(('000000', '000001', '000000')):
+        sample_id = f'{index:06d}'
+        source = training_root / 'train' / original
+        destination = root / 'val' / sample_id
+        destination.mkdir()
+        annotation = json.loads((source / 'annotation.json').read_text())
+        annotation.update(split='val', sample_id=sample_id, config_sha256=digest)
+        annotation['provenance']['attempt_seed'] = f'{generation.seed}:val:{index}:0:scene'
+        annotation['source'].update(board_id=f'board-{index + 1:064x}', game_state_id=f'state-{index + 1:064x}')
+        (destination / 'annotation.json').write_text(json.dumps(annotation))
+        copyfile(source / 'image.png', destination / 'image.png')
+        report.record('val', 1, {})
+        report.accept('val', annotation)
+    sidecar = report.summary('complete')
+    sidecar['totals'].update(duration_seconds=0., boards_per_second=0.)
+    (root / 'generation_report.json').write_text(json.dumps(sidecar))
+    validation = validate_dataset(root, level='images')
+    assert validation['valid'], validation['errors']
+
+    native = NativeBoardDataset(BoardDataset(root, 'val'), **config.extraction_options)
+    assert list(make_board_loader(native, cell_budget=2048, shuffle=False).batch_sampler) == [[0, 2], [1]]
+    options = dict(model='adaptive_surface_film', device='cpu')
+    result = runs.evaluate_run(config.run_dir, root, tmp_path / 'evaluations', 'named', **options)
+    assert result.available_splits == ('val',) and not result.reused
+    assert result.provenance['preprocessing'] == config.preprocessing
+    predictions = result.predictions['val']
+    assert predictions.arrays['sample_id'].tolist() == ['000000', '000001', '000002']
+    assert predictions.arrays['offsets'].tolist() == [0, 81, 111, 192]
+    assert result.reports['val']['num_batches'] == 2
+    _, metadata = evaluated_metadata(result, 'val')
+    strata = grouped_metrics(result.reports['val'], metadata)['saved']
+    assert strata['extraction_size']['21×21']['boards'] == 2
+    assert strata['extraction_size']['14×14']['boards'] == 1
+    assert strata['generation_mode']['balanced']['boards'] == 3
+    gallery = EvaluationGallery(result, 'val')
+    for i in range(3):
+        gallery._load(i, extract=True)
+        expected = prepare_native_batch(collate_native_boards([native[i]]), 'cpu')
+        torch.testing.assert_close(gallery._packed.images, expected.images, rtol=0, atol=0)
+        assert predictions.board(i)['visible_true'].shape == (metadata[i].rows, metadata[i].columns)
+    assert '21.00' in gallery.board_html(0) or 'pitch' in gallery.board_html(0)
+    for name in VISIBLE_CLASSES:
+        selection = false_negatives(predictions, name, limit=1)
+        if selection.examples:
+            assert 'Model-ready cell' in gallery.cell_html(selection.examples[0])
+            break
+
+    def unexpected(*args, **kwargs):
+        pytest.fail('Reusing a completed evaluation must not reload the model')
+
+    monkeypatch.setattr(runs, 'load_model_from_checkpoint', unexpected)
+    reused = runs.evaluate_run(config.run_dir, root, tmp_path / 'evaluations', 'named', **options)
+    assert reused.reused and reused.reports == result.reports
+    for name, value in predictions.arrays.items():
+        np.testing.assert_array_equal(reused.predictions['val'].arrays[name], value)

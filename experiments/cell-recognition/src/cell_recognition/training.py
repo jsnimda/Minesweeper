@@ -291,6 +291,7 @@ def _run_epoch(
                 progress_bar.set_postfix(
                     objective=f"{running_loss:.4f}", accuracy=f"{board_totals.cell_accuracy:.2%}",
                     cells_per_s=f"{processed_cells / elapsed:.1f}" if elapsed > 0 else "n/a",
+                    resolution=f"{batch.images.shape[-2]}×{batch.images.shape[-1]}",
                     refresh=False,
                 )
                 progress_bar.update(1)

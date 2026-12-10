@@ -87,11 +87,15 @@ class EvaluationGallery:
             self._board = self.source[index]
         if extract and self._packed is None:
             prep = self.result.provenance["preprocessing"]
-            index = self.indices[self.metadata[board_index].sample_id]
-            native = NativeBoardDataset(self.source, output_height=prep["height"], output_width=prep["width"])
+            native = NativeBoardDataset(
+                self.source, output_height=prep["height"], output_width=prep["width"],
+                extraction_mode="adaptive" if prep["extractor"] == "adaptive-lattice-v1" else "fixed",
+                extraction_method=prep.get("extraction_method", "fractional"),
+            )
             # Reuse the already decoded board while keeping the production collator and extraction pipeline.
             from .data.native import NativeBoardSample
-            sample = NativeBoardSample(self._board, native.output_height, native.output_width)
+            height, width = native.resolution_for_metadata(self._board.metadata)
+            sample = NativeBoardSample(self._board, height, width, native.extraction_method)
             self._packed = prepare_native_batch(collate_native_boards([sample]), "cpu")
         return self._board
 
@@ -172,7 +176,7 @@ class EvaluationGallery:
                             f"{CONTENT_CLASSES[int(cells['content_pred'][row, column])]}"
                             f" · invalid mass {cells['invalid_mass'][row, column]:.4f}")
         return (f'<p>{escape(description)}</p><p>Confidence is a model score, not a calibration guarantee. '
-                'The integer crop is a preview; the model input uses fractional extraction reconstructed on CPU '
+                'The integer crop is a preview; the model input uses the saved extraction policy reconstructed on CPU '
                 'and may differ at the bit level from extraction on another device.</p>'
                 '<div style="display:flex;gap:16px;flex-wrap:wrap">'
                 f'<div>Integer crop<br>{_image_html(crop)}</div>'

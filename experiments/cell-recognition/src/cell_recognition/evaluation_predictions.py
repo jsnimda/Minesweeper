@@ -59,6 +59,26 @@ class PredictionCollector:
         return result
 
 
+def order_predictions(arrays, sample_ids):
+    """Restore selected-inventory order after resolution-bucketed evaluation."""
+    observed = arrays["sample_id"].tolist()
+    expected = list(sample_ids)
+    if len(set(observed)) != len(observed) or len(expected) != len(observed) or set(expected) != set(observed):
+        raise ValueError("Prediction board identities differ from selected inventory")
+    if observed == expected:
+        return arrays
+    indices = {name: i for i, name in enumerate(observed)}
+    order = [indices[name] for name in expected]
+    offsets = arrays["offsets"]
+    result = {"version": arrays["version"]}
+    for name in ("split", "sample_id", "board_id", "game_state_id", "shape"):
+        result[name] = arrays[name][order]
+    result["offsets"] = np.concatenate((offsets[:1], np.cumsum(np.diff(offsets)[order], dtype=np.int64)))
+    for name in arrays.keys() - result.keys():
+        result[name] = np.concatenate([arrays[name][offsets[i]:offsets[i + 1]] for i in order])
+    return result
+
+
 @dataclass(frozen=True)
 class SavedPredictions:
     arrays: dict[str, np.ndarray]

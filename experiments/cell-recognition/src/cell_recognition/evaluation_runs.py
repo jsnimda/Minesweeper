@@ -19,9 +19,9 @@ from .checkpoints import (REFERENCE_EXTRACTOR, TORCH_EXTRACTOR, _atomic_write, _
 from .config import TrainingConfig
 from .data import NativeBoardDataset, make_board_loader
 from .dataset import BoardDataset, validate_dataset
-from .evaluation_predictions import PredictionCollector, load_predictions, validate_predictions
+from .evaluation_predictions import PredictionCollector, load_predictions, validate_predictions, order_predictions
 from .experiment import _epoch_summary
-from .models.architecture import (BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
+from .models.architecture import (ADAPTIVE_SURFACE_FILM_ARCHITECTURE, BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
                                   INDEPENDENT_ARCHITECTURE)
 from .training import evaluate_epoch, select_device
 
@@ -30,6 +30,7 @@ ARCHITECTURES = {
     "independent": INDEPENDENT_ARCHITECTURE,
     "dual_head": DUAL_HEAD_ARCHITECTURE,
     "board_context": BOARD_CONTEXT_ARCHITECTURE,
+    "adaptive_surface_film": ADAPTIVE_SURFACE_FILM_ARCHITECTURE,
 }
 
 
@@ -81,10 +82,11 @@ def select_indices(count, limit, seed):
 def _implementation():
     root = Path(__file__).parent
     files = ("evaluation_runs.py", "evaluation_predictions.py", "training.py", "metrics.py", "decoding.py",
-             "losses.py", "labels.py", "torch_extraction.py", "data/native.py", "data/batch.py", "data/sampler.py",
+             "losses.py", "labels.py", "extraction.py", "torch_extraction.py", "config.py", "data/native.py", "data/batch.py", "data/sampler.py",
              "data/board.py", "dataset/loader.py", "dataset/validation.py", "dataset/schema.py",
              "models/architecture.py", "models/encoder.py", "models/independent.py",
-             "models/dual_head.py", "models/board_context.py")
+             "models/dual_head.py", "models/board_context.py", "models/adaptive_encoder.py",
+             "models/adaptive_surface_film.py")
     return {name: _hash(root / name) for name in files}
 
 
@@ -178,7 +180,7 @@ def evaluate_run(run_dir, dataset_root, evaluations_dir, evaluation_name, *, mod
                  limit=None, seed=42, cell_budget=None, workers=None):
     """Evaluate or load a named evaluation without accessing the training dataset.
 
-    ``model`` is independent, dual_head, or board_context; ``checkpoint`` is
+    ``model`` is independent, dual_head, board_context, or adaptive_surface_film; ``checkpoint`` is
     best or last. Limits count whole boards per split. Existing destinations
     are reused only if every identity, artifact and completion marker matches.
     """
@@ -244,16 +246,21 @@ def evaluate_run(run_dir, dataset_root, evaluations_dir, evaluation_name, *, mod
     loaded = load_model_from_checkpoint(checkpoint_path, device=resolved_device, expected_spec=config.model_spec)
     reports, predictions = {}, {}
     for split in available:
-        source = NativeBoardDataset(selected[split], output_height=config.extraction_height,
-                                    output_width=config.extraction_width)
+        source = NativeBoardDataset(selected[split], **config.extraction_options)
         loader = make_board_loader(source, cell_budget=cell_budget, workers=workers, seed=seed, shuffle=False)
         collector = PredictionCollector(factorized)
         metrics = evaluate_epoch(loaded.model, loader, device=resolved_device, detailed_callback=collector)
         report = _epoch_summary(metrics)
-        report["board_results"] = [asdict(record) for record in metrics.board_results]
+        # Resolution buckets can reorder boards. Persist both the board records and
+        # their compact cell arrays in the selected inventory's canonical order.
+        records = {record.sample_id: record for record in metrics.board_results}
+        sample_ids = selected[split].sample_ids
+        if len(records) != len(metrics.board_results) or set(records) != set(sample_ids):
+            raise ValueError("Evaluation board records differ from selected inventory")
+        report["board_results"] = [asdict(records[sample_id]) for sample_id in sample_ids]
         # Normalize tuples in dataclasses to the JSON representation before validating.
         report = json.loads(json.dumps(report, allow_nan=False))
-        arrays = collector.arrays()
+        arrays = order_predictions(collector.arrays(), sample_ids)
         predictions[split] = validate_predictions(arrays, split=split, sample_ids=selected[split].sample_ids,
                                                   factorized=factorized, report=report)
         _check_dataset_predictions(predictions[split], selected[split], factorized)

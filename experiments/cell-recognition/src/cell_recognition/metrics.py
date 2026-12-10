@@ -183,6 +183,7 @@ def _strata(metadata: BoardMetadata) -> dict[str, str]:
         "style": metadata.rendering["style"],
         **appearance_and_pitch,
         "status": metadata.annotation["source"]["status"],
+        "generation_mode": metadata.provenance.get("generation_mode", "unavailable"),
         "numbered_proportion": _progress_bin(numbered / metadata.visible.size),
         "numbered_presence": "has_numbered_cells" if numbered else "no_numbered_cells",
     }
@@ -223,7 +224,8 @@ class VisibleMetricsAccumulator:
                     metadata.split, metadata.sample_id, metadata.board_id, metadata.game_state_id,
                     (metadata.rows, metadata.columns), supervised, matched,
                 ))
-                for name, value in _strata(metadata).items():
+                height, width = batch.images.shape[-2:]
+                for name, value in (_strata(metadata) | {"extraction_size": f"{height}×{width}"}).items():
                     self._strata[name][value].add(stop - start, supervised, matched)
 
     def classification(self) -> ClassificationMetrics:
