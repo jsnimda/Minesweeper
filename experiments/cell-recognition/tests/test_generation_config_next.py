@@ -112,3 +112,19 @@ def test_density_sampling_draw_and_bounds():
     assert sample_mine_count(Random(1), rows=1, columns=2, branch="variable", policy=policy) == 1
     with pytest.raises(ValueError):
         sample_mine_count(Random(1), rows=9, columns=9, branch="unknown", policy=policy)
+
+
+def test_legibility_policy_is_opt_in_for_historical_snapshots():
+    from dataclasses import replace
+    from cell_recognition.dataset.schema import config_fingerprint, SavedGenerationConfig
+    config = GenerationConfig()
+    assert config.enforce_symbol_legibility
+    legacy = replace(config, enforce_symbol_legibility=False)
+    assert 'enforce_symbol_legibility' not in legacy.to_dict()
+    restored = GenerationConfig.from_dict(json.loads(json.dumps(legacy.to_dict())))
+    assert not restored.enforce_symbol_legibility
+    assert config_fingerprint(restored) == config_fingerprint(legacy)
+    assert config_fingerprint(legacy) != config_fingerprint(config)
+    assert SavedGenerationConfig(config.to_dict()).to_dict() == config.to_dict()
+    with pytest.raises(ValueError, match='enforce_symbol_legibility'):
+        GenerationConfig(enforce_symbol_legibility=1)

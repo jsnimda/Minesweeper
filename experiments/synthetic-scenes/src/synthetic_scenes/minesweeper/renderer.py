@@ -122,6 +122,7 @@ def render_board(
     theme=defaults.THEME,
     cell_size=defaults.CELL_SIZE,
     zoom=defaults.ZOOM,
+    legibility_capture_scale=None,
     font_family=None,
     font_scale=None,
     bold=None,
@@ -308,6 +309,24 @@ def render_board(
     if uses_default_font_family and local_typeface_for(font_family, bold) is None:
         raise ValueError(f"Default font {font_family!r} does not support weight {700 if bold else 400}")
     font = font_for(font_family, size*font_scale, bold)
+    legibility = None
+    if legibility_capture_scale is not None:
+        from .legibility import fit_font, fit_symbol, validate_capture_scale
+        capture_scale = validate_capture_scale(legibility_capture_scale)
+        elevation = 1 - microsoft_elevation_ratio if style == 'microsoft' and microsoft_elevation else 1.
+        font, font_record = fit_font(lambda pixels: font_for(font_family, pixels, bold),
+                                     size=size, scale=font_scale, sx=font_sx, sy=font_sy,
+                                     dx=font_dx, dy=font_dy, capture_scale=capture_scale, elevation=elevation)
+        legibility = {'font': font_record}
+        for kind in ('flag', 'mine'):
+            options = resolved_symbols[kind]
+            record = fit_symbol(kind, options, size=size, pitch=pitch,
+                                capture_scale=capture_scale, elevation=elevation)
+            options['scale'] *= record['multiplier']
+            legibility[kind] = record
+        # Enlarged symbols must use the same two-pass order as explicit transforms.
+        flag_transformed |= legibility['flag']['multiplier'] > 1
+        mine_transformed |= legibility['mine']['multiplier'] > 1
 
     # Share the overlay predicate between drawing and visual annotations.
     mine_under_flags = (
@@ -418,6 +437,8 @@ def render_board(
                          'flower' if mine_resolution['design'] == 'flower' else 'classic'),
         **symbol_parameters,
     }
+    if legibility is not None:
+        parameters['symbol_legibility'] = legibility
     if style == 'google':
         parameters['boundary_ratio'] = boundary_ratio
     if primary_override is not None:

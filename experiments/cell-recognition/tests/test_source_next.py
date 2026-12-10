@@ -198,6 +198,9 @@ def test_real_gapped_render_uses_full_lattice(monkeypatch, style, path, target):
                                   config_sha256=config_fingerprint(config), attempt=0)
     validate_annotation(annotation)
     assert annotation['source']['rendering']['style_parameters']['gap'] > 0
+    assert set(annotation['source']['rendering']['style_parameters']['symbol_legibility']) == {'font', 'flag', 'mine'}
+    assert provenance['fitted_scene']['windows'][0]['content']['appearance']['legibility_capture_scale'] == pytest.approx(provenance['capture_transform']['actual_scale'])
+    assert 'legibility_capture_scale' not in provenance['requested_scene']['windows'][0]['content']['appearance']
     width, height = source_input_size(annotation['source'])
     assert width == height and 8 <= width <= 32
     if path == 'scaled' and target > 32:

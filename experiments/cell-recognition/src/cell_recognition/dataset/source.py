@@ -110,6 +110,8 @@ def generate_source(*, split, index, attempt, config):
     if minimum_body is not None and any(body * after / before < minimum_body
                                         for before, after in zip(size, captured_size, strict=True)):
         raise SourceRejected('Effective cell body is below the configured minimum', reason='effective_cell_size')
+    if config.enforce_symbol_legibility:
+        appearance['legibility_capture_scale'] = [after / before for before, after in zip(size, captured_size, strict=True)]
     try:
         image, resolved, annotations = render_prepared(prepared, details=('scene', 'cell'))
     except ValueError as exc:

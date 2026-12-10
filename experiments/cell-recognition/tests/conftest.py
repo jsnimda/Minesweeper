@@ -17,7 +17,7 @@ from cell_recognition.labels import encode_cell_targets
 
 @pytest.fixture
 def record_v5():
-    config = GenerationConfig(train=1, val=0, test=0)
+    config = GenerationConfig(enforce_symbol_legibility=False, train=1, val=0, test=0)
     digest = config_fingerprint(config)
     manifest = {
         "schema_version": SCHEMA_VERSION, "dataset_name": "smoke",
@@ -86,7 +86,7 @@ def set_targets():
 def completed_dataset(tmp_path, records):
     """Write two deterministic schema-5 boards and a matching report."""
     manifest, first = records
-    config = GenerationConfig(train=2, val=0, test=0)
+    config = GenerationConfig(enforce_symbol_legibility=False, train=2, val=0, test=0)
     digest = config_fingerprint(config)
     manifest.update(generation_config=config.to_dict(), config_sha256=digest)
     first["config_sha256"] = digest

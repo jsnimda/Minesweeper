@@ -337,7 +337,10 @@ class SavedGenerationConfig:
     def __init__(self, data):
         _fields(data, 'train val test seed workers png_compression max_attempts progress '
                 'standalone_source_budget sampling native_probability pitch_distribution '
-                'normal_probability normal_gameplay normal_mine_density_range normal_use_standard_mine_counts', 'generation_config')
+                'normal_probability normal_gameplay normal_mine_density_range normal_use_standard_mine_counts', 'generation_config',
+                optional=('enforce_symbol_legibility',))
+        if type(data.get('enforce_symbol_legibility', False)) is not bool:
+            raise ValueError('enforce_symbol_legibility must be boolean')
         validate_normal_options(data['normal_probability'], data['normal_mine_density_range'],
                                 data['normal_use_standard_mine_counts'])
         validate_pitch_policy(data["native_probability"], data["pitch_distribution"])
@@ -540,8 +543,21 @@ def _validate_provenance(annotation, states, final_pitch, config):
     before, game = requested['windows'][0]['content'], fitted['windows'][0]['content']
     comparable = deepcopy(requested)
     comparable['windows'][0]['content']['appearance']['cell_size'] = game['appearance']['cell_size']
+    fitted_appearance = game['appearance']
+    correction = fitted_appearance.get('legibility_capture_scale')
+    legibility = params.get('symbol_legibility')
+    if config is not None and config.to_dict().get('enforce_symbol_legibility', False) != (correction is not None):
+        raise ValueError('symbol legibility disagrees with saved policy')
+    if correction is not None:
+        if (not isinstance(correction, (tuple, list)) or len(correction) != 2
+                or any(not _close(a, b) for a, b in zip(correction, capture['actual_scale'], strict=True))):
+            raise ValueError('legibility scale disagrees with capture')
+        comparable['windows'][0]['content']['appearance']['legibility_capture_scale'] = correction
+        _validate_symbol_legibility(legibility, capture['actual_scale'], params)
+    elif legibility is not None:
+        raise ValueError('unrequested symbol legibility')
     if comparable != fitted or game['appearance']['cell_size'] > before['appearance']['cell_size']:
-        raise ValueError('fitting may only reduce cell size')
+        raise ValueError('fitting may only reduce cell size and set legibility capture scale')
     if (game['rows'], game['columns'], game['status'], game['mine_count'], game['generation_mode'], game['elapsed_seconds']) != (
             source['rows'], source['columns'], source['status'], p['mine_count'], p['generation_mode'], p['elapsed_seconds']):
         raise ValueError('game request disagrees with board provenance')
@@ -611,6 +627,35 @@ def _validate_provenance(annotation, states, final_pitch, config):
     elif mode != 'balanced' or probability == 1:
         raise ValueError('Generation mode disabled by saved policy')
     _matches_policy(p, source, policy, game, before)
+
+
+def _validate_symbol_legibility(record, capture_scale, params):
+    _fields(record, 'font flag mine', 'symbol_legibility')
+    for kind, target in (('font', (3., 5.)), ('flag', (3., 5.)), ('mine', (5., 5.))):
+        item = record[kind]
+        _fields(item, 'multiplier sampled_scale effective_scale native_dimensions final_dimensions minimum_dimensions minimum_met within_safe_extent',
+                'symbol legibility record')
+        _range(item['multiplier'], (1., math.inf), 'symbol multiplier')
+        sampled = params.get(f'{kind}_scale', 1.)
+        if not _close(item['sampled_scale'], sampled) or sampled <= 0 or not _close(
+                item['effective_scale'], sampled * item['multiplier']):
+            raise ValueError('symbol scale disagrees with sampled scale or multiplier')
+        for field in ('native_dimensions', 'final_dimensions', 'minimum_dimensions'):
+            values = item[field]
+            if not isinstance(values, (list, tuple)) or len(values) != 2:
+                raise ValueError('invalid symbol dimensions')
+            for value in values:
+                _range(value, (0., math.inf), 'symbol dimension')
+        native, final = item['native_dimensions'], item['final_dimensions']
+        scales = capture_scale if kind == 'font' else (min(capture_scale),) * 2
+        if tuple(item['minimum_dimensions']) != target or any(
+                not _close(a * scale, b) for a, scale, b in zip(native, scales, final, strict=True)):
+            raise ValueError('symbol dimensions disagree with capture or minimum')
+        met = all(min(a, b) + 1e-7 >= minimum for a, b, minimum in zip(native, final, target, strict=True))
+        if type(item['minimum_met']) is not bool or item['minimum_met'] != met:
+            raise ValueError('incorrect symbol minimum status')
+        if type(item['within_safe_extent']) is not bool or (item['multiplier'] > 1 and not item['within_safe_extent']):
+            raise ValueError('unsafe symbol enlargement')
 
 
 def _matches_policy(p, source, policy, game, before):

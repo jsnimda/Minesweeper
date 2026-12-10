@@ -199,3 +199,32 @@ def test_saved_policy_rejects_conditional_source_sizes(record_v5):
         SamplingPolicy().board.to_dict()['cell_size_weights_by_longest_dimension'])
     with pytest.raises(ValueError, match='conditional'):
         SavedGenerationConfig(data)
+
+
+def test_legibility_metadata_checked_without_rendering(record_v5):
+    manifest, annotation = record_v5
+    manifest['generation_config']['enforce_symbol_legibility'] = True
+    manifest['config_sha256'] = config_fingerprint(_Snapshot(manifest['generation_config']))
+    annotation['config_sha256'] = manifest['config_sha256']
+    provenance = annotation['provenance']
+    scale = provenance['capture_transform']['actual_scale']
+    for name in ('fitted_scene', 'resolved_scene'):
+        provenance[name]['windows'][0]['content']['appearance']['legibility_capture_scale'] = scale
+    params = annotation['source']['rendering']['style_parameters']
+    params['symbol_legibility'] = {
+        kind: dict(multiplier=1., sampled_scale=params.get(f'{kind}_scale', 1.),
+                   effective_scale=params.get(f'{kind}_scale', 1.),
+                   native_dimensions=[6., 6.], final_dimensions=[6.*s for s in scale],
+                   minimum_dimensions=[3., 5.] if kind != 'mine' else [5., 5.],
+                   minimum_met=True, within_safe_extent=True)
+        for kind in ('font', 'flag', 'mine')}
+    validate_annotation(annotation, manifest=manifest)
+    for key, value in [('minimum_met', False), ('effective_scale', 2.), ('final_dimensions', [1., 1.]), ('multiplier', .5)]:
+        bad = deepcopy(annotation)
+        bad['source']['rendering']['style_parameters']['symbol_legibility']['font'][key] = value
+        with pytest.raises(ValueError):
+            validate_annotation(bad, manifest=manifest)
+    bad = deepcopy(annotation)
+    del bad['source']['rendering']['style_parameters']['symbol_legibility']
+    with pytest.raises(ValueError):
+        validate_annotation(bad, manifest=manifest)

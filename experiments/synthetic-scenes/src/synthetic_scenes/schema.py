@@ -114,6 +114,8 @@ class GameAppearance(SceneModel):
     def check_zoom(cls, value):
         return validate_zoom(value)
 
+    legibility_capture_scale: tuple[Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)],
+                                   Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)]] | None = None
     font_family: StrictStr | None = None
     font_scale: Annotated[StrictFloat, Field(ge=.3, le=.9)] | None = None
     bold: StrictBool | None = None

@@ -55,8 +55,11 @@ class GenerationConfig:
     normal_gameplay: GameplayPolicy = field(default_factory=GameplayPolicy)
     normal_mine_density_range: tuple = (.10, .25)
     normal_use_standard_mine_counts: bool = True
+    enforce_symbol_legibility: bool = True
 
     def __post_init__(self):
+        if type(self.enforce_symbol_legibility) is not bool:
+            raise ValueError("enforce_symbol_legibility must be boolean")
         validate_counts_and_seed(self.train, self.val, self.test, self.seed)
         validate_workers_and_attempts(self.workers, self.max_attempts)
         validate_generation_png('pillow', self.png_compression)
@@ -81,11 +84,12 @@ class GenerationConfig:
 
     def to_dict(self):
         return {item.name: (getattr(self, item.name).to_dict() if item.name in ("sampling", "normal_gameplay") else deepcopy(getattr(self, item.name)))
-                for item in fields(self)}
+                for item in fields(self) if item.name != "enforce_symbol_legibility" or self.enforce_symbol_legibility}
 
     @classmethod
     def from_dict(cls, data):
         values = deepcopy(data)
+        values.setdefault("enforce_symbol_legibility", False)
         values["sampling"] = SamplingPolicy.from_dict(values["sampling"])
         values["normal_gameplay"] = GameplayPolicy.from_dict(values["normal_gameplay"])
         return cls(**values)

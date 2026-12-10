@@ -90,6 +90,9 @@ def _accepted_fields(metadata):
         'capture_resize_factor': f"{capture['resize_factor']:.6f}",
         'jpeg_quality': str(capture['jpeg_quality']),
     }
+    for kind, record in params.get('symbol_legibility', {}).items():
+        fields[f'{kind}_legibility'] = ('minimum met' if record['minimum_met'] else 'minimum unmet')
+        fields[f'{kind}_enlarged'] = 'yes' if record['multiplier'] > 1 else 'no'
     for key in ('flag_design', 'flag_base', 'mine_design'):
         if key in params or key in fitted['appearance']:
             fields[key] = str(params.get(key, fitted['appearance'].get(key)))
