@@ -110,14 +110,14 @@ def _metadata(name, *, appearance="mixed", color="dark", colorfulness="vivid"):
               "x_edges": [0, 10, 20], "y_edges": [0, 10, 20],
               "image_size": [20, 20],
               "rendering": {"style": "classic", "native_size": [20, 20],
-                            "style_parameters": {"font_family": "Example", "pitch_x": 10, "pitch_y": 10}}}
+                            "style_parameters": {"font_family": "Example", "pitch_x": 10, "pitch_y": 10, "gap": 0}}}
     provenance = {"sampling": {"games": [{"appearance": {"appearance_mode": appearance,
                                                                   "color_mode": color, "colorfulness": colorfulness}}]},
                   "capture_transform": {"resampling": "LANCZOS"}}
     return SimpleNamespace(split="test", sample_id=name, board_id=source["board_id"],
                            game_state_id=source["game_state_id"], rows=2, columns=2,
                            rendering=source["rendering"], provenance=provenance,
-                           annotation={"schema_version": 4, "source": source})
+                           annotation={"schema_version": 5, "source": source})
 
 
 def test_current_metadata_and_supplemental_groups(saved):

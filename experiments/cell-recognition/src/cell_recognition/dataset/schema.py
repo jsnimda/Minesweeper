@@ -1,4 +1,4 @@
-"""JSON contract for complete synthetic board observations, schema version 4.
+"""JSON contract for complete synthetic board observations, schema version 5.
 
 Store dataset.json at the root and each observation as RGB image.png plus
 annotation.json under <split>/<sample_id>/. IDs are zero-based decimal
@@ -12,8 +12,8 @@ Published exports have dataset.json and no _INCOMPLETE marker.
 
 Source geometry indexes the original stored PNG, in continuous pixel-edge
 coordinates. Image and native sizes are [width, height]. Native size refers
-to the entire render before any whole-image resize. Target arrays are all
-row-major. The canonical cell_states also serve as visible class indices.
+to the physical grid before adding half-gap margins or any whole-image
+resize. Target arrays are all row-major. The canonical cell_states also serve as visible class indices.
 Future extraction should read the PNG and exact edges at the needed output
 resolution. No cell crops or classifier preprocessing belong in this format.
 
@@ -35,10 +35,11 @@ from ..labels import (
     encode_cell_targets,
 )
 from .constants import SPLITS, STATUSES, THEMES
+from .pitch import padded_size, lattice_edges, capture_factor, validate_pitch_policy, extraction_size
 
 
-SCHEMA_VERSION = 4
-GENERATOR_REVISION = "cell-recognition-board-export-v5"
+SCHEMA_VERSION = 5
+GENERATOR_REVISION = "cell-recognition-board-export-v6"
 EVALUATION_POLICY = "synthetic_board_identity"
 INCOMPLETE_MARKER = "_INCOMPLETE"
 
@@ -135,7 +136,7 @@ def validate_manifest(manifest: dict) -> "SavedGenerationConfig":
     for name in ("generator_revision", "renderer_revision", "source_revision"):
         _text(provenance[name], name)
     if provenance["generator_revision"] != GENERATOR_REVISION:
-        raise ValueError('schema 4 requires the current generator revision')
+        raise ValueError('schema 5 requires the current generator revision')
     if type(provenance["environment"]) is not dict or not provenance["environment"]:
         raise ValueError("environment must describe the generation environment")
 
@@ -174,7 +175,7 @@ def _source(source):
     if type(style) is not str or style not in THEMES or rendering["theme"] not in THEMES[style]:
         raise ValueError("unsupported rendering style or theme")
     if rendering["mode"] != "grid":
-        raise ValueError("schema 4 requires grid mode and opened surfaces")
+        raise ValueError("schema 5 requires grid mode and opened surfaces")
     _text(rendering["renderer"], "renderer")
     _size(rendering["native_size"], "native_size")
     params = rendering["style_parameters"]
@@ -215,8 +216,7 @@ def _source(source):
     ):
         if pitch != cell + gap or native != count * pitch - gap:
             raise ValueError(f'{axis} native dimensions disagree with renderer pitch')
-        expected = [0., *(float(index * pitch - gap / 2) * final / native
-                          for index in range(1, count)), float(final)]
+        expected = lattice_edges(count, pitch, gap, final / padded_size((native,), gap)[0])
         if any(not math.isclose(actual, target, rel_tol=0, abs_tol=1e-7)
                for actual, target in zip(source[axis], expected, strict=True)):
             raise ValueError(f'{axis} disagree with renderer cell boundaries')
@@ -227,10 +227,16 @@ def source_pitch(source: dict) -> tuple[float, float]:
     """Final repeat pitch along x and y from validated source annotations."""
     width, height = source["image_size"]
     rendering = source["rendering"]
-    native_width, native_height = rendering["native_size"]
     params = rendering["style_parameters"]
+    native_width, native_height = padded_size(rendering["native_size"], params["gap"])
     return (params["pitch_x"] * (width / native_width),
             params["pitch_y"] * (height / native_height))
+
+
+def source_input_size(source: dict) -> tuple[int, int]:
+    """Recommended square (height, width) adaptive extraction shape."""
+    size = extraction_size(*source_pitch(source))
+    return size, size
 
 
 def _matrix(values, element_type, name):
@@ -293,7 +299,8 @@ class SavedGenerationConfig:
 
     def __init__(self, data):
         _fields(data, 'train val test seed workers png_compression max_attempts progress '
-                'standalone_source_budget sampling', 'generation_config')
+                'standalone_source_budget sampling native_probability pitch_distribution', 'generation_config')
+        validate_pitch_policy(data["native_probability"], data["pitch_distribution"])
         self._data = deepcopy(data)
         for name in ('train', 'val', 'test', 'seed'):
             _integer(data[name], name)
@@ -328,6 +335,12 @@ class SavedGenerationConfig:
             _number(probability, 'resize_probability')
             if not 0 <= probability <= 1:
                 raise ValueError('Invalid resize_probability')
+            if probability != 0:
+                raise ValueError('Generic resize_probability must be zero')
+            if board.get('cell_size_weights_by_longest_dimension') is not None:
+                raise ValueError('conditional cell size sampling must be disabled')
+            if dict(policy['game_ui']['game_zoom_weights']) != {1.: 1}:
+                raise ValueError('game zoom must be fixed at one')
             style = policy['appearance']['style']
             for name in ('board_style_weights', 'appearance_mode_weights', 'windows7_theme_weights'):
                 if type(style[name]) is not dict:
@@ -341,33 +354,6 @@ class SavedGenerationConfig:
                 _number(minimum, 'min_effective_cell_size')
                 if minimum <= 0:
                     raise ValueError('Invalid minimum effective cell size')
-            conditional = board.get('cell_size_weights_by_longest_dimension')
-            if conditional is not None:
-                if not isinstance(conditional, (list, tuple)) or not conditional:
-                    raise ValueError('Invalid conditional cell size weights')
-                previous = None
-                categories = set(board['cell_size_distribution'])
-                for band in conditional:
-                    if type(band) is not dict or set(band) != {'range', 'weights'}:
-                        raise ValueError('Invalid conditional cell size band')
-                    bounds, weights = band['range'], band['weights']
-                    if (not isinstance(bounds, (list, tuple)) or len(bounds) != 2
-                            or any(type(n) is not int for n in bounds) or bounds[0] < 1
-                            or bounds[1] < bounds[0]
-                            or (previous is None and bounds[0] > board['min_board_dimension'])
-                            or (previous is not None and bounds[0] != previous + 1)):
-                        raise ValueError('Invalid conditional cell size range')
-                    if type(weights) is not dict or set(weights) != categories:
-                        raise ValueError('Invalid conditional cell size categories')
-                    for weight in weights.values():
-                        _number(weight, 'conditional cell size weight')
-                        if weight < 0:
-                            raise ValueError('Invalid conditional cell size weight')
-                    if not math.isfinite(sum(weights.values())) or sum(weights.values()) <= 0:
-                        raise ValueError('Invalid conditional cell size weights')
-                    previous = bounds[1]
-                if previous < max(value for _, value in board['max_board_dimension_by_count']):
-                    raise ValueError('Conditional cell size ranges do not cover dimensions')
             for bounds in (board['mine_density_range'], gameplay['lost_progress_range'],
                            gameplay['elapsed_seconds_range'], capture['resize_range'],
                            capture['brightness_range'], capture['contrast_range']):
@@ -385,19 +371,15 @@ class SavedGenerationConfig:
 
 
 def build_annotation(image, annotations, provenance, *, split, sample_id, config_sha256, attempt):
-    """Build a schema 4 record from a completed source-generation attempt."""
+    """Build a schema 5 record from a completed source-generation attempt."""
     board, = annotations['boards']
     states, opened = board['cell_states'], board['opened_surfaces']
     targets = encode_cell_targets(states, opened_surfaces=opened)
     game = provenance['fitted_scene']['windows'][0]['content']
     rows, columns, mines = board['rows'], board['columns'], game['mine_count']
     width, height = image.size
-    if (not _close(board['x_edges'][0], 0) or not _close(board['x_edges'][-1], width)
-            or not _close(board['y_edges'][0], 0) or not _close(board['y_edges'][-1], height)
-            or any(not _close(a, b) for a, b in zip(board['boxes']['grid'], (0, 0, width, height), strict=True))):
-        raise ValueError('source grid must span the captured image')
-    x_edges = [0., *board['x_edges'][1:-1], float(width)]
-    y_edges = [0., *board['y_edges'][1:-1], float(height)]
+    x_edges = list(board['x_edges'])
+    y_edges = list(board['y_edges'])
     visible = targets.visible
     return {
         'schema_version': SCHEMA_VERSION, 'split': split, 'sample_id': sample_id,
@@ -418,6 +400,7 @@ def build_annotation(image, annotations, provenance, *, split, sample_id, config
                        'sampling': deepcopy(provenance['sampling']),
                        'capture_transform': deepcopy(provenance['capture_transform']),
                        'final_pitch': list(provenance['final_pitch']),
+                       'pitch_sampling': deepcopy(provenance['pitch_sampling']),
                        'requested_progress': provenance['requested_progress'],
                        'realized_progress': provenance['realized_progress'],
                        'mine_count': mines, 'mine_density': mines / (rows * columns),
@@ -456,31 +439,41 @@ def validate_provenance(annotation, states, final_pitch, config):
     try:
         _validate_provenance(annotation, states, final_pitch, config)
     except (KeyError, IndexError, TypeError, OverflowError, ZeroDivisionError) as exc:
-        raise ValueError(f'Invalid schema 4 provenance or saved policy: {exc}') from exc
+        raise ValueError(f'Invalid schema 5 provenance or saved policy: {exc}') from exc
 
 
 def _validate_provenance(annotation, states, final_pitch, config):
     source, p = annotation['source'], annotation['provenance']
     _fields(p, 'attempt attempt_seed requested_scene fitted_scene resolved_scene sampling capture_transform '
-            'final_pitch requested_progress realized_progress mine_count mine_density generation_mode '
-            'elapsed_seconds revealed_count flag_count visible_question_marks', 'schema 4 provenance')
+            'final_pitch pitch_sampling requested_progress realized_progress mine_count mine_density generation_mode '
+            'elapsed_seconds revealed_count flag_count visible_question_marks', 'schema 5 provenance')
     _integer(p['attempt'], 'attempt')
     for name in ('mine_count', 'elapsed_seconds', 'revealed_count', 'flag_count', 'visible_question_marks'):
         _integer(p[name], name)
     if source['opened_surfaces'] is None or source['rendering']['mode'] != 'grid':
-        raise ValueError('schema 4 requires grid mode and opened surfaces')
+        raise ValueError('schema 5 requires grid mode and opened surfaces')
     width, height = source['image_size']
-    if source['x_edges'][0] != 0 or source['y_edges'][0] != 0 or source['x_edges'][-1] != width or source['y_edges'][-1] != height:
-        raise ValueError('grid must span the captured image')
     native = source['rendering']['native_size']
+    params = source['rendering']['style_parameters']
+    padded = padded_size(native, params['gap'])
+    pitch_info = p['pitch_sampling']
+    _fields(pitch_info, 'path requested_pitch', 'pitch sampling')
+    path, requested_pitch = pitch_info['path'], pitch_info['requested_pitch']
+    _range(requested_pitch, (8, 64), 'requested_pitch')
+    if path not in ('native', 'scaled') or params['pitch_x'] != params['pitch_y'] or params['zoom'] != 1:
+        raise ValueError('Invalid pitch sampling path or native geometry')
     capture = p['capture_transform']
     _fields(capture, 'resize_factor actual_scale brightness contrast blur jpeg_quality resampling', 'capture_transform')
     factor = capture['resize_factor']
     _number(factor, 'resize_factor')
-    if factor <= 0 or tuple(max(1, round(n * factor)) for n in native) != (width, height):
+    if factor <= 0 or tuple(max(1, round(n * factor)) for n in padded) != (width, height):
         raise ValueError('capture dimensions disagree with resize factor')
-    if len(capture['actual_scale']) != 2 or any(not _close(a, b) for a, b in zip(capture['actual_scale'], (width/native[0], height/native[1]), strict=True)):
+    if len(capture['actual_scale']) != 2 or any(not _close(a, b) for a, b in zip(capture['actual_scale'], (width/padded[0], height/padded[1]), strict=True)):
         raise ValueError('capture actual_scale disagrees with raster dimensions')
+    if not _close(factor, capture_factor(path, requested_pitch, params['pitch_x'], padded)):
+        raise ValueError('resize_factor disagrees with pitch sampling')
+    if path == 'scaled' and any(not 8 - 1e-7 <= v <= 32 + 1e-7 for v in final_pitch):
+        raise ValueError('Scaled pitch outside 8–32 px')
     if len(p['final_pitch']) != 2 or any(not _close(a, b) for a, b in zip(p['final_pitch'], final_pitch, strict=True)):
         raise ValueError('final_pitch disagrees with renderer geometry')
     requested, fitted, resolved = (p[name] for name in ('requested_scene', 'fitted_scene', 'resolved_scene'))
@@ -538,7 +531,16 @@ def _validate_provenance(annotation, states, final_pitch, config):
     if config is None:
         return
     data = config.to_dict()
-    for size in (native, (width, height)):
+    probability = data['native_probability']
+    if (path == 'native' and probability == 0) or (path == 'scaled' and probability == 1):
+        raise ValueError('Pitch path disabled by saved policy')
+    if not any(lo <= requested_pitch <= hi and weight > 0 for lo, hi, weight in data['pitch_distribution']):
+        raise ValueError('Requested pitch outside enabled bands')
+    minimum_body = data['sampling']['board']['min_effective_cell_size']
+    if minimum_body is not None and any(params['cell_size'] * scale < minimum_body
+                                        for scale in capture['actual_scale']):
+        raise ValueError('Effective cell body below saved policy minimum')
+    for size in (padded, (width, height)):
         _size_budget(size, data['standalone_source_budget'])
     expected_seed = f"{data['seed']}:{annotation['split']}:{int(annotation['sample_id'])}:{p['attempt']}:scene"
     if p['attempt_seed'] != expected_seed or p['attempt'] >= data['max_attempts']:
@@ -590,16 +592,7 @@ def _matches_policy(p, source, policy, game, before):
         if not min_count <= mines <= max_count:
             raise ValueError('mine count outside rounded density range')
     cell = board_policy['cell_size_distribution'][board['cell_size_category']]
-    conditional = board_policy.get('cell_size_weights_by_longest_dimension')
-    if conditional is None:
-        weight = cell['weight']
-    else:
-        longest = max(rows, columns)
-        weights = next((band['weights'] for band in conditional
-                        if band['range'][0] <= longest <= band['range'][1]), None)
-        if weights is None:
-            raise ValueError('sampled dimensions outside conditional cell size policy')
-        weight = weights[board['cell_size_category']]
+    weight = cell['weight']
     if weight <= 0 or not cell['range'][0] <= board['cell_size'] <= cell['range'][1]:
         raise ValueError('sampled cell size outside policy')
     if board['cell_size'] != before['appearance']['cell_size']:
@@ -649,13 +642,8 @@ def _matches_policy(p, source, policy, game, before):
         raise ValueError('game zoom disabled by policy')
     capture = p['capture_transform']
     cp = policy['capture']
-    probability = cp['resize_probability']
-    factor = capture['resize_factor']
-    if probability == 0:
-        if factor != 1:
-            raise ValueError('resize_factor must be 1 when resizing is disabled')
-    elif probability == 1 or factor != 1:
-        _range(factor, cp['resize_range'], 'resize_factor')
+    if cp['resize_probability'] != 0:
+        raise ValueError('Generic resize_factor sampling must be disabled')
     for field, bounds in (('brightness', 'brightness_range'), ('contrast', 'contrast_range')):
         _range(capture[field], cp[bounds], field)
     for field, weights in (('blur', 'blur_weights'), ('jpeg_quality', 'jpeg_quality_weights')):

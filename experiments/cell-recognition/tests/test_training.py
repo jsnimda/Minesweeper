@@ -60,7 +60,7 @@ def _board(sample_id, targets, *, valid=None, split="val", style="microsoft",
     cells = visible.size
     metadata = BoardMetadata(
         {
-            "schema_version": 4, "sample_id": sample_id, "split": split,
+            "schema_version": 5, "sample_id": sample_id, "split": split,
             "source": {
                 "board_id": f"board-{sample_id}", "game_state_id": f"state-{sample_id}",
                 "status": status, "rendering": {"style": style},
@@ -87,7 +87,7 @@ def _model():
     return nn.Sequential(nn.Flatten(), nn.Linear(3, CLASSES))
 
 
-def _schema4_board(sample_id="s3", *, appearance="mixed", pitch=(12., 20.)):
+def _schema5_board(sample_id="s3", *, appearance="mixed", pitch=(12., 20.)):
     return _board(sample_id, [[HIDDEN, EMPTY, ONE]], valid=[True, True, False],
                   appearance=appearance, pitch=pitch)
 
@@ -99,9 +99,9 @@ def _schema4_board(sample_id="s3", *, appearance="mixed", pitch=(12., 20.)):
     (32., "[32, 48) px"), (47.999, "[32, 48) px"), (48., "≥48 px"),
 ])
 @pytest.mark.parametrize("appearance", ["default", "mixed"])
-def test_schema4_pitch_boundaries_use_smaller_axis(pitch, expected, appearance):
-    first = _schema4_board(appearance=appearance, pitch=(100., pitch))
-    second = _schema4_board(appearance=appearance, pitch=(pitch, 100.))
+def test_schema5_pitch_boundaries_use_smaller_axis(pitch, expected, appearance):
+    first = _schema5_board(appearance=appearance, pitch=(100., pitch))
+    second = _schema5_board(appearance=appearance, pitch=(pitch, 100.))
     for board in (first, second):
         groups = _strata(board.metadata)
         assert groups["appearance_mode"] == appearance
@@ -111,37 +111,37 @@ def test_schema4_pitch_boundaries_use_smaller_axis(pitch, expected, appearance):
         assert groups["numbered_presence"] == "has_numbered_cells"
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 5])
+@pytest.mark.parametrize("version", [1, 2, 3, 4])
 def test_unsupported_schema_strata_are_rejected(version):
-    board = _schema4_board()
+    board = _schema5_board()
     board.metadata.annotation["schema_version"] = version
     with pytest.raises(ValueError, match="Unsupported dataset schema version"):
         _strata(board.metadata)
 
 
-def test_schema4_does_not_hide_missing_or_invalid_metadata():
-    board = _schema4_board()
+def test_schema5_does_not_hide_missing_or_invalid_metadata():
+    board = _schema5_board()
     del board.metadata.annotation["provenance"]["final_pitch"]
     with pytest.raises(KeyError, match="final_pitch"):
         _strata(board.metadata)
-    board = _schema4_board()
+    board = _schema5_board()
     del board.metadata.annotation["provenance"]["sampling"]
     with pytest.raises(KeyError, match="sampling"):
         _strata(board.metadata)
-    board = _schema4_board()
+    board = _schema5_board()
     del board.metadata.annotation["provenance"]["sampling"]["games"][0]["appearance"]["appearance_mode"]
     with pytest.raises(KeyError, match="appearance_mode"):
         _strata(board.metadata)
     for pitch in ((0, 1), (-1, 1), (float("nan"), 1), (float("inf"), 1), (True, 1)):
         with pytest.raises(ValueError, match="pitch"):
-            _strata(_schema4_board(pitch=pitch).metadata)
+            _strata(_schema5_board(pitch=pitch).metadata)
     with pytest.raises(ValueError, match="appearance"):
-        _strata(_schema4_board(appearance="unknown").metadata)
+        _strata(_schema5_board(appearance="unknown").metadata)
 
 
-def test_schema4_strata_do_not_change_metrics_or_validity_mask():
-    new = _schema4_board()
-    old = _schema4_board(appearance="default", pitch=(8., 9.))
+def test_schema5_strata_do_not_change_metrics_or_validity_mask():
+    new = _schema5_board()
+    old = _schema5_board(appearance="default", pitch=(8., 9.))
     predictions = torch.tensor([HIDDEN, HIDDEN, ONE])
     accumulators = []
     for board in (old, new):
@@ -154,8 +154,8 @@ def test_schema4_strata_do_not_change_metrics_or_validity_mask():
     assert accumulators[1].stratified()["actual_pitch_range_px"]["[12, 20) px"].boards == 1
 
 
-def test_schema4_training_validation_and_comparison_consumers():
-    board = _schema4_board(appearance="default", pitch=(8., 17.))
+def test_schema5_training_validation_and_comparison_consumers():
+    board = _schema5_board(appearance="default", pitch=(8., 17.))
     batch = collate_boards([board])
     model = _model()
     collector = ComparisonCollector()

@@ -3,8 +3,12 @@ from copy import deepcopy
 import math
 import random
 
+from synthetic_scenes.minesweeper.geometry import cell_gap
+from .pitch import sample_pitch, padded_size, capture_factor
+from .pitch_capture import pad_grid
+
 from synthetic_scenes.augmentation import augment_scene
-from synthetic_scenes.image_geometry import within_image_budget
+from synthetic_scenes.image_geometry import within_image_budget, capture_size
 from synthetic_scenes.preparation import prepare_scene, render_prepared
 from synthetic_scenes.source_rejection import SourceRejected
 from synthetic_scenes.generation import sample_attempt_seed
@@ -69,22 +73,42 @@ def generate_source(*, split, index, attempt, config):
     rng = random.Random(seed)
     sampled = sample_scene(rng, mode='grid', policy=config.sampling, split=split)
     request = sampled['scene']
-    requested = deepcopy(request)
     windows = request['windows']
     if len(windows) != 1 or windows[0].get('type') != 'minesweeper':
         raise SourceRejected('Expected one complete Minesweeper request', reason='observation')
     game = windows[0]['content']
+    path, target = sample_pitch(rng, config.native_probability, config.pitch_distribution)
+    appearance = game['appearance']
+    gaps = {key: appearance[key] for key in ('microsoft_gap_ratio', 'rounded_gap_ratio') if key in appearance}
+    if path == 'native':
+        candidates = [(n, name) for name, entry in config.sampling.board.cell_size_distribution.items()
+                      if entry['weight'] > 0 for n in range(entry['range'][0], entry['range'][1] + 1)]
+        size, category = min(candidates, key=lambda item: abs(item[0] + cell_gap(appearance['style'], item[0], **gaps) - target))
+        appearance['cell_size'] = size
+        sampled['metadata']['games'][0]['board'].update(cell_size=size, cell_size_category=category)
+    requested = deepcopy(request)
     budget = config.standalone_source_budget
     minimum = min(item['range'][0] for item in config.sampling.board.cell_size_distribution.values())
     try:
         prepared = prepare_scene(request, capture_parameters=sampled['capture'],
                                  minimum_cell_size=config.sampling.board.min_effective_cell_size,
-                                 minimum_fit_size=minimum, native_budget=budget, captured_budget=budget)
+                                 minimum_fit_size=minimum, native_budget=budget, capture_enabled=False)
     except SourceRejected as exc:
         if exc.reason == 'placement':
             raise SourceRejected(str(exc), reason='source_fit') from exc
         raise
     native_size = prepared.native_size
+    body = appearance['cell_size']
+    gap = cell_gap(appearance['style'], body, **gaps)
+    size = padded_size(native_size, gap)
+    factor = capture_factor(path, target, body + gap, size)
+    captured_size = capture_size(size, factor)
+    if not within_image_budget(size, budget) or not within_image_budget(captured_size, budget):
+        raise SourceRejected('Padded or captured source exceeds image budget', reason='source_budget')
+    minimum_body = config.sampling.board.min_effective_cell_size
+    if minimum_body is not None and any(body * after / before < minimum_body
+                                        for before, after in zip(size, captured_size, strict=True)):
+        raise SourceRejected('Effective cell body is below the configured minimum', reason='effective_cell_size')
     try:
         image, resolved, annotations = render_prepared(prepared, details=('scene', 'cell'))
     except ValueError as exc:
@@ -95,10 +119,27 @@ def generate_source(*, split, index, attempt, config):
         raise SourceRejected('Invalid native RGB image or measured dimensions', reason='observation')
     native_board = _board(annotations, image.size, game)
     native_annotations = deepcopy(annotations)
+    params = native_board['style_parameters']
+    if (params['gap'] != gap or params['pitch_x'] != body + gap or params['pitch_y'] != body + gap):
+        raise SourceRejected('Renderer pitch differs from measured source', reason='observation')
+    background = None
+    if gap:
+        from synthetic_scenes.minesweeper.styles import microsoft, rounded
+        module = {'microsoft': microsoft, 'rounded': rounded}[native_board['style']]
+        palette = params.get('effective_palette', {}).get('surfaces')
+        color = int(module.background_color(palette=palette))
+        background = tuple((color >> shift) & 255 for shift in (16, 8, 0))
+    image, annotations = pad_grid(image, annotations, background=background)
+    sampled['capture']['resize_factor'] = factor
+    sampled['metadata']['capture']['resize_factor'] = factor
     image, annotations = augment_scene(image, annotations, **sampled['capture'])
     if image.mode != 'RGB' or not within_image_budget(image.size, budget):
         raise SourceRejected('Invalid captured RGB image or source budget', reason='source_budget')
-    board = _board(annotations, image.size, game)
+    board = annotations['boards'][0]
+    # Avoid a floating-point overshoot at a mathematically exact raster boundary.
+    for axis, extent in zip(('x_edges', 'y_edges'), image.size, strict=True):
+        if math.isclose(board[axis][-1], extent, rel_tol=0, abs_tol=1e-9):
+            board[axis][-1] = float(extent)
     if (board['board_id'], board['game_state_id']) != (native_board['board_id'], native_board['game_state_id']):
         raise SourceRejected('Capture changed board identity', reason='observation')
     capture = deepcopy(annotations['augmentations'][-1])
@@ -112,6 +153,7 @@ def generate_source(*, split, index, attempt, config):
                   'capture_parameters': sampled['capture'], 'capture_transform': capture,
                   'native_size': native_size, 'captured_size': image.size,
                   'native_annotations': native_annotations, 'final_pitch': pitch,
+                  'pitch_sampling': {'path': path, 'requested_pitch': target},
                   'requested_progress': game['progress'],
                   'realized_progress': revealed / (game['rows'] * game['columns'] - game['mine_count'])}
     return image, annotations, provenance

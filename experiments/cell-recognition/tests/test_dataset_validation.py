@@ -47,8 +47,8 @@ def test_appearance_report_keeps_board_phases_separate(completed_dataset):
     assert distributions["logical_cell_size"] == {"18": 2}
     assert distributions["fitted_cell_size"] == {"18": 2}
     assert distributions["native_size"] == {"178x178": 1, "118x98": 1}
-    assert distributions["final_size"] == {"187x187": 1, "124x103": 1}
-    assert distributions["capture_resize_factor"] == {"1.050562": 2}
+    assert distributions["final_size"] == {"187x187": 1, "125x104": 1}
+    assert distributions["capture_resize_factor"] == {"1.038889": 2}
 
 
 @pytest.mark.parametrize("level, images, masks", [
@@ -71,7 +71,7 @@ def test_validation_levels_stream_only_requested_evidence(completed_dataset, mon
     monkeypatch.setattr(loader.BoardSample, "extract", extract_spy)
     result = validate_dataset(root, level=level, output_height=3, output_width=5)
     assert result["valid"] and not result["errors"]
-    assert result["schema_version"] == 4 and result["config_sha256"] == manifest["config_sha256"]
+    assert result["schema_version"] == 5 and result["config_sha256"] == manifest["config_sha256"]
     assert result["checks"]["annotations"] and result["checks"]["identities"]
     assert result["checks"]["images"] == bool(images) and result["checks"]["extraction"] == bool(masks)
     assert len(opened) == images and len(extracted) == masks

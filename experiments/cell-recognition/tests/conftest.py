@@ -16,7 +16,7 @@ from cell_recognition.labels import encode_cell_targets
 
 
 @pytest.fixture
-def record_v4():
+def record_v5():
     config = GenerationConfig(train=1, val=0, test=0)
     digest = config_fingerprint(config)
     manifest = {
@@ -31,7 +31,7 @@ def record_v4():
     states[0][:3] = [5, 10, 14]
     opened = [[False] * 9 for _ in range(9)]
     opened[0][0] = True
-    edges = [0] + [(index * 20 - 1) * 187 / 178 for index in range(1, 9)] + [187]
+    edges = [index * 20 * (187 / 180) for index in range(9)] + [187.]
     board = {
         "board_id": "board-" + "a" * 64, "game_state_id": "state-" + "b" * 64,
         "status": "active", "rows": 9, "columns": 9, "x_edges": edges, "y_edges": edges.copy(),
@@ -50,7 +50,7 @@ def record_v4():
             "appearance": {"style": "microsoft", "theme": "default", "cell_size": 18, "zoom": 1.}}
     scene = {"mode": "grid", "seed": 11, "layout_seed": 13,
              "windows": [{"type": "minesweeper", "content": game}]}
-    factor = 187 / 178
+    factor = 187 / 180
     capture = {"resize_factor": factor, "brightness": 1., "contrast": 1., "blur": 0.,
                "jpeg_quality": None, "resampling": "LANCZOS"}
     sampling = {"games": [{"board": {"branch": "beginner", "rows": 9, "columns": 9, "mine_count": 16,
@@ -61,14 +61,15 @@ def record_v4():
                   "fitted_scene": scene, "resolved_scene": scene | {"layout": [{"index": 0, "cell_size": 18, "content_size": [178, 178]}]},
                   "sampling": sampling, "capture_transform": capture | {"actual_scale": [factor, factor]},
                   "native_size": [178, 178], "final_pitch": [20 * factor, 20 * factor],
+                  "pitch_sampling": {"path": "scaled", "requested_pitch": 20 * factor},
                   "requested_progress": .8, "realized_progress": 1/65}
     annotation = build_annotation(SimpleNamespace(size=(187, 187)), {"boards": [board]}, provenance,
                                   split="train", sample_id="000000", config_sha256=digest, attempt=0)
     return json.loads(json.dumps(manifest)), json.loads(json.dumps(annotation))
 
 @pytest.fixture
-def records(record_v4):
-    return deepcopy(record_v4)
+def records(record_v5):
+    return deepcopy(record_v5)
 
 
 @pytest.fixture
@@ -83,7 +84,7 @@ def set_targets():
 
 @pytest.fixture
 def completed_dataset(tmp_path, records):
-    """Write two deterministic schema-4 boards and a matching report."""
+    """Write two deterministic schema-5 boards and a matching report."""
     manifest, first = records
     config = GenerationConfig(train=2, val=0, test=0)
     digest = config_fingerprint(config)
@@ -92,9 +93,9 @@ def completed_dataset(tmp_path, records):
 
     rows, columns, mines = 5, 6, 6
     native_width, native_height = 118, 98
-    factor = 187 / 178
-    width, height = round(native_width * factor), round(native_height * factor)
-    x_scale, y_scale = width / native_width, height / native_height
+    factor = 187 / 180
+    width, height = round((native_width + 2) * factor), round((native_height + 2) * factor)
+    x_scale, y_scale = width / (native_width + 2), height / (native_height + 2)
     states = [[9] * columns for _ in range(rows)]
     states[0][0] = 1
     opened = [[False] * columns for _ in range(rows)]
@@ -103,8 +104,8 @@ def completed_dataset(tmp_path, records):
     board = {
         "board_id": "board-" + "c" * 64, "game_state_id": "state-" + "d" * 64,
         "status": "active", "rows": rows, "columns": columns,
-        "x_edges": [0., *[(index * 20 - 1) * x_scale for index in range(1, columns)], float(width)],
-        "y_edges": [0., *[(index * 20 - 1) * y_scale for index in range(1, rows)], float(height)],
+        "x_edges": [index * 20 * x_scale for index in range(columns)] + [float(width)],
+        "y_edges": [index * 20 * y_scale for index in range(rows)] + [float(height)],
         "cell_states": states, "opened_surfaces": opened,
         "renderer": "microsoft_hd", "style": "microsoft", "theme": "default",
         "generation_mode": "balanced", "style_parameters": params,
@@ -128,6 +129,7 @@ def completed_dataset(tmp_path, records):
                                                          "content_size": [native_width, native_height]}]},
                   "sampling": sampling, "capture_transform": capture | {"actual_scale": [x_scale, y_scale]},
                   "native_size": [native_width, native_height], "final_pitch": [20 * x_scale, 20 * y_scale],
+                  "pitch_sampling": {"path": "scaled", "requested_pitch": 20 * factor},
                   "requested_progress": .8, "realized_progress": 1 / (rows * columns - mines)}
     second = build_annotation(SimpleNamespace(size=(width, height)), {"boards": [board]}, provenance,
                               split="train", sample_id="000001", config_sha256=digest, attempt=0)

@@ -168,12 +168,12 @@ def _strata(metadata: BoardMetadata) -> dict[str, str]:
     sampling = metadata.provenance["sampling"]["games"][0]
     appearance = sampling["appearance"]["appearance_mode"]
     if appearance not in ("default", "mixed"):
-        raise ValueError("Invalid schema 4 appearance mode")
+        raise ValueError("Invalid schema 5 appearance mode")
     pitch = metadata.provenance["final_pitch"]
     if (not isinstance(pitch, (list, tuple)) or len(pitch) != 2
             or any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0
                    for value in pitch)):
-        raise ValueError("Invalid schema 4 final pitch")
+        raise ValueError("Invalid schema 5 final pitch")
     actual = min(pitch)
     appearance_and_pitch = {
         "appearance_mode": appearance,

@@ -177,7 +177,7 @@ def test_named_evaluation_selection_creation_and_reuse(tmp_path, monkeypatch, mo
         "preprocessing": config.preprocessing,
         "dataset": {"dataset_name": "original"},
     }
-    manifest = {"dataset_name": "selected", "schema_version": 4, "config_sha256": "different"}
+    manifest = {"dataset_name": "selected", "schema_version": 5, "config_sha256": "different"}
 
     class Source:
         def __init__(self, root, split):

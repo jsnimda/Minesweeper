@@ -5,7 +5,7 @@ import pytest
 from cell_recognition.dataset.schema import config_fingerprint, validate_annotation, validate_manifest
 
 
-@pytest.mark.parametrize("version", [1, 2, 3, 5])
+@pytest.mark.parametrize("version", [1, 2, 3, 4])
 def test_unsupported_schema_versions_are_rejected(records, version):
     manifest, annotation = records
     manifest["schema_version"] = version
@@ -29,7 +29,7 @@ def test_versioned_contract_and_fractional_annotation_round_trip(records):
     assert manifest["labels"]["visible"][14] == "question_mark"
     assert manifest["labels"]["surface"] == ["unrevealed", "revealed"]
     assert manifest["labels"]["content"][9:11] == ["flag", "question_mark"]
-    assert annotation["source"]["x_edges"][1] == 19 * 187 / 178
+    assert annotation["source"]["x_edges"][1] == 20 * (187 / 180)
     validate_annotation(annotation, manifest=manifest)
 
 
@@ -58,21 +58,21 @@ def test_invalid_digit_palettes_are_rejected(records, palette):
 
 
 @pytest.mark.parametrize('axis', ['x_edges', 'y_edges'])
-def test_schema4_rejects_inaccurate_interior_cell_boundaries(records, axis):
+def test_schema5_rejects_inaccurate_interior_cell_boundaries(records, axis):
     manifest, annotation = records
     annotation['source'][axis][1] += .25
     with pytest.raises(ValueError, match='cell boundaries'):
         validate_annotation(annotation, manifest=manifest)
 
 
-def test_schema4_rejects_native_size_inconsistent_with_pitch(records):
+def test_schema5_rejects_native_size_inconsistent_with_pitch(records):
     manifest, annotation = records
     annotation['source']['rendering']['native_size'][0] += 1
     with pytest.raises(ValueError, match='native dimensions'):
         validate_annotation(annotation, manifest=manifest)
 
 
-def test_schema4_requires_opened_surfaces_and_checks_targets(records, set_targets):
+def test_schema5_requires_opened_surfaces_and_checks_targets(records, set_targets):
     manifest, annotation = records
     assert annotation["targets"]["surface"][0][1] == 0
     assert annotation["targets"]["surface_valid"][0][1]
@@ -144,7 +144,7 @@ def test_annotation_requires_consistent_board_shape_and_provenance(records):
     states.append(last_state_row)
     opened.append(last_surface_row)
     del annotation["provenance"]["attempt_seed"]
-    with pytest.raises(ValueError, match="schema 4 provenance fields"):
+    with pytest.raises(ValueError, match="schema 5 provenance fields"):
         validate_annotation(annotation, manifest=manifest)
 
 

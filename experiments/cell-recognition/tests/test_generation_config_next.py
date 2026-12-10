@@ -16,6 +16,9 @@ def test_default_policy_overrides_only_requested_settings():
     policy = default_sampling_policy()
     shared = SamplingPolicy()
     expected_board = shared.board.to_dict() | {"mine_density_range": (.2, .4), "use_standard_mine_counts": False}
+    expected_board["cell_size_distribution"]["small"]["range"] = (8, 19)
+    expected_board.pop("cell_size_weights_by_longest_dimension")
+    expected_board["min_effective_cell_size"] = None
     assert policy.board.to_dict() == expected_board
     expected_game = shared.gameplay.to_dict() | {
         "generation_mode": "balanced",
@@ -25,8 +28,11 @@ def test_default_policy_overrides_only_requested_settings():
         "lost_progress_range": (.1, .9),
     }
     assert policy.gameplay.to_dict() == expected_game
-    for name in ("appearance", "game_ui", "desktop", "capture"):
+    for name in ("appearance", "desktop"):
         assert getattr(policy, name) == getattr(shared, name)
+    assert policy.game_ui.game_zoom_weights == {1.: 1}
+    assert policy.capture.resize_probability == 0
+    assert policy.capture.jpeg_quality_weights == {None: 1}
 
 
 @pytest.mark.parametrize("name,counts,seed", [

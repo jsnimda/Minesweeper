@@ -1,4 +1,4 @@
-"""Accounting for shared-sampler schema 4 exports."""
+"""Accounting for shared-sampler schema 5 exports."""
 from collections import Counter
 from time import perf_counter
 

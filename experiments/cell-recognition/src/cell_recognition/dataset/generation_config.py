@@ -9,6 +9,10 @@ from synthetic_scenes.sampling.policy import SamplingPolicy
 from synthetic_scenes.sampling.policies.board import BoardPolicy
 from synthetic_scenes.sampling.policies.gameplay import GameplayPolicy
 
+from synthetic_scenes.sampling.policies.game_ui import GameUIPolicy
+from synthetic_scenes.sampling.policies.capture import CapturePolicy
+from .pitch import PITCH_BANDS, validate_pitch_policy
+
 from .constants import PRESETS, PRESET_SEEDS, SPLITS
 
 
@@ -16,7 +20,15 @@ def default_sampling_policy() -> SamplingPolicy:
     """Return the cell dataset's overrides of the shared sampling defaults."""
     gameplay = GameplayPolicy()
     return SamplingPolicy(
-        board=BoardPolicy(mine_density_range=(.20, .40), use_standard_mine_counts=False),
+        board=BoardPolicy(mine_density_range=(.20, .40), use_standard_mine_counts=False,
+                          cell_size_distribution={"small": {"weight": 20, "range": (8, 19)},
+                              "normal": {"weight": 65, "range": (20, 32)},
+                              "large": {"weight": 13, "range": (33, 48)},
+                              "extra_large": {"weight": 2, "range": (49, 64)}},
+                          cell_size_weights_by_longest_dimension=None, min_effective_cell_size=None),
+        game_ui=GameUIPolicy(game_zoom_weights={1.: 1}),
+        capture=CapturePolicy(resize_probability=0., jpeg_quality_weights={None: 1},
+                              resampling_weights={"BILINEAR": 40, "BICUBIC": 30, "LANCZOS": 20, "NEAREST": 10}),
         gameplay=GameplayPolicy(
             generation_mode="balanced",
             progress_category_weights={"hidden": 0, "early": 0, "mid": 50, "late": 0, "finished": 50},
@@ -38,6 +50,8 @@ class GenerationConfig:
     max_attempts: int = 30
     progress: bool = DEFAULT_PROGRESS
     standalone_source_budget: dict = field(default_factory=default_image_budget)
+    native_probability: float = .5
+    pitch_distribution: tuple = PITCH_BANDS
     sampling: SamplingPolicy = field(default_factory=default_sampling_policy)
 
     def __post_init__(self):
@@ -49,6 +63,10 @@ class GenerationConfig:
         validate_image_budget(budget)
         if not isinstance(self.sampling, SamplingPolicy):
             raise ValueError("sampling must be a SamplingPolicy")
+        object.__setattr__(self, "pitch_distribution", validate_pitch_policy(self.native_probability, self.pitch_distribution))
+        if (self.sampling.game_ui.game_zoom_weights != {1.: 1} or self.sampling.capture.resize_probability != 0
+                or self.sampling.board.cell_size_weights_by_longest_dimension is not None):
+            raise ValueError("Pitch generation requires fixed zoom, disabled generic resizing and unconditional source sizes")
         object.__setattr__(self, "standalone_source_budget", deepcopy(budget))
         object.__setattr__(self, "sampling", deepcopy(self.sampling))
 

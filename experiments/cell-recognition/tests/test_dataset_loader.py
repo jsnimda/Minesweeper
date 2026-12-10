@@ -58,7 +58,7 @@ def test_indexing_preserves_rgb_identity_provenance_and_variable_dimensions(comp
     assert metadata.split == "train"
     assert metadata.provenance == first["provenance"] and metadata.rendering == first["source"]["rendering"]
     assert (metadata.rows, metadata.columns) == (9, 9)
-    assert metadata.x_edges.dtype == np.float64 and metadata.x_edges[1] == 19 * 187 / 178
+    assert metadata.x_edges.dtype == np.float64 and metadata.x_edges[1] == 20 * (187 / 180)
     assert board.image.dtype == np.uint8
     np.testing.assert_array_equal(board.image, images["000000"])
     last = dataset[-1]
