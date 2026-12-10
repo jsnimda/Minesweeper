@@ -4,6 +4,36 @@ import torch
 from torch import Tensor, nn
 
 
+def _adaptive_pool_axis(images: Tensor, output_length: int, dim: int) -> Tensor:
+    """Average the same (possibly overlapping) bins as PyTorch adaptive pooling."""
+    length = images.shape[dim]
+    bins = []
+    for i in range(output_length):
+        start = i * length // output_length
+        stop = ((i + 1) * length + output_length - 1) // output_length
+        bins.append(images.narrow(dim, start, stop - start).mean(dim=dim))
+    return torch.stack(bins, dim=dim)
+
+
+def _adaptive_pool_separable(images: Tensor, output_size: tuple[int, int]) -> Tensor:
+    # Averaging rectangular bins is separable, including overlapping bins.
+    # Slices, mean and stack retain autograd and stay on the input device.
+    height, width = output_size
+    return _adaptive_pool_axis(_adaptive_pool_axis(images, width, -1), height, -2)
+
+
+class _MPSCompatibleAdaptiveAvgPool2d(nn.AdaptiveAvgPool2d):
+    """Keep native pooling except for non-divisible spatial sizes on MPS."""
+
+    def forward(self, images: Tensor) -> Tensor:
+        height, width = self.output_size
+        if images.device.type == "mps" and (
+            images.shape[-2] % height or images.shape[-1] % width
+        ):
+            return _adaptive_pool_separable(images, (height, width))
+        return super().forward(images)
+
+
 class AdaptiveCellEncoder(nn.Module):
     """Map normalized float RGB (N, 3, H, W) cells to (N, 128).
 
@@ -33,9 +63,9 @@ class AdaptiveCellEncoder(nn.Module):
             nn.Conv2d(32, 64, kernel_size=3, stride=1, padding=1),
             nn.ReLU(),
         )
-        self.pool1 = nn.AdaptiveAvgPool2d((4, 4))
-        self.pool2 = nn.AdaptiveAvgPool2d((2, 2))
-        self.pool3 = nn.AdaptiveAvgPool2d((2, 2))
+        self.pool1 = _MPSCompatibleAdaptiveAvgPool2d((4, 4))
+        self.pool2 = _MPSCompatibleAdaptiveAvgPool2d((2, 2))
+        self.pool3 = _MPSCompatibleAdaptiveAvgPool2d((2, 2))
         self.projection = nn.Sequential(nn.Linear(640, self.embedding_dim), nn.ReLU())
 
     def forward(self, images: Tensor) -> Tensor:
