@@ -4,6 +4,7 @@ Bounds are geometric estimates, not raster legibility guarantees. The sampled
 appearance remains unchanged; only an additional uniform enlargement is used.
 """
 import math
+from functools import cache
 
 MIN_GLYPH_HEIGHT = 5.0
 MIN_GLYPH_WIDTH = 3.0
@@ -41,61 +42,106 @@ def _safe(size, half_extents, offset):
                for h, d in zip(half_extents, offset))
 
 
-def fit_font(font_factory, *, size, scale, sx, sy, dx, dy, capture_scale, elevation):
-    """Measure all glyphs; digit 1 is exempt from the multi-stroke width target."""
-    import skia
-    def measure(multiplier):
-        font = font_factory(size * scale * multiplier)
-        bounds = []
-        for char in '12345678?':
-            rect = skia.Rect()
-            font.measureText(char, bounds=rect)
-            bounds.append((rect.width() * abs(sx), rect.height() * abs(sy)))
-        native = (min(w for w, _ in bounds[1:]), min(h for _, h in bounds) * elevation)
-        final = tuple(v * s for v, s in zip(native, capture_scale))
-        half = (max(w for w, _ in bounds) / 2, max(h for _, h in bounds) / 2)
-        return font, native, final, half
+REFERENCE_EM = 256.0
+FONT_GLYPHS = "12345678?"
 
+
+def _measure_normalized_outlines(font):
+    """Measure immutable, tight outline rectangles at the reference em size."""
+    import skia
+
+    font.setHinting(skia.FontHinting.kNone)
+    font.setEmbeddedBitmaps(False)
+    result = []
+    for char in FONT_GLYPHS:
+        glyph = font.unicharToGlyph(ord(char))
+        path = font.getPath(glyph) if glyph else None
+        if path is None or path.isEmpty():
+            raise ValueError(f"No outline for required glyph {char!r}")
+        rect = path.computeTightBounds()
+        bounds = tuple(v / REFERENCE_EM for v in (
+            rect.left(), rect.top(), rect.right(), rect.bottom(),
+        ))
+        left, top, right, bottom = bounds
+        if not all(math.isfinite(v) for v in bounds) or right <= left or bottom <= top:
+            raise ValueError(f"Invalid outline bounds for required glyph {char!r}")
+        result.append(bounds)
+    return tuple(result)
+
+
+@cache
+def normalized_glyph_bounds(family, bold):
+    """Cache only numeric metrics, never a mutable drawing font or path."""
+    from .drawing import font_for
+
+    return _measure_normalized_outlines(font_for(family, REFERENCE_EM, bold))
+
+
+def fit_font(font_factory, *, size, scale, sx, sy, dx, dy, capture_scale, elevation,
+             outline_bounds=None):
+    """Use linear outline dimensions for size and actual centering for safety.
+
+    Digit 1 is exempt from the width target. Microsoft elevation reduces the
+    native height; containment is checked in the cell-local coordinates before
+    its vertical transform. Bounds estimate geometry, not raster visibility.
+    """
+    import skia
+
+    if outline_bounds is None:
+        # Standalone diagnostic callers may provide a custom font factory.
+        # The board renderer passes cached metrics for its resolved face.
+        outline_bounds = _measure_normalized_outlines(font_factory(REFERENCE_EM))
+    em = size * scale
+    widths = [(r - l) * em * abs(sx) for l, _, r, _ in outline_bounds]
+    heights = [(b - t) * em * abs(sy) for _, t, _, b in outline_bounds]
+    native = (min(widths[1:]), min(heights) * elevation)
+    final = tuple(v * s for v, s in zip(native, capture_scale))
     target = (MIN_GLYPH_WIDTH, MIN_GLYPH_HEIGHT)
     offset = (dx * size, dy * size)
-    original = measure(1.)
-    result = original
-    multiplier = 1.
-    def meets(measured):
-        return all(min(a, b) + 1e-7 >= t for a, b, t in zip(measured[1], measured[2], target))
+    required = _required(native, final, target)
+    cap = _safe_multiplier(size, (max(widths) / 2, max(heights) / 2), offset)
 
-    if not meets(original) and _safe(size, original[3], offset):
-        # Measure the actual font at its corrected size: small-font hinting can
-        # make a linear extrapolation inaccurate. Bracket the first successful
-        # or unsafe size, then refine. The 4x guard bounds degenerate glyph cases.
-        upper = min(4., max(1.1, _required(original[1], original[2], target)))
-        while True:
-            candidate = measure(upper)
-            if meets(candidate) or not _safe(size, candidate[3], offset) or upper == 4.:
-                break
-            multiplier, result = upper, candidate
-            upper = min(4., upper * 1.5)
-        if _safe(size, candidate[3], offset) and not meets(candidate):
-            multiplier, result = upper, candidate
+    def positioned_font(multiplier):
+        pixels = em * multiplier
+        font = font_factory(pixels)
+        # font_text() centers using measureText(), so use that same origin,
+        # but test the outline extent rather than its inflated metric box.
+        limit = MAX_EXTENT * size / 2 + 1e-7
+        for char, (left, top, right, bottom) in zip(FONT_GLYPHS, outline_bounds, strict=True):
+            rect = skia.Rect()
+            font.measureText(char, bounds=rect)
+            cx = (rect.left() + rect.right()) / 2
+            cy = (rect.top() + rect.bottom()) / 2
+            xs = (offset[0] + (left * pixels - cx) * sx,
+                  offset[0] + (right * pixels - cx) * sx)
+            ys = (offset[1] + (top * pixels - cy) * sy,
+                  offset[1] + (bottom * pixels - cy) * sy)
+            if not all(abs(v) <= limit for v in (*xs, *ys)):
+                return font, False
+        return font, True
+
+    multiplier = 1.
+    font, safe = positioned_font(multiplier)
+    candidate = min(required, cap, 4.)
+    if candidate > 1. and safe:
+        corrected, contained = positioned_font(candidate)
+        if contained:
+            multiplier, font = candidate, corrected
         else:
-            low, high = multiplier, upper
-            # Keep the smallest measured passing size, or the largest safe
-            # size if the target cannot fit. Never shrink sampled content.
-            passing = (upper, candidate) if meets(candidate) and _safe(size, candidate[3], offset) else None
+            # Only the safety check needs refinement: hinting may change the
+            # metric-based drawing origin as the font size changes. Retain the
+            # last verified safe size, never shrink or accept an unsafe increase.
+            low, high = 1., candidate
             for _ in range(8):
                 mid = (low + high) / 2
-                candidate = measure(mid)
-                if not _safe(size, candidate[3], offset):
-                    high = mid
-                elif meets(candidate):
-                    high, passing = mid, (mid, candidate)
+                corrected, contained = positioned_font(mid)
+                if contained:
+                    low, font = mid, corrected
                 else:
-                    low, result = mid, candidate
+                    high = mid
             multiplier = low
-            if passing is not None:
-                multiplier, result = passing
-    return result[0], _record(multiplier, scale, result[1], result[2], target, _safe(size, result[3], offset))
-
+    return font, _record(multiplier, scale, tuple(v * multiplier for v in native),
+                         tuple(v * multiplier for v in final), target, safe)
 
 def _symbol_bounds(kind, design, base=None):
     """Conservative normalized ink boxes from the canonical drawing primitives.

@@ -62,26 +62,96 @@ def test_font_measurement_and_native_constraint():
 
 
 def test_font_correction_with_measured_bounds(monkeypatch):
-    # Exercise the search without Skia; a real-font test above covers the binding.
+    # Oversized small-size metrics are used only for the drawing origin.
     import sys
     from types import SimpleNamespace
     from synthetic_scenes.minesweeper.legibility import fit_font
+
     class Bounds:
-        def width(self): return self.w
-        def height(self): return self.h
+        def left(self): return -self.w / 2
+        def right(self): return self.w / 2
+        def top(self): return -self.h / 2
+        def bottom(self): return self.h / 2
+
     class Font:
         def __init__(self, pixels): self.pixels = pixels
         def measureText(self, char, *, bounds):
-            bounds.w = self.pixels * (.25 if char == '1' else .5)
-            bounds.h = self.pixels * .7
-    monkeypatch.setitem(sys.modules, 'skia', SimpleNamespace(Rect=Bounds))
-    options = dict(scale=.6, sx=1., sy=1., dx=0., dy=0., capture_scale=(1., 1.), elevation=1.)
+            bounds.w = self.pixels * 1.5
+            bounds.h = self.pixels * 1.5
+
+    monkeypatch.setitem(sys.modules, "skia", SimpleNamespace(Rect=Bounds))
+    outlines = ((-.125, -.35, .125, .35),) + ((-.25, -.35, .25, .35),) * 8
+    options = dict(scale=.6, sx=1., sy=1., dx=0., dy=0., capture_scale=(1., 1.),
+                   elevation=1., outline_bounds=outlines)
     font, record = fit_font(Font, size=8, **options)
-    assert record['minimum_met'] and record['within_safe_extent']
-    assert font.pixels == pytest.approx(5/.7, abs=.04)
-    assert record['effective_scale'] == pytest.approx(font.pixels/8)
+    assert record["minimum_met"] and record["within_safe_extent"]
+    assert font.pixels == pytest.approx(5/.7)
+    assert record["effective_scale"] == pytest.approx(font.pixels/8)
     _, large = fit_font(Font, size=32, **options)
-    assert large['multiplier'] == 1.
-    _, limited = fit_font(Font, size=8, **(options | {'capture_scale': (.5, .5)}))
-    assert not limited['minimum_met'] and limited['within_safe_extent']
-    assert limited['native_dimensions'][1] == pytest.approx(7.2, abs=.06)
+    assert large["multiplier"] == 1.
+    _, limited = fit_font(Font, size=8, **(options | {"capture_scale": (.5, .5)}))
+    assert not limited["minimum_met"] and limited["within_safe_extent"]
+    assert limited["native_dimensions"][1] == pytest.approx(7.2)
+    # A large capture cannot substitute for native detail. Elevation and
+    # displacement both remain active in the correction.
+    _, upscaled = fit_font(Font, size=8, **(options | {"capture_scale": (2., 2.)}))
+    assert upscaled["native_dimensions"] == pytest.approx(record["native_dimensions"])
+    _, displaced = fit_font(Font, size=8, **(options | {"dy": .1, "capture_scale": (.5, .5)}))
+    assert displaced["native_dimensions"][1] == pytest.approx(5.6)
+    _, elevated = fit_font(Font, size=10, **(options | {"elevation": .8}))
+    assert elevated["native_dimensions"][1] == pytest.approx(5.)
+
+    # A shifted text metric origin can make the geometric candidate unsafe.
+    class ShiftedFont(Font):
+        def measureText(self, char, *, bounds):
+            super().measureText(char, bounds=bounds)
+            bounds.top = lambda: -bounds.h / 2 + self.pixels * .2
+            bounds.bottom = lambda: bounds.h / 2 + self.pixels * .2
+
+    _, shifted = fit_font(ShiftedFont, size=8, **options)
+    assert 1. < shifted["multiplier"] < record["multiplier"]
+    assert shifted["within_safe_extent"] and not shifted["minimum_met"]
+
+
+def test_normalized_outline_cache_is_per_font_face(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from synthetic_scenes.minesweeper import legibility
+
+    calls = []
+
+    class ReferenceFont:
+        def __init__(self, bold):
+            self.bold = bold
+
+        def setHinting(self, hinting):
+            assert hinting == 0
+
+        def setEmbeddedBitmaps(self, enabled):
+            assert not enabled
+
+        def unicharToGlyph(self, value):
+            return value
+
+        def getPath(self, glyph):
+            width = 128. if self.bold else 64.
+            return SimpleNamespace(isEmpty=lambda: False, computeTightBounds=lambda: SimpleNamespace(
+                left=lambda: 0., top=lambda: -192., right=lambda: width, bottom=lambda: 0.,
+            ))
+
+    def font_for(family, pixels, bold):
+        calls.append((family, pixels, bold))
+        return ReferenceFont(bold)
+
+    monkeypatch.setitem(sys.modules, "skia", SimpleNamespace(FontHinting=SimpleNamespace(kNone=0)))
+    monkeypatch.setitem(sys.modules, "synthetic_scenes.minesweeper.drawing", SimpleNamespace(font_for=font_for))
+    legibility.normalized_glyph_bounds.cache_clear()
+    try:
+        regular = legibility.normalized_glyph_bounds("Test face", False)
+        assert regular is legibility.normalized_glyph_bounds("Test face", False)
+        bold = legibility.normalized_glyph_bounds("Test face", True)
+        assert regular == ((0., -.75, .25, 0.),) * 9
+        assert bold == ((0., -.75, .5, 0.),) * 9
+        assert calls == [("Test face", 256., False), ("Test face", 256., True)]
+    finally:
+        legibility.normalized_glyph_bounds.cache_clear()

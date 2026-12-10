@@ -311,12 +311,13 @@ def render_board(
     font = font_for(font_family, size*font_scale, bold)
     legibility = None
     if legibility_capture_scale is not None:
-        from .legibility import fit_font, fit_symbol, validate_capture_scale
+        from .legibility import fit_font, fit_symbol, normalized_glyph_bounds, validate_capture_scale
         capture_scale = validate_capture_scale(legibility_capture_scale)
         elevation = 1 - microsoft_elevation_ratio if style == 'microsoft' and microsoft_elevation else 1.
         font, font_record = fit_font(lambda pixels: font_for(font_family, pixels, bold),
                                      size=size, scale=font_scale, sx=font_sx, sy=font_sy,
-                                     dx=font_dx, dy=font_dy, capture_scale=capture_scale, elevation=elevation)
+                                     dx=font_dx, dy=font_dy, capture_scale=capture_scale, elevation=elevation,
+                                     outline_bounds=normalized_glyph_bounds(font_family, bold))
         legibility = {'font': font_record}
         for kind in ('flag', 'mine'):
             options = resolved_symbols[kind]
