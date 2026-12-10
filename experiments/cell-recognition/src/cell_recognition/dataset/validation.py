@@ -1,7 +1,6 @@
 """Independent, read-only validation of a published board collection."""
 
 from collections import defaultdict
-from copy import deepcopy
 import json
 import math
 from numbers import Integral
@@ -13,7 +12,7 @@ from .loader import (
     InvalidBoardExtraction, _load_board, _load_metadata, _open_dataset, _read_json, _split_inventory,
 )
 from .constants import SPLITS
-from .statistics import DatasetStatistics
+from .statistics import DatasetStatistics, STATISTICS_REVISION
 from .schema import SCHEMA_VERSION
 
 
@@ -80,7 +79,7 @@ class _Identities:
         return result
 
 
-def _compare_generation_report(root, report, manifest, split_stats, complete_annotations):
+def _compare_generation_report(root, report, manifest, overall, split_stats, complete_annotations):
     result = {'status': 'invalid', 'compared_fields': [], 'mismatches': [],
               'not_reconstructible': ['individual rejection reasons', 'elapsed generation time']}
     path = root / 'generation_report.json'
@@ -110,6 +109,12 @@ def _compare_generation_report(root, report, manifest, split_stats, complete_ann
         report['errors'].append(_diagnostic('generation_report', message))
         result['mismatches'].append({'field': 'accounting', 'message': message})
 
+    revision = recorded.get('statistics_revision', 1)
+    result['statistics_revision'] = revision
+    if type(revision) is not int or revision not in (1, STATISTICS_REVISION):
+        error('unsupported statistics revision')
+    legacy = type(revision) is int and revision == 1
+
     for key, expected in (('schema_version', SCHEMA_VERSION), ('status', 'complete'),
                           ('dataset_name', manifest['dataset_name']), ('config_sha256', manifest['config_sha256']),
                           ('generator_revision', manifest['provenance']['generator_revision']), ('failure', None)):
@@ -127,7 +132,7 @@ def _compare_generation_report(root, report, manifest, split_stats, complete_ann
             for key, value in (('exported_boards', exported),
                                ('attempts', stats.attempts), ('rejections', stats.attempts - exported)):
                 compare(('splits', split, key), value)
-            compare(('splits', split, 'statistics'), stats.summary(extraction_requested=False))
+            compare(('splits', split, 'statistics'), stats.summary(extraction_requested=False, legacy=legacy))
         for key in totals:
             value = entry.get(key)
             if type(value) is not int or value < 0:
@@ -158,9 +163,7 @@ def _compare_generation_report(root, report, manifest, split_stats, complete_ann
             or not math.isclose(rate, totals['exported_boards'] / duration if duration else 0., rel_tol=1e-9)):
         error('invalid overall timing')
     if len(complete_annotations) == len(SPLITS):
-        overall = deepcopy(report['statistics'])
-        overall['supervision']['extraction'] = None
-        compare(('statistics',), overall)
+        compare(('statistics',), overall.summary(extraction_requested=False, legacy=legacy))
         boards = totals['exported_boards']
         for kind, plural in (('board', 'boards'), ('game_state', 'game_states')):
             unique = report['identities'][kind]['unique']
@@ -233,7 +236,7 @@ def _validate_samples(root, manifest, config, report, level_index, height, width
             report["errors"].append(_diagnostic(
                 "identities", f"{kind} identity {identity} occurs in multiple splits: {owners}",
             ))
-    return split_stats, complete_annotations
+    return overall, split_stats, complete_annotations
 
 
 def _extract_one(board, result, report, stats, overall, height, width):
@@ -293,10 +296,10 @@ def validate_dataset(
         report["errors"].append(_diagnostic("manifest", exc))
         return report
     report.update(schema_version=manifest["schema_version"], config_sha256=manifest["config_sha256"])
-    split_stats, complete_annotations = _validate_samples(
+    overall, split_stats, complete_annotations = _validate_samples(
         root, manifest, config, report, level_index, output_height, output_width,
     )
-    report["generation_report"] = _compare_generation_report(root, report, manifest, split_stats, complete_annotations)
+    report["generation_report"] = _compare_generation_report(root, report, manifest, overall, split_stats, complete_annotations)
     report["checks"]["generation_report"] = report["generation_report"]["status"] != "missing"
     for split, stats in [(None, report["statistics"]),
                          *((name, result["statistics"]) for name, result in report["splits"].items())]:

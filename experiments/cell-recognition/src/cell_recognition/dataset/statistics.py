@@ -6,7 +6,21 @@ import numpy as np
 
 from ..labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES
 from .loader import BoardMetadata
-from .schema import source_pitch
+from .schema import source_input_size, source_pitch
+
+
+STATISTICS_REVISION = 2
+# Stable report bands, independent of the configurable requested sampling weights.
+_PITCH_EDGES = (8, 10, 12, 16, 24, 32, 48, 64)
+PITCH_BIN_LABELS = ("<8", *[f"[{lo},{hi})" for lo, hi in zip(_PITCH_EDGES[:-1], _PITCH_EDGES[1:])], ">=64")
+_LEGACY_STRATA = ("style", "pitch_bin", "status", "appearance_policy", "palette_relationship")
+_EXTRA_STRATA = ("extraction_size", "pitch_path", "generation_mode", "gameplay_state")
+
+
+def pitch_bin(pitch):
+    """Use half-open pixel intervals; exact upper boundaries enter the next bin."""
+    return next((label for label, edge in zip(PITCH_BIN_LABELS, _PITCH_EDGES) if pitch < edge),
+                PITCH_BIN_LABELS[-1])
 
 
 def _progress_bin(value):
@@ -85,6 +99,42 @@ def _accepted_fields(metadata):
     return fields
 
 
+def _coverage_fields(metadata, pitch_x, pitch_y, all_hidden):
+    """Additional categories derived solely from the saved observation."""
+    provenance = metadata.provenance
+    source = metadata.annotation["source"]
+    sampling = provenance["sampling"]["games"][0]
+    appearance = sampling["appearance"]
+    pitch = provenance["pitch_sampling"]
+    params = source["rendering"]["style_parameters"]
+    native_pitch = (params["pitch_x"] + params["pitch_y"]) / 2
+    status = source["status"]
+    fallback = "not applicable" if appearance["appearance_mode"] == "default" else "unavailable"
+
+    def recorded_category(key):
+        value = appearance.get(key)
+        return value if isinstance(value, str) and value else fallback
+
+    color_mode = recorded_category("color_mode")
+    # This is the sampled primary-palette relationship, not measured pixel luminance.
+    relationship = {"light": "revealed_lighter", "dark": "covered_lighter"}.get(color_mode, fallback)
+    return {
+        "pitch_path": pitch["path"],
+        "requested_pitch_bin": pitch_bin(pitch["requested_pitch"]),
+        "fitted_pitch_bin": pitch_bin(native_pitch),
+        "pitch_bin": pitch_bin((pitch_x + pitch_y) / 2),
+        "extraction_size": str(source_input_size(source)[0]),
+        "generation_mode": provenance["generation_mode"],
+        "gameplay_state": sampling["gameplay_category"] if status == "active" else status,
+        "capture_resampling": (provenance["capture_transform"]["resampling"]
+                               if pitch["path"] == "scaled" else "not applied"),
+        "color_mode": color_mode,
+        "colorfulness": recorded_category("colorfulness"),
+        "palette_relationship": relationship,
+        "all_hidden": "yes" if all_hidden else "no",
+    }
+
+
 class DatasetStatistics:
     """Accumulate board and cell counts without keeping imagery or label grids."""
 
@@ -95,13 +145,16 @@ class DatasetStatistics:
         self.surface_valid = 0
         self.min_cells = self.max_cells = None
         self.accepted = defaultdict(Counter)
+        self.extra_accepted = defaultdict(Counter)
+        self.cell_distributions = defaultdict(Counter)
         self.pitch = Counter()
+        self.cell_pitch = Counter()
         self.context = Counter(dict.fromkeys(
             ("no_numbered_cells", "both", "only_revealed", "only_unrevealed", "no_valid_surface"), 0,
         ))
         self.context_distributions = defaultdict(Counter)
         self.strata = {name: defaultdict(_VisibleCoverage)
-                       for name in ("style", "pitch_bin", "status", "appearance_policy", "palette_relationship")}
+                       for name in (*_LEGACY_STRATA, *_EXTRA_STRATA)}
         self.extraction_masks = 0
         self.extraction_valid = self.extraction_invalid = 0
         self.attempts = 0
@@ -122,9 +175,17 @@ class DatasetStatistics:
         for name, value in fields.items():
             self.accepted[name][value] += 1
         pitch_x, pitch_y = source_pitch(metadata.annotation["source"])
-        self.pitch[f"{pitch_x:.6f}x{pitch_y:.6f}"] += 1
+        pitch_key = f"{pitch_x:.6f}x{pitch_y:.6f}"
+        self.pitch[pitch_key] += 1
+        self.cell_pitch[pitch_key] += cell_count
+        extra = _coverage_fields(metadata, pitch_x, pitch_y, visible["hidden"] == cell_count)
+        for name, value in extra.items():
+            self.extra_accepted[name][value] += 1
+        for name, value in (fields | extra).items():
+            self.cell_distributions[name][value] += cell_count
         strata = [("style", fields["style"]), ("status", fields["status"]),
-                  ("appearance_policy", fields["appearance_mode"])]
+                  ("appearance_policy", fields["appearance_mode"]),
+                  *((name, extra[name]) for name in ("pitch_bin", "palette_relationship", *_EXTRA_STRATA))]
         for name, value in strata:
             self.strata[name][value].observe(visible, cell_count)
 
@@ -151,8 +212,9 @@ class DatasetStatistics:
         self.extraction_valid += valid
         self.extraction_invalid += invalid
 
-    def accepted_distributions(self) -> dict:
-        return {name: dict(counts) for name, counts in self.accepted.items()}
+    def accepted_distributions(self, *, legacy=False) -> dict:
+        values = self.accepted if legacy else self.accepted | self.extra_accepted
+        return {name: dict(counts) for name, counts in values.items()}
 
     def cell_counts(self) -> dict:
         return {
@@ -161,14 +223,19 @@ class DatasetStatistics:
             "surface_ignored": self.visible.cells - self.surface_valid,
         }
 
-    def summary(self, *, extraction_requested):
+    def summary(self, *, extraction_requested, legacy=False):
+        """Revision 1 projection is used only to verify pre-existing reports."""
         boards, cells = self.visible.boards, self.visible.cells
         return {
             "boards": boards,
             "cells": cells,
             "cells_per_board": {"min": self.min_cells, "max": self.max_cells,
                                 "mean": cells / boards if boards else None},
-            "board_distributions": self.accepted_distributions(),
+            "board_distributions": self.accepted_distributions(legacy=legacy),
+            **({} if legacy else {
+                "cell_distributions": {name: dict(counts) for name, counts in self.cell_distributions.items()},
+                "realized_pitch_xy_px_rounded_6dp_cell_counts": dict(self.cell_pitch),
+            }),
             "realized_pitch_xy_px_rounded_6dp": dict(self.pitch),
             "supervision": {
                 "visible": _proportions(self.visible.visible, cells),
@@ -189,6 +256,7 @@ class DatasetStatistics:
                 "counts": dict(self.context),
                 "distributions": {name: dict(counts) for name, counts in self.context_distributions.items()},
             },
-            "strata": {name: {key: value.summary() for key, value in strata.items()}
-                       for name, strata in self.strata.items()},
+            "strata": {name: ({} if legacy and name in ("pitch_bin", "palette_relationship") else
+                              {key: value.summary() for key, value in strata.items()})
+                       for name, strata in self.strata.items() if not legacy or name in _LEGACY_STRATA},
         }

@@ -133,8 +133,13 @@ def test_recomputes_supervision_context_and_strata(completed_dataset):
     assert stats["strata"]["style"]["microsoft"]["boards"] == 2
     assert stats["strata"]["status"]["active"]["visible_board_coverage"]["hidden"] == 2
     assert stats["strata"]["appearance_policy"]["mixed"]["cells"] == 111
-    assert stats["strata"]["pitch_bin"] == {}
-    assert stats["strata"]["palette_relationship"] == {}
+    assert stats["strata"]["pitch_bin"]["[16,24)"]["cells"] == 111
+    assert stats["strata"]["palette_relationship"]["unavailable"]["boards"] == 2
+    assert stats["board_distributions"]["extraction_size"] == {"21": 2}
+    assert stats["cell_distributions"]["extraction_size"] == {"21": 111}
+    assert stats["board_distributions"]["generation_mode"] == {"balanced": 2}
+    assert stats["cell_distributions"]["board_branch"] == {"beginner": 81, "variable": 30}
+    assert sum(stats["realized_pitch_xy_px_rounded_6dp_cell_counts"].values()) == 111
     assert stats["board_distributions"]["board_branch"] == {"beginner": 1, "variable": 1}
     assert stats["board_distributions"]["mine_count"] == {"16": 1, "6": 1}
     assert stats["board_distributions"]["requested_progress"] == {"[80%,90%)": 2}
@@ -342,3 +347,59 @@ def test_partial_annotation_scan_does_not_compare_unavailable_statistics(complet
     assert "splits.train.statistics" not in comparison["compared_fields"]
     assert "statistics" not in comparison["compared_fields"]
     assert "splits.val.statistics" in comparison["compared_fields"]
+
+
+# Explicit projection of the pre-CR.4e saved-report contract, independent of
+# DatasetStatistics.summary's compatibility implementation.
+def _revision_one_statistics(stats):
+    stats.pop("cell_distributions")
+    stats.pop("realized_pitch_xy_px_rounded_6dp_cell_counts")
+    for key in ("pitch_path", "requested_pitch_bin", "fitted_pitch_bin", "pitch_bin",
+                "extraction_size", "generation_mode", "gameplay_state", "capture_resampling",
+                "color_mode", "colorfulness", "palette_relationship", "all_hidden"):
+        stats["board_distributions"].pop(key, None)
+    for key in ("extraction_size", "pitch_path", "generation_mode", "gameplay_state"):
+        stats["strata"].pop(key)
+    for key in ("pitch_bin", "palette_relationship"):
+        stats["strata"][key] = {}
+
+
+def test_legacy_report_is_validated_and_enriched_without_rewriting(completed_dataset):
+    root = completed_dataset[0]
+    path = root / "generation_report.json"
+    saved = _read(path)
+    assert saved.pop("statistics_revision") == 2
+    for stats in [saved["statistics"], *(entry["statistics"] for entry in saved["splits"].values())]:
+        _revision_one_statistics(stats)
+    _write(path, saved)
+    before = path.read_bytes()
+    result = validate_dataset(root, level="extraction")
+    assert result["valid"] and result["generation_report"]["statistics_revision"] == 1
+    assert result["statistics"]["cell_distributions"]["pitch_path"] == {"scaled": 111}
+    assert path.read_bytes() == before
+    saved["statistics"]["board_distributions"]["style"]["microsoft"] = 99
+    _write(path, saved)
+    assert not validate_dataset(root, level="metadata")["valid"]
+
+
+@pytest.mark.parametrize("revision", [None, True, 3, "2"])
+def test_invalid_statistics_revision_is_rejected(completed_dataset, revision):
+    root = completed_dataset[0]
+    path = root / "generation_report.json"
+    saved = _read(path)
+    saved["statistics_revision"] = revision
+    _write(path, saved)
+    result = validate_dataset(root, level="metadata")
+    assert not result["valid"]
+    assert any("unsupported statistics revision" in issue["message"] for issue in result["errors"])
+
+
+def test_new_statistics_are_checked_not_just_legacy_fields(completed_dataset):
+    root = completed_dataset[0]
+    path = root / "generation_report.json"
+    saved = _read(path)
+    saved["statistics"]["cell_distributions"]["pitch_path"]["scaled"] = 2
+    _write(path, saved)
+    result = validate_dataset(root, level="metadata")
+    assert not result["valid"]
+    assert result["generation_report"]["mismatches"][0]["field"] == "statistics"
