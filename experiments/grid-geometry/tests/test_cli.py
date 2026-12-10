@@ -19,6 +19,7 @@ def test_presets_are_independent():
     options = training_options("smoke")
     assert (options["epochs"], options["cosine_t_max"], options["batch_size"], options["patience"]) == (2, 2, 8, 10)
     development = training_options("development")
+    assert options["selection_metric"] == development["selection_metric"] == "fitness"
     assert (development["epochs"], development["cosine_t_max"], development["batch_size"], development["patience"]) == (100, 100, 16, 20)
     options["architecture_parameters"]["changed"] = True
     assert training_options("smoke")["architecture_parameters"] == {}

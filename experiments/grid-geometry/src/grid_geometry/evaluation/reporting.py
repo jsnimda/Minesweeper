@@ -101,7 +101,8 @@ def target_prediction_summary(report, group="all"):
     keys = (
         "loss", "phase_loss", "occupancy_loss", "boundary_loss",
         "phase_mae_radians_x", "phase_mae_radians_y", "precision", "recall", "iou",
-        "boundary_precision", "boundary_recall",
+        "boundary_precision", "boundary_recall", "boundary_iou", "boundary_f1",
+        "phase_quality", "fitness",
     )
     result = {key: metrics.get(key) for key in keys}
     result['occupancy_objective'] = metrics.get('occupancy_objective')

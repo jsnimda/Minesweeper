@@ -131,15 +131,17 @@ def test_cpu_training_and_resume(tmp_path):
         assert sum(row['train']['durations'].values()) == pytest.approx(row['train']['seconds'])
 
 
-def fake_epochs(monkeypatch, values):
+def fake_epochs(monkeypatch, values, *, fitness_values=None):
     values = iter(values)
+    scores = iter(fitness_values) if fitness_values is not None else None
     def run(model, loader, device, weight, optimizer=None, scaler=None, amp=False, *, boundary_weight=1.0, epoch=None, occupancy_objective="masked_bce"):
         if optimizer is not None:
             optimizer.step()
             value = 1.0
         else:
             value = next(values)
-        return {'metrics': {'all': {'loss': value, 'phase_loss': value, 'occupancy_loss': value, 'boundary_loss': value}},
+        fitness = next(scores) if scores is not None and optimizer is None else 1 / (1 + value)
+        return {'metrics': {'all': {'loss': value, 'phase_loss': value, 'occupancy_loss': value, 'boundary_loss': value, 'fitness': fitness}},
                 'seconds': 0., 'successful_updates': int(optimizer is not None), 'skipped_updates': 0}
     monkeypatch.setattr(trainer, 'run_epoch', run)
 
@@ -150,7 +152,7 @@ def test_objective_checkpoint_and_historical_resume(tmp_path, monkeypatch):
     dataset(root)
     out = tmp_path / "run"
     fake_epochs(monkeypatch, [1.])
-    train(Config(str(root), str(out), epochs=1, device="cpu"))
+    train(Config(str(root), str(out), epochs=1, device="cpu", selection_metric="loss"))
     last = torch.load(out / "last.pt", map_location="cpu", weights_only=False)
     assert last["config"]["occupancy_objective"] == "balanced_bce"
     assert last["supervision"] == {
@@ -158,22 +160,28 @@ def test_objective_checkpoint_and_historical_resume(tmp_path, monkeypatch):
         "critical_region": trainer.CRITICAL_REGION_DEFINITION,
     }
     with pytest.raises(ValueError, match="occupancy_objective"):
-        train(Config(str(root), str(out), epochs=2, device="cpu", occupancy_objective="masked_bce"), resume=True)
+        train(Config(str(root), str(out), epochs=2, device="cpu", selection_metric="loss", occupancy_objective="masked_bce"), resume=True)
     # Recreate the metadata shape of a historical masked-BCE checkpoint.
     for name in ("last.pt", "best.pt"):
         state = torch.load(out / name, map_location="cpu", weights_only=False)
         del state["config"]["occupancy_objective"]
         del state["supervision"]
+        for row in state["history"]:
+            for split in ("train", "validation"):
+                row[split]["metrics"]["all"].pop("fitness", None)
         torch.save(state, out / name)
     with pytest.raises(ValueError, match="occupancy_objective"):
-        train(Config(str(root), str(out), epochs=2, device="cpu", occupancy_objective="balanced_bce"), resume=True)
+        train(Config(str(root), str(out), epochs=2, device="cpu", selection_metric="loss", occupancy_objective="balanced_bce"), resume=True)
     fake_epochs(monkeypatch, [.9])
-    history = train(Config(str(root), str(out), epochs=2, device="cpu"), resume=True)
+    history = train(Config(str(root), str(out), epochs=2, device="cpu", selection_metric="loss"), resume=True)
     resumed = torch.load(out / "last.pt", map_location="cpu", weights_only=False)
     assert resumed["config"]["occupancy_objective"] == "masked_bce"
     assert resumed["supervision"]["occupancy_objective"] == "masked_bce"
     assert [row["validation"]["metrics"]["all"]["loss"] for row in history] == [1., .9]
     assert resumed["best"] == .9 and resumed["best_epoch"] == 2
+    assert resumed["config"]["selection_metric"] == "loss"
+    with pytest.raises(ValueError, match="selection_metric"):
+        train(Config(str(root), str(out), epochs=3, device="cpu"), resume=True)
 
 
 def test_early_stopping_ties_and_resume(tmp_path, monkeypatch, capsys):
@@ -231,6 +239,7 @@ def test_standalone_development_schedule(filename):
     path = Path(__file__).resolve().parents[1] / 'configs' / filename
     with path.open('rb') as stream:
         config = Config(**tomllib.load(stream))
+    assert config.selection_metric == "fitness"
     assert (config.epochs, config.scheduler, config.cosine_t_max,
             config.learning_rate, config.cosine_eta_min, config.batch_size, config.patience) == (100, 'cosine', 100, .001, .00001, 8, 20)
 
@@ -681,3 +690,21 @@ def test_performance_sessions_resume_and_historical_coverage(tmp_path, monkeypat
     records = json.loads((out / "performance.json").read_text())
     assert [row["epoch"] for row in records["epochs"]] == [3]
     assert records["invocations"][0]["start_epoch"] == 2
+
+
+def test_fitness_selection_over_loss_and_resume(tmp_path, monkeypatch):
+    from dataclasses import replace
+    root = tmp_path / 'data'; root.mkdir(); dataset(root)
+    out = tmp_path / 'run'
+    config = Config(str(root), str(out), epochs=2, patience=2, device='cpu')
+    assert config.selection_metric == 'fitness'
+    fake_epochs(monkeypatch, [1., 2.], fitness_values=[.6, .8])
+    history = train(config)
+    assert history[-1]['best_epoch'] == 2 and history[-1]['best'] == .8
+    with pytest.raises(ValueError, match='selection_metric'):
+        train(replace(config, selection_metric='loss'), resume=True)
+    fake_epochs(monkeypatch, [.5, .4], fitness_values=[.8, .7])
+    history = train(replace(config, epochs=6), resume=True)
+    assert [row['epochs_without_improvement'] for row in history] == [0, 0, 1, 2]
+    assert history[-1]['stopping_reason'] == 'early_stopping'
+    assert torch.load(out / 'best.pt', weights_only=False, map_location='cpu')['epoch'] == 2

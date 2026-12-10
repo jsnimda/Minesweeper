@@ -119,6 +119,17 @@ class TargetMetrics:
                                                d["boundary_background_sum"], bc).item()
                         if sc or bc else None)
             tp, fp, fn = (sum(d[key]) for key in ("boundary_tp", "boundary_fp", "boundary_fn"))
+            boundary_iou = div(tp, tp + fp + fn)
+            boundary_f1 = div(2 * tp, 2 * tp + fp + fn)
+            # Undefined predicted phases receive the maximum angular error (pi).
+            # Both axes use all supervised pixels, not just nonzero predictions.
+            phase_quality = None
+            if pn:
+                missing = 2 * pn - d['angle_n_x'] - d['angle_n_y']
+                error = (d['angle_x'] + d['angle_y'] + missing * math.pi) / (2 * pn * math.pi)
+                phase_quality = 1.0 - min(1.0, max(0.0, error)) if math.isfinite(error) else None
+            components = (phase_quality, whole['iou'], boundary_f1)
+            fitness = sum(components) / 3 if all(v is not None for v in components) else None
             sides = {}
             for index, side in enumerate(("left", "right", "top", "bottom")):
                 stp, sfp, sfn = (d[key][index] for key in ("boundary_tp", "boundary_fp", "boundary_fn"))
@@ -130,6 +141,8 @@ class TargetMetrics:
                 'boundary_support_count': sc, 'boundary_background_count': bc,
                 'boundary_precision': div(tp, tp + fp), 'boundary_recall': div(tp, tp + fn),
                 'boundary_sides': sides,
+                'boundary_iou': boundary_iou, 'boundary_f1': boundary_f1,
+                'phase_quality': phase_quality, 'fitness': fitness,
                 'phase_loss': phase, 'x_loss': x, 'y_loss': y, 'occupancy_loss': occ,
                 'occupancy_objective': self.occupancy_objective,
                 'occupancy_regions': regions, 'occupancy_balanced_bce': balanced,

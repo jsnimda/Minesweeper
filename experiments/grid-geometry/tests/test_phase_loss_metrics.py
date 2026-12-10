@@ -105,6 +105,9 @@ def test_boundary_side_order_thresholds_and_undefined_groups():
     assert sides["bottom"] == {"precision": 0., "recall": None}
     assert result["all"]["boundary_precision"] == .5
     assert result["all"]["boundary_recall"] == pytest.approx(1 / 3)
+    assert result["all"]["boundary_iou"] == .25
+    assert result["all"]["boundary_f1"] == .4
+    assert result["all"]["fitness"] is None
     assert result["negative"]["boundary_loss"] is None
     assert result["negative"]["boundary_precision"] is None
 
@@ -118,3 +121,38 @@ def test_loss_rejects_old_shape_and_computes_float32():
     assert result.total.dtype == result.boundary.dtype == torch.float32
     result.total.backward()
     assert torch.isfinite(logits.grad).all()
+
+
+@pytest.mark.parametrize('x,y,expected', [(1., 1., 1.), (0., 1., .5), (-1., -1., 0.)])
+def test_fitness_phase_quality_penalizes_undefined(x, y, expected):
+    target = torch.zeros(1, 9, 1, 2)
+    target[:, 0] = target[:, 2] = target[:, 4] = target[:, 5] = 1.
+    logits = torch.full_like(target, -10.)
+    logits[:, :4] = 0.
+    logits[:, 0] = x
+    logits[:, 2] = y
+    logits[:, 4:6] = 10.
+    known = torch.ones(1, 1, 2, dtype=torch.bool)
+    metrics = TargetMetrics()
+    metrics.update(logits, target, known, known, torch.tensor([True]))
+    result = metrics.compute()['all']
+    assert result['phase_quality'] == pytest.approx(expected, abs=1e-7)
+    assert result['iou'] == result['boundary_f1'] == result['boundary_iou'] == 1.
+    assert result['fitness'] == pytest.approx((expected + 2) / 3)
+
+
+def test_fitness_zero_boundary_prediction_and_empty_union():
+    logits = torch.full((1, 9, 1, 1), -10.)
+    target = torch.zeros_like(logits)
+    target[:, 5] = 1.
+    known = torch.ones(1, 1, 1, dtype=torch.bool)
+    metrics = TargetMetrics()
+    metrics.update(logits, target, known, known, torch.tensor([True]))
+    result = metrics.compute()['all']
+    assert result['boundary_precision'] is None
+    assert result['boundary_iou'] == result['boundary_f1'] == 0.
+    metrics = TargetMetrics()
+    metrics.update(logits, torch.zeros_like(target), known, known, torch.tensor([True]))
+    result = metrics.compute()['all']
+    assert result['boundary_iou'] is None and result['boundary_f1'] is None
+    assert result['fitness'] is None

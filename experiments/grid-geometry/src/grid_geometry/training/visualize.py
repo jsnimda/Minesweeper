@@ -25,9 +25,10 @@ def plot_history(history, best_epoch=None):
         ("Boundary loss", ("boundary_loss",)),
         ("Phase angular error (% pitch)", ("phase_mae_radians_x", "phase_mae_radians_y")),
         ("Occupancy IoU", ("critical_iou", "noncritical_iou", "iou")),
-        ("Boundary precision and recall", ("boundary_precision", "boundary_recall")),
+        ("Boundary metrics", ("boundary_precision", "boundary_recall", "boundary_iou", "boundary_f1")),
+        ("Geometry fitness", ("fitness", "phase_quality")),
     )
-    fig, axes = plt.subplots(2, 4, figsize=(18, 8), constrained_layout=True)
+    fig, axes = plt.subplots(3, 3, figsize=(16, 11), constrained_layout=True)
     for axis, (title, keys) in zip(axes.flat, panels):
         for split in ("train", "validation"):
             for key in keys:

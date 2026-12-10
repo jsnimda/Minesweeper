@@ -19,6 +19,10 @@ METRICS = (
     ("Balanced occupancy BCE", "occupancy_balanced_bce"),
     ("Boundary precision", "boundary_precision"),
     ("Boundary recall", "boundary_recall"),
+    ("Boundary IoU", "boundary_iou"),
+    ("Boundary F1", "boundary_f1"),
+    ("Phase quality", "phase_quality"),
+    ("Geometry fitness", "fitness"),
 )
 
 

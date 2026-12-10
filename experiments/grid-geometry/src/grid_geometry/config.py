@@ -66,6 +66,6 @@ def training_options(name):
         "amp": True,
         "occupancy_weight": 1.0,
         "boundary_weight": 1.0,
-        "selection_metric": "loss",
+        "selection_metric": "fitness",
         **presets[name],
     }

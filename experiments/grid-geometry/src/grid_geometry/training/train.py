@@ -75,7 +75,7 @@ class Config:
     occupancy_weight: float = 1.0
     occupancy_objective: str | None = None
     boundary_weight: float = 1.0
-    selection_metric: str = 'loss'
+    selection_metric: str = 'fitness'
     patience: int | None = 20
     architecture: str = BASELINE_MODEL_ID
     architecture_parameters: dict = field(default_factory=dict)
@@ -97,7 +97,7 @@ class Config:
         validate_loss_weight('boundary_weight', self.boundary_weight)
         if not math.isfinite(self.cosine_eta_min) or self.cosine_eta_min < 0 or (self.scheduler == 'cosine' and self.cosine_eta_min > self.learning_rate):
             raise ValueError('invalid cosine minimum learning rate')
-        if type(self.amp) is not bool or self.selection_metric not in ('loss', 'occupancy_loss', 'phase_loss', 'boundary_loss'):
+        if type(self.amp) is not bool or self.selection_metric not in ('fitness', 'loss', 'occupancy_loss', 'phase_loss', 'boundary_loss'):
             raise ValueError('invalid amp or selection metric')
         if self.patience is not None and (type(self.patience) is not int or self.patience < 1):
             raise ValueError('patience must be None or a positive integer')
@@ -236,16 +236,24 @@ def run_epoch(model, loader, device, weight, optimizer=None, scaler=None, amp=Fa
             '_timing': timing.record(seconds)}
 
 
+def _initial_best(metric):
+    return -float('inf') if metric == 'fitness' else float('inf')
+
+
+def _improved(value, best, metric):
+    return value > best if metric == 'fitness' else value < best
+
+
 def _history_stopping_state(history, metric):
     """Validate stopping state against a complete, ordered history."""
-    best, best_epoch, counter = float('inf'), None, 0
+    best, best_epoch, counter = _initial_best(metric), None, 0
     for expected, row in enumerate(history, 1):
         if row.get('epoch') != expected:
             raise ValueError('cannot recover early-stopping state from incomplete history')
         value = row['validation']['metrics']['all'][metric]
         if value is None or not math.isfinite(value):
             raise ValueError('cannot recover early-stopping state from invalid history')
-        if value < best:
+        if _improved(value, best, metric):
             best, best_epoch, counter = value, expected, 0
         else:
             counter += 1
@@ -322,7 +330,7 @@ def _epoch_report(row, config, improved):
           f"  train {seconds(row['train']['seconds'])} ({rate('train')} samples/s), "
           f"val {seconds(row['validation']['seconds'])} ({rate('validation')} samples/s); "
           f"epoch {seconds(perf['epoch_seconds'])}, elapsed {seconds(perf['elapsed_seconds'])}, remaining {seconds(perf['estimated_remaining_seconds'])}\n"
-          f"  best epoch {row['best_epoch']} {config.selection_metric}={row['best']:.6f}; "
+          f"  val {config.selection_metric}={row['validation']['metrics']['all'][config.selection_metric]:.6f}; best epoch {row['best_epoch']} {config.selection_metric}={row['best']:.6f}; "
           f"patience {row['epochs_without_improvement']}/{config.patience if config.patience is not None else 'none'}; "
           f"updates {row['train']['successful_updates']} successful, {row['train']['skipped_updates']} skipped", flush=True)
 
@@ -340,6 +348,8 @@ def _recover_sidecars(out, state, best_epoch):
         if (not isinstance(best_state, dict) or best_state.get('epoch') != best_epoch or
                 best_state.get('best') != state['best'] or 'model' not in best_state):
             raise ValueError('best.pt is missing or inconsistent; last.pt does not contain the best weights')
+        if best_state.get('config', {}).get('selection_metric') != state['config'].get('selection_metric'):
+            raise ValueError('best.pt selection metric differs from last.pt')
         if checkpoint_spec(best_state) != checkpoint_spec(state):
             raise ValueError('best.pt architecture differs from last.pt')
         if (best_state.get("config", {}).get("occupancy_objective", "masked_bce") !=
@@ -421,7 +431,7 @@ def train(config, resume=False, *, invocation_start=None, preflight_seconds=None
           + (f' (step size {config.step_size}, gamma {config.gamma:g})' if config.scheduler == 'step' else
              f' (T_max {config.cosine_t_max}, eta_min {config.cosine_eta_min:g})' if config.scheduler == 'cosine' else '')
           + f'; selection {config.selection_metric}, patience {config.patience}', flush=True)
-    history, best, best_epoch, counter, start_epoch = [], float('inf'), None, 0, 0
+    history, best, best_epoch, counter, start_epoch = [], _initial_best(config.selection_metric), None, 0, 0
     no_op = False
     if resume:
         started = time.perf_counter()
@@ -516,7 +526,7 @@ def train(config, resume=False, *, invocation_start=None, preflight_seconds=None
         value = val['metrics']['all'][config.selection_metric]
         if value is None or not math.isfinite(value):
             raise ValueError(f'undefined or non-finite selection metric: validation epoch {epoch+1}, device {device}')
-        improved = value < best
+        improved = _improved(value, best, config.selection_metric)
         if improved:
             best, best_epoch, counter = value, epoch+1, 0
         else:
