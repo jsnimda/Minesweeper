@@ -10,6 +10,7 @@ from cell_recognition.data.board import rgb_cells_to_tensor
 from cell_recognition.decoding import decode_visible
 from cell_recognition.extraction import extract_cells
 from cell_recognition.inference import recognize_board
+from cell_recognition.rejection import UNKNOWN, UNOBSERVED, RejectionPolicy
 from cell_recognition.models import ModelSpec, create_model
 from cell_recognition.models.architecture import (BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
                                                   INDEPENDENT_ARCHITECTURE)
@@ -74,8 +75,14 @@ def test_direct_extraction_and_model_agreement(board, architecture, extractor):
             probabilities = output.softmax(-1)
             predictions = probabilities.argmax(-1)
             assert result.surface_probabilities is result.content_probabilities is result.invalid_mass is None
+            assert result.surface_logits is result.content_logits is result.valid_mass is None
+            np.testing.assert_allclose(result.visible_logits, output.numpy().reshape(2, 3, 16), atol=1e-7)
         else:
             decoded = decode_visible(output)
+            assert result.visible_logits is None
+            np.testing.assert_allclose(result.surface_logits, output.surface_logits.numpy().reshape(2, 3, 2), atol=1e-7)
+            np.testing.assert_allclose(result.content_logits, output.content_logits.numpy().reshape(2, 3, 15), atol=1e-7)
+            np.testing.assert_allclose(result.valid_mass, decoded.valid_mass.numpy().reshape(2, 3), atol=1e-7)
             probabilities, predictions = decoded.conditional_visible_probabilities, decoded.visible_predictions
             for actual, expected, shape in ((result.surface_probabilities, decoded.surface_probabilities, (2, 3, 2)),
                                             (result.content_probabilities, decoded.content_probabilities, (2, 3, 15)),
@@ -83,6 +90,12 @@ def test_direct_extraction_and_model_agreement(board, architecture, extractor):
                 assert actual.shape == shape
                 np.testing.assert_allclose(actual, expected.numpy().reshape(shape), atol=1e-7)
     np.testing.assert_allclose(result.visible_probabilities, probabilities.numpy().reshape(2, 3, 16), atol=1e-7)
+    np.testing.assert_array_equal(result.visible_predictions, predictions.numpy().reshape(2, 3))
+    decisions = result.decide()
+    np.testing.assert_array_equal(decisions.visible.prediction,
+                                  np.where(result.extraction_valid, result.visible_predictions, UNOBSERVED))
+    strict = result.decide(RejectionPolicy(min_visible_confidence=1.))
+    np.testing.assert_array_equal(strict.visible.prediction, np.where(result.extraction_valid, UNKNOWN, UNOBSERVED))
     np.testing.assert_array_equal(result.visible_predictions, predictions.numpy().reshape(2, 3))
 
 

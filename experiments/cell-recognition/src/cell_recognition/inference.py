@@ -22,6 +22,7 @@ from .labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES
 from .models.architecture import (BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
                                   INDEPENDENT_ARCHITECTURE)
 from .torch_extraction import extract_cells_torch
+from .rejection import RecognitionDecision, RejectionPolicy, decide_recognition
 
 
 @dataclass(frozen=True)
@@ -54,6 +55,21 @@ class BoardRecognitionResult:
     content_probabilities: np.ndarray | None
     invalid_mass: np.ndarray | None
     timing: InferenceTiming
+    surface_logits: np.ndarray | None = None
+    content_logits: np.ndarray | None = None
+    visible_logits: np.ndarray | None = None
+    valid_mass: np.ndarray | None = None
+
+    def decide(self, policy: RejectionPolicy = RejectionPolicy()) -> RecognitionDecision:
+        """Apply a recognition policy to retained evidence, without another forward pass.
+
+        Raw candidates and probabilities remain unchanged. Rejection is opt-in;
+        use the returned decisions rather than visible_predictions for acceptance.
+        """
+        return decide_recognition(self.visible_probabilities, self.extraction_valid,
+                                  surface_probabilities=self.surface_probabilities,
+                                  content_probabilities=self.content_probabilities,
+                                  invalid_mass=self.invalid_mass, valid_mass=self.valid_mass, policy=policy)
 
     @property
     def rows(self) -> int:
@@ -141,11 +157,16 @@ def recognize_board(loaded: LoadedModel, image: np.ndarray, x_edges, y_edges) ->
                 raise ValueError("Model outputs must be finite")
             probabilities = torch.softmax(output, dim=-1)
             predictions = probabilities.argmax(dim=-1)
-            surface = content = invalid = None
+            surface = content = invalid = valid_mass = None
+            surface_logits = content_logits = None
+            visible_logits = output
         else:
+            surface_logits, content_logits = output
+            visible_logits = None
             decoded = decode_visible(output)
             probabilities = decoded.conditional_visible_probabilities
             predictions = decoded.visible_predictions
+            valid_mass = decoded.valid_mass
             surface, content, invalid = (decoded.surface_probabilities,
                                          decoded.content_probabilities, decoded.invalid_mass)
         _synchronize(device)
@@ -163,6 +184,13 @@ def recognize_board(loaded: LoadedModel, image: np.ndarray, x_edges, y_edges) ->
         surface_array = None if surface is None else cpu_array(surface).reshape(rows, columns, len(SURFACE_CLASSES))
         content_array = None if content is None else cpu_array(content).reshape(rows, columns, len(CONTENT_CLASSES))
         invalid_array = None if invalid is None else cpu_array(invalid).reshape(rows, columns)
+        def head_array(logits, classes):
+            return None if logits is None else cpu_array(logits).reshape(rows, columns, len(classes))
+
+        surface_logit_array = head_array(surface_logits, SURFACE_CLASSES)
+        content_logit_array = head_array(content_logits, CONTENT_CLASSES)
+        visible_logit_array = head_array(visible_logits, VISIBLE_CLASSES)
+        valid_mass_array = None if valid_mass is None else cpu_array(valid_mass).reshape(rows, columns)
         rectangles = extracted.source_rectangles.copy()
         _synchronize(device)
         materialization_time = perf_counter() - start
@@ -170,4 +198,6 @@ def recognize_board(loaded: LoadedModel, image: np.ndarray, x_edges, y_edges) ->
     return BoardRecognitionResult(x, y, rectangles, cell_images, valid_array, prediction_array,
                                   probability_array, surface_array, content_array, invalid_array,
                                   InferenceTiming(extraction_time, preparation_time, forward_time,
-                                                  decoding_time, materialization_time))
+                                                  decoding_time, materialization_time),
+                                  surface_logits=surface_logit_array, content_logits=content_logit_array,
+                                  visible_logits=visible_logit_array, valid_mass=valid_mass_array)
