@@ -24,7 +24,7 @@ from synthetic_scenes.sampling.policy import SamplingPolicy
 
 def test_defaults_and_independent_copies():
     first, second = AppearancePolicy(), AppearancePolicy()
-    assert first.color.budget == SearchBudget(candidate_pool_size=64, candidate_batch_size=256,
+    assert first.color.budget == SearchBudget(candidate_pool_size=64, candidate_batch_size=96,
                                                generation_attempts=4096, search_steps=500, pool_retries=3)
     assert first.color.color_mode_weights == defaults.COLOR_MODE_WEIGHTS
     for component, field, choice in (("flag", "flag_design_weights", "classic"), ("mine", "mine_design_weights", "classic")):

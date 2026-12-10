@@ -242,7 +242,7 @@ def test_mixed_default_search_budget(monkeypatch):
     color.sample_color_palette(policy=ColorPolicy(), rng=Random(0), style="classic", mode="light", colorfulness="neutral")
     assert calls[0]["budget"] == SearchBudget(
         candidate_pool_size=64,
-        candidate_batch_size=256,
+        candidate_batch_size=96,
         generation_attempts=4096,
         search_steps=500,
         pool_retries=3,

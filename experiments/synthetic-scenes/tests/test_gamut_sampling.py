@@ -52,6 +52,7 @@ def test_proposals_and_real_palettes(mode, profile):
 def test_legacy_snapshot_roundtrip():
     data = SamplingPolicy().to_dict()
     data['appearance']['color']['surface_colorfulness_distribution'] = LEGACY_SURFACE_COLORFULNESS_DISTRIBUTION
+    data['appearance']['color']['budget']['candidate_batch_size'] = 256
     data = json.loads(json.dumps(data))
     restored = SamplingPolicy.from_dict(data)
     assert json.loads(json.dumps(restored.to_dict())) == data
@@ -78,3 +79,43 @@ def test_custom_infeasible_absolute_lower_bound_still_rejected():
     lch = _sample_lch(scope, np.random.default_rng(9), 32)
     assert np.all(lch[:, 1] >= .2)
     assert not _vector.linear_gamut_mask(_vector.oklch_to_linear(lch)).any()
+
+
+def test_batch_defaults_and_saved_budgets():
+    revised = ColorPolicy()
+    legacy = ColorPolicy(surface_colorfulness_distribution=LEGACY_SURFACE_COLORFULNESS_DISTRIBUTION)
+    assert revised.budget.candidate_pool_size == legacy.budget.candidate_pool_size == 64
+    assert revised.budget.candidate_batch_size == 96
+    assert legacy.budget.candidate_batch_size == 256
+    assert replace(legacy, gamut_aware=True).budget == legacy.budget
+    # An SR.1 snapshot must keep its explicit 256-candidate budget and draws.
+    data = SamplingPolicy().to_dict()
+    data['appearance']['color']['budget']['candidate_batch_size'] = 256
+    data = json.loads(json.dumps(data))
+    restored = SamplingPolicy.from_dict(data)
+    assert json.loads(json.dumps(restored.to_dict())) == data
+    previous = replace(revised, budget=replace(revised.budget, candidate_batch_size=256))
+    for policy in (restored.appearance.color, previous):
+        result = sample_color_palette(rng=Random(42), style='classic', mode='dark',
+                                      colorfulness='vibrant', policy=policy)
+        if policy is restored.appearance.color:
+            expected = result
+        else:
+            assert result.colors == expected.colors
+            assert result.diagnostics == expected.diagnostics
+
+
+@pytest.mark.parametrize('batch_size', [32, 64, 96, 128, 256])
+def test_batch_sweep_valid_palettes(batch_size):
+    policy = ColorPolicy()
+    policy = replace(policy, budget=replace(policy.budget, candidate_batch_size=batch_size))
+    for mode in ('light', 'dark'):
+        for profile in policy.surface_colorfulness_distribution:
+            first = sample_color_palette(rng=Random(42), style='classic', mode=mode,
+                                         colorfulness=profile, policy=policy)
+            second = sample_color_palette(rng=Random(42), style='classic', mode=mode,
+                                          colorfulness=profile, policy=policy)
+            assert first.colors == second.colors
+            assert first.diagnostics == second.diagnostics
+            assert first.diagnostics.rejected_gamut == 0
+            assert all(m.passed for m in first.measurements)

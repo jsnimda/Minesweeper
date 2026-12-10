@@ -23,7 +23,7 @@ class ColorPolicy:
     min_foreground_contrast: float = color.MIN_FOREGROUND_CONTRAST
     min_background_revealed_contrast: float | None = color.MIN_BACKGROUND_REVEALED_CONTRAST
     min_digit_distance: float | None = None
-    budget: SearchBudget = field(default_factory=lambda: SearchBudget(candidate_pool_size=64, candidate_batch_size=256, generation_attempts=4096, search_steps=500, pool_retries=3))
+    budget: SearchBudget | None = None
 
     # None preserves legacy absolute proposals for old saved profiles and
     # enables gamut-aware proposals for the new relative profiles.
@@ -69,6 +69,15 @@ class ColorPolicy:
                 _number(value, name, 1, 21)
         if self.min_digit_distance is not None:
             _number(self.min_digit_distance, "min_digit_distance", 0, math.inf)
+        if self.budget is None:
+            # Smaller batches for relative profiles: retain headroom above the
+            # 64-candidate pool without oversampling the gamut boundary.
+            # Absolute profiles keep their historical default; explicit saved
+            # budgets always take precedence for reproducibility.
+            batch_size = 96 if all("relative_chroma" in item for item in distribution.values()) else 256
+            object.__setattr__(self, "budget", SearchBudget(
+                candidate_pool_size=64, candidate_batch_size=batch_size,
+                generation_attempts=4096, search_steps=500, pool_retries=3))
         if isinstance(self.budget, Mapping):
             object.__setattr__(self, "budget", SearchBudget(**self.budget))
         if not isinstance(self.budget, SearchBudget):
