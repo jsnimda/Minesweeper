@@ -10,7 +10,7 @@ import torch
 
 from cell_recognition import training
 from cell_recognition.checkpoints import load_model_from_checkpoint, read_checkpoint
-from cell_recognition.config import TrainingConfig, load_config
+from cell_recognition.config import ACCURACY_SELECTION_METRIC, SELECTION_METRIC, TrainingConfig, load_config
 from cell_recognition.data import TorchBoardDataset
 from cell_recognition.dataset import BoardDataset
 from cell_recognition.dataset.generation_config import GenerationConfig
@@ -54,7 +54,7 @@ def experiment_config(completed_dataset):
     data["source"].update(board_id="board-" + "e" * 64, game_state_id="state-" + "f" * 64)
     _write(validation / "annotation.json", data)
     copyfile(example / "image.png", validation / "image.png")
-    return TrainingConfig(source, root / "run", epochs=1, cell_budget=90)
+    return TrainingConfig(source, root / "run", epochs=1, cell_budget=90, selection_metric=SELECTION_METRIC)
 
 
 def test_toml_defaults_and_resolved_serialization(tmp_path):
@@ -401,9 +401,9 @@ def test_board_context_config_registry_and_template(tmp_path):
     assert Path(config.run_dir) == template.parents[1] / "runs" / "development_board_context"
     assert (config.epochs, config.cell_budget, config.seed, config.workers, config.device) == (100, 2048, 42, 0, "auto")
     assert (config.optimizer, config.learning_rate, config.weight_decay, config.precision) == ("adamw", 0.001, 0.0001, "fp32")
-    assert config.selection_metric == DUAL_SELECTION_METRIC
+    assert config.selection_metric == ACCURACY_SELECTION_METRIC
     direct = TrainingConfig(tmp_path / "dataset", tmp_path / "run", architecture=BOARD_CONTEXT_ARCHITECTURE)
-    assert direct.selection_metric == DUAL_SELECTION_METRIC and direct.device == "auto"
+    assert direct.selection_metric == ACCURACY_SELECTION_METRIC and direct.device == "auto"
     model = create_model(config.model_spec)
     assert isinstance(model, BoardContextNet)
     assert sum(p.numel() for p in model.parameters()) == 148129
@@ -538,7 +538,8 @@ def _controlled_validation(monkeypatch, values):
 ])
 def test_early_stopping_shared_across_architectures(experiment_config, monkeypatch, architecture):
     calls = _controlled_validation(monkeypatch, [2., 2., 2., 1.])
-    config = replace(experiment_config, architecture=architecture, selection_metric=None,
+    config = replace(experiment_config, architecture=architecture, selection_metric=(SELECTION_METRIC if architecture == "independent-cell-cnn-v1"
+                                 else "validation_visible_nll"),
                      epochs=4, patience=2)
     result = run_experiment(config, progress=None)
     last = read_checkpoint(Path(config.run_dir) / 'last.pt')
@@ -710,7 +711,8 @@ def test_legacy_constant_scheduler_checkpoint(experiment_config):
 ])
 def test_cosine_early_stopping_across_architectures(experiment_config, monkeypatch, architecture):
     calls = _controlled_validation(monkeypatch, [2., 2., 2.])
-    config = replace(experiment_config, architecture=architecture, selection_metric=None,
+    config = replace(experiment_config, architecture=architecture, selection_metric=(SELECTION_METRIC if architecture == "independent-cell-cnn-v1"
+                                 else "validation_visible_nll"),
                      scheduler="cosine", cosine_t_max=2, epochs=3, patience=1)
     result = run_experiment(config, progress=None)
     assert calls == [1, 2]
@@ -737,7 +739,7 @@ def test_adaptive_configuration_and_factory(experiment_config):
 
     config = _adaptive_config(experiment_config, device=None)
     assert config.device == 'auto'
-    assert config.selection_metric == DUAL_SELECTION_METRIC
+    assert config.selection_metric == ACCURACY_SELECTION_METRIC
     assert config.model_spec == ModelSpec(architecture=ADAPTIVE_SURFACE_FILM_ARCHITECTURE)
     assert config.model_spec.is_adaptive
     assert config.model_spec.embedding_dim == 128
@@ -863,3 +865,38 @@ def test_adaptive_train_checkpoint_resume(experiment_config, monkeypatch, method
         torch.testing.assert_close(resumed.model.state_dict()[key], value, rtol=0, atol=0)
     for field in ('train', 'validation', 'learning_rate'):
         assert resumed.history[-1][field] == continuous.history[-1][field]
+
+
+@pytest.mark.parametrize("architecture", [
+    "independent-cell-cnn-v1", "dual-head-cell-cnn-v1", "board-context-net-v1",
+    "adaptive-surface-film-net-v1",
+])
+def test_accuracy_selection_and_patience(experiment_config, monkeypatch, architecture):
+    evaluate = training.evaluate_epoch
+    # Loss improves at every epoch, but accuracy ties and then declines.
+    accuracies = [.4, .6, .6, .5, .9]
+
+    def controlled(model, batches, *, device, epoch, **kwargs):
+        result = evaluate(model, batches, device=device, epoch=epoch, **kwargs)
+        value = accuracies[epoch - 1]
+        result = replace(result, classification=replace(result.classification, accuracy=value))
+        if result.dual is None:
+            return replace(result, loss_sum=(6 - epoch) * result.supervised_cells)
+        return replace(result, dual=replace(result.dual, visible_nll=6 - epoch))
+
+    monkeypatch.setattr(training, "evaluate_epoch", controlled)
+    config = TrainingConfig(experiment_config.dataset_root, experiment_config.run_dir,
+                            architecture=architecture, epochs=3, patience=2, device="cpu")
+    assert config.selection_metric == ACCURACY_SELECTION_METRIC
+    first = run_experiment(config, progress=None)
+    assert (first.best_epoch, first.best_metric, first.epochs_without_improvement) == (2, .6, 1)
+    resumed = run_experiment(replace(config, epochs=5), resume=True, progress=None)
+    assert (resumed.completed_epochs, resumed.best_epoch, resumed.best_metric) == (4, 2, .6)
+    assert resumed.stopping_reason == "early_stopping"
+    assert read_checkpoint(Path(config.run_dir) / "best.pt")["epoch"] == 2
+    assert read_checkpoint(Path(config.run_dir) / "last.pt")["epochs_without_improvement"] == 2
+    again = run_experiment(replace(config, epochs=6), resume=True, progress=None)
+    assert again.completed_epochs == 4
+    legacy = SELECTION_METRIC if architecture == "independent-cell-cnn-v1" else "validation_visible_nll"
+    with pytest.raises(ValueError, match="Resume configuration differs: selection_metric"):
+        run_experiment(replace(config, epochs=6, selection_metric=legacy), resume=True, progress=None)

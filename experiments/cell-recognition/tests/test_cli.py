@@ -24,6 +24,7 @@ def parse(*args):
 def test_training_defaults(preset, epochs, patience, model):
     config = cli.training_config(parse('train', '--preset', preset, '--model', model))
     assert (config.epochs, config.cosine_t_max, config.patience, config.cell_budget) == (epochs, epochs, patience, 2048)
+    assert config.selection_metric == 'validation_visible_accuracy'
     assert config.scheduler == 'cosine' and config.device == 'auto'
     assert config.extraction_method == ('hybrid' if model == cli.DEFAULT_MODEL else 'fractional')
     assert Path(config.run_dir) == cli.RUNS_DIR / f'{preset}_{model}_cosine'
@@ -36,7 +37,7 @@ def test_development_template_schedule_matches_cli(model):
 
     template = load_config(cli.PROJECT_ROOT / 'configs' / f'{model}.toml')
     config = cli.training_config(parse('train', '--preset', 'development', '--model', model))
-    for field in ('epochs', 'patience', 'scheduler', 'cosine_t_max', 'cosine_eta_min'):
+    for field in ('epochs', 'patience', 'scheduler', 'cosine_t_max', 'cosine_eta_min', 'selection_metric'):
         assert getattr(template, field) == getattr(config, field)
 
 

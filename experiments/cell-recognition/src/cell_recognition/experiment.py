@@ -20,7 +20,7 @@ from torch.utils.data import DataLoader
 
 from .checkpoints import (CHECKPOINT_VERSION, REFERENCE_EXTRACTOR, TORCH_EXTRACTOR,
                           _save_checkpoint, _write_json, read_checkpoint)
-from .config import DUAL_SELECTION_METRIC, TrainingConfig
+from .config import ACCURACY_SELECTION_METRIC, DUAL_SELECTION_METRIC, TrainingConfig
 from .data import NativeBoardDataset, TorchBoardDataset, make_board_loader
 from .dataset import BoardDataset
 from .dataset.schema import label_contract
@@ -82,6 +82,18 @@ def _epoch_summary(metrics: EpochMetrics) -> dict:
     if metrics.dual is not None:
         summary["dual"] = asdict(metrics.dual)
     return summary
+
+
+def _selection_value(validation: dict, metric: str) -> float:
+    """The visible accuracy is cell-weighted over extraction-valid slots."""
+    if metric == ACCURACY_SELECTION_METRIC:
+        value = validation["classification"]["accuracy"]
+    else:
+        value = validation["visible_nll" if metric == DUAL_SELECTION_METRIC else "mean_loss"]
+    if (type(value) not in (int, float) or not math.isfinite(value)
+            or (metric == ACCURACY_SELECTION_METRIC and not 0 <= value <= 1)):
+        raise ValueError("Invalid validation selection metric")
+    return value
 
 
 def _rng_snapshot(device: torch.device, train: DataLoader, validation: DataLoader) -> dict:
@@ -153,17 +165,15 @@ def _check_resume(state: dict, config: TrainingConfig, dataset: dict) -> None:
     try:
         _json_bytes(history)
         epochs = [row["epoch"] for row in history]
-        metric_key = "visible_nll" if config.selection_metric == DUAL_SELECTION_METRIC else "mean_loss"
-        losses = [row["validation"][metric_key] for row in history]
+        values = [_selection_value(row["validation"], config.selection_metric) for row in history]
         updates = [row["train"]["optimizer_updates"] for row in history]
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError("Invalid checkpoint history") from exc
     if (epochs != list(range(1, completed + 1))
-            or any(type(loss) not in (int, float) or not math.isfinite(loss) for loss in losses)
             or any(type(count) is not int or count <= 0 for count in updates)):
-        raise ValueError("Checkpoint history has invalid epochs, losses, or optimizer update counts")
-    best = min(losses)
-    if (state.get("best_metric") != best or state.get("best_epoch") != losses.index(best) + 1
+        raise ValueError("Checkpoint history has invalid epochs or optimizer update counts")
+    best = (max if config.selection_metric == ACCURACY_SELECTION_METRIC else min)(values)
+    if (state.get("best_metric") != best or state.get("best_epoch") != values.index(best) + 1
             or state.get("optimizer_updates") != sum(updates)):
         raise ValueError("Checkpoint history disagrees with the best epoch or optimizer update count")
     counter = completed - state["best_epoch"]
@@ -183,6 +193,7 @@ def _check_resume(state: dict, config: TrainingConfig, dataset: dict) -> None:
     best_weights = state["best_model_state"]
     current_weights = state["model_state"]
     if (best_config.model_spec != config.model_spec or best_config.preprocessing != config.preprocessing
+            or best_config.selection_metric != config.selection_metric
             or not isinstance(best_weights, dict) or best_weights.keys() != current_weights.keys()
             or any(not isinstance(weight, torch.Tensor) or not isinstance(current_weights[key], torch.Tensor)
                    or weight.shape != current_weights[key].shape
@@ -316,7 +327,8 @@ def run_experiment(
             optimizer, T_max=config.cosine_t_max, eta_min=config.cosine_eta_min
         ) if config.scheduler == "cosine" else None)
         history, completed, updates = [], 0, 0
-        best_epoch, best_metric = 0, math.inf
+        best_epoch = 0
+        best_metric = -math.inf if config.selection_metric == ACCURACY_SELECTION_METRIC else math.inf
         counter, stopping_reason = 0, None
         best_weights, best_config, best_device = None, None, None
         run_id = uuid4().hex
@@ -343,7 +355,7 @@ def run_experiment(
                 or (config.patience is not None and counter >= config.patience)):
             if progress is not None:
                 progress(f"Already stopped early at epoch {completed}; best epoch {best_epoch}, "
-                         f"validation {best_metric:.6f}; patience {counter}/{config.patience}; "
+                         f"{config.selection_metric}={best_metric:.6f}; patience {counter}/{config.patience}; "
                          "termination: early_stopping")
             model.eval()
             return RunResult(model, optimizer, tuple(history), completed, updates, best_epoch,
@@ -363,9 +375,10 @@ def run_experiment(
                 }))
             except ValueError as exc:
                 raise ValueError(f"Cannot publish nonfinite metrics for epoch {record.epoch}") from exc
-            metric = row["validation"]["visible_nll" if config.selection_metric == DUAL_SELECTION_METRIC else "mean_loss"]
+            metric = _selection_value(row["validation"], config.selection_metric)
             weights = _cpu_weights(model)
-            improved = metric < best_metric
+            improved = (metric > best_metric if config.selection_metric == ACCURACY_SELECTION_METRIC
+                        else metric < best_metric)
             if improved:
                 best_epoch, best_metric = record.epoch, metric
                 best_weights, best_config = weights, resolved

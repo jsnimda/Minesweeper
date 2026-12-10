@@ -22,5 +22,5 @@ seed = 42
 workers = 0
 train_shuffle = true
 validation_shuffle = false
-selection_metric = "validation_visible_nll"
+selection_metric = "validation_visible_accuracy"
 device = "auto"

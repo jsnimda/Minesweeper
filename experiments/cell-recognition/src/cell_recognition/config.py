@@ -12,8 +12,9 @@ from .models.adaptive_encoder import AdaptiveCellEncoder
 from .models.architecture import BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE
 
 _MODEL_DEFAULTS = ModelSpec()
-SELECTION_METRIC = "validation_mean_loss"
-DUAL_SELECTION_METRIC = "validation_visible_nll"
+ACCURACY_SELECTION_METRIC = "validation_visible_accuracy"
+SELECTION_METRIC = "validation_mean_loss"  # Historical independent runs.
+DUAL_SELECTION_METRIC = "validation_visible_nll"  # Historical factorized runs.
 
 
 @dataclass(frozen=True)
@@ -71,7 +72,7 @@ class TrainingConfig:
                 raise ValueError("Extraction resolution must match the 32×32 model input")
         selection = DUAL_SELECTION_METRIC if dual_architecture else SELECTION_METRIC
         if self.selection_metric is None:
-            object.__setattr__(self, "selection_metric", selection)
+            object.__setattr__(self, "selection_metric", ACCURACY_SELECTION_METRIC)
         if self.device is None:
             object.__setattr__(self, "device", "auto" if dual_architecture else "cpu")
         for name, minimum in (("epochs", 1), ("workers", 0), ("cell_budget", 1), ("seed", 0),
@@ -85,8 +86,9 @@ class TrainingConfig:
             raise ValueError("patience must be None or a positive integer")
         if (self.train_split, self.validation_split) != ("train", "val"):
             raise ValueError("Training and checkpoint selection require the train and val splits")
-        for name, expected in (("optimizer", "adamw"), ("precision", "fp32"),
-                               ("selection_metric", selection)):
+        if self.selection_metric not in (ACCURACY_SELECTION_METRIC, selection):
+            raise ValueError(f"selection_metric must be {ACCURACY_SELECTION_METRIC!r} or {selection!r}")
+        for name, expected in (("optimizer", "adamw"), ("precision", "fp32")):
             if getattr(self, name) != expected:
                 raise ValueError(f"{name} must be {expected!r}")
         for name in ("learning_rate", "weight_decay"):
