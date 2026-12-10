@@ -87,7 +87,8 @@ def test_shared_extraction_and_flattening_keep_images_targets_and_indices_aligne
     extracted = board.extract(output_height=3, output_width=7)
     assert default.extraction is calls[0][1] and extracted.extraction is calls[1][1]
     assert [options for options, _ in calls] == [
-        dict(output_height=32, output_width=32), dict(output_height=3, output_width=7),
+        dict(output_height=32, output_width=32, extraction_method="fractional"),
+        dict(output_height=3, output_width=7, extraction_method="fractional"),
     ]
     assert default.extraction.images.shape == (9, 9, 32, 32, 3)
     cells = extracted.extraction

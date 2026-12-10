@@ -3,9 +3,13 @@
 from dataclasses import dataclass
 import math
 from numbers import Integral
+from typing import Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
+
+
+ExtractionMethod = Literal["fractional", "hybrid"]
 
 
 @dataclass(frozen=True)
@@ -70,6 +74,30 @@ def _axis_weights(
     return slice(first, stop), weights
 
 
+def _check_method(method: ExtractionMethod) -> None:
+    if method not in ("fractional", "hybrid"):
+        raise ValueError("extraction_method must be 'fractional' or 'hybrid'")
+
+
+def _centered_axis_indices(edges, valid, size, image_length):
+    """Integer sample indices for valid slots, or None if resampling is needed.
+
+    Keep full-slot validity independent of the integer crop. Use float64 and
+    ties-to-even rounding on CPU so both extraction backends agree exactly.
+    """
+    left, right = edges[:-1][valid], edges[1:][valid]
+    pitch = right - left
+    # A tiny tolerance avoids rejecting an exact boundary due to float error.
+    eps = 1e-9
+    if (not 8 <= size <= 32 or np.any(pitch < 8 - eps)
+            or np.any(pitch > 32 + eps) or np.any(np.abs(pitch - size) > 0.5 + eps)):
+        return None
+    starts = np.rint(left + (pitch - size) / 2).astype(np.int64)
+    if np.any(starts < 0) or np.any(starts + size > image_length):
+        return None
+    return starts[:, None] + np.arange(size, dtype=np.int64)
+
+
 def extract_cells(
     image: NDArray[np.uint8],
     x_edges: ArrayLike,
@@ -77,6 +105,7 @@ def extract_cells(
     *,
     output_height: int = 32,
     output_width: int = 32,
+    extraction_method: ExtractionMethod = "fractional",
 ) -> CellExtraction:
     """Extract full lattice slots from a nonempty H × W × 3 uint8 RGB image.
 
@@ -94,6 +123,12 @@ def extract_cells(
     Rectangle validity is independent of filter support: an entire slot must
     be inside the screenshot to be sampled. Values are rounded to nearest
     with ties to even after both axes are filtered.
+
+    Hybrid extraction instead gathers unmodified integer pixels centered on
+    each valid slot when both axes are in the 8–32 px range and within half a
+    pixel of the requested output size. If any valid slot cannot be cropped
+    safely, the entire board uses fractional filtering. Invalid slots remain
+    zero-filled; the original continuous rectangles are never changed.
     """
     if (not isinstance(image, np.ndarray) or image.ndim != 3
             or image.shape[2] != 3 or image.dtype != np.uint8
@@ -102,6 +137,7 @@ def extract_cells(
     if any(not isinstance(size, Integral) or isinstance(size, (bool, np.bool_)) or size <= 0
            for size in (output_height, output_width)):
         raise ValueError("output_height and output_width must be positive integers")
+    _check_method(extraction_method)
     output_height, output_width = int(output_height), int(output_width)
     x, y = _edges(x_edges, "x_edges"), _edges(y_edges, "y_edges")
     height, width = image.shape[:2]
@@ -115,6 +151,16 @@ def extract_cells(
     valid_x = (x[:-1] >= 0) & (x[1:] <= width)
     valid_y = (y[:-1] >= 0) & (y[1:] <= height)
     valid = valid_y[:, None] & valid_x
+    if extraction_method == "hybrid" and valid.any():
+        xi = _centered_axis_indices(x, valid_x, output_width, width)
+        yi = _centered_axis_indices(y, valid_y, output_height, height)
+        if xi is not None and yi is not None:
+            cropped = image[yi[:, None, :, None], xi[None, :, None, :]]
+            if valid.all():
+                return CellExtraction(cropped, valid, rectangles)
+            images = np.zeros((rows, columns, output_height, output_width, 3), dtype=np.uint8)
+            images[np.ix_(valid_y, valid_x)] = cropped
+            return CellExtraction(images, valid, rectangles)
     images = np.zeros((rows, columns, output_height, output_width, 3), dtype=np.uint8)
 
     for row, column in zip(*np.nonzero(valid)):

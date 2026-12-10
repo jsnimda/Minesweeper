@@ -12,6 +12,7 @@ from torch.utils.data import Dataset
 
 from ..dataset.loader import BoardDataset, BoardMetadata
 from ..dataset.schema import source_input_size
+from ..extraction import ExtractionMethod, _check_method
 
 
 def rgb_cells_to_tensor(images: NDArray[np.uint8]) -> Tensor:
@@ -59,6 +60,7 @@ class TorchBoardDataset(Dataset[TorchBoardSample]):
 
     Fixed extraction defaults to 32 × 32 for the original models. Adaptive
     extraction uses the rounded, clamped mean repeat pitch of each board.
+    Adaptive defaults to hybrid centered crops, fixed to fractional filtering.
     Both modes retain the original continuous lattice and all board slots.
     """
 
@@ -66,6 +68,7 @@ class TorchBoardDataset(Dataset[TorchBoardSample]):
         self, dataset: BoardDataset, *, output_height: int | None = None,
         output_width: int | None = None,
         extraction_mode: Literal["fixed", "adaptive"] = "fixed",
+        extraction_method: ExtractionMethod | None = None,
     ) -> None:
         if extraction_mode not in ("fixed", "adaptive"):
             raise ValueError("extraction_mode must be 'fixed' or 'adaptive'")
@@ -79,6 +82,10 @@ class TorchBoardDataset(Dataset[TorchBoardSample]):
                 if isinstance(value, bool) or not isinstance(value, Integral) or value <= 0:
                     raise ValueError(f"{name} must be a positive integer")
             output_height, output_width = int(output_height), int(output_width)
+        if extraction_method is None:
+            extraction_method = "hybrid" if extraction_mode == "adaptive" else "fractional"
+        _check_method(extraction_method)
+        self.extraction_method = extraction_method
         self.dataset = dataset
         self.extraction_mode = extraction_mode
         self.output_height = output_height
@@ -100,7 +107,8 @@ class TorchBoardDataset(Dataset[TorchBoardSample]):
     def __getitem__(self, index: int) -> TorchBoardSample:
         board = self.dataset[index]
         height, width = self.resolution_for_metadata(board.metadata)
-        flat = board.extract(output_height=height, output_width=width).flatten()
+        flat = board.extract(output_height=height, output_width=width,
+                             extraction_method=self.extraction_method).flatten()
         return TorchBoardSample(
             images=rgb_cells_to_tensor(flat.images),
             visible=torch.from_numpy(flat.visible).to(torch.int64),

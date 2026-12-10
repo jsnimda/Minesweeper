@@ -9,6 +9,7 @@ import torch
 from torch import Tensor
 
 from ..dataset.loader import BoardSample, InvalidBoardExtraction
+from ..extraction import ExtractionMethod
 from ..torch_extraction import extract_cells_torch
 from .batch import PackedBoardBatch
 from .board import TorchBoardDataset
@@ -19,6 +20,7 @@ class NativeBoardSample:
     board: BoardSample
     output_height: int
     output_width: int
+    extraction_method: ExtractionMethod = "fractional"
 
     @property
     def metadata(self):
@@ -31,7 +33,7 @@ class NativeBoardDataset(TorchBoardDataset):
     def __getitem__(self, index: int) -> NativeBoardSample:
         board = self.dataset[index]
         height, width = self.resolution_for_metadata(board.metadata)
-        return NativeBoardSample(board, height, width)
+        return NativeBoardSample(board, height, width, self.extraction_method)
 
 
 @dataclass(frozen=True)
@@ -101,7 +103,8 @@ def extract_native_images(batch: NativeBoardBatch, images: Sequence[Tensor]):
     if len(images) != len(batch.boards):
         raise ValueError("Native image count differs from board count")
     return tuple(extract_cells_torch(image, b.metadata.x_edges, b.metadata.y_edges,
-                                     output_height=b.output_height, output_width=b.output_width)
+                                     output_height=b.output_height, output_width=b.output_width,
+                                     extraction_method=b.extraction_method)
                  for b, image in zip(batch.boards, images, strict=True))
 
 

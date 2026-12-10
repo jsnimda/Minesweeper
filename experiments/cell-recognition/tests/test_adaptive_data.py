@@ -93,6 +93,7 @@ def test_resolution_planning_is_metadata_only(completed_dataset, monkeypatch, ad
 @pytest.mark.parametrize('adapter', [TorchBoardDataset, NativeBoardDataset])
 @pytest.mark.parametrize('options, message', [
     ({'extraction_mode': 'invalid'}, 'extraction_mode'),
+    ({'extraction_method': 'invalid'}, 'extraction_method'),
     ({'extraction_mode': 'adaptive', 'output_height': 32}, 'fixed output dimensions'),
     ({'extraction_mode': 'adaptive', 'output_width': 12}, 'fixed output dimensions'),
     ({'output_height': 0}, 'positive integer'),
@@ -121,7 +122,8 @@ def test_adaptive_cpu_and_device_extraction_match_reference(completed_dataset, b
     assert cpu.resolution_at(1) == device.resolution_at(1) == (expected, expected)
     cpu_sample = cpu[1]
     native_sample = device[1]
-    reference = board.extract(output_height=expected, output_width=expected).flatten()
+    reference = board.extract(output_height=expected, output_width=expected,
+                              extraction_method="hybrid").flatten()
     expected_tensor = rgb_cells_to_tensor(reference.images)
     assert cpu_sample.images.shape == (30, 3, expected, expected)
     assert (native_sample.output_height, native_sample.output_width) == (expected, expected)
@@ -184,3 +186,21 @@ def test_native_adaptive_loading_defers_extraction(completed_dataset, monkeypatc
     assert calls == []
     prepare_native_batch(batch, 'cpu')
     assert calls == [(21, 21), (21, 21)]
+
+
+def test_adaptive_method_override_preserves_fractional_comparison(completed_dataset):
+    root = completed_dataset[0]
+    _rewrite_resolution(root, '000001', body=18, path='scaled', requested=13.68)
+    source = BoardDataset(root, 'train')
+    board = source[1]
+    reference = rgb_cells_to_tensor(board.extract(output_height=14, output_width=14).flatten().images)
+    cpu = TorchBoardDataset(source, extraction_mode='adaptive', extraction_method='fractional')
+    device = NativeBoardDataset(source, extraction_mode='adaptive', extraction_method='fractional')
+    assert device[1].extraction_method == 'fractional'
+    torch.testing.assert_close(cpu[1].images, reference, rtol=0, atol=0)
+    packed = prepare_native_batch(collate_native_boards([device[1]]), 'cpu')
+    torch.testing.assert_close(packed.images, reference, rtol=0, atol=1/255+1e-7)
+    hybrid = TorchBoardDataset(source, extraction_mode='adaptive')
+    assert hybrid.extraction_method == 'hybrid'
+    assert not torch.equal(hybrid[1].images, reference)
+    assert NativeBoardDataset(source)[1].extraction_method == 'fractional'

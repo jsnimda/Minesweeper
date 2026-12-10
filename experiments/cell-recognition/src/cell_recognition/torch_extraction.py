@@ -8,7 +8,7 @@ from numpy.typing import ArrayLike, NDArray
 import torch
 from torch import Tensor
 
-from .extraction import _axis_weights, _edges
+from .extraction import ExtractionMethod, _axis_weights, _centered_axis_indices, _check_method, _edges
 
 
 def _geometry(shape, x_edges, y_edges, output_height, output_width):
@@ -56,27 +56,44 @@ class TensorCellExtraction:
 
 
 def extract_cells_torch(image: Tensor, x_edges: ArrayLike, y_edges: ArrayLike, *,
-                        output_height: int = 32, output_width: int = 32) -> TensorCellExtraction:
+                        output_height: int = 32, output_width: int = 32,
+                        extraction_method: ExtractionMethod = "fractional") -> TensorCellExtraction:
     """Separable local-support PyTorch gather on CPU, CUDA or MPS.
 
     The input must already be an HWC uint8 tensor on the desired device. Axis
     weights are computed on CPU from float64 coordinates, then transferred;
     this cost is part of extraction. Pixels and masks remain on the input
     device, while source rectangles remain authoritative CPU float64 arrays.
+    Hybrid mode shares the reference centered integer crop planning and falls
+    back to filtering under the same conditions.
     """
     if (not isinstance(image, Tensor) or image.ndim != 3 or image.shape[2] != 3
             or image.dtype != torch.uint8 or not all(image.shape[:2])):
         raise ValueError("image must be a nonempty H × W × 3 uint8 RGB tensor")
     if image.device.type not in ('cpu', 'cuda', 'mps'):
         raise ValueError("image device must be CPU, CUDA, or MPS")
+    _check_method(extraction_method)
     x, y, vx, vy, valid, rectangles = _geometry(
         image.shape, x_edges, y_edges, output_height, output_width)
     device = image.device
     dtype = torch.float32 if device.type == 'mps' else torch.float64
-    result = torch.zeros((*valid.shape, output_height, output_width, 3), dtype=torch.uint8, device=device)
     valid_tensor = torch.as_tensor(valid, device=device)
     rectangles_tensor = rectangles
     rows, columns = np.flatnonzero(vy), np.flatnonzero(vx)
+    if extraction_method == "hybrid" and rows.size and columns.size:
+        xi = _centered_axis_indices(x, vx, output_width, image.shape[1])
+        yi = _centered_axis_indices(y, vy, output_height, image.shape[0])
+        if xi is not None and yi is not None:
+            xi = torch.as_tensor(xi, device=device)
+            yi = torch.as_tensor(yi, device=device)
+            cropped = image[yi[:, None, :, None], xi[None, :, None, :]]
+            if valid.all():
+                return TensorCellExtraction(cropped, valid_tensor, rectangles)
+            result = torch.zeros((*valid.shape, output_height, output_width, 3), dtype=torch.uint8, device=device)
+            result[torch.as_tensor(rows, device=device)[:, None],
+                   torch.as_tensor(columns, device=device)[None, :]] = cropped
+            return TensorCellExtraction(result, valid_tensor, rectangles)
+    result = torch.zeros((*valid.shape, output_height, output_width, 3), dtype=torch.uint8, device=device)
     if not rows.size or not columns.size:
         return TensorCellExtraction(result, valid_tensor, rectangles_tensor)
     xi, xw = _compact_axis(x, vx, output_width, image.shape[1])

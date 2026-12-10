@@ -10,7 +10,7 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
-from ..extraction import CellExtraction, extract_cells
+from ..extraction import CellExtraction, ExtractionMethod, extract_cells
 from .constants import SPLITS
 from .schema import INCOMPLETE_MARKER, validate_annotation, validate_manifest
 
@@ -67,12 +67,14 @@ class BoardSample:
     image: NDArray[np.uint8]
     metadata: BoardMetadata
 
-    def extract(self, *, output_height: int = 32, output_width: int = 32) -> "ExtractedBoard":
+    def extract(self, *, output_height: int = 32, output_width: int = 32,
+                extraction_method: ExtractionMethod = "fractional") -> "ExtractedBoard":
         """Sample the original image at the requested resolution every time."""
         metadata = self.metadata
         extraction = extract_cells(
             self.image, metadata.x_edges, metadata.y_edges,
             output_height=output_height, output_width=output_width,
+            extraction_method=extraction_method,
         )
         if not extraction.valid.all():
             invalid = int(extraction.valid.size - np.count_nonzero(extraction.valid))
