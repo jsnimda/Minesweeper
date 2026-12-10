@@ -12,7 +12,7 @@ SURFACE_LIGHTNESS_RANGES = {
     "dark": (0.00, 0.50),
 }
 
-SURFACE_COLORFULNESS_DISTRIBUTION = {
+LEGACY_SURFACE_COLORFULNESS_DISTRIBUTION = {
     "neutral": {
         "weight": 30,
         "max_chroma": {
@@ -41,6 +41,15 @@ SURFACE_COLORFULNESS_DISTRIBUTION = {
             "dark": 0.20,
         },
     },
+}
+
+# Fraction of the available sRGB chroma at the sampled lightness and hue.
+# These are proposal ranges, not hard constraints after RGB quantization.
+SURFACE_COLORFULNESS_DISTRIBUTION = {
+    "neutral": {"weight": 25, "relative_chroma": (0.0, 0.10)},
+    "subtle": {"weight": 35, "relative_chroma": (0.10, 0.35)},
+    "colorful": {"weight": 30, "relative_chroma": (0.35, 0.70)},
+    "vibrant": {"weight": 10, "relative_chroma": (0.70, 0.95)},
 }
 
 # OKLCH lightness and chroma; hue is in degrees.

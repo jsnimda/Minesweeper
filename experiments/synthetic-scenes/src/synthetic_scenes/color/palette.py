@@ -44,6 +44,9 @@ class ColorScope:
     lightness: tuple[float, float] = (0.0, 1.0)
     chroma: tuple[float, float] = (0.0, 0.4)
     hue: tuple[float, float] = (0.0, 360.0)
+    # Proposal settings only; final quantized colors still obey the absolute scope.
+    gamut_aware: bool = False
+    relative_chroma: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -139,6 +142,13 @@ def _validate(scopes, roles, constraints, budget):
         for interval, maximum in ((scope.lightness, 1), (scope.chroma, math.inf), (scope.hue, 360)):
             if len(interval) != 2 or any(not math.isfinite(v) or v < 0 or v > maximum for v in interval):
                 raise InvalidConfiguration(f"Invalid scope range: {name}")
+        if type(scope.gamut_aware) is not bool:
+            raise InvalidConfiguration(f"Invalid gamut-aware option: {name}")
+        if scope.relative_chroma is not None:
+            r = scope.relative_chroma
+            if (not scope.gamut_aware or len(r) != 2 or
+                    not all(math.isfinite(v) for v in r) or not 0 <= r[0] <= r[1] <= 1):
+                raise InvalidConfiguration(f"Invalid relative chroma: {name}")
         if scope.lightness[0] > scope.lightness[1] or scope.chroma[0] > scope.chroma[1]:
             raise InvalidConfiguration(f"Reversed scope range: {name}")
     for name, role in roles.items():
@@ -223,22 +233,38 @@ class _Pool:
     luminance: np.ndarray
 
 
+def _sample_lch(scope, rng, size):
+    """Draw proposals, preserving the legacy RNG layout for absolute scopes."""
+    lo, hi = scope.hue
+    span = (hi - lo) % 360 if (lo, hi) != (0, 360) else 360
+    lch = rng.random((size, 3))
+    lch[:, 0] = scope.lightness[0] + lch[:, 0] * (scope.lightness[1] - scope.lightness[0])
+    lch[:, 2] = (lo + lch[:, 2] * span) % 360
+    lower, upper = scope.chroma
+    if scope.gamut_aware:
+        maximum = _vector.max_srgb_chroma(lch[:, 0], lch[:, 2])
+        if scope.relative_chroma is not None:
+            rlo, rhi = scope.relative_chroma
+            lch[:, 1] = maximum * (rlo + lch[:, 1] * (rhi - rlo))
+            return lch
+        # If a custom lower bound is unattainable, retain it and let the
+        # existing gamut check reject the proposal rather than violate scope.
+        upper = np.maximum(lower, np.minimum(upper, maximum))
+    lch[:, 1] = lower + lch[:, 1] * (upper - lower)
+    return lch
+
+
 def _generate_pool(scope, rng, budget, totals):
     """Generate ordered candidates, retaining independently sampled duplicate RGBs."""
     rgb_parts, lab_parts, luminance_parts = [], [], []
     accepted = 0
     attempts = 0
-    lo, hi = scope.hue
-    span = (hi - lo) % 360 if (lo, hi) != (0, 360) else 360
     while accepted < budget.candidate_pool_size and attempts < budget.generation_attempts:
         size = min(
             budget.candidate_batch_size,
             budget.generation_attempts - attempts,
         )
-        lch = rng.random((size, 3))
-        lch[:, 0] = scope.lightness[0] + lch[:, 0] * (scope.lightness[1] - scope.lightness[0])
-        lch[:, 1] = scope.chroma[0] + lch[:, 1] * (scope.chroma[1] - scope.chroma[0])
-        lch[:, 2] = (lo + lch[:, 2] * span) % 360
+        lch = _sample_lch(scope, rng, size)
         attempts += size
         totals["generated"] += size
         linear = _vector.oklch_to_linear(lch)

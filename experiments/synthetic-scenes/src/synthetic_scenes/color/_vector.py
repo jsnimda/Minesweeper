@@ -25,6 +25,28 @@ def linear_gamut_mask(linear):
     return np.all(np.isfinite(linear) & (linear >= 0.0) & (linear <= 1.0), axis=-1)
 
 
+def max_srgb_chroma(lightness, hue):
+    """Conservative radial sRGB boundary, vectorized over valid L and H.
+
+    Return the in-gamut lower bracket (not the midpoint). The sRGB OKLCH
+    chroma extent is below 0.5; 12 bisections give ~0.000122 resolution.
+    """
+    lightness, hue = np.broadcast_arrays(np.asarray(lightness, dtype=float), np.asarray(hue, dtype=float))
+    shape = lightness.shape
+    lightness, hue = lightness.ravel(), hue.ravel()
+    angle = np.radians(hue)
+    cos, sin = np.cos(angle), np.sin(angle)
+    low = np.zeros_like(lightness)
+    high = np.full_like(lightness, 0.5)
+    for _ in range(12):
+        mid = (low + high) * 0.5
+        linear = np.stack(_oklab_to_linear_components(lightness, mid * cos, mid * sin), axis=-1)
+        valid = linear_gamut_mask(linear)
+        low = np.where(valid, mid, low)
+        high = np.where(valid, high, mid)
+    return low.reshape(shape)
+
+
 def linear_to_quantized(linear):
     # Call only on in-gamut values; do not clip out-of-gamut colors.
     encoded = np.empty_like(linear)

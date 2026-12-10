@@ -45,9 +45,9 @@ def test_defaults_and_independent_copies():
     font_policy.font_category_weights["pixel"] = 3
     assert composed_font.font.font_category_weights == {"pixel": 1}
     first.style.board_style_weights["flat"] = 0
-    first.color.surface_colorfulness_distribution["neutral"]["max_chroma"]["light"] = .01
+    first.color.surface_colorfulness_distribution["neutral"]["relative_chroma"] = (0, .01)
     assert second.style.board_style_weights["flat"] == 10
-    assert second.color.surface_colorfulness_distribution["neutral"]["max_chroma"]["light"] == .02
+    assert second.color.surface_colorfulness_distribution["neutral"]["relative_chroma"] == (0, .10)
     weights = {"classic": 1}
     policy = StylePolicy(board_style_weights=weights)
     weights["classic"] = 2

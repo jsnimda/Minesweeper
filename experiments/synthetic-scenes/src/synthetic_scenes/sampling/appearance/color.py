@@ -34,19 +34,22 @@ def build_color_scopes(*, mode, colorfulness, policy: ColorPolicy):
         raise ValueError(f"Unknown color mode: {mode}")
     if colorfulness not in policy.surface_colorfulness_distribution:
         raise ValueError(f"Unknown surface colorfulness: {colorfulness}")
-    try:
-        max_chroma = policy.surface_colorfulness_distribution[colorfulness]["max_chroma"][mode]
-    except (KeyError, TypeError) as error:
-        raise ValueError("Missing surface chroma limit") from error
+    profile = policy.surface_colorfulness_distribution[colorfulness]
+    relative = profile.get("relative_chroma")
+    gamut_aware = relative is not None or policy.gamut_aware is True
+    max_chroma = 0.4 if relative is not None else profile["max_chroma"][mode]
     return {
         "surface": ColorScope(
             lightness=tuple(policy.surface_lightness_ranges[mode]),
             chroma=(0.0, max_chroma),
+            gamut_aware=gamut_aware,
+            relative_chroma=relative,
             hue=tuple(policy.hue_range),
         ),
         "foreground": ColorScope(
             lightness=tuple(policy.foreground_lightness_range),
             chroma=tuple(policy.foreground_chroma_range),
+            gamut_aware=gamut_aware,
             hue=tuple(policy.hue_range),
         ),
     }
@@ -81,7 +84,7 @@ def build_color_constraints(*, mode, policy: ColorPolicy):
     return tuple(constraints)
 
 
-def sample_color_palette(*, rng: Random, style, mode, policy: ColorPolicy, colorfulness=None):
+def sample_color_palette(*, rng: Random, style, mode, policy: ColorPolicy, colorfulness=None, instrumentation=False):
     """Sample one policy and solve for all primary colors, propagating failures."""
     if style not in BOARD_STYLE_WEIGHTS:
         raise ValueError(f"Unknown board style: {style}")
@@ -123,6 +126,7 @@ def sample_color_palette(*, rng: Random, style, mode, policy: ColorPolicy, color
         roles=roles,
         constraints=constraints,
         budget=policy.budget,
+        instrumentation=instrumentation,
     )
     return MixedColorPalette(
         style=style,

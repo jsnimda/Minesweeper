@@ -190,7 +190,9 @@ def test_style_validation_and_default_parameters(style, monkeypatch):
     )
     assert result.style == style
     assert calls[0]["scopes"]["surface"].lightness == defaults.SURFACE_LIGHTNESS_RANGES["light"]
-    assert calls[0]["scopes"]["surface"].chroma == (0.0, 0.08)
+    assert calls[0]["scopes"]["surface"].relative_chroma == (0.10, 0.35)
+    assert calls[0]["scopes"]["surface"].gamut_aware
+    assert calls[0]["scopes"]["foreground"].gamut_aware
     assert calls[0]["scopes"]["foreground"].chroma == defaults.FOREGROUND_CHROMA_RANGE
     assert len(calls[0]["constraints"]) == 11
     assert calls[0]["constraints"][0].min_ratio == defaults.MIN_BACKGROUND_SURFACE_CONTRAST

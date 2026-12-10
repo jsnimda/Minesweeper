@@ -25,7 +25,13 @@ class ColorPolicy:
     min_digit_distance: float | None = None
     budget: SearchBudget = field(default_factory=lambda: SearchBudget(candidate_pool_size=64, candidate_batch_size=256, generation_attempts=4096, search_steps=500, pool_retries=3))
 
+    # None preserves legacy absolute proposals for old saved profiles and
+    # enables gamut-aware proposals for the new relative profiles.
+    gamut_aware: bool | None = None
+
     def __post_init__(self):
+        if self.gamut_aware is not None and type(self.gamut_aware) is not bool:
+            raise ValueError("gamut_aware must be a boolean or None")
         validate_weights(self.color_mode_weights, set(color.COLOR_MODE_WEIGHTS), "color_mode_weights")
         object.__setattr__(self, "color_mode_weights", dict(self.color_mode_weights))
         if not isinstance(self.surface_lightness_ranges, Mapping) or set(self.surface_lightness_ranges) != {"light", "dark"}:
@@ -38,12 +44,19 @@ class ColorPolicy:
         ordered += sorted(set(distribution) - set(ordered))
         distribution = {k: deepcopy(distribution[k]) for k in ordered}
         for name, item in distribution.items():
-            if not isinstance(item, Mapping) or set(item) != {"weight", "max_chroma"} or type(item["weight"]) is not int or item["weight"] < 0:
+            if (not isinstance(item, Mapping) or set(item) not in (
+                    {"weight", "max_chroma"}, {"weight", "relative_chroma"})
+                    or type(item["weight"]) is not int or item["weight"] < 0):
                 raise ValueError(f"Invalid colorfulness: {name}")
-            if not isinstance(item["max_chroma"], Mapping) or set(item["max_chroma"]) != {"light", "dark"}:
-                raise ValueError(f"Invalid chroma modes: {name}")
-            for value in item["max_chroma"].values():
-                _number(value, name, 0, math.inf)
+            if "relative_chroma" in item:
+                if self.gamut_aware is False:
+                    raise ValueError("Relative chroma requires gamut-aware sampling")
+                item["relative_chroma"] = _range(item["relative_chroma"], name, 1)
+            else:
+                if not isinstance(item["max_chroma"], Mapping) or set(item["max_chroma"]) != {"light", "dark"}:
+                    raise ValueError(f"Invalid chroma modes: {name}")
+                for value in item["max_chroma"].values():
+                    _number(value, name, 0, math.inf)
         if not sum(item["weight"] for item in distribution.values()):
             raise ValueError("Colorfulness weights must have a positive total")
         object.__setattr__(self, "surface_colorfulness_distribution", distribution)
