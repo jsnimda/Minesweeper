@@ -29,7 +29,9 @@ class NativeBoardDataset(TorchBoardDataset):
     """Load validated annotations and original RGB boards on CPU, without extraction."""
 
     def __getitem__(self, index: int) -> NativeBoardSample:
-        return NativeBoardSample(self.dataset[index], self.output_height, self.output_width)
+        board = self.dataset[index]
+        height, width = self.resolution_for_metadata(board.metadata)
+        return NativeBoardSample(board, height, width)
 
 
 @dataclass(frozen=True)

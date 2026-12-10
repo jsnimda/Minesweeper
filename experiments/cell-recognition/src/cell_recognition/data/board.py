@@ -1,6 +1,8 @@
 """Convert lazily loaded board observations to CPU tensors."""
 
 from dataclasses import dataclass
+from numbers import Integral
+from typing import Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -9,6 +11,7 @@ from torch import Tensor
 from torch.utils.data import Dataset
 
 from ..dataset.loader import BoardDataset, BoardMetadata
+from ..dataset.schema import source_input_size
 
 
 def rgb_cells_to_tensor(images: NDArray[np.uint8]) -> Tensor:
@@ -54,23 +57,50 @@ class TorchBoardSample:
 class TorchBoardDataset(Dataset[TorchBoardSample]):
     """Adapt an existing BoardDataset with one complete board per index.
 
-    Extraction defaults to 32 × 32. The C3.1 models require that resolution.
+    Fixed extraction defaults to 32 × 32 for the original models. Adaptive
+    extraction uses the rounded, clamped mean repeat pitch of each board.
+    Both modes retain the original continuous lattice and all board slots.
     """
 
     def __init__(
-        self, dataset: BoardDataset, *, output_height: int = 32, output_width: int = 32,
+        self, dataset: BoardDataset, *, output_height: int | None = None,
+        output_width: int | None = None,
+        extraction_mode: Literal["fixed", "adaptive"] = "fixed",
     ) -> None:
+        if extraction_mode not in ("fixed", "adaptive"):
+            raise ValueError("extraction_mode must be 'fixed' or 'adaptive'")
+        if extraction_mode == "adaptive":
+            if output_height is not None or output_width is not None:
+                raise ValueError("Adaptive extraction does not accept fixed output dimensions")
+        else:
+            output_height = 32 if output_height is None else output_height
+            output_width = 32 if output_width is None else output_width
+            for name, value in (("output_height", output_height), ("output_width", output_width)):
+                if isinstance(value, bool) or not isinstance(value, Integral) or value <= 0:
+                    raise ValueError(f"{name} must be a positive integer")
+            output_height, output_width = int(output_height), int(output_width)
         self.dataset = dataset
+        self.extraction_mode = extraction_mode
         self.output_height = output_height
         self.output_width = output_width
 
     def __len__(self) -> int:
         return len(self.dataset)
 
+    def resolution_for_metadata(self, metadata: BoardMetadata) -> tuple[int, int]:
+        """Return (height, width) from already validated metadata, without image I/O."""
+        if self.extraction_mode == "adaptive":
+            return source_input_size(metadata.annotation["source"])
+        return self.output_height, self.output_width
+
+    def resolution_at(self, index: int) -> tuple[int, int]:
+        """Plan extraction for one index without decoding its PNG or extracting cells."""
+        return self.resolution_for_metadata(self.dataset.load_metadata(index))
+
     def __getitem__(self, index: int) -> TorchBoardSample:
-        flat = self.dataset[index].extract(
-            output_height=self.output_height, output_width=self.output_width,
-        ).flatten()
+        board = self.dataset[index]
+        height, width = self.resolution_for_metadata(board.metadata)
+        flat = board.extract(output_height=height, output_width=width).flatten()
         return TorchBoardSample(
             images=rgb_cells_to_tensor(flat.images),
             visible=torch.from_numpy(flat.visible).to(torch.int64),
