@@ -15,10 +15,10 @@ from .evaluation_reporting import confusion_matrix, metadata_categories
 from .labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES
 
 VISIBLE_COLORS = ("#f4f4f4", "#9ecae1", "#a1d99b", "#fb9a99", "#bcbddc", "#fdae6b", "#80cdc1",
-                  "#bebada", "#bdbdbd", "#c7c7c7", "#fc9272", "#636363", "#e31a1c", "#fdbf6f", "#fdd0a2")
+                  "#bebada", "#bdbdbd", "#c7c7c7", "#fc9272", "#636363", "#e31a1c", "#fdbf6f", "#fdd0a2", "#756bb1")
 SURFACE_COLORS = ("#b3cde3", "#ccebc5")
 CONTENT_COLORS = ("#f2f2f2", "#a6cee3", "#b2df8a", "#fb9a99", "#cab2d6", "#fdbf6f", "#ffff99",
-                  "#8dd3c7", "#bebada", "#e78ac3", "#80b1d3", "#fb8072", "#b3de69", "#fccde5")
+                  "#8dd3c7", "#bebada", "#e78ac3", "#80b1d3", "#fb8072", "#b3de69", "#fccde5", "#756bb1")
 
 
 def _image_html(image, *, max_width=480, alt="image"):
@@ -31,6 +31,8 @@ def _image_html(image, *, max_width=480, alt="image"):
 
 
 def _palette_grid(title, values, valid, names, colors, *, ignored=None):
+    if len(colors) != len(names):
+        raise ValueError("Palette requires one color per class")
     rgb = np.empty((*values.shape, 3), dtype=np.uint8)
     for index, color in enumerate(colors):
         rgb[values == index] = tuple(bytes.fromhex(color[1:]))
