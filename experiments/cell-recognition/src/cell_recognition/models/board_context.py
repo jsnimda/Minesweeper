@@ -12,19 +12,23 @@ from .dual_head import DualHeadOutput
 from .encoder import CellEncoder
 
 
-def _validate_grouping(embeddings: Tensor, board_offsets: Tensor, extraction_valid: Tensor) -> list[int]:
-    if embeddings.ndim != 2 or not embeddings.is_floating_point() or embeddings.shape[1] == 0:
-        raise ValueError("Expected floating-point embeddings with shape (N, D), D > 0")
+def _validate_offsets(board_offsets: Tensor, num_cells: int) -> list[int]:
     if board_offsets.ndim != 1 or board_offsets.dtype != torch.int64 or board_offsets.numel() < 2:
         raise ValueError("Expected int64 board offsets with shape (number of boards + 1,)")
-    if extraction_valid.shape != (embeddings.shape[0],) or extraction_valid.dtype != torch.bool:
-        raise ValueError("Expected bool extraction-valid mask with shape (N,)")
     # Only the small grouping metadata is copied to CPU when supplied on an accelerator.
     offsets = board_offsets.tolist()
-    if (offsets[0] != 0 or offsets[-1] != embeddings.shape[0]
+    if (offsets[0] != 0 or offsets[-1] != num_cells
             or any(start >= end for start, end in zip(offsets, offsets[1:]))):
         raise ValueError("Board offsets must start at zero, strictly increase, and end at N")
     return offsets
+
+
+def _validate_grouping(embeddings: Tensor, board_offsets: Tensor, extraction_valid: Tensor) -> list[int]:
+    if embeddings.ndim != 2 or not embeddings.is_floating_point() or embeddings.shape[1] == 0:
+        raise ValueError("Expected floating-point embeddings with shape (N, D), D > 0")
+    if extraction_valid.shape != (embeddings.shape[0],) or extraction_valid.dtype != torch.bool:
+        raise ValueError("Expected bool extraction-valid mask with shape (N,)")
+    return _validate_offsets(board_offsets, embeddings.shape[0])
 
 
 def _board_statistics(embeddings: Tensor, offsets: list[int], extraction_valid: Tensor) -> Tensor:
