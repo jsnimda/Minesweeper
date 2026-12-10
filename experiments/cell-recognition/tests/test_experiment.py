@@ -61,7 +61,7 @@ def test_toml_defaults_and_resolved_serialization(tmp_path):
     config = load_config(TEMPLATE)
     assert Path(config.dataset_root) == TEMPLATE.parents[1] / "datasets" / "development"
     assert Path(config.run_dir) == TEMPLATE.parents[1] / "runs" / "development_independent"
-    assert (config.epochs, config.cell_budget, config.seed, config.workers) == (50, 2048, 42, 0)
+    assert (config.epochs, config.cell_budget, config.seed, config.workers) == (100, 2048, 42, 0)
     assert (config.optimizer, config.precision, config.learning_rate, config.weight_decay) == (
         "adamw", "fp32", 0.001, 0.0001,
     )
@@ -399,7 +399,7 @@ def test_board_context_config_registry_and_template(tmp_path):
     assert BOARD_CONTEXT_ARCHITECTURE == "board-context-net-v1" == config.architecture
     assert Path(config.dataset_root) == template.parents[1] / "datasets" / "development"
     assert Path(config.run_dir) == template.parents[1] / "runs" / "development_board_context"
-    assert (config.epochs, config.cell_budget, config.seed, config.workers, config.device) == (50, 2048, 42, 0, "auto")
+    assert (config.epochs, config.cell_budget, config.seed, config.workers, config.device) == (100, 2048, 42, 0, "auto")
     assert (config.optimizer, config.learning_rate, config.weight_decay, config.precision) == ("adamw", 0.001, 0.0001, "fp32")
     assert config.selection_metric == DUAL_SELECTION_METRIC
     direct = TrainingConfig(tmp_path / "dataset", tmp_path / "run", architecture=BOARD_CONTEXT_ARCHITECTURE)

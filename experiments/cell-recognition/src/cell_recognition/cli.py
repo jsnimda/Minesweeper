@@ -14,7 +14,8 @@ DATASETS_DIR = PROJECT_ROOT / "datasets"
 RUNS_DIR = PROJECT_ROOT / "runs"
 EVALUATIONS_DIR = PROJECT_ROOT / "evaluations"
 DEFAULT_MODEL = "adaptive_surface_film"
-TRAINING_EPOCHS = {"smoke": 2, "development": 50}
+TRAINING_EPOCHS = {"smoke": 2, "development": 100}
+TRAINING_PATIENCE = {"smoke": 10, "development": 20}
 
 
 def nonnegative(value):
@@ -155,7 +156,8 @@ def training_config(args):
         return replace(saved, **options)
 
     epochs = options.get("epochs", TRAINING_EPOCHS[args.preset])
-    settings = dict(epochs=epochs, cosine_t_max=epochs, scheduler="cosine", patience=10, device="auto")
+    settings = dict(epochs=epochs, cosine_t_max=epochs, scheduler="cosine",
+                    patience=TRAINING_PATIENCE[args.preset], device="auto")
     settings.update(fresh_settings, **options)
     if args.no_early_stopping:
         settings["patience"] = None

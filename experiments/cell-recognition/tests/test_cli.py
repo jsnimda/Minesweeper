@@ -19,15 +19,35 @@ def parse(*args):
     return cli.build_parser().parse_args(args)
 
 
-@pytest.mark.parametrize('preset,epochs', [('smoke', 2), ('development', 50)])
+@pytest.mark.parametrize('preset,epochs,patience', [('smoke', 2, 10), ('development', 100, 20)])
 @pytest.mark.parametrize('model', list(cli.ARCHITECTURES))
-def test_training_defaults(preset, epochs, model):
+def test_training_defaults(preset, epochs, patience, model):
     config = cli.training_config(parse('train', '--preset', preset, '--model', model))
-    assert (config.epochs, config.cosine_t_max, config.patience, config.cell_budget) == (epochs, epochs, 10, 2048)
+    assert (config.epochs, config.cosine_t_max, config.patience, config.cell_budget) == (epochs, epochs, patience, 2048)
     assert config.scheduler == 'cosine' and config.device == 'auto'
     assert config.extraction_method == ('hybrid' if model == cli.DEFAULT_MODEL else 'fractional')
     assert Path(config.run_dir) == cli.RUNS_DIR / f'{preset}_{model}_cosine'
     assert Path(config.dataset_root) == cli.DATASETS_DIR / preset
+
+
+@pytest.mark.parametrize('model', list(cli.ARCHITECTURES))
+def test_development_template_schedule_matches_cli(model):
+    from cell_recognition.config import load_config
+
+    template = load_config(cli.PROJECT_ROOT / 'configs' / f'{model}.toml')
+    config = cli.training_config(parse('train', '--preset', 'development', '--model', model))
+    for field in ('epochs', 'patience', 'scheduler', 'cosine_t_max', 'cosine_eta_min'):
+        assert getattr(template, field) == getattr(config, field)
+
+
+def test_development_schedule_overrides():
+    config = cli.training_config(parse('train', '--preset', 'development', '--epochs', '75'))
+    assert (config.epochs, config.cosine_t_max, config.patience) == (75, 75, 20)
+    config = cli.training_config(parse('train', '--preset', 'development', '--epochs', '75',
+                                       '--cosine-t-max', '90', '--patience', '12'))
+    assert (config.epochs, config.cosine_t_max, config.patience) == (75, 90, 12)
+    config = cli.training_config(parse('train', '--preset', 'development', '--no-early-stopping'))
+    assert config.patience is None
 
 
 @pytest.mark.parametrize('args', [('generate', '--workers', '0'), ('generate', '--png-compression', '10'),
@@ -89,10 +109,11 @@ def test_cli_train_resume_and_evaluate(experiment_config, tmp_path, monkeypatch,
         cli.main(args)
     with pytest.raises(SystemExit):
         cli.main(args + ['--resume', '--cell-budget', '99'])
-    cli.main(['train', '--run-name', 'cli-run', '--resume', '--epochs', '2'])
+    cli.main(['train', '--preset', 'development', '--run-name', 'cli-run', '--resume', '--epochs', '2'])
     state = read_checkpoint(last)
     assert state['epoch'] == 2 and state['config']['cosine_t_max'] == 2
     assert state['config']['extraction_method'] == 'fractional'
+    assert state['config']['patience'] is None
     eval_args = ['evaluate', '--dataset-name', root.name, '--run-name', 'cli-run', '--device', 'cpu', '--limit', '1']
     cli.main(eval_args)
     destination = cli.EVALUATIONS_DIR / f'cli-run_best_on_{root.name}_limit1_seed42'
