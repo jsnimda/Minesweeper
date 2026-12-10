@@ -1,0 +1,22 @@
+# Paths are relative to this file.
+dataset_root = "../datasets/development"
+run_dir = "../runs/development_adaptive_surface_film"
+architecture = "adaptive-surface-film-net-v1"
+input_channels = 3
+embedding_dim = 128
+output_taxonomy = "canonical-visible-v2"
+train_split = "train"
+validation_split = "val"
+extraction_method = "hybrid"
+cell_budget = 2048
+epochs = 50
+optimizer = "adamw"
+learning_rate = 0.001
+weight_decay = 0.0001
+precision = "fp32"
+seed = 42
+workers = 0
+train_shuffle = true
+validation_shuffle = false
+selection_metric = "validation_visible_nll"
+device = "auto"

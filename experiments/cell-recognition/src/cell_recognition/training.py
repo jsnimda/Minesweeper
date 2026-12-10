@@ -20,6 +20,7 @@ from .decoding import decode_visible
 from .losses import dual_head_cross_entropy
 from .models.dual_head import DualHeadOutput
 from .models.board_context import BoardContextNet
+from .models.adaptive_surface_film import AdaptiveSurfaceFiLMNet
 from .metrics import BoardMetrics, BoardResult, ClassificationMetrics, VisibleMetricsAccumulator
 
 
@@ -157,7 +158,7 @@ class DetailedPredictions:
 def _forward_batch(model: nn.Module, batch: PackedBoardBatch, device: torch.device) -> Tensor | DualHeadOutput:
     """Use complete packed boards for context models; pass no supervision to the model."""
     images = batch.images.to(device)
-    if isinstance(model, BoardContextNet):
+    if isinstance(model, (BoardContextNet, AdaptiveSurfaceFiLMNet)):
         return model(images, batch.board_offsets, batch.extraction_valid)
     return model(images)
 

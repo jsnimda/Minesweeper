@@ -114,6 +114,8 @@ def recognize_board(loaded: LoadedModel, image: np.ndarray, x_edges, y_edges) ->
     if implementation not in (REFERENCE_EXTRACTOR, TORCH_EXTRACTOR):
         raise ValueError("Unknown checkpoint extraction implementation")
     architecture = loaded.spec.architecture
+    if loaded.spec.is_adaptive:
+        raise ValueError("Adaptive model board inference is not integrated yet; use the packed-batch API")
     if architecture not in (INDEPENDENT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE, BOARD_CONTEXT_ARCHITECTURE):
         raise ValueError("Unknown model architecture")
 

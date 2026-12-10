@@ -720,3 +720,146 @@ def test_cosine_early_stopping_across_architectures(experiment_config, monkeypat
     assert state["scheduler_state"]["last_epoch"] == 2
     assert state["optimizer_state"]["param_groups"][0]["lr"] == pytest.approx(.00001)
     assert run_experiment(replace(config, epochs=4), resume=True, progress=None).completed_epochs == 2
+
+
+def _adaptive_config(base, **overrides):
+    from cell_recognition.models.architecture import ADAPTIVE_SURFACE_FILM_ARCHITECTURE
+    values = dict(dataset_root=base.dataset_root, run_dir=base.run_dir,
+                  architecture=ADAPTIVE_SURFACE_FILM_ARCHITECTURE,
+                  epochs=base.epochs, cell_budget=base.cell_budget, device='cpu')
+    return TrainingConfig(**(values | overrides))
+
+
+def test_adaptive_configuration_and_factory(experiment_config):
+    from cell_recognition.models import AdaptiveSurfaceFiLMNet, ModelSpec, create_model
+    from cell_recognition.config import DUAL_SELECTION_METRIC
+    from cell_recognition.models.architecture import ADAPTIVE_SURFACE_FILM_ARCHITECTURE
+
+    config = _adaptive_config(experiment_config, device=None)
+    assert config.device == 'auto'
+    assert config.selection_metric == DUAL_SELECTION_METRIC
+    assert config.model_spec == ModelSpec(architecture=ADAPTIVE_SURFACE_FILM_ARCHITECTURE)
+    assert config.model_spec.is_adaptive
+    assert config.model_spec.embedding_dim == 128
+    assert config.model_spec.input_height is config.model_spec.input_width is None
+    assert config.extraction_options == dict(extraction_mode='adaptive', extraction_method='hybrid',
+                                             output_height=None, output_width=None)
+    assert config.preprocessing == dict(extractor='adaptive-lattice-v1', height=None, width=None,
+                                         extraction_method='hybrid', min_size=8, max_size=32,
+                                         size_policy='rounded-mean-pitch-square-v1', source_dtype='uint8',
+                                         layout='NCHW', channel_order='RGB', tensor_dtype='float32', divisor=255)
+    assert TrainingConfig.from_dict(json.loads(json.dumps(config.to_dict()))) == config
+    assert isinstance(create_model(config.model_spec), AdaptiveSurfaceFiLMNet)
+    template = load_config(TEMPLATE.with_name('adaptive_surface_film.toml'))
+    assert template.model_spec == config.model_spec
+    assert template.extraction_options == config.extraction_options
+    assert replace(config, extraction_method='fractional').preprocessing['extraction_method'] == 'fractional'
+
+
+@pytest.mark.parametrize('overrides,diagnostic', [
+    ({'input_height': 32}, 'variable RGB'),
+    ({'input_width': 16}, 'variable RGB'),
+    ({'embedding_dim': 64}, '128-dimensional'),
+    ({'input_channels': 1}, 'variable RGB'),
+    ({'extraction_height': 32}, 'fixed extraction dimensions'),
+    ({'extraction_width': 32}, 'fixed extraction dimensions'),
+    ({'extraction_method': 'nearest'}, 'extraction_method'),
+    ({'selection_metric': 'validation_mean_loss'}, 'selection_metric'),
+])
+def test_invalid_adaptive_configuration(experiment_config, overrides, diagnostic):
+    with pytest.raises(ValueError, match=diagnostic):
+        _adaptive_config(experiment_config, **overrides)
+
+
+def test_fixed_checkpoint_legacy_extraction_settings(experiment_config):
+    config = experiment_config
+    with pytest.raises(ValueError, match='fractional extraction_method'):
+        replace(config, extraction_method='hybrid')
+    run_experiment(config, progress=None)
+    path = Path(config.run_dir) / 'last.pt'
+    state = read_checkpoint(path)
+    # Pre-CR.5c fixed checkpoints have no explicit extraction_method.
+    for key in ('config', 'best_config'):
+        state[key] = {k: v for k, v in state[key].items() if k != 'extraction_method'}
+    torch.save(state, path)
+    assert read_checkpoint(path)['preprocessing'] == config.preprocessing
+    assert isinstance(load_model_from_checkpoint(path, device='cpu').model, IndependentCellCNN)
+    resumed = run_experiment(replace(config, epochs=2), resume=True, progress=None)
+    assert resumed.resumed_from_epoch == 1
+    assert read_checkpoint(path)['config']['extraction_method'] == 'fractional'
+
+
+@pytest.mark.parametrize('method', ['hybrid', 'fractional'])
+def test_adaptive_train_checkpoint_resume(experiment_config, monkeypatch, method):
+    from cell_recognition import experiment
+    from cell_recognition.models import AdaptiveSurfaceFiLMNet
+    from cell_recognition.checkpoints import TORCH_EXTRACTOR
+    from test_adaptive_data import _rewrite_resolution
+
+    root = Path(experiment_config.dataset_root)
+    _rewrite_resolution(root, '000001', body=18, path='scaled', requested=13.68)
+    config = _adaptive_config(experiment_config, extraction_method=method, cell_budget=2048,
+                              scheduler='cosine', cosine_t_max=2)
+    calls, options = [], []
+    original = AdaptiveSurfaceFiLMNet.forward
+    original_dataset = experiment.NativeBoardDataset
+
+    class RecordingDataset(original_dataset):
+        def __init__(self, source, **kwargs):
+            options.append(kwargs)
+            super().__init__(source, **kwargs)
+
+    def record(self, images, offsets, valid):
+        calls.append((self.training, tuple(images.shape), offsets.tolist(), valid.tolist()))
+        return original(self, images, offsets, valid)
+
+    monkeypatch.setattr(experiment, 'NativeBoardDataset', RecordingDataset)
+    monkeypatch.setattr(AdaptiveSurfaceFiLMNet, 'forward', record)
+    training.seed_training(config.seed)
+    initial = AdaptiveSurfaceFiLMNet().state_dict()
+    result = run_experiment(config, progress=None)
+    assert options == [config.extraction_options] * 2
+    assert {shape[-1] for train, shape, _, _ in calls if train} == {14, 21}
+    assert sum(train for train, *_ in calls) == 2
+    for _, shape, offsets, valid in calls:
+        assert offsets == [0, shape[0]] and all(valid)
+    assert result.optimizer_updates == 2
+    assert result.history[0]['validation']['dual']['content_count'] == 30
+    for prefix in ('encoder.', 'context_projection.', 'film.', 'surface_head.', 'content_head.'):
+        assert any(not torch.equal(value, initial[key]) for key, value in result.model.state_dict().items()
+                   if key.startswith(prefix)), prefix
+
+    directory = Path(config.run_dir)
+    last = read_checkpoint(directory / 'last.pt')
+    assert last['extraction_implementation'] == TORCH_EXTRACTOR
+    assert last['preprocessing'] == config.preprocessing
+    assert last['model_config']['input_height'] is None
+    assert last['config'] == config.to_dict()
+    for name in ('last.pt', 'best.pt'):
+        loaded = load_model_from_checkpoint(directory / name, device='cpu', expected_spec=config.model_spec)
+        assert isinstance(loaded.model, AdaptiveSurfaceFiLMNet)
+        assert loaded.metadata['preprocessing'] == config.preprocessing
+        assert not loaded.model.training
+        for key, value in result.model.state_dict().items():
+            torch.testing.assert_close(loaded.model.state_dict()[key], value, rtol=0, atol=0)
+
+    other = 'fractional' if method == 'hybrid' else 'hybrid'
+    with pytest.raises(ValueError, match='Resume configuration differs: extraction_method'):
+        run_experiment(replace(config, epochs=2, extraction_method=other), resume=True, progress=None)
+    for mutation, match in [
+        ({'preprocessing': {**last['preprocessing'], 'extraction_method': other}}, 'preprocessing contract'),
+        ({'config': {k: v for k, v in last['config'].items() if k != 'extraction_method'}}, 'complete resolved'),
+        ({'model_config': {**last['model_config'], 'input_height': 32}}, 'variable RGB'),
+    ]:
+        invalid = directory / 'invalid.pt'
+        torch.save(last | mutation, invalid)
+        with pytest.raises(ValueError, match=match):
+            read_checkpoint(invalid)
+    resumed = run_experiment(replace(config, epochs=2), resume=True, progress=None)
+    continuous = run_experiment(replace(config, epochs=2, run_dir=directory.with_name('continuous')), progress=None)
+    assert resumed.resumed_from_epoch == 1
+    assert resumed.optimizer_updates == continuous.optimizer_updates == 4
+    for key, value in continuous.model.state_dict().items():
+        torch.testing.assert_close(resumed.model.state_dict()[key], value, rtol=0, atol=0)
+    for field in ('train', 'validation', 'learning_rate'):
+        assert resumed.history[-1][field] == continuous.history[-1][field]

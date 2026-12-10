@@ -8,6 +8,7 @@ import tomllib
 
 from .data.sampler import DEFAULT_CELL_BUDGET, DEFAULT_SEED
 from .models import ModelSpec
+from .models.adaptive_encoder import AdaptiveCellEncoder
 from .models.architecture import BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE
 
 _MODEL_DEFAULTS = ModelSpec()
@@ -21,14 +22,15 @@ class TrainingConfig:
     run_dir: str
     architecture: str = _MODEL_DEFAULTS.architecture
     input_channels: int = _MODEL_DEFAULTS.input_channels
-    input_height: int = _MODEL_DEFAULTS.input_height
-    input_width: int = _MODEL_DEFAULTS.input_width
-    embedding_dim: int = _MODEL_DEFAULTS.embedding_dim
+    input_height: int | None = None
+    input_width: int | None = None
+    embedding_dim: int | None = None
     output_taxonomy: str = _MODEL_DEFAULTS.output_taxonomy
     train_split: str = "train"
     validation_split: str = "val"
-    extraction_height: int = 32
-    extraction_width: int = 32
+    extraction_height: int | None = None
+    extraction_width: int | None = None
+    extraction_method: str | None = None
     cell_budget: int = DEFAULT_CELL_BUDGET
     epochs: int = 50
     patience: int | None = None
@@ -48,14 +50,32 @@ class TrainingConfig:
 
     def __post_init__(self) -> None:
         spec = self.model_spec
-        dual_architecture = self.architecture in (DUAL_HEAD_ARCHITECTURE, BOARD_CONTEXT_ARCHITECTURE)
+        for name in ("input_height", "input_width", "embedding_dim"):
+            object.__setattr__(self, name, getattr(spec, name))
+        dual_architecture = spec.is_adaptive or self.architecture in (DUAL_HEAD_ARCHITECTURE, BOARD_CONTEXT_ARCHITECTURE)
+        if self.extraction_method is None:
+            object.__setattr__(self, "extraction_method", "hybrid" if spec.is_adaptive else "fractional")
+        if spec.is_adaptive:
+            if self.extraction_height is not None or self.extraction_width is not None:
+                raise ValueError("Adaptive extraction does not accept fixed extraction dimensions")
+            if self.extraction_method not in ("hybrid", "fractional"):
+                raise ValueError("Adaptive extraction_method must be hybrid or fractional")
+        else:
+            for name in ("extraction_height", "extraction_width"):
+                if getattr(self, name) is None:
+                    object.__setattr__(self, name, 32)
+            if self.extraction_method != "fractional":
+                raise ValueError("Fixed-resolution models require fractional extraction_method")
+            if (any(type(value) is not int for value in (self.extraction_height, self.extraction_width))
+                    or (self.extraction_height, self.extraction_width) != (spec.input_height, spec.input_width)):
+                raise ValueError("Extraction resolution must match the 32×32 model input")
         selection = DUAL_SELECTION_METRIC if dual_architecture else SELECTION_METRIC
         if self.selection_metric is None:
             object.__setattr__(self, "selection_metric", selection)
         if self.device is None:
             object.__setattr__(self, "device", "auto" if dual_architecture else "cpu")
         for name, minimum in (("epochs", 1), ("workers", 0), ("cell_budget", 1), ("seed", 0),
-                              ("extraction_height", 1), ("extraction_width", 1), ("cosine_t_max", 1)):
+                              ("cosine_t_max", 1)):
             value = getattr(self, name)
             if type(value) is not int or value < minimum:
                 raise ValueError(f"{name} must be an integer >= {minimum}")
@@ -63,8 +83,6 @@ class TrainingConfig:
             raise ValueError("seed must be less than 2**32")
         if self.patience is not None and (type(self.patience) is not int or self.patience < 1):
             raise ValueError("patience must be None or a positive integer")
-        if (self.extraction_height, self.extraction_width) != (spec.input_height, spec.input_width):
-            raise ValueError("Extraction resolution must match the 32×32 model input")
         if (self.train_split, self.validation_split) != ("train", "val"):
             raise ValueError("Training and checkpoint selection require the train and val splits")
         for name, expected in (("optimizer", "adamw"), ("precision", "fp32"),
@@ -105,8 +123,18 @@ class TrainingConfig:
         return ModelSpec(**{field.name: getattr(self, field.name) for field in fields(ModelSpec)})
 
     @property
+    def extraction_mode(self) -> str:
+        return "adaptive" if self.model_spec.is_adaptive else "fixed"
+
+    @property
+    def extraction_options(self) -> dict:
+        """Resolved dataset adapter settings shared by training and evaluation."""
+        return {"extraction_mode": self.extraction_mode, "extraction_method": self.extraction_method,
+                "output_height": self.extraction_height, "output_width": self.extraction_width}
+
+    @property
     def preprocessing(self) -> dict:
-        return {
+        contract = {
             "extractor": "fractional-lattice-v1",
             "height": self.extraction_height,
             "width": self.extraction_width,
@@ -116,6 +144,11 @@ class TrainingConfig:
             "tensor_dtype": "float32",
             "divisor": 255,
         }
+        if self.model_spec.is_adaptive:
+            contract.update(extractor="adaptive-lattice-v1", extraction_method=self.extraction_method,
+                            min_size=AdaptiveCellEncoder.min_input_size, max_size=AdaptiveCellEncoder.max_input_size,
+                            size_policy="rounded-mean-pitch-square-v1")
+        return contract
 
     def to_dict(self) -> dict:
         """Return JSON-compatible settings, including absolute paths."""

@@ -303,7 +303,7 @@ def run_experiment(
         dataset_type = NativeBoardDataset if implementation == TORCH_EXTRACTOR else TorchBoardDataset
         if progress is not None:
             progress(f"Extraction implementation: {implementation}")
-        extraction = {"output_height": config.extraction_height, "output_width": config.extraction_width}
+        extraction = config.extraction_options
         loader = {"cell_budget": config.cell_budget, "seed": config.seed, "workers": config.workers}
         train = make_board_loader(dataset_type(train_source, **extraction), shuffle=config.train_shuffle, **loader)
         validation = make_board_loader(

@@ -1,7 +1,7 @@
 """Versioned state-dict checkpoints and dataset-independent inference loading."""
 
 from collections.abc import Callable
-from dataclasses import dataclass, fields
+from dataclasses import asdict, dataclass, fields
 import json
 import os
 from pathlib import Path
@@ -26,7 +26,10 @@ def _checkpoint_spec(checkpoint: dict) -> ModelSpec:
     expected_fields = {field.name for field in fields(ModelSpec)} - {"architecture"}
     if not isinstance(parameters, dict) or parameters.keys() != expected_fields:
         raise ValueError("Checkpoint requires explicit model constructor settings")
-    return ModelSpec(architecture=checkpoint.get("architecture"), **parameters)
+    spec = ModelSpec(architecture=checkpoint.get("architecture"), **parameters)
+    if {key: value for key, value in asdict(spec).items() if key != "architecture"} != parameters:
+        raise ValueError("Checkpoint requires resolved model constructor settings")
+    return spec
 
 
 def read_checkpoint(path: str | Path) -> dict:
@@ -40,12 +43,19 @@ def read_checkpoint(path: str | Path) -> dict:
         raise ValueError("Checkpoint label taxonomy differs from the canonical class ordering")
     saved = checkpoint.get("config")
     config = TrainingConfig.from_dict(saved)
-    if saved.keys() | {"patience", "scheduler", "cosine_t_max", "cosine_eta_min"} != config.to_dict().keys():
+    legacy_fields = {"patience", "scheduler", "cosine_t_max", "cosine_eta_min"}
+    if not spec.is_adaptive:
+        legacy_fields.add("extraction_method")
+    if saved.keys() | legacy_fields != config.to_dict().keys():
         raise ValueError("Checkpoint requires a complete resolved training configuration")
+    if spec.is_adaptive and saved != config.to_dict():
+        raise ValueError("Adaptive checkpoint requires fully resolved training settings")
     if config.model_spec != spec:
         raise ValueError("Checkpoint architecture differs from its resolved configuration")
     if checkpoint.get("preprocessing") != config.preprocessing:
         raise ValueError("Checkpoint extraction or preprocessing contract differs from its resolved configuration")
+    if spec.is_adaptive and "extraction_implementation" not in checkpoint:
+        raise ValueError("Adaptive checkpoint requires explicit extraction implementation")
     if checkpoint.get("extraction_implementation", REFERENCE_EXTRACTOR) not in (REFERENCE_EXTRACTOR, TORCH_EXTRACTOR):
         raise ValueError("Unknown checkpoint extraction implementation")
     if checkpoint.get("selection_metric") != config.selection_metric:
