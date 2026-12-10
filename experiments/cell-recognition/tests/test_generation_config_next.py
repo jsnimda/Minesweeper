@@ -31,6 +31,8 @@ def test_default_policy_overrides_only_requested_settings():
     assert policy.game_ui.game_zoom_weights == {1.: 1}
     assert policy.capture.resize_probability == 0
     assert policy.capture.jpeg_quality_weights == {None: 1}
+    assert policy.capture.upsampling_weights == shared.capture.upsampling_weights
+    assert policy.capture.downsampling_weights == shared.capture.downsampling_weights
 
 
 @pytest.mark.parametrize("name,counts,seed", [

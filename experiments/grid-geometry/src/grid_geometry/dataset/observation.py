@@ -4,6 +4,7 @@ import math
 
 from PIL import Image
 from synthetic_scenes.source_rejection import SourceRejected
+from synthetic_scenes.sampling.capture import resolve_downsampling
 
 from ..sampling.planning import anchor_interval, interior_interval, minimize_padding, overlap_interval
 from .positive_preprocessing import captured_geometry
@@ -84,6 +85,9 @@ def preprocess_observation(image, annotations, provenance, rng, selection, polic
     geometry = captured_geometry(annotations, provenance) if positive else None
     scale = (selection["desired_pitch"] / geometry.pitch_x if positive else
              selection["reference_pitch"] / selection["reference_cell_size"])
+    method = resolve_downsampling(rng, method, scale=scale,
+                                  downsampling_weights=provenance.get("observation_downsampling_weights"))
+    provenance["observation_interpolation"] = method.name
     crop_width = INPUT_SIZE[0] / scale
     crop_height = INPUT_SIZE[1] / scale
     known_source = _known_bounds(image, scale, method)

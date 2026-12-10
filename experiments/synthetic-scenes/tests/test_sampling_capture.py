@@ -16,7 +16,7 @@ def test_defaults_reproducibility_and_augmentation():
     result = sample_capture(Random(42), policy=policy)
     assert result == sample_capture(Random(42), policy=policy)
     assert defaults.RESIZE_RANGE[0] <= result["parameters"]["resize_factor"] <= defaults.RESIZE_RANGE[1]
-    assert result["metadata"]["resampling"] in defaults.RESAMPLING_WEIGHTS
+    assert result["metadata"]["resampling"] in defaults.UPSAMPLING_WEIGHTS
     assert result["parameters"]["resampling"] == Image.Resampling[result["metadata"]["resampling"]]
     json.dumps(result["metadata"])
     image = Image.new("RGB", (20, 20))
@@ -75,11 +75,14 @@ def test_default_capture_distribution():
     policy = CapturePolicy()
     assert policy.resize_probability == .5
     assert policy.resize_range == (.65, 1.25)
-    assert policy.resampling_weights == {"LANCZOS": 60, "BICUBIC": 25, "BILINEAR": 10, "NEAREST": 5}
+    assert policy.upsampling_weights == {"BILINEAR": 40, "BICUBIC": 30, "LANCZOS": 20, "NEAREST": 10}
+    assert policy.resampling_weights is None
+    assert "resampling_weights" not in policy.to_dict()
+    assert policy.downsampling_weights == {"BILINEAR": 40, "BICUBIC": 40, "LANCZOS": 20, "NEAREST": 0}
     assert policy.jpeg_quality_weights == {None: 70, 85: 10, 95: 20}
     assert policy.blur_weights == {0.: 100}
     assert policy.brightness_range == policy.contrast_range == (1., 1.)
-    assert CapturePolicy().resampling_weights is not policy.resampling_weights
+    assert CapturePolicy().upsampling_weights is not policy.upsampling_weights
 
 
 @pytest.mark.parametrize("probability,draw,expected", [
@@ -117,3 +120,51 @@ def test_custom_resampling_weights(method):
     result = sample_capture(Random(1), policy=policy)
     assert result["parameters"]["resampling"] == Image.Resampling[method]
     assert result["metadata"]["resampling"] == method
+
+
+@pytest.mark.parametrize("factor", [.5, 1., 2.])
+def test_directional_weights(factor):
+    policy = CapturePolicy(resize_probability=1, resize_range=(factor, factor),
+                           upsampling_weights={"NEAREST": 1}, downsampling_weights={"BILINEAR": 1})
+    assert CapturePolicy.from_dict(json.loads(json.dumps(policy.to_dict()))) == policy
+    result = sample_capture(Random(4), policy=policy)
+    assert result["metadata"]["resampling"] == ("BILINEAR" if factor < 1 else "NEAREST")
+
+
+def test_legacy_snapshot_retains_undirected_policy_and_serialization():
+    policy = CapturePolicy(resize_probability=1, resize_range=(.5, .5), resampling_weights={"NEAREST": 1})
+    data = policy.to_dict()
+    assert "downsampling_weights" not in data
+    assert "upsampling_weights" not in data
+    restored = CapturePolicy.from_dict(data)
+    assert restored.to_dict() == data
+    assert sample_capture(Random(4), policy=restored)["metadata"]["resampling"] == "NEAREST"
+
+
+def test_directional_policy_rejects_nearest_downsampling():
+    with pytest.raises(ValueError, match="Nearest"):
+        CapturePolicy(downsampling_weights={"NEAREST": 1})
+
+
+def test_deferred_resize_selects_only_when_downsampling():
+    from synthetic_scenes.sampling.capture import resolve_downsampling
+    initial = Image.Resampling.NEAREST
+    for scale in (.5, 1., 2.):
+        method = resolve_downsampling(Random(4), initial, scale=scale, downsampling_weights={"LANCZOS": 1})
+        assert method == (Image.Resampling.LANCZOS if scale < 1 else initial)
+        assert resolve_downsampling(Random(4), initial, scale=scale, downsampling_weights=None) == initial
+
+
+@pytest.mark.parametrize("directional", [{"upsampling_weights": {"NEAREST": 1}},
+                                             {"downsampling_weights": {"BILINEAR": 1}}])
+def test_mixed_legacy_and_directional_weights_rejected(directional):
+    with pytest.raises(ValueError, match="Legacy"):
+        CapturePolicy(resampling_weights={"NEAREST": 1}, **directional)
+
+
+@pytest.mark.parametrize("missing", ["upsampling_weights", "downsampling_weights"])
+def test_incomplete_directional_snapshot_rejected(missing):
+    data = CapturePolicy().to_dict()
+    del data[missing]
+    with pytest.raises(ValueError, match=missing):
+        CapturePolicy.from_dict(data)

@@ -27,8 +27,7 @@ def default_sampling_policy() -> SamplingPolicy:
                               "extra_large": {"weight": 2, "range": (49, 64)}},
                           cell_size_weights_by_longest_dimension=None, min_effective_cell_size=None),
         game_ui=GameUIPolicy(game_zoom_weights={1.: 1}),
-        capture=CapturePolicy(resize_probability=0., jpeg_quality_weights={None: 1},
-                              resampling_weights={"BILINEAR": 40, "BICUBIC": 30, "LANCZOS": 20, "NEAREST": 10}),
+        capture=CapturePolicy(resize_probability=0., jpeg_quality_weights={None: 1}),
         gameplay=GameplayPolicy(
             generation_mode="balanced",
             progress_category_weights={"hidden": 0, "early": 10, "mid": 35, "late": 15, "finished": 40},

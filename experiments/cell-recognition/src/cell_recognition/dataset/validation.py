@@ -111,7 +111,7 @@ def _compare_generation_report(root, report, manifest, overall, split_stats, com
 
     revision = recorded.get('statistics_revision', 1)
     result['statistics_revision'] = revision
-    if type(revision) is not int or revision not in (1, STATISTICS_REVISION):
+    if type(revision) is not int or revision not in (1, 2, STATISTICS_REVISION):
         error('unsupported statistics revision')
     legacy = type(revision) is int and revision == 1
 
@@ -132,7 +132,7 @@ def _compare_generation_report(root, report, manifest, overall, split_stats, com
             for key, value in (('exported_boards', exported),
                                ('attempts', stats.attempts), ('rejections', stats.attempts - exported)):
                 compare(('splits', split, key), value)
-            compare(('splits', split, 'statistics'), stats.summary(extraction_requested=False, legacy=legacy))
+            compare(('splits', split, 'statistics'), stats.summary(extraction_requested=False, legacy=legacy, legacy_capture=revision == 2))
         for key in totals:
             value = entry.get(key)
             if type(value) is not int or value < 0:
@@ -163,7 +163,7 @@ def _compare_generation_report(root, report, manifest, overall, split_stats, com
             or not math.isclose(rate, totals['exported_boards'] / duration if duration else 0., rel_tol=1e-9)):
         error('invalid overall timing')
     if len(complete_annotations) == len(SPLITS):
-        compare(('statistics',), overall.summary(extraction_requested=False, legacy=legacy))
+        compare(('statistics',), overall.summary(extraction_requested=False, legacy=legacy, legacy_capture=revision == 2))
         boards = totals['exported_boards']
         for kind, plural in (('board', 'boards'), ('game_state', 'game_states')):
             unique = report['identities'][kind]['unique']

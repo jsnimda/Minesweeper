@@ -38,6 +38,7 @@ def _generate_one(task, *, config):
     attempts = AttemptCounters()
     last_error = None
     for attempt in range(config.max_attempts):
+        provenance = {}
         attempt_seed = sample_attempt_seed(config.seed, split, index, attempt, 'scene')
         rng = random.Random(attempt_seed)
         fields = {
@@ -54,7 +55,8 @@ def _generate_one(task, *, config):
             fields["objective_source_mode"] = f"{objective}|{provenance['scene_mode']}"
             capture = provenance.get("capture_parameters", {})
             method = capture.get("resampling")
-            fields["interpolation"] = getattr(method, "name", None)
+            fields["interpolation"] = (getattr(method, "name", None)
+                                       if provenance.get("observation_downsampling_weights") is None else None)
             native_boards = provenance['native_annotations']['boards']
             games = [w['content'] for w in provenance['fitted_scene']['windows'] if w['type'] == 'minesweeper']
             requested_games = [w['content'] for w in provenance['requested_scene']['windows'] if w['type'] == 'minesweeper']
@@ -72,13 +74,14 @@ def _generate_one(task, *, config):
             fields["source_mode"] = getattr(exc, "scene_mode", fields["source_mode"])
             if fields["source_mode"] is not None:
                 fields["objective_source_mode"] = f"{objective}|{fields['source_mode']}"
-            fields["interpolation"] = getattr(exc, "interpolation", fields["interpolation"])
+            fields["interpolation"] = getattr(exc, "interpolation", provenance.get("observation_interpolation", fields["interpolation"]))
             if hasattr(exc, "sampled_games"):
                 boards = [board_factors(game) for game in exc.sampled_games]
             reason = exc.reason
             retries[reason] += 1
             attempts.observe(fields, boards, 'rejected', reason)
             continue
+        fields['interpolation'] = preprocessing['interpolation']
         attempts.observe(fields, boards, 'accepted')
         attempts.finish_sample(attempt + 1, {
             "objective_type": objective,

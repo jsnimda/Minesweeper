@@ -157,3 +157,14 @@ def test_nearest_samples_mapped_pixel_centers(crop):
             source_x = int(crop[0] + (x + 0.5) / scales[0])
             source_y = int(crop[1] + (y + 0.5) / scales[1])
             assert output.getpixel((x, y)) == (source_x, source_y, 0)
+
+
+@pytest.mark.parametrize("pitch", [10., 20., 30.])
+def test_directional_observation_uses_actual_scale(pitch):
+    image = Image.new("RGB", (900, 900), "white")
+    provenance = {"capture_parameters": {"resampling": Image.Resampling.NEAREST},
+                  "observation_downsampling_weights": {"BICUBIC": 1}}
+    selection = {"objective": "negative", "reference_pitch": pitch, "reference_cell_size": 20}
+    _, _, metadata = preprocess_observation(image, {"boards": []}, provenance, random.Random(7), selection, ObservationPolicy())
+    expected = "BICUBIC" if pitch < 20 else "NEAREST"
+    assert metadata["interpolation"] == provenance["observation_interpolation"] == expected

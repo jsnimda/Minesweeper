@@ -9,7 +9,7 @@ from .loader import BoardMetadata
 from .schema import source_input_size, source_pitch
 
 
-STATISTICS_REVISION = 2
+STATISTICS_REVISION = 3
 # Stable report bands, independent of the configurable requested sampling weights.
 _PITCH_EDGES = (8, 10, 12, 16, 24, 32, 48, 64)
 PITCH_BIN_LABELS = ("<8", *[f"[{lo},{hi})" for lo, hi in zip(_PITCH_EDGES[:-1], _PITCH_EDGES[1:])], ">=64")
@@ -127,7 +127,7 @@ def _coverage_fields(metadata, pitch_x, pitch_y, all_hidden):
         "generation_mode": provenance["generation_mode"],
         "gameplay_state": sampling["gameplay_category"] if status == "active" else status,
         "capture_resampling": (provenance["capture_transform"]["resampling"]
-                               if pitch["path"] == "scaled" else "not applied"),
+                               if tuple(provenance["capture_transform"]["actual_scale"]) != (1., 1.) else "not applied"),
         "color_mode": color_mode,
         "colorfulness": recorded_category("colorfulness"),
         "palette_relationship": relationship,
@@ -147,6 +147,8 @@ class DatasetStatistics:
         self.accepted = defaultdict(Counter)
         self.extra_accepted = defaultdict(Counter)
         self.cell_distributions = defaultdict(Counter)
+        self.legacy_capture_boards = Counter()
+        self.legacy_capture_cells = Counter()
         self.pitch = Counter()
         self.cell_pitch = Counter()
         self.context = Counter(dict.fromkeys(
@@ -179,6 +181,10 @@ class DatasetStatistics:
         self.pitch[pitch_key] += 1
         self.cell_pitch[pitch_key] += cell_count
         extra = _coverage_fields(metadata, pitch_x, pitch_y, visible["hidden"] == cell_count)
+        legacy_method = (metadata.provenance["capture_transform"]["resampling"]
+                         if extra["pitch_path"] == "scaled" else "not applied")
+        self.legacy_capture_boards[legacy_method] += 1
+        self.legacy_capture_cells[legacy_method] += cell_count
         for name, value in extra.items():
             self.extra_accepted[name][value] += 1
         for name, value in (fields | extra).items():
@@ -223,17 +229,22 @@ class DatasetStatistics:
             "surface_ignored": self.visible.cells - self.surface_valid,
         }
 
-    def summary(self, *, extraction_requested, legacy=False):
-        """Revision 1 projection is used only to verify pre-existing reports."""
+    def summary(self, *, extraction_requested, legacy=False, legacy_capture=False):
+        """Revision 1/2 projections are used only to verify pre-existing reports."""
         boards, cells = self.visible.boards, self.visible.cells
+        board_distributions = self.accepted_distributions(legacy=legacy)
+        cell_distributions = {name: dict(counts) for name, counts in self.cell_distributions.items()}
+        if legacy_capture and not legacy and boards:
+            board_distributions["capture_resampling"] = dict(self.legacy_capture_boards)
+            cell_distributions["capture_resampling"] = dict(self.legacy_capture_cells)
         return {
             "boards": boards,
             "cells": cells,
             "cells_per_board": {"min": self.min_cells, "max": self.max_cells,
                                 "mean": cells / boards if boards else None},
-            "board_distributions": self.accepted_distributions(legacy=legacy),
+            "board_distributions": board_distributions,
             **({} if legacy else {
-                "cell_distributions": {name: dict(counts) for name, counts in self.cell_distributions.items()},
+                "cell_distributions": cell_distributions,
                 "realized_pitch_xy_px_rounded_6dp_cell_counts": dict(self.cell_pitch),
             }),
             "realized_pitch_xy_px_rounded_6dp": dict(self.pitch),

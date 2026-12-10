@@ -187,3 +187,11 @@ def test_confusion_html_marks_unavailable_rows(saved):
     _, report = saved
     html = show_confusion(SimpleNamespace(reports={"test": report}), "test", normalized=True)
     assert "True / predicted" in html and "—" in html
+
+
+def test_capture_category_counts_noop_as_not_applied():
+    metadata = _metadata("noop")
+    metadata.provenance["capture_transform"]["actual_scale"] = [1., 1.]
+    assert metadata_categories(metadata)["capture_resampling"] == "not applied"
+    metadata.provenance["capture_transform"]["actual_scale"] = [.99, 1.]
+    assert metadata_categories(metadata)["capture_resampling"] == "LANCZOS"

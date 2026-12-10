@@ -127,7 +127,7 @@ def test_shared_policy_defaults_and_board_count_invariant():
     assert positive.board.cell_size_weights_by_longest_dimension is None
     assert positive.game_ui.game_zoom_weights == dict([(1.0, 1)])
     assert positive.capture.resize_probability == 0.0
-    assert positive.capture.resampling_weights == shared.capture.resampling_weights
+    assert positive.capture.upsampling_weights == shared.capture.upsampling_weights
     assert positive.desktop.resolution_category_weights == {
         "retro": 10,
         "low_res": 25,
@@ -149,7 +149,7 @@ def test_incompatible_capture_settings_are_rejected():
     resized = replace(policy, capture=replace(policy.capture, resize_probability=0.1))
     with pytest.raises(ValueError, match="resize_probability"):
         GeometrySamplingConfig(policy=resized)
-    unsupported = replace(policy, capture=replace(policy.capture, resampling_weights={
+    unsupported = replace(policy, capture=replace(policy.capture, upsampling_weights={
         "BOX": 1,
     }))
     with pytest.raises(ValueError, match="resampling"):

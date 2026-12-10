@@ -30,6 +30,7 @@ def test_coverage_uses_actual_pitch_and_separate_board_cell_denominators(complet
     second['provenance']['sampling']['games'][0]['appearance'].update(color_mode='light', colorfulness='vibrant')
     second['provenance']['generation_mode'] = 'normal'
     second['provenance']['pitch_sampling']['path'] = 'native'
+    second['provenance']['capture_transform']['actual_scale'] = [1., 1.]
     stats = DatasetStatistics()
     for record in (first, second):
         stats.observe(_metadata(record))
@@ -84,3 +85,16 @@ def test_optional_palette_categories_do_not_break_metadata_accounting(records):
     result = stats.summary(extraction_requested=False)
     for field in ('color_mode', 'colorfulness', 'palette_relationship'):
         assert result['board_distributions'][field] == {'unavailable': 1}
+
+
+def test_scaled_noop_preserves_old_report_projection(records):
+    _, annotation = records
+    annotation = deepcopy(annotation)
+    annotation['provenance']['pitch_sampling']['path'] = 'scaled'
+    annotation['provenance']['capture_transform']['actual_scale'] = [1., 1.]
+    stats = DatasetStatistics()
+    stats.observe(_metadata(annotation))
+    assert stats.summary(extraction_requested=False)['board_distributions']['capture_resampling'] == {'not applied': 1}
+    legacy = stats.summary(extraction_requested=False, legacy_capture=True)
+    assert legacy['board_distributions']['capture_resampling'] == {'LANCZOS': 1}
+    assert legacy['cell_distributions']['capture_resampling'] == {'LANCZOS': 81}

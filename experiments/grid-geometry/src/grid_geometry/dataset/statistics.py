@@ -40,8 +40,12 @@ def configured_distributions(metadata):
             "cell_size_distribution": deepcopy(positive["board"]["cell_size_distribution"]),
         },
         "interpolation_weights": {
-            "positive": deepcopy(positive["capture"]["resampling_weights"]),
-            "negative": deepcopy(negative["capture"]["resampling_weights"]),
+            key: deepcopy(item["capture"][field])
+            for name, item in (("positive", positive), ("negative", negative))
+            for field, key in (("resampling_weights", name),
+                               ("upsampling_weights", name + "_upsampling"),
+                               ("downsampling_weights", name + "_downsampling"))
+            if field in item["capture"]
         },
     }
 

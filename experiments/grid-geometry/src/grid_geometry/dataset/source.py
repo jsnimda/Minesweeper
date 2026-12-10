@@ -94,14 +94,16 @@ def generate_source(rng, *, split, config, objective):
     except SourceRejected as exc:
         exc.scene_mode = mode
         exc.sampled_games = sampled_games
-        exc.interpolation = sampled["capture"]["resampling"].name
+        exc.interpolation = (sampled["capture"]["resampling"].name
+                             if policy.capture.downsampling_weights is None else None)
         raise
     try:
         image, resolved, annotations = render_prepared(prepared, details=("scene",))
     except SourceRejected as exc:
         exc.scene_mode = mode
         exc.sampled_games = sampled_games
-        exc.interpolation = sampled["capture"]["resampling"].name
+        exc.interpolation = (sampled["capture"]["resampling"].name
+                             if policy.capture.downsampling_weights is None else None)
         raise
     native_size = image.size
     native_annotations = deepcopy(annotations)
@@ -109,7 +111,9 @@ def generate_source(rng, *, split, config, objective):
     provenance = {'objective': objective, 'split': split, 'scene_mode': mode,
                   'requested_scene': requested, 'fitted_scene': deepcopy(request),
                   'resolved_scene': resolved, 'sampling': sampled['metadata'],
-                  'capture_parameters': sampled['capture'], 'native_size': native_size,
+                  'capture_parameters': sampled['capture'],
+                  'observation_downsampling_weights': policy.capture.downsampling_weights,
+                  'native_size': native_size,
                   'captured_size': image.size, 'native_annotations': native_annotations,
                   'capture_transform': deepcopy(annotations['augmentations'][-1]),
                   'board_ids': [board['board_id'] for board in annotations['boards']]}
@@ -121,6 +125,7 @@ def generate_source(rng, *, split, config, objective):
         except SourceRejected as exc:
             exc.scene_mode = mode
             exc.sampled_games = sampled_games
-            exc.interpolation = sampled["capture"]["resampling"].name
+            exc.interpolation = (sampled["capture"]["resampling"].name
+                             if policy.capture.downsampling_weights is None else None)
             raise
     return image, annotations, provenance

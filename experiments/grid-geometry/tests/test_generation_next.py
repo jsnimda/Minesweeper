@@ -30,7 +30,7 @@ def fake_source(rng, *, split, config, objective):
                   'native_size': (440, 440), 'captured_size': (440, 440), 'capture_transform': {'actual_scale': (1, 1)},
                   'sampling': {'games': [{'gameplay_category': 'new'}]}, 'fitted_scene': scene,
                   'requested_scene': deepcopy(scene), 'resolved_scene': {},
-                  'capture_parameters': {'resampling': Image.Resampling.NEAREST}}
+                  'capture_parameters': {'resampling': Image.Resampling.BILINEAR}}
     return Image.new('RGB', (440, 440)), {'boards': [board]}, provenance
 
 
@@ -195,7 +195,7 @@ def test_negative_export_and_validation(monkeypatch, tmp_path, objective):
         provenance = {'scene_mode': 'desktop', 'native_annotations': {'boards': []}, 'board_ids': [],
                       'native_size': (200, 200), 'captured_size': (200, 200), 'capture_transform': {'actual_scale': (1, 1)},
                       'sampling': {'games': []}, 'fitted_scene': scene, 'requested_scene': scene, 'resolved_scene': {},
-                      'designated_application': app, 'capture_parameters': {'resampling': Image.Resampling.NEAREST}}
+                      'designated_application': app, 'capture_parameters': {'resampling': Image.Resampling.BILINEAR}}
         return Image.new('RGB', (200, 200)), {'boards': []}, provenance
     monkeypatch.setattr(generator, 'generate_source', fake_negative_source)
     monkeypatch.setattr(generator, 'select_observation', lambda rng, policy: {

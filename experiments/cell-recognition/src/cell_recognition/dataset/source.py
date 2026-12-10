@@ -13,6 +13,7 @@ from synthetic_scenes.preparation import prepare_scene, render_prepared
 from synthetic_scenes.source_rejection import SourceRejected
 from synthetic_scenes.generation import sample_attempt_seed
 from synthetic_scenes.sampling.scene import sample_scene
+from synthetic_scenes.sampling.capture import resolve_downsampling
 
 from .generation_config import GenerationConfig
 from .constants import SPLITS
@@ -132,6 +133,11 @@ def generate_source(*, split, index, attempt, config):
     image, annotations = pad_grid(image, annotations, background=background)
     sampled['capture']['resize_factor'] = factor
     sampled['metadata']['capture']['resize_factor'] = factor
+    method = resolve_downsampling(rng, sampled['capture']['resampling'],
+                                  scale=min(after / before for before, after in zip(size, captured_size, strict=True)),
+                                  downsampling_weights=config.sampling.capture.downsampling_weights)
+    sampled['capture']['resampling'] = method
+    sampled['metadata']['capture']['resampling'] = method.name
     image, annotations = augment_scene(image, annotations, **sampled['capture'])
     if image.mode != 'RGB' or not within_image_budget(image.size, budget):
         raise SourceRejected('Invalid captured RGB image or source budget', reason='source_budget')

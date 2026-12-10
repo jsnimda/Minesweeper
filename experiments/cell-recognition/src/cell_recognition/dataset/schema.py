@@ -367,8 +367,20 @@ class SavedGenerationConfig:
             _validate_gameplay_policy(gameplay, 'balanced')
             _validate_gameplay_policy(data['normal_gameplay'], 'normal')
             for name in ('resize_range', 'brightness_range', 'contrast_range', 'blur_weights',
-                         'jpeg_quality_weights', 'resampling_weights', 'resize_probability'):
+                         'jpeg_quality_weights', 'resize_probability'):
                 capture[name]
+            if 'resampling_weights' in capture:
+                if 'upsampling_weights' in capture or 'downsampling_weights' in capture:
+                    raise ValueError('Mixed legacy and directional capture weights')
+            else:
+                capture['upsampling_weights']
+                weights = capture['downsampling_weights']
+                if (not isinstance(weights, dict) or not weights
+                        or any(k not in ('BILINEAR', 'BICUBIC', 'LANCZOS', 'BOX', 'HAMMING', 'NEAREST')
+                               or type(v) not in (int, float) or not math.isfinite(v) or v < 0
+                               for k, v in weights.items())
+                        or not 0 < sum(weights.values()) < math.inf or weights.get('NEAREST', 0) > 0):
+                    raise ValueError('Invalid saved downsampling weights')
             probability = capture['resize_probability']
             _number(probability, 'resize_probability')
             if not 0 <= probability <= 1:
@@ -706,7 +718,10 @@ def _matches_policy(p, source, policy, game, before):
     for field, weights in (('blur', 'blur_weights'), ('jpeg_quality', 'jpeg_quality_weights')):
         if not any(value == capture[field] and weight > 0 for value, weight in cp[weights]):
             raise ValueError(f'{field} disabled by policy')
-    _enabled(cp['resampling_weights'], capture['resampling'], 'resampling')
+    weights = cp['upsampling_weights'] if 'upsampling_weights' in cp else cp['resampling_weights']
+    if min(capture['actual_scale']) < 1:
+        weights = cp.get('downsampling_weights', weights)
+    _enabled(weights, capture['resampling'], 'resampling')
     sampled_capture = sampling['capture']
     if any(sampled_capture[name] != capture[name] for name in ('resize_factor', 'brightness', 'contrast', 'blur', 'jpeg_quality', 'resampling')):
         raise ValueError('capture sampling disagrees with transform')

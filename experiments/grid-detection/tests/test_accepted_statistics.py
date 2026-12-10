@@ -37,6 +37,7 @@ def test_multiboard_normalized_geometry_and_split_aggregation():
     assert overall['categorical']['source_desktops_application_type']['counts']['browser'] == 4
     assert overall['categorical']['source_desktops_show_dock']['counts']['false'] == 2
     assert overall['categorical']['augmentation_state']['counts'] == {'disabled': 2, 'enabled': 1}
+    assert overall['categorical']['augmentation_resampling']['counts'] == {'not applied': 1}
     appearance = {(g['phase'], g['unit']): g for g in overall['appearance']['groups']}
     assert appearance['requested', 'board']['observations'] == 3
     assert appearance['resolved', 'board']['fields']['font_family'] == {'Resolved': 3}

@@ -124,12 +124,12 @@ def test_configured_distributions_use_serialized_effective_policies():
     }
     metadata = deepcopy(metadata)
     metadata["sampling"]["observation"]["negative_probability"] = 0.4
-    metadata["effective_positive_policy"]["capture"]["resampling_weights"] = {
+    metadata["effective_positive_policy"]["capture"]["upsampling_weights"] = {
         "NEAREST": 1,
     }
     result = configured_distributions(metadata)
     assert result["objective_probabilities"]["negative"] == pytest.approx(0.2)
-    assert result["interpolation_weights"]["positive"] == {
+    assert result["interpolation_weights"]["positive_upsampling"] == {
         "NEAREST": 1,
     }
     assert sum(result["objective_probabilities"].values()) == pytest.approx(1.0)

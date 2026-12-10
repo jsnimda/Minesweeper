@@ -368,7 +368,7 @@ def test_legacy_report_is_validated_and_enriched_without_rewriting(completed_dat
     root = completed_dataset[0]
     path = root / "generation_report.json"
     saved = _read(path)
-    assert saved.pop("statistics_revision") == 2
+    assert saved.pop("statistics_revision") == 3
     for stats in [saved["statistics"], *(entry["statistics"] for entry in saved["splits"].values())]:
         _revision_one_statistics(stats)
     _write(path, saved)
@@ -382,7 +382,7 @@ def test_legacy_report_is_validated_and_enriched_without_rewriting(completed_dat
     assert not validate_dataset(root, level="metadata")["valid"]
 
 
-@pytest.mark.parametrize("revision", [None, True, 3, "2"])
+@pytest.mark.parametrize("revision", [None, True, 4, "2"])
 def test_invalid_statistics_revision_is_rejected(completed_dataset, revision):
     root = completed_dataset[0]
     path = root / "generation_report.json"

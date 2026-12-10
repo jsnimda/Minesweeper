@@ -81,7 +81,10 @@ class AcceptedStatistics:
         if enabled is not None: summary.cat('augmentation_state', 'enabled' if enabled else 'disabled')
         if augmentation is not None:
             for field in ('blur', 'resampling'):
-                summary.cat('augmentation_' + field, augmentation.get(field))
+                value = augmentation.get(field)
+                if field == 'resampling' and tuple(augmentation.get('actual_scale', ())) == (1., 1.):
+                    value = 'not applied'
+                summary.cat('augmentation_' + field, value)
             summary.cat('augmentation_jpeg_quality', augmentation.get('jpeg_quality') if augmentation.get('jpeg_quality') is not None else 'none')
             for field, kind in (('resize_factor', 'scale'), ('brightness', 'photometric'), ('contrast', 'photometric')):
                 summary.num('augmentation_' + field, augmentation.get(field), kind)

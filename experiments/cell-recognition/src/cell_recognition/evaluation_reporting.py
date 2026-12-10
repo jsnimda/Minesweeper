@@ -163,7 +163,9 @@ def metadata_categories(metadata):
     mode = appearance["appearance_mode"]
     categories["color_mode"] = appearance.get("color_mode") or ("not applicable" if mode == "default" else "unavailable")
     categories["colorfulness"] = appearance.get("colorfulness") or ("not applicable" if mode == "default" else "unavailable")
-    categories["capture_resampling"] = provenance["capture_transform"].get("resampling") or "unavailable"
+    capture = provenance["capture_transform"]
+    categories["capture_resampling"] = ("not applied" if tuple(capture.get("actual_scale", ())) == (1., 1.)
+                                        else capture.get("resampling") or "unavailable")
     return categories
 
 

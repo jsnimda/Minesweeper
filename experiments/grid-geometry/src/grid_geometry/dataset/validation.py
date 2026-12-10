@@ -40,7 +40,19 @@ def validate_saved_dataset(root):
     if capture["resize_probability"] != 0.0:
         raise ValueError("geometry generation requires capture resize_probability=0.0")
     supported = {"NEAREST", "BILINEAR", "BICUBIC", "LANCZOS"}
-    if any(weight > 0 and method not in supported for method, weight in capture["resampling_weights"].items()):
+    if "resampling_weights" in capture:
+        if "upsampling_weights" in capture or "downsampling_weights" in capture:
+            raise ValueError("mixed legacy and directional capture weights")
+        upsampling = capture["resampling_weights"]
+    else:
+        upsampling = capture["upsampling_weights"]
+        weights = capture["downsampling_weights"]
+        if (not isinstance(weights, dict) or not weights
+                or any(k not in supported or type(v) not in (int, float) or not math.isfinite(v) or v < 0
+                       for k, v in weights.items())
+                or not 0 < sum(weights.values()) < math.inf or weights.get("NEAREST", 0) > 0):
+            raise ValueError("invalid geometry downsampling weights")
+    if any(weight > 0 and method not in supported for method, weight in upsampling.items()):
         raise ValueError("unsupported geometry observation resampling")
     for name, count in (("effective_positive_policy", 1), ("effective_negative_policy", 0)):
         expected = deepcopy(policy)
@@ -213,6 +225,11 @@ def _validate_record(record, config):
             raise ValueError("crop transform disagrees with scale")
     if preprocessing.get("interpolation") not in ("NEAREST", "BILINEAR", "BICUBIC", "LANCZOS"):
         raise ValueError("invalid interpolation")
+    capture_policy = config["sampling"]["policy"]["capture"]
+    if "downsampling_weights" in capture_policy:
+        weights = capture_policy["downsampling_weights" if nominal < 1 else "upsampling_weights"]
+        if weights.get(preprocessing["interpolation"], 0) <= 0:
+            raise ValueError("interpolation disabled by directional capture policy")
     radii = {
         "NEAREST": 0.0,
         "BILINEAR": 1.0,
