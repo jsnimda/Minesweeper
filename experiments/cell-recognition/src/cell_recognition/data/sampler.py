@@ -19,12 +19,14 @@ class CellBudgetBatchSampler(Sampler[list[int]]):
     """Greedily pack whole boards under a soft cell budget.
 
     Oversized boards are emitted alone. The budget does not bound accelerator
-    memory. Planning reads validated annotations once and keeps only cell counts.
+    memory. Planning reads validated annotations once, without decoding images.
+    Pass an adaptive dataset adapter to group boards by extraction resolution.
+    Raw BoardDataset and fixed adapters retain the original packing order.
     """
 
     def __init__(
         self,
-        dataset: BoardDataset,
+        dataset: BoardDataset | TorchBoardDataset,
         cell_budget: int = DEFAULT_CELL_BUDGET,
         *,
         shuffle: bool = False,
@@ -38,10 +40,20 @@ class CellBudgetBatchSampler(Sampler[list[int]]):
         self.shuffle = shuffle
         self.seed = seed
         self.epoch = 0
-        self.cell_counts = tuple(
-            metadata.rows * metadata.columns
-            for metadata in (dataset.load_metadata(index) for index in range(len(dataset)))
-        )
+        adapter = dataset if isinstance(dataset, TorchBoardDataset) else None
+        source = adapter.dataset if adapter is not None else dataset
+        adaptive = adapter is not None and adapter.extraction_mode == "adaptive"
+        counts = []
+        buckets: dict[tuple[int, int], list[int]] = {}
+        for index in range(len(source)):
+            metadata = source.load_metadata(index)
+            counts.append(metadata.rows * metadata.columns)
+            if adaptive:
+                resolution = adapter.resolution_for_metadata(metadata)
+                buckets.setdefault(resolution, []).append(index)
+        self.cell_counts = tuple(counts)
+        # Preserve first-seen bucket order for deterministic evaluation.
+        self._resolution_buckets = tuple(tuple(indices) for indices in buckets.values()) if adaptive else None
 
     def set_epoch(self, epoch: int) -> None:
         """Select the epoch's reproducible order; unshuffled order stays fixed."""
@@ -50,10 +62,25 @@ class CellBudgetBatchSampler(Sampler[list[int]]):
         self.epoch = epoch
 
     def __iter__(self) -> Iterator[list[int]]:
-        order = list(range(len(self.cell_counts)))
-        if self.shuffle:
-            random.Random(self.seed + self.epoch).shuffle(order)
+        rng = random.Random(self.seed + self.epoch)
+        if self._resolution_buckets is None:
+            order = list(range(len(self.cell_counts)))
+            if self.shuffle:
+                rng.shuffle(order)
+            yield from self._pack(order)
+            return
 
+        batches = []
+        for bucket in self._resolution_buckets:
+            order = list(bucket)
+            if self.shuffle:
+                rng.shuffle(order)
+            batches.extend(self._pack(order))
+        if self.shuffle:
+            rng.shuffle(batches)
+        yield from batches
+
+    def _pack(self, order: list[int]) -> Iterator[list[int]]:
         batch = []
         cells = 0
         for index in order:
@@ -78,11 +105,11 @@ def make_board_loader(
     seed: int = DEFAULT_SEED,
     workers: int = 0,
 ) -> DataLoader:
-    """Build a CPU data pipeline, shuffling the training split by default."""
+    """Build a board loader, bucketing adaptive inputs and shuffling train by default."""
     if type(workers) is not int or workers < 0:
         raise ValueError("workers must be a nonnegative integer")
     sampler = CellBudgetBatchSampler(
-        dataset.dataset, cell_budget,
+        dataset, cell_budget,
         shuffle=dataset.dataset.split == "train" if shuffle is None else shuffle,
         seed=seed,
     )

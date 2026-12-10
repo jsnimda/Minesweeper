@@ -204,3 +204,48 @@ def test_adaptive_method_override_preserves_fractional_comparison(completed_data
     assert hybrid.extraction_method == 'hybrid'
     assert not torch.equal(hybrid[1].images, reference)
     assert NativeBoardDataset(source)[1].extraction_method == 'fractional'
+
+
+@pytest.mark.parametrize('adapter', [TorchBoardDataset, NativeBoardDataset])
+@pytest.mark.parametrize('mixed', [False, True])
+def test_adaptive_loader_buckets_validated_boards(completed_dataset, monkeypatch, adapter, mixed):
+    from cell_recognition.data import make_board_loader
+
+    root = completed_dataset[0]
+    if mixed:
+        _rewrite_resolution(root, '000001', body=18, path='scaled', requested=13.68)
+    source = BoardDataset(root, 'train')
+    dataset = adapter(source, extraction_mode='adaptive')
+    original = source.load_metadata
+    reads = []
+
+    def record(index):
+        reads.append(index)
+        return original(index)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail('Batch planning must not decode images')
+
+    with monkeypatch.context() as m:
+        m.setattr(source, 'load_metadata', record)
+        m.setattr(loader, '_read_rgb_png', unexpected)
+        batches = make_board_loader(dataset, cell_budget=111, shuffle=False)
+        assert len(batches) == (2 if mixed else 1)
+        assert reads == [0, 1]
+    model = AdaptiveSurfaceFiLMNet().eval()
+    seen = []
+    shapes = []
+    offsets = []
+    for batch in batches:
+        if adapter is NativeBoardDataset:
+            batch = prepare_native_batch(batch, 'cpu')
+        seen.extend(m.sample_id for m in batch.metadata)
+        shapes.append(tuple(batch.images.shape))
+        offsets.append(batch.board_offsets.tolist())
+        with torch.inference_mode():
+            output = model(batch.images, batch.board_offsets, batch.extraction_valid)
+        assert output.surface_logits.shape == (batch.num_cells, 2)
+        assert output.content_logits.shape == (batch.num_cells, 15)
+    assert seen == ['000000', '000001']
+    assert shapes == ([(81, 3, 21, 21), (30, 3, 14, 14)] if mixed else [(111, 3, 21, 21)])
+    assert offsets == ([[0, 81], [0, 30]] if mixed else [[0, 81, 111]])
