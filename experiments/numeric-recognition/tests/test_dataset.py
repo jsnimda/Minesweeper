@@ -22,6 +22,11 @@ def test_presets(name, counts):
     assert tuple(getattr(config, split) for split in SPLITS) == counts
     assert config.controlled_probability == .6
     assert config.sampling.game_ui.numeric_mixed_probability == .85
+    assert config.sampling.capture.blur_weights == {0.0: 100}
+    assert config.sampling.capture.brightness_range == (1.0, 1.0)
+    assert config.sampling.capture.contrast_range == (1.0, 1.0)
+    assert config.sampling.capture.resize_probability == .5
+    assert config.sampling.capture.jpeg_quality_weights == {None: 70, 85: 10, 95: 20}
     assert GenerationConfig.from_dict(json.loads(json.dumps(config.to_dict()))).to_dict() == config.to_dict()
 
 

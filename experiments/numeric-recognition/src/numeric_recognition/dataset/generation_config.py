@@ -11,7 +11,6 @@ from synthetic_scenes.generation_config import (
     validate_generation_png, validate_progress, validate_image_budget,
 )
 from synthetic_scenes.sampling.policy import SamplingPolicy
-from synthetic_scenes.sampling.policies.capture import CapturePolicy
 from synthetic_scenes.sampling.policies.game_ui import GameUIPolicy
 
 SPLITS = ("train", "val", "test")
@@ -34,10 +33,9 @@ HEIGHT_WEIGHTS = {(6, 7): 5, (8, 11): 15, (12, 19): 30, (20, 31): 30,
 
 
 def default_sampling_policy():
-    return SamplingPolicy(game_ui=GameUIPolicy(numeric_mixed_probability=.85),
-                          capture=CapturePolicy(resize_probability=.5,
-                              blur_weights={0.: 80, .3: 15, .6: 5},
-                              brightness_range=(.85, 1.15), contrast_range=(.85, 1.15)))
+    return SamplingPolicy(
+        game_ui=GameUIPolicy(numeric_mixed_probability=.85),
+    )
 
 
 @dataclass(frozen=True)
