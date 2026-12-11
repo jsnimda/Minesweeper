@@ -194,8 +194,12 @@ def run_evaluate(args):
     for split, report in result.reports.items():
         accuracy = report["classification"]["accuracy"]
         formatted = "unavailable" if accuracy is None else f"{accuracy:.2%}"
+        timing = result.performance[split]
+        rate = timing["cells_per_second"]
+        throughput = "unavailable" if rate is None else f"{rate:.1f}"
         print(f"{split}: {report['num_boards']} boards; {report['supervised_cells']} supervised cells; "
-              f"visible accuracy={formatted}")
+              f"visible accuracy={formatted}; evaluation={timing['seconds']:.3f}s; "
+              f"cells/s={throughput}")
     print(f"{'Reused' if result.reused else 'Saved'} evaluation: {EVALUATIONS_DIR / name}")
 
 

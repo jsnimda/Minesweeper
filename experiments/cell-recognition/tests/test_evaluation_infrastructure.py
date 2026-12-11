@@ -10,6 +10,7 @@ from torch import nn
 
 from cell_recognition.data import collate_boards
 from cell_recognition.decoding import decode_visible
+from cell_recognition.evaluation_performance import EvaluationTimings
 from cell_recognition.evaluation_predictions import PredictionCollector, load_predictions, validate_predictions
 from cell_recognition.evaluation_runs import IndexedBoards, select_indices
 from cell_recognition.experiment import _epoch_summary
@@ -114,8 +115,10 @@ def test_completed_artifact_reuse_and_identity_rejection(tmp_path):
 
     batch = collate_boards([_board("a", [[HIDDEN, EMPTY]])])
     collector = PredictionCollector(False)
-    metrics = evaluate_epoch(_model(), [batch], device="cpu", detailed_callback=collector)
+    timings = EvaluationTimings()
+    metrics = evaluate_epoch(_model(), [batch], device="cpu", detailed_callback=collector, timings=timings)
     report = _report(metrics)
+    performance = timings.report()
     provenance = {
         "available_splits": ["val"],
         "evaluation_dataset": {"selected_sample_ids": {"val": ["a"], "test": []}},
@@ -126,16 +129,23 @@ def test_completed_artifact_reuse_and_identity_rejection(tmp_path):
     split = directory / "val"
     split.mkdir(parents=True)
     _write_json(split / "report.json", report)
+    _write_json(split / "performance.json", performance)
     np.savez_compressed(split / "predictions.npz", **collector.arrays())
     _write_json(split / "metadata.json", {
         "provenance": provenance,
         "split": "val",
         "report_sha256": _hash(split / "report.json"),
         "predictions_sha256": _hash(split / "predictions.npz"),
+        "performance_sha256": _hash(split / "performance.json"),
     })
     _write_json(directory / "complete.json", {"version": EVALUATION_VERSION, "splits": ["val"]})
     result = _read_existing(directory, provenance, False)
     assert result.reused and result.available_splits == ("val",)
+    assert result.performance["val"] == performance
+    (split / "performance.json").write_text("{}")
+    with pytest.raises(ValueError, match="preserve"):
+        _read_existing(directory, provenance, False)
+    _write_json(split / "performance.json", performance)
     for changed in ({"checkpoint_sha256": "changed"}, {"limit": 1}):
         with pytest.raises(ValueError, match="preserve"):
             _read_existing(directory, provenance | changed, False)
@@ -212,6 +222,8 @@ def test_named_evaluation_selection_creation_and_reuse(tmp_path, monkeypatch, mo
     assert result.provenance["evaluation_dataset"]["dataset_name"] == "selected"
     reused = runs.evaluate_run(run, root, destination, "named", model=model, checkpoint=checkpoint, device="cpu")
     assert reused.reused and len(calls) == 1
+    assert reused.performance == result.performance
+    assert result.performance["test"]["total"]["cells"] == 2
     (root / "test" / "a" / "image.png").write_bytes(b"changed")
     with pytest.raises(ValueError, match="preserve"):
         runs.evaluate_run(run, root, destination, "named", model=model, checkpoint=checkpoint, device="cpu")

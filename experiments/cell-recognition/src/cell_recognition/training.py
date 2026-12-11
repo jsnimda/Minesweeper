@@ -21,6 +21,7 @@ from .losses import dual_head_cross_entropy
 from .models.dual_head import DualHeadOutput
 from .models.board_context import BoardContextNet
 from .models.adaptive_surface_film import AdaptiveSurfaceFiLMNet
+from .evaluation_performance import EvaluationTimings
 from .metrics import BoardMetrics, BoardResult, ClassificationMetrics, VisibleMetricsAccumulator
 
 
@@ -200,6 +201,7 @@ def _run_epoch(
     predictions_callback: Callable[[PackedBoardBatch, Tensor], None] | None = None,
     progress_bar=None,
     detailed_callback: Callable[[PackedBoardBatch, DetailedPredictions], None] | None = None,
+    timings: EvaluationTimings | None = None,
 ) -> EpochMetrics:
     training = optimizer is not None
     mode = "training" if training else "evaluation"
@@ -219,13 +221,21 @@ def _run_epoch(
     started = perf_counter() if progress_bar is not None else 0.0
     processed_cells = 0
 
+    if timings is not None:
+        timings.start_loading()
     for count, batch in enumerate(batches, start=1):
+        if timings is not None:
+            timings.mark("loader_wait")
         if optimizer is not None:
             optimizer.zero_grad(set_to_none=True)
         try:
             if isinstance(batch, NativeBoardBatch):
                 batch = prepare_native_batch(batch, device)
+            if timings is not None:
+                timings.mark("preparation")
             output = _forward_batch(model, batch, device)
+            if timings is not None:
+                timings.mark("model_forward")
             dual = isinstance(output, DualHeadOutput)
             if is_dual is not None and dual != is_dual:
                 raise ValueError("Model changed output type within an epoch")
@@ -240,8 +250,12 @@ def _run_epoch(
                 if not all(torch.isfinite(x.detach()).all().item() for x in values):
                     raise FloatingPointError("Nonfinite dual-head loss")
                 objective = loss.loss
+                if timings is not None:
+                    timings.mark("loss_and_checks")
                 with torch.no_grad():
                     decoded = decode_visible(DualHeadOutput(*(x.detach() for x in output)))
+                    if timings is not None:
+                        timings.mark("decoding_and_transfer")
                     valid = batch.extraction_valid.to(device)
                     targets = batch.visible.to(device)[valid]
                     if ((targets < 0) | (targets >= len(VISIBLE_CLASSES))).any().item():
@@ -252,9 +266,13 @@ def _run_epoch(
                         raise FloatingPointError("Nonfinite visible NLL or invalid mass")
                     nll_sum += nll.item()
                     invalid_sum += invalid.item()
+                    if timings is not None:
+                        timings.mark("loss_and_checks")
                     predictions = decoded.visible_predictions.cpu()
                     sp = output.surface_logits.detach().argmax(-1).cpu().numpy()
                     cp = output.content_logits.detach().argmax(-1).cpu().numpy()
+                    if timings is not None:
+                        timings.mark("decoding_and_transfer")
                     cv = batch.extraction_valid.cpu().numpy()
                     sv = cv & batch.surface_valid.cpu().numpy()
                     st, ct = batch.surface.cpu().numpy(), batch.content.cpu().numpy()
@@ -266,13 +284,19 @@ def _run_epoch(
                 surface_count += loss.surface_count
                 content_count += loss.content_count
                 supervised_cells += loss.content_count
+                if timings is not None:
+                    timings.mark("metrics")
             else:
                 loss = visible_cross_entropy(output, batch.visible, batch.extraction_valid)
                 batch_sum = loss.loss_sum.detach().item()
                 if not math.isfinite(batch_sum):
                     raise FloatingPointError("Nonfinite logits or visible loss")
                 objective = loss.mean
+                if timings is not None:
+                    timings.mark("loss_and_checks")
                 predictions = output.detach().argmax(dim=1).cpu()
+                if timings is not None:
+                    timings.mark("decoding_and_transfer")
                 loss_sum += batch_sum
                 supervised_cells += loss.supervised_cells
             if optimizer is not None:
@@ -282,6 +306,8 @@ def _run_epoch(
                 updates += 1
                 last_step_loss = objective.detach().item() if dual else batch_sum / loss.supervised_cells
             metrics.update(batch, predictions)
+            if timings is not None:
+                timings.mark("metrics")
             if progress_bar is not None:
                 processed_cells += batch.num_cells
                 elapsed = perf_counter() - started
@@ -295,6 +321,8 @@ def _run_epoch(
                     refresh=False,
                 )
                 progress_bar.update(1)
+            if timings is not None:
+                timings.mark("other")
             if predictions_callback is not None:
                 predictions_callback(batch, predictions)
             if detailed_callback is not None:
@@ -312,6 +340,9 @@ def _run_epoch(
                     ).squeeze(1).cpu()
                     details = DetailedPredictions(predictions, confidence=confidence)
                 detailed_callback(batch, details)
+            if timings is not None:
+                timings.mark("prediction_collection")
+                timings.end_batch(batch)
         except (ValueError, FloatingPointError) as exc:
             samples = ", ".join(f"{m.split}/{m.sample_id}" for m in batch.metadata)
             raise type(exc)(f"{exc} in {mode} epoch {epoch}, batch {count} ({samples})") from exc
@@ -370,15 +401,16 @@ def evaluate_epoch(
     predictions_callback: Callable[[PackedBoardBatch, Tensor], None] | None = None,
     detailed_callback: Callable[[PackedBoardBatch, DetailedPredictions], None] | None = None,
     total_epochs: int | None = None,
+    timings: EvaluationTimings | None = None,
 ) -> EpochMetrics:
     """Evaluate batches in loader order. Retain board identities and scalar counts."""
     with torch.inference_mode():
         if total_epochs is not None:
             with tqdm(total=_batch_total(batches), desc=f"validation epoch {epoch}/{total_epochs}", unit="batch") as bar:
                 return _run_epoch(model, batches, select_device(device), None, epoch, predictions_callback, bar,
-                                  detailed_callback)
+                                  detailed_callback, timings)
         return _run_epoch(model, batches, select_device(device), None, epoch, predictions_callback,
-                          detailed_callback=detailed_callback)
+                          detailed_callback=detailed_callback, timings=timings)
 
 
 @dataclass(frozen=True)

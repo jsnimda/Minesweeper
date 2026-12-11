@@ -19,13 +19,14 @@ from .checkpoints import (REFERENCE_EXTRACTOR, TORCH_EXTRACTOR, _atomic_write, _
 from .config import TrainingConfig
 from .data import NativeBoardDataset, make_board_loader
 from .dataset import BoardDataset, validate_dataset
+from .evaluation_performance import EvaluationTimings
 from .evaluation_predictions import PredictionCollector, load_predictions, validate_predictions, order_predictions
 from .experiment import _epoch_summary
 from .models.architecture import (ADAPTIVE_SURFACE_FILM_ARCHITECTURE, BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
                                   INDEPENDENT_ARCHITECTURE)
 from .training import evaluate_epoch, select_device
 
-EVALUATION_VERSION = 1
+EVALUATION_VERSION = 2
 ARCHITECTURES = {
     "independent": INDEPENDENT_ARCHITECTURE,
     "dual_head": DUAL_HEAD_ARCHITECTURE,
@@ -81,7 +82,7 @@ def select_indices(count, limit, seed):
 
 def _implementation():
     root = Path(__file__).parent
-    files = ("evaluation_runs.py", "evaluation_predictions.py", "training.py", "metrics.py", "decoding.py",
+    files = ("evaluation_runs.py", "evaluation_predictions.py", "evaluation_performance.py", "training.py", "metrics.py", "decoding.py",
              "losses.py", "labels.py", "extraction.py", "torch_extraction.py", "config.py", "data/native.py", "data/batch.py", "data/sampler.py",
              "data/board.py", "dataset/loader.py", "dataset/validation.py", "dataset/schema.py",
              "models/architecture.py", "models/encoder.py", "models/independent.py",
@@ -116,6 +117,7 @@ class EvaluationResult:
     reports: dict
     predictions: dict
     reused: bool
+    performance: dict
 
     @property
     def available_splits(self):
@@ -154,15 +156,16 @@ def _read_existing(root, expected, factorized, selected=None):
             raise ValueError("Completion marker differs")
         if {p.name for p in root.iterdir()} != set(expected["available_splits"]) | {"complete.json"}:
             raise ValueError("Unexpected evaluation contents")
-        reports, predictions = {}, {}
+        reports, predictions, performance = {}, {}, {}
         for split in expected["available_splits"]:
             directory = root / split
-            if {p.name for p in directory.iterdir()} != {"metadata.json", "report.json", "predictions.npz"}:
+            if {p.name for p in directory.iterdir()} != {"metadata.json", "report.json", "predictions.npz", "performance.json"}:
                 raise ValueError("Unexpected split contents")
             metadata = json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
             if (metadata["provenance"] != expected or metadata["split"] != split
                     or metadata["report_sha256"] != _hash(directory / "report.json")
-                    or metadata["predictions_sha256"] != _hash(directory / "predictions.npz")):
+                    or metadata["predictions_sha256"] != _hash(directory / "predictions.npz")
+                    or metadata["performance_sha256"] != _hash(directory / "performance.json")):
                 raise ValueError("Evaluation identity or integrity differs")
             report = json.loads((directory / "report.json").read_text(encoding="utf-8"))
             predictions[split] = load_predictions(directory / "predictions.npz", split=split,
@@ -171,7 +174,8 @@ def _read_existing(root, expected, factorized, selected=None):
             if selected is not None:
                 _check_dataset_predictions(predictions[split], selected[split], factorized)
             reports[split] = report
-        return EvaluationResult(expected, reports, predictions, True)
+            performance[split] = json.loads((directory / "performance.json").read_text(encoding="utf-8"))
+        return EvaluationResult(expected, reports, predictions, True, performance)
     except (OSError, ValueError, TypeError, KeyError, IndexError, EOFError, BadZipFile) as exc:
         raise _existing_error(root) from exc
 
@@ -244,12 +248,14 @@ def evaluate_run(run_dir, dataset_root, evaluations_dir, evaluation_name, *, mod
         raise ValueError(f"Evaluation dataset failed image validation: {image_validation['errors']}")
     destination.mkdir(parents=True, exist_ok=False)
     loaded = load_model_from_checkpoint(checkpoint_path, device=resolved_device, expected_spec=config.model_spec)
-    reports, predictions = {}, {}
+    reports, predictions, performance = {}, {}, {}
     for split in available:
         source = NativeBoardDataset(selected[split], **config.extraction_options)
         loader = make_board_loader(source, cell_budget=cell_budget, workers=workers, seed=seed, shuffle=False)
         collector = PredictionCollector(factorized)
-        metrics = evaluate_epoch(loaded.model, loader, device=resolved_device, detailed_callback=collector)
+        timings = EvaluationTimings()
+        metrics = evaluate_epoch(loaded.model, loader, device=resolved_device, detailed_callback=collector, timings=timings)
+        performance[split] = timings.report()
         report = _epoch_summary(metrics)
         # Resolution buckets can reorder boards. Persist both the board records and
         # their compact cell arrays in the selected inventory's canonical order.
@@ -267,15 +273,17 @@ def evaluate_run(run_dir, dataset_root, evaluations_dir, evaluation_name, *, mod
         directory = destination / split
         directory.mkdir()
         _write_json(directory / "report.json", report)
+        _write_json(directory / "performance.json", performance[split])
         _atomic_write(directory / "predictions.npz", lambda stream: np.savez_compressed(stream, **arrays))
         _write_json(directory / "metadata.json", {
             "provenance": provenance,
             "split": split,
             "report_sha256": _hash(directory / "report.json"),
             "predictions_sha256": _hash(directory / "predictions.npz"),
+            "performance_sha256": _hash(directory / "performance.json"),
         })
         reports[split] = report
     if _hash(checkpoint_path) != provenance["checkpoint_sha256"] or _dataset_identity(dataset_root, sources, selected) != provenance["evaluation_dataset"]:
         raise ValueError("Checkpoint or evaluation dataset changed during evaluation; preserve this incomplete evaluation")
     _write_json(destination / "complete.json", {"version": EVALUATION_VERSION, "splits": available})
-    return EvaluationResult(provenance, reports, predictions, False)
+    return EvaluationResult(provenance, reports, predictions, False, performance)
