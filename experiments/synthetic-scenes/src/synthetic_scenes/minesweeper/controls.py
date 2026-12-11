@@ -3,6 +3,15 @@ import skia
 
 from .drawing import circle, color, font_for, line, mine, polygon, rect, text
 from .symbols import draw_flag, draw_mine
+from .seven_segment import (
+    DEFAULT_SEVEN_SEGMENT_GEOMETRY,
+    SEGMENT_ACTIVE,
+    character_segments,
+    character_slots,
+    digit_segments as _digit_segments,
+    display_geometry as _display_geometry,
+    display_width as _display_width,
+)
 
 
 def bevel(canvas, box, thickness, face, light, dark, sunken=False):
@@ -34,76 +43,14 @@ def classic_bevel(canvas, box, thickness, face, *, sunken=False, outline=0, high
 
 _DISPLAY_BACKGROUND = "#080000"
 
-_SEGMENT_ACTIVE = {
-    "0": "012345", "1": "12", "2": "01643", "3": "01236",
-    "4": "5612", "5": "05623", "6": "056432", "7": "012",
-    "8": "0123456", "9": "012356", "-": "6",
-}
-
-
 def _display_text(value, slots=3):
     return str(value).zfill(max(3, slots))
 
 
-def _display_geometry(height, slots, zoom=1.0):
-    """Return border, digit dimensions, padding and group width."""
-    border = 1.5 * zoom
-    digit_height = (height - 2 * border) / 1.08
-    digit_width = digit_height * .52
-    padding = digit_height * .04
-    group_width = digit_width * (slots + .23 * (slots - 1))
-    return border, digit_height, digit_width, padding, group_width
-
-
-def _display_width(height, slots, zoom=1.0):
-    """Measure the bordered, padded display using the drawing geometry."""
-    border, _, _, padding, group_width = _display_geometry(height, slots, zoom)
-    return 2 * (border + padding) + group_width
-
-
-def _digit_segments(x, y, width, height):
-    """Seven non-overlapping polygons separated by a uniform diagonal gap."""
-    thickness = .27 * width
-    gap = .018 * height
-    half_gap = gap / 2
-    middle = y + height / 2
-    right = x + width
-    bottom = y + height
-    # Offset diagonal joins by gap/sqrt(2), giving the same perpendicular
-    # separation as the horizontal joins around the middle segment.
-    diagonal = gap / 2 ** .5
-    t = thickness
-    half_t = t / 2
-    # The middle bar has the same thickness as the outer bars. Its
-    # shallower end bevels (slope 1/2) meet matching vertical-bar ends.
-    # Inset the tips so both the diagonal and vertical joins have gap
-    # as their perpendicular separation.
-    middle_inset = gap * (5 ** .5 - 1)
-    return [
-        [(x + diagonal, y), (right - diagonal, y),
-         (right - t - diagonal, y + t), (x + t + diagonal, y + t)],
-        [(right, y + diagonal), (right, middle - half_gap),
-         (right - t, middle - half_gap - half_t),
-         (right - t, y + t + diagonal)],
-        [(right, middle + half_gap), (right, bottom - diagonal),
-         (right - t, bottom - t - diagonal),
-         (right - t, middle + half_gap + half_t)],
-        [(x + t + diagonal, bottom - t), (right - t - diagonal, bottom - t),
-         (right - diagonal, bottom), (x + diagonal, bottom)],
-        [(x, middle + half_gap), (x + t, middle + half_gap + half_t),
-         (x + t, bottom - t - diagonal), (x, bottom - diagonal)],
-        [(x, y + diagonal), (x + t, y + t + diagonal),
-         (x + t, middle - half_gap - half_t), (x, middle - half_gap)],
-        [(x + middle_inset, middle), (x + t + middle_inset, middle - half_t),
-         (right - t - middle_inset, middle - half_t), (right - middle_inset, middle),
-         (right - t - middle_inset, middle + half_t), (x + t + middle_inset, middle + half_t)],
-    ]
-
-
-def _draw_digit(canvas, character, x, y, width, height):
+def _draw_digit(canvas, character, x, y, width, height, *, geometry=DEFAULT_SEVEN_SEGMENT_GEOMETRY):
     active_points = []
-    for number, points in enumerate(_digit_segments(x, y, width, height)):
-        active = str(number) in _SEGMENT_ACTIVE[character]
+    for number, points in enumerate(character_segments(character, x, y, width, height, geometry)):
+        active = str(number) in SEGMENT_ACTIVE[character]
         ink = "#FF0000" if active else "#500000"
         polygon(canvas, points, ink)
         if active:
@@ -112,30 +59,45 @@ def _draw_digit(canvas, character, x, y, width, height):
     return (min(xs), min(ys), max(xs), max(ys))
 
 
-def digital(canvas, box, value, slots, palette, signed=False, *, zoom=1.0):
-    """Draw a zero-padded Classic display, with the sign in a digit slot."""
+def digital_text(canvas, box, text, value, palette, *, zoom=1.0, geometry=DEFAULT_SEVEN_SEGMENT_GEOMETRY):
+    """Draw exact numeric text, including colons, with its nominal ink boxes.
+
+    Measure with display_width using the same text, zoom and geometry.
+    The caller supplies the represented numeric value (seconds for timers).
+    """
+    if type(text) is not str:
+        raise ValueError("Expected exact numeric text")
     x, y, r, b = box
-    value_text = _display_text(value, slots)
-    border, height, width, padding, group_width = _display_geometry(b - y, len(value_text), zoom)
+    border, height, width, padding, group_width = _display_geometry(b - y, text, zoom, geometry=geometry)
+    if r - x + 1e-9 < 2 * (border + padding) + group_width:
+        raise ValueError("Display box is too narrow for the measured text")
     bevel(canvas, box, border, _DISPLAY_BACKGROUND, palette[1], palette[2], sunken=True)
     group_left = x + ((r - x) - group_width) / 2
     characters = []
     top = y + border + padding
-    for index, digit in enumerate(value_text):
-        left = group_left + index * width * 1.23
-        ink_box = _draw_digit(canvas, digit, left, top, width, height)
+    for index, (digit, (slot, base_width)) in enumerate(zip(
+        text, character_slots(text, group_left, top, width, height, geometry), strict=True,
+    )):
+        ink_box = _draw_digit(canvas, digit, slot[0], top, base_width, height, geometry=geometry)
         characters.append({
             "character": digit,
             "index": index,
-            "slot_box": (left, top, left + width, top + height),
+            "slot_box": slot,
             "ink_box": ink_box,
         })
     return {
-        "text": value_text,
+        "text": text,
         "value": int(value),
         "box": box,
         "characters": characters,
     }
+
+
+def digital(canvas, box, value, slots, palette, signed=False, *, zoom=1.0,
+            geometry=DEFAULT_SEVEN_SEGMENT_GEOMETRY):
+    """Draw a zero-padded Classic display, with the sign in a digit slot."""
+    return digital_text(canvas, box, _display_text(value, slots), value, palette,
+                        zoom=zoom, geometry=geometry)
 
 
 def _draw_smiley_face(canvas, cx, cy, diameter, status):

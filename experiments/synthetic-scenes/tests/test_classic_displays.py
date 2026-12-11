@@ -116,3 +116,37 @@ def test_desktop_planning_with_large_timer():
     assert 0 <= x < right <= image.width and 0 <= y < bottom <= image.height
     assert board["boxes"]["grid"][:2] == board["grid_origin"]
     assert resolved["layout"][0]["box"][0] <= x
+
+
+@pytest.mark.parametrize("text,value", [("037", 37), ("-05", -5), ("12:34", 754), ("11:11", 671)])
+@pytest.mark.parametrize("slant", [-5., 0., 15.])
+def test_custom_digital_text_annotations(text, value, slant):
+    from synthetic_scenes.minesweeper.controls import digital_text
+    from synthetic_scenes.minesweeper.seven_segment import SevenSegmentGeometry, display_width
+
+    geometry = SevenSegmentGeometry(.65, .21, .012, .30, slant)
+    height = 48
+    width = ceil(display_width(height, text, geometry=geometry))
+    surface = skia.Surface(width, height)
+    display = digital_text(surface.getCanvas(), (0, 0, width, height), text, value,
+                           THEMES["default"], geometry=geometry)
+    assert display["text"] == text and display["value"] == value
+    assert "".join(c["character"] for c in display["characters"]) == text
+    image = image_to_pillow(surface.makeImageSnapshot()).convert("RGB")
+    previous = 0.
+    for index, character in enumerate(display["characters"]):
+        assert character["index"] == index
+        x, y, r, b = character["slot_box"]
+        ix, iy, ir, ib = character["ink_box"]
+        assert previous <= x < r <= width and 0 <= y < b <= height
+        assert x - 1e-9 <= ix < ir <= r + 1e-9 and y <= iy < ib <= b
+        assert any(pixel[0] > 180 for pixel in image.crop((int(ix), int(iy), ceil(ir), ceil(ib))).getdata())
+        previous = r
+
+
+def test_digital_text_rejects_undersized_box():
+    from synthetic_scenes.minesweeper.controls import digital_text
+
+    surface = skia.Surface(10, 48)
+    with pytest.raises(ValueError, match="too narrow"):
+        digital_text(surface.getCanvas(), (0, 0, 10, 48), "12:34", 754, THEMES["default"])
