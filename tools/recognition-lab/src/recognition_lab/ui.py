@@ -24,7 +24,7 @@ from .dense_inspection import (DenseRequest, predict_dense, unavailable_reason, 
                                PHASE_LEGEND, PROBABILITY_LEGEND)
 from .inspector import inspector_sections, property_report
 from .numeric_inspection import NumericPreviews, numeric_section
-from .rendering import draw, draw_selection, draw_boundary_diagnostics, RecognitionStyle
+from .rendering import draw, draw_selection, draw_boundary_diagnostics, RecognitionStyle, current_numeric_labels
 from .viewer import ImageViewer, surface_pixmap
 from .preferences import DEFAULTS, PreferencesDialog
 from .appearance import apply_appearance
@@ -118,7 +118,9 @@ class Overlay(QWidget):
         surface = skia.Surface(max(1, round(self.width()*dpr)), max(1, round(self.height()*dpr)))
         canvas = surface.getCanvas(); canvas.clear(skia.ColorTRANSPARENT)
         canvas.scale(dpr*self.width()/mapping.pixel_width, dpr*self.height()/mapping.pixel_height)
-        draw(canvas, self.main.result, self.main.overlay_layers())
+        labels = current_numeric_labels(self.main.recognition, self.main.frame.image, self.main.pipeline)
+        draw(canvas, self.main.result, self.main.overlay_layers(), numeric_labels=labels,
+             image_size=self.main.frame.image.size)
         pixmap = surface_pixmap(surface); pixmap.setDevicePixelRatio(dpr)
         painter = QPainter(self); painter.drawPixmap(0, 0, pixmap)
 
@@ -324,7 +326,7 @@ class MainWindow(QMainWindow):
         self.stroke_width.valueChanged.connect(self.redraw)
         self.vector_opacity.valueChanged.connect(self.redraw)
         self.layer_widgets = {}
-        for key, label in [('detections', 'Detections'), ('crops', 'Initial observation region'),
+        for key, label in [('detections', 'Detections'), ('numeric', 'Numeric recognition'), ('crops', 'Initial observation region'),
                            ('boundaries', 'Grid boundaries'), ('centers', 'Cell centers'),
                            ('tiles', 'Observation layout'), ('initial_tiles', 'Initial tiles (blue)'),
                            ('retry_tiles', 'Retry tiles (orange)')]:
@@ -333,7 +335,7 @@ class MainWindow(QMainWindow):
         self.actions['grid'].setChecked(self.layer_widgets['boundaries'].isChecked())
         self.layer_widgets['boundaries'].toggled.connect(self.actions['grid'].setChecked)
         self.overlay_layer_widgets = {}
-        for key, label in [('detections','Overlay detections'),('crops','Overlay crop boundaries'),('boundaries','Overlay grid boundaries'),('centers','Overlay cell centers')]:
+        for key, label in [('detections','Overlay detections'),('numeric','Overlay numeric recognition'),('crops','Overlay crop boundaries'),('boundaries','Overlay grid boundaries'),('centers','Overlay cell centers')]:
             check = QCheckBox(label); check.setChecked(True); check.toggled.connect(self.redraw); self.overlay_layer_widgets[key] = check; layers_form.addRow(check)
         self.opacity = QDoubleSpinBox(); self.opacity.setRange(.1,1); self.opacity.setSingleStep(.1); self.opacity.setValue(.8); self.opacity.valueChanged.connect(self.change_opacity); layers_form.addRow('Overlay opacity', self.opacity)
         tabs.addTab(self.scroll_panel(layers_panel), 'Layers')
@@ -821,13 +823,16 @@ class MainWindow(QMainWindow):
                                   CONFIDENCE_LEGEND if cell_mode == 'Confidence' else 'Cell visualization off'))
         cell_opacity = self.cell_opacity.value() / 100
         if self._view_kind == 'source':
+            image = self.frame.image if self.frame is not None else None
+            numeric_labels = current_numeric_labels(self.recognition, image, self.pipeline)
+            image_size = image.size if image is not None else None
             boundary_overlay = self.boundary_panel.overlay_for(self.recognition.snapshot, self.recognition.selected)
             def visualize(canvas, magnification, dpr):
                 if cell_result is not None:
                     tr = self.canvas.transform
                     viewport = (*tr.to_image(0, 0), *tr.to_image(self.canvas.width(), self.canvas.height()))
                     draw_cells(canvas, cell_result.board, cell_mode, cell_opacity, magnification, viewport)
-                draw(canvas, result, layers, style, magnification, dpr)
+                draw(canvas, result, layers, style, magnification, dpr, numeric_labels, image_size)
                 draw_boundary_diagnostics(canvas, boundary_overlay, style, magnification, dpr)
                 draw_selection(canvas, bounds, magnification, dpr, style.opacity)
                 draw_cell_outline(canvas, selected_bounds(cell_result.board if cell_result else None, cell_selection, 'Source image'), magnification, dpr)
@@ -1115,7 +1120,7 @@ class MainWindow(QMainWindow):
             if key == 'phase': self.recognition.clear_dense()
             if key in ('numeric', 'yolo'): self.recognition.clear_numeric()
             if key != 'numeric': self.invalidate_cells()
-            else: self.show_diagnostics()
+            else: self.show_diagnostics(); self.redraw()
             self.log_event('info', f'{key} model', 'Unloaded'); self.update_loaded(); return
         path = getattr(self, key + '_path').text()
         device = self.device.currentText()
@@ -1128,7 +1133,7 @@ class MainWindow(QMainWindow):
             if key == 'phase': self.recognition.clear_dense()
             if key in ('numeric', 'yolo'): self.recognition.clear_numeric()
             if key != 'numeric': self.invalidate_cells()
-            else: self.show_diagnostics()
+            else: self.show_diagnostics(); self.redraw()
             self.update_loaded()
             identity = getattr(self.pipeline, key + '_identity')
             self.log_event('info', f'{key} model {verb}', f'Checkpoint {path}; SHA-256 {identity.sha256 or identity.fingerprint_status}', self.next_job)

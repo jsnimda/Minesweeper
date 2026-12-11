@@ -7,6 +7,7 @@ import skia
 
 from .viewer_selection import bracket_dimensions, valid_bounds
 from .observation_view import canvas_bounds, INITIAL_COLOR, RETRY_COLOR
+from .results import NumericFailure
 
 DETECTION_COLORS = {'game_region': 0xffe75c32, 'game_content': 0xff21a878, 'grid': 0xff1683c7, 'mine counter': 0xffb84669, 'timer': 0xff8a5abd, 'reset button': 0xffad6200}
 
@@ -55,7 +56,47 @@ def label_typeface():
     raise RuntimeError('No usable system font is available for recognition labels')
 
 
-def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=None):
+def current_numeric_labels(selection, image, pipeline):
+    """Return current numeric labels in detection order, including empty predictions."""
+    snapshot = selection.snapshot
+    if (snapshot is None or image is None or pipeline.yolo is None or pipeline.numeric is None
+            or snapshot.result.detection_provenance is None
+            or snapshot.result.detection_provenance.model_id != pipeline.yolo_id):
+        return ()
+    result = snapshot.result
+    labels = []
+    for index, detection in enumerate(result.detections):
+        value = selection.numeric_results.get(index)
+        if (value is None or isinstance(value, NumericFailure)
+                or detection.name not in ('mine_counter', 'timer')
+                or value.source_image is not image or value.model_id != pipeline.numeric_id
+                or value.detection_index != index or value.detection is not detection
+                or value.source_result.detection_provenance is not result.detection_provenance):
+            continue
+        labels.append((index, value.inference.text))
+    return tuple(labels)
+
+
+def numeric_label_position(box, width, height, padding, image_size, occupied):
+    """Place a label below or above a detection, staying in the image when possible."""
+    image_width, image_height = image_size
+    x = min(max(0., box[0]), max(0., image_width - width))
+    candidates = (box[3] + padding, box[1] - padding - height)
+    def overlaps(top):
+        return any(x < right and x + width > left and top < bottom and top + height > upper
+                   for left, upper, right, bottom in occupied)
+    for top in candidates:
+        if 0 <= top and top + height <= image_height and not overlaps(top):
+            return x, top
+    for top in candidates:
+        top = min(max(0., top), max(0., image_height - height))
+        if not overlaps(top):
+            return x, top
+    return x, min(max(0., candidates[0]), max(0., image_height - height))
+
+
+def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=None,
+         numeric_labels=(), image_size=None):
     if result is None:
         return
     dim = lambda size: style.dimension(size, magnification)
@@ -69,7 +110,9 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
     occupied = []
     def label(text, x, y, color):
         if not interactive:
-            canvas.drawString(text, x, max(dim(14), y), font, skia.Paint(Color=color_with_opacity(color), AntiAlias=True))
+            baseline = max(dim(14), y)
+            occupied.append((x, baseline - font_size, x + font.measureText(text), baseline))
+            canvas.drawString(text, x, baseline, font, skia.Paint(Color=color_with_opacity(color), AntiAlias=True))
             return
         pad = logical(3)
         height = font_size + 2 * pad
@@ -92,6 +135,21 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
             canvas.drawRect(skia.Rect.MakeLTRB(*d.box), stroke)
             label(f'{d.name} {d.confidence:.2f}', d.box[0], d.box[1] if interactive else d.box[1]-dim(3), detection_color)
         if interactive: stroke.setStrokeWidth(dim(style.width))
+    if layers.get('numeric') and image_size is not None:
+        pad = logical(3) if interactive else dim(3)
+        height = font_size + 2 * pad
+        for index, text in numeric_labels:
+            if not 0 <= index < len(result.detections):
+                continue
+            detection = result.detections[index]
+            display = text if text else '(empty prediction)'
+            width = font.measureText(display) + 2 * pad
+            x, top = numeric_label_position(detection.box, width, height, pad, image_size, occupied)
+            occupied.append((x, top, x + width, top + height))
+            color = 0xffb84669 if detection.name == 'mine_counter' else 0xff8a5abd
+            canvas.drawRect(skia.Rect.MakeXYWH(x, top, width, height), skia.Paint(Color=color_with_opacity(color)))
+            canvas.drawString(display, x + pad, top + pad + font_size, font,
+                              skia.Paint(Color=color_with_opacity(0xffffffff), AntiAlias=True))
     for grid in result.grids:
         compact = grid.compact_result
         status = compact.status if compact is not None else 'rejected'
