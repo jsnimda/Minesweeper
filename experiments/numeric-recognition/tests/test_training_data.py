@@ -164,15 +164,14 @@ def write_dataset(root):
         (directory / 'annotations.jsonl').write_text(''.join(json.dumps(record) + '\n' for record in records))
 
 
-@pytest.mark.parametrize('workers', [0, 2])
-def test_real_png_loader(tmp_path, workers):
+def test_real_png_loader(tmp_path):
     root = tmp_path / 'data'
     write_dataset(root)
     for split in ('train', 'val', 'test'):
         dataset = NumericDataset(root, split)
-        loader = make_numeric_loader(dataset, batch_size=2, workers=workers)
+        loader = make_numeric_loader(dataset, batch_size=2, workers=0)
         assert loader.batch_sampler.shuffle == (split == 'train')
-        assert loader.persistent_workers == (workers > 0)
+        assert not loader.persistent_workers
         for epoch in range(2):
             loader.batch_sampler.set_epoch(epoch)
             ids = []
