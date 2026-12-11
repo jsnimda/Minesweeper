@@ -1,0 +1,19 @@
+# Local environments and caches
+.venv/
+__pycache__/
+*.py[oc]
+*.pyd
+.uv-cache/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Generated data, runs, and model artifacts
+/datasets/
+/runs/
+/checkpoints/
+/outputs/
+/evaluations/
+*.ckpt
+*.pt
+*.pth
+*.safetensors

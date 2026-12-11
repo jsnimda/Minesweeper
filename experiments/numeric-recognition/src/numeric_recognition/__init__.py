@@ -1,0 +1,1 @@
+"""Minesweeper numeric display recognition."""
