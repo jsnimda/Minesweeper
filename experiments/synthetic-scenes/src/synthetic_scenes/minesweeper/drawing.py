@@ -5,7 +5,7 @@ import math
 import skia
 
 from ..color.hex import _mix_encoded as mix
-from .fonts import local_font_path, typeface_for
+from .fonts import local_font_path, make_font, typeface_for
 from .defaults import FONT_DX, FONT_DY, FONT_SX, FONT_SY, FLAG_DEFAULTS, MINE_DEFAULTS
 
 
@@ -64,7 +64,7 @@ def gradient(canvas, x, y, w, h, top, bottom):
 
 def font_for(family, size, bold=True):
     face = typeface_for(family, bold)
-    font = skia.Font(face, size)
+    font = make_font(face, size)
     if local_font_path(family) is not None:
         font.setEdging(skia.Font.Edging.kAntiAlias)
     return font

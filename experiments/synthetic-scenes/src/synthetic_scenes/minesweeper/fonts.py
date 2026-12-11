@@ -9,6 +9,18 @@ from ..assets.fonts.google import DESTINATION, FONT_FAMILIES
 WGHT = int.from_bytes(b"wght", "big")
 
 
+def make_font(face, size):
+    """Create a fresh outline font with a shared rasterization policy.
+
+    Disable hinting to preserve glyph geometry under nonuniform transforms,
+    including on the FreeType backend. Leave edging to the drawing caller.
+    """
+    font = skia.Font(face, size)
+    font.setHinting(skia.FontHinting.kNone)
+    font.setEmbeddedBitmaps(False)
+    return font
+
+
 def _axes(face):
     try:
         axes = face.getVariationDesignParameters()

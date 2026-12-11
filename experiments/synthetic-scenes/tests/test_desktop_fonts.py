@@ -25,12 +25,29 @@ def test_desktop_font_uses_local_face_and_fresh_font(monkeypatch):
     face = object()
     monkeypatch.setattr(desktop_fonts, 'typeface_for',
                         lambda family, bold: calls.append((family, bold)) or face)
-    monkeypatch.setattr(desktop_fonts.skia, 'Font', lambda selected, size: (selected, size, object()))
+    from synthetic_scenes.minesweeper import fonts
+
+    class Font:
+        def __init__(self, selected, size):
+            self.face = selected
+            self.size = size
+
+        def setHinting(self, hinting):
+            self.hinting = hinting
+
+        def setEmbeddedBitmaps(self, enabled):
+            self.embedded_bitmaps = enabled
+
+    monkeypatch.setattr(fonts.skia, 'Font', Font)
     first = desktop_fonts.desktop_font('browser', 13)
     second = desktop_fonts.desktop_font('document_editor', 17, bold=True)
     assert calls == [('Roboto', False), ('Carlito', True)]
-    assert first[:2] == (face, 13) and second[:2] == (face, 17)
-    assert first[2] is not second[2]
+    assert (first.face, first.size) == (face, 13)
+    assert (second.face, second.size) == (face, 17)
+    assert first is not second
+    for font in (first, second):
+        assert font.hinting == fonts.skia.FontHinting.kNone
+        assert font.embedded_bitmaps is False
 
 
 
@@ -58,6 +75,7 @@ def test_production_does_not_construct_implicit_fonts():
             if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
                 continue
             if node.func.attr == 'Font' and node.args:
+                assert path == root / 'minesweeper' / 'fonts.py', path
                 assert not (isinstance(node.args[0], ast.Constant) and node.args[0].value is None), path
             assert node.func.attr != 'MakeFromName', path
 
