@@ -55,7 +55,11 @@ def test_desktop_precheck_receives_unchanged_requested_games(monkeypatch, font_f
     monkeypatch.setattr(preparation, 'plan_game_windows', plan)
     scene = sampler.sample_scene(7, config=config, faces=font_faces)
     games = [w['content'] for w in scene['windows'] if w['type'] == 'minesweeper']
-    assert calls[0][0] == [(i, w['content']) for i, w in enumerate(scene['windows']) if w['type'] == 'minesweeper']
+    fitted = deepcopy(scene)
+    for window in fitted['windows']:
+        if window['type'] == 'minesweeper':
+            window['content']['appearance'].pop('legibility_capture_scale', None)
+    assert calls[0][0] == [(i, w['content']) for i, w in enumerate(fitted['windows']) if w['type'] == 'minesweeper']
     assert calls[0][-1] == scene['screen']['scale']
 
 
@@ -101,3 +105,15 @@ def test_prepared_sampling_preserves_seeded_scene_and_window_indices(monkeypatch
     monkeypatch.setattr(render, 'plan_game_windows', lambda *a, **k: pytest.fail('replanned'))
     from synthetic_scenes.preparation import render_prepared
     render_prepared(prepared['scene'])
+
+
+@pytest.mark.parametrize('augment', [False, True])
+def test_legibility_uses_prepared_capture_scale(monkeypatch, font_faces, augment):
+    config = DetectionSamplingConfig(scene_mode={'game': 1}, policy=SamplingPolicy(legibility={'probability': 1.}))
+    metadata, prepared = {}, {}
+    scene = sampler.sample_scene(7, config=config, faces=font_faces, sampling_metadata=metadata,
+                                 prepared=prepared, capture_enabled=augment)
+    assert metadata['games'][0]['symbol_legibility_enabled'] is True
+    assert scene['windows'][0]['content']['appearance']['legibility_capture_scale'] == list(prepared['scene'].actual_scale)
+    if not augment:
+        assert prepared['scene'].actual_scale == (1., 1.)

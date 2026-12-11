@@ -1,5 +1,7 @@
 """Dataset split names and shared preset counts."""
 
+SYMBOL_LEGIBILITY_PROBABILITY = 1.0
+
 SPLITS = ("train", "val", "test")
 PRESETS = {
     "smoke": (40, 12, 12),

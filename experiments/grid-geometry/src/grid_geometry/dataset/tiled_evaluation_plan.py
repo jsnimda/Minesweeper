@@ -48,6 +48,7 @@ def plan(config: PlanConfig, *, policy=None):
     Shared samplers resolve locally available font faces as needed.
     """
     from synthetic_scenes.sampling.desktop import sample_desktop
+    from synthetic_scenes.sampling.legibility import apply_scene_legibility
     from synthetic_scenes.sampling.policy import SamplingPolicy
     from synthetic_scenes.sampling.scene import sample_game_content
     from synthetic_scenes.sampling.utils import choose
@@ -90,6 +91,7 @@ def plan(config: PlanConfig, *, policy=None):
                              'rows': rows, 'columns': columns, 'cell_size': cell, 'zoom': 1.,
                              'mine_count': game['mine_count'], 'mine_density_source': 'shared sampled board'}
                 scene['windows'].append({'type': 'minesweeper', 'content': game})
+                apply_scene_legibility(scene, {'games': [sampled['metadata']]}, (1., 1.))
             if mode == 'desktop':
                 desktop = sample_desktop(rng, policy=policy.desktop)
                 for key in ('screen', 'desktop', 'wallpaper', 'cleanliness'):

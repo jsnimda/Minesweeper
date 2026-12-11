@@ -129,7 +129,7 @@ def test_standalone_sampler_fits_without_changing_board(monkeypatch):
     sampled = {'scene': {'mode': 'game', 'seed': 5, 'windows': [{'type': 'minesweeper', 'content': game}]},
                'capture': {'resize_factor': 1.0, 'blur': 0., 'brightness': 1., 'contrast': 1.,
                            'jpeg_quality': None, 'resampling': Image.Resampling.LANCZOS},
-               'metadata': {'games': [{'board': {'branch': 'variable'}}], 'capture': {}}}
+               'metadata': {'games': [{'board': {'branch': 'variable'}, 'symbol_legibility_enabled': False}], 'capture': {}}}
     monkeypatch.setattr(sampler, 'sample_shared_scene', lambda *args, **kwargs: sampled)
     metadata = {}
     request = sampler.sample_scene(5, config=DetectionSamplingConfig(scene_mode={'game': 1},

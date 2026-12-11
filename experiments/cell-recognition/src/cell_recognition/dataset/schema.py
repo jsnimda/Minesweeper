@@ -358,7 +358,12 @@ class SavedGenerationConfig:
         for name in budget:
             _integer(budget[name], name, 1)
         policy = data['sampling']
-        _fields(policy, 'appearance board gameplay game_ui desktop capture', 'sampling policy')
+        _fields(policy, 'appearance board gameplay game_ui desktop capture', 'sampling policy', optional=('legibility',))
+        if 'legibility' in policy:
+            _fields(policy['legibility'], 'probability', 'legibility policy')
+            _range(policy['legibility']['probability'], (0, 1), 'legibility probability')
+            if 'enforce_symbol_legibility' in data:
+                raise ValueError('Conflicting legibility policies')
         if any(type(value) is not dict for value in policy.values()):
             raise ValueError('Invalid saved sampling policy')
         try:
@@ -546,7 +551,14 @@ def _validate_provenance(annotation, states, final_pitch, config):
     fitted_appearance = game['appearance']
     correction = fitted_appearance.get('legibility_capture_scale')
     legibility = params.get('symbol_legibility')
-    if config is not None and config.to_dict().get('enforce_symbol_legibility', False) != (correction is not None):
+    saved = config.to_dict() if config is not None else None
+    if saved is not None and 'legibility' in saved['sampling']:
+        probability = saved['sampling']['legibility']['probability']
+        enabled = p['sampling']['games'][0].get('symbol_legibility_enabled')
+        if (type(enabled) is not bool or enabled != (correction is not None)
+                or (probability in (0, 1) and enabled != bool(probability))):
+            raise ValueError('symbol legibility disagrees with saved probability or activation')
+    elif saved is not None and saved.get('enforce_symbol_legibility', False) != (correction is not None):
         raise ValueError('symbol legibility disagrees with saved policy')
     if correction is not None:
         if (not isinstance(correction, (tuple, list)) or len(correction) != 2

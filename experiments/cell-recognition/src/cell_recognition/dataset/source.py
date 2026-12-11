@@ -13,6 +13,7 @@ from synthetic_scenes.preparation import prepare_scene, render_prepared
 from synthetic_scenes.source_rejection import SourceRejected
 from synthetic_scenes.generation import sample_attempt_seed
 from synthetic_scenes.sampling.scene import sample_scene
+from synthetic_scenes.sampling.legibility import apply_scene_legibility
 from synthetic_scenes.sampling.capture import resolve_downsampling
 
 from .generation_config import GenerationConfig
@@ -110,8 +111,8 @@ def generate_source(*, split, index, attempt, config):
     if minimum_body is not None and any(body * after / before < minimum_body
                                         for before, after in zip(size, captured_size, strict=True)):
         raise SourceRejected('Effective cell body is below the configured minimum', reason='effective_cell_size')
-    if config.enforce_symbol_legibility:
-        appearance['legibility_capture_scale'] = [after / before for before, after in zip(size, captured_size, strict=True)]
+    scale = [after / before for before, after in zip(size, captured_size, strict=True)]
+    apply_scene_legibility(request, sampled['metadata'], scale)
     try:
         image, resolved, annotations = render_prepared(prepared, details=('scene', 'cell'))
     except ValueError as exc:

@@ -1,4 +1,5 @@
 from copy import deepcopy
+from dataclasses import replace
 import json
 from types import SimpleNamespace
 
@@ -6,7 +7,9 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from cell_recognition.dataset.generation_config import GenerationConfig
+from cell_recognition.dataset.generation_config import GenerationConfig, default_sampling_policy
+from synthetic_scenes.sampling.policies.legibility import LegibilityPolicy
+
 from cell_recognition.dataset.generation_report import GenerationReport
 from cell_recognition.dataset.schema import (
     EVALUATION_POLICY, GENERATOR_REVISION, SCHEMA_VERSION,
@@ -15,9 +18,13 @@ from cell_recognition.dataset.schema import (
 from cell_recognition.labels import encode_cell_targets
 
 
+def disabled_legibility_policy():
+    return replace(default_sampling_policy(), legibility=LegibilityPolicy(0.))
+
+
 @pytest.fixture
 def record_v5():
-    config = GenerationConfig(enforce_symbol_legibility=False, train=1, val=0, test=0)
+    config = GenerationConfig(sampling=disabled_legibility_policy(), train=1, val=0, test=0)
     digest = config_fingerprint(config)
     manifest = {
         "schema_version": SCHEMA_VERSION, "dataset_name": "smoke",
@@ -56,7 +63,7 @@ def record_v5():
     sampling = {"games": [{"board": {"branch": "beginner", "rows": 9, "columns": 9, "mine_count": 16,
                                     "aspect_ratio": None, "cell_size_category": "small", "cell_size": 18},
                            "gameplay_category": "late", "generation_mode": "balanced",
-                           "appearance": {"appearance_mode": "mixed"}}], "capture": capture}
+                           "appearance": {"appearance_mode": "mixed"}, "symbol_legibility_enabled": False}], "capture": capture}
     provenance = {"attempt_seed": f"{config.seed}:train:0:0:scene", "requested_scene": scene,
                   "fitted_scene": scene, "resolved_scene": scene | {"layout": [{"index": 0, "cell_size": 18, "content_size": [178, 178]}]},
                   "sampling": sampling, "capture_transform": capture | {"actual_scale": [factor, factor]},
@@ -86,7 +93,7 @@ def set_targets():
 def completed_dataset(tmp_path, records):
     """Write two deterministic schema-5 boards and a matching report."""
     manifest, first = records
-    config = GenerationConfig(enforce_symbol_legibility=False, train=2, val=0, test=0)
+    config = GenerationConfig(sampling=disabled_legibility_policy(), train=2, val=0, test=0)
     digest = config_fingerprint(config)
     manifest.update(generation_config=config.to_dict(), config_sha256=digest)
     first["config_sha256"] = digest
@@ -122,7 +129,7 @@ def completed_dataset(tmp_path, records):
                                     "mine_count": mines, "aspect_ratio": 1.2,
                                     "cell_size_category": "small", "cell_size": 18},
                            "gameplay_category": "late", "generation_mode": "balanced",
-                           "appearance": {"appearance_mode": "mixed"}}], "capture": capture}
+                           "appearance": {"appearance_mode": "mixed"}, "symbol_legibility_enabled": False}], "capture": capture}
     provenance = {"attempt_seed": f"{config.seed}:train:1:0:scene",
                   "requested_scene": scene, "fitted_scene": scene,
                   "resolved_scene": scene | {"layout": [{"index": 0, "cell_size": 18,

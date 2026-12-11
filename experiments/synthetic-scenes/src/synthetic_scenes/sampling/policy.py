@@ -9,6 +9,7 @@ from synthetic_scenes.sampling.policies.capture import CapturePolicy
 from synthetic_scenes.sampling.policies.desktop import DesktopPolicy
 from synthetic_scenes.sampling.policies.game_ui import GameUIPolicy
 from synthetic_scenes.sampling.policies.gameplay import GameplayPolicy
+from synthetic_scenes.sampling.policies.legibility import LegibilityPolicy
 
 
 @dataclass(frozen=True)
@@ -19,11 +20,13 @@ class SamplingPolicy:
     game_ui: GameUIPolicy = field(default_factory=GameUIPolicy)
     desktop: DesktopPolicy = field(default_factory=DesktopPolicy)
     capture: CapturePolicy = field(default_factory=CapturePolicy)
+    legibility: LegibilityPolicy = field(default_factory=LegibilityPolicy)
 
     def __post_init__(self):
         for name, cls in (("appearance", AppearancePolicy), ("board", BoardPolicy),
                           ("gameplay", GameplayPolicy), ("game_ui", GameUIPolicy),
-                          ("desktop", DesktopPolicy), ("capture", CapturePolicy)):
+                          ("desktop", DesktopPolicy), ("capture", CapturePolicy),
+                          ("legibility", LegibilityPolicy)):
             value = getattr(self, name)
             if isinstance(value, Mapping):
                 value = cls(**deepcopy(value))
@@ -41,7 +44,8 @@ class SamplingPolicy:
             del appearance["color"]["gamut_aware"]
         return {"appearance": appearance, "board": self.board.to_dict(),
                 "gameplay": self.gameplay.to_dict(), "game_ui": self.game_ui.to_dict(),
-                "desktop": self.desktop.to_dict(), "capture": self.capture.to_dict()}
+                "desktop": self.desktop.to_dict(), "capture": self.capture.to_dict(),
+                "legibility": asdict(self.legibility)}
 
     @classmethod
     def from_dict(cls, data):
@@ -50,4 +54,5 @@ class SamplingPolicy:
                    gameplay=GameplayPolicy.from_dict(data["gameplay"]),
                    game_ui=GameUIPolicy.from_dict(data["game_ui"]),
                    desktop=DesktopPolicy.from_dict(data["desktop"]),
-                   capture=CapturePolicy.from_dict(data["capture"]))
+                   capture=CapturePolicy.from_dict(data["capture"]),
+                   legibility=LegibilityPolicy(**data.get("legibility", {})))

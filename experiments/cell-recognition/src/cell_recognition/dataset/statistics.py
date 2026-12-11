@@ -90,6 +90,10 @@ def _accepted_fields(metadata):
         'capture_resize_factor': f"{capture['resize_factor']:.6f}",
         'jpeg_quality': str(capture['jpeg_quality']),
     }
+    if 'symbol_legibility_enabled' in sampling:
+        fields['symbol_legibility_enabled'] = 'yes' if sampling['symbol_legibility_enabled'] else 'no'
+        fields['symbol_legibility_enlarged'] = 'yes' if any(
+            record['multiplier'] > 1 for record in params.get('symbol_legibility', {}).values()) else 'no'
     for kind, record in params.get('symbol_legibility', {}).items():
         fields[f'{kind}_legibility'] = ('minimum met' if record['minimum_met'] else 'minimum unmet')
         fields[f'{kind}_enlarged'] = 'yes' if record['multiplier'] > 1 else 'no'

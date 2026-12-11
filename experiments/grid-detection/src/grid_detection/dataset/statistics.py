@@ -1,6 +1,6 @@
 """Accepted detection statistics from compact manifest records."""
 import math
-from synthetic_scenes.dataset_statistics import CONVENTIONS, Summary
+from synthetic_scenes.dataset_statistics import legibility_categories, CONVENTIONS, Summary
 
 
 class AcceptedStatistics:
@@ -97,6 +97,8 @@ class AcceptedStatistics:
                 summary.cat('sampled_' + key, sampling.get('appearance', {}).get(key))
             summary.cat('sampled_board_branch', sampling.get('board', {}).get('branch'))
             summary.cat('sampled_gameplay_category', sampling.get('gameplay_category'))
+            for key, value in legibility_categories(sampling, board.get('resolved_appearance')).items():
+                summary.cat(key, value)
             summary.appearance.observe(board.get('appearance'), phase='requested', outcome='accepted', unit='board')
             summary.appearance.observe(board.get('resolved_appearance'), phase='resolved', outcome='accepted', unit='board')
             summary.board(board, mode, (desktop or {}).get('resolution_group'))

@@ -6,6 +6,7 @@ from synthetic_scenes.preparation import prepare_scene
 from synthetic_scenes.sampling.scene import sample_scene as sample_shared_scene
 from synthetic_scenes.sampling.utils import choose
 from synthetic_scenes.sampling.policy import SamplingPolicy
+from synthetic_scenes.sampling.legibility import apply_scene_legibility
 
 from .sampling_config import DetectionSamplingConfig
 
@@ -52,6 +53,7 @@ def sample_scene(seed=42, *, sampling_metadata=None, config=None, split='train',
                            minimum_cell_size=config.policy.board.min_effective_cell_size,
                            minimum_fit_size=minimum, native_budget=config.standalone_image_budget,
                            capture_enabled=capture_enabled)
+    apply_scene_legibility(request, metadata, result.actual_scale)
     if prepared is not None:
         prepared['scene'] = result
     return request

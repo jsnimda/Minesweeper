@@ -71,6 +71,21 @@ class AppearanceStatistics:
                                        for name, counts in sorted(group['fields'].items())}}
                            for (phase, outcome, unit), group in sorted(self.groups.items())]}
 
+def legibility_categories(sampling, parameters):
+    """Count activation separately from actual enlargement, for new policies only."""
+    if 'symbol_legibility_enabled' not in sampling:
+        return {}
+    records = (parameters or {}).get('symbol_legibility', {})
+    enlarged = {kind: record['multiplier'] > 1 for kind, record in records.items()}
+    return {
+        'symbol_legibility_enabled': 'yes' if sampling['symbol_legibility_enabled'] else 'no',
+        'symbol_legibility_enlarged': 'yes' if any(enlarged.values()) else 'no',
+        **{f'{kind}_enlarged': 'yes' if value else 'no' for kind, value in enlarged.items()},
+        **{f'{kind}_legibility': 'minimum met' if record['minimum_met'] else 'minimum unmet'
+           for kind, record in records.items()},
+    }
+
+
 # Fixed, shared edges; bins are [left,right), except the final right edge is inclusive.
 BINS = {
     'fraction': (0., .001, .005, .01, .025, .05, .1, .2, .35, .5, .75, 1.),

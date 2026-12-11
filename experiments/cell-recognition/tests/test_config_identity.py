@@ -23,7 +23,6 @@ def test_current_semantic_fingerprint_uses_only_generation_semantics():
     semantic = {name: snapshot[name] for name in (
         "train", "val", "test", "seed", "max_attempts", "standalone_source_budget", "sampling", "native_probability", "pitch_distribution",
         "normal_probability", "normal_gameplay", "normal_mine_density_range", "normal_use_standard_mine_counts",
-        "enforce_symbol_legibility",
     )}
     payload = json.dumps(semantic, sort_keys=True, separators=(",", ":"), allow_nan=False)
     expected = sha256(payload.encode("utf-8")).hexdigest()

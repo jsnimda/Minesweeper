@@ -161,3 +161,19 @@ def test_negative_reference_values_are_not_positive_geometry():
     assert "native_pitch_x" not in result["numeric"]
     assert "effective_pitch_x" not in result["numeric"]
     assert result["totals"]["negative_images"] == 1
+
+
+def test_accepted_legibility_statistics():
+    stats = AcceptedStatistics()
+    sample = record('interior', 'grid', dict.fromkeys(('left', 'right', 'top', 'bottom'), True))
+    sample['source']['sampling']['games'][0]['symbol_legibility_enabled'] = True
+    sample['source']['native_board']['style_parameters'] = {
+        'symbol_legibility': {'font': {'multiplier': 1.5, 'minimum_met': True}}}
+    stats.add(sample)
+    sample = deepcopy(sample)
+    sample['source']['sampling']['games'][0]['symbol_legibility_enabled'] = False
+    sample['source']['native_board']['style_parameters'] = {}
+    stats.add(sample)
+    categories = stats.result({'train': 2})['overall']['categories']
+    assert categories['symbol_legibility_enabled'] == {'yes': 1, 'no': 1}
+    assert categories['symbol_legibility_enlarged'] == {'yes': 1, 'no': 1}

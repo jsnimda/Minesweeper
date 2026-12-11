@@ -6,6 +6,7 @@ from synthetic_scenes.desktop_rendering.screenshot import _work_area
 from synthetic_scenes.preparation import prepare_scene, render_prepared
 from synthetic_scenes.source_rejection import SourceRejected
 from synthetic_scenes.sampling.scene import sample_scene
+from synthetic_scenes.sampling.legibility import apply_scene_legibility
 from synthetic_scenes.sampling.utils import choose
 
 from .sampling_config import GeometrySamplingConfig
@@ -97,6 +98,7 @@ def generate_source(rng, *, split, config, objective):
         exc.interpolation = (sampled["capture"]["resampling"].name
                              if policy.capture.downsampling_weights is None else None)
         raise
+    apply_scene_legibility(request, sampled["metadata"], (1., 1.))
     try:
         image, resolved, annotations = render_prepared(prepared, details=("scene",))
     except SourceRejected as exc:

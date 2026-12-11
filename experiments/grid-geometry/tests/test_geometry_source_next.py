@@ -6,6 +6,9 @@ import random
 from types import SimpleNamespace
 
 import pytest
+
+from synthetic_scenes.sampling.legibility import legibility_enabled
+from synthetic_scenes.sampling.policies.legibility import LegibilityPolicy
 from PIL import Image
 
 from grid_geometry.dataset import source
@@ -101,7 +104,7 @@ def _install_fakes(monkeypatch):
         request = {'mode': mode, 'windows': [{'type': 'minesweeper', 'content': game}] * count,
                    'screen': {'width': 1200, 'height': 800, 'scale': 1},
                    'desktop': {}, 'layout_seed': 3}
-        return {'scene': request, 'capture': capture_parameters(1.), 'metadata': {'games': ['sampled'] * count}}
+        return {'scene': request, 'capture': capture_parameters(1.), 'metadata': {'games': [{'symbol_legibility_enabled': legibility_enabled(policy.legibility, game['seed'])} for _ in range(count)]}}
     def fit(game, mode, budget, minimum):
         calls.append(('fit', mode, deepcopy(budget), minimum))
         assert game['appearance']['cell_size'] == minimum == 30
@@ -147,7 +150,9 @@ def test_source_generation(monkeypatch, objective, modes, expected):
     assert 'wallpaper_assets' not in next(call for call in calls if call[0] == 'render')[2]
     assert image.size == provenance['captured_size'] == (100, 80)
     assert provenance['native_size'] == (100, 80)
-    assert provenance['sampling']['games'] == (['sampled'] if objective in ('boundary', 'interior') else [])
+    assert len(provenance['sampling']['games']) == (1 if objective in ('boundary', 'interior') else 0)
+    if objective in ('boundary', 'interior'):
+        assert type(provenance['sampling']['games'][0]['symbol_legibility_enabled']) is bool
     assert provenance['capture_transform']['actual_scale'] == (1., 1.)
     if expected in ('game', 'grid'):
         assert next(call for call in calls if call[0] == 'fit')[3] == 30
@@ -193,7 +198,7 @@ def test_hard_negative_source_selects_and_places_application(monkeypatch, window
         assert mode == 'desktop' and policy.board.board_count_weights == {0: 1}
         return {'scene': {'mode': mode, 'windows': deepcopy(original), 'screen': {'width': 100, 'height': 80, 'scale': 1},
                           'desktop': {'shell': 'taskbar', 'style': 'modern'}, 'layout_seed': 1},
-                'capture': capture_parameters(1.), 'metadata': {'capture': 'sampled'}}
+                'capture': capture_parameters(1.), 'metadata': {'capture': 'sampled', 'games': []}}
     def render(request, **kwargs):
         calls.append(deepcopy(request))
         return (SimpleNamespace(size=(100, 80)),
@@ -250,7 +255,7 @@ def test_ordinary_negative_preserves_sampled_applications(monkeypatch, windows):
     def sample(rng, *, mode, policy, split):
         assert mode == 'desktop' and policy.board.board_count_weights == {0: 1}
         return {'scene': {'mode': mode, 'windows': deepcopy(windows), 'screen': {'width': 100, 'height': 80, 'scale': 1},
-                          'desktop': {}, 'layout_seed': 1}, 'capture': capture_parameters(1.), 'metadata': {}}
+                          'desktop': {}, 'layout_seed': 1}, 'capture': capture_parameters(1.), 'metadata': {'games': []}}
     def render(request, **kwargs):
         calls.append(deepcopy(request))
         return SimpleNamespace(size=(100, 80)), {'layout': []}, {'boards': []}
@@ -288,3 +293,18 @@ def test_source_forwards_attempt_local_preparation(monkeypatch):
     options = next(call[2] for call in calls if call[0] == 'render')
     assert options['generated_games'] == {0: logical}
     assert options['window_plan'] is plan
+
+
+@pytest.mark.parametrize('probability', [0., 1.])
+def test_legibility_native_source(monkeypatch, probability):
+    _install_fakes(monkeypatch)
+    weights = deepcopy(ObservationPolicy().source_mode_weights)
+    weights['interior'] = {'game': 1}
+    config = GeometrySamplingConfig(observation=ObservationPolicy(source_mode_weights=weights))
+    config = replace(config, policy=replace(config.policy, legibility=LegibilityPolicy(probability)))
+    _, _, provenance = source.generate_source(random.Random(2), split='val', config=config, objective='interior')
+    assert provenance['sampling']['games'][0]['symbol_legibility_enabled'] is bool(probability)
+    requested = provenance['requested_scene']['windows'][0]['content']['appearance']
+    fitted = provenance['fitted_scene']['windows'][0]['content']['appearance']
+    assert 'legibility_capture_scale' not in requested
+    assert fitted.get('legibility_capture_scale') == ([1., 1.] if probability else None)

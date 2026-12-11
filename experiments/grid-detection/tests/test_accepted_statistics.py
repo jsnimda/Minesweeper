@@ -88,3 +88,32 @@ def test_sampling_metadata_does_not_change_seeded_scene():
     scene = sampler.sample_scene(9, config=config, sampling_metadata=metadata)
     assert scene == sampler.sample_scene(9, config=config)
     assert metadata['resolution_group'] in config.policy.desktop.resolution_options
+
+
+def test_legibility_activation_and_enlargement_counts():
+    stats = AcceptedStatistics()
+    boards = [
+        {'sampling': {'symbol_legibility_enabled': False}, 'resolved_appearance': {}},
+        {'sampling': {'symbol_legibility_enabled': True}, 'resolved_appearance': {
+            'symbol_legibility': {'font': {'multiplier': 1., 'minimum_met': True}}}},
+        {'sampling': {'symbol_legibility_enabled': True}, 'resolved_appearance': {
+            'symbol_legibility': {'font': {'multiplier': 1.5, 'minimum_met': True}}}},
+    ]
+    stats.add({'split': 'train', 'scene_mode': 'desktop', 'board_count': 3,
+               'boards': [{**board, 'final_grid_box': [0, 0, 20, 20]} for board in boards],
+               'native_size': [100, 100], 'final_size': [100, 100], 'augmentation_enabled': False})
+    categories = stats.result({'train': 1})['overall']['categorical']
+    assert categories['symbol_legibility_enabled']['counts'] == {'yes': 2, 'no': 1}
+    assert categories['symbol_legibility_enlarged']['counts'] == {'yes': 1, 'no': 2}
+    assert categories['font_enlarged']['counts'] == {'yes': 1, 'no': 1}
+
+
+def test_detection_probability_is_part_of_saved_config():
+    from grid_detection.dataset.sampling_config import DetectionSamplingConfig
+    from grid_detection.dataset.config_identity import saved_fingerprint
+    from synthetic_scenes.sampling.policy import SamplingPolicy
+    default = DetectionSamplingConfig().to_dict()
+    off = DetectionSamplingConfig(policy=SamplingPolicy(legibility={'probability': 0.})).to_dict()
+    assert default['policy']['legibility']['probability'] == .5
+    assert 'symbol_legibility_probability' not in default
+    assert saved_fingerprint({'sampling_scope': default}, ('sampling_scope',)) != saved_fingerprint({'sampling_scope': off}, ('sampling_scope',))

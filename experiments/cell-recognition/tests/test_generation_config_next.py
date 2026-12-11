@@ -114,17 +114,17 @@ def test_density_sampling_draw_and_bounds():
         sample_mine_count(Random(1), rows=9, columns=9, branch="unknown", policy=policy)
 
 
-def test_legibility_policy_is_opt_in_for_historical_snapshots():
+def test_shared_legibility_policy_default_and_roundtrip():
     from dataclasses import replace
-    from cell_recognition.dataset.schema import config_fingerprint, SavedGenerationConfig
+    from synthetic_scenes.sampling.policies.legibility import LegibilityPolicy
+    from cell_recognition.dataset.schema import config_fingerprint
+
     config = GenerationConfig()
-    assert config.enforce_symbol_legibility
-    legacy = replace(config, enforce_symbol_legibility=False)
-    assert 'enforce_symbol_legibility' not in legacy.to_dict()
-    restored = GenerationConfig.from_dict(json.loads(json.dumps(legacy.to_dict())))
-    assert not restored.enforce_symbol_legibility
-    assert config_fingerprint(restored) == config_fingerprint(legacy)
-    assert config_fingerprint(legacy) != config_fingerprint(config)
-    assert SavedGenerationConfig(config.to_dict()).to_dict() == config.to_dict()
-    with pytest.raises(ValueError, match='enforce_symbol_legibility'):
-        GenerationConfig(enforce_symbol_legibility=1)
+    assert config.sampling.legibility.probability == 1.
+    assert preset('smoke').sampling.legibility.probability == 1.
+    off = replace(config, sampling=replace(config.sampling, legibility=LegibilityPolicy(0.)))
+    assert off.to_dict()['sampling']['legibility'] == {'probability': 0.}
+    assert 'enforce_symbol_legibility' not in off.to_dict()
+    assert GenerationConfig.from_dict(off.to_dict()).to_dict() == off.to_dict()
+    assert config_fingerprint(config) != config_fingerprint(off)
+    assert off.sample_policy(Random(3)).legibility == LegibilityPolicy(0.)

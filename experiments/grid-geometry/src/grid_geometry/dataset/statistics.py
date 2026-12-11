@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 from copy import deepcopy
 
 from synthetic_scenes.attempt_statistics import cell_bucket, fixed_bucket
-from synthetic_scenes.dataset_statistics import AppearanceStatistics, BINS, numeric_summary
+from synthetic_scenes.dataset_statistics import legibility_categories, AppearanceStatistics, BINS, numeric_summary
 
 
 def configured_distributions(metadata):
@@ -163,6 +163,8 @@ class _Summary:
         self.appearance.observe(native.get("style_parameters"), phase="resolved", outcome="accepted", unit="board")
         games = source["sampling"].get("games", [])
         if games:
+            for key, value in legibility_categories(games[0], native.get("style_parameters")).items():
+                self.categories[key][value] += 1
             self.appearance.observe(games[0], phase="sampling", outcome="accepted", unit="board")
 
     def result(self):

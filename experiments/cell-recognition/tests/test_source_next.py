@@ -12,6 +12,8 @@ from synthetic_scenes import preparation
 from synthetic_scenes.render import PlacementError
 from synthetic_scenes.generation import sample_attempt_seed
 from synthetic_scenes.sampling import scene as shared_scene
+from synthetic_scenes.sampling.legibility import legibility_enabled
+from synthetic_scenes.sampling.policies.legibility import LegibilityPolicy
 
 
 def _fake_pipeline(monkeypatch, *, target=13.6):
@@ -23,7 +25,7 @@ def _fake_pipeline(monkeypatch, *, target=13.6):
                 'appearance': {'cell_size': 10, 'style': 'classic'}}
         return {'scene': {'mode': mode, 'windows': [{'type': 'minesweeper', 'content': game}]},
                 'capture': {'resize_factor': 1., 'resampling': Image.Resampling.LANCZOS,
-                            'blur': 0., 'brightness': 1., 'contrast': 1., 'jpeg_quality': None}, 'metadata': {'games': [{'gameplay_category': 'mid', 'board': {}}], 'capture': {}}}
+                            'blur': 0., 'brightness': 1., 'contrast': 1., 'jpeg_quality': None}, 'metadata': {'games': [{'gameplay_category': 'mid', 'board': {}, 'symbol_legibility_enabled': legibility_enabled(policy.legibility, game['seed'])}], 'capture': {}}}
     def fit(game, mode, budget, minimum):
         calls.append(('fit', mode, deepcopy(budget), minimum))
     def render(prepared, **kwargs):
@@ -232,3 +234,14 @@ def test_normal_render_and_manifest_validation(monkeypatch, tmp_path, status):
     assert annotation['source']['status'] == status
     if status == 'new':
         assert all(value == 9 for row in annotation['source']['cell_states'] for value in row)
+
+
+@pytest.mark.parametrize('probability', [0., 1.])
+def test_probability_uses_actual_capture_scale(monkeypatch, probability):
+    _fake_pipeline(monkeypatch)
+    config = _unrestricted_config()
+    config = replace(config, sampling=replace(config.sampling, legibility=LegibilityPolicy(probability)))
+    _, _, provenance = source.generate_source(split='val', index=5, attempt=2, config=config)
+    assert provenance['sampling']['games'][0]['symbol_legibility_enabled'] is bool(probability)
+    appearance = provenance['fitted_scene']['windows'][0]['content']['appearance']
+    assert appearance.get('legibility_capture_scale') == (list(provenance['capture_transform']['actual_scale']) if probability else None)

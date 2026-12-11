@@ -33,6 +33,7 @@ def install_scene(monkeypatch, fitted_size):
                 "content": {
                     "rows": 8,
                     "columns": 9,
+                    "seed": 42,
                     "appearance": {
                         "cell_size": 16,
                         "zoom": 1,
@@ -50,7 +51,7 @@ def install_scene(monkeypatch, fitted_size):
                 "contrast": 1.0,
                 "jpeg_quality": None,
             },
-            "metadata": {},
+            "metadata": {"games": [{"symbol_legibility_enabled": False}]},
         }
 
     def prepare(request, **kwargs):

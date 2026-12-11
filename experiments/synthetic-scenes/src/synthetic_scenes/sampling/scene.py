@@ -6,6 +6,7 @@ from synthetic_scenes.sampling.desktop import sample_desktop
 from synthetic_scenes.sampling.game_ui import sample_game_zoom
 from synthetic_scenes.sampling.gameplay import sample_gameplay
 from synthetic_scenes.sampling.policy import SamplingPolicy
+from synthetic_scenes.sampling.legibility import legibility_enabled
 
 
 def sample_game_content(rng, *, policy: SamplingPolicy, board_count, split, faces=None,
@@ -37,6 +38,7 @@ def sample_game_content(rng, *, policy: SamplingPolicy, board_count, split, face
             "gameplay_category": gameplay["category"],
             "generation_mode": gameplay["generation_mode"],
             "appearance": appearance["metadata"],
+            "symbol_legibility_enabled": legibility_enabled(policy.legibility, content["seed"]),
         },
     }
 

@@ -203,6 +203,7 @@ def test_saved_policy_rejects_conditional_source_sizes(record_v5):
 
 def test_legibility_metadata_checked_without_rendering(record_v5):
     manifest, annotation = record_v5
+    del manifest['generation_config']['sampling']['legibility']
     manifest['generation_config']['enforce_symbol_legibility'] = True
     manifest['config_sha256'] = config_fingerprint(_Snapshot(manifest['generation_config']))
     annotation['config_sha256'] = manifest['config_sha256']
@@ -228,3 +229,21 @@ def test_legibility_metadata_checked_without_rendering(record_v5):
     del bad['source']['rendering']['style_parameters']['symbol_legibility']
     with pytest.raises(ValueError):
         validate_annotation(bad, manifest=manifest)
+
+
+@pytest.mark.parametrize('probability', [0., .5, 1.])
+def test_probability_activation_metadata(record_v5, probability):
+    manifest, annotation = record_v5
+    manifest['generation_config']['sampling']['legibility']['probability'] = probability
+    manifest['config_sha256'] = config_fingerprint(_Snapshot(manifest['generation_config']))
+    annotation['config_sha256'] = manifest['config_sha256']
+    sampled = annotation['provenance']['sampling']['games'][0]
+    sampled['symbol_legibility_enabled'] = False
+    if probability == 1.:
+        with pytest.raises(ValueError, match='legibility'):
+            validate_annotation(annotation, manifest=manifest)
+    else:
+        validate_annotation(annotation, manifest=manifest)
+    sampled['symbol_legibility_enabled'] = True
+    with pytest.raises(ValueError, match='legibility'):
+        validate_annotation(annotation, manifest=manifest)

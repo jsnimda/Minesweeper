@@ -72,6 +72,7 @@ def _render_complete(rng, category, mode, config):
     from synthetic_scenes.augmentation import augment_scene
     from synthetic_scenes.preparation import prepare_scene, render_prepared
     from synthetic_scenes.sampling.scene import sample_scene
+    from synthetic_scenes.sampling.legibility import apply_scene_legibility
     from synthetic_scenes.source_rejection import SourceRejected
     from .positive_preprocessing import rendered_geometry
     from .source import effective_source_policy
@@ -96,6 +97,7 @@ def _render_complete(rng, category, mode, config):
         minimum_fit_size=12,
         native_budget=config.sampling.standalone_image_budget,
     )
+    apply_scene_legibility(scene, sampled["metadata"], (1., 1.))
     image, resolved, annotations = render_prepared(prepared, details=("scene",))
     image, annotations = augment_scene(image, annotations, **sampled["capture"])
     if tuple(annotations["size"]) != image.size or len(annotations["boards"]) != 1:
