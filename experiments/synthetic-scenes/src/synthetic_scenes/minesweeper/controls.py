@@ -73,24 +73,30 @@ def _digit_segments(x, y, width, height):
     # separation as the horizontal joins around the middle segment.
     diagonal = gap / 2 ** .5
     t = thickness
+    half_t = t / 2
+    # The middle bar has the same thickness as the outer bars. Its
+    # shallower end bevels (slope 1/2) meet matching vertical-bar ends.
+    # Inset the tips so both the diagonal and vertical joins have gap
+    # as their perpendicular separation.
+    middle_inset = gap * (5 ** .5 - 1)
     return [
         [(x + diagonal, y), (right - diagonal, y),
          (right - t - diagonal, y + t), (x + t + diagonal, y + t)],
-        [(right, y + diagonal), (right, middle - half_gap - diagonal),
-         (right - t, middle - half_gap - t - diagonal),
+        [(right, y + diagonal), (right, middle - half_gap),
+         (right - t, middle - half_gap - half_t),
          (right - t, y + t + diagonal)],
-        [(right, middle + half_gap + diagonal), (right, bottom - diagonal),
+        [(right, middle + half_gap), (right, bottom - diagonal),
          (right - t, bottom - t - diagonal),
-         (right - t, middle + half_gap + t + diagonal)],
+         (right - t, middle + half_gap + half_t)],
         [(x + t + diagonal, bottom - t), (right - t - diagonal, bottom - t),
          (right - diagonal, bottom), (x + diagonal, bottom)],
-        [(x, middle + half_gap + diagonal), (x + t, middle + half_gap + t + diagonal),
+        [(x, middle + half_gap), (x + t, middle + half_gap + half_t),
          (x + t, bottom - t - diagonal), (x, bottom - diagonal)],
         [(x, y + diagonal), (x + t, y + t + diagonal),
-         (x + t, middle - half_gap - t - diagonal), (x, middle - half_gap - diagonal)],
-        [(x + diagonal, middle), (x + t + diagonal, middle - t + half_gap),
-         (right - t - diagonal, middle - t + half_gap), (right - diagonal, middle),
-         (right - t - diagonal, middle + t - half_gap), (x + t + diagonal, middle + t - half_gap)],
+         (x + t, middle - half_gap - half_t), (x, middle - half_gap)],
+        [(x + middle_inset, middle), (x + t + middle_inset, middle - half_t),
+         (right - t - middle_inset, middle - half_t), (right - middle_inset, middle),
+         (right - t - middle_inset, middle + half_t), (x + t + middle_inset, middle + half_t)],
     ]
 
 

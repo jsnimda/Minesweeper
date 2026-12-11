@@ -176,3 +176,38 @@ def test_classic_ink_bounds_exclude_inactive_segments():
     assert full == (0, 0, 104, 200)
     assert one[0] > 0 and one[2] == 104
     assert 0 < minus[1] < minus[3] < 200
+
+
+@pytest.mark.parametrize("height", [5., 11., 24., 48., 97.])
+def test_classic_segment_thickness_and_middle_gaps(height):
+    from synthetic_scenes.minesweeper.controls import _digit_segments
+
+    width = .52 * height
+    thickness = .27 * width
+    gap = .018 * height
+    segments = _digit_segments(3.25, 7.5, width, height)
+    for index, points in enumerate(segments):
+        axis = 1 if index in (0, 3, 6) else 0
+        coordinates = [point[axis] for point in points]
+        assert max(coordinates) - min(coordinates) == pytest.approx(thickness)
+
+    # Adjacent vertical bars have a gap at the outside edge, and the
+    # middle bar's diagonal ends are parallel to their facing ends.
+    middle = segments[6]
+    for upper, lower, outside_x in ((segments[5], segments[4], 3.25),
+                                     (segments[1], segments[2], 3.25 + width)):
+        upper_y = max(y for x, y in upper if x == outside_x)
+        lower_y = min(y for x, y in lower if x == outside_x)
+        assert lower_y - upper_y == pytest.approx(gap)
+
+    for vertical, a, b, edge_indices in (
+        (segments[5], middle[0], middle[1], (2, 3)),
+        (segments[1], middle[2], middle[3], (1, 2)),
+        (segments[4], middle[5], middle[0], (0, 1)),
+        (segments[2], middle[3], middle[4], (0, 3)),
+    ):
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        for index in edge_indices:
+            px, py = vertical[index]
+            distance = abs(dx * (py - a[1]) - dy * (px - a[0])) / math.hypot(dx, dy)
+            assert distance == pytest.approx(gap)
