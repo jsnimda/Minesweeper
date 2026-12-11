@@ -1,14 +1,13 @@
 """Google game region with a centered green toolbar."""
 import math
 
-import skia
-
 from ...color.hex import readable_foreground
 from ..defaults import REGION_BACKGROUND_DEFAULTS, ZOOM
 
-from ..drawing import color, font_for
+from ..drawing import color
 from ..geometry import scaled_measurement
-from ..numeric_annotations import draw_numeric_text
+from ..numeric_annotations import draw_numeric_text, measure_numeric_text
+from ..numeric_typography import make_numeric_font
 from . import box
 from .google_controls import draw_icon
 
@@ -17,18 +16,18 @@ def _timer_text(elapsed):
     return str(min(999, max(0, int(elapsed))))
 
 
-def layout(grid_size, cell_size, zoom=ZOOM, *, remaining=0, elapsed=0, region_padding_scale=None):
+def layout(grid_size, cell_size, zoom=ZOOM, *, remaining=0, elapsed=0, region_padding_scale=None, numeric_typography=None):
     gw, gh = grid_size
     header = scaled_measurement(40, zoom)
     padding = scaled_measurement(12, zoom)
     icon_size = scaled_measurement(28, zoom)
     icon_gap = scaled_measurement(6, zoom)
     group_gap = scaled_measurement(16, zoom)
-    font = font_for("Arimo", 18 * zoom, False)
+    font, spacing = make_numeric_font("Arimo", 18 * zoom, numeric_typography,
+                                      max_ink_height=icon_size)
 
     def text_width(value):
-        bounds = skia.Rect()
-        advance = font.measureText(str(value), bounds=bounds)
+        advance, bounds = measure_numeric_text(str(value), font, spacing)
         return math.ceil(max(advance, bounds.width()))
 
     counter_text = text_width(remaining)
@@ -43,6 +42,7 @@ def layout(grid_size, cell_size, zoom=ZOOM, *, remaining=0, elapsed=0, region_pa
     gx = (width - gw) // 2
     outer = 0 if region_padding_scale is None else scaled_measurement(12 * region_padding_scale, zoom)
     return {
+        **({"numeric_typography": numeric_typography} if numeric_typography is not None else {}),
         "size": (width + 2 * outer, header + gh + 2 * outer),
         "grid_origin": (gx + outer, header + outer),
         "header": header, "minimum_width": minimum_width, "zoom": zoom,
@@ -56,7 +56,8 @@ def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, 
     background = region_background if region_background is not None else REGION_BACKGROUND_DEFAULTS["google"]
     foreground = readable_foreground("#FFFFFF", background)
     canvas.clear(color(background))
-    font = font_for("Arimo", 18 * layout["zoom"], False)
+    font, spacing = make_numeric_font("Arimo", 18 * layout["zoom"],
+                                      layout.get("numeric_typography"), max_ink_height=layout["icon_size"])
     icon_size = layout["icon_size"]
     gap = layout["icon_gap"]
     displays = {}
@@ -64,12 +65,11 @@ def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, 
         x, y, right, bottom = layout[kind]
         draw_icon(canvas, (x, y, x + icon_size, bottom),
                   "flag" if kind == "mine_counter" else "stopwatch")
-        bounds = skia.Rect()
-        font.measureText(value, bounds=bounds)
+        _, bounds = measure_numeric_text(value, font, spacing)
         text_x = x + icon_size + gap - bounds.left()
         baseline = (y + bottom - bounds.top() - bounds.bottom()) / 2
         displays[kind] = draw_numeric_text(
             canvas, value, remaining if kind == "mine_counter" else elapsed,
-            layout[kind], text_x, baseline, font, foreground,
+            layout[kind], text_x, baseline, font, foreground, spacing=spacing,
         )
     return displays

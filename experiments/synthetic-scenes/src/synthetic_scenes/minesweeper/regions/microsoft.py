@@ -8,10 +8,11 @@ from ..defaults import REGION_PADDING_SCALE, ZOOM
 from ..geometry import cell_gap, scaled_measurement
 from . import box
 from .backgrounds import resolve_background
-from .microsoft_controls import draw_row, format_timer, numeric_font
+from .microsoft_controls import draw_row, format_timer, numeric_font_and_spacing
+from ..numeric_annotations import measure_numeric_text
 
 
-def layout(grid_size, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elapsed=0, region_padding_scale=REGION_PADDING_SCALE):
+def layout(grid_size, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elapsed=0, region_padding_scale=REGION_PADDING_SCALE, numeric_typography=None):
     gw, gh = grid_size
     padding = scaled_measurement(16, zoom)
     board_padding = scaled_measurement(16 * region_padding_scale, zoom)
@@ -21,7 +22,7 @@ def layout(grid_size, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elaps
     row_gap = scaled_measurement(6, zoom)
     bottom_padding = scaled_measurement(16, zoom)
     icon_gap = scaled_measurement(7, zoom)
-    font = numeric_font(zoom)
+    font, spacing = numeric_font_and_spacing(zoom, row_height, numeric_typography)
     # Reserve for any possible signed mine count on this board as well as
     # the actual values, so planning is stable before game generation.
     if tile_gap is None:
@@ -32,8 +33,7 @@ def layout(grid_size, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elaps
     values = (str(remaining), str(cells), str(-cells), format_timer(elapsed))
     widths = []
     for value in values:
-        bounds = skia.Rect()
-        advance = font.measureText(value, bounds=bounds)
+        advance, bounds = measure_numeric_text(value, font, spacing)
         widths.append(max(advance, bounds.width()))
     row_width = row_height + icon_gap + math.ceil(max(widths))
     sidebar_width = max(sidebar_minimum, row_width + 2 * padding)
@@ -46,6 +46,7 @@ def layout(grid_size, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elaps
     counter_y = top_padding
     row_x = board_width + padding
     return {
+        **({"numeric_typography": numeric_typography} if numeric_typography is not None else {}),
         "size": (width, height), "grid_origin": (gx, gy), "zoom": zoom,
         "minimum_width": board_width + sidebar_width, "board_width": board_width,
         "sidebar_width": sidebar_width, "icon_gap": icon_gap,
@@ -94,6 +95,6 @@ def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, 
     for kind, value in (("mine_counter", remaining), ("timer", elapsed)):
         displays[kind] = draw_row(
             canvas, layout[kind], value, "timer" if kind == "timer" else "mine",
-            layout["zoom"], layout["icon_gap"],
+            layout["zoom"], layout["icon_gap"], numeric_typography=layout.get("numeric_typography"),
         )
     return displays

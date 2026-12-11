@@ -69,18 +69,26 @@ def measure_grid(rows, columns, style=STYLE, cell_size=CELL_SIZE, zoom=ZOOM, *,
 
 
 def region_layout(grid_size, style, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elapsed=0,
-                  region_padding_scale=None):
+                  region_padding_scale=None, numeric_typography=None):
     """Return the exact panel dimensions and half-open control coordinates."""
-    from .regions import STYLES
     validate_style(style)
     validate_zoom(zoom)
     if region_padding_scale is not None:
         validate_region_padding_scale(region_padding_scale)
+    numeric_options = {}
+    if numeric_typography is not None:
+        from .numeric_typography import NumericTypography
+        if not isinstance(numeric_typography, NumericTypography):
+            raise TypeError("Expected NumericTypography")
+        if style == "classic":
+            raise ValueError("Classic uses seven-segment geometry, not numeric typography")
+        numeric_options["numeric_typography"] = numeric_typography
+    from .regions import STYLES
     # Tiny zooms retain usable controls and avoid zero-sized drawing primitives.
     effective_zoom = max(0.25, zoom)
     if style in ('google', 'flat'):
         return STYLES[style].layout(grid_size, cell_size, effective_zoom, remaining=remaining, elapsed=elapsed,
-                                    region_padding_scale=region_padding_scale)
+                                    region_padding_scale=region_padding_scale, **numeric_options)
     if region_padding_scale is None:
         region_padding_scale = REGION_PADDING_SCALE
     if style == 'classic':
@@ -89,20 +97,20 @@ def region_layout(grid_size, style, cell_size, zoom=ZOOM, *, tile_gap=None, rema
     if style in ('microsoft', 'rounded'):
         return STYLES[style].layout(grid_size, cell_size, effective_zoom, tile_gap=tile_gap,
                                     remaining=remaining, elapsed=elapsed,
-                                    region_padding_scale=region_padding_scale)
-    return STYLES[style].layout(grid_size, cell_size, effective_zoom, region_padding_scale=region_padding_scale)
+                                    region_padding_scale=region_padding_scale, **numeric_options)
+    return STYLES[style].layout(grid_size, cell_size, effective_zoom, region_padding_scale=region_padding_scale, **numeric_options)
 
 
 def measure_game_region(rows, columns, style=STYLE, cell_size=CELL_SIZE, zoom=ZOOM, *,
                         microsoft_gap_ratio=MICROSOFT_GAP_RATIO, rounded_gap_ratio=ROUNDED_GAP_RATIO, remaining=0, elapsed=0,
-                        region_padding_scale=None):
+                        region_padding_scale=None, numeric_typography=None):
     effective = effective_cell_size(cell_size, zoom)
     grid_size = measure_grid(rows, columns, style, effective, microsoft_gap_ratio=microsoft_gap_ratio,
                              rounded_gap_ratio=rounded_gap_ratio)
     gap = cell_gap(style, effective, microsoft_gap_ratio=microsoft_gap_ratio,
                    rounded_gap_ratio=rounded_gap_ratio)
     return region_layout(grid_size, style, effective, zoom, tile_gap=gap, remaining=remaining, elapsed=elapsed,
-                         region_padding_scale=region_padding_scale)['size']
+                         region_padding_scale=region_padding_scale, numeric_typography=numeric_typography)['size']
 
 
 

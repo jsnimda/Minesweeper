@@ -1,14 +1,13 @@
 """Rounded game region with soft, separate pill controls."""
 import math
 
-import skia
-
 from ..defaults import REGION_BACKGROUND_DEFAULTS, ZOOM
 
-from ..drawing import color, font_for, rounded_rect
+from ..drawing import color, rounded_rect
 from ..defaults import REGION_PADDING_SCALE
 from ..geometry import scaled_measurement
-from ..numeric_annotations import draw_numeric_text
+from ..numeric_annotations import draw_numeric_text, measure_numeric_text
+from ..numeric_typography import make_numeric_font
 from . import box
 from .rounded_controls import draw_icon
 
@@ -18,7 +17,7 @@ def _timer_text(elapsed):
     return f"{minutes}:{seconds:02d}"
 
 
-def layout(grid_size, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elapsed=0, region_padding_scale=REGION_PADDING_SCALE):
+def layout(grid_size, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elapsed=0, region_padding_scale=REGION_PADDING_SCALE, numeric_typography=None):
     gw, gh = grid_size
     padding = scaled_measurement(12 * region_padding_scale, zoom)
     pill_height = scaled_measurement(32, zoom)
@@ -27,11 +26,11 @@ def layout(grid_size, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elaps
     icon_gap = scaled_measurement(6, zoom)
     pill_gap = scaled_measurement(12, zoom)
     board_gap = scaled_measurement(10, zoom)
-    font = font_for("Nunito", 18 * zoom, False)
+    font, spacing = make_numeric_font("Nunito", 18 * zoom, numeric_typography,
+                                      max_ink_height=icon_size)
 
     def pill_width(value):
-        bounds = skia.Rect()
-        advance = font.measureText(value, bounds=bounds)
+        advance, bounds = measure_numeric_text(value, font, spacing)
         return 2 * internal + icon_size + icon_gap + math.ceil(max(advance, bounds.width()))
 
     counter_width = pill_width(str(remaining))
@@ -41,6 +40,7 @@ def layout(grid_size, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elaps
     gy = padding + pill_height + board_gap
     gx = padding + (content_width - gw) // 2
     return {
+        **({"numeric_typography": numeric_typography} if numeric_typography is not None else {}),
         "size": (width, gy + gh + padding), "grid_origin": (gx, gy),
         "zoom": zoom, "minimum_width": 2 * padding + counter_width + pill_gap + timer_width,
         "padding": padding, "pill_height": pill_height, "icon_size": icon_size,
@@ -52,7 +52,8 @@ def layout(grid_size, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elaps
 
 def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, rows, columns, *, region_background=None):
     canvas.clear(color(region_background if region_background is not None else REGION_BACKGROUND_DEFAULTS["rounded"]))
-    font = font_for("Nunito", 18 * layout["zoom"], False)
+    font, spacing = make_numeric_font("Nunito", 18 * layout["zoom"],
+                                      layout.get("numeric_typography"), max_ink_height=layout["icon_size"])
     displays = {}
     for name, value, icon in (("mine_counter", str(remaining), "flag"),
                               ("timer", _timer_text(elapsed), "clock")):
@@ -62,12 +63,11 @@ def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, 
         icon_x = x + layout["internal_padding"]
         icon_y = y + (height - layout["icon_size"]) // 2
         draw_icon(canvas, box(icon_x, icon_y, layout["icon_size"], layout["icon_size"]), icon)
-        bounds = skia.Rect()
-        font.measureText(value, bounds=bounds)
+        _, bounds = measure_numeric_text(value, font, spacing)
         text_x = icon_x + layout["icon_size"] + layout["icon_gap"] - bounds.left()
         baseline = (y + bottom - bounds.top() - bounds.bottom()) / 2
         displays[name] = draw_numeric_text(
             canvas, value, remaining if name == "mine_counter" else elapsed,
-            layout[name], text_x, baseline, font, "#40566B",
+            layout[name], text_x, baseline, font, "#40566B", spacing=spacing,
         )
     return displays
