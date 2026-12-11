@@ -52,6 +52,7 @@ class GenerationConfig:
     controlled_probability: float = .6
     min_ink_height: float = 5.
     min_ink_width: float = 3.
+    min_ink_gap: float = 1.
     standalone_source_budget: dict = field(default_factory=default_image_budget)
     sampling: SamplingPolicy = field(default_factory=default_sampling_policy)
 
@@ -69,6 +70,8 @@ class GenerationConfig:
             value = getattr(self, name)
             if type(value) not in (float, int) or not math.isfinite(value) or value <= 0:
                 raise ValueError(f'Invalid {name}')
+        if type(self.min_ink_gap) not in (float, int) or not math.isfinite(self.min_ink_gap) or self.min_ink_gap < 0:
+            raise ValueError("Invalid min_ink_gap")
         if not isinstance(self.sampling, SamplingPolicy) or self.sampling.gameplay.generation_mode != 'normal':
             raise ValueError('Numeric generation requires a normal shared sampling policy')
         object.__setattr__(self, 'sampling', deepcopy(self.sampling))
@@ -80,7 +83,7 @@ class GenerationConfig:
 
     @classmethod
     def from_dict(cls, data):
-        return cls(**{'render_mode': 'full_region', **data, 'sampling': SamplingPolicy.from_dict(data['sampling'])})
+        return cls(**{'render_mode': 'full_region', 'min_ink_gap': 0., **data, 'sampling': SamplingPolicy.from_dict(data['sampling'])})
 
 
 def preset(name, **overrides):

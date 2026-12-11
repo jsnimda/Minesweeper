@@ -27,7 +27,7 @@ def test_board_and_numeric_fonts_use_shared_outline_policy():
     custom, _ = make_numeric_font('Arimo', 24, NumericTypography(
         font_family='Patrick Hand', horizontal_scale=1.1, vertical_scale=.9,
     ))
-    for font in (cell, native, custom):
+    for font in (cell, native, custom.font):
         assert font.getHinting() == skia.FontHinting.kNone
         assert not font.isEmbeddedBitmaps()
         assert font.getEdging() == skia.Font.Edging.kAntiAlias

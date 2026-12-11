@@ -32,7 +32,7 @@ def build_parser():
             command.add_argument('--render-mode', choices=('numeric', 'full_region'))
             for option in (*SPLITS, 'seed', 'workers', 'max_attempts', 'png_compression'):
                 command.add_argument('--' + option.replace('_', '-'), type=int)
-            for option in ('controlled_probability', 'numeric_mixed_probability', 'min_ink_height', 'min_ink_width'):
+            for option in ('controlled_probability', 'numeric_mixed_probability', 'min_ink_height', 'min_ink_width', 'min_ink_gap'):
                 command.add_argument('--' + option.replace('_', '-'), type=float)
         elif name == 'validate':
             command.add_argument('--level', choices=('metadata', 'images'), default='images')
@@ -68,7 +68,7 @@ def _overrides(args, names):
 
 def generation_config(args):
     options = _overrides(args, (*SPLITS, 'seed', 'workers', 'max_attempts', 'png_compression',
-                                'controlled_probability', 'min_ink_height', 'min_ink_width', 'render_mode'))
+                                'controlled_probability', 'min_ink_height', 'min_ink_width', 'min_ink_gap', 'render_mode'))
     sampling = default_sampling_policy()
     if args.numeric_mixed_probability is not None:
         sampling = replace(sampling, game_ui=replace(sampling.game_ui,

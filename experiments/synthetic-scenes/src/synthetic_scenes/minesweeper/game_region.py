@@ -18,7 +18,7 @@ from .regions import STYLES
 from .renderer import render_board
 
 
-def render_game_region(game, *, native=False, region_background=None, region_padding_scale=None, numeric_typography=None, numeric_appearance=None, numeric_scale=1.0, numeric_component=None, capture_resize_factor=1., capture_blur=0., **board_options):
+def render_game_region(game, *, native=False, region_background=None, region_padding_scale=None, numeric_typography=None, numeric_appearance=None, numeric_scale=1.0, numeric_min_ink_gap=0., numeric_component=None, capture_resize_factor=1., capture_blur=0., **board_options):
     """Render a full game panel, or a bounded numeric-control source window.
 
     The numeric mode retains the logical game layout and control artwork, but
@@ -34,7 +34,7 @@ def render_game_region(game, *, native=False, region_background=None, region_pad
         return _render_numeric_region(game, numeric_component, native=native,
                                       region_background=region_background, region_padding_scale=region_padding_scale,
                                       numeric_typography=numeric_typography, numeric_appearance=numeric_appearance,
-                                      numeric_scale=numeric_scale, capture_resize_factor=capture_resize_factor,
+                                      numeric_scale=numeric_scale, numeric_min_ink_gap=numeric_min_ink_gap, capture_resize_factor=capture_resize_factor,
                                       capture_blur=capture_blur, **board_options)
     grid, metadata = render_board(
         game, native=True, _transparent_background=True, **board_options,
@@ -46,7 +46,7 @@ def render_game_region(game, *, native=False, region_background=None, region_pad
     elapsed = displayed_elapsed(style, game["elapsed_seconds"])
     layout = region_layout(grid_size, style, parameters['cell_size'], parameters['zoom'],
                            tile_gap=parameters['gap'], remaining=remaining, elapsed=elapsed,
-                           region_padding_scale=region_padding_scale, numeric_typography=numeric_typography, numeric_appearance=numeric_appearance, numeric_scale=numeric_scale)
+                           region_padding_scale=region_padding_scale, numeric_typography=numeric_typography, numeric_appearance=numeric_appearance, numeric_scale=numeric_scale, numeric_min_ink_gap=numeric_min_ink_gap)
     width, height = layout['size']
     gx, gy = layout['grid_origin']
     # Draw flush styles at native coordinates before adding exterior padding.
@@ -56,7 +56,7 @@ def render_game_region(game, *, native=False, region_background=None, region_pad
     if compose_padding:
         draw_layout = region_layout(grid_size, style, parameters['cell_size'], parameters['zoom'],
                                     tile_gap=parameters['gap'], remaining=remaining, elapsed=elapsed,
-                                    numeric_typography=numeric_typography, numeric_appearance=numeric_appearance, numeric_scale=numeric_scale)
+                                    numeric_typography=numeric_typography, numeric_appearance=numeric_appearance, numeric_scale=numeric_scale, numeric_min_ink_gap=numeric_min_ink_gap)
     surface = skia.Surface(*draw_layout['size'])
     canvas = surface.getCanvas()
     draw_options = {"grid": grid} if style == "microsoft" else {}
@@ -108,7 +108,7 @@ def render_game_region(game, *, native=False, region_background=None, region_pad
 
 
 def _render_numeric_region(game, component, *, native, region_background, region_padding_scale,
-                           numeric_typography, numeric_appearance, numeric_scale, capture_resize_factor,
+                           numeric_typography, numeric_appearance, numeric_scale, numeric_min_ink_gap, capture_resize_factor,
                            capture_blur, style=defaults.STYLE, theme=defaults.THEME,
                            cell_size=defaults.CELL_SIZE, zoom=defaults.ZOOM,
                            microsoft_gap_ratio=defaults.MICROSOFT_GAP_RATIO,
@@ -130,7 +130,7 @@ def _render_numeric_region(game, component, *, native, region_background, region
     elapsed = displayed_elapsed(style, game['elapsed_seconds'])
     layout = region_layout(grid_size, style, size, zoom, tile_gap=gap, remaining=remaining, elapsed=elapsed,
                            region_padding_scale=region_padding_scale, numeric_typography=numeric_typography,
-                           numeric_appearance=numeric_appearance, numeric_scale=numeric_scale)
+                           numeric_appearance=numeric_appearance, numeric_scale=numeric_scale, numeric_min_ink_gap=numeric_min_ink_gap)
     window = numeric_render_window(layout, component, resize_factor=capture_resize_factor, blur=capture_blur)
     x0, y0, x1, y1 = window
     surface = skia.Surface(x1 - x0, y1 - y0)

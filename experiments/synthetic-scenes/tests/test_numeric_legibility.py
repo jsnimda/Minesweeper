@@ -96,3 +96,50 @@ def test_enlarged_control_preserves_grid_and_measurement(style, mixed):
     if style in ('microsoft','rounded'):
         family = 'Tinos' if mixed else ('Arimo' if style=='microsoft' else 'Nunito')
         assert min(legibility._colon_dot_dimensions(family, False)) > 0
+
+
+@pytest.mark.parametrize('scale,expected', [(1., 1.), (.5, 2.), (2., 1.)])
+def test_gap_checks_native_and_capture(scale, expected):
+    gaps, required = legibility.assess_gaps([(0, 0, 2, 5), (3, 0, 5, 5)], (scale, scale), 1.)
+    assert gaps == {'native': [1], 'captured': [scale], 'minimum': 1.}
+    assert required == expected
+    assert legibility.assess_gaps([(0, 0, 2, 5)], (scale, scale), 1.)[1] == 1.
+
+
+@pytest.mark.skipif(importlib.util.find_spec('skia') is None, reason='Skia required')
+@pytest.mark.usefixtures('prepared_fonts')
+@pytest.mark.parametrize('style', ['windows7', 'microsoft', 'google', 'flat', 'rounded'])
+@pytest.mark.parametrize('mixed', [False, True])
+def test_minimum_gap_preserves_control_layout(style, mixed):
+    from synthetic_scenes.minesweeper.board import generate_game
+    from synthetic_scenes.minesweeper.geometry import displayed_elapsed, measure_game_region
+    from synthetic_scenes.minesweeper.renderer import render_game_region
+    from synthetic_scenes.minesweeper.numeric_typography import NumericTypography
+    game = generate_game(rows=5, columns=6, mine_count=4, status='new', seed=42)
+    game['elapsed_seconds'] = 111
+    typography = NumericTypography(font_family='Jersey 10', character_spacing=0.) if mixed else None
+    options = dict(style=style, cell_size=24, zoom=.5, numeric_typography=typography,
+                   numeric_min_ink_gap=2., region_padding_scale=1.5)
+    image, metadata = render_game_region(game, **options)
+    assert image.size == measure_game_region(5, 6, remaining=4, elapsed=displayed_elapsed(style, 111), **options)
+    for display in metadata['numeric_displays'].values():
+        inks = [c['ink_box'] for c in display['characters']]
+        for a, b in zip(inks, inks[1:]):
+            assert b[0] - a[2] >= 2. - 1e-7
+        x, y, right, bottom = display['box']
+        assert all(x - 1e-5 <= a[0] < a[2] <= right + 1e-5 and
+                   y - 1e-5 <= a[1] < a[3] <= bottom + 1e-5 for a in inks)
+
+
+@pytest.mark.parametrize('slant', [-5., 0., 15.])
+def test_classic_active_ink_gap_scales_with_control(slant):
+    from synthetic_scenes.minesweeper.numeric_appearance import NumericAppearance
+    appearance = NumericAppearance('#FFFFFF', '#000000', geometry=SevenSegmentGeometry(
+        width_ratio=.4, character_spacing=.1, slant_degrees=slant))
+    layout = {'zoom': 1., 'mine_counter': (0, 0, 100, 25), 'numeric_appearance': appearance}
+    a = legibility.measure_layout('classic', layout, 'mine_counter', '888', (.5, .5), min_gap=1.)
+    assert len(a['gaps']['native']) == 2 and min(a['gaps']['native']) > 0
+    assert a['gaps']['captured'] == pytest.approx([v * .5 for v in a['gaps']['native']])
+    layout.update(numeric_zoom=2., mine_counter=(0, 0, 200, 50))
+    b = legibility.measure_layout('classic', layout, 'mine_counter', '888', (.5, .5), min_gap=1.)
+    assert b['gaps']['native'] == pytest.approx([v * 2 for v in a['gaps']['native']])

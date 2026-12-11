@@ -1,6 +1,7 @@
 """Read-only verification of exported numeric datasets."""
 
 from pathlib import Path
+import math
 
 from tqdm.auto import tqdm
 from synthetic_scenes.generation import sample_attempt_seed
@@ -41,11 +42,26 @@ def validate_dataset(root, *, verify_images=True, progress=True):
                 raise ValueError(f'Unexpected or repeated source seed: {split}/{record["id"]}')
             source_seeds.add(seed)
             validate_display(record, (0, 0, *record['size']), min_ink_height=config.min_ink_height,
-                             min_ink_width=config.min_ink_width,
+                             min_ink_width=config.min_ink_width, min_ink_gap=config.min_ink_gap,
                              legacy_thresholds='numeric_legibility' not in record['source'])
             diagnostic = record['source'].get('numeric_legibility')
             if diagnostic is not None and not diagnostic['after']['minimum_met']:
                 raise ValueError(f'Unmet saved numeric legibility target: {split}/{record["id"]}')
+            if config.min_ink_gap:
+                gaps = (diagnostic or {}).get('after', {}).get('gaps')
+                if (gaps is None or gaps['minimum'] != config.min_ink_gap
+                        or any(len(gaps[k]) != len(record['text']) - 1 or any(not math.isfinite(g) or g + 1e-7 < config.min_ink_gap for g in gaps[k])
+                               for k in ('native', 'captured'))):
+                    raise ValueError(f'Unmet saved ink gap target: {split}/{record["id"]}')
+                # Recompute captured gaps from saved boxes; compare against
+                # native geometry using the actual rounded capture scale.
+                inks = [c['ink_box'] for c in record['characters']]
+                scale = record['source']['captured_size'][0] / record['source']['native_size'][0]
+                for a, b, native_gap, captured_gap in zip(inks, inks[1:], gaps['native'], gaps['captured']):
+                    measured = b[0] - a[2]
+                    if not (math.isclose(measured, captured_gap, abs_tol=1e-5)
+                            and math.isclose(measured, native_gap * scale, abs_tol=1e-5)):
+                        raise ValueError(f'Ink gap diagnostics disagree: {split}/{record["id"]}')
             sizes[split] += (dataset.directory / record['image']).stat().st_size
             if verify_images:
                 image, _ = dataset[index]

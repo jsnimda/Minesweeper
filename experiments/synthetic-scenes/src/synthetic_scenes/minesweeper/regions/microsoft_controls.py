@@ -3,7 +3,7 @@ import skia
 
 from ..drawing import color, font_for, line
 from ..numeric_annotations import draw_numeric_text, measure_numeric_text
-from ..numeric_typography import DEFAULT_NUMERIC_TYPOGRAPHY, make_numeric_font
+from ..numeric_typography import make_numeric_font
 
 
 def format_timer(seconds):
@@ -15,10 +15,8 @@ def numeric_font(zoom):
     return font_for("Arimo", 20 * zoom, False)
 
 
-def numeric_font_and_spacing(zoom, height, typography):
-    if typography is None or typography == DEFAULT_NUMERIC_TYPOGRAPHY:
-        return numeric_font(zoom), 0.0
-    return make_numeric_font("Arimo", 20 * zoom, typography, max_ink_height=height)
+def numeric_font_and_spacing(zoom, height, typography, *, min_ink_gap=0.):
+    return make_numeric_font("Arimo", 20 * zoom, typography, max_ink_height=height, min_ink_gap=min_ink_gap)
 
 
 def draw_icon(canvas, bounds, kind, *, foreground="#FFFFFF"):
@@ -61,12 +59,12 @@ def draw_icon(canvas, bounds, kind, *, foreground="#FFFFFF"):
         canvas.restore()
 
 
-def draw_row(canvas, bounds, value, kind, zoom, icon_gap, *, numeric_typography=None, foreground="#FFFFFF"):
+def draw_row(canvas, bounds, value, kind, zoom, icon_gap, *, numeric_typography=None, min_ink_gap=0., foreground="#FFFFFF"):
     x, y, right, bottom = bounds
     height = bottom - y
     draw_icon(canvas, (x, y, x + height, bottom), kind, foreground=foreground)
     text_value = format_timer(value) if kind == "timer" else str(value)
-    font, spacing = numeric_font_and_spacing(zoom, height, numeric_typography)
+    font, spacing = numeric_font_and_spacing(zoom, height, numeric_typography, min_ink_gap=min_ink_gap)
     _, glyph_bounds = measure_numeric_text(text_value, font, spacing)
     baseline = (y + bottom - glyph_bounds.top() - glyph_bounds.bottom()) / 2
     return draw_numeric_text(

@@ -29,26 +29,24 @@ def _display_font(height):
     return font_for(DISPLAY_FONT, .70 * height, False)
 
 
-def _display_font_and_spacing(height, typography):
-    if typography is None or typography == DEFAULT_NUMERIC_TYPOGRAPHY:
-        return _display_font(height), 0.0
+def _display_font_and_spacing(height, typography, *, min_ink_gap=0.):
     return make_numeric_font(DISPLAY_FONT, .70 * height, typography,
-                             max_ink_height=height * (1 - 2 * (.055 + .033)))
+                             max_ink_height=height * (1 - 2 * (.055 + .033)), min_ink_gap=min_ink_gap)
 
 
-def _display_width(height, slots, *, numeric_typography=None):
-    font, spacing = _display_font_and_spacing(height, numeric_typography)
-    max_advance = max(font.measureText(character) for character in "0123456789-")
-    if numeric_typography is not None and numeric_typography != DEFAULT_NUMERIC_TYPOGRAPHY:
+def _display_width(height, slots, *, numeric_typography=None, min_ink_gap=0.):
+    font, spacing = _display_font_and_spacing(height, numeric_typography, min_ink_gap=min_ink_gap)
+    max_advance = max(measure_numeric_text(character, font)[0] for character in "0123456789-")
+    if min_ink_gap or (numeric_typography is not None and numeric_typography != DEFAULT_NUMERIC_TYPOGRAPHY):
         # Reserve for overhanging glyphs, not just advances.
         for character in "0123456789-":
             advance, bounds = measure_numeric_text(character, font)
             max_advance = max(max_advance, max(advance, bounds.right()) - min(0, bounds.left()))
-        max_advance += spacing
+        max_advance += spacing + min_ink_gap
     return math.ceil(slots * max_advance + 2 * (.055 + .033 + .15) * height)
 
 
-def _draw_display(canvas, bounds, value, theme, *, numeric_typography=None, numeric_appearance=None):
+def _draw_display(canvas, bounds, value, theme, *, numeric_typography=None, numeric_appearance=None, min_ink_gap=0.):
     x, y, right, bottom = bounds
     height = bottom - y
     radius = .13 * height
@@ -73,7 +71,7 @@ def _draw_display(canvas, bounds, value, theme, *, numeric_typography=None, nume
         inset = outer_inset + inner_inset
         rounded(inset, max(0, radius - inset),
                 gradient_paint(_INTERIOR_COLORS[theme], [0.0, .55, 1.0], y + inset, bottom - inset))
-    font, spacing = _display_font_and_spacing(height, numeric_typography)
+    font, spacing = _display_font_and_spacing(height, numeric_typography, min_ink_gap=min_ink_gap)
     value_text = str(value)
     _, glyph_bounds = measure_numeric_text(value_text, font, spacing)
     text_x = (x + right) / 2 - (glyph_bounds.left() + glyph_bounds.right()) / 2
@@ -134,7 +132,7 @@ def _draw_grid_frame(canvas, grid_origin, grid_size, zoom, theme, custom=None):
         rect(canvas, gx - inset, gy - inset, gw + 2 * inset, gh + 2 * inset, shade)
 
 
-def layout(grid_size, cell_size, zoom=ZOOM, *, region_padding_scale=REGION_PADDING_SCALE, numeric_typography=None, numeric_appearance=None, numeric_scale=1.0):
+def layout(grid_size, cell_size, zoom=ZOOM, *, region_padding_scale=REGION_PADDING_SCALE, numeric_typography=None, numeric_appearance=None, numeric_scale=1.0, numeric_min_ink_gap=0.):
     gw, gh = grid_size
     numeric_zoom = zoom * numeric_scale
     px, py = container_insets(numeric_appearance, zoom)
@@ -149,7 +147,7 @@ def layout(grid_size, cell_size, zoom=ZOOM, *, region_padding_scale=REGION_PADDI
     slots = digit_slots(grid_size, cell_size)
     inset = scaled_measurement(2, numeric_zoom)
     display_height = h - 2 * inset
-    cw = h + icon_gap + _display_width(display_height, slots, numeric_typography=numeric_typography) + 2 * px
+    cw = h + icon_gap + _display_width(display_height, slots, numeric_typography=numeric_typography, min_ink_gap=numeric_min_ink_gap) + 2 * px
     h += 2 * py
     minimum_width = 2 * side_padding + 2 * cw + grid_gap
     width = max(gw + 2 * (side_padding + frame), minimum_width)
@@ -164,6 +162,7 @@ def layout(grid_size, cell_size, zoom=ZOOM, *, region_padding_scale=REGION_PADDI
     cy = gy + gh + frame + grid_gap
     height = cy + h + bottom_padding
     return {
+        **({"numeric_min_ink_gap": numeric_min_ink_gap} if numeric_min_ink_gap else {}),
         **({"numeric_zoom": numeric_zoom} if numeric_scale != 1.0 else {}),
         **({"numeric_appearance": numeric_appearance} if numeric_appearance is not None else {}),
         **({"numeric_typography": numeric_typography} if numeric_typography is not None else {}),
@@ -193,7 +192,8 @@ def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, 
         dx1,dx2 = (x+h0+layout["icon_gap"],r) if icon_left else (x,r-h0-layout["icon_gap"])
         inset = scaled_measurement(2, layout.get('numeric_zoom', layout['zoom']))
         display = _draw_display(canvas, (dx1, y + inset, dx2, b - inset), value, theme,
-                                numeric_typography=layout.get("numeric_typography"), numeric_appearance=appearance)
+                                numeric_typography=layout.get("numeric_typography"), numeric_appearance=appearance,
+                                min_ink_gap=layout.get("numeric_min_ink_gap", 0.))
         # The detection component includes its icon, not just the display face.
         display["box"] = layout[kind]
         displays[kind] = display

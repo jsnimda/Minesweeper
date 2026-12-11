@@ -19,7 +19,7 @@ from synthetic_scenes.sampling.scene import sample_game_content
 from synthetic_scenes.sampling.utils import choose
 from synthetic_scenes.source_rejection import SourceRejected
 
-from .crops import extract_crop
+from .crops import extract_crop, validate_display
 from .generation_config import GenerationConfig, HEIGHT_WEIGHTS, SPLITS, sample_assignments
 from .values import controlled_game, expected_text, sample_controlled_value
 
@@ -54,7 +54,8 @@ def _layout(appearance, game):
                          remaining=_remaining(game), elapsed=displayed_elapsed(style, game['elapsed_seconds']),
                          region_padding_scale=appearance.get('region_padding_scale'),
                          numeric_appearance=appearance.get('numeric_appearance'),
-                         numeric_scale=appearance.get('numeric_scale', 1.))
+                         numeric_scale=appearance.get('numeric_scale', 1.),
+                         numeric_min_ink_gap=appearance.get('numeric_min_ink_gap', 0.))
 
 
 def _check_target_glyphs(appearance, text):
@@ -110,9 +111,15 @@ def _correct_legibility(appearance, game, component, text, layout, factor, confi
                 and within_image_budget(captured, config.standalone_source_budget)):
             raise SourceRejected('Corrected source exceeds image budget', reason='image_budget')
         capture_scale = [b/a for a, b in zip(native, captured)]
+        if config.min_ink_gap and appearance['style'] != 'classic':
+            required_gap = config.min_ink_gap / min(1., capture_scale[0])
+            if appearance.get('numeric_min_ink_gap', 0.) + 1e-7 < required_gap:
+                appearance['numeric_min_ink_gap'] = required_gap
+                layout = _layout(appearance, game)
+                continue
         try:
             result = measure_layout(appearance['style'], layout, component, text, capture_scale,
-                                    min_height=config.min_ink_height, min_width=config.min_ink_width)
+                                    min_height=config.min_ink_height, min_width=config.min_ink_width, min_gap=config.min_ink_gap)
         except ValueError as exc:
             if not str(exc).startswith(('No outline for required glyph', 'Invalid outline bounds',
                                          'Numeric colon does not have', 'Numeric glyph has no measurable')):
@@ -159,10 +166,14 @@ def generate_sample(task, *, config, faces=None):
             actual_value = _remaining(game) if component == 'mine_counter' else game['elapsed_seconds']
             text = expected_text(style, component, actual_value)
             _check_target_glyphs(appearance, text)
+            if config.min_ink_gap and style != 'classic':
+                appearance['numeric_min_ink_gap'] = config.min_ink_gap / min(1., factor)
             try:
                 layout = _fit(appearance, game, component, fitted_height, factor, config.standalone_source_budget)
                 layout, legibility = _correct_legibility(appearance, game, component, text, layout, factor, config, blur=blur)
             except ValueError as exc:
+                if str(exc).startswith(('No outline for required glyph', 'Invalid outline bounds')):
+                    raise SourceRejected(str(exc), reason='missing_outline') from exc
                 if str(exc) != 'Numeric typography cannot fit the control height':
                     raise
                 raise SourceRejected(str(exc), reason='small_ink') from exc
@@ -179,10 +190,13 @@ def generate_sample(task, *, config, faces=None):
             if config.render_mode == 'numeric' and tuple(metadata['render_window']) != window:
                 raise RuntimeError('Measured and rendered source windows disagree')
             native_size = image.size
+            if config.min_ink_gap:
+                validate_display(metadata['numeric_displays'][component], (0, 0, *native_size),
+                                 min_ink_gap=config.min_ink_gap)
             image, augmented = augment_scene(image, {'boards': [metadata]}, **capture['parameters'])
             captured = augmented['boards'][0]
             crop, display, bounds = extract_crop(image, captured, component, rng, crop_mode,
-                min_ink_height=config.min_ink_height, min_ink_width=config.min_ink_width)
+                min_ink_height=config.min_ink_height, min_ink_width=config.min_ink_width, min_ink_gap=config.min_ink_gap)
             if controlled and actual_value != value:
                 raise RuntimeError('Controlled game did not realize its target value')
             shown_value = actual_value if component == 'mine_counter' else displayed_elapsed(style, actual_value)
@@ -206,7 +220,7 @@ def generate_sample(task, *, config, faces=None):
             # Increase the native target only when the nominal ink is too
             # small; record the adjusted target rather than claiming the
             # requested height band was achieved.
-            if exc.reason in ('small_ink', 'empty_ink'):
+            if exc.reason in ('small_ink', 'empty_ink', 'small_gap'):
                 fitted_height = min(60., fitted_height + 1.)
             elif exc.reason == 'crop_height_large':
                 fitted_height = max(6., fitted_height * .9)

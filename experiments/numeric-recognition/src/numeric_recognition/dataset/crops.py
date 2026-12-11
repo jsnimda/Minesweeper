@@ -45,13 +45,14 @@ def minimum_ctc_width(text):
     return len(labels) + sum(a == b for a, b in zip(labels, labels[1:]))
 
 
-def validate_display(display, crop, *, min_ink_height=0., min_ink_width=0., legacy_thresholds=False):
+def validate_display(display, crop, *, min_ink_height=0., min_ink_width=0., min_ink_gap=0., legacy_thresholds=False):
     text = display['text']
     if not text or minimum_ctc_width(text) < 1 or type(display['value']) is not int:
         raise ValueError('Invalid display transcription or value')
     box_values(display['box'])
     if len(display['characters']) != len(text):
         raise ValueError('Character count differs from transcription')
+    previous_right = None
     for i, (ch, character) in enumerate(zip(text, display['characters'], strict=True)):
         if character['character'] != ch or type(character['index']) is not int or character['index'] != i:
             raise ValueError('Character annotation differs from transcription')
@@ -59,6 +60,9 @@ def validate_display(display, crop, *, min_ink_height=0., min_ink_width=0., lega
         if character['ink_box'] is None:
             raise SourceRejected('Empty character ink bounds', reason='empty_ink')
         ink = box_values(character['ink_box'])
+        if min_ink_gap and previous_right is not None and ink[0] - previous_right + 1e-7 < min_ink_gap:
+            raise SourceRejected('Insufficient nominal adjacent ink gap', reason='small_gap')
+        previous_right = ink[2]
         if not contains(crop, ink):
             raise SourceRejected('Character ink extends outside crop', reason='clipped_ink')
         if legacy_thresholds:
@@ -70,7 +74,7 @@ def validate_display(display, crop, *, min_ink_height=0., min_ink_width=0., lega
             raise SourceRejected('Insufficient nominal character resolution', reason='small_ink')
 
 
-def extract_crop(image, metadata, component, rng, mode, *, min_ink_height, min_ink_width):
+def extract_crop(image, metadata, component, rng, mode, *, min_ink_height, min_ink_width, min_ink_gap=0.):
     displays = metadata['numeric_displays']
     display = displays[component]
     x0, y0, x1, y1 = box_values(display['box'])
@@ -86,7 +90,7 @@ def extract_crop(image, metadata, component, rng, mode, *, min_ink_height, min_i
     crop = (max(0, math.floor(x0)), max(0, math.floor(y0)),
             min(image.width, math.ceil(x1)), min(image.height, math.ceil(y1)))
     box_values(crop)
-    validate_display(display, crop, min_ink_height=min_ink_height, min_ink_width=min_ink_width)
+    validate_display(display, crop, min_ink_height=min_ink_height, min_ink_width=min_ink_width, min_ink_gap=min_ink_gap)
     # Reject foreign text from the other control. Conservatively exclude any grid overlap.
     other = next(name for name in displays if name != component)
     if (any(c['ink_box'] is not None and intersects(crop, c['ink_box']) for c in displays[other]['characters'])

@@ -87,7 +87,11 @@ def _colon_dot_dimensions(family, bold):
 
 def font_dimensions(text, font, family, bold):
     """Tight reference outline bounds scaled by the actual drawing font."""
-    sx, sy = font.getSize() * font.getScaleX(), font.getSize()
+    from .numeric_typography import NumericFont
+    if isinstance(font, NumericFont):
+        sx, sy = font.font.getSize() * font.sx, font.font.getSize() * font.sy
+    else:
+        sx, sy = font.getSize() * font.getScaleX(), font.getSize()
     result = []
     for ch in text:
         left, top, right, bottom = normalized_glyph_bounds(family, bold, ch)[0]
@@ -128,7 +132,16 @@ def assess_dimensions(text, dimensions, capture_scale, *, min_height=5., min_wid
     return {'characters': measurements, 'required_multiplier': required, 'minimum_met': required <= 1.+1e-7}
 
 
-def measure_layout(style, layout, component, text, capture_scale, *, min_height=5., min_width=3.):
+def assess_gaps(bounds, capture_scale, minimum):
+    sx, _ = validate_capture_scale(capture_scale)
+    gaps = [b[0] - a[2] for a, b in zip(bounds, bounds[1:])]
+    captured = [gap * sx for gap in gaps]
+    required = max([1.] + [minimum / min(a, b) if min(a, b) > 0 else math.inf
+                           for a, b in zip(gaps, captured) if min(a, b) < minimum - 1e-7])
+    return {'native': gaps, 'captured': captured, 'minimum': minimum}, required
+
+
+def measure_layout(style, layout, component, text, capture_scale, *, min_height=5., min_width=3., min_gap=0.):
     """Measure the same font/geometry and content height used by the style."""
     from .numeric_appearance import container_insets
     from .numeric_typography import make_numeric_font
@@ -140,22 +153,44 @@ def measure_layout(style, layout, component, text, capture_scale, *, min_height=
     _, py = container_insets(appearance, zoom)
     box = layout[component]
     height = box[3]-box[1]-2*py
+    bounds = []
     if style == 'classic':
         geometry = (appearance.geometry if appearance is not None else None) or DEFAULT_SEVEN_SEGMENT_GEOMETRY
         dimensions = classic_dimensions(text, height, numeric_zoom, geometry)
+        if min_gap:
+            _, digit_height, width, _, _ = display_geometry(height, text, numeric_zoom, geometry=geometry)
+            for ch, (slot, base_width) in zip(text, character_slots(text, 0., 0., width, digit_height, geometry), strict=True):
+                segments = character_segments(ch, slot[0], slot[1], base_width, digit_height, geometry)
+                points = [p for index in SEGMENT_ACTIVE[ch] for p in segments[int(index)]]
+                xs, ys = zip(*points)
+                bounds.append((min(xs), min(ys), max(xs), max(ys)))
     else:
         typography = layout.get('numeric_typography')
+        native_gap = layout.get('numeric_min_ink_gap', 0.)
         family = {'windows7': 'Arimo', 'microsoft': 'Arimo', 'google': 'Arimo', 'flat': 'Cousine', 'rounded': 'Nunito'}[style]
         if style == 'windows7':
             from .regions.windows7 import _display_font_and_spacing
-            font, _ = _display_font_and_spacing(height-2*scaled_measurement(2, numeric_zoom), typography)
+            font, spacing = _display_font_and_spacing(height-2*scaled_measurement(2, numeric_zoom), typography, min_ink_gap=native_gap)
         elif style == 'microsoft':
             from .regions.microsoft_controls import numeric_font_and_spacing
-            font, _ = numeric_font_and_spacing(numeric_zoom, height, typography)
+            font, spacing = numeric_font_and_spacing(numeric_zoom, height, typography, min_ink_gap=native_gap)
         else:
             size = 16 if style == 'flat' else 18
-            font, _ = make_numeric_font(family, size*numeric_zoom, typography, max_ink_height=layout['icon_size'])
+            font, spacing = make_numeric_font(family, size*numeric_zoom, typography, max_ink_height=layout['icon_size'], min_ink_gap=native_gap)
         family = (typography.font_family if typography is not None else None) or family
         bold = typography is not None and typography.font_weight == 700
         dimensions = font_dimensions(text, font, family, bold)
-    return assess_dimensions(text, dimensions, capture_scale, min_height=min_height, min_width=min_width)
+        if min_gap:
+            from .numeric_typography import NumericFont, positioned_glyphs
+            if not isinstance(font, NumericFont):
+                # Measure uncorrected native runs as well; only the explicit
+                # layout option changes drawing and inter-character positions.
+                font = NumericFont(font, family, bold, 1., 1., 0.)
+            bounds = [ink for _, _, ink in positioned_glyphs(text, font, spacing)]
+    result = assess_dimensions(text, dimensions, capture_scale, min_height=min_height, min_width=min_width)
+    if min_gap:
+        gaps, required = assess_gaps(bounds, capture_scale, min_gap)
+        result['gaps'] = gaps
+        result['required_multiplier'] = max(result['required_multiplier'], required)
+        result['minimum_met'] = result['required_multiplier'] <= 1. + 1e-7
+    return result

@@ -1,12 +1,13 @@
 """Typography configuration and shared numeric measurement/rendering."""
 from dataclasses import replace
+import importlib.util
 import math
 
 import pytest
 
 from synthetic_scenes.minesweeper.numeric_typography import (
     DEFAULT_NUMERIC_TYPOGRAPHY,
-    NumericTypography,
+    NumericTypography, NumericFont, positioned_glyphs,
 )
 
 
@@ -135,18 +136,18 @@ def test_spacing_measurement_and_annotations():
 
 @pytest.mark.usefixtures("prepared_fonts")
 def test_font_resolution_and_height_fit():
-    import skia
 
     from synthetic_scenes.minesweeper.fonts import resolved_weight
     from synthetic_scenes.minesweeper.numeric_typography import make_numeric_font
 
     font, spacing = make_numeric_font("Arimo", 40, CUSTOM, max_ink_height=18)
-    assert resolved_weight(font.getTypeface()) == 700
-    assert font.getScaleX() == pytest.approx(CUSTOM.horizontal_scale / CUSTOM.vertical_scale)
-    assert spacing == pytest.approx(font.getSize() * font.getScaleX() * CUSTOM.character_spacing)
-    bounds = skia.Rect()
-    font.measureText("0123456789-:", bounds=bounds)
-    assert bounds.height() <= 18
+    from synthetic_scenes.minesweeper.numeric_annotations import measure_numeric_text
+    assert resolved_weight(font.font.getTypeface()) == 700
+    assert font.font.getScaleX() == pytest.approx(1.)
+    assert (font.sx, font.sy) == (CUSTOM.horizontal_scale, CUSTOM.vertical_scale)
+    assert spacing == pytest.approx(font.font.getSize() * font.sx * CUSTOM.character_spacing)
+    _, bounds = measure_numeric_text("0123456789-:", font, spacing)
+    assert bounds.height() <= 18 + 1e-5
 
 
 def test_classic_rejects_font_override():
@@ -154,3 +155,44 @@ def test_classic_rejects_font_override():
 
     with pytest.raises(ValueError, match="seven-segment"):
         region_layout((120, 120), "classic", 24, numeric_typography=CUSTOM)
+
+
+@pytest.mark.parametrize('extra', [0., .01, 2.])
+def test_minimum_gap_only_adds_needed_space(extra):
+    class Font:
+        def getSize(self): return 10.
+        def measureText(self, ch): return {'1': 2., '8': 6., ':': 2.}[ch]
+
+    from unittest.mock import patch
+    metrics = {'1': (0., -.5, .2, 0.), '8': (.1, -.5, .5, 0.), ':': (0., -.4, .1, 0.)}
+    font = NumericFont(Font(), 'fake', False, 1., 1., 1.)
+    with patch('synthetic_scenes.minesweeper.legibility.normalized_glyph_bounds',
+               side_effect=lambda family, bold, ch: (metrics[ch],)):
+        text = '1118:8'
+        glyphs = list(positioned_glyphs(text, font, extra))
+        for i, (a, b) in enumerate(zip(glyphs, glyphs[1:])):
+            natural = a[1] + extra + 10 * metrics[text[i+1]][0] - 10 * metrics[text[i]][2]
+            assert b[2][0] - a[2][2] == pytest.approx(max(1., natural))
+            assert b[0] >= a[0] + a[1] + extra - 1e-9
+
+
+@pytest.mark.skipif(importlib.util.find_spec('skia') is None, reason='Skia required')
+@pytest.mark.usefixtures('prepared_fonts')
+@pytest.mark.parametrize('text', ['111', '888', '-825', '16:39'])
+def test_outline_run_gap_matches_annotations(text):
+    import skia
+    from synthetic_scenes.minesweeper.numeric_annotations import draw_numeric_text, measure_numeric_text
+    from synthetic_scenes.minesweeper.numeric_typography import make_numeric_font
+    typography = NumericTypography(font_family='Jersey 10' if text == '111' else 'Patrick Hand',
+                                   horizontal_scale=1.1, vertical_scale=.9)
+    font, spacing = make_numeric_font('Arimo', 12., typography, min_ink_gap=2.)
+    advance, bounds = measure_numeric_text(text, font, spacing)
+    surface = skia.Surface(160, 64)
+    display = draw_numeric_text(surface.getCanvas(), text, 0, (0, 0, 160, 64),
+                                12., 32., font, '#000000', spacing=spacing)
+    ink = [ch['ink_box'] for ch in display['characters']]
+    for a, b in zip(ink, ink[1:]):
+        assert b[0] - a[2] >= 2. - 1e-7
+    assert min(b[0] for b in ink) == pytest.approx(12 + bounds.left(), abs=1e-5)
+    assert max(b[2] for b in ink) == pytest.approx(12 + bounds.right(), abs=1e-5)
+    assert display['characters'][-1]['slot_box'][2] == pytest.approx(12 + advance)
