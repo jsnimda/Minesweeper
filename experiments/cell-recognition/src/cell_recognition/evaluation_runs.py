@@ -199,7 +199,7 @@ def evaluate_run(run_dir, dataset_root, evaluations_dir, evaluation_name, *, mod
     state = read_checkpoint(checkpoint_path)
     if state["kind"] != checkpoint or state["architecture"] != ARCHITECTURES[model]:
         raise ValueError("Checkpoint kind or architecture does not match selection")
-    config = TrainingConfig.from_dict(state["config"])
+    config = TrainingConfig.from_checkpoint(state["config"])
     cell_budget = config.cell_budget if cell_budget is None else cell_budget
     workers = config.workers if workers is None else workers
     if type(cell_budget) is not int or cell_budget <= 0 or type(workers) is not int or workers < 0:

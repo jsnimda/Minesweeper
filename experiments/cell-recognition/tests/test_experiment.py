@@ -1,4 +1,4 @@
-from dataclasses import replace
+from dataclasses import asdict, replace
 import json
 from pathlib import Path
 import random
@@ -9,16 +9,87 @@ import pytest
 import torch
 
 from cell_recognition import training
-from cell_recognition.checkpoints import load_model_from_checkpoint, read_checkpoint
+from cell_recognition.checkpoints import TORCH_EXTRACTOR, load_model_from_checkpoint, read_checkpoint
 from cell_recognition.config import ACCURACY_SELECTION_METRIC, SELECTION_METRIC, TrainingConfig, load_config
 from cell_recognition.data import TorchBoardDataset
 from cell_recognition.dataset import BoardDataset
 from cell_recognition.dataset.generation_config import GenerationConfig
-from cell_recognition.dataset.schema import config_fingerprint
-from cell_recognition.experiment import run_experiment
-from cell_recognition.models import IndependentCellCNN
+from cell_recognition.dataset.schema import config_fingerprint, label_contract
+from cell_recognition.experiment import _check_resume, run_experiment
+from cell_recognition.models import IndependentCellCNN, create_model
+from cell_recognition.models.architecture import ADAPTIVE_SURFACE_FILM_ARCHITECTURE
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "configs" / "independent.toml"
+
+
+@pytest.fixture
+def portable_checkpoint(tmp_path):
+    config = TrainingConfig(tmp_path / 'dataset', tmp_path / 'run', architecture=ADAPTIVE_SURFACE_FILM_ARCHITECTURE)
+    spec = config.model_spec
+    saved = config.to_dict() | {'dataset_root': '/foreign/dataset', 'run_dir': '/foreign/run'}
+    return {
+        'checkpoint_version': 1, 'kind': 'best', 'run_id': 'portable', 'architecture': spec.architecture,
+        'model_config': {key: value for key, value in asdict(spec).items() if key != 'architecture'},
+        'model_state': create_model(spec).state_dict(), 'config': saved, 'labels': label_contract(),
+        'preprocessing': config.preprocessing, 'selection_metric': config.selection_metric,
+        'extraction_implementation': TORCH_EXTRACTOR, 'epoch': 1,
+        'history': [{'epoch': 1, 'validation': {}}], 'optimizer_updates': 1,
+        'best_epoch': 1, 'best_metric': 1., 'dataset': {'config_sha256': 'original'},
+    }
+
+
+def test_checkpoint_foreign_paths_are_provenance(portable_checkpoint, tmp_path, monkeypatch):
+    saved = portable_checkpoint['config']
+    original_resolve = Path.resolve
+    interpreted = []
+
+    def host_resolve(path, *args, **kwargs):
+        if str(path) in (saved['dataset_root'], saved['run_dir']):
+            interpreted.append(str(path))
+            return tmp_path / ('host-' + path.name)
+        return original_resolve(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'resolve', host_resolve)
+    assert TrainingConfig.from_dict(saved).to_dict() != saved
+    assert interpreted == [saved['dataset_root'], saved['run_dir']]
+    interpreted.clear()
+    path = tmp_path / 'best.pt'
+    torch.save(portable_checkpoint, path)
+    assert read_checkpoint(path)['config'] == saved
+    assert load_model_from_checkpoint(path, device='cpu').metadata['config'] == saved
+    assert interpreted == []
+    assert not (tmp_path / 'host-dataset').exists() and not (tmp_path / 'host-run').exists()
+
+
+@pytest.mark.parametrize('mutation', [
+    lambda state: state['config'].pop('extraction_method'),
+    lambda state: state['config'].__setitem__('device', None),
+    lambda state: state['config'].__setitem__('learning_rate', -1),
+    lambda state: state['model_config'].__setitem__('embedding_dim', 64),
+    lambda state: state.__setitem__('labels', {}),
+    lambda state: state['preprocessing'].__setitem__('divisor', 1),
+    lambda state: state.__setitem__('extraction_implementation', 'unknown'),
+    lambda state: state.__setitem__('selection_metric', 'unknown'),
+    lambda state: state.__setitem__('checkpoint_version', 2),
+    lambda state: state.__setitem__('model_state', {}),
+])
+def test_portable_checkpoint_still_rejects_invalid_contracts(portable_checkpoint, tmp_path, mutation):
+    mutation(portable_checkpoint)
+    path = tmp_path / 'invalid.pt'
+    torch.save(portable_checkpoint, path)
+    with pytest.raises((ValueError, RuntimeError)):
+        load_model_from_checkpoint(path, device='cpu')
+
+
+def test_portable_checkpoint_does_not_relax_resume(portable_checkpoint, tmp_path):
+    state = portable_checkpoint | {'kind': 'last', 'optimizer_state': {}, 'best_model_state': {},
+                                   'best_config': {}, 'rng_state': {}}
+    local = TrainingConfig(tmp_path / 'dataset', tmp_path / 'run', architecture=ADAPTIVE_SURFACE_FILM_ARCHITECTURE)
+    with pytest.raises(ValueError, match='Resume configuration differs'):
+        _check_resume(state, local, state['dataset'])
+    state['config'] = local.to_dict()
+    with pytest.raises(ValueError, match='Dataset configuration fingerprint'):
+        _check_resume(state, local, {'config_sha256': 'different'})
 
 
 def _read(path):

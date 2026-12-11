@@ -42,7 +42,7 @@ def read_checkpoint(path: str | Path) -> dict:
     if checkpoint.get("labels") != label_contract():
         raise ValueError("Checkpoint label taxonomy differs from the canonical class ordering")
     saved = checkpoint.get("config")
-    config = TrainingConfig.from_dict(saved)
+    config = TrainingConfig.from_checkpoint(saved)
     legacy_fields = {"patience", "scheduler", "cosine_t_max", "cosine_eta_min"}
     if not spec.is_adaptive:
         legacy_fields.add("extraction_method")

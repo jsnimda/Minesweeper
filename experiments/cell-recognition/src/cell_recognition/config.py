@@ -1,6 +1,6 @@
 """Validated TOML settings for a persisted independent-classifier experiment."""
 
-from dataclasses import asdict, dataclass, fields
+from dataclasses import InitVar, asdict, dataclass, fields
 import math
 from pathlib import Path
 import re
@@ -48,8 +48,9 @@ class TrainingConfig:
     validation_shuffle: bool = False
     selection_metric: str | None = None
     device: str | None = None
+    _resolve_paths: InitVar[bool] = True
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, _resolve_paths: bool) -> None:
         spec = self.model_spec
         for name in ("input_height", "input_width", "embedding_dim"):
             object.__setattr__(self, name, getattr(spec, name))
@@ -116,8 +117,9 @@ class TrainingConfig:
             value = getattr(self, name)
             if not isinstance(value, (str, Path)) or not str(value).strip():
                 raise ValueError(f"{name} must be a nonempty path")
-            object.__setattr__(self, name, str(Path(value).expanduser().resolve()))
-        if Path(self.run_dir).is_relative_to(self.dataset_root):
+            if _resolve_paths:
+                object.__setattr__(self, name, str(Path(value).expanduser().resolve()))
+        if _resolve_paths and Path(self.run_dir).is_relative_to(self.dataset_root):
             raise ValueError("run_dir must be outside the dataset directory")
 
     @property
@@ -153,11 +155,11 @@ class TrainingConfig:
         return contract
 
     def to_dict(self) -> dict:
-        """Return JSON-compatible settings, including absolute paths."""
+        """Return JSON-compatible settings, preserving the configured paths."""
         return asdict(self)
 
     @classmethod
-    def from_dict(cls, values: dict) -> "TrainingConfig":
+    def from_dict(cls, values: dict, *, _resolve_paths: bool = True) -> "TrainingConfig":
         if not isinstance(values, dict):
             raise ValueError("Training configuration must be a mapping")
         unknown = values.keys() - {field.name for field in fields(cls)}
@@ -166,7 +168,16 @@ class TrainingConfig:
         missing = {"dataset_root", "run_dir"} - values.keys()
         if missing:
             raise ValueError(f"Missing training settings: {', '.join(sorted(missing))}")
-        return cls(**values)
+        return cls(**values, _resolve_paths=_resolve_paths)
+
+    @classmethod
+    def from_checkpoint(cls, values: dict) -> "TrainingConfig":
+        """Validate saved settings without interpreting training paths on this host."""
+        if isinstance(values, dict):
+            for name in ("dataset_root", "run_dir"):
+                if name in values and (not isinstance(values[name], str) or not values[name].strip()):
+                    raise ValueError(f"{name} must be a nonempty path string")
+        return cls.from_dict(values, _resolve_paths=False)
 
 
 def load_config(path: str | Path) -> TrainingConfig:
