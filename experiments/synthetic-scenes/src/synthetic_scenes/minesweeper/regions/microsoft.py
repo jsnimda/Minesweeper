@@ -4,6 +4,7 @@ import math
 import skia
 
 from ..drawing import color, rect
+from ..numeric_appearance import container_insets, draw_container
 from ..defaults import REGION_PADDING_SCALE, ZOOM
 from ..geometry import cell_gap, scaled_measurement
 from . import box
@@ -12,8 +13,9 @@ from .microsoft_controls import draw_row, format_timer, numeric_font_and_spacing
 from ..numeric_annotations import measure_numeric_text
 
 
-def layout(grid_size, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elapsed=0, region_padding_scale=REGION_PADDING_SCALE, numeric_typography=None):
+def layout(grid_size, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elapsed=0, region_padding_scale=REGION_PADDING_SCALE, numeric_typography=None, numeric_appearance=None):
     gw, gh = grid_size
+    px, py = container_insets(numeric_appearance, zoom)
     padding = scaled_measurement(16, zoom)
     board_padding = scaled_measurement(16 * region_padding_scale, zoom)
     sidebar_minimum = scaled_measurement(116, zoom)
@@ -35,7 +37,8 @@ def layout(grid_size, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elaps
     for value in values:
         advance, bounds = measure_numeric_text(value, font, spacing)
         widths.append(max(advance, bounds.width()))
-    row_width = row_height + icon_gap + math.ceil(max(widths))
+    row_width = row_height + icon_gap + math.ceil(max(widths)) + 2 * px
+    row_height += 2 * py
     sidebar_width = max(sidebar_minimum, row_width + 2 * padding)
     sidebar_height = top_padding + 2 * row_height + row_gap + bottom_padding
     board_width = gw + 2 * board_padding
@@ -46,6 +49,7 @@ def layout(grid_size, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elaps
     counter_y = top_padding
     row_x = board_width + padding
     return {
+        **({"numeric_appearance": numeric_appearance} if numeric_appearance is not None else {}),
         **({"numeric_typography": numeric_typography} if numeric_typography is not None else {}),
         "size": (width, height), "grid_origin": (gx, gy), "zoom": zoom,
         "minimum_width": board_width + sidebar_width, "board_width": board_width,
@@ -91,10 +95,13 @@ def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, 
     _draw_sidebar(canvas, layout["board_width"], layout["sidebar_width"], height, layout["zoom"])
     if grid is not None:
         canvas.drawImage(grid, *layout["grid_origin"])
+    appearance = layout.get("numeric_appearance")
+    foreground = "#FFFFFF" if appearance is None else appearance.foreground
     displays = {}
     for kind, value in (("mine_counter", remaining), ("timer", elapsed)):
         displays[kind] = draw_row(
-            canvas, layout[kind], value, "timer" if kind == "timer" else "mine",
-            layout["zoom"], layout["icon_gap"], numeric_typography=layout.get("numeric_typography"),
+            canvas, draw_container(canvas, layout[kind], appearance, layout["zoom"]), value, "timer" if kind == "timer" else "mine",
+            layout["zoom"], layout["icon_gap"], numeric_typography=layout.get("numeric_typography"), foreground=foreground,
         )
+        displays[kind]["box"] = layout[kind]
     return displays

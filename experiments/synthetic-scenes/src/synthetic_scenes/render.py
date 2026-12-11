@@ -198,7 +198,8 @@ def measure_content(spec, cell, mode, *, remaining=None, display_scale=1.0, elap
     return measure_game_region(
         *args, **gaps, remaining=remaining,
         elapsed=displayed_elapsed(appearance.get('style', minesweeper_defaults.STYLE), elapsed),
-        region_padding_scale=appearance.get('region_padding_scale'))
+        region_padding_scale=appearance.get('region_padding_scale'),
+        numeric_appearance=appearance.get('numeric_appearance'))
 
 
 def fit_standalone(spec, mode, budget, minimum, *, generated_game=None):

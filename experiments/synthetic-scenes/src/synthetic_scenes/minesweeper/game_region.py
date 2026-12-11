@@ -14,7 +14,7 @@ from .regions import STYLES
 from .renderer import render_board
 
 
-def render_game_region(game, *, native=False, region_background=None, region_padding_scale=None, numeric_typography=None, **board_options):
+def render_game_region(game, *, native=False, region_background=None, region_padding_scale=None, numeric_typography=None, numeric_appearance=None, **board_options):
     """Render a game panel (excluding OS chrome) and region-local annotations."""
     if region_padding_scale is not None:
         validate_region_padding_scale(region_padding_scale)
@@ -30,7 +30,7 @@ def render_game_region(game, *, native=False, region_background=None, region_pad
     elapsed = displayed_elapsed(style, game["elapsed_seconds"])
     layout = region_layout(grid_size, style, parameters['cell_size'], parameters['zoom'],
                            tile_gap=parameters['gap'], remaining=remaining, elapsed=elapsed,
-                           region_padding_scale=region_padding_scale, numeric_typography=numeric_typography)
+                           region_padding_scale=region_padding_scale, numeric_typography=numeric_typography, numeric_appearance=numeric_appearance)
     width, height = layout['size']
     gx, gy = layout['grid_origin']
     # Draw flush styles at native coordinates before adding exterior padding.
@@ -40,7 +40,7 @@ def render_game_region(game, *, native=False, region_background=None, region_pad
     if compose_padding:
         draw_layout = region_layout(grid_size, style, parameters['cell_size'], parameters['zoom'],
                                     tile_gap=parameters['gap'], remaining=remaining, elapsed=elapsed,
-                                    numeric_typography=numeric_typography)
+                                    numeric_typography=numeric_typography, numeric_appearance=numeric_appearance)
     surface = skia.Surface(*draw_layout['size'])
     canvas = surface.getCanvas()
     draw_options = {"grid": grid} if style == "microsoft" else {}
@@ -80,6 +80,9 @@ def render_game_region(game, *, native=False, region_background=None, region_pad
     )
     metadata['boxes'] = boxes
     metadata["numeric_displays"] = displays
+    if numeric_appearance is not None:
+        from dataclasses import asdict
+        metadata["numeric_appearance"] = asdict(layout["numeric_appearance"])
     # Preserve the integer layout origin even when cell-edge metadata is present.
     metadata['grid_origin'] = (gx, gy)
     metadata['coordinate_space'] = 'game_region'

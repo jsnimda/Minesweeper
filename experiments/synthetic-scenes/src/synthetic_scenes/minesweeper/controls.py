@@ -47,11 +47,13 @@ def _display_text(value, slots=3):
     return str(value).zfill(max(3, slots))
 
 
-def _draw_digit(canvas, character, x, y, width, height, *, geometry=DEFAULT_SEVEN_SEGMENT_GEOMETRY):
+def _draw_digit(canvas, character, x, y, width, height, *, geometry=DEFAULT_SEVEN_SEGMENT_GEOMETRY, appearance=None):
     active_points = []
     for number, points in enumerate(character_segments(character, x, y, width, height, geometry)):
         active = str(number) in SEGMENT_ACTIVE[character]
-        ink = "#FF0000" if active else "#500000"
+        ink = ("#FF0000" if active else "#500000") if appearance is None else (
+            appearance.foreground if active else appearance.inactive_color
+        )
         polygon(canvas, points, ink)
         if active:
             active_points.extend(points)
@@ -59,7 +61,7 @@ def _draw_digit(canvas, character, x, y, width, height, *, geometry=DEFAULT_SEVE
     return (min(xs), min(ys), max(xs), max(ys))
 
 
-def digital_text(canvas, box, text, value, palette, *, zoom=1.0, geometry=DEFAULT_SEVEN_SEGMENT_GEOMETRY):
+def digital_text(canvas, box, text, value, palette, *, zoom=1.0, geometry=DEFAULT_SEVEN_SEGMENT_GEOMETRY, appearance=None):
     """Draw exact numeric text, including colons, with its nominal ink boxes.
 
     Measure with display_width using the same text, zoom and geometry.
@@ -71,14 +73,17 @@ def digital_text(canvas, box, text, value, palette, *, zoom=1.0, geometry=DEFAUL
     border, height, width, padding, group_width = _display_geometry(b - y, text, zoom, geometry=geometry)
     if r - x + 1e-9 < 2 * (border + padding) + group_width:
         raise ValueError("Display box is too narrow for the measured text")
-    bevel(canvas, box, border, _DISPLAY_BACKGROUND, palette[1], palette[2], sunken=True)
+    if appearance is None:
+        bevel(canvas, box, border, _DISPLAY_BACKGROUND, palette[1], palette[2], sunken=True)
+    else:
+        rect(canvas, x, y, r - x, b - y, appearance.background)
     group_left = x + ((r - x) - group_width) / 2
     characters = []
     top = y + border + padding
     for index, (digit, (slot, base_width)) in enumerate(zip(
         text, character_slots(text, group_left, top, width, height, geometry), strict=True,
     )):
-        ink_box = _draw_digit(canvas, digit, slot[0], top, base_width, height, geometry=geometry)
+        ink_box = _draw_digit(canvas, digit, slot[0], top, base_width, height, geometry=geometry, appearance=appearance)
         characters.append({
             "character": digit,
             "index": index,
@@ -94,10 +99,10 @@ def digital_text(canvas, box, text, value, palette, *, zoom=1.0, geometry=DEFAUL
 
 
 def digital(canvas, box, value, slots, palette, signed=False, *, zoom=1.0,
-            geometry=DEFAULT_SEVEN_SEGMENT_GEOMETRY):
+            geometry=DEFAULT_SEVEN_SEGMENT_GEOMETRY, appearance=None):
     """Draw a zero-padded Classic display, with the sign in a digit slot."""
     return digital_text(canvas, box, _display_text(value, slots), value, palette,
-                        zoom=zoom, geometry=geometry)
+                        zoom=zoom, geometry=geometry, appearance=appearance)
 
 
 def _draw_smiley_face(canvas, cx, cy, diameter, status):

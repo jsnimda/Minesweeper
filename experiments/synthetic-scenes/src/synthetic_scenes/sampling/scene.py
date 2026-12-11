@@ -1,5 +1,6 @@
 """Compose requested scenes without rendering or placement."""
 from synthetic_scenes.sampling.appearance.appearance import sample_appearance
+from synthetic_scenes.sampling.appearance.numeric import sample_numeric_appearance
 from synthetic_scenes.sampling.board import sample_board, sample_board_count
 from synthetic_scenes.sampling.capture import sample_capture
 from synthetic_scenes.sampling.desktop import sample_desktop
@@ -10,7 +11,7 @@ from synthetic_scenes.sampling.legibility import legibility_enabled
 
 
 def sample_game_content(rng, *, policy: SamplingPolicy, board_count, split, faces=None,
-                        min_dimension=None, max_dimension=None):
+                        min_dimension=None, max_dimension=None, numeric_controls=True):
     """Return renderer content and separate sampling provenance."""
     board = sample_board(rng, board_count=board_count, policy=policy.board,
                          min_dimension=min_dimension, max_dimension=max_dimension)
@@ -29,11 +30,20 @@ def sample_game_content(rng, *, policy: SamplingPolicy, board_count, split, face
         "seed": rng.getrandbits(64),
         "appearance": fields,
     }
+    numeric_metadata = {}
+    if numeric_controls and policy.game_ui.numeric_mixed_probability > 0:
+        numeric = sample_numeric_appearance(
+            game_seed=content["seed"], style=fields["style"], split=split, faces=faces, policy=policy,
+        )
+        if numeric is not None:
+            fields["numeric_appearance"] = numeric
+        numeric_metadata["numeric_appearance_mode"] = "mixed" if numeric is not None else "default"
     if "question_mark_limit" in gameplay:
         content["question_mark_limit"] = gameplay["question_mark_limit"]
     return {
         "content": content,
         "metadata": {
+            **numeric_metadata,
             "board": board,
             "gameplay_category": gameplay["category"],
             "generation_mode": gameplay["generation_mode"],
@@ -71,7 +81,7 @@ def sample_scene(rng, *, mode, policy: SamplingPolicy, split, faces=None, min_di
         count = 1
     for _ in range(count):
         game = sample_game_content(rng, policy=policy, board_count=count, split=split, faces=faces,
-                                   min_dimension=min_dimension, max_dimension=max_dimension)
+                                   min_dimension=min_dimension, max_dimension=max_dimension, numeric_controls=mode != "grid")
         scene["windows"].append({"type": "minesweeper", "content": game["content"]})
         metadata["games"].append(game["metadata"])
     if mode == "desktop":

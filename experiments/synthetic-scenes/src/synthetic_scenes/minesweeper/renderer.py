@@ -134,6 +134,7 @@ def render_board(
     palette_override=None,
     region_background=None,
     region_padding_scale=None,
+    numeric_appearance=None,  # Game controls are absent from grid-only rendering.
     boundary_ratio=defaults.BOUNDARY_RATIO,
     google_boundary_mode=defaults.GOOGLE_BOUNDARY_MODE,
     classic_bevel_ratio=defaults.CLASSIC_BEVEL_RATIO,

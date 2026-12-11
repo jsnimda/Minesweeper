@@ -99,6 +99,7 @@ class GameAppearance(SceneModel):
     style: GameStyle = defaults.STYLE
     region_background: RGB | None = None
     region_padding_scale: StrictFloat | None = None
+    numeric_appearance: dict | None = None
 
     @field_validator("region_padding_scale", mode="before")
     @classmethod
@@ -187,6 +188,11 @@ class GameAppearance(SceneModel):
     @model_validator(mode='after')
     def check_style_options(self):
         validate_style(self.style, self.theme)
+        from .minesweeper.numeric_appearance import resolve_numeric_appearance
+        try:
+            resolve_numeric_appearance(self.numeric_appearance, self.style)
+        except TypeError as exc:
+            raise ValueError("Invalid numeric appearance fields") from exc
         validate_symbol_compatibility(
             self.style, self.flag_design, self.flag_base, self.mine_design, self.mine_variant,
         )
@@ -316,6 +322,8 @@ class BoardAnnotation(TypedDict):
     requested_effective_scale: NotRequired[float]
     coordinate_space: NotRequired[str]
     grid_origin: NotRequired[tuple[float, float]]
+    numeric_displays: NotRequired[dict]
+    numeric_appearance: NotRequired[dict]
     window_box: NotRequired[Box]
     x_edges: NotRequired[list[float]]
     y_edges: NotRequired[list[float]]
