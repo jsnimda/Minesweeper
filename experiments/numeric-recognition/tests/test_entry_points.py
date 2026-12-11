@@ -37,6 +37,7 @@ def test_generation_defaults(name):
     assert notebook_config('01_generate_dataset.ipynb', 3, name, cli.PROJECT_ROOT).to_dict() == expected
     assert expected['seed'] == {'smoke': 42, 'development': 43, 'extended': 45, 'evaluation_only': 44}[name]
     assert expected['workers'] == (os.process_cpu_count() or 1)
+    assert expected['min_ink_gap'] == 2.
 
 
 @pytest.mark.parametrize('name', ['smoke', 'development'])
@@ -51,9 +52,11 @@ def test_training_defaults(name):
 def test_cli_overrides():
     parser = cli.build_parser()
     args = parser.parse_args(['generate', '--preset', 'development', '--train', '60000',
-                              '--val', '6000', '--test', '6000', '--workers', '1', '--no-progress'])
+                              '--val', '6000', '--test', '6000', '--workers', '1',
+                              '--min-ink-gap', '1', '--no-progress'])
     cfg = cli.generation_config(args)
     assert (cfg.train, cfg.val, cfg.test, cfg.seed, cfg.workers, cfg.progress) == (60000, 6000, 6000, 43, 1, False)
+    assert cfg.min_ink_gap == 1.
     cfg = cli.training_config(parser.parse_args(['train', '--preset', 'development', '--epochs', '150']))
     assert (cfg.epochs, cfg.cosine_t_max) == (150, 100)
     cfg = cli.training_config(parser.parse_args(['train', '--epochs', '10', '--cosine-t-max', '5']))

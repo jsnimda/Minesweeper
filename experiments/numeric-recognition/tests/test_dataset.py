@@ -140,7 +140,7 @@ def test_ctc_width(text, minimum):
     assert minimum_ctc_width(text) == minimum
 
 
-@pytest.mark.parametrize('gap', [0., 1.])
+@pytest.mark.parametrize('gap', [0., 1., 2.])
 def test_export_reader_roundtrip(tmp_path, monkeypatch, gap):
     from numeric_recognition.dataset import generator
     from synthetic_scenes.generation import sample_attempt_seed
@@ -280,7 +280,7 @@ def test_actual_renderer_sample_when_assets_available(style, render_mode):
 
 def test_numeric_legibility_defaults_do_not_change_board_policy():
     config = preset('smoke')
-    assert (config.min_ink_width,config.min_ink_height,config.min_ink_gap) == (3.,5.,1.)
+    assert (config.min_ink_width,config.min_ink_height,config.min_ink_gap) == (3.,5.,2.)
     assert config.sampling.legibility.probability == .5
 
 
@@ -392,10 +392,14 @@ def test_invalid_min_ink_gap(invalid):
         preset('smoke', min_ink_gap=invalid)
 
 
-def test_legacy_dataset_config_does_not_require_new_gap():
+@pytest.mark.parametrize('saved_gap', [None, 0., 1., 2.])
+def test_saved_dataset_config_preserves_gap(saved_gap):
     data = preset('development').to_dict()
-    del data['min_ink_gap']
-    assert GenerationConfig.from_dict(data).min_ink_gap == 0.
+    if saved_gap is None:
+        del data['min_ink_gap']
+    else:
+        data['min_ink_gap'] = saved_gap
+    assert GenerationConfig.from_dict(data).min_ink_gap == (0. if saved_gap is None else saved_gap)
 
 
 def test_captured_gap_rejects_touching_characters():
@@ -408,19 +412,20 @@ def test_captured_gap_rejects_touching_characters():
     assert exc.value.reason == 'small_gap'
 
 
-def test_gap_uses_rounded_capture_width(monkeypatch):
+@pytest.mark.parametrize('gap', [1., 2.])
+def test_gap_uses_rounded_capture_width(monkeypatch, gap):
     from numeric_recognition.dataset import generator
-    appearance = {'style': 'google', 'numeric_min_ink_gap': 2.}
-    config = preset('smoke', render_mode='full_region')
-    # 5 * .5 rounds to 2, so the gap must be 2.5 pixels, not 2.
+    appearance = {'style': 'google', 'numeric_min_ink_gap': 2. * gap}
+    config = preset('smoke', render_mode='full_region', min_ink_gap=gap)
+    # 5 * .5 rounds to 2, so the gap must be 2.5 times the captured minimum.
     layout = {'size': (5, 10)}
     def layout_again(appearance, game):
-        assert appearance['numeric_min_ink_gap'] == 2.5
+        assert appearance['numeric_min_ink_gap'] == 2.5 * gap
         return layout
     monkeypatch.setattr(generator, '_layout', layout_again)
     def measure(style, layout, component, text, scale, **kwargs):
-        assert appearance['numeric_min_ink_gap'] * scale[0] == pytest.approx(1.)
-        assert kwargs['min_gap'] == 1.
+        assert appearance['numeric_min_ink_gap'] * scale[0] == pytest.approx(gap)
+        assert kwargs['min_gap'] == gap
         return {'minimum_met': True}
     monkeypatch.setattr(generator, 'measure_layout', measure)
     generator._correct_legibility(appearance, None, 'timer', '11', layout, .5, config)

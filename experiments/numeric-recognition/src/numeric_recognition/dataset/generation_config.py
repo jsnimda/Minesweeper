@@ -52,7 +52,7 @@ class GenerationConfig:
     controlled_probability: float = .6
     min_ink_height: float = 5.
     min_ink_width: float = 3.
-    min_ink_gap: float = 1.
+    min_ink_gap: float = 2.
     standalone_source_budget: dict = field(default_factory=default_image_budget)
     sampling: SamplingPolicy = field(default_factory=default_sampling_policy)
 
