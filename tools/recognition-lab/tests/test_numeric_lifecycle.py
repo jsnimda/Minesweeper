@@ -160,7 +160,7 @@ def test_minimal_inspector_selection():
     result.inference.text = ''
     assert MainWindow.selected_inspector_sections(window)[-1].properties[0].value == '(empty prediction)'
     window.recognition.select(window.recognition.snapshot.detection_id(1))
-    assert all(section.title != 'Numeric recognition' for section in MainWindow.selected_inspector_sections(window))
+    assert MainWindow.selected_inspector_sections(window)[-1].properties[0].value == 'Not yet recognized'
 
 
 def test_detection_model_changes_invalidate_numeric_results():

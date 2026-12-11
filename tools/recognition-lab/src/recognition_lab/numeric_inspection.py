@@ -4,6 +4,7 @@ from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from .inspector import Property, Section
+from .results import NumericFailure
 
 
 def numeric_section(result):
@@ -26,8 +27,16 @@ def numeric_section(result):
         ('Checkpoint epoch', str(result.checkpoint_epoch) if result.checkpoint_epoch is not None else 'Unavailable'),
         ('Execution device', result.execution_device),
         ('Recognition duration (ms)', f'{result.duration_ms:.3f}'),
+        ('Status', 'Recognized' if inference.text else 'Recognized (empty transcription)'),
     )
     return Section('Numeric recognition', tuple(Property(name, value) for name, value in rows))
+
+
+def numeric_status_section(value, model_loaded):
+    if isinstance(value, NumericFailure):
+        return Section('Numeric recognition', (Property('Status', 'Failed'), Property('Failure reason', value.error)))
+    status = 'Not yet recognized' if model_loaded else 'No numeric model loaded'
+    return Section('Numeric recognition', (Property('Status', status),))
 
 
 def rgb_qimage(image):

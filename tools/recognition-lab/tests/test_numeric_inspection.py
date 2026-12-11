@@ -33,7 +33,7 @@ def test_metadata_and_literal_output():
                       'Original crop size (px)': '2 × 1', 'Model input size (px)': '16 × 8',
                       'Preprocessing resolution': 'Increased', 'Numeric checkpoint': '/a/long/checkpoint.pt',
                       'Numeric model load ID': '42', 'Checkpoint SHA-256': 'abc123', 'Checkpoint epoch': '7',
-                      'Execution device': 'cpu', 'Recognition duration (ms)': '12.346'}
+                      'Execution device': 'cpu', 'Recognition duration (ms)': '12.346', 'Status': 'Recognized'}
     result.inference.text = ''
     assert numeric_section(result).properties[0].value == '(empty prediction)'
     result.inference.input_size = (2, 1)

@@ -23,7 +23,8 @@ from .dense_inspection import (DenseRequest, predict_dense, unavailable_reason, 
                                prediction_overview, overview_size, OVERVIEW_MODE, CHANNEL_MODES, PREDICTION_MODES,
                                PHASE_LEGEND, PROBABILITY_LEGEND)
 from .inspector import inspector_sections, property_report
-from .numeric_inspection import NumericPreviews, numeric_section
+from .numeric_inspection import NumericPreviews, numeric_section, numeric_status_section
+from .numeric_diagnostics import NumericDiagnostics
 from .rendering import draw, draw_selection, draw_boundary_diagnostics, RecognitionStyle, current_numeric_labels
 from .viewer import ImageViewer, surface_pixmap
 from .preferences import DEFAULTS, PreferencesDialog
@@ -288,6 +289,8 @@ class MainWindow(QMainWindow):
         inspect_layout.addWidget(self.inspect, 1)
         inspect_layout.addWidget(self.copy_report_button)
         tabs.addTab(inspect_panel, 'Inspect')
+        self.numeric_diagnostics = NumericDiagnostics()
+        tabs.addTab(self.numeric_diagnostics, 'Numeric CTC')
         self.cell_inspector = CellInspector()
         tabs.addTab(self.cell_inspector, 'Cell Inspector')
         layers_panel = QWidget(); layers_form = QFormLayout(layers_panel)
@@ -1101,6 +1104,10 @@ class MainWindow(QMainWindow):
         if label == 'dense inspection' and not self._dense_request.is_current(self.recognition, self.pipeline):
             self.log_event('warning', label, f'Obsolete observation failure ignored: {details}', job); return
         self.log_event('error', label, details, job)
+        if label == 'numeric recognition':
+            handler = getattr(self, '_numeric_failure_handler', None)
+            if handler is not None:
+                handler(error, details)
         if label == 'cell recognition' and self.recognition.cell_revision == self._cell_job_revision:
             self.recognition.cell_status = f'Cell recognition failed: {error}'
             self.show_diagnostics(); self.redraw()
@@ -1111,6 +1118,7 @@ class MainWindow(QMainWindow):
         self.worker = None
         self.operation = None
         self._dense_request = None
+        self._numeric_failure_handler = None
         self.update_action_states()
         self.statusBar().showMessage('Ready')
     def model_action(self, key, load):
@@ -1263,15 +1271,22 @@ class MainWindow(QMainWindow):
         selection_revision = self.recognition.selection_revision
         model_id = self.pipeline.numeric_id
         detection_model_id = self.pipeline.yolo_id
-        def completed(value):
-            if (self.recognition.numeric_revision != revision or self.frame is None
+        def current():
+            return not (self.recognition.numeric_revision != revision or self.frame is None
                     or self.recognition.selection_revision != selection_revision
                     or self.frame.image is not image or self.result is not result
                     or self.recognition.selected != selected or self.selected_detection() != index
                     or not 0 <= index < len(result.detections)
                     or result.detections[index] is not detection
                     or self.pipeline.numeric_id != model_id or self.pipeline.yolo_id != detection_model_id
-                    or self.numeric_prerequisites()
+                    or self.numeric_prerequisites())
+        def failed(error, details):
+            if current():
+                self.recognition.numeric_results[index] = NumericFailure(detection, error, details)
+                self.show_diagnostics(); self.redraw()
+        self._numeric_failure_handler = failed
+        def completed(value):
+            if (not current()
                     or value.source_image is not image or value.source_result is not result
                     or value.detection_index != index or value.detection is not detection
                     or value.model_id != model_id):
@@ -1441,18 +1456,33 @@ class MainWindow(QMainWindow):
         numeric = MainWindow.selected_numeric_result(self)
         if numeric is not None:
             sections += (numeric_section(numeric),)
+        else:
+            detection = self.recognition.detection()
+            if detection is not None and detection.name in ('mine_counter', 'timer'):
+                value = self.recognition.numeric_results.get(self.recognition.detection_index())
+                if value is not None and getattr(value, 'detection', None) is not detection:
+                    value = None
+                pipeline = getattr(self, 'pipeline', None)
+                sections += (numeric_status_section(value, pipeline is not None and pipeline.numeric is not None),)
         return sections
 
     def selected_numeric_result(self):
         index = self.recognition.detection_index()
         numeric = self.recognition.numeric_results.get(index)
         if numeric is not None and not isinstance(numeric, NumericFailure) and self.recognition.detection() is numeric.detection:
+            if (hasattr(self, 'pipeline') and hasattr(self, 'frame')
+                    and self.recognition.snapshot.result.detection_provenance is not None):
+                image = self.frame.image if self.frame is not None else None
+                if not any(i == index for i, _ in current_numeric_labels(self.recognition, image, self.pipeline)):
+                    return None
             return numeric
         return None
 
     def update_inspector(self):
         sections = self.selected_inspector_sections()
-        self.numeric_previews.set_result(self.selected_numeric_result())
+        numeric = self.selected_numeric_result()
+        self.numeric_previews.set_result(numeric)
+        self.numeric_diagnostics.set_result(numeric)
         self.inspect.clear()
         for section in sections:
             heading = QTreeWidgetItem(self.inspect, [section.title, ''])
