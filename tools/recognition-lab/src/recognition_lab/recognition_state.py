@@ -122,6 +122,13 @@ class RecognitionSelection:
         self.dense_prediction = None
         self.cell_revision = 0
         self.cell_status = 'No cell recognition result.'
+        self.numeric_results = {}
+        self.numeric_revision = 0
+        self.selection_revision = 0
+
+    def clear_numeric(self):
+        self.numeric_results.clear()
+        self.numeric_revision += 1
 
     @property
     def cell_result(self):
@@ -166,6 +173,7 @@ class RecognitionSelection:
         old_selection = self.selected
         self.selected = identity if self.snapshot is not None and self.snapshot.node(identity) is not None else None
         if self.selected != old_selection:
+            self.selection_revision += 1
             self.clear_dense()
         if self.grid() is not old_grid:
             self.clear_cells()
@@ -175,6 +183,11 @@ class RecognitionSelection:
         self.clear_cells()
         self.clear_dense()
         old = self.snapshot
+        if not (geometry_update and old is not None and result is not None
+                and old.result.detection_provenance is result.detection_provenance
+                and len(old.result.detections) == len(result.detections)
+                and all(a is b for a, b in zip(old.result.detections, result.detections))):
+            self.clear_numeric()
         old_index = old.detection_index(self.selected) if old is not None else None
         old_detection = old.result.detections[old_index] if old_index is not None else None
         self.snapshot = ResultSnapshot(result) if result is not None else None

@@ -84,6 +84,24 @@ class CellRecognition:
 
 
 @dataclass(frozen=True)
+class NumericRecognition:
+    inference: object
+    source_image: object
+    source_result: RecognitionResult
+    detection_index: int
+    detection: Detection
+    crop: Crop
+    crop_image: object
+    model_id: int
+    checkpoint_path: str
+    checkpoint_sha256: str | None
+    fingerprint_status: str
+    execution_device: str
+    duration_ms: float
+    checkpoint_epoch: int | None = None
+
+
+@dataclass(frozen=True)
 class CompleteRecognition:
     """A complete job's upstream result and optional cell-stage outcome."""
     result: RecognitionResult

@@ -3,13 +3,13 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
-import numpy as np
 from PIL import Image
 import torch
 from torch import Tensor
 
 from ..dataset.crops import input_size, minimum_ctc_width
 from ..models import NumericCTCNet
+from ..preprocessing import image_tensor
 
 
 @dataclass(frozen=True)
@@ -56,6 +56,5 @@ def collate_numeric(samples: Sequence[tuple[Image.Image, dict]]) -> NumericBatch
         records.append(record)
     images = torch.zeros((len(samples), 3, height, max(widths)), dtype=torch.float32)
     for index, (image, _) in enumerate(samples):
-        pixels = torch.from_numpy(np.array(image, dtype=np.uint8, copy=True)).permute(2, 0, 1)
-        images[index, :, :, :image.width] = pixels.float().div_(255)
+        images[index, :, :, :image.width] = image_tensor(image)
     return NumericBatch(images, torch.tensor(widths, dtype=torch.int64), tuple(texts), tuple(records))

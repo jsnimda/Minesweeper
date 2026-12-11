@@ -1,12 +1,11 @@
 """Capture-local crop validation and deterministic model preprocessing."""
 import math
 
-from PIL import Image
-
 from synthetic_scenes.coordinates import intersects, transform_numeric_displays
 from synthetic_scenes.source_rejection import SourceRejected
 from synthetic_scenes.minesweeper.numeric_legibility import minimum_dimensions
 from ..labels import encode_text
+from ..preprocessing import input_size, preprocess_image
 
 
 def box_values(box):
@@ -20,24 +19,6 @@ def box_values(box):
 def contains(outer, inner):
     return all((outer[0] <= inner[0], outer[1] <= inner[1],
                 outer[2] >= inner[2], outer[3] >= inner[3]))
-
-
-def input_size(size):
-    w, h = size
-    if any(type(v) is not int or v < 1 for v in (w, h)):
-        raise ValueError('Invalid image size')
-    height = max(8, min(48, h))
-    return max(1, round(w * height / h)), height
-
-
-def preprocess_image(image):
-    """Keep native captured size within the model's supported height range."""
-    if image.mode != 'RGB':
-        raise ValueError('Expected RGB image')
-    size = input_size(image.size)
-    if size == image.size:
-        return image
-    return image.resize(size, Image.Resampling.NEAREST if image.height < size[1] else Image.Resampling.BOX)
 
 
 def minimum_ctc_width(text):

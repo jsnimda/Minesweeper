@@ -520,6 +520,34 @@ wheels = [
 ]
 
 [[package]]
+name = "numeric-recognition"
+version = "0.1.0"
+source = { editable = "../../experiments/numeric-recognition" }
+dependencies = [
+    { name = "numpy" },
+    { name = "pillow" },
+    { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine != 'x86_64' or sys_platform != 'linux'" },
+    { name = "torch", version = "2.15.0+cu134", source = { registry = "https://download.pytorch.org/whl/cu134" }, marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
+    { name = "tqdm" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy", specifier = ">=2.5.5" },
+    { name = "pillow", specifier = ">=13.0.0" },
+    { name = "torch", marker = "platform_machine != 'x86_64' or sys_platform != 'linux'", specifier = "==2.15.0" },
+    { name = "torch", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'", specifier = "==2.15.0", index = "https://download.pytorch.org/whl/cu134" },
+    { name = "tqdm", specifier = ">=4.70.1" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "ipykernel", specifier = ">=7.4.0" },
+    { name = "pytest", specifier = ">=9.2.0" },
+    { name = "synthetic-scenes", editable = "../../experiments/synthetic-scenes" },
+]
+
+[[package]]
 name = "numpy"
 version = "2.5.5"
 source = { registry = "https://pypi.org/simple" }
@@ -1225,6 +1253,7 @@ dependencies = [
     { name = "cell-recognition" },
     { name = "grid-geometry" },
     { name = "mss" },
+    { name = "numeric-recognition" },
     { name = "numpy" },
     { name = "pillow" },
     { name = "pyautogui" },
@@ -1249,6 +1278,7 @@ requires-dist = [
     { name = "cell-recognition", editable = "../../experiments/cell-recognition" },
     { name = "grid-geometry", editable = "../../experiments/grid-geometry" },
     { name = "mss", specifier = "==10.2.0" },
+    { name = "numeric-recognition", editable = "../../experiments/numeric-recognition" },
     { name = "numpy", specifier = ">=2.5.5" },
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "pyautogui", specifier = ">=0.9.54" },

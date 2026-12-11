@@ -4,9 +4,10 @@ from pathlib import Path
 from itertools import count
 from time import perf_counter
 import traceback
+import math
 import numpy as np
 from PIL import Image
-from .results import CellRecognition, CompleteRecognition, Crop, Detection, GeometryResult, RecognitionResult
+from .results import CellRecognition, CompleteRecognition, Crop, Detection, GeometryResult, RecognitionResult, NumericRecognition
 from .provenance import DetectionProvenance, GeometryProvenance, require_settings
 from .model_identity import fingerprint_before_load, identity_after_load
 
@@ -49,6 +50,48 @@ class Pipeline:
         self.cell_path = None
         self.cell_id = None
         self.cell_identity = None
+        self.numeric = self.numeric_path = self.numeric_id = self.numeric_identity = None
+
+    def load_numeric(self, path, device='auto'):
+        from numeric_recognition.checkpoints import load_model_from_checkpoint
+        path = Path(path).expanduser().resolve()
+        if not path.is_file():
+            raise FileNotFoundError(f'Numeric recognition model not found: {path}')
+        fingerprint, signature, status = fingerprint_before_load(path)
+        loaded = load_model_from_checkpoint(path, device=device_for(device))
+        identity = identity_after_load(path, fingerprint, signature, status, loaded.model)
+        self.numeric, self.numeric_path, self.numeric_id, self.numeric_identity = loaded, path, next(_MODEL_IDS), identity
+
+    def unload_numeric(self):
+        self.numeric = self.numeric_path = self.numeric_id = self.numeric_identity = None
+
+    def recognize_numeric(self, image, result, index):
+        from numeric_recognition.inference import recognize_numeric
+        if image is None or result is None or self.yolo is None or result.detection_provenance is None or result.detection_provenance.model_id != self.yolo_id:
+            raise ValueError('A screenshot and current detection result are required')
+        if self.numeric is None:
+            raise RuntimeError('Load a numeric recognition model first')
+        if type(index) is not int or not 0 <= index < len(result.detections):
+            raise ValueError('Select a numeric detection')
+        detection = result.detections[index]
+        if detection.name not in ('mine_counter', 'timer'):
+            raise ValueError('Selected detection is not numeric')
+        box = detection.box
+        if len(box) != 4 or not all(math.isfinite(v) for v in box) or box[0] >= box[2] or box[1] >= box[3]:
+            raise ValueError('Invalid detection box')
+        raw = (math.floor(box[0]), math.floor(box[1]), math.ceil(box[2]), math.ceil(box[3]))
+        bounds = (max(0, raw[0]), max(0, raw[1]), min(image.width, raw[2]), min(image.height, raw[3]))
+        if bounds[0] >= bounds[2] or bounds[1] >= bounds[3]:
+            raise ValueError('Empty detection crop')
+        crop = image.convert('RGB').crop(bounds)
+        started = perf_counter()
+        inference = recognize_numeric(self.numeric, crop)
+        duration = (perf_counter() - started) * 1000
+        identity = self.numeric_identity
+        return NumericRecognition(inference, image, result, index, detection, Crop(bounds, raw != bounds), crop,
+                                  self.numeric_id, str(self.numeric_path), identity.sha256,
+                                  identity.fingerprint_status, str(next(self.numeric.model.parameters()).device), duration,
+                                  self.numeric.metadata.get('epoch'))
 
     def load_cell(self, path, device='auto'):
         from cell_recognition.checkpoints import load_model_from_checkpoint

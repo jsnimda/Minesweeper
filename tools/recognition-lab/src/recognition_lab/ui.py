@@ -23,6 +23,7 @@ from .dense_inspection import (DenseRequest, predict_dense, unavailable_reason, 
                                prediction_overview, overview_size, OVERVIEW_MODE, CHANNEL_MODES, PREDICTION_MODES,
                                PHASE_LEGEND, PROBABILITY_LEGEND)
 from .inspector import inspector_sections, property_report
+from .numeric_inspection import NumericPreviews, numeric_section
 from .rendering import draw, draw_selection, draw_boundary_diagnostics, RecognitionStyle
 from .viewer import ImageViewer, surface_pixmap
 from .preferences import DEFAULTS, PreferencesDialog
@@ -182,6 +183,7 @@ class MainWindow(QMainWindow):
             ('geometry', 'Run geometry', lambda: self.run('geometry')),
             ('all', 'Run all', lambda: self.run('all')),
             ('cells', 'Recognize cells', self.run_cells),
+            ('numeric', 'Recognize numeric display', self.run_numeric),
             ('dense', 'Inspect prediction', self.run_dense_inspection),
             ('overlay', 'Toggle desktop overlay', self.toggle_overlay),
             ('fit', 'Fit to window', self.canvas.fit),
@@ -193,6 +195,8 @@ class MainWindow(QMainWindow):
             ('unload_phase', 'Unload PhaseGridUNet', lambda: self.model_action('phase', False)),
             ('load_cell', 'Load cell model', lambda: self.model_action('cell', True)),
             ('unload_cell', 'Unload cell model', lambda: self.model_action('cell', False)),
+            ('load_numeric', 'Load numeric model', lambda: self.model_action('numeric', True)),
+            ('unload_numeric', 'Unload numeric model', lambda: self.model_action('numeric', False)),
             ('preferences', 'Preferences…', self.edit_preferences),
             ('quit', 'Quit', self.close),
             ('reset_layout', 'Reset layout', self.reset_layout),
@@ -277,7 +281,9 @@ class MainWindow(QMainWindow):
         self.inspect.addAction(copy_value)
         self.copy_report_button = QPushButton('Copy property report')
         self.copy_report_button.clicked.connect(self.copy_inspect_report)
-        inspect_layout.addWidget(self.inspect_empty); inspect_layout.addWidget(self.inspect, 1)
+        self.numeric_previews = NumericPreviews()
+        inspect_layout.addWidget(self.inspect_empty); inspect_layout.addWidget(self.numeric_previews)
+        inspect_layout.addWidget(self.inspect, 1)
         inspect_layout.addWidget(self.copy_report_button)
         tabs.addTab(inspect_panel, 'Inspect')
         self.cell_inspector = CellInspector()
@@ -337,12 +343,13 @@ class MainWindow(QMainWindow):
         self.yolo_path = QLineEdit(str(ROOT/'models/yolo.pt'))
         self.phase_path = QLineEdit(str(ROOT / 'models/phase_grid_unet.pt'))
         self.cell_path = QLineEdit(str(ROOT / 'models'))
+        self.numeric_path = QLineEdit(str(ROOT / 'models'))
         self.cell_path.setToolTip('Choose a cell checkpoint in the models directory, such as '
                                  'cell_independent_v1.pt, cell_dual_head_v1.pt, or cell_board_context_v1.pt. '
                                  'Smoke checkpoints use the _smoke suffix before .pt.')
         self.yolo_path.setMinimumWidth(0); self.phase_path.setMinimumWidth(0); self.cell_path.setMinimumWidth(0)
         for name, field, key in [('YOLO model', self.yolo_path, 'yolo'), ('PhaseGridUNet model', self.phase_path, 'phase'),
-                                 ('Cell model', self.cell_path, 'cell')]:
+                                 ('Cell model', self.cell_path, 'cell'), ('Numeric model', self.numeric_path, 'numeric')]:
             row = QWidget(); layout = QHBoxLayout(row); layout.setContentsMargins(0,0,0,0); layout.addWidget(field)
             browse = QToolButton(); browse.setText('…'); browse.clicked.connect(lambda checked=False, f=field: self.choose_path(f)); layout.addWidget(browse)
             for verb in ('load', 'unload'):
@@ -403,9 +410,9 @@ class MainWindow(QMainWindow):
         view_menu.addSeparator()
         for dock in (self.explorer_dock, self.inspector_dock, self.diagnostics_dock): view_menu.addAction(dock.toggleViewAction())
         recognition_menu = menu_bar.addMenu('Recognition')
-        for key in ('yolo', 'geometry', 'all', 'cells'): recognition_menu.addAction(self.actions[key])
+        for key in ('yolo', 'geometry', 'all', 'cells', 'numeric'): recognition_menu.addAction(self.actions[key])
         models_menu = menu_bar.addMenu('Models')
-        for key in ('load_yolo', 'unload_yolo', 'load_phase', 'unload_phase', 'load_cell', 'unload_cell'): models_menu.addAction(self.actions[key])
+        for key in ('load_yolo', 'unload_yolo', 'load_phase', 'unload_phase', 'load_cell', 'unload_cell', 'load_numeric', 'unload_numeric'): models_menu.addAction(self.actions[key])
         tools_menu = menu_bar.addMenu('Tools'); tools_menu.addAction(self.actions['mouse'])
         self.bar = QToolBar('Main', self); self.bar.setObjectName('mainToolbar'); self.addToolBar(self.bar)
         self.bar.setIconSize(QSize(18, 18))
@@ -416,7 +423,7 @@ class MainWindow(QMainWindow):
                            ('preferences', 'Preferences')]:
             self.actions[key].setIconText(label)
         for group in (('open_image', 'open_folder', 'capture_screen', 'capture_region'),
-                      ('yolo', 'geometry', 'all'), ('preferences',)):
+                      ('yolo', 'geometry', 'all', 'numeric'), ('preferences',)):
             if self.bar.actions(): self.bar.addSeparator()
             for key in group: self.bar.addAction(self.actions[key])
 
@@ -629,6 +636,7 @@ class MainWindow(QMainWindow):
                         'yolo': 'Run grid detection', 'geometry': 'Run geometry on detected grids',
                         'all': 'Run detection and geometry; recognize the first accepted grid when a cell model is loaded',
                         'cells': 'Recognize cells in the selected accepted grid',
+                        'numeric': 'Recognize the selected numeric display',
                         'dense': 'Re-infer nine dense channels for the selected observation',
                         'fit': 'Fit the image to the workspace',
                         'actual': 'View the image at actual size', 'focus': 'Show or hide the workspace panels',
@@ -744,6 +752,8 @@ class MainWindow(QMainWindow):
         self.actions['all'].setEnabled(image and yolo_loaded and phase_loaded and idle and not errors['all'])
         cell_errors = self.cell_prerequisites()
         self.actions['cells'].setEnabled(idle and not cell_errors)
+        numeric_errors = MainWindow.numeric_prerequisites(self)
+        self.actions['numeric'].setEnabled(idle and not numeric_errors)
         dense_reason = unavailable_reason(self.recognition, self.pipeline)
         self.actions['dense'].setEnabled(idle and image and dense_reason is None)
         common = ([] if image else ['an image']) + ([] if idle else ['the current operation to finish'])
@@ -752,6 +762,7 @@ class MainWindow(QMainWindow):
             'geometry': common + ([] if grids else ['detected grids']) + ([] if phase_loaded else ['the PhaseGridUNet model']) + errors['geometry'],
             'all': common + ([] if yolo_loaded else ['the YOLO model']) + ([] if phase_loaded else ['the PhaseGridUNet model']) + errors['all'],
             'cells': ([] if idle else ['the current operation to finish']) + cell_errors,
+            'numeric': ([] if idle else ['the current operation to finish']) + numeric_errors,
             'dense': ([] if idle else ['the current operation to finish']) + ([dense_reason] if dense_reason else []),
         })
         self.update_settings_status(settings)
@@ -760,10 +771,11 @@ class MainWindow(QMainWindow):
         for key in ('fit', 'actual', 'grid'): self.actions[key].setEnabled(image)
         for widget in (self.zoom_out, self.zoom_in, self.zoom_selector): widget.setEnabled(image)
         self.sampling_action.setEnabled(image); self.toolbar_pixel_grid.setEnabled(image)
-        for key in ('load_yolo', 'load_phase', 'load_cell'): self.actions[key].setEnabled(not busy and not capturing)
+        for key in ('load_yolo', 'load_phase', 'load_cell', 'load_numeric'): self.actions[key].setEnabled(not busy and not capturing)
         self.actions['unload_yolo'].setEnabled(not busy and not capturing and self.pipeline.yolo is not None)
         self.actions['unload_phase'].setEnabled(not busy and not capturing and self.pipeline.phase is not None)
         self.actions['unload_cell'].setEnabled(not busy and not capturing and self.pipeline.cell is not None)
+        self.actions['unload_numeric'].setEnabled(not busy and not capturing and self.pipeline.numeric is not None)
         self.actions['exit_focus'].setEnabled(self.focus_state is not None)
 
     def pending_settings_changed(self, *args):
@@ -925,6 +937,19 @@ class MainWindow(QMainWindow):
         return self.recognition.detection_index()
     def selected_grid(self):
         return self.recognition.grid()
+    def numeric_prerequisites(self):
+        errors = []
+        if self.frame is None: errors.append('an image')
+        if self.pipeline.numeric is None: errors.append('a loaded numeric model')
+        result = self.result
+        provenance = None if result is None else result.detection_provenance
+        if (self.pipeline.yolo is None or provenance is None or provenance.model_id is None
+                or provenance.model_id != self.pipeline.yolo_id):
+            errors.append('a current detection result')
+        detection = self.recognition.detection()
+        if detection is None or detection.name not in ('mine_counter', 'timer'):
+            errors.append('a selected numeric detection')
+        return errors
     def cell_prerequisites(self):
         errors = []
         if self.frame is None: errors.append('an image')
@@ -1087,17 +1112,22 @@ class MainWindow(QMainWindow):
         if not load:
             getattr(self.pipeline, 'unload_'+key)()
             if key == 'phase': self.recognition.clear_dense()
-            self.invalidate_cells(); self.log_event('info', f'{key} model', 'Unloaded'); self.update_loaded(); return
-        path = {'yolo': self.yolo_path, 'phase': self.phase_path, 'cell': self.cell_path}[key].text()
+            if key in ('numeric', 'yolo'): self.recognition.clear_numeric()
+            if key != 'numeric': self.invalidate_cells()
+            else: self.show_diagnostics()
+            self.log_event('info', f'{key} model', 'Unloaded'); self.update_loaded(); return
+        path = getattr(self, key + '_path').text()
         device = self.device.currentText()
         def action():
             if key == 'yolo': self.pipeline.load_yolo(path)
             elif key == 'phase': self.pipeline.load_phase(path)
-            else: self.pipeline.load_cell(path, device)
+            else: getattr(self.pipeline, 'load_' + key)(path, device)
         verb = 'replacement' if getattr(self.pipeline, key) is not None else 'load'
         def loaded(_):
             if key == 'phase': self.recognition.clear_dense()
-            self.invalidate_cells()
+            if key in ('numeric', 'yolo'): self.recognition.clear_numeric()
+            if key != 'numeric': self.invalidate_cells()
+            else: self.show_diagnostics()
             self.update_loaded()
             identity = getattr(self.pipeline, key + '_identity')
             self.log_event('info', f'{key} model {verb}', f'Checkpoint {path}; SHA-256 {identity.sha256 or identity.fingerprint_status}', self.next_job)
@@ -1118,7 +1148,13 @@ class MainWindow(QMainWindow):
                      f'device: {next(loaded.model.parameters()).device}; '
                      f'epoch: {loaded.metadata.get("epoch", "unavailable")}; '
                      f'extraction: {loaded.metadata.get("extraction_implementation", "unavailable")}')
-        self.loaded.setText(describe('YOLO', 'yolo') + '\n\n' + describe('PhaseGridUNet', 'phase') + '\n\n' + cell)
+        numeric = describe('Numeric recognition', 'numeric')
+        if self.pipeline.numeric is not None:
+            loaded = self.pipeline.numeric
+            numeric += (f'\nCheckpoint architecture: {loaded.metadata.get("architecture", "unavailable")}; '
+                        f'device: {next(loaded.model.parameters()).device}; '
+                        f'epoch: {loaded.metadata.get("epoch", "unavailable")}')
+        self.loaded.setText(describe('YOLO', 'yolo') + '\n\n' + describe('PhaseGridUNet', 'phase') + '\n\n' + cell + '\n\n' + numeric)
         self.update_action_states()
     def run(self, mode):
         if self.worker is not None: return
@@ -1202,6 +1238,40 @@ class MainWindow(QMainWindow):
             MainWindow.publish_cell_result(self, value)
         self.start_worker(lambda: self.pipeline.recognize_cells(image, result, grid), completed,
                           operation='cell recognition')
+
+    def run_numeric(self):
+        if self.worker is not None or self.capture_in_progress:
+            return
+        errors = self.numeric_prerequisites()
+        if errors:
+            QMessageBox.warning(self, 'Numeric recognition', 'Requires: ' + ', '.join(errors))
+            return
+        image, result = self.frame.image, self.result
+        index = self.selected_detection()
+        detection = result.detections[index]
+        selected = self.recognition.selected
+        revision = self.recognition.numeric_revision
+        selection_revision = self.recognition.selection_revision
+        model_id = self.pipeline.numeric_id
+        detection_model_id = self.pipeline.yolo_id
+        def completed(value):
+            if (self.recognition.numeric_revision != revision or self.frame is None
+                    or self.recognition.selection_revision != selection_revision
+                    or self.frame.image is not image or self.result is not result
+                    or self.recognition.selected != selected or self.selected_detection() != index
+                    or not 0 <= index < len(result.detections)
+                    or result.detections[index] is not detection
+                    or self.pipeline.numeric_id != model_id or self.pipeline.yolo_id != detection_model_id
+                    or self.numeric_prerequisites()
+                    or value.source_image is not image or value.source_result is not result
+                    or value.detection_index != index or value.detection is not detection
+                    or value.model_id != model_id):
+                self.log_event('info', 'numeric recognition', 'Obsolete completion ignored', self.next_job)
+                return
+            self.recognition.numeric_results[index] = value
+            self.show_diagnostics(); self.redraw()
+        self.start_worker(lambda: self.pipeline.recognize_numeric(image, result, index), completed,
+                          operation='numeric recognition')
     def publish_cell_result(self, value):
         self.recognition.cell_result = value
         board = value.board
@@ -1339,8 +1409,23 @@ class MainWindow(QMainWindow):
                 self.content_mode.setCurrentText('Source image')
             self.canvas.fit_region(bounds)
 
-    def update_inspector(self):
+    def selected_inspector_sections(self):
         sections = inspector_sections(self.recognition.snapshot, self.recognition.selected)
+        numeric = MainWindow.selected_numeric_result(self)
+        if numeric is not None:
+            sections += (numeric_section(numeric),)
+        return sections
+
+    def selected_numeric_result(self):
+        index = self.recognition.detection_index()
+        numeric = self.recognition.numeric_results.get(index)
+        if numeric is not None and self.recognition.detection() is numeric.detection:
+            return numeric
+        return None
+
+    def update_inspector(self):
+        sections = self.selected_inspector_sections()
+        self.numeric_previews.set_result(self.selected_numeric_result())
         self.inspect.clear()
         for section in sections:
             heading = QTreeWidgetItem(self.inspect, [section.title, ''])
@@ -1360,7 +1445,7 @@ class MainWindow(QMainWindow):
             QApplication.clipboard().setText(value)
 
     def copy_inspect_report(self):
-        sections = inspector_sections(self.recognition.snapshot, self.recognition.selected)
+        sections = self.selected_inspector_sections()
         if sections:
             QApplication.clipboard().setText(property_report(sections))
 
