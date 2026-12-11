@@ -83,7 +83,7 @@ class Pipeline:
         bounds = (max(0, raw[0]), max(0, raw[1]), min(image.width, raw[2]), min(image.height, raw[3]))
         if bounds[0] >= bounds[2] or bounds[1] >= bounds[3]:
             raise ValueError('Empty detection crop')
-        crop = image.convert('RGB').crop(bounds)
+        crop = image.crop(bounds).convert('RGB')
         started = perf_counter()
         inference = recognize_numeric(self.numeric, crop)
         duration = (perf_counter() - started) * 1000
@@ -118,17 +118,37 @@ class Pipeline:
     def model_ids(self):
         return self.yolo_id, self.phase_id, self.cell_id
 
-    def run_all(self, image, settings, model_ids):
+    def run_all(self, image, settings, model_ids, numeric_id=None):
         """Run detection, geometry and an optional cell stage in one worker."""
         def require_models():
-            if self.model_ids() != model_ids:
+            if self.model_ids() != model_ids or self.numeric_id != numeric_id:
                 raise RuntimeError('Loaded models changed during recognition')
         require_models()
         started = perf_counter()
         detected = self.detect(image, settings)
         require_models()
-        result = self.geometry(image, detected, settings)
+        result = detected
+        geometry_error = geometry_details = None
+        if model_ids[1] is not None:
+            try:
+                result = self.geometry(image, detected, settings)
+            except Exception as exc:
+                if numeric_id is None:
+                    raise
+                geometry_error = f'{type(exc).__name__}: {exc}'
+                geometry_details = traceback.format_exc()[-12000:]
         require_models()
+        numeric_results, numeric_errors = {}, {}
+        if numeric_id is not None:
+            for index, detection in enumerate(result.detections):
+                if detection.name not in ('mine_counter', 'timer'):
+                    continue
+                try:
+                    numeric_results[index] = self.recognize_numeric(image, result, index)
+                except Exception as exc:
+                    numeric_errors[index] = (f'{type(exc).__name__}: {exc}', traceback.format_exc()[-12000:])
+                require_models()
+        numeric_status = 'completed' if numeric_id is not None else 'no_model'
         cell, error, details = None, None, None
         if model_ids[2] is None:
             status = 'no_model'
@@ -152,7 +172,8 @@ class Pipeline:
         result.timings['job wall ms'] = (perf_counter() - started) * 1000
         result.job_scope = 'all'
         result.job_cell_status = status
-        return CompleteRecognition(result, cell, status, error, details)
+        return CompleteRecognition(result, cell, status, error, details, numeric_results, numeric_errors,
+                                   numeric_status, geometry_error, geometry_details)
 
     def recognize_cells(self, image, result, grid):
         """Recognize the selected accepted grid in native screenshot coordinates."""

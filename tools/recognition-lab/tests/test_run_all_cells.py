@@ -206,7 +206,7 @@ def test_run_all_uses_single_guarded_worker_and_clears_old_cells(monkeypatch):
     window = SimpleNamespace(worker=None, frame=SimpleNamespace(image=image), pipeline=pipeline,
         result=None, settings=lambda: Settings(device='cpu'), invalidate_cells=lambda: invalidated.append(True),
         start_worker=lambda fn, done, **kwargs: pending.append((fn, done, kwargs)),
-        publish_complete=lambda value, source, ids: pending.append((value, source, ids)))
+        publish_complete=lambda value, source, ids, numeric_id: pending.append((value, source, ids)))
     MainWindow.run(window, 'all')
     assert invalidated == [True] and len(pending) == 1
     action, complete, options = pending[0]

@@ -9,7 +9,7 @@ from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPalette,
 from PySide6.QtWidgets import (QApplication, QDialog, QPushButton, QStackedWidget, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QDockWidget, QTabWidget, QToolButton, QFileDialog, QComboBox, QLabel, QSpinBox, QDoubleSpinBox, QCheckBox, QLineEdit, QTextEdit, QListWidget, QTreeWidget, QTreeWidgetItem, QHeaderView, QMessageBox, QInputDialog, QScrollArea, QToolBar, QSizePolicy, QMenu)
 from .capture import Frame, capture_frame, monitors
 from .pipeline import Pipeline, Settings, ROOT, GEOMETRY_ROOT, device_for
-from .results import CompleteRecognition, RecognitionResult
+from .results import NumericFailure, CompleteRecognition, RecognitionResult
 from .provenance import validation_errors, stage_summary
 from .session_log import SessionLog
 from .recognition_state import RecognitionSelection
@@ -746,10 +746,11 @@ class MainWindow(QMainWindow):
             try: device_for(settings.device)
             except (RuntimeError, ValueError) as exc: device_errors.append(str(exc))
         errors = {key: list(validation_errors(settings, stage)) + device_errors
-                  for key, stage in (('yolo', 'detection'), ('geometry', 'geometry'), ('all', 'all'))}
+                  for key, stage in (('yolo', 'detection'), ('geometry', 'geometry'),
+                                     ('all', 'all' if phase_loaded else 'detection'))}
         self.actions['yolo'].setEnabled(image and yolo_loaded and idle and not errors['yolo'])
         self.actions['geometry'].setEnabled(image and bool(grids) and phase_loaded and idle and not errors['geometry'])
-        self.actions['all'].setEnabled(image and yolo_loaded and phase_loaded and idle and not errors['all'])
+        self.actions['all'].setEnabled(image and yolo_loaded and idle and not errors['all'])
         cell_errors = self.cell_prerequisites()
         self.actions['cells'].setEnabled(idle and not cell_errors)
         numeric_errors = MainWindow.numeric_prerequisites(self)
@@ -760,7 +761,7 @@ class MainWindow(QMainWindow):
         self.update_command_tips({
             'yolo': common + ([] if yolo_loaded else ['the YOLO model']) + errors['yolo'],
             'geometry': common + ([] if grids else ['detected grids']) + ([] if phase_loaded else ['the PhaseGridUNet model']) + errors['geometry'],
-            'all': common + ([] if yolo_loaded else ['the YOLO model']) + ([] if phase_loaded else ['the PhaseGridUNet model']) + errors['all'],
+            'all': common + ([] if yolo_loaded else ['the YOLO model']) + errors['all'],
             'cells': ([] if idle else ['the current operation to finish']) + cell_errors,
             'numeric': ([] if idle else ['the current operation to finish']) + numeric_errors,
             'dense': ([] if idle else ['the current operation to finish']) + ([dense_reason] if dense_reason else []),
@@ -1163,6 +1164,8 @@ class MainWindow(QMainWindow):
         if mode == 'geometry' and (previous is None or not any(d.name == 'grid' for d in previous.detections)):
             QMessageBox.warning(self,'Recognition','Run detection and obtain a grid first'); return
         stage = {'yolo': 'detection', 'geometry': 'geometry', 'all': 'all'}[mode]
+        if mode == 'all' and self.pipeline.phase is None:
+            stage = 'detection'
         errors = list(validation_errors(settings, stage))
         try: device_for(settings.device)
         except (RuntimeError, ValueError) as exc: errors.append(str(exc))
@@ -1175,8 +1178,9 @@ class MainWindow(QMainWindow):
         if mode == 'all':
             pipeline = self.pipeline
             model_ids = pipeline.model_ids()
-            self.start_worker(lambda: pipeline.run_all(image, settings, model_ids),
-                              lambda outcome: self.publish_complete(outcome, image, model_ids),
+            numeric_id = pipeline.numeric_id
+            self.start_worker(lambda: pipeline.run_all(image, settings, model_ids, numeric_id),
+                              lambda outcome: self.publish_complete(outcome, image, model_ids, numeric_id),
                               operation='all recognition')
             return
         def action():
@@ -1269,6 +1273,7 @@ class MainWindow(QMainWindow):
                 self.log_event('info', 'numeric recognition', 'Obsolete completion ignored', self.next_job)
                 return
             self.recognition.numeric_results[index] = value
+            self.recognition.numeric_status = 'completed'
             self.show_diagnostics(); self.redraw()
         self.start_worker(lambda: self.pipeline.recognize_numeric(image, result, index), completed,
                           operation='numeric recognition')
@@ -1282,9 +1287,12 @@ class MainWindow(QMainWindow):
                                         f'device: {value.execution_device or "unavailable"}')
         self.show_diagnostics(); self.redraw()
 
-    def publish_complete(self, outcome, image, model_ids):
+    def publish_complete(self, outcome, image, model_ids, numeric_id=None):
         if (self.frame is None or self.frame.image is not image or self.pipeline.model_ids() != model_ids
-                or not self.pipeline.geometry_is_current(outcome.result)):
+                or self.pipeline.numeric_id != numeric_id
+                or (outcome.result.detection_provenance is not None
+                    and outcome.result.detection_provenance.model_id != model_ids[0])
+                or (outcome.result.geometry_provenance is not None and not self.pipeline.geometry_is_current(outcome.result))):
             self.log_event('warning', 'all recognition', 'Obsolete model or frame identity; completion ignored', self.next_job)
             return
         cell = outcome.cell
@@ -1293,7 +1301,21 @@ class MainWindow(QMainWindow):
                                  or not any(grid is cell.grid for grid in outcome.result.grids)):
             self.log_event('error', 'all recognition', 'Cell result identity mismatch; completion ignored', self.next_job)
             return
+        for index, value in outcome.numeric_results.items():
+            if (type(index) is not int or not 0 <= index < len(outcome.result.detections)
+                    or value.source_image is not image or value.source_result is not outcome.result
+                    or value.detection_index != index or value.detection is not outcome.result.detections[index]
+                    or value.model_id != numeric_id):
+                self.log_event('error', 'all recognition', 'Numeric result identity mismatch; completion ignored', self.next_job)
+                return
         self.accept_result(outcome.result, selected_grid=cell.grid if cell is not None else None)
+        self.recognition.numeric_results.update(outcome.numeric_results)
+        self.recognition.numeric_status = outcome.numeric_status
+        for index, (error, details) in outcome.numeric_errors.items():
+            self.recognition.numeric_results[index] = NumericFailure(outcome.result.detections[index], error, details)
+            self.log_event('error', 'numeric recognition', f'Detection {index}: {error}\n{details}', self.next_job)
+        if outcome.geometry_error:
+            self.log_event('error', 'geometry recognition', outcome.geometry_error_details or outcome.geometry_error, self.next_job)
         if cell is not None:
             if self.selected_grid() is cell.grid:
                 self.publish_cell_result(cell)
@@ -1419,7 +1441,7 @@ class MainWindow(QMainWindow):
     def selected_numeric_result(self):
         index = self.recognition.detection_index()
         numeric = self.recognition.numeric_results.get(index)
-        if numeric is not None and self.recognition.detection() is numeric.detection:
+        if numeric is not None and not isinstance(numeric, NumericFailure) and self.recognition.detection() is numeric.detection:
             return numeric
         return None
 

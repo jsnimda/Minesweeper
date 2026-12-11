@@ -102,6 +102,13 @@ class NumericRecognition:
 
 
 @dataclass(frozen=True)
+class NumericFailure:
+    detection: Detection
+    error: str
+    details: str
+
+
+@dataclass(frozen=True)
 class CompleteRecognition:
     """A complete job's upstream result and optional cell-stage outcome."""
     result: RecognitionResult
@@ -109,6 +116,11 @@ class CompleteRecognition:
     cell_status: str
     error: str | None = None
     error_details: str | None = None
+    numeric_results: dict = field(default_factory=dict)
+    numeric_errors: dict = field(default_factory=dict)
+    numeric_status: str = "not_attempted"
+    geometry_error: str | None = None
+    geometry_error_details: str | None = None
 
 
 def validate_region(region, width, height):

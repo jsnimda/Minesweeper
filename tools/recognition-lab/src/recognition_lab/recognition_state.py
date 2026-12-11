@@ -123,11 +123,13 @@ class RecognitionSelection:
         self.cell_revision = 0
         self.cell_status = 'No cell recognition result.'
         self.numeric_results = {}
+        self.numeric_status = 'not_attempted'
         self.numeric_revision = 0
         self.selection_revision = 0
 
     def clear_numeric(self):
         self.numeric_results.clear()
+        self.numeric_status = 'not_attempted'
         self.numeric_revision += 1
 
     @property
