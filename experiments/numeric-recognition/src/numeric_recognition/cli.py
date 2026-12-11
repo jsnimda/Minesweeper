@@ -11,6 +11,7 @@ from .dataset.generation_config import PRESETS, SPLITS, default_sampling_policy,
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DATASETS_DIR = PROJECT_ROOT / 'datasets'
 RUNS_DIR = PROJECT_ROOT / 'runs'
+EVALUATIONS_DIR = PROJECT_ROOT / 'evaluations'
 
 
 def directory_name(value):
@@ -20,7 +21,7 @@ def directory_name(value):
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(description='Generate, validate and train numeric recognition datasets.')
+    parser = argparse.ArgumentParser(description='Generate, validate, train and evaluate numeric recognition experiments.')
     commands = parser.add_subparsers(dest='command', required=True)
     for name in ('generate', 'validate', 'train'):
         command = commands.add_parser(name)
@@ -45,6 +46,18 @@ def build_parser():
             for option in ('learning_rate', 'weight_decay', 'cosine_eta_min', 'warmup_fraction',
                            'warmup_start_factor', 'gradient_clip_norm'):
                 command.add_argument('--' + option.replace('_', '-'), type=float)
+    evaluate = commands.add_parser('evaluate', help='Evaluate a saved checkpoint on validation and test crops')
+    evaluate.add_argument('--preset', choices=tuple(TRAINING_PRESETS), default='smoke')
+    evaluate.add_argument('--dataset-name', type=directory_name)
+    evaluate.add_argument('--run-name', type=directory_name)
+    evaluate.add_argument('--evaluation-name', type=directory_name)
+    evaluate.add_argument('--checkpoint', choices=('best', 'last'), default='best')
+    evaluate.add_argument('--device', default='auto')
+    evaluate.add_argument('--limit', type=int)
+    evaluate.add_argument('--seed', type=int, default=42)
+    evaluate.add_argument('--batch-size', type=int)
+    evaluate.add_argument('--workers', type=int)
+    evaluate.add_argument('--progress', action=argparse.BooleanOptionalAction, default=True)
     return parser
 
 
@@ -104,11 +117,29 @@ def main(argv=None):
                                                 verify_images=args.level == 'images', progress=args.progress)
             print(json.dumps({split: {'samples': len(dataset), 'image_bytes': sizes[split]}
                               for split, dataset in datasets.items()}, indent=2))
-        else:
+        elif args.command == 'train':
             from .experiment import fit
             config = training_config(args)
             print(json.dumps(config.to_dict(), indent=2), flush=True)
             print(json.dumps(fit(config, resume=args.resume, progress=args.progress), indent=2))
+        else:
+            from .evaluation_runs import evaluate_run
+            run_name = args.run_name or args.preset
+            dataset_name = args.dataset_name or args.preset
+            name = args.evaluation_name or f'{run_name}_{args.checkpoint}_on_{dataset_name}'
+            if args.limit is not None and args.evaluation_name is None:
+                name += f'_limit{args.limit}_seed{args.seed}'
+            report = evaluate_run(RUNS_DIR / run_name, DATASETS_DIR / dataset_name, EVALUATIONS_DIR, name,
+                                  checkpoint=args.checkpoint, device=args.device, limit=args.limit, seed=args.seed,
+                                  batch_size=args.batch_size, workers=args.workers, progress=args.progress)
+            for split, result in report['splits'].items():
+                metrics = result['metrics']
+                if metrics is None:
+                    print(f'{split}: no samples')
+                else:
+                    print(f'{split}: {result["samples"]} crops; sequence accuracy={metrics["sequence_accuracy"]:.2%}; '
+                          f'CER={metrics["cer"]:.2%}; value accuracy={metrics["numeric_value_accuracy"]:.2%}')
+            print(f'Saved evaluation: {EVALUATIONS_DIR / name}')
     except (ValueError, OSError) as exc:
         parser.exit(1, f'{exc}\n')
     return 0
