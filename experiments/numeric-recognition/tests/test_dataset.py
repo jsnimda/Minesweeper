@@ -1,0 +1,225 @@
+from collections import Counter
+import json
+from random import Random
+
+import numpy as np
+from PIL import Image
+import pytest
+
+from numeric_recognition.dataset.crops import (extract_crop, input_size, minimum_ctc_width,
+                                                preprocess_image)
+from numeric_recognition.dataset.generation_config import (
+    COMPONENTS, PRESETS, SPLITS, STYLES, GenerationConfig, preset, sample_assignments,
+)
+from numeric_recognition.dataset.loader import NumericDataset, validate_record
+from numeric_recognition.dataset.values import controlled_game, expected_text, repeated_values, sample_controlled_value
+from synthetic_scenes.source_rejection import SourceRejected
+
+
+@pytest.mark.parametrize('name,counts', PRESETS.items())
+def test_presets(name, counts):
+    config = preset(name)
+    assert tuple(getattr(config, split) for split in SPLITS) == counts
+    assert config.controlled_probability == .6
+    assert config.sampling.game_ui.numeric_mixed_probability == .85
+    assert GenerationConfig.from_dict(json.loads(json.dumps(config.to_dict()))).to_dict() == config.to_dict()
+
+
+@pytest.mark.parametrize('count', [0, 1, 11, 12, 13, 120, 240, 30000])
+def test_balanced_assignments(count):
+    assigned = sample_assignments(42, 'train', count)
+    assert len(assigned) == count
+    assert assigned == sample_assignments(42, 'train', count)
+    counts = Counter(assigned)
+    values = [counts[s, c] for s in STYLES for c in COMPONENTS]
+    assert max(values)-min(values) <= 1
+
+
+@pytest.mark.parametrize('style', STYLES)
+@pytest.mark.parametrize('component', COMPONENTS)
+def test_repeated_value_groups_and_sampler(style, component):
+    groups = repeated_values(style, component)
+    assert len(groups) == 10
+    for digit, values in enumerate(groups):
+        assert values
+        assert all(str(digit)*2 in expected_text(style, component, value) for value in values)
+    rng = Random(12)
+    for _ in range(200):
+        value, mode = sample_controlled_value(rng, style, component)
+        text = expected_text(style, component, value)
+        if mode == 'repeated':
+            assert any(a == b for a, b in zip(text, text[1:]))
+
+
+@pytest.mark.parametrize('style,counter,timer', [
+    ('classic', '-05', '1250'), ('windows7', '-5', '999'), ('microsoft', '-5', '20:50'),
+    ('google', '-5', '999'), ('flat', '-5', '1250'), ('rounded', '-5', '20:50'),
+])
+def test_formatting(style, counter, timer):
+    assert expected_text(style, 'mine_counter', -5) == counter
+    assert expected_text(style, 'timer', 1250) == timer
+
+
+@pytest.mark.parametrize('value', [-999, -125, -5, 0, 7, 99, 1000, 2500])
+def test_controlled_counter(value):
+    rng = Random(42)
+    content = dict(rows=9, columns=9, mine_count=10, elapsed_seconds=0, status='new', progress=0., seed=42)
+    game, settings = controlled_game(content, 'mine_counter', value, rng)
+    assert int((game['board'] == -1).sum()-game['flags'].sum()) == value
+    assert not np.any(game['flags'] & game['revealed'])
+    assert settings['mine_count'] == int((game['board'] == -1).sum())
+    assert game['status'] == 'active'
+
+
+@pytest.mark.parametrize('value', [0, 1, 59, 60, 1000, 35999])
+def test_controlled_timer(value):
+    content = dict(rows=9, columns=9, mine_count=10, elapsed_seconds=0, status='new', progress=0., seed=42)
+    game, _ = controlled_game(content, 'timer', value, Random(42))
+    assert game['elapsed_seconds'] == value
+    assert (game['status'] == 'new') == (value == 0)
+
+
+def fixture_display(text='111', value=111, x=10, y=10):
+    return {'text': text, 'value': value, 'box': (x,y,x+30,y+12), 'characters': [
+        {'character': ch, 'index': i, 'slot_box': (x+i*8,y,x+i*8+8,y+12),
+         'ink_box': (x+i*8+2,y+2,x+i*8+6,y+10)} for i,ch in enumerate(text)]}
+
+
+def fixture_scene():
+    return Image.new('RGB', (100,60)), {'numeric_displays': {'mine_counter': fixture_display(),
+        'timer': fixture_display(x=60)}, 'boxes': {'grid': (0,30,100,60)}}
+
+
+def test_exact_crop_and_record():
+    image, meta = fixture_scene()
+    crop, display, bounds = extract_crop(image, meta, 'mine_counter', Random(42), 'exact', min_ink_height=3, min_ink_width=1)
+    assert crop.size == (30,12) and bounds == (10,10,40,22)
+    assert display['characters'][0]['ink_box'] == (2,2,6,10)
+    record = {'id':'000000', 'image':'images/000000.png','split':'train','style':'classic',
+              'component':'mine_counter','size':crop.size, **display,
+              'source':{'crop':bounds,'captured_size':image.size},'attempts':1,'rejections':{}}
+    validate_record(record, 'train', 0)
+    for field, invalid in [('text','11'),('image','../a.png'),('size',(31,12))]:
+        bad = {**record, field:invalid}
+        with pytest.raises(ValueError):
+            validate_record(bad, 'train', 0)
+
+
+@pytest.mark.parametrize('problem,reason', [('clipped','clipped_ink'),('small','small_ink'),('empty','empty_ink'),('neighbor','foreign_content'),('grid','foreign_content')])
+def test_crop_rejections(problem, reason):
+    image, meta = fixture_scene()
+    display = meta['numeric_displays']['mine_counter']
+    if problem == 'clipped':
+        display['characters'][0]['ink_box'] = (8,12,16,20)
+    elif problem == 'small':
+        display['characters'][0]['ink_box'] = (12,12,16,13)
+    elif problem == 'empty':
+        display['characters'][0]['ink_box'] = None
+    elif problem == 'neighbor':
+        meta['numeric_displays']['timer']['characters'][0]['ink_box'] = (12,12,16,20)
+    else:
+        meta['boxes']['grid'] = (0,21,100,60)
+    with pytest.raises(SourceRejected) as exc:
+        extract_crop(image, meta, 'mine_counter', Random(42), 'exact', min_ink_height=3, min_ink_width=1)
+    assert exc.value.reason == reason
+
+
+@pytest.mark.parametrize('size,expected', [((20,6),(27,8)),((25,8),(25,8)),((80,48),(80,48)),((100,72),(67,48))])
+def test_input_sizes(size, expected):
+    assert input_size(size) == expected
+    assert preprocess_image(Image.new('RGB',size)).size == expected
+
+
+@pytest.mark.parametrize('text,minimum', [('123',3),('111',5),('11:11',7),('0000',7)])
+def test_ctc_width(text, minimum):
+    assert minimum_ctc_width(text) == minimum
+
+
+def test_export_reader_roundtrip(tmp_path, monkeypatch):
+    from numeric_recognition.dataset import generator
+    def fake(task, *, config, faces):
+        style, component = task['style'],task['component']
+        text = expected_text(style,component,7)
+        display = fixture_display(text,7)
+        image, meta = fixture_scene()
+        meta['numeric_displays'][component] = display
+        other = next(c for c in COMPONENTS if c != component)
+        meta['numeric_displays'][other] = fixture_display(x=60)
+        crop, display, bounds = extract_crop(image,meta,component,Random(42),'exact',min_ink_height=3,min_ink_width=1)
+        identity = f"{task['index']:06d}"
+        return crop, {'id':identity,'image':f'images/{identity}.png','split':task['split'],
+            'style':style,'component':component,'size':crop.size,**display,
+            'source':{'crop':bounds,'captured_size':image.size},'attempts':1,'rejections':{}}
+    monkeypatch.setattr(generator, 'generate_sample', fake)
+    root = tmp_path/'dataset'
+    generator.generate_dataset(root,preset('smoke',train=12,val=2,test=0,progress=False))
+    assert not (root/'_INCOMPLETE').exists()
+    data = NumericDataset(root,'train')
+    assert len(data) == 12
+    assert data[0][0].size == (30,12)
+    assert len(NumericDataset(root,'test')) == 0
+    with pytest.raises(FileExistsError):
+        generator.generate_dataset(root,preset('smoke',train=0,val=0,test=0,progress=False))
+    (root/'_INCOMPLETE').touch()
+    with pytest.raises(ValueError,match='incomplete'):
+        NumericDataset(root,'train')
+
+
+@pytest.mark.parametrize('style', STYLES)
+@pytest.mark.parametrize('component', COMPONENTS)
+def test_sample_retry_keeps_objective(monkeypatch, style, component):
+    """Exercise the real shared sampler and game generation with a fake raster backend."""
+    import sys
+    from types import ModuleType
+    from numeric_recognition.dataset import generator
+    from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
+    faces = {name: (False, True) for categories in FONT_FAMILIES.values()
+             for families in categories.values() for name in families}
+    module = ModuleType('synthetic_scenes.minesweeper.renderer')
+    def render(game, **appearance):
+        remaining = generator._remaining(game)
+        elapsed = generator.displayed_elapsed(style, game['elapsed_seconds'])
+        displays = {}
+        for name, value, x in [('mine_counter', remaining, 10), ('timer', elapsed, 130)]:
+            text = expected_text(style, name, value)
+            # Ample space for the fake glyphs and capture perturbations.
+            display = fixture_display(text,value,x=x,y=15)
+            display['box'] = (x,15,x+max(30,8*len(text)),27)
+            displays[name] = display
+        return Image.new('RGB',(240,100)), {'numeric_displays':displays,
+            'boxes':{'grid':(0,50,240,100)}}
+    module.render_game_region = render
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    monkeypatch.setattr(generator, '_fit', lambda *a, **kw: {'size':(240,100)})
+    monkeypatch.setattr(generator, '_check_target_glyphs', lambda *a, **kw: None)
+    extract = generator.extract_crop
+    observations = []
+    def reject_once(image, metadata, component, rng, mode, **kwargs):
+        observations.append((metadata['numeric_displays'][component]['text'], mode))
+        if len(observations) == 1:
+            raise SourceRejected('Test retry', reason='test_retry')
+        return extract(image,metadata,component,rng,mode,**kwargs)
+    monkeypatch.setattr(generator, 'extract_crop', reject_once)
+    config = preset('smoke', controlled_probability=1., progress=False)
+    task = {'split':'train','index':0,'style':style,'component':component}
+    crop, record = generator.generate_sample(task,config=config,faces=faces)
+    assert record['attempts'] >= 2
+    assert record['rejections']['test_retry'] == 1
+    assert len(set(observations)) == 1
+    validate_record(record, 'train', 0)
+    assert crop.size == tuple(record['size'])
+
+
+@pytest.mark.parametrize('style', STYLES)
+def test_actual_renderer_sample_when_assets_available(style):
+    pytest.importorskip('skia')
+    from synthetic_scenes.assets.fonts.google import DESTINATION
+    if not (DESTINATION / '.complete').is_file():
+        pytest.skip('Prepare local font assets before rendering dataset samples')
+    from numeric_recognition.dataset.generator import generate_sample
+    config = preset('smoke', controlled_probability=1., progress=False)
+    for component in COMPONENTS:
+        task = {'split':'train','index':0,'style':style,'component':component}
+        crop, record = generate_sample(task, config=config)
+        validate_record(record,'train',0)
+        assert crop.mode == 'RGB'
