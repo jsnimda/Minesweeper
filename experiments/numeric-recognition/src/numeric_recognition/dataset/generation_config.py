@@ -50,6 +50,7 @@ class GenerationConfig:
     max_attempts: int = 40
     png_compression: int = 1
     progress: bool = True
+    render_mode: str = "numeric"  # "numeric" or "full_region"
     controlled_probability: float = .6
     min_ink_height: float = 5.
     min_ink_width: float = 3.
@@ -62,6 +63,8 @@ class GenerationConfig:
         validate_generation_png('pillow', self.png_compression)
         validate_progress(self.progress)
         validate_image_budget(self.standalone_source_budget)
+        if self.render_mode not in ("numeric", "full_region"):
+            raise ValueError("Invalid numeric render mode")
         if type(self.controlled_probability) not in (float, int) or not 0 <= self.controlled_probability <= 1:
             raise ValueError('Invalid controlled probability')
         for name in ('min_ink_height', 'min_ink_width'):
@@ -79,7 +82,7 @@ class GenerationConfig:
 
     @classmethod
     def from_dict(cls, data):
-        return cls(**{**data, 'sampling': SamplingPolicy.from_dict(data['sampling'])})
+        return cls(**{'render_mode': 'full_region', **data, 'sampling': SamplingPolicy.from_dict(data['sampling'])})
 
 
 def preset(name, **overrides):

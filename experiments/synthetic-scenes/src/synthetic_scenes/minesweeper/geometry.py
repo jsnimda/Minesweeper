@@ -127,3 +127,22 @@ def measure_game_region(rows, columns, style=STYLE, cell_size=CELL_SIZE, zoom=ZO
 def displayed_elapsed(style, elapsed):
     elapsed = max(0, int(elapsed))
     return elapsed if style in ("classic", "microsoft", "flat", "rounded") else min(999, elapsed)
+
+
+def numeric_render_window(layout, component, *, resize_factor=1., blur=0.):
+    """A bounded native-pixel window around a control in the full logical panel.
+
+    Keep the largest supported expanded crop (20% on each side), plus a
+    conservative halo for rounded capture resizing and local blur. The board
+    need not be rasterized. The window is clipped at the real panel boundary.
+    """
+    if component not in ('mine_counter', 'timer'):
+        raise ValueError('Unknown numeric component')
+    if not math.isfinite(resize_factor) or resize_factor <= 0 or not math.isfinite(blur) or blur < 0:
+        raise ValueError('Invalid numeric capture geometry')
+    x0, y0, x1, y1 = layout[component]
+    width, height = layout['size']
+    halo = math.ceil((4 + 3 * blur) / min(1., resize_factor)) + 2
+    dx, dy = .2 * (x1 - x0) + halo, .2 * (y1 - y0) + halo
+    return (max(0, math.floor(x0 - dx)), max(0, math.floor(y0 - dy)),
+            min(width, math.ceil(x1 + dx)), min(height, math.ceil(y1 + dy)))

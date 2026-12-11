@@ -30,6 +30,18 @@ def validate_record(record, split, index):
     if width < minimum_ctc_width(record['text']):
         raise ValueError('Insufficient CTC input width')
     source = record['source']
+    if 'render_mode' in source:
+        mode = source['render_mode']
+        window = box_values(source['render_window'])
+        region = tuple(source['region_size'])
+        native = tuple(source['native_size'])
+        if (mode not in ('numeric', 'full_region') or len(region) != 2
+                or any(type(v) is not int or v < 1 for v in (*region, *native))
+                or any(type(v) is not int for v in window)
+                or not contains((0, 0, *region), window)
+                or (window[2] - window[0], window[3] - window[1]) != native
+                or (mode == 'full_region' and window != (0, 0, *region))):
+            raise ValueError('Invalid source render window')
     crop = box_values(source['crop'])
     if any(type(v) is not int for v in crop) or not contains((0, 0, *source['captured_size']), crop):
         raise ValueError('Invalid source crop')

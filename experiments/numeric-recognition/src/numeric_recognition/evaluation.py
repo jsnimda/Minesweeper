@@ -52,7 +52,10 @@ def _height_band(height):
     raise ValueError('Unsupported crop height')
 
 
-def prediction_record(record, predicted, loss, blank_frames):
+_UNAVAILABLE = object()
+
+
+def prediction_record(record, predicted, loss, blank_frames, *, last_nonblank_column=_UNAVAILABLE):
     """Keep literal text and distinguish formatting errors from value errors."""
     target = record['text']
     component, style = record['component'], record['style']
@@ -65,7 +68,7 @@ def prediction_record(record, predicted, loss, blank_frames):
     pairs = align_text(target, predicted)
     ink_heights = [char['ink_box'][3] - char['ink_box'][1]
                    for char in record['characters'] if char['character'].isdigit()]
-    return {
+    result = {
         'id': record['id'], 'image': record['image'], 'split': record['split'],
         'style': style, 'component': component, 'text': target, 'prediction': predicted,
         'value': record['value'], 'predicted_value': value,
@@ -80,6 +83,23 @@ def prediction_record(record, predicted, loss, blank_frames):
         'min_digit_ink_height': min(ink_heights) if ink_heights else None,
         'alignment': pairs,
     }
+    if last_nonblank_column is not _UNAVAILABLE:
+        # Model column centers are in preprocessed, not captured, coordinates.
+        result['last_nonblank_column'] = last_nonblank_column
+        result['final_ink_right'] = record['characters'][-1]['ink_box'][2] * width / record['size'][0]
+        _validate_spatial_record(result)
+    return result
+
+
+def _validate_spatial_record(row):
+    width = row['input_size'][0]
+    column = row['last_nonblank_column']
+    right = row['final_ink_right']
+    if (not math.isfinite(right) or not 0 < right <= width + 1e-6
+            or (column is None) != (row['prediction'] == '')
+            or (column is None) != (row['blank_frames'] == width)
+            or (column is not None and (type(column) is not int or not 0 <= column < width))):
+        raise ValueError('Invalid spatial prediction diagnostic')
 
 
 def summarize_predictions(predictions):
@@ -87,6 +107,7 @@ def summarize_predictions(predictions):
     overall = SequenceMetrics()
     groups = defaultdict(lambda: defaultdict(SequenceMetrics))
     losses = frames = blanks = 0
+    spatial = boundary = beyond_ink = 0
     for row in predictions:
         target, pred = row['text'], row['prediction']
         overall.update(target, pred, row)
@@ -107,10 +128,21 @@ def summarize_predictions(predictions):
         losses += row['loss']
         frames += row['input_size'][0]
         blanks += row['blank_frames']
+        if 'last_nonblank_column' in row or 'final_ink_right' in row:
+            _validate_spatial_record(row)
+            spatial += 1
+            column = row['last_nonblank_column']
+            boundary += column == row['input_size'][0] - 1
+            beyond_ink += column is not None and column + .5 > row['final_ink_right'] + 1.
     if not predictions:
         return {'samples': 0, 'metrics': None, 'groups': {}}
     metrics = overall.to_dict()
     metrics.update(mean_loss=losses / len(predictions), blank_frame_fraction=blanks / frames)
+    if spatial:
+        if spatial != len(predictions):
+            raise ValueError('Spatial diagnostics must cover the complete evaluated subset')
+        metrics.update(last_column_emission_rate=boundary / spatial,
+                       right_of_final_ink_rate=beyond_ink / spatial)
     return {'samples': len(predictions), 'metrics': metrics,
             'groups': {name: {label: metric.to_dict() for label, metric in sorted(values.items())}
                        for name, values in sorted(groups.items())}}
@@ -134,12 +166,16 @@ def evaluate_split(model, dataset, device, *, batch_size=128, workers=0, progres
             losses = ctc_loss(logits, batch.texts, batch.widths, reduction='none').cpu().tolist()
             decoded = decode_greedy(logits, batch.widths)
             paths = logits.argmax(dim=-1).cpu()
+            positions = torch.arange(paths.shape[1])
+            nonblank = (paths != CTC_BLANK_INDEX) & (positions < batch.widths[:, None])
+            last_columns = torch.where(nonblank, positions, -1).amax(dim=1).tolist()
             for i, (record, pred, loss, width) in enumerate(zip(batch.records, decoded, losses,
                                                                 batch.widths.tolist(), strict=True)):
                 if not math.isfinite(loss):
                     raise FloatingPointError('Nonfinite evaluation CTC loss')
                 predictions.append(prediction_record(record, pred, loss / max(1, len(record['text'])),
-                                      int((paths[i, :width] == CTC_BLANK_INDEX).sum())))
+                                      int((paths[i, :width] == CTC_BLANK_INDEX).sum()),
+                                      last_nonblank_column=last_columns[i] if last_columns[i] >= 0 else None))
             height = batch.images.shape[2]
             valid += int(batch.widths.sum()) * height
             allocated += batch.num_samples * batch.images.shape[3] * height

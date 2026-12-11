@@ -29,6 +29,7 @@ def build_parser():
         command.add_argument('--dataset-name', type=directory_name)
         command.add_argument('--progress', action=argparse.BooleanOptionalAction, default=True)
         if name == 'generate':
+            command.add_argument('--render-mode', choices=('numeric', 'full_region'))
             for option in (*SPLITS, 'seed', 'workers', 'max_attempts', 'png_compression'):
                 command.add_argument('--' + option.replace('_', '-'), type=int)
             for option in ('controlled_probability', 'numeric_mixed_probability', 'min_ink_height', 'min_ink_width'):
@@ -44,7 +45,7 @@ def build_parser():
             for option in ('epochs', 'cosine_t_max', 'batch_size', 'patience', 'workers', 'seed'):
                 command.add_argument('--' + option.replace('_', '-'), type=int)
             for option in ('learning_rate', 'weight_decay', 'cosine_eta_min', 'warmup_fraction',
-                           'warmup_start_factor', 'gradient_clip_norm'):
+                           'warmup_start_factor', 'gradient_clip_norm', 'alignment_weight'):
                 command.add_argument('--' + option.replace('_', '-'), type=float)
     evaluate = commands.add_parser('evaluate', help='Evaluate a saved checkpoint on validation and test crops')
     evaluate.add_argument('--preset', choices=tuple(TRAINING_PRESETS), default='smoke')
@@ -67,7 +68,7 @@ def _overrides(args, names):
 
 def generation_config(args):
     options = _overrides(args, (*SPLITS, 'seed', 'workers', 'max_attempts', 'png_compression',
-                                'controlled_probability', 'min_ink_height', 'min_ink_width'))
+                                'controlled_probability', 'min_ink_height', 'min_ink_width', 'render_mode'))
     sampling = default_sampling_policy()
     if args.numeric_mixed_probability is not None:
         sampling = replace(sampling, game_ui=replace(sampling.game_ui,
@@ -80,7 +81,7 @@ def training_config(args):
     run = RUNS_DIR / (args.run_name or args.preset)
     options = _overrides(args, ('epochs', 'cosine_t_max', 'batch_size', 'patience', 'workers', 'seed',
                                 'device', 'scheduler', 'learning_rate', 'weight_decay', 'cosine_eta_min',
-                                'warmup_fraction', 'warmup_start_factor', 'gradient_clip_norm'))
+                                'warmup_fraction', 'warmup_start_factor', 'gradient_clip_norm', 'alignment_weight'))
     if args.no_early_stopping:
         if args.patience is not None:
             raise ValueError('--patience and --no-early-stopping cannot be combined')

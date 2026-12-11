@@ -28,6 +28,7 @@ class TrainingConfig:
     warmup_fraction: float = .01
     warmup_start_factor: float = .1
     gradient_clip_norm: float = 1.
+    alignment_weight: float = 1.  # Auxiliary spatial supervision; 0 = CTC only.
     precision: str = "fp32"
     seed: int = 42
     workers: int = 0
@@ -50,7 +51,7 @@ class TrainingConfig:
         if self.patience is not None and (type(self.patience) is not int or self.patience < 1):
             raise ValueError("patience must be None or a positive integer")
         for name in ("learning_rate", "weight_decay", "cosine_eta_min", "warmup_fraction",
-                     "warmup_start_factor", "gradient_clip_norm"):
+                     "warmup_start_factor", "gradient_clip_norm", "alignment_weight"):
             value = getattr(self, name)
             try:
                 valid = type(value) in (int, float) and math.isfinite(value) and value >= 0
@@ -104,7 +105,7 @@ class TrainingConfig:
 
 
 def migrate_training_settings(values: dict) -> dict:
-    """Translate historical scheduler fields without resolving provenance paths."""
+    """Translate historical scheduler and objective settings without resolving provenance paths."""
     values = dict(values)
     if "min_learning_rate" in values:
         if "cosine_eta_min" in values:
@@ -112,6 +113,10 @@ def migrate_training_settings(values: dict) -> dict:
         values["cosine_eta_min"] = values.pop("min_learning_rate")
         if "cosine_t_max" not in values and "epochs" in values:
             values["cosine_t_max"] = values["epochs"]
+    # Historical complete run settings describe the original CTC-only objective.
+    legacy_fields = {field.name for field in fields(TrainingConfig)} - {"alignment_weight"}
+    if legacy_fields <= values.keys():
+        values.setdefault("alignment_weight", 0.)
     return values
 
 

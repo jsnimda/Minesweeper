@@ -6,6 +6,7 @@ from pathlib import Path
 import fcntl
 
 import torch
+from tqdm.auto import tqdm
 
 from .checkpoints import (CHECKPOINT_VERSION, label_contract, preprocessing_contract, read_checkpoint,
                           save_checkpoint, write_json)
@@ -32,6 +33,21 @@ def dataset_identity(train, validation):
         for record in dataset.records:
             add(dataset.directory / record['image'])
     return {'sha256': digest.hexdigest(), 'split_counts': {'train': len(train), 'val': len(validation)}}
+
+
+def format_epoch(row, total_epochs):
+    """One persistent summary per completed epoch (CLI and notebook)."""
+    train, val = row['train'], row['validation']
+    alignment = '' if train.get('mean_alignment_loss') is None else (
+        f" | align {train['mean_alignment_loss']:.4f}/{val['mean_alignment_loss']:.4f}"
+        f" | objective {train['mean_objective']:.4f}/{val['mean_objective']:.4f}")
+    mark = ' *best' if row['improved'] else ''
+    return (f"Epoch {row['epoch']}/{total_epochs} | CTC loss {train['mean_loss']:.4f}/{val['mean_loss']:.4f}"
+            f" | sequence accuracy {train['sequence_accuracy']:.2%}/{val['sequence_accuracy']:.2%}"
+            f" | CER {train['cer']:.2%}/{val['cer']:.2%}{alignment}"
+            f" | lr {train['last_learning_rate']:.3g}"
+            f" | duration {train['elapsed_seconds'] + val['elapsed_seconds']:.1f}s"
+            f" | no improvement {row['epoch'] - row['best_epoch']}{mark} (train/val)")
 
 
 def fit(config: TrainingConfig, *, resume=False, progress=True,
@@ -104,9 +120,11 @@ def _fit(config, directory, train, validation, identity, device, resume, progres
         train_loader.batch_sampler.set_epoch(epoch - 1)
         val_loader.batch_sampler.set_epoch(epoch - 1)
         training = run_epoch(model, train_loader, device, optimizer=optimizer, scheduler=scheduler,
-                             gradient_clip_norm=config.gradient_clip_norm, progress=progress,
-                             description=f'Epoch {epoch} train')
-        validation = run_epoch(model, val_loader, device, progress=progress, description=f'Epoch {epoch} val')
+                             gradient_clip_norm=config.gradient_clip_norm, alignment_weight=config.alignment_weight,
+                             progress=progress,
+                             description=f'Epoch {epoch}/{config.epochs} train')
+        validation = run_epoch(model, val_loader, device, alignment_weight=config.alignment_weight,
+                               progress=progress, description=f'Epoch {epoch}/{config.epochs} val')
         score = validation['sequence_accuracy']
         improved = score > best_metric
         if improved:
@@ -127,6 +145,8 @@ def _fit(config, directory, train, validation, identity, device, resume, progres
         write_json(directory / 'history.json', history)
         if on_epoch is not None:
             on_epoch(row)
+        elif progress:
+            tqdm.write(format_epoch(row, config.epochs))
     write_json(directory / 'history.json', history)
     summary = {'epochs_completed': len(history), 'best_epoch': best_epoch, 'best_metric': best_metric,
                'selection_metric': config.selection_metric, 'optimizer_updates': scheduler.completed_updates,

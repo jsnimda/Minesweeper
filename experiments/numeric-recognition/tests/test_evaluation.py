@@ -47,6 +47,14 @@ def test_prediction_metrics():
     assert metrics['blank_frame_fraction'] == 69/75
     assert report['groups']['repeated']['yes']['samples'] == 3
     assert report['groups']['appearance']['native']['samples'] == 3
+    spatial = [prediction_record(record, '7', .5, 24, last_nonblank_column=24),
+               prediction_record({**record, 'id': '000001'}, '', 1., 25, last_nonblank_column=None),
+               prediction_record({**record, 'id': '000002'}, '007', .25, 20, last_nonblank_column=2)]
+    diagnostic = summarize_predictions(spatial)['metrics']
+    assert diagnostic['last_column_emission_rate'] == 1/3
+    assert diagnostic['right_of_final_ink_rate'] == 1/3
+    with pytest.raises(ValueError, match='complete evaluated subset'):
+        summarize_predictions([a, spatial[1]])
     assert summarize_predictions([])['metrics'] is None
 
 
@@ -79,6 +87,8 @@ def test_evaluation_roundtrip(run, tmp_path):
     assert not (saved / '_INCOMPLETE').exists()
     rows = [json.loads(line) for line in (saved / 'val_predictions.jsonl').read_text().splitlines()]
     assert [row['id'] for row in rows] == ['000000', '000001']
+    assert all('last_nonblank_column' in row for row in rows)
+    assert 'right_of_final_ink_rate' in val['metrics']
     assert json.loads((saved / 'report.json').read_text()) == result
     assert snapshot(data) == before_data and snapshot(directory) == before_run
     with pytest.raises(FileExistsError):

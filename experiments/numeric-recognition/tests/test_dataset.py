@@ -155,7 +155,7 @@ def test_export_reader_roundtrip(tmp_path, monkeypatch):
             'attempts':1,'rejections':{}}
     monkeypatch.setattr(generator, 'generate_sample', fake)
     root = tmp_path/'dataset'
-    generator.generate_dataset(root,preset('smoke',train=12,val=2,test=0,progress=False,workers=1))
+    generator.generate_dataset(root,preset('smoke',train=12,val=2,test=0,progress=False,workers=1,render_mode='full_region'))
     assert not (root/'_INCOMPLETE').exists()
     data = NumericDataset(root,'train')
     assert len(data) == 12
@@ -186,7 +186,8 @@ def test_export_reader_roundtrip(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize('style', STYLES)
 @pytest.mark.parametrize('component', COMPONENTS)
-def test_sample_retry_keeps_objective(monkeypatch, style, component):
+@pytest.mark.parametrize('render_mode', ['numeric', 'full_region'])
+def test_sample_retry_keeps_objective(monkeypatch, style, component, render_mode):
     """Exercise the real shared sampler and game generation with a fake raster backend."""
     import sys
     from types import ModuleType
@@ -195,7 +196,7 @@ def test_sample_retry_keeps_objective(monkeypatch, style, component):
     faces = {name: (False, True) for categories in FONT_FAMILIES.values()
              for families in categories.values() for name in families}
     module = ModuleType('synthetic_scenes.minesweeper.renderer')
-    def render(game, **appearance):
+    def scene(game):
         remaining = generator._remaining(game)
         elapsed = generator.displayed_elapsed(style, game['elapsed_seconds'])
         displays = {}
@@ -205,13 +206,29 @@ def test_sample_retry_keeps_objective(monkeypatch, style, component):
             display = fixture_display(text,value,x=x,y=15)
             display['box'] = (x,15,x+max(30,8*len(text)),27)
             displays[name] = display
-        return Image.new('RGB',(240,100)), {'numeric_displays':displays,
-            'boxes':{'grid':(0,50,240,100)}}
+        return {'numeric_displays':displays, 'boxes':{'grid':(0,50,240,100)}}
+    def layout(game):
+        return {'size':(240,100), **{name: value['box'] for name, value in scene(game)['numeric_displays'].items()}}
+    def render(game, **appearance):
+        from synthetic_scenes.coordinates import transform_board
+        from synthetic_scenes.minesweeper.geometry import numeric_render_window
+        meta = scene(game)
+        image = Image.new('RGB',(240,100))
+        if render_mode == 'numeric':
+            assert appearance['numeric_component'] == component
+            window = numeric_render_window(layout(game), component,
+                resize_factor=appearance['capture_resize_factor'], blur=appearance['capture_blur'])
+            meta = transform_board(meta, dx=-window[0], dy=-window[1])
+            meta['render_window'] = window
+            image = image.crop(window)
+        else:
+            assert 'numeric_component' not in appearance
+        return image, meta
     module.render_game_region = render
     monkeypatch.setitem(sys.modules, module.__name__, module)
-    monkeypatch.setattr(generator, '_fit', lambda *a, **kw: {'size':(240,100)})
+    monkeypatch.setattr(generator, '_fit', lambda appearance, game, *a, **kw: layout(game))
     monkeypatch.setattr(generator, '_check_target_glyphs', lambda *a, **kw: None)
-    monkeypatch.setattr(generator, '_correct_legibility', lambda appearance, game, component, text, layout, factor, config: (layout, {'multiplier': 1.}))
+    monkeypatch.setattr(generator, '_correct_legibility', lambda appearance, game, component, text, layout, factor, config, **kw: (layout, {'multiplier': 1.}))
     extract = generator.extract_crop
     observations = []
     def reject_once(image, metadata, component, rng, mode, **kwargs):
@@ -220,7 +237,8 @@ def test_sample_retry_keeps_objective(monkeypatch, style, component):
             raise SourceRejected('Test retry', reason='test_retry')
         return extract(image,metadata,component,rng,mode,**kwargs)
     monkeypatch.setattr(generator, 'extract_crop', reject_once)
-    config = preset('smoke', controlled_probability=1., progress=False, min_ink_height=3., min_ink_width=1.)
+    config = preset('smoke', controlled_probability=1., progress=False, min_ink_height=3., min_ink_width=1.,
+                    render_mode=render_mode)
     task = {'split':'train','index':0,'style':style,'component':component}
     crop, record = generator.generate_sample(task,config=config,faces=faces)
     assert record['attempts'] >= 2
@@ -228,16 +246,20 @@ def test_sample_retry_keeps_objective(monkeypatch, style, component):
     assert len(set(observations)) == 1
     validate_record(record, 'train', 0)
     assert crop.size == tuple(record['size'])
+    assert record['source']['render_mode'] == render_mode
+    if render_mode == 'numeric':
+        assert record['source']['native_size'][0] < record['source']['region_size'][0]
 
 
 @pytest.mark.parametrize('style', STYLES)
-def test_actual_renderer_sample_when_assets_available(style):
+@pytest.mark.parametrize('render_mode', ['numeric', 'full_region'])
+def test_actual_renderer_sample_when_assets_available(style, render_mode):
     pytest.importorskip('skia')
     from synthetic_scenes.assets.fonts.google import DESTINATION
     if not (DESTINATION / '.complete').is_file():
         pytest.skip('Prepare local font assets before rendering dataset samples')
     from numeric_recognition.dataset.generator import generate_sample
-    config = preset('smoke', controlled_probability=1., progress=False)
+    config = preset('smoke', controlled_probability=1., progress=False, render_mode=render_mode)
     for component in COMPONENTS:
         task = {'split':'train','index':0,'style':style,'component':component}
         crop, record = generate_sample(task, config=config)
@@ -266,7 +288,7 @@ def test_correction_keeps_grid_and_remeasures(monkeypatch,scale,expected):
         return assess_dimensions(text,[((3.*factor,5.*factor),None)],capture_scale,**kwargs)
     monkeypatch.setattr(generator,'_layout',layout_again)
     monkeypatch.setattr(generator,'measure_layout',measure)
-    final, record = generator._correct_legibility(appearance,None,'mine_counter','8',layout,scale,preset('smoke'))
+    final, record = generator._correct_legibility(appearance,None,'mine_counter','8',layout,scale,preset('smoke', render_mode='full_region'))
     assert record['multiplier'] == pytest.approx(expected)
     assert record['after']['minimum_met']
     assert record['before']['minimum_met'] == (scale == 1.)
@@ -278,7 +300,7 @@ def test_correction_rejects_unreachable_minimum(monkeypatch):
     monkeypatch.setattr(generator,'_layout',lambda *a: {'size':(100,100)})
     monkeypatch.setattr(generator,'measure_layout',lambda *a,**kw: {'minimum_met':False,'required_multiplier':20.})
     with pytest.raises(SourceRejected) as exc:
-        generator._correct_legibility({'style':'classic'},None,'mine_counter','8',{'size':(100,100)},1.,preset('smoke'))
+        generator._correct_legibility({'style':'classic'},None,'mine_counter','8',{'size':(100,100)},1.,preset('smoke', render_mode='full_region'))
     assert exc.value.reason == 'small_ink'
 
 
@@ -301,3 +323,53 @@ def test_legacy_punctuation_thresholds_for_saved_datasets():
     validate_display(display,(0,0,100,60),min_ink_height=3.,min_ink_width=1.,legacy_thresholds=True)
     with pytest.raises(SourceRejected):
         validate_display(display,(0,0,100,60),min_ink_height=3.,min_ink_width=1.)
+
+
+def test_numeric_render_window_and_historical_config():
+    from synthetic_scenes.minesweeper.geometry import numeric_render_window
+    from numeric_recognition.dataset.generator import _source_size
+    layout = {'size': (1000, 800), 'mine_counter': (900, 10, 950, 30), 'timer': (10, 0, 30, 10)}
+    cfg = preset('smoke')
+    assert cfg.render_mode == 'numeric'
+    legacy = cfg.to_dict()
+    legacy.pop('render_mode')
+    assert GenerationConfig.from_dict(legacy).render_mode == 'full_region'
+    window = numeric_render_window(layout, 'mine_counter')
+    assert window == (884, 0, 966, 40)
+    assert _source_size(layout, 'mine_counter', 1., 0., cfg) == (82, 40)
+    assert _source_size(layout, 'mine_counter', 1., 0., GenerationConfig.from_dict(legacy)) == (1000, 800)
+    assert numeric_render_window(layout, 'timer')[1] == 0
+    assert numeric_render_window(layout, 'mine_counter', resize_factor=.5, blur=.6)[0] < window[0]
+    with pytest.raises(ValueError, match='render mode'):
+        preset('smoke', render_mode='unknown')
+
+
+@pytest.mark.parametrize('style', STYLES)
+def test_numeric_window_renderer_when_assets_available(style, monkeypatch):
+    pytest.importorskip('skia')
+    from synthetic_scenes.assets.fonts.google import DESTINATION
+    if not (DESTINATION / '.complete').is_file():
+        pytest.skip('Prepare local font assets before rendering numeric windows')
+    from synthetic_scenes.minesweeper.board import generate_game
+    from synthetic_scenes.minesweeper import game_region
+    from synthetic_scenes.coordinates import transform_numeric_displays
+    game = generate_game(rows=16, columns=16, mine_count=40)
+    options = dict(style=style, cell_size=24, region_padding_scale=1.2)
+    full, full_meta = game_region.render_game_region(game, **options)
+    def unexpected_grid(*a, **kw):
+        raise AssertionError('Numeric mode must not rasterize the grid')
+    monkeypatch.setattr(game_region, 'render_board', unexpected_grid)
+    for component in COMPONENTS:
+        image, meta = game_region.render_game_region(game, numeric_component=component, **options)
+        x0, y0, x1, y1 = meta['render_window']
+        assert image.size == (x1-x0, y1-y0)
+        assert image.width * image.height < full.width * full.height
+        expected = transform_numeric_displays(full_meta['numeric_displays'], dx=-x0, dy=-y0)
+        assert meta['numeric_displays'] == expected
+        # Compare the native control itself, not the intentionally omitted grid.
+        box = tuple(map(int, expected[component]['box']))
+        reference = full.crop((box[0]+x0, box[1]+y0, box[2]+x0, box[3]+y0))
+        actual = image.crop(box)
+        difference = np.abs(np.asarray(reference, dtype=np.int16) - np.asarray(actual, dtype=np.int16))
+        # Rasterization can differ slightly at antialiased boundaries after translation.
+        assert difference.mean() < 1.0

@@ -8,6 +8,7 @@ import numpy as np
 import torch
 from tqdm.auto import tqdm
 
+from .alignment import alignment_loss
 from .decoding import decode_greedy
 from .loss import ctc_loss
 from .metrics import SequenceMetrics
@@ -45,7 +46,7 @@ def synchronize(device):
 
 
 def run_epoch(model, loader, device, *, optimizer=None, scheduler=None,
-              gradient_clip_norm=1., progress=False, description=None) -> dict:
+              gradient_clip_norm=1., alignment_weight=0., progress=False, description=None) -> dict:
     """Sample-weighted CTC mean, micro CER, pixel-weighted padding and timing.
 
     PyTorch's CTC mean divides each sample loss by its target length. The
@@ -56,7 +57,7 @@ def run_epoch(model, loader, device, *, optimizer=None, scheduler=None,
         raise ValueError('Training requires both optimizer and scheduler')
     model.train(training)
     metrics = SequenceMetrics()
-    loss_sum = 0.
+    loss_sum = align_sum = objective_sum = 0.
     batches = updates = actual = allocated = 0
     first_lr = last_lr = None
     grad_sum = grad_max = 0.
@@ -72,9 +73,15 @@ def run_epoch(model, loader, device, *, optimizer=None, scheduler=None,
             value = float(loss.detach())
             if not math.isfinite(value):
                 raise FloatingPointError('Nonfinite CTC loss')
+            auxiliary = alignment_loss(logits, batch.records, batch.widths) if alignment_weight else None
+            objective = loss if auxiliary is None else loss + alignment_weight * auxiliary
+            align_value = float(auxiliary.detach()) if auxiliary is not None else 0.
+            objective_value = value + alignment_weight * align_value
+            if not math.isfinite(objective_value):
+                raise FloatingPointError('Nonfinite training objective')
             if training:
                 lr = optimizer.param_groups[0]['lr']
-                loss.backward()
+                objective.backward()
                 norm = float(torch.nn.utils.clip_grad_norm_(model.parameters(), gradient_clip_norm,
                                                            error_if_nonfinite=True))
                 optimizer.step()
@@ -88,6 +95,8 @@ def run_epoch(model, loader, device, *, optimizer=None, scheduler=None,
                                                  batch.records, strict=True):
                 metrics.update(target, predicted, record)
             loss_sum += value * batch.num_samples
+            align_sum += align_value * batch.num_samples
+            objective_sum += objective_value * batch.num_samples
             height = batch.images.shape[2]
             actual += int(batch.widths.sum()) * height
             allocated += batch.num_samples * batch.images.shape[3] * height
@@ -95,7 +104,9 @@ def run_epoch(model, loader, device, *, optimizer=None, scheduler=None,
     synchronize(device)
     elapsed = perf_counter() - started
     result = metrics.to_dict()
-    result.update(loss_sum=loss_sum, mean_loss=loss_sum / metrics.samples, batches=batches,
+    result.update(loss_sum=loss_sum, mean_loss=loss_sum / metrics.samples,
+                  mean_alignment_loss=align_sum / metrics.samples if alignment_weight else None,
+                  mean_objective=objective_sum / metrics.samples, batches=batches,
                   optimizer_updates=updates, valid_pixels=actual, allocated_pixels=allocated,
                   padding_fraction=1 - actual / allocated, elapsed_seconds=elapsed,
                   samples_per_second=metrics.samples / elapsed if elapsed > 0 else None,

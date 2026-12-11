@@ -31,6 +31,8 @@ def validate_dataset(root, *, verify_images=True, progress=True):
         for index, record in enumerate(tqdm(dataset.records, desc=f'Verify {split}', unit='crop', disable=not progress)):
             if (record['style'], record['component']) != assignments[index]:
                 raise ValueError(f'Unexpected assignment: {split}/{record["id"]}')
+            if record['source'].get('render_mode', 'full_region') != config.render_mode:
+                raise ValueError(f'Unexpected render mode: {split}/{record["id"]}')
             if record['attempts'] > config.max_attempts:
                 raise ValueError(f'Attempt limit exceeded: {split}/{record["id"]}')
             seed = record['source']['attempt_seed']

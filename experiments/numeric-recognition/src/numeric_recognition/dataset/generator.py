@@ -1,4 +1,4 @@
-"""Generate one annotated display crop per game region with bounded retries."""
+"""Generate one annotated display crop per source with bounded retries."""
 from collections import Counter
 from dataclasses import replace
 from pathlib import Path
@@ -11,7 +11,7 @@ from synthetic_scenes.image_geometry import capture_size, within_image_budget
 from synthetic_scenes.minesweeper.board import generate_game
 from synthetic_scenes.minesweeper.numeric_legibility import MAX_NUMERIC_SCALE, measure_layout
 from synthetic_scenes.minesweeper.geometry import (cell_gap, displayed_elapsed, effective_cell_size,
-                                                  measure_grid, region_layout)
+                                                  measure_grid, numeric_render_window, region_layout)
 from synthetic_scenes.png_encoding import export_png
 from synthetic_scenes.provenance import run_provenance
 from synthetic_scenes.sampling.capture import sample_capture
@@ -88,12 +88,23 @@ def _fit(appearance, game, component, target_height, factor, budget):
 
 
 
-def _correct_legibility(appearance, game, component, text, layout, factor, config):
+def _render_window(layout, component, factor, blur, config):
+    if config.render_mode == 'full_region':
+        return (0, 0, *layout['size'])
+    return numeric_render_window(layout, component, resize_factor=factor, blur=blur)
+
+
+def _source_size(layout, component, factor, blur, config):
+    x0, y0, x1, y1 = _render_window(layout, component, factor, blur, config)
+    return x1 - x0, y1 - y0
+
+
+def _correct_legibility(appearance, game, component, text, layout, factor, config, *, blur=0.):
     """Enlarge controls only; keep the grid zoom and cell size fixed."""
     before = None
     multiplier = 1.
     for _ in range(10):
-        native = layout['size']
+        native = _source_size(layout, component, factor, blur, config)
         captured = capture_size(native, factor)
         if not (within_image_budget(native, config.standalone_source_budget)
                 and within_image_budget(captured, config.standalone_source_budget)):
@@ -142,6 +153,7 @@ def generate_sample(task, *, config, faces=None):
         appearance = content['appearance']
         capture = sample_capture(rng, policy=policy.capture)
         factor = capture['parameters']['resize_factor']
+        blur = capture['parameters']['blur']
         try:
             game, settings = _game(content, component, value, rng)
             actual_value = _remaining(game) if component == 'mine_counter' else game['elapsed_seconds']
@@ -149,18 +161,23 @@ def generate_sample(task, *, config, faces=None):
             _check_target_glyphs(appearance, text)
             try:
                 layout = _fit(appearance, game, component, fitted_height, factor, config.standalone_source_budget)
-                layout, legibility = _correct_legibility(appearance, game, component, text, layout, factor, config)
+                layout, legibility = _correct_legibility(appearance, game, component, text, layout, factor, config, blur=blur)
             except ValueError as exc:
                 if str(exc) != 'Numeric typography cannot fit the control height':
                     raise
                 raise SourceRejected(str(exc), reason='small_ink') from exc
-            if sampled['metadata']['symbol_legibility_enabled']:
-                native_size = layout['size']
+            if config.render_mode == 'full_region' and sampled['metadata']['symbol_legibility_enabled']:
+                native_size = _source_size(layout, component, factor, blur, config)
                 captured_size = capture_size(native_size, factor)
                 appearance['legibility_capture_scale'] = [b/a for a, b in zip(native_size, captured_size)]
-            image, metadata = render_game_region(game, **appearance)
-            if image.size != tuple(layout['size']):
-                raise RuntimeError('Measured and rendered game region sizes disagree')
+            render_options = ({'numeric_component': component, 'capture_resize_factor': factor,
+                               'capture_blur': blur} if config.render_mode == 'numeric' else {})
+            window = _render_window(layout, component, factor, blur, config)
+            image, metadata = render_game_region(game, **appearance, **render_options)
+            if image.size != (window[2] - window[0], window[3] - window[1]):
+                raise RuntimeError('Measured and rendered source sizes disagree')
+            if config.render_mode == 'numeric' and tuple(metadata['render_window']) != window:
+                raise RuntimeError('Measured and rendered source windows disagree')
             native_size = image.size
             image, augmented = augment_scene(image, {'boards': [metadata]}, **capture['parameters'])
             captured = augmented['boards'][0]
@@ -175,6 +192,8 @@ def generate_sample(task, *, config, faces=None):
                       'style': style, 'component': component, 'size': crop.size, **display,
                       'source': {'attempt_seed': seed, 'settings': settings, 'flag_count': int(game['flags'].sum()),
                                  'appearance': appearance, 'native_size': native_size,
+                                 'render_mode': config.render_mode, 'region_size': layout['size'],
+                                 'render_window': window,
                                  'captured_size': image.size, 'capture': augmented['augmentations'][-1],
                                  'crop': bounds, 'crop_mode': crop_mode, 'sequence_mode': sequence,
                                  'target_value': value, 'target_height_band': target_band,
