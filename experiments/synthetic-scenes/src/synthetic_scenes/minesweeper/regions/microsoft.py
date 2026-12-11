@@ -90,6 +90,10 @@ def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, 
     _draw_sidebar(canvas, layout["board_width"], layout["sidebar_width"], height, layout["zoom"])
     if grid is not None:
         canvas.drawImage(grid, *layout["grid_origin"])
+    displays = {}
     for kind, value in (("mine_counter", remaining), ("timer", elapsed)):
-        draw_row(canvas, layout[kind], value, "timer" if kind == "timer" else "mine",
-                 layout["zoom"], layout["icon_gap"])
+        displays[kind] = draw_row(
+            canvas, layout[kind], value, "timer" if kind == "timer" else "mine",
+            layout["zoom"], layout["icon_gap"],
+        )
+    return displays

@@ -78,7 +78,11 @@ def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, 
     grid_frame = (gx - grid_thickness, gy - grid_thickness,
                   gx + gw + grid_thickness, gy + gh + grid_thickness)
     classic_bevel(canvas, grid_frame, grid_thickness, colors["surface"], sunken=True, **bevel_colors)
-    digital(canvas, layout['mine_counter'], remaining, layout['slots'], palette, signed=True, zoom=layout['zoom'])
-    digital(canvas, layout['timer'], elapsed, 3, palette, zoom=layout['zoom'])
+    displays = {
+        "mine_counter": digital(canvas, layout["mine_counter"], remaining, layout["slots"],
+                                palette, signed=True, zoom=layout["zoom"]),
+        "timer": digital(canvas, layout["timer"], elapsed, 3, palette, zoom=layout["zoom"]),
+    }
     smiley(canvas, layout['reset_button'], status, palette, zoom=layout['zoom'],
            surface=colors["surface"], **bevel_colors)
+    return displays

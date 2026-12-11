@@ -8,6 +8,7 @@ from ..defaults import REGION_BACKGROUND_DEFAULTS, ZOOM
 from ..drawing import color, font_for, rounded_rect
 from ..defaults import REGION_PADDING_SCALE
 from ..geometry import scaled_measurement
+from ..numeric_annotations import draw_numeric_text
 from . import box
 from .rounded_controls import draw_icon
 
@@ -52,6 +53,7 @@ def layout(grid_size, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elaps
 def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, rows, columns, *, region_background=None):
     canvas.clear(color(region_background if region_background is not None else REGION_BACKGROUND_DEFAULTS["rounded"]))
     font = font_for("Nunito", 18 * layout["zoom"], False)
+    displays = {}
     for name, value, icon in (("mine_counter", str(remaining), "flag"),
                               ("timer", _timer_text(elapsed), "clock")):
         x, y, right, bottom = layout[name]
@@ -64,5 +66,8 @@ def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, 
         font.measureText(value, bounds=bounds)
         text_x = icon_x + layout["icon_size"] + layout["icon_gap"] - bounds.left()
         baseline = (y + bottom - bounds.top() - bounds.bottom()) / 2
-        canvas.drawString(value, text_x, baseline, font,
-                          skia.Paint(Color=color("#40566B"), AntiAlias=True))
+        displays[name] = draw_numeric_text(
+            canvas, value, remaining if name == "mine_counter" else elapsed,
+            layout[name], text_x, baseline, font, "#40566B",
+        )
+    return displays

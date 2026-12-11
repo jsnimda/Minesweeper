@@ -3,7 +3,8 @@ import math
 
 import skia
 
-from ..drawing import color, font_for, text
+from ..drawing import color, font_for
+from ..numeric_annotations import draw_numeric_text
 from ..drawing import rect
 from ..defaults import REGION_PADDING_SCALE, ZOOM
 from ..geometry import scaled_measurement
@@ -56,7 +57,15 @@ def _draw_display(canvas, bounds, value, theme):
     inset = outer_inset + inner_inset
     rounded(inset, max(0, radius - inset),
             gradient_paint(_INTERIOR_COLORS[theme], [0.0, .55, 1.0], y + inset, bottom - inset))
-    text(canvas, str(value), (x + right) / 2, (y + bottom) / 2, _display_font(height), "#FFFFFF")
+    font = _display_font(height)
+    value_text = str(value)
+    glyph_bounds = skia.Rect()
+    font.measureText(value_text, bounds=glyph_bounds)
+    text_x = (x + right) / 2 - (glyph_bounds.left() + glyph_bounds.right()) / 2
+    baseline = (y + bottom) / 2 - (glyph_bounds.top() + glyph_bounds.bottom()) / 2
+    return draw_numeric_text(
+        canvas, value_text, value, bounds, text_x, baseline, font, "#FFFFFF",
+    )
 
 
 
@@ -154,15 +163,20 @@ def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, 
     _draw_background(canvas, w, h, theme, custom)
     _draw_lighting(canvas, w, h, theme, custom)
     _draw_grid_frame(canvas, (gx, gy), (gw, gh), layout["zoom"], theme, custom)
+    displays = {}
     for kind, value in (('timer',elapsed),('mine_counter',remaining)):
         x,y,r,b = layout[kind]
         icon_left = kind == 'timer'
         h0 = b-y
         dx1,dx2 = (x+h0+layout["icon_gap"],r) if icon_left else (x,r-h0-layout["icon_gap"])
         inset = scaled_measurement(2, layout['zoom'])
-        _draw_display(canvas, (dx1, y + inset, dx2, b - inset), value, theme)
+        display = _draw_display(canvas, (dx1, y + inset, dx2, b - inset), value, theme)
+        # The detection component includes its icon, not just the display face.
+        display["box"] = layout[kind]
+        displays[kind] = display
         if icon_left:
             draw_control_icon(canvas, (x, y, x + h0, b), "clock")
         else:
             kind = "flower" if variant == "flower" else "mine"
             draw_control_icon(canvas, (r - h0, y, r, b), kind)
+    return displays

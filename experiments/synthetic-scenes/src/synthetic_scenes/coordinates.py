@@ -6,6 +6,26 @@ def transform_box(box, sx=1., sy=1., dx=0., dy=0.):
     return (left*sx + dx, top*sy + dy, right*sx + dx, bottom*sy + dy)
 
 
+def transform_numeric_displays(displays, sx=1., sy=1., dx=0., dy=0.):
+    """Transform numeric display and character geometry without clipping it."""
+    result = {}
+    for name, display in displays.items():
+        characters = []
+        for character in display["characters"]:
+            ink_box = character["ink_box"]
+            characters.append({
+                **character,
+                "slot_box": transform_box(character["slot_box"], sx, sy, dx, dy),
+                "ink_box": None if ink_box is None else transform_box(ink_box, sx, sy, dx, dy),
+            })
+        result[name] = {
+            **display,
+            "box": transform_box(display["box"], sx, sy, dx, dy),
+            "characters": characters,
+        }
+    return result
+
+
 def transform_board(metadata, sx=1., sy=1., dx=0., dy=0.):
     """Transform annotations without mutating the input.
 
@@ -16,6 +36,10 @@ def transform_board(metadata, sx=1., sy=1., dx=0., dy=0.):
         name: transform_box(box, sx, sy, dx, dy)
         for name, box in metadata['boxes'].items()
     }
+    if "numeric_displays" in metadata:
+        result["numeric_displays"] = transform_numeric_displays(
+            metadata["numeric_displays"], sx, sy, dx, dy,
+        )
     if 'cell_boxes' in metadata:
         result['cell_boxes'] = [
             [transform_box(box, sx, sy, dx, dy) for box in row]

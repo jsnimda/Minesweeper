@@ -95,9 +95,15 @@ def _digit_segments(x, y, width, height):
 
 
 def _draw_digit(canvas, character, x, y, width, height):
+    active_points = []
     for number, points in enumerate(_digit_segments(x, y, width, height)):
-        ink = "#FF0000" if str(number) in _SEGMENT_ACTIVE[character] else "#500000"
+        active = str(number) in _SEGMENT_ACTIVE[character]
+        ink = "#FF0000" if active else "#500000"
         polygon(canvas, points, ink)
+        if active:
+            active_points.extend(points)
+    xs, ys = zip(*active_points)
+    return (min(xs), min(ys), max(xs), max(ys))
 
 
 def digital(canvas, box, value, slots, palette, signed=False, *, zoom=1.0):
@@ -107,9 +113,23 @@ def digital(canvas, box, value, slots, palette, signed=False, *, zoom=1.0):
     border, height, width, padding, group_width = _display_geometry(b - y, len(value_text), zoom)
     bevel(canvas, box, border, _DISPLAY_BACKGROUND, palette[1], palette[2], sunken=True)
     group_left = x + ((r - x) - group_width) / 2
+    characters = []
+    top = y + border + padding
     for index, digit in enumerate(value_text):
         left = group_left + index * width * 1.23
-        _draw_digit(canvas, digit, left, y + border + padding, width, height)
+        ink_box = _draw_digit(canvas, digit, left, top, width, height)
+        characters.append({
+            "character": digit,
+            "index": index,
+            "slot_box": (left, top, left + width, top + height),
+            "ink_box": ink_box,
+        })
+    return {
+        "text": value_text,
+        "value": int(value),
+        "box": box,
+        "characters": characters,
+    }
 
 
 def _draw_smiley_face(canvas, cx, cy, diameter, status):

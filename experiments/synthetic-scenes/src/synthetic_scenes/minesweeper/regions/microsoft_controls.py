@@ -2,6 +2,7 @@
 import skia
 
 from ..drawing import color, font_for, line
+from ..numeric_annotations import draw_numeric_text
 
 
 def format_timer(seconds):
@@ -62,5 +63,7 @@ def draw_row(canvas, bounds, value, kind, zoom, icon_gap):
     glyph_bounds = skia.Rect()
     font.measureText(text_value, bounds=glyph_bounds)
     baseline = (y + bottom - glyph_bounds.top() - glyph_bounds.bottom()) / 2
-    canvas.drawString(text_value, x + height + icon_gap - glyph_bounds.left(), baseline,
-                      font, skia.Paint(Color=color("#FFFFFF"), AntiAlias=True))
+    return draw_numeric_text(
+        canvas, text_value, value, bounds,
+        x + height + icon_gap - glyph_bounds.left(), baseline, font, "#FFFFFF",
+    )

@@ -5,7 +5,7 @@ from pydantic import TypeAdapter
 
 from .palette import RGB
 
-from ..coordinates import transform_board
+from ..coordinates import transform_board, transform_numeric_displays
 from ..image_conversion import image_to_pillow
 from .defaults import REGION_BACKGROUND_DEFAULTS
 from .drawing import color
@@ -45,9 +45,11 @@ def render_game_region(game, *, native=False, region_background=None, region_pad
     draw_options = {"grid": grid} if style == "microsoft" else {}
     if region_background is not None:
         draw_options["region_background"] = region_background
-    STYLES[style].draw(canvas, draw_layout, grid_size, metadata['theme'],
-                       parameters['mine_variant'], game['status'], remaining, elapsed,
-                       metadata['rows'], metadata['columns'], **draw_options)
+    displays = STYLES[style].draw(
+        canvas, draw_layout, grid_size, metadata["theme"],
+        parameters["mine_variant"], game["status"], remaining, elapsed,
+        metadata["rows"], metadata["columns"], **draw_options,
+    )
     if style != "microsoft":
         canvas.drawImage(grid, *draw_layout['grid_origin'])
     image = surface.makeImageSnapshot()
@@ -59,6 +61,7 @@ def render_game_region(game, *, native=False, region_background=None, region_pad
         canvas.clear(color(background))
         canvas.drawImage(image, outer, outer)
         image = surface.makeImageSnapshot()
+        displays = transform_numeric_displays(displays, sx=1, sy=1, dx=outer, dy=outer)
     metadata = transform_board(metadata, sx=1, sy=1, dx=gx, dy=gy)
     grid_box = metadata['boxes']['grid']
     boxes = {
@@ -75,6 +78,7 @@ def render_game_region(game, *, native=False, region_background=None, region_pad
         max(box[2] for box in components), max(box[3] for box in components),
     )
     metadata['boxes'] = boxes
+    metadata["numeric_displays"] = displays
     # Preserve the integer layout origin even when cell-edge metadata is present.
     metadata['grid_origin'] = (gx, gy)
     metadata['coordinate_space'] = 'game_region'

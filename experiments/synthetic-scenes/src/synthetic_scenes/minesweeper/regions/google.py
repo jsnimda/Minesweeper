@@ -8,6 +8,7 @@ from ..defaults import REGION_BACKGROUND_DEFAULTS, ZOOM
 
 from ..drawing import color, font_for
 from ..geometry import scaled_measurement
+from ..numeric_annotations import draw_numeric_text
 from . import box
 from .google_controls import draw_icon
 
@@ -58,6 +59,7 @@ def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, 
     font = font_for("Arimo", 18 * layout["zoom"], False)
     icon_size = layout["icon_size"]
     gap = layout["icon_gap"]
+    displays = {}
     for kind, value in (("mine_counter", str(remaining)), ("timer", _timer_text(elapsed))):
         x, y, right, bottom = layout[kind]
         draw_icon(canvas, (x, y, x + icon_size, bottom),
@@ -66,5 +68,8 @@ def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, 
         font.measureText(value, bounds=bounds)
         text_x = x + icon_size + gap - bounds.left()
         baseline = (y + bottom - bounds.top() - bounds.bottom()) / 2
-        canvas.drawString(value, text_x, baseline, font,
-                          skia.Paint(Color=color(foreground), AntiAlias=True))
+        displays[kind] = draw_numeric_text(
+            canvas, value, remaining if kind == "mine_counter" else elapsed,
+            layout[kind], text_x, baseline, font, foreground,
+        )
+    return displays
