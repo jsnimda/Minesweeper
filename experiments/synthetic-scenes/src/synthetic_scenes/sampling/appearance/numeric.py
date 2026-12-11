@@ -4,7 +4,7 @@ from random import Random
 
 from synthetic_scenes.color._vector import max_srgb_chroma
 from synthetic_scenes.color.hex import readable_foreground
-from synthetic_scenes.color.math import oklab_to_srgb, oklch_to_oklab, quantize_rgb
+from synthetic_scenes.color.math import in_srgb_gamut, oklab_to_srgb, oklch_to_oklab, quantize_rgb
 from synthetic_scenes.minesweeper.numeric_appearance import NumericAppearance
 from synthetic_scenes.minesweeper.numeric_typography import NumericTypography
 from synthetic_scenes.minesweeper.seven_segment import SevenSegmentGeometry
@@ -26,8 +26,22 @@ def _sample_color(rng, lightness_range):
     hue = rng.uniform(0, 360)
     # Reuse the shared gamut boundary, not clipping out-of-gamut proposals.
     chroma = rng.uniform(0, 1) * float(max_srgb_chroma(lightness, hue))
-    rgb = quantize_rgb(oklab_to_srgb(oklch_to_oklab((lightness, chroma, hue))))
-    return "#{:02x}{:02x}{:02x}".format(*rgb)
+    rgb = oklab_to_srgb(oklch_to_oklab((lightness, chroma, hue)))
+    if not in_srgb_gamut(rgb):
+        # An OKLCH radial slice need not be connected (notably near blue).
+        # A fraction of an in-gamut boundary can itself be out of gamut.
+        # Keep L/H and the RNG stream unchanged; reduce only invalid chroma.
+        # Track a verified valid lower bracket, even on nonmonotone slices.
+        low, high = 0., chroma
+        rgb = oklab_to_srgb(oklch_to_oklab((lightness, low, hue)))
+        for _ in range(12):
+            middle = (low + high) / 2
+            candidate = oklab_to_srgb(oklch_to_oklab((lightness, middle, hue)))
+            if in_srgb_gamut(candidate):
+                low, rgb = middle, candidate
+            else:
+                high = middle
+    return "#{:02x}{:02x}{:02x}".format(*quantize_rgb(rgb))
 
 
 def sample_numeric_appearance(*, game_seed, style, split, faces=None, policy):

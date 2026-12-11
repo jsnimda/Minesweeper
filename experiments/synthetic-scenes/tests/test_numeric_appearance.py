@@ -84,6 +84,51 @@ def test_policy_roundtrip_and_legacy_default():
     assert sample_numeric_appearance(game_seed=1, style="classic", split="train", policy=SamplingPolicy()) is None
 
 
+def test_numeric_color_disconnected_gamut():
+    from synthetic_scenes.color._vector import max_srgb_chroma
+    from synthetic_scenes.color.hex import hex_to_rgb
+    from synthetic_scenes.color.math import in_srgb_gamut, oklab_to_srgb, oklch_to_oklab
+    from synthetic_scenes.sampling.appearance.numeric import _sample_color
+
+    # Actual extended/train/094774 proposal, seed 45, first attempt.
+    lightness = 0.3197012511331131
+    hue = 264.1130165641856
+    chroma = 0.20570005711454417
+    maximum = float(max_srgb_chroma(lightness, hue))
+    assert in_srgb_gamut(oklab_to_srgb(oklch_to_oklab((lightness, maximum, hue))))
+    assert not in_srgb_gamut(oklab_to_srgb(oklch_to_oklab((lightness, chroma, hue))))
+
+    class FixedRandom:
+        def __init__(self, values):
+            self.values = iter(values)
+
+        def uniform(self, low, high):
+            value = next(self.values)
+            assert low <= value <= high
+            return value
+
+    rng = FixedRandom([lightness, hue, chroma / maximum])
+    result = _sample_color(rng, (.12, .35))
+    assert in_srgb_gamut(hex_to_rgb(result))
+    # A valid proposal must remain exactly unchanged.
+    from synthetic_scenes.color.math import quantize_rgb
+    valid_chroma = maximum * .5
+    expected = "#{:02x}{:02x}{:02x}".format(*quantize_rgb(
+        oklab_to_srgb(oklch_to_oklab((lightness, valid_chroma, hue)))))
+    assert _sample_color(FixedRandom([lightness, hue, .5]), (.12, .35)) == expected
+
+
+def test_extended_numeric_appearance_gamut_regression():
+    # Game seed recovered from the failed extended dataset task.
+    # Classic exercises the identical color sampling without requiring fonts.
+    policy = SamplingPolicy(game_ui=GameUIPolicy(numeric_mixed_probability=.85))
+    params = dict(game_seed=13703783048962746607, style="classic", split="train", policy=policy)
+    raw = sample_numeric_appearance(**params)
+    assert raw is not None
+    assert raw == sample_numeric_appearance(**params)
+    assert hex_contrast_ratio(raw["foreground"], raw["background"]) >= 4.5
+
+
 def test_classic_sampling_determinism_and_contrast():
     policy = SamplingPolicy(game_ui=GameUIPolicy(numeric_mixed_probability=1))
     samples = []
