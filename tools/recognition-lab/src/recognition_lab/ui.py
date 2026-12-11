@@ -1084,9 +1084,13 @@ class MainWindow(QMainWindow):
         if guard and generation != self.generation:
             self.log_event('info', label, 'Obsolete completion ignored', job); return
         done(result)
-        failed_cell = isinstance(result, CompleteRecognition) and result.cell_status == 'failed'
-        self.log_event('warning' if failed_cell else 'info', label,
-                       'Completed with cell recognition failure' if failed_cell else 'Completed', job)
+        failures = []
+        if isinstance(result, CompleteRecognition):
+            if result.geometry_error: failures.append('geometry failed')
+            if result.cell_status == 'failed': failures.append('cell recognition failed')
+            if result.numeric_errors: failures.append(f'{len(result.numeric_errors)} numeric recognition failure(s)')
+        self.log_event('warning' if failures else 'info', label,
+                       'Completed with ' + '; '.join(failures) if failures else 'Completed', job)
         upstream = result.result if isinstance(result, CompleteRecognition) else result
         if guard and isinstance(upstream, RecognitionResult):
             for index, grid in enumerate(upstream.grids, 1):
@@ -1336,9 +1340,15 @@ class MainWindow(QMainWindow):
             self.log_event('error', 'numeric recognition', f'Detection {index}: {error}\n{details}', self.next_job)
         if outcome.geometry_error:
             self.log_event('error', 'geometry recognition', outcome.geometry_error_details or outcome.geometry_error, self.next_job)
+        failures = []
+        if outcome.geometry_error: failures.append('geometry failed')
+        if outcome.numeric_errors: failures.append(f'{len(outcome.numeric_errors)} numeric recognition failure(s)')
         if cell is not None:
             if self.selected_grid() is cell.grid:
                 self.publish_cell_result(cell)
+                if failures:
+                    self.recognition.cell_status += ' · Run All: ' + '; '.join(failures)
+                    self.show_diagnostics()
             else:
                 self.recognition.cell_status = 'Cell recognition failed: selected grid is unavailable.'
                 self.log_event('error', 'cell recognition', 'Recognized grid could not be selected', self.next_job)
@@ -1348,6 +1358,8 @@ class MainWindow(QMainWindow):
                     'no_geometry': 'Cell recognition skipped: no accepted grid geometry.',
                     'failed': f'Cell recognition failed: {outcome.error}'}
         self.recognition.cell_status = messages[outcome.cell_status]
+        if failures:
+            self.recognition.cell_status += ' · Run All: ' + '; '.join(failures)
         self.log_event('error' if outcome.cell_status == 'failed' else 'info', 'cell recognition',
                        outcome.error_details or self.recognition.cell_status, self.next_job)
         self.show_diagnostics(); self.redraw()
@@ -1535,7 +1547,8 @@ class MainWindow(QMainWindow):
                         f'SHA-256: {provenance.checkpoint_sha256 or provenance.fingerprint_status}\n'
                         f'Device: {provenance.resolved_device}\nDense host output: {dense.payload_bytes} bytes')
         self.diagnostics.setPlainText(details)
-        self.performance.setPlainText(performance_report(self.result, grid, cell, dense))
+        self.performance.setPlainText(performance_report(self.result, grid, cell, dense,
+                                                         (*self.pipeline.model_ids(), self.pipeline.numeric_id)))
     def toggle_overlay(self):
         if self.overlay.isVisible(): self.overlay.hide(); return
         try:

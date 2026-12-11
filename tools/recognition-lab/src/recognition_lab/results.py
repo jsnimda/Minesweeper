@@ -61,11 +61,51 @@ class RecognitionResult:
     geometry_provenance: GeometryProvenance | None = None
     job_scope: str | None = None
     job_cell_status: str | None = None
+    run_performance: object | None = None
 
     def detection_timings(self):
         """Carry only upstream detection timings into a new geometry job."""
         return {key: value for key, value in self.timings.items()
                 if key == "YOLO wall ms" or key.startswith("YOLO reported ")}
+
+
+@dataclass(frozen=True)
+class StagePerformance:
+    status: str
+    duration_ms: float | None
+
+
+@dataclass(frozen=True)
+class NumericAttemptPerformance:
+    detection_index: int
+    component: str
+    status: str
+    duration_ms: float
+    inference_ms: float | None = None
+    crop_size: tuple[int, int] | None = None
+    input_size: tuple[int, int] | None = None
+    execution_device: str | None = None
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class RunPerformance:
+    """One Run All job; times are inclusive wall intervals on the worker."""
+    total_ms: float
+    detection: StagePerformance
+    geometry: StagePerformance
+    numeric: StagePerformance
+    cell: StagePerformance
+    numeric_eligible: int
+    numeric_attempts: tuple[NumericAttemptPerformance, ...]
+    screenshot_size: tuple[int, int] | None
+    model_ids: tuple
+    model_paths: tuple
+    model_hashes: tuple
+    cell_count: int | None = None
+    cell_valid: int | None = None
+    cell_device: str | None = None
+    cell_input_size: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)

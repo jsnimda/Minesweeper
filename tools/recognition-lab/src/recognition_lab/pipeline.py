@@ -2,12 +2,13 @@
 from dataclasses import dataclass
 from pathlib import Path
 from itertools import count
-from time import perf_counter
+from time import perf_counter, perf_counter_ns
 import traceback
 import math
 import numpy as np
 from PIL import Image
-from .results import CellRecognition, CompleteRecognition, Crop, Detection, GeometryResult, RecognitionResult, NumericRecognition
+from .results import (CellRecognition, CompleteRecognition, Crop, Detection, GeometryResult, RecognitionResult,
+                      NumericRecognition, NumericAttemptPerformance, RunPerformance, StagePerformance)
 from .provenance import DetectionProvenance, GeometryProvenance, require_settings
 from .model_identity import fingerprint_before_load, identity_after_load
 
@@ -119,37 +120,67 @@ class Pipeline:
         return self.yolo_id, self.phase_id, self.cell_id
 
     def run_all(self, image, settings, model_ids, numeric_id=None):
-        """Run detection, geometry and an optional cell stage in one worker."""
+        """Measure sequential worker computation, excluding capture, loading and UI work.
+
+        Successful accelerator stages materialize outputs on the host (cell inference
+        also synchronizes its stages). These are elapsed wall times, not kernel times.
+        Failed accelerator calls may leave work queued and are labeled accordingly.
+        """
         def require_models():
             if self.model_ids() != model_ids or self.numeric_id != numeric_id:
                 raise RuntimeError('Loaded models changed during recognition')
         require_models()
         started = perf_counter()
+        run_start = perf_counter_ns()
+        stage_start = perf_counter_ns()
         detected = self.detect(image, settings)
+        detection_ms = (perf_counter_ns() - stage_start) / 1e6
         require_models()
         result = detected
         geometry_error = geometry_details = None
+        geometry_ms = None
+        geometry_status = 'skipped (no model)'
         if model_ids[1] is not None:
+            stage_start = perf_counter_ns()
+            geometry_status = 'completed'
             try:
                 result = self.geometry(image, detected, settings)
             except Exception as exc:
                 if numeric_id is None:
                     raise
+                geometry_status = 'failed'
                 geometry_error = f'{type(exc).__name__}: {exc}'
                 geometry_details = traceback.format_exc()[-12000:]
+            geometry_ms = (perf_counter_ns() - stage_start) / 1e6
         require_models()
-        numeric_results, numeric_errors = {}, {}
+        numeric_results, numeric_errors, attempts = {}, {}, []
+        eligible = sum(d.name in ('mine_counter', 'timer') for d in result.detections)
+        numeric_ms = None
         if numeric_id is not None:
+            stage_start = perf_counter_ns()
             for index, detection in enumerate(result.detections):
                 if detection.name not in ('mine_counter', 'timer'):
                     continue
+                attempt_start = perf_counter_ns()
                 try:
                     numeric_results[index] = self.recognize_numeric(image, result, index)
                 except Exception as exc:
-                    numeric_errors[index] = (f'{type(exc).__name__}: {exc}', traceback.format_exc()[-12000:])
+                    error_text = f'{type(exc).__name__}: {exc}'
+                    numeric_errors[index] = (error_text, traceback.format_exc()[-12000:])
+                    attempts.append(NumericAttemptPerformance(index, detection.name, 'failed',
+                                                               (perf_counter_ns() - attempt_start) / 1e6,
+                                                               error=error_text))
+                else:
+                    value = numeric_results[index]
+                    attempts.append(NumericAttemptPerformance(
+                        index, detection.name, 'completed', (perf_counter_ns() - attempt_start) / 1e6,
+                        getattr(value, 'duration_ms', None), getattr(getattr(value, 'crop_image', None), 'size', None),
+                        getattr(value.inference, 'input_size', None), getattr(value, 'execution_device', None)))
                 require_models()
+            numeric_ms = (perf_counter_ns() - stage_start) / 1e6
         numeric_status = 'completed' if numeric_id is not None else 'no_model'
         cell, error, details = None, None, None
+        cell_ms = None
         if model_ids[2] is None:
             status = 'no_model'
         else:
@@ -161,6 +192,7 @@ class Pipeline:
             if grid is None:
                 status = 'no_geometry'
             else:
+                stage_start = perf_counter_ns()
                 try:
                     cell = self.recognize_cells(image, result, grid)
                     status = 'completed'
@@ -168,7 +200,26 @@ class Pipeline:
                     status = 'failed'
                     error = f'{type(exc).__name__}: {exc}'
                     details = traceback.format_exc()[-12000:]
+                cell_ms = (perf_counter_ns() - stage_start) / 1e6
         require_models()
+        total_ms = (perf_counter_ns() - run_start) / 1e6
+        keys = ('yolo', 'phase', 'cell', 'numeric')
+        identities = tuple(getattr(self, key + '_identity') for key in keys)
+        paths = tuple(str(path) if path is not None else None for path in
+                      (getattr(self, key + '_path') for key in keys))
+        board = cell.board if cell is not None else None
+        valid = getattr(board, 'extraction_valid', None)
+        cell_shape = getattr(getattr(board, 'cell_images', None), 'shape', ())
+        cell_input_size = (int(cell_shape[-2]), int(cell_shape[-3])) if len(cell_shape) >= 3 else None
+        result.run_performance = RunPerformance(
+            total_ms, StagePerformance('completed', detection_ms),
+            StagePerformance(geometry_status, geometry_ms),
+            StagePerformance('failed' if numeric_errors else ('completed' if numeric_id is not None else 'skipped (no model)'), numeric_ms),
+            StagePerformance(status if status in ('completed', 'failed') else f'skipped ({status})', cell_ms),
+            eligible, tuple(attempts), getattr(image, 'size', None), (*model_ids, numeric_id), paths,
+            tuple(getattr(identity, 'sha256', None) for identity in identities),
+            int(valid.size) if valid is not None else None, int(valid.sum()) if valid is not None else None,
+            getattr(cell, 'execution_device', None), cell_input_size)
         result.timings['job wall ms'] = (perf_counter() - started) * 1000
         result.job_scope = 'all'
         result.job_cell_status = status

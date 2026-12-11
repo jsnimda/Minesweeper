@@ -109,7 +109,7 @@ def _workload_lines(work, indent='  '):
     )]
 
 
-def performance_report(result, grid=None, cell=None, dense=None):
+def performance_report(result, grid=None, cell=None, dense=None, current_model_ids=None):
     """Format nested timing scopes without adding overlapping intervals."""
     if result is None:
         return ''
@@ -128,9 +128,66 @@ def performance_report(result, grid=None, cell=None, dense=None):
     def value(label, text, level=1):
         lines.append('  ' * level + f'{label}: {text}')
 
+    run = result.run_performance
+    if run is not None:
+        heading('RUN ALL — PIPELINE COMPUTATION')
+        timing('Pipeline wall (inclusive)', run.total_ms)
+        value('Boundary', 'Worker pipeline execution, detection through final recognition; excludes capture, loading, scheduling and UI publication')
+        if run.screenshot_size is not None:
+            value('Screenshot', f'{run.screenshot_size[0]} × {run.screenshot_size[1]} px')
+        intervals = []
+        for name, stage in (('Detection', run.detection), ('Geometry', run.geometry),
+                            ('Numeric recognition', run.numeric), ('Cell recognition', run.cell)):
+            value(name + ' status', stage.status)
+            if stage.duration_ms is not None:
+                intervals.append(_ms(stage.duration_ms))
+                timing(name + ' stage (inclusive)', stage.duration_ms)
+        timing('Other orchestration (derived remainder)', _difference(_ms(run.total_ms), intervals))
+        value('Model load IDs (detection, geometry, cell, numeric)', str(run.model_ids))
+        if current_model_ids is not None and tuple(current_model_ids) != run.model_ids:
+            value('Model identity', 'Historical operation; current loaded models differ')
+        for name, model_id, path, digest in zip(('Detection', 'Geometry', 'Cell', 'Numeric'),
+                                                run.model_ids, run.model_paths, run.model_hashes):
+            if model_id is not None:
+                value(name + ' model', f'load ID {model_id}; checkpoint {path or "Unavailable"}; SHA-256 {digest or "Unavailable"}')
+        if result.detection_provenance is not None:
+            value('Detection device', result.detection_provenance.resolved_device)
+            value('Requested detection image size', str(result.detection_provenance.requested_image_size))
+        if result.geometry_provenance is not None:
+            value('Geometry device', result.geometry_provenance.resolved_device)
+        if run.cell_device is not None:
+            value('Cell device', run.cell_device)
+        if run.cell_count is not None:
+            value('Cells', f'{run.cell_count} slots; {run.cell_valid} extraction-valid')
+        if run.cell_input_size is not None:
+            value('Cell model input', f'{run.cell_input_size[0]} × {run.cell_input_size[1]} px per cell')
+        heading('RUN ALL — NUMERIC DISPLAYS')
+        successful = sum(attempt.status == 'completed' for attempt in run.numeric_attempts)
+        value('Eligible detections', run.numeric_eligible)
+        value('Attempted', len(run.numeric_attempts))
+        value('Successful', successful)
+        value('Failed', len(run.numeric_attempts) - successful)
+        for attempt in run.numeric_attempts:
+            value(f'Detection index {attempt.detection_index} ({attempt.component})', attempt.status)
+            timing('Attempt wall, including crop and inference', attempt.duration_ms, 2)
+            if attempt.inference_ms is not None:
+                timing('Numeric API wall (nested)', attempt.inference_ms, 3)
+            if attempt.crop_size is not None:
+                value('Crop', f'{attempt.crop_size[0]} × {attempt.crop_size[1]} px', 2)
+            if attempt.input_size is not None:
+                value('Model input', f'{attempt.input_size[0]} × {attempt.input_size[1]} px', 2)
+            if attempt.execution_device is not None:
+                value('Device', attempt.execution_device, 2)
+            if attempt.error is not None:
+                value('Failure', attempt.error, 2)
+        lines.append('  Numeric API wall includes preprocessing, forward, CTC decoding and CPU output materialization; crop extraction is outside it.')
+        lines.append('  On CUDA/MPS, successful numeric and geometry outputs are copied to CPU before their timers stop; cell stages explicitly synchronize.')
+        lines.append('  Wall intervals may include previously queued device work; they are not GPU-only timings.')
+        lines.append('  Failed attempts are wall intervals up to the exception and may not include completion of asynchronous device work.')
+
     times = result.timings
     heading('LATEST DETECTION / GEOMETRY JOB')
-    scope = {'all': 'Detection + geometry + optional cell stage', 'yolo': 'Detection only',
+    scope = {'all': 'Detection + optional geometry, numeric and cell stages', 'yolo': 'Detection only',
              'geometry': 'Geometry only (detection retained)'}.get(result.job_scope, 'Not recorded')
     value('Scope', scope)
     if result.job_cell_status is not None:
