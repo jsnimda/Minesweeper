@@ -16,6 +16,7 @@ import torch
 
 from .checkpoints import LoadedModel, REFERENCE_EXTRACTOR, TORCH_EXTRACTOR
 from .data.board import rgb_cells_to_tensor
+from .dataset.pitch import extraction_size
 from .decoding import decode_visible
 from .extraction import _edges, extract_cells
 from .labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES
@@ -114,30 +115,35 @@ def recognize_board(loaded: LoadedModel, image: np.ndarray, x_edges, y_edges) ->
     if implementation not in (REFERENCE_EXTRACTOR, TORCH_EXTRACTOR):
         raise ValueError("Unknown checkpoint extraction implementation")
     architecture = loaded.spec.architecture
-    if loaded.spec.is_adaptive:
-        raise ValueError("Adaptive model board inference is not integrated yet; use the packed-batch API")
-    if architecture not in (INDEPENDENT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE, BOARD_CONTEXT_ARCHITECTURE):
+    if (not loaded.spec.is_adaptive
+            and architecture not in (INDEPENDENT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE, BOARD_CONTEXT_ARCHITECTURE)):
         raise ValueError("Unknown model architecture")
+    if loaded.spec.is_adaptive:
+        size = extraction_size(float(np.diff(x).mean()), float(np.diff(y).mean()))
+        method = loaded.metadata["preprocessing"]["extraction_method"]
+    else:
+        size, method = 32, "fractional"
+    options = {"output_height": size, "output_width": size, "extraction_method": method}
 
     loaded.model.eval()
     _synchronize(device)
     start = perf_counter()
     with torch.inference_mode():
         if implementation == REFERENCE_EXTRACTOR:
-            extracted = extract_cells(image, x, y)
+            extracted = extract_cells(image, x, y, **options)
         else:
             native = torch.from_numpy(np.array(image, copy=True)).to(device)
-            extracted = extract_cells_torch(native, x, y)
+            extracted = extract_cells_torch(native, x, y, **options)
         _synchronize(device)
         extraction_time = perf_counter() - start
 
         start = perf_counter()
         if implementation == REFERENCE_EXTRACTOR:
             valid = torch.from_numpy(extracted.valid).to(device)
-            inputs = rgb_cells_to_tensor(extracted.images.reshape(-1, 32, 32, 3)).to(device)
+            inputs = rgb_cells_to_tensor(extracted.images.reshape(-1, size, size, 3)).to(device)
         else:
             valid = extracted.valid
-            inputs = (extracted.images.reshape(-1, 32, 32, 3).permute(0, 3, 1, 2)
+            inputs = (extracted.images.reshape(-1, size, size, 3).permute(0, 3, 1, 2)
                       .to(dtype=torch.float32, memory_format=torch.contiguous_format).div_(255))
         if not valid.any().item():
             raise ValueError("Board has no extraction-valid cells")
@@ -145,7 +151,7 @@ def recognize_board(loaded: LoadedModel, image: np.ndarray, x_edges, y_edges) ->
         preparation_time = perf_counter() - start
 
         start = perf_counter()
-        if architecture == BOARD_CONTEXT_ARCHITECTURE:
+        if architecture == BOARD_CONTEXT_ARCHITECTURE or loaded.spec.is_adaptive:
             offsets = torch.tensor([0, rows * columns], dtype=torch.int64, device=device)
             output = loaded.model(inputs, offsets, valid.reshape(-1))
         else:

@@ -3,6 +3,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (QFormLayout, QHBoxLayout, QLabel, QProgressBar, QScrollArea,
                                QVBoxLayout, QWidget)
+import numpy as np
 
 from .cell_inspection import cell_details
 
@@ -19,7 +20,7 @@ class CellInspector(QWidget):
         self.summary = QLabel(); self.summary.setWordWrap(True)
         self.summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.content.addWidget(self.summary)
-        self.preview_title = QLabel('Extracted model input (32 × 32 RGB)')
+        self.preview_title = QLabel()
         self.preview = QLabel(); self.preview.setFixedSize(128, 128)
         self.content.addWidget(self.preview_title)
         self.content.addWidget(self.preview, 0, Qt.AlignmentFlag.AlignLeft)
@@ -57,8 +58,10 @@ class CellInspector(QWidget):
         else:
             text += f'\nPredicted visible state: {detail.prediction}\nMaximum canonical probability: {detail.confidence:.9g}'
         self.summary.setText(text)
-        patch = detail.patch
-        image = QImage(patch.data, 32, 32, patch.strides[0], QImage.Format.Format_RGB888).copy()
+        patch = np.ascontiguousarray(detail.patch)
+        height, width = patch.shape[:2]
+        self.preview_title.setText(f'Extracted model input ({width} × {height} RGB)')
+        image = QImage(patch.data, width, height, patch.strides[0], QImage.Format.Format_RGB888).copy()
         self.preview.setPixmap(QPixmap.fromImage(image).scaled(128, 128, Qt.AspectRatioMode.KeepAspectRatio,
                                                                Qt.TransformationMode.FastTransformation))
         if not detail.valid:

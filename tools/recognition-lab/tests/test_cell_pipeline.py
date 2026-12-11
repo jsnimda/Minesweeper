@@ -7,7 +7,7 @@ import pytest
 
 from cell_recognition.checkpoints import LoadedModel, TORCH_EXTRACTOR
 from cell_recognition.models import ModelSpec, create_model
-from cell_recognition.models.architecture import (BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
+from cell_recognition.models.architecture import (ADAPTIVE_SURFACE_FILM_ARCHITECTURE, BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
                                                   INDEPENDENT_ARCHITECTURE)
 from recognition_lab.pipeline import Pipeline
 from recognition_lab.provenance import DetectionProvenance, GeometryProvenance
@@ -31,26 +31,29 @@ def fixture(accepted=True):
 def pipeline_for(architecture):
     spec = ModelSpec(architecture=architecture)
     pipeline = Pipeline()
-    pipeline.cell = LoadedModel(create_model(spec).eval(), spec, {'extraction_implementation': TORCH_EXTRACTOR})
+    pipeline.cell = LoadedModel(create_model(spec).eval(), spec, {'extraction_implementation': TORCH_EXTRACTOR,
+                                                                 'preprocessing': {'extraction_method': 'hybrid'}})
     pipeline.cell_id = 3
     pipeline.yolo, pipeline.phase = object(), object()
     pipeline.yolo_id, pipeline.phase_id = 1, 2
     return pipeline
 
 
-@pytest.mark.parametrize('architecture', [INDEPENDENT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE, BOARD_CONTEXT_ARCHITECTURE])
+@pytest.mark.parametrize('architecture', [INDEPENDENT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE, BOARD_CONTEXT_ARCHITECTURE,
+                                          ADAPTIVE_SURFACE_FILM_ARCHITECTURE])
 def test_native_frame_accepted_geometry_and_row_major_cells(architecture):
     image, result, grid = fixture()
     pipeline = pipeline_for(architecture)
     calls = []
-    if architecture == BOARD_CONTEXT_ARCHITECTURE:
+    if architecture in (BOARD_CONTEXT_ARCHITECTURE, ADAPTIVE_SURFACE_FILM_ARCHITECTURE):
         def inspect(module, args):
             calls.append((args[0].shape, args[1].tolist(), args[2].tolist()))
         handle = pipeline.cell.model.register_forward_pre_hook(inspect)
     output = pipeline.recognize_cells(image, result, grid)
-    if architecture == BOARD_CONTEXT_ARCHITECTURE:
+    size = 9 if architecture == ADAPTIVE_SURFACE_FILM_ARCHITECTURE else 32
+    if architecture in (BOARD_CONTEXT_ARCHITECTURE, ADAPTIVE_SURFACE_FILM_ARCHITECTURE):
         handle.remove()
-        assert calls == [((6, 3, 32, 32), [0, 6], [False, True, True, False, True, True])]
+        assert calls == [((6, 3, size, size), [0, 6], [False, True, True, False, True, True])]
     board = output.board
     assert output.source_image is image and output.source_result is result and output.grid is grid
     assert output.model_id == 3 and output.duration_ms >= 0 and output.execution_device == 'cpu'
@@ -58,7 +61,7 @@ def test_native_frame_accepted_geometry_and_row_major_cells(architecture):
     np.testing.assert_array_equal(board.y_edges, grid.candidate_edges[1])
     np.testing.assert_array_equal(board.extraction_valid, [[False, True, True], [False, True, True]])
     np.testing.assert_array_equal(board.source_rectangles[1, 2], [18.25, 9.5, 29., 19.])
-    assert board.visible_predictions.shape == (2, 3) and board.cell_images.shape == (2, 3, 32, 32, 3)
+    assert board.visible_predictions.shape == (2, 3) and board.cell_images.shape == (2, 3, size, size, 3)
     assert np.all(board.cell_images[:, 0] == 0)
 
 

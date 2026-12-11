@@ -159,14 +159,16 @@ def test_inspector_empty_valid_and_invalid_states_without_rebuilding(monkeypatch
             widget = self.widgets.pop(index)
             return SimpleNamespace(widget=lambda: SimpleNamespace(deleteLater=lambda: None))
         def addWidget(self, widget): self.widgets.append(widget)
+    images = []
     class Image:
         Format = SimpleNamespace(Format_RGB888=object())
-        def __init__(self, *args): pass
+        def __init__(self, *args): images.append(args)
         def copy(self): return self
+    scales = []
     class Pixmap:
         @staticmethod
         def fromImage(image): return Pixmap()
-        def scaled(self, *args): return self
+        def scaled(self, *args): scales.append(args); return self
     monkeypatch.setattr(module, 'QImage', Image)
     monkeypatch.setattr(module, 'QPixmap', Pixmap)
     monkeypatch.setattr(module, 'QLabel', lambda text='': SimpleNamespace(setWordWrap=lambda value: None, text=text))
@@ -180,8 +182,19 @@ def test_inspector_empty_valid_and_invalid_states_without_rebuilding(monkeypatch
     module.CellInspector.set_selection(panel, result, None)
     assert 'select a cell' in panel.summary.text
     module.CellInspector.set_selection(panel, result, (1, 1))
+    assert panel.preview_title.text == 'Extracted model input (32 × 32 RGB)'
+    assert images[-1][1:4] == (32, 32, 96)
     assert len(sections) == 3 and len(sections[0][1]) == 16 and len(sections[2][1]) == 15
     module.CellInspector.set_selection(panel, result, (1, 1))
     assert len(sections) == 3
     module.CellInspector.set_selection(panel, result, (0, 1))
     assert 'not meaningful' in panel.summary.text and len(sections) == 3
+    variable = board()
+    variable.cell_images = variable.cell_images[:, :, :13, :11, :]
+    module.CellInspector.set_selection(panel, SimpleNamespace(board=variable), (1, 1))
+    assert panel.preview_title.text == 'Extracted model input (11 × 13 RGB)'
+    assert images[-1][1:4] == (11, 13, 33)
+    assert images[-1][4] is Image.Format.Format_RGB888
+    np.testing.assert_array_equal(np.asarray(images[-1][0]), variable.cell_images[1, 1])
+    assert scales[-1] == (128, 128, module.Qt.AspectRatioMode.KeepAspectRatio,
+                          module.Qt.TransformationMode.FastTransformation)

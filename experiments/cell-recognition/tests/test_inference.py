@@ -12,20 +12,22 @@ from cell_recognition.extraction import extract_cells
 from cell_recognition.inference import recognize_board
 from cell_recognition.rejection import UNKNOWN, UNOBSERVED, RejectionPolicy
 from cell_recognition.models import ModelSpec, create_model
-from cell_recognition.models.architecture import (BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
+from cell_recognition.models.architecture import (ADAPTIVE_SURFACE_FILM_ARCHITECTURE, BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
                                                   INDEPENDENT_ARCHITECTURE)
 from cell_recognition.models.dual_head import DualHeadOutput
 from cell_recognition.torch_extraction import extract_cells_torch
 
 
 ARCHITECTURES = (INDEPENDENT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE, BOARD_CONTEXT_ARCHITECTURE)
+ALL_ARCHITECTURES = (*ARCHITECTURES, ADAPTIVE_SURFACE_FILM_ARCHITECTURE)
 
 
-def loaded_model(architecture, extractor, device="cpu"):
+def loaded_model(architecture, extractor, device="cpu", method="hybrid"):
     torch.manual_seed(11)
     spec = ModelSpec(architecture=architecture)
     return LoadedModel(create_model(spec).to(device), spec,
-                       {"extraction_implementation": extractor, "resolved_device": "historical"})
+                       {"extraction_implementation": extractor, "resolved_device": "historical",
+                        "preprocessing": {"extraction_method": method}})
 
 
 @pytest.fixture
@@ -112,7 +114,7 @@ def test_context_receives_complete_board_and_mask(board):
     assert calls == [((6, 3, 32, 32), [0, 6], [False, True, True, False, True, True], False)]
 
 
-@pytest.mark.parametrize("architecture", ARCHITECTURES)
+@pytest.mark.parametrize("architecture", ALL_ARCHITECTURES)
 @pytest.mark.parametrize("extractor", [REFERENCE_EXTRACTOR, TORCH_EXTRACTOR])
 def test_zero_valid_cells_rejected(architecture, extractor):
     with pytest.raises(ValueError, match="no extraction-valid cells"):
@@ -131,7 +133,7 @@ def test_invalid_input(image, x, y):
         recognize_board(loaded_model(INDEPENDENT_ARCHITECTURE, TORCH_EXTRACTOR), image, x, y)
 
 
-@pytest.mark.parametrize("architecture", ARCHITECTURES)
+@pytest.mark.parametrize("architecture", ALL_ARCHITECTURES)
 def test_nonfinite_outputs_rejected(board, architecture, monkeypatch):
     loaded = loaded_model(architecture, REFERENCE_EXTRACTOR)
     def bad(*args):
@@ -162,11 +164,12 @@ def test_legacy_checkpoint_defaults_to_reference_without_dataset(board, monkeypa
 
 @pytest.mark.parametrize("device", ["cuda", "mps"])
 @pytest.mark.parametrize("extractor", [REFERENCE_EXTRACTOR, TORCH_EXTRACTOR])
-def test_accelerator_device_and_cpu_outputs(board, device, extractor):
+@pytest.mark.parametrize("architecture", [BOARD_CONTEXT_ARCHITECTURE, ADAPTIVE_SURFACE_FILM_ARCHITECTURE])
+def test_accelerator_device_and_cpu_outputs(board, device, extractor, architecture):
     available = torch.cuda.is_available() if device == "cuda" else torch.backends.mps.is_available()
     if not available:
         pytest.skip(f"{device} unavailable")
-    loaded = loaded_model(BOARD_CONTEXT_ARCHITECTURE, extractor, device)
+    loaded = loaded_model(architecture, extractor, device)
     seen = []
     def inspect(module, args):
         seen.append((args[0].device.type, args[1].device.type, args[2].device.type))
@@ -176,3 +179,48 @@ def test_accelerator_device_and_cpu_outputs(board, device, extractor):
     assert seen == [(device, device, device)]
     assert next(loaded.model.parameters()).device.type == device
     assert isinstance(result.cell_images, np.ndarray) and isinstance(result.visible_probabilities, np.ndarray)
+
+
+@pytest.mark.parametrize("extractor", [REFERENCE_EXTRACTOR, TORCH_EXTRACTOR])
+@pytest.mark.parametrize("method", ["fractional", "hybrid"])
+@pytest.mark.parametrize("pitch_x,pitch_y,size", [(5.5, 6.5, 8), (12.25, 13.75, 13), (13.25, 13.25, 13),
+                                                (35.5, 36.5, 32)])
+def test_adaptive_direct_extraction_and_complete_board(extractor, method, pitch_x, pitch_y, size):
+    image = (np.arange(100 * 150 * 3, dtype=np.uint32) % 251).astype(np.uint8).reshape(100, 150, 3)
+    x = np.array([-pitch_x / 2, pitch_x / 2, 1.5 * pitch_x, 2.5 * pitch_x])
+    y = np.array([.25, .25 + pitch_y, .25 + 2 * pitch_y])
+    loaded = loaded_model(ADAPTIVE_SURFACE_FILM_ARCHITECTURE, extractor, method=method)
+    seen = []
+    def inspect(module, args):
+        images, offsets, mask = args
+        seen.append((tuple(images.shape), offsets.tolist(), mask.tolist(), torch.is_grad_enabled()))
+    handle = loaded.model.register_forward_pre_hook(inspect)
+    result = recognize_board(loaded, image, x, y)
+    handle.remove()
+    assert seen == [((6, 3, size, size), [0, 6], [False, True, True, False, True, True], False)]
+    options = dict(output_height=size, output_width=size, extraction_method=method)
+    direct = (extract_cells(image, x, y, **options) if extractor == REFERENCE_EXTRACTOR
+              else extract_cells_torch(torch.from_numpy(image), x, y, **options))
+    cells = np.asarray(direct.images)
+    mask = np.asarray(direct.valid)
+    np.testing.assert_array_equal(result.x_edges, x)
+    np.testing.assert_array_equal(result.y_edges, y)
+    np.testing.assert_array_equal(result.cell_images, cells)
+    np.testing.assert_array_equal(result.source_rectangles, direct.source_rectangles)
+    np.testing.assert_array_equal(result.extraction_valid, mask)
+    inputs = rgb_cells_to_tensor(cells.reshape(-1, size, size, 3))
+    with torch.inference_mode():
+        output = loaded.model(inputs, torch.tensor([0, 6]), torch.from_numpy(mask.reshape(-1)))
+        decoded = decode_visible(output)
+    for actual, expected, shape in (
+        (result.surface_logits, output.surface_logits, (2, 3, 2)),
+        (result.content_logits, output.content_logits, (2, 3, 15)),
+        (result.surface_probabilities, decoded.surface_probabilities, (2, 3, 2)),
+        (result.content_probabilities, decoded.content_probabilities, (2, 3, 15)),
+        (result.visible_probabilities, decoded.conditional_visible_probabilities, (2, 3, 16)),
+        (result.visible_predictions, decoded.visible_predictions, (2, 3)),
+        (result.valid_mass, decoded.valid_mass, (2, 3)),
+        (result.invalid_mass, decoded.invalid_mass, (2, 3)),
+    ):
+        np.testing.assert_allclose(actual, expected.numpy().reshape(shape), atol=1e-7)
+    assert result.visible_logits is None
