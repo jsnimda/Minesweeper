@@ -18,17 +18,18 @@ def _timer_text(elapsed):
     return f"{minutes}:{seconds:02d}"
 
 
-def layout(grid_size, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elapsed=0, region_padding_scale=REGION_PADDING_SCALE, numeric_typography=None, numeric_appearance=None):
+def layout(grid_size, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elapsed=0, region_padding_scale=REGION_PADDING_SCALE, numeric_typography=None, numeric_appearance=None, numeric_scale=1.0):
     gw, gh = grid_size
+    numeric_zoom = zoom * numeric_scale
     px, py = container_insets(numeric_appearance, zoom)
     padding = scaled_measurement(12 * region_padding_scale, zoom)
-    pill_height = scaled_measurement(32, zoom) + 2 * py
+    pill_height = scaled_measurement(32, numeric_zoom) + 2 * py
     internal = scaled_measurement(10, zoom)
-    icon_size = scaled_measurement(22, zoom)
+    icon_size = scaled_measurement(22, numeric_zoom)
     icon_gap = scaled_measurement(6, zoom)
     pill_gap = scaled_measurement(12, zoom)
     board_gap = scaled_measurement(10, zoom)
-    font, spacing = make_numeric_font("Nunito", 18 * zoom, numeric_typography,
+    font, spacing = make_numeric_font("Nunito", 18 * numeric_zoom, numeric_typography,
                                       max_ink_height=icon_size)
 
     def pill_width(value):
@@ -42,6 +43,7 @@ def layout(grid_size, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elaps
     gy = padding + pill_height + board_gap
     gx = padding + (content_width - gw) // 2
     return {
+        **({"numeric_zoom": numeric_zoom} if numeric_scale != 1.0 else {}),
         **({"numeric_appearance": numeric_appearance} if numeric_appearance is not None else {}),
         **({"numeric_typography": numeric_typography} if numeric_typography is not None else {}),
         "size": (width, gy + gh + padding), "grid_origin": (gx, gy),
@@ -55,7 +57,7 @@ def layout(grid_size, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elaps
 
 def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, rows, columns, *, region_background=None):
     canvas.clear(color(region_background if region_background is not None else REGION_BACKGROUND_DEFAULTS["rounded"]))
-    font, spacing = make_numeric_font("Nunito", 18 * layout["zoom"],
+    font, spacing = make_numeric_font("Nunito", 18 * layout.get("numeric_zoom", layout["zoom"]),
                                       layout.get("numeric_typography"), max_ink_height=layout["icon_size"])
     appearance = layout.get("numeric_appearance")
     foreground = "#40566B" if appearance is None else appearance.foreground

@@ -15,8 +15,9 @@ UI_REFERENCE = 24
 _STRUCTURAL_BEVEL_THICKNESS = 4.5
 
 
-def layout(grid_size, cell_size, zoom=ZOOM, *, remaining=0, elapsed=0, region_padding_scale=REGION_PADDING_SCALE, numeric_appearance=None):
+def layout(grid_size, cell_size, zoom=ZOOM, *, remaining=0, elapsed=0, region_padding_scale=REGION_PADDING_SCALE, numeric_appearance=None, numeric_scale=1.0):
     gw, gh = grid_size
+    numeric_zoom = zoom * numeric_scale
     slots = len(_display_text(remaining))
     timer_slots = len(_display_text(elapsed))
     frame = math.ceil(_STRUCTURAL_BEVEL_THICKNESS * zoom)
@@ -27,11 +28,11 @@ def layout(grid_size, cell_size, zoom=ZOOM, *, remaining=0, elapsed=0, region_pa
     panel_padding = scaled_measurement(3, zoom)
     separation = scaled_measurement(5, zoom)
     button_size = scaled_measurement(26, zoom)
-    display_height = scaled_measurement(25, zoom)
+    display_height = scaled_measurement(25, numeric_zoom)
     px, py = container_insets(numeric_appearance, zoom)
     geometry = (numeric_appearance.geometry if numeric_appearance is not None else None) or DEFAULT_SEVEN_SEGMENT_GEOMETRY
-    counter_width = math.ceil(_display_width(display_height, slots, zoom, geometry=geometry)) + 2 * px
-    timer_width = math.ceil(_display_width(display_height, timer_slots, zoom, geometry=geometry)) + 2 * px
+    counter_width = math.ceil(_display_width(display_height, slots, numeric_zoom, geometry=geometry)) + 2 * px
+    timer_width = math.ceil(_display_width(display_height, timer_slots, numeric_zoom, geometry=geometry)) + 2 * px
     display_height += 2 * py
     panel_left = frame + padding
     inner_inset = frame + panel_padding
@@ -51,6 +52,7 @@ def layout(grid_size, cell_size, zoom=ZOOM, *, remaining=0, elapsed=0, region_pa
     button_y = panel_top + inner_inset + (control_height - button_size) // 2
     display_y = panel_top + inner_inset + (control_height - display_height) // 2
     return {
+        **({"numeric_zoom": numeric_zoom} if numeric_scale != 1.0 else {}),
         **({"numeric_appearance": numeric_appearance} if numeric_appearance is not None else {}),
         "zoom": zoom, "size": (width, height), "grid_origin": (gx, gy),
         "slots": slots, "minimum_width": minimum_width,
@@ -91,7 +93,7 @@ def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, 
     for name, value, slots in (("mine_counter", remaining, layout["slots"]), ("timer", elapsed, 3)):
         inner = draw_container(canvas, layout[name], appearance, layout["zoom"])
         displays[name] = digital(canvas, inner, value, slots, palette, signed=name == "mine_counter",
-                                 zoom=layout["zoom"], geometry=geometry, appearance=appearance)
+                                 zoom=layout.get("numeric_zoom", layout["zoom"]), geometry=geometry, appearance=appearance)
         displays[name]["box"] = layout[name]
     smiley(canvas, layout['reset_button'], status, palette, zoom=layout['zoom'],
            surface=colors["surface"], **bevel_colors)

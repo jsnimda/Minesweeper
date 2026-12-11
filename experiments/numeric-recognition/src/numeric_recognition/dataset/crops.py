@@ -5,6 +5,7 @@ from PIL import Image
 
 from synthetic_scenes.coordinates import intersects, transform_numeric_displays
 from synthetic_scenes.source_rejection import SourceRejected
+from synthetic_scenes.minesweeper.numeric_legibility import minimum_dimensions
 from ..labels import encode_text
 
 
@@ -44,7 +45,7 @@ def minimum_ctc_width(text):
     return len(labels) + sum(a == b for a, b in zip(labels, labels[1:]))
 
 
-def validate_display(display, crop, *, min_ink_height=0., min_ink_width=0.):
+def validate_display(display, crop, *, min_ink_height=0., min_ink_width=0., legacy_thresholds=False):
     text = display['text']
     if not text or minimum_ctc_width(text) < 1 or type(display['value']) is not int:
         raise ValueError('Invalid display transcription or value')
@@ -60,9 +61,12 @@ def validate_display(display, crop, *, min_ink_height=0., min_ink_width=0.):
         ink = box_values(character['ink_box'])
         if not contains(crop, ink):
             raise SourceRejected('Character ink extends outside crop', reason='clipped_ink')
-        # Punctuation has intrinsically shorter/narrower ink than digits.
-        hmin = min_ink_height if ch.isdigit() else min(min_ink_height, 1.)
-        if ink[3] - ink[1] < hmin or ink[2] - ink[0] < min_ink_width:
+        if legacy_thresholds:
+            wmin = min_ink_width
+            hmin = min_ink_height if ch.isdigit() else min(min_ink_height, 1.)
+        else:
+            wmin, hmin = minimum_dimensions(ch, min_ink_height, min_ink_width)
+        if ink[3] - ink[1] + 1e-7 < hmin or ink[2] - ink[0] + 1e-7 < wmin:
             raise SourceRejected('Insufficient nominal character resolution', reason='small_ink')
 
 

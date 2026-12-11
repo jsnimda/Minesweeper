@@ -134,19 +134,20 @@ def _draw_grid_frame(canvas, grid_origin, grid_size, zoom, theme, custom=None):
         rect(canvas, gx - inset, gy - inset, gw + 2 * inset, gh + 2 * inset, shade)
 
 
-def layout(grid_size, cell_size, zoom=ZOOM, *, region_padding_scale=REGION_PADDING_SCALE, numeric_typography=None, numeric_appearance=None):
+def layout(grid_size, cell_size, zoom=ZOOM, *, region_padding_scale=REGION_PADDING_SCALE, numeric_typography=None, numeric_appearance=None, numeric_scale=1.0):
     gw, gh = grid_size
+    numeric_zoom = zoom * numeric_scale
     px, py = container_insets(numeric_appearance, zoom)
-    s = UI_REFERENCE * zoom
+    s = UI_REFERENCE * numeric_zoom
     side_padding = scaled_measurement(16 * region_padding_scale, zoom)
     top_padding = scaled_measurement(16 * region_padding_scale, zoom)
     grid_gap = scaled_measurement(6, zoom)
     icon_gap = scaled_measurement(5, zoom)
     bottom_padding = scaled_measurement(8 * region_padding_scale, zoom)
     frame = scaled_measurement(3, zoom)
-    h = max(scaled_measurement(18, zoom), round(1.12*s))
+    h = max(scaled_measurement(18, numeric_zoom), round(1.12*s))
     slots = digit_slots(grid_size, cell_size)
-    inset = scaled_measurement(2, zoom)
+    inset = scaled_measurement(2, numeric_zoom)
     display_height = h - 2 * inset
     cw = h + icon_gap + _display_width(display_height, slots, numeric_typography=numeric_typography) + 2 * px
     h += 2 * py
@@ -163,6 +164,7 @@ def layout(grid_size, cell_size, zoom=ZOOM, *, region_padding_scale=REGION_PADDI
     cy = gy + gh + frame + grid_gap
     height = cy + h + bottom_padding
     return {
+        **({"numeric_zoom": numeric_zoom} if numeric_scale != 1.0 else {}),
         **({"numeric_appearance": numeric_appearance} if numeric_appearance is not None else {}),
         **({"numeric_typography": numeric_typography} if numeric_typography is not None else {}),
         "size": (width, height), "grid_origin": (gx, gy), "pad": side_padding,
@@ -189,7 +191,7 @@ def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, 
         icon_left = kind == 'timer'
         h0 = b-y
         dx1,dx2 = (x+h0+layout["icon_gap"],r) if icon_left else (x,r-h0-layout["icon_gap"])
-        inset = scaled_measurement(2, layout['zoom'])
+        inset = scaled_measurement(2, layout.get('numeric_zoom', layout['zoom']))
         display = _draw_display(canvas, (dx1, y + inset, dx2, b - inset), value, theme,
                                 numeric_typography=layout.get("numeric_typography"), numeric_appearance=appearance)
         # The detection component includes its icon, not just the display face.

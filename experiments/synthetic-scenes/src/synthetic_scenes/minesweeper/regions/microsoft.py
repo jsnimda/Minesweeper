@@ -13,18 +13,19 @@ from .microsoft_controls import draw_row, format_timer, numeric_font_and_spacing
 from ..numeric_annotations import measure_numeric_text
 
 
-def layout(grid_size, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elapsed=0, region_padding_scale=REGION_PADDING_SCALE, numeric_typography=None, numeric_appearance=None):
+def layout(grid_size, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elapsed=0, region_padding_scale=REGION_PADDING_SCALE, numeric_typography=None, numeric_appearance=None, numeric_scale=1.0):
     gw, gh = grid_size
+    numeric_zoom = zoom * numeric_scale
     px, py = container_insets(numeric_appearance, zoom)
     padding = scaled_measurement(16, zoom)
     board_padding = scaled_measurement(16 * region_padding_scale, zoom)
     sidebar_minimum = scaled_measurement(116, zoom)
-    row_height = scaled_measurement(26, zoom)
+    row_height = scaled_measurement(26, numeric_zoom)
     top_padding = scaled_measurement(16, zoom)
     row_gap = scaled_measurement(6, zoom)
     bottom_padding = scaled_measurement(16, zoom)
     icon_gap = scaled_measurement(7, zoom)
-    font, spacing = numeric_font_and_spacing(zoom, row_height, numeric_typography)
+    font, spacing = numeric_font_and_spacing(numeric_zoom, row_height, numeric_typography)
     # Reserve for any possible signed mine count on this board as well as
     # the actual values, so planning is stable before game generation.
     if tile_gap is None:
@@ -49,6 +50,7 @@ def layout(grid_size, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elaps
     counter_y = top_padding
     row_x = board_width + padding
     return {
+        **({"numeric_zoom": numeric_zoom} if numeric_scale != 1.0 else {}),
         **({"numeric_appearance": numeric_appearance} if numeric_appearance is not None else {}),
         **({"numeric_typography": numeric_typography} if numeric_typography is not None else {}),
         "size": (width, height), "grid_origin": (gx, gy), "zoom": zoom,
@@ -101,7 +103,7 @@ def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, 
     for kind, value in (("mine_counter", remaining), ("timer", elapsed)):
         displays[kind] = draw_row(
             canvas, draw_container(canvas, layout[kind], appearance, layout["zoom"]), value, "timer" if kind == "timer" else "mine",
-            layout["zoom"], layout["icon_gap"], numeric_typography=layout.get("numeric_typography"), foreground=foreground,
+            layout.get("numeric_zoom", layout["zoom"]), layout["icon_gap"], numeric_typography=layout.get("numeric_typography"), foreground=foreground,
         )
         displays[kind]["box"] = layout[kind]
     return displays

@@ -17,16 +17,17 @@ def _timer_text(elapsed):
     return str(max(0, int(elapsed))).zfill(3)
 
 
-def layout(grid_size, cell_size, zoom=ZOOM, *, remaining=0, elapsed=0, region_padding_scale=None, numeric_typography=None, numeric_appearance=None):
+def layout(grid_size, cell_size, zoom=ZOOM, *, remaining=0, elapsed=0, region_padding_scale=None, numeric_typography=None, numeric_appearance=None, numeric_scale=1.0):
     gw, gh = grid_size
+    numeric_zoom = zoom * numeric_scale
     px, py = container_insets(numeric_appearance, zoom)
-    header = scaled_measurement(36, zoom)
+    header = scaled_measurement(36, numeric_zoom)
     header += 2 * py
     padding = scaled_measurement(12, zoom)
-    icon_size = scaled_measurement(24, zoom)
+    icon_size = scaled_measurement(24, numeric_zoom)
     icon_gap = scaled_measurement(6, zoom)
     separation = scaled_measurement(16, zoom)
-    font, spacing = make_numeric_font("Cousine", 16 * zoom, numeric_typography,
+    font, spacing = make_numeric_font("Cousine", 16 * numeric_zoom, numeric_typography,
                                       max_ink_height=icon_size)
 
     def text_width(value):
@@ -42,6 +43,7 @@ def layout(grid_size, cell_size, zoom=ZOOM, *, remaining=0, elapsed=0, region_pa
     gx = (width - gw) // 2
     outer = 0 if region_padding_scale is None else scaled_measurement(12 * region_padding_scale, zoom)
     return {
+        **({"numeric_zoom": numeric_zoom} if numeric_scale != 1.0 else {}),
         **({"numeric_appearance": numeric_appearance} if numeric_appearance is not None else {}),
         **({"numeric_typography": numeric_typography} if numeric_typography is not None else {}),
         "size": (width + 2 * outer, header + gh + 2 * outer),
@@ -60,7 +62,7 @@ def draw(canvas, layout, grid_size, theme, variant, status, remaining, elapsed, 
     appearance = layout.get("numeric_appearance")
     if appearance is not None:
         foreground = appearance.foreground
-    font, spacing = make_numeric_font("Cousine", 16 * layout["zoom"],
+    font, spacing = make_numeric_font("Cousine", 16 * layout.get("numeric_zoom", layout["zoom"]),
                                       layout.get("numeric_typography"), max_ink_height=layout["icon_size"])
     displays = {}
     for name, value, icon in (("mine_counter", str(remaining), "mine"),

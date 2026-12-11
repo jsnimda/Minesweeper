@@ -46,14 +46,14 @@ REFERENCE_EM = 256.0
 FONT_GLYPHS = "12345678?"
 
 
-def _measure_normalized_outlines(font):
+def _measure_normalized_outlines(font, glyphs=FONT_GLYPHS):
     """Measure immutable, tight outline rectangles at the reference em size."""
     import skia
 
     font.setHinting(skia.FontHinting.kNone)
     font.setEmbeddedBitmaps(False)
     result = []
-    for char in FONT_GLYPHS:
+    for char in glyphs:
         glyph = font.unicharToGlyph(ord(char))
         path = font.getPath(glyph) if glyph else None
         if path is None or path.isEmpty():
@@ -70,11 +70,11 @@ def _measure_normalized_outlines(font):
 
 
 @cache
-def normalized_glyph_bounds(family, bold):
+def normalized_glyph_bounds(family, bold, glyphs=FONT_GLYPHS):
     """Cache only numeric metrics, never a mutable drawing font or path."""
     from .drawing import font_for
 
-    return _measure_normalized_outlines(font_for(family, REFERENCE_EM, bold))
+    return _measure_normalized_outlines(font_for(family, REFERENCE_EM, bold), glyphs)
 
 
 def fit_font(font_factory, *, size, scale, sx, sy, dx, dy, capture_scale, elevation,

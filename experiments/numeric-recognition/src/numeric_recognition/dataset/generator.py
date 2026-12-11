@@ -9,6 +9,7 @@ from synthetic_scenes.generation import (export_directory, sample_attempt_seed, 
                                          write_json, write_jsonl_record)
 from synthetic_scenes.image_geometry import capture_size, within_image_budget
 from synthetic_scenes.minesweeper.board import generate_game
+from synthetic_scenes.minesweeper.numeric_legibility import MAX_NUMERIC_SCALE, measure_layout
 from synthetic_scenes.minesweeper.geometry import (cell_gap, displayed_elapsed, effective_cell_size,
                                                   measure_grid, region_layout)
 from synthetic_scenes.png_encoding import export_png
@@ -52,7 +53,8 @@ def _layout(appearance, game):
     return region_layout(grid, style, effective, zoom, tile_gap=cell_gap(style, effective, **gaps),
                          remaining=_remaining(game), elapsed=displayed_elapsed(style, game['elapsed_seconds']),
                          region_padding_scale=appearance.get('region_padding_scale'),
-                         numeric_appearance=appearance.get('numeric_appearance'))
+                         numeric_appearance=appearance.get('numeric_appearance'),
+                         numeric_scale=appearance.get('numeric_scale', 1.))
 
 
 def _check_target_glyphs(appearance, text):
@@ -85,6 +87,38 @@ def _fit(appearance, game, component, target_height, factor, budget):
     raise SourceRejected('Source exceeds image budget', reason='image_budget')
 
 
+
+def _correct_legibility(appearance, game, component, text, layout, factor, config):
+    """Enlarge controls only; keep the grid zoom and cell size fixed."""
+    before = None
+    multiplier = 1.
+    for _ in range(10):
+        native = layout['size']
+        captured = capture_size(native, factor)
+        if not (within_image_budget(native, config.standalone_source_budget)
+                and within_image_budget(captured, config.standalone_source_budget)):
+            raise SourceRejected('Corrected source exceeds image budget', reason='image_budget')
+        capture_scale = [b/a for a, b in zip(native, captured)]
+        try:
+            result = measure_layout(appearance['style'], layout, component, text, capture_scale,
+                                    min_height=config.min_ink_height, min_width=config.min_ink_width)
+        except ValueError as exc:
+            if not str(exc).startswith(('No outline for required glyph', 'Invalid outline bounds',
+                                         'Numeric colon does not have', 'Numeric glyph has no measurable')):
+                raise
+            raise SourceRejected(str(exc), reason='missing_outline') from exc
+        if before is None:
+            before = result
+        if result['minimum_met']:
+            return layout, {'multiplier': multiplier, 'before': before, 'after': result}
+        if multiplier >= MAX_NUMERIC_SCALE:
+            break
+        # Rounded control dimensions and capture sizing are not perfectly linear.
+        multiplier = min(MAX_NUMERIC_SCALE, multiplier * max(1.05, result['required_multiplier'] * 1.02))
+        appearance['numeric_scale'] = multiplier
+        layout = _layout(appearance, game)
+    raise SourceRejected('Numeric controls cannot meet minimum outline dimensions', reason='small_ink')
+
 def generate_sample(task, *, config, faces=None):
     from synthetic_scenes.minesweeper.renderer import render_game_region
     split, index, style, component = (task[k] for k in ('split', 'index', 'style', 'component'))
@@ -111,9 +145,11 @@ def generate_sample(task, *, config, faces=None):
         try:
             game, settings = _game(content, component, value, rng)
             actual_value = _remaining(game) if component == 'mine_counter' else game['elapsed_seconds']
-            _check_target_glyphs(appearance, expected_text(style, component, actual_value))
+            text = expected_text(style, component, actual_value)
+            _check_target_glyphs(appearance, text)
             try:
                 layout = _fit(appearance, game, component, fitted_height, factor, config.standalone_source_budget)
+                layout, legibility = _correct_legibility(appearance, game, component, text, layout, factor, config)
             except ValueError as exc:
                 if str(exc) != 'Numeric typography cannot fit the control height':
                     raise
@@ -142,7 +178,8 @@ def generate_sample(task, *, config, faces=None):
                                  'captured_size': image.size, 'capture': augmented['augmentations'][-1],
                                  'crop': bounds, 'crop_mode': crop_mode, 'sequence_mode': sequence,
                                  'target_value': value, 'target_height_band': target_band,
-                                 'target_height': target_height, 'fitted_height_target': fitted_height},
+                                 'target_height': target_height, 'fitted_height_target': fitted_height,
+                                 'numeric_legibility': legibility},
                       'attempts': attempt + 1, 'rejections': dict(reasons)}
             return crop, record
         except SourceRejected as exc:

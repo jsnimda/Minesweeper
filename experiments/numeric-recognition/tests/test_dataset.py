@@ -192,6 +192,7 @@ def test_sample_retry_keeps_objective(monkeypatch, style, component):
     monkeypatch.setitem(sys.modules, module.__name__, module)
     monkeypatch.setattr(generator, '_fit', lambda *a, **kw: {'size':(240,100)})
     monkeypatch.setattr(generator, '_check_target_glyphs', lambda *a, **kw: None)
+    monkeypatch.setattr(generator, '_correct_legibility', lambda appearance, game, component, text, layout, factor, config: (layout, {'multiplier': 1.}))
     extract = generator.extract_crop
     observations = []
     def reject_once(image, metadata, component, rng, mode, **kwargs):
@@ -200,7 +201,7 @@ def test_sample_retry_keeps_objective(monkeypatch, style, component):
             raise SourceRejected('Test retry', reason='test_retry')
         return extract(image,metadata,component,rng,mode,**kwargs)
     monkeypatch.setattr(generator, 'extract_crop', reject_once)
-    config = preset('smoke', controlled_probability=1., progress=False)
+    config = preset('smoke', controlled_probability=1., progress=False, min_ink_height=3., min_ink_width=1.)
     task = {'split':'train','index':0,'style':style,'component':component}
     crop, record = generator.generate_sample(task,config=config,faces=faces)
     assert record['attempts'] >= 2
@@ -223,3 +224,61 @@ def test_actual_renderer_sample_when_assets_available(style):
         crop, record = generate_sample(task, config=config)
         validate_record(record,'train',0)
         assert crop.mode == 'RGB'
+        assert record['source']['numeric_legibility']['after']['minimum_met']
+
+
+def test_numeric_legibility_defaults_do_not_change_board_policy():
+    config = preset('smoke')
+    assert (config.min_ink_width,config.min_ink_height) == (3.,5.)
+    assert config.sampling.legibility.probability == .5
+
+
+@pytest.mark.parametrize('scale,expected', [(1.,1.), (.5,2.04)])
+def test_correction_keeps_grid_and_remeasures(monkeypatch,scale,expected):
+    from numeric_recognition.dataset import generator
+    from synthetic_scenes.minesweeper.numeric_legibility import assess_dimensions
+    appearance = {'style':'classic','cell_size':16,'zoom':.5}
+    layout = {'size':(100,100),'scale':1.}
+    def layout_again(appearance, game):
+        assert appearance['cell_size'] == 16 and appearance['zoom'] == .5
+        return {'size':(100,100),'scale':appearance['numeric_scale']}
+    def measure(style, layout, component, text, capture_scale, **kwargs):
+        factor = layout['scale']
+        return assess_dimensions(text,[((3.*factor,5.*factor),None)],capture_scale,**kwargs)
+    monkeypatch.setattr(generator,'_layout',layout_again)
+    monkeypatch.setattr(generator,'measure_layout',measure)
+    final, record = generator._correct_legibility(appearance,None,'mine_counter','8',layout,scale,preset('smoke'))
+    assert record['multiplier'] == pytest.approx(expected)
+    assert record['after']['minimum_met']
+    assert record['before']['minimum_met'] == (scale == 1.)
+    assert final['scale'] == pytest.approx(expected)
+
+
+def test_correction_rejects_unreachable_minimum(monkeypatch):
+    from numeric_recognition.dataset import generator
+    monkeypatch.setattr(generator,'_layout',lambda *a: {'size':(100,100)})
+    monkeypatch.setattr(generator,'measure_layout',lambda *a,**kw: {'minimum_met':False,'required_multiplier':20.})
+    with pytest.raises(SourceRejected) as exc:
+        generator._correct_legibility({'style':'classic'},None,'mine_counter','8',{'size':(100,100)},1.,preset('smoke'))
+    assert exc.value.reason == 'small_ink'
+
+
+@pytest.mark.parametrize('char,width,height,accepted',[('1',1.,5.,True),('8',2.,5.,False),('8',3.,5.,True),('-',2.,1.,True),(':',1.5,2.,False)])
+def test_final_character_thresholds(char,width,height,accepted):
+    from numeric_recognition.dataset.crops import validate_display
+    display = fixture_display(char, 1)
+    display['characters'][0]['ink_box'] = (12,12,12+width,12+height)
+    if accepted:
+        validate_display(display,(0,0,100,60),min_ink_height=5.,min_ink_width=3.)
+    else:
+        with pytest.raises(SourceRejected,match='Insufficient'):
+            validate_display(display,(0,0,100,60),min_ink_height=5.,min_ink_width=3.)
+
+
+def test_legacy_punctuation_thresholds_for_saved_datasets():
+    from numeric_recognition.dataset.crops import validate_display
+    display = fixture_display(':', 1)
+    display['characters'][0]['ink_box'] = (12,12,13,13)
+    validate_display(display,(0,0,100,60),min_ink_height=3.,min_ink_width=1.,legacy_thresholds=True)
+    with pytest.raises(SourceRejected):
+        validate_display(display,(0,0,100,60),min_ink_height=3.,min_ink_width=1.)

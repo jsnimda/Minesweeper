@@ -40,8 +40,8 @@ class GenerationConfig:
     png_compression: int = 1
     progress: bool = True
     controlled_probability: float = .6
-    min_ink_height: float = 3.
-    min_ink_width: float = 1.
+    min_ink_height: float = 5.
+    min_ink_width: float = 3.
     standalone_source_budget: dict = field(default_factory=default_image_budget)
     sampling: SamplingPolicy = field(default_factory=default_sampling_policy)
 

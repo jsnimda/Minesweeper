@@ -69,7 +69,7 @@ def measure_grid(rows, columns, style=STYLE, cell_size=CELL_SIZE, zoom=ZOOM, *,
 
 
 def region_layout(grid_size, style, cell_size, zoom=ZOOM, *, tile_gap=None, remaining=0, elapsed=0,
-                  region_padding_scale=None, numeric_typography=None, numeric_appearance=None):
+                  region_padding_scale=None, numeric_typography=None, numeric_appearance=None, numeric_scale=1.0):
     """Return the exact panel dimensions and half-open control coordinates."""
     validate_style(style)
     validate_zoom(zoom)
@@ -77,7 +77,9 @@ def region_layout(grid_size, style, cell_size, zoom=ZOOM, *, tile_gap=None, rema
         validate_region_padding_scale(region_padding_scale)
     from .numeric_appearance import resolve_numeric_appearance
     numeric_appearance = resolve_numeric_appearance(numeric_appearance, style)
-    numeric_options = {}
+    from .numeric_legibility import validate_numeric_scale
+    validate_numeric_scale(numeric_scale)
+    numeric_options = {} if numeric_scale == 1.0 else {"numeric_scale": numeric_scale}
     if numeric_appearance is not None:
         if numeric_typography is not None:
             raise ValueError("Supply numeric_appearance or numeric_typography, not both")
@@ -110,7 +112,7 @@ def region_layout(grid_size, style, cell_size, zoom=ZOOM, *, tile_gap=None, rema
 
 def measure_game_region(rows, columns, style=STYLE, cell_size=CELL_SIZE, zoom=ZOOM, *,
                         microsoft_gap_ratio=MICROSOFT_GAP_RATIO, rounded_gap_ratio=ROUNDED_GAP_RATIO, remaining=0, elapsed=0,
-                        region_padding_scale=None, numeric_typography=None, numeric_appearance=None):
+                        region_padding_scale=None, numeric_typography=None, numeric_appearance=None, numeric_scale=1.0):
     effective = effective_cell_size(cell_size, zoom)
     grid_size = measure_grid(rows, columns, style, effective, microsoft_gap_ratio=microsoft_gap_ratio,
                              rounded_gap_ratio=rounded_gap_ratio)
@@ -118,7 +120,7 @@ def measure_game_region(rows, columns, style=STYLE, cell_size=CELL_SIZE, zoom=ZO
                    rounded_gap_ratio=rounded_gap_ratio)
     return region_layout(grid_size, style, effective, zoom, tile_gap=gap, remaining=remaining, elapsed=elapsed,
                          region_padding_scale=region_padding_scale, numeric_typography=numeric_typography,
-                         numeric_appearance=numeric_appearance)['size']
+                         numeric_appearance=numeric_appearance, numeric_scale=numeric_scale)['size']
 
 
 
