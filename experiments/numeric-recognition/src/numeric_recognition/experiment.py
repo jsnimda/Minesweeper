@@ -9,7 +9,7 @@ import torch
 
 from .checkpoints import (CHECKPOINT_VERSION, label_contract, preprocessing_contract, read_checkpoint,
                           save_checkpoint, write_json)
-from .config import TrainingConfig
+from .config import TrainingConfig, same_training_settings
 from .data import make_numeric_loader
 from .dataset.loader import NumericDataset
 from .models import NumericCTCNet
@@ -38,7 +38,7 @@ def fit(config: TrainingConfig, *, resume=False, progress=True,
         on_epoch: Callable[[dict], None] | None = None) -> dict:
     """Run training, or resume the same run from its last completed epoch.
 
-    Resume requires identical config and train/val content. No stochastic model
+    Resume permits increasing epochs only, preserving the schedule and train/val content. No stochastic model
     layers or image transforms are used; sampler order is derived from epoch.
     Mid-epoch recovery is not supported. Test data is never opened here.
     """
@@ -66,16 +66,20 @@ def _fit(config, directory, train, validation, identity, device, resume, progres
                                      seed=config.seed, workers=config.workers, pin_memory=device.type == 'cuda')
     model = NumericCTCNet().to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=config.learning_rate, weight_decay=config.weight_decay)
-    scheduler = UpdateScheduler(optimizer, config, len(train_loader) * config.epochs)
+    scheduler = UpdateScheduler(optimizer, config, len(train_loader) * config.cosine_t_max)
     history = []
     best_epoch, best_metric = 0, -1.
     last_path, best_path = directory / 'last.pt', directory / 'best.pt'
     if resume:
         saved = read_checkpoint(last_path)
-        if saved['kind'] != 'last' or saved['config'] != config.to_dict() or saved['dataset'] != identity:
+        if (saved['kind'] != 'last' or not same_training_settings(saved['config'], config.to_dict(), ignore_epochs=True)
+                or config.epochs < saved['config']['epochs'] or saved['dataset'] != identity):
             raise ValueError('Resume requires the same training configuration and dataset contents')
         if saved['resolved_device'] != str(device):
             raise ValueError('Resume requires the same resolved device')
+        if (config.epochs > saved['config']['epochs'] and config.patience is not None
+                and saved['epoch'] - saved['best_epoch'] >= config.patience):
+            raise ValueError('Cannot extend a run that already exhausted its early stopping patience')
         model.load_state_dict(saved['model_state'], strict=True)
         optimizer.load_state_dict(saved['optimizer_state'])
         scheduler.load_state_dict(saved['scheduler_state'])
@@ -88,9 +92,12 @@ def _fit(config, directory, train, validation, identity, device, resume, progres
         else:
             best = read_checkpoint(best_path)
             if (best['kind'] != 'best' or best['epoch'] != best_epoch or best['best_metric'] != best_metric
-                    or best['config'] != saved['config'] or best['dataset'] != identity):
+                    or not same_training_settings(best['config'], saved['config'], ignore_epochs=True)
+                    or best['config']['epochs'] > saved['config']['epochs'] or best['dataset'] != identity):
                 raise ValueError('Best checkpoint does not match last checkpoint')
-    write_json(directory / 'config.json', config.to_dict())
+    # Restore published settings from the authoritative last checkpoint on resume.
+    # An extension becomes published only after its first completed epoch.
+    write_json(directory / 'config.json', saved['config'] if resume else config.to_dict())
     for epoch in range(len(history) + 1, config.epochs + 1):
         if config.patience is not None and len(history) - best_epoch >= config.patience:
             break
@@ -116,13 +123,14 @@ def _fit(config, directory, train, validation, identity, device, resume, progres
         save_checkpoint(last_path, checkpoint)
         if improved:
             save_checkpoint(best_path, {**checkpoint, 'kind': 'best'})
+        write_json(directory / 'config.json', config.to_dict())
         write_json(directory / 'history.json', history)
         if on_epoch is not None:
             on_epoch(row)
     write_json(directory / 'history.json', history)
     summary = {'epochs_completed': len(history), 'best_epoch': best_epoch, 'best_metric': best_metric,
                'selection_metric': config.selection_metric, 'optimizer_updates': scheduler.completed_updates,
-               'planned_updates': scheduler.total_updates, 'resolved_device': str(device),
+               'planned_updates': len(train_loader) * config.epochs, 'resolved_device': str(device),
                'stopped_early': len(history) < config.epochs, 'dataset': identity}
     write_json(directory / 'summary.json', summary)
     return summary

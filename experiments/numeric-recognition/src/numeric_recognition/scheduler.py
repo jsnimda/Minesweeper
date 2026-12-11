@@ -10,7 +10,8 @@ class UpdateScheduler:
 
     Warmup uses ceil(fraction * total), capped to leave at least one cosine
     update. The first cosine update uses the peak; the last uses the floor
-    when there are at least two cosine updates. A one-step run uses the peak.
+    when there are at least two cosine updates. A one-step schedule uses the
+    peak. Subsequent updates stay at the floor.
     """
 
     def __init__(self, optimizer, config: TrainingConfig, total_updates: int):
@@ -20,17 +21,19 @@ class UpdateScheduler:
         self.total_updates = total_updates
         self.mode = config.scheduler
         self.peak = config.learning_rate
-        self.minimum = config.min_learning_rate
+        self.minimum = config.cosine_eta_min
         self.start_factor = config.warmup_start_factor
         self.warmup_updates = min(total_updates - 1, math.ceil(config.warmup_fraction * total_updates))
         self.completed_updates = 0
         self._apply()
 
     def rate(self, index: int) -> float:
-        if not 0 <= index < self.total_updates:
-            raise ValueError('Update index outside schedule')
+        if type(index) is not int or index < 0:
+            raise ValueError('Update index must be a nonnegative integer')
         if self.mode == 'none':
             return self.peak
+        if index >= self.total_updates:
+            return self.minimum
         if index < self.warmup_updates:
             t = index / self.warmup_updates
             return self.peak * (self.start_factor + (1 - self.start_factor) * t)
@@ -39,13 +42,11 @@ class UpdateScheduler:
         return self.minimum + (self.peak - self.minimum) * (1 + math.cos(math.pi * t)) / 2
 
     def _apply(self):
-        rate = self.rate(min(self.completed_updates, self.total_updates - 1))
+        rate = self.rate(self.completed_updates)
         for group in self.optimizer.param_groups:
             group['lr'] = rate
 
     def step(self):
-        if self.completed_updates >= self.total_updates:
-            raise ValueError('Schedule exhausted')
         self.completed_updates += 1
         self._apply()
 
@@ -59,7 +60,7 @@ class UpdateScheduler:
                 state[k] != expected[k] for k in expected if k != 'completed_updates'):
             raise ValueError('Scheduler settings differ from checkpoint')
         count = state['completed_updates']
-        if type(count) is not int or not 0 <= count <= self.total_updates:
+        if type(count) is not int or count < 0:
             raise ValueError('Invalid completed update count')
         self.completed_updates = count
         self._apply()

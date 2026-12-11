@@ -23,7 +23,8 @@ class TrainingConfig:
     learning_rate: float = 1e-3
     weight_decay: float = 1e-4
     scheduler: str = "cosine"
-    min_learning_rate: float = 1e-5
+    cosine_t_max: int | None = None  # Full warmup + decay duration, in epochs.
+    cosine_eta_min: float = 1e-5
     warmup_fraction: float = .01
     warmup_start_factor: float = .1
     gradient_clip_norm: float = 1.
@@ -40,11 +41,15 @@ class TrainingConfig:
             value = getattr(self, name)
             if type(value) is not int or value < minimum:
                 raise ValueError(f"{name} must be an integer >= {minimum}")
+        if self.cosine_t_max is None:
+            object.__setattr__(self, "cosine_t_max", self.epochs)
+        if type(self.cosine_t_max) is not int or self.cosine_t_max < 1:
+            raise ValueError("cosine_t_max must be a positive integer")
         if self.seed >= 2**32:
             raise ValueError("seed must be less than 2**32")
         if self.patience is not None and (type(self.patience) is not int or self.patience < 1):
             raise ValueError("patience must be None or a positive integer")
-        for name in ("learning_rate", "weight_decay", "min_learning_rate", "warmup_fraction",
+        for name in ("learning_rate", "weight_decay", "cosine_eta_min", "warmup_fraction",
                      "warmup_start_factor", "gradient_clip_norm"):
             value = getattr(self, name)
             try:
@@ -55,8 +60,8 @@ class TrainingConfig:
                 raise ValueError(f"Invalid {name}: {value!r}")
         if self.learning_rate <= 0 or self.gradient_clip_norm <= 0:
             raise ValueError("learning_rate and gradient_clip_norm must be positive")
-        if self.min_learning_rate > self.learning_rate:
-            raise ValueError("min_learning_rate cannot exceed learning_rate")
+        if self.cosine_eta_min > self.learning_rate:
+            raise ValueError("cosine_eta_min cannot exceed learning_rate")
         if not 0 <= self.warmup_fraction < 1 or not 0 < self.warmup_start_factor <= 1:
             raise ValueError("Invalid warmup fraction or start factor")
         if self.scheduler not in ("none", "cosine"):
@@ -89,6 +94,7 @@ class TrainingConfig:
     def from_dict(cls, values: dict) -> "TrainingConfig":
         if not isinstance(values, dict):
             raise ValueError("Training configuration must be a mapping")
+        values = migrate_training_settings(values)
         unknown = values.keys() - {field.name for field in fields(cls)}
         if unknown:
             raise ValueError(f"Unknown training settings: {', '.join(sorted(unknown))}")
@@ -97,12 +103,46 @@ class TrainingConfig:
         return cls(**values)
 
 
+def migrate_training_settings(values: dict) -> dict:
+    """Translate historical scheduler fields without resolving provenance paths."""
+    values = dict(values)
+    if "min_learning_rate" in values:
+        if "cosine_eta_min" in values:
+            raise ValueError("Specify only cosine_eta_min, not both minimum rate names")
+        values["cosine_eta_min"] = values.pop("min_learning_rate")
+        if "cosine_t_max" not in values and "epochs" in values:
+            values["cosine_t_max"] = values["epochs"]
+    return values
+
+
+def same_training_settings(first: dict, second: dict, *, ignore_epochs=False) -> bool:
+    first, second = migrate_training_settings(first), migrate_training_settings(second)
+    if ignore_epochs:
+        first.pop("epochs", None)
+        second.pop("epochs", None)
+    return first == second
+
+
+TRAINING_PRESETS = {
+    "smoke": {
+        "epochs": 2,
+        "cosine_t_max": 2,
+        "batch_size": 32,
+        "patience": None,
+    },
+    "development": {
+        "epochs": 100,
+        "cosine_t_max": 100,
+        "batch_size": 128,
+        "patience": 20,
+    },
+}
+
+
 def preset(name: str, dataset_root: str | Path, run_dir: str | Path, **overrides) -> TrainingConfig:
-    profiles = {"smoke": {"epochs": 2, "batch_size": 32, "patience": None},
-                "development": {"epochs": 100, "batch_size": 128, "patience": 20}}
-    if name not in profiles:
+    if name not in TRAINING_PRESETS:
         raise ValueError(f"Unknown training preset: {name!r}")
-    return TrainingConfig(dataset_root, run_dir, **(profiles[name] | overrides))
+    return TrainingConfig(dataset_root, run_dir, **(TRAINING_PRESETS[name] | migrate_training_settings(overrides)))
 
 
 def load_config(path: str | Path) -> TrainingConfig:

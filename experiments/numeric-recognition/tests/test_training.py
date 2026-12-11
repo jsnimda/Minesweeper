@@ -17,6 +17,8 @@ from test_training_data import write_dataset
 
 
 def config(tmp_path, **kwargs):
+    if 'epochs' in kwargs:
+        kwargs.setdefault('cosine_t_max', kwargs['epochs'])
     return preset('smoke', tmp_path / 'data', tmp_path / 'run', device='cpu', **kwargs)
 
 
@@ -79,9 +81,10 @@ def test_scheduler(tmp_path, total, fraction):
         assert rates[:n+1] == sorted(rates[:n+1])
     assert rates[n:] == sorted(rates[n:], reverse=True)
     if total-n > 1:
-        assert rates[-1] == pytest.approx(cfg.min_learning_rate)
-    with pytest.raises(ValueError, match='exhausted'):
-        scheduler.step()
+        assert rates[-1] == pytest.approx(cfg.cosine_eta_min)
+    assert scheduler.rate(total) == pytest.approx(cfg.cosine_eta_min)
+    scheduler.step()
+    assert scheduler.completed_updates == total + 1
 
 
 def test_scheduler_resume_and_constant(tmp_path):

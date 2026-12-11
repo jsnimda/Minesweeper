@@ -7,7 +7,7 @@ import tempfile
 
 import torch
 
-from .config import TrainingConfig
+from .config import TrainingConfig, migrate_training_settings
 from .labels import CHARACTERS, CTC_BLANK_INDEX
 from .models import NUMERIC_CTC_ARCHITECTURE, NumericCTCNet
 from .training import select_device
@@ -58,6 +58,7 @@ def read_checkpoint(path) -> dict:
         raise ValueError('Numeric checkpoint contract mismatch')
     saved = checkpoint.get('config')
     config = TrainingConfig.from_dict(saved)
+    saved = migrate_training_settings(saved)
     # Do not compare re-resolved paths from another operating system.
     if saved.keys() != config.to_dict().keys() or any(saved[k] != v for k, v in config.to_dict().items()
                                                      if k not in ('dataset_root', 'run_dir')):

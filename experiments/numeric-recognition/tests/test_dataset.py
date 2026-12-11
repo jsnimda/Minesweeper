@@ -137,6 +137,7 @@ def test_ctc_width(text, minimum):
 
 def test_export_reader_roundtrip(tmp_path, monkeypatch):
     from numeric_recognition.dataset import generator
+    from synthetic_scenes.generation import sample_attempt_seed
     def fake(task, *, config, faces):
         style, component = task['style'],task['component']
         text = expected_text(style,component,7)
@@ -149,17 +150,35 @@ def test_export_reader_roundtrip(tmp_path, monkeypatch):
         identity = f"{task['index']:06d}"
         return crop, {'id':identity,'image':f'images/{identity}.png','split':task['split'],
             'style':style,'component':component,'size':crop.size,**display,
-            'source':{'crop':bounds,'captured_size':image.size},'attempts':1,'rejections':{}}
+            'source':{'crop':bounds,'captured_size':image.size,
+                      'attempt_seed':sample_attempt_seed(config.seed, task['split'], task['index'], 0, 'source')},
+            'attempts':1,'rejections':{}}
     monkeypatch.setattr(generator, 'generate_sample', fake)
     root = tmp_path/'dataset'
-    generator.generate_dataset(root,preset('smoke',train=12,val=2,test=0,progress=False))
+    generator.generate_dataset(root,preset('smoke',train=12,val=2,test=0,progress=False,workers=1))
     assert not (root/'_INCOMPLETE').exists()
     data = NumericDataset(root,'train')
     assert len(data) == 12
     assert data[0][0].size == (30,12)
     assert len(NumericDataset(root,'test')) == 0
+    from numeric_recognition import cli
+    from numeric_recognition.dataset.validation import validate_dataset
+    from hashlib import sha256
+    def hashes():
+        return {p: sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file()}
+    before = hashes()
+    datasets, sizes = validate_dataset(root, progress=False)
+    assert len(datasets['train']) == 12 and sizes['test'] == 0
+    monkeypatch.setattr(cli, 'DATASETS_DIR', tmp_path)
+    assert cli.main(['validate', '--dataset-name', 'dataset', '--no-progress']) == 0
+    assert hashes() == before
+    extra = root / 'train' / 'images' / 'extra.png'
+    extra.touch()
+    with pytest.raises(ValueError, match='manifest disagree'):
+        validate_dataset(root, progress=False)
+    extra.unlink()
     with pytest.raises(FileExistsError):
-        generator.generate_dataset(root,preset('smoke',train=0,val=0,test=0,progress=False))
+        generator.generate_dataset(root,preset('smoke',train=0,val=0,test=0,progress=False,workers=1))
     (root/'_INCOMPLETE').touch()
     with pytest.raises(ValueError,match='incomplete'):
         NumericDataset(root,'train')

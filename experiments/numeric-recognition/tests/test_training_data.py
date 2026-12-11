@@ -22,14 +22,14 @@ def test_training_presets(tmp_path, name, epochs, batch, patience):
     config = preset(name, tmp_path / 'data', tmp_path / 'runs')
     assert (config.epochs, config.batch_size, config.patience) == (epochs, batch, patience)
     assert config.warmup_fraction == .01 and config.warmup_start_factor == .1
-    assert config.scheduler == 'cosine' and config.min_learning_rate == 1e-5
+    assert config.scheduler == 'cosine' and config.cosine_eta_min == 1e-5
     assert TrainingConfig.from_dict(json.loads(json.dumps(config.to_dict()))) == config
 
 
 @pytest.mark.parametrize('settings', [
     {'epochs': 0}, {'batch_size': True}, {'workers': -1}, {'seed': 2**32}, {'patience': 0},
     {'learning_rate': 0}, {'learning_rate': float('nan')}, {'weight_decay': -1},
-    {'min_learning_rate': .01}, {'warmup_fraction': 1}, {'warmup_fraction': -.1},
+    {'cosine_eta_min': .01}, {'warmup_fraction': 1}, {'warmup_fraction': -.1},
     {'warmup_start_factor': 0}, {'warmup_start_factor': 1.1}, {'gradient_clip_norm': 0},
     {'scheduler': 'none'}, {'scheduler': 'plateau'}, {'precision': 'amp'},
     {'train_split': 'test'}, {'validation_split': 'test'}, {'device': 'gpu'},

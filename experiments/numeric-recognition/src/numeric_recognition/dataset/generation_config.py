@@ -3,6 +3,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field, fields
 from random import Random
 import math
+import os
 
 from synthetic_scenes.generation import sample_attempt_seed
 from synthetic_scenes.generation_config import (
@@ -16,8 +17,18 @@ from synthetic_scenes.sampling.policies.game_ui import GameUIPolicy
 SPLITS = ("train", "val", "test")
 STYLES = ("classic", "windows7", "microsoft", "google", "flat", "rounded")
 COMPONENTS = ("mine_counter", "timer")
-PRESETS = {"smoke": (240, 120, 120), "development": (30_000, 3_000, 3_000),
-           "extended": (150_000, 15_000, 15_000), "evaluation": (0, 0, 6_000)}
+PRESETS = {
+    "smoke": (240, 120, 120),
+    "development": (30_000, 3_000, 3_000),
+    "extended": (150_000, 15_000, 15_000),
+    "evaluation_only": (0, 0, 6_000),
+}
+PRESET_SEEDS = {
+    "smoke": 42,
+    "development": 43,
+    "extended": 45,
+    "evaluation_only": 44,
+}
 HEIGHT_WEIGHTS = {(6, 7): 5, (8, 11): 15, (12, 19): 30, (20, 31): 30,
                   (32, 48): 15, (49, 72): 5}
 
@@ -35,7 +46,7 @@ class GenerationConfig:
     val: int = 120
     test: int = 120
     seed: int = 42
-    workers: int = 1
+    workers: int = field(default_factory=lambda: os.process_cpu_count() or 1)
     max_attempts: int = 40
     png_compression: int = 1
     progress: bool = True
@@ -72,9 +83,12 @@ class GenerationConfig:
 
 
 def preset(name, **overrides):
+    if name == "evaluation":  # Historical API alias.
+        name = "evaluation_only"
     if name not in PRESETS:
         raise ValueError(f'Unknown dataset preset: {name!r}')
-    return GenerationConfig(**(dict(zip(SPLITS, PRESETS[name], strict=True)) | overrides))
+    return GenerationConfig(**(dict(zip(SPLITS, PRESETS[name], strict=True)) |
+                               {"seed": PRESET_SEEDS[name]} | overrides))
 
 
 def sample_assignments(seed, split, count):
