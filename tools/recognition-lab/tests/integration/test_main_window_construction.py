@@ -56,3 +56,29 @@ def test_initial_window_structure_and_shared_actions(monkeypatch):
     finally:
         window.close()
         app.processEvents()
+
+
+def test_monitor_selection_and_offscreen_capture(app, widget_parent):
+    from recognition_lab.capture.screen import capture_frame
+    from recognition_lab.recognition.results import DesktopMapping
+
+    assert app.platformName() == 'offscreen'
+    window = MainWindow()
+    try:
+        assert window.backend.currentText() == 'MSS'
+        assert window.monitor.count() == 1
+        assert window.monitor.currentData() == dict(left=0, top=0, width=1280, height=800)
+
+        window.backend.setCurrentText('Qt')
+        screen = window.monitor.currentData()
+        assert screen is app.primaryScreen()
+        widget_parent.setGeometry(10, 10, 50, 50)
+        widget_parent.setStyleSheet('background: #125699')
+        widget_parent.show()
+        app.processEvents()
+        frame = capture_frame('Qt', screen, (15, 15, 12, 14))
+        assert frame.mapping == DesktopMapping(15, 15, 12, 14, 12, 14)
+        assert frame.image.size == (12, 14)
+        assert frame.image.getpixel((5, 5)) == (18, 86, 153)
+    finally:
+        window.close()

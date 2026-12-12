@@ -2,6 +2,7 @@
 import pytest
 
 from tests.inspection.test_boundary_inspection import fixture
+from tests.support.qt import delete_widget
 
 
 def test_boundary_panel_navigation_and_snapshot_lifecycle():
@@ -42,6 +43,7 @@ def test_boundary_panel_navigation_and_snapshot_lifecycle():
         assert panel.overlay_for(stale, identity) is None
     finally:
         panel.close()
+        delete_widget(panel)
 
 
 def test_boundary_source_overlay_draws_on_real_skia_canvas():

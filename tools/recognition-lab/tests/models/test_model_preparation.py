@@ -6,15 +6,11 @@ import pytest
 from recognition_lab.models.configuration import MODEL_KEYS, load_configured
 from recognition_lab.models.identity import ModelIdentity, fingerprint_before_load
 from recognition_lab.recognition.pipeline import Pipeline, Settings
-from recognition_lab.app.preferences import DEFAULTS, PreferencesDialog
 
 
-pytestmark = pytest.mark.usefixtures('isolate_window_project_root')
+def test_preparation_preference_default_and_restore(app):
+    from recognition_lab.app.preferences import DEFAULTS, PreferencesDialog
 
-
-def test_preparation_preference_default_and_restore(qt_app=None):
-    from PySide6.QtWidgets import QApplication
-    app = QApplication.instance() or QApplication([])
     dialog = PreferencesDialog(DEFAULTS)
     assert dialog.warm_up_models.isChecked()
     dialog.warm_up_models.setChecked(False)
@@ -183,11 +179,10 @@ def test_actual_device_mismatch_does_not_prepare(monkeypatch):
         prep.warm_model(pipeline, 'yolo', Settings(device='cpu'), lambda *args: None)
 
 
-def test_bulk_availability_change_invalidation_and_status(tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QApplication
+@pytest.mark.usefixtures('isolate_window_project_root')
+def test_bulk_availability_change_invalidation_and_status(app, tmp_path, monkeypatch):
     from recognition_lab.app import main_window as ui
     from recognition_lab.models import preparation as prep
-    app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path)
     path = tmp_path / 'phase.pt'
     path.write_bytes(b'phase')
@@ -221,11 +216,10 @@ def test_bulk_availability_change_invalidation_and_status(tmp_path, monkeypatch)
         window.close(); app.processEvents()
 
 
-def test_failed_warm_preserves_unchanged_results_and_panel_status(tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QApplication
+@pytest.mark.usefixtures('isolate_window_project_root')
+def test_failed_warm_preserves_unchanged_results_and_panel_status(app, tmp_path, monkeypatch):
     from recognition_lab.app import main_window as ui
     from recognition_lab.models import preparation as prep
-    app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path)
     path = tmp_path / 'yolo.pt'; path.write_bytes(b'checkpoint')
     window = ui.MainWindow()
@@ -255,11 +249,10 @@ def test_failed_warm_preserves_unchanged_results_and_panel_status(tmp_path, monk
         window.close(); app.processEvents()
 
 
-def test_individual_loading_warm_preference(tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QApplication
+@pytest.mark.usefixtures('isolate_window_project_root')
+def test_individual_loading_warm_preference(app, tmp_path, monkeypatch):
     from recognition_lab.app import main_window as ui
     from recognition_lab.models import preparation as prep
-    app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path)
     path = tmp_path / 'yolo.pt'; path.write_bytes(b'checkpoint')
     window = ui.MainWindow()
@@ -360,42 +353,45 @@ def test_detection_failed_rebuild_restores_previous_predictor(monkeypatch):
     assert pipeline.yolo.predictor is old
 
 
-def test_warm_preference_persistence_and_cancel(tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QApplication
-    from recognition_lab.app import main_window as ui
-    app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path)
-    window = ui.MainWindow()
-    try:
-        def accept(dialog):
-            dialog.warm_up_models.setChecked(False)
-            dialog.accept()
-            return dialog.result()
-        monkeypatch.setattr(PreferencesDialog, 'exec', accept)
-        window.preferences_controller.edit_preferences()
-        window.app_settings.sync()
-        assert window.app_settings.value('preferences/warm_up_models', type=bool) is False
-        def cancel(dialog):
-            dialog.warm_up_models.setChecked(True)
-            dialog.reject()
-            return dialog.result()
-        monkeypatch.setattr(PreferencesDialog, 'exec', cancel)
-        window.preferences_controller.edit_preferences()
-        assert window.preferences_controller.values['warm_up_models'] is False
-        other = ui.MainWindow()
-        try:
-            assert other.preferences_controller.values['warm_up_models'] is False
-        finally:
-            other.close()
-    finally:
-        window.close(); app.processEvents()
+def test_warm_preference_persistence_and_cancel(widget_parent, tmp_path, monkeypatch):
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication, QToolBar
+    from recognition_lab.app.preferences import PreferencesDialog
+    from recognition_lab.app.preferences_controller import PreferencesController
+
+    def restore():
+        settings = QSettings(str(tmp_path / 'settings.ini'), QSettings.Format.IniFormat)
+        toolbar = QToolBar(widget_parent)
+        return PreferencesController(settings, widget_parent, QApplication.style().objectName(),
+                                     toolbar.setToolButtonStyle, lambda: None)
+
+    def accept(dialog):
+        dialog.warm_up_models.setChecked(False)
+        dialog.accept()
+        return dialog.result()
+
+    def cancel(dialog):
+        dialog.warm_up_models.setChecked(True)
+        dialog.reject()
+        return dialog.result()
+
+    controller = restore()
+    monkeypatch.setattr(PreferencesDialog, 'exec', accept)
+    controller.edit_preferences()
+    controller.settings.sync()
+    assert controller.settings.value('preferences/warm_up_models', type=bool) is False
+    monkeypatch.setattr(PreferencesDialog, 'exec', cancel)
+    controller.edit_preferences()
+    assert controller.values['warm_up_models'] is False
+    restored = restore()
+    assert restored.values['warm_up_models'] is False
+    assert restored.warm_up_models() is False
 
 
-def test_device_resolution_failure_retained_until_relevant_settings_change(tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QApplication
+@pytest.mark.usefixtures('isolate_window_project_root')
+def test_device_resolution_failure_retained_until_relevant_settings_change(app, tmp_path, monkeypatch):
     from recognition_lab.app import main_window as ui
     from recognition_lab.models import preparation as prep
-    app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path)
     path = tmp_path / 'yolo.pt'; path.write_bytes(b'checkpoint')
     window = ui.MainWindow()
