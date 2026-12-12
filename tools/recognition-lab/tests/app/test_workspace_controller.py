@@ -23,8 +23,8 @@ def window():
 
 def assert_default_layout(window):
     assert window.isDockNestingEnabled()
-    assert window.corner(Qt.Corner.BottomLeftCorner) == Qt.DockWidgetArea.LeftDockWidgetArea
-    assert window.corner(Qt.Corner.BottomRightCorner) == Qt.DockWidgetArea.RightDockWidgetArea
+    assert window.corner(Qt.Corner.BottomLeftCorner) == Qt.DockWidgetArea.BottomDockWidgetArea
+    assert window.corner(Qt.Corner.BottomRightCorner) == Qt.DockWidgetArea.BottomDockWidgetArea
     assert window.bar.objectName() == 'mainToolbar'
     assert window.toolBarArea(window.bar) == Qt.ToolBarArea.TopToolBarArea
     assert window.bar.isVisible()
@@ -33,6 +33,14 @@ def assert_default_layout(window):
                        (window.diagnostics_dock, Qt.DockWidgetArea.BottomDockWidgetArea)):
         assert not dock.isFloating() and dock.isVisible()
         assert window.dockWidgetArea(dock) == area
+
+    # Both side docks sit above the full-width bottom dock.
+    bottom = window.diagnostics_dock.geometry()
+    left = window.explorer_dock.geometry()
+    right = window.inspector_dock.geometry()
+    assert bottom.left() <= left.left()
+    assert bottom.right() >= right.right()
+    assert bottom.top() > max(left.bottom(), right.bottom())
 
 
 def test_default_sizing_before_toolbar_and_on_reset(monkeypatch):
@@ -80,6 +88,24 @@ def test_startup_restoration_uses_preference(window, restore):
         assert other.explorer_dock.isHidden() == restore
         area = Qt.DockWidgetArea.LeftDockWidgetArea if restore else Qt.DockWidgetArea.RightDockWidgetArea
         assert other.dockWidgetArea(other.inspector_dock) == area
+    finally:
+        other.close()
+
+
+def test_legacy_workspace_corners_are_migrated_without_reset(window):
+    window.setCorner(Qt.Corner.BottomLeftCorner, Qt.DockWidgetArea.LeftDockWidgetArea)
+    window.setCorner(Qt.Corner.BottomRightCorner, Qt.DockWidgetArea.RightDockWidgetArea)
+    window.bar.hide()
+    QApplication.processEvents()
+    window.workspace_controller.save_workspace()
+    other = MainWindow()
+    try:
+        other.show()
+        QApplication.processEvents()
+        assert other.bar.isHidden()  # Preserve the saved layout rather than resetting it.
+        other.bar.show()
+        QApplication.processEvents()
+        assert_default_layout(other)
     finally:
         other.close()
 

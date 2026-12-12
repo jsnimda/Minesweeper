@@ -30,7 +30,7 @@ class Model(torch.nn.Module):
 def test_pipeline_calls_shared_recognizer_for_grid_detections(monkeypatch, policy, run_all):
     calls = []
 
-    def recognize(image, box, padding, predict, *, inference_policy):
+    def recognize(image, box, padding, predict, *, inference_policy, trace=None):
         assert inference_policy == policy
         assert isinstance(predict, ModelPredictor)
         assert predict.batch_size == 4
@@ -69,6 +69,9 @@ def test_pipeline_calls_shared_recognizer_for_grid_detections(monkeypatch, polic
         result = pipeline.run_all(image, settings, pipeline.model_ids()).result
     else:
         result = pipeline.geometry(image, previous, settings)
+    forward = [span for span in result.execution_trace.spans if span.passes == 1]
+    assert len(forward) == 2 and all(span.inputs == 1 for span in forward)
+    assert result.execution_trace.root.name == ('Run All' if run_all else 'Geometry API')
     assert not previous.grids
     assert [grid.detection_index for grid in result.grids] == [0, 2]
     assert [box for box, _ in calls] == [detections[0].box, detections[2].box]

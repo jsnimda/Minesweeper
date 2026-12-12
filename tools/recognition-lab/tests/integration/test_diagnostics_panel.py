@@ -18,15 +18,16 @@ def test_tabs_placeholders_and_session_log_actions(app):
     panel = DiagnosticsPanel(log)
     try:
         assert [panel.tabText(i) for i in range(panel.count())] == [
-            'Diagnostics', 'Performance', 'Phase / FFT', 'Boundaries', 'Logs']
+            'Diagnostics', 'Timeline', 'Raw performance', 'Phase / FFT', 'Boundaries', 'Logs']
+        assert panel.widget(1) is panel.timeline and panel.timeline.active_trace_id is None
         assert panel.diagnostics.isReadOnly() and panel.performance.isReadOnly() and panel.log_view.isReadOnly()
         assert panel.diagnostics.placeholderText() == 'No image diagnostics available.'
         assert panel.performance.placeholderText() == 'No timing information available.'
-        assert all(isinstance(panel.widget(i), QScrollArea) for i in (2, 3, 4))
+        assert all(isinstance(panel.widget(i), QScrollArea) for i in (3, 4, 5))
         assert panel.log_view.toPlainText() == log.text()
         log.add('warning', 'test', 'new entry', 3)
         panel.refresh_log()
-        buttons = {button.text(): button for button in panel.widget(4).widget().findChildren(QPushButton)}
+        buttons = {button.text(): button for button in panel.widget(5).widget().findChildren(QPushButton)}
         buttons['Copy log'].click()
         assert app.clipboard().text() == log.text() == panel.log_view.toPlainText()
         buttons['Clear log'].click()

@@ -7,8 +7,9 @@ _STATE_VERSION = 1
 
 
 def _set_bottom_corners(window):
-    window.setCorner(Qt.Corner.BottomLeftCorner, Qt.DockWidgetArea.LeftDockWidgetArea)
-    window.setCorner(Qt.Corner.BottomRightCorner, Qt.DockWidgetArea.RightDockWidgetArea)
+    # Let Diagnostics (including the timeline) span beneath both side docks.
+    window.setCorner(Qt.Corner.BottomLeftCorner, Qt.DockWidgetArea.BottomDockWidgetArea)
+    window.setCorner(Qt.Corner.BottomRightCorner, Qt.DockWidgetArea.BottomDockWidgetArea)
 
 
 def _set_default_dock_sizes(window, explorer, inspector, diagnostics):
@@ -54,7 +55,10 @@ class WorkspaceController:
                 restored = self.window.restoreState(state, _STATE_VERSION)
             except (TypeError, ValueError):
                 restored = False
-            if not restored:
+            if restored:
+                # Older saved states contain the previous side-owned corners.
+                _set_bottom_corners(self.window)
+            else:
                 self.reset_layout()
 
     def save_workspace(self):
@@ -100,7 +104,9 @@ class WorkspaceController:
         for dock, enabled in zip(self.docks, self._focus_dock_actions_enabled):
             dock.toggleViewAction().setEnabled(enabled)
         self._focus_dock_actions_enabled = ()
-        if not restored:
+        if restored:
+            _set_bottom_corners(self.window)
+        else:
             self.reset_layout()
         self.focus_action.setChecked(False)
         self.update_action_states()

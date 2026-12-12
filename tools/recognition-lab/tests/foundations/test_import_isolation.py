@@ -5,9 +5,9 @@ import pytest
 
 
 @pytest.mark.parametrize('modules', [
-    'capture.frame recognition.session recognition.state recognition.results recognition.provenance',
+    'capture.frame recognition.session recognition.state recognition.results recognition.provenance recognition.trace',
     'devices paths models.identity models.configuration models.preparation recognition.pipeline',
-    'recognition.controller inspection.cell_inspection inspection.dense_inspection viewer.viewport',
+    'recognition.controller inspection.cell_inspection inspection.dense_inspection viewer.viewport diagnostics.performance_tree diagnostics.timeline_layout',
 ])
 def test_lightweight_imports(modules):
     subprocess.run([sys.executable, '-c', """

@@ -1,5 +1,6 @@
 """Recognition data and coordinate transforms, independent of the GUI."""
 from dataclasses import dataclass, field
+from .trace import ExecutionTrace
 from .provenance import DetectionProvenance, GeometryProvenance
 
 
@@ -62,6 +63,8 @@ class RecognitionResult:
     job_scope: str | None = None
     job_cell_status: str | None = None
     run_performance: object | None = None
+    execution_trace: ExecutionTrace | None = None
+    detection_trace: ExecutionTrace | None = None
 
     def cell_target(self) -> GeometryResult | None:
         """Run All attempts the first accepted grid in detection order."""
@@ -129,6 +132,7 @@ class CellRecognition:
     fingerprint_status: str
     duration_ms: float
     execution_device: str | None = None
+    execution_trace: ExecutionTrace | None = None
 
     def summary(self):
         board = self.board
@@ -155,6 +159,7 @@ class NumericRecognition:
     execution_device: str
     duration_ms: float
     checkpoint_epoch: int | None = None
+    execution_trace: ExecutionTrace | None = None
 
 
 @dataclass(frozen=True)

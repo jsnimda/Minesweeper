@@ -57,6 +57,11 @@ def test_native_frame_accepted_geometry_and_row_major_cells(architecture):
         handle.remove()
         assert calls == [((6, 3, size, size), [0, 6], [False, True, True, False, True, True])]
     board = output.board
+    spans = output.execution_trace.spans
+    forward = [span for span in spans if span.passes == 1]
+    assert len(forward) == 1 and forward[0].inputs == 6 and forward[0].device == 'cpu'
+    assert {span.name for span in spans} >= {'Extraction', 'Input preparation', 'Forward (synchronized)',
+                                             'Decoding', 'Output materialization'}
     assert output.source_image is image and output.source_result is result and output.grid is grid
     assert output.model_id == 3 and output.duration_ms >= 0 and output.execution_device == 'cpu'
     np.testing.assert_array_equal(board.x_edges, grid.candidate_edges[0])
@@ -72,7 +77,7 @@ def test_pipeline_passes_full_rgb_image_and_global_edges(monkeypatch):
     pipeline = pipeline_for(INDEPENDENT_ARCHITECTURE)
     observed = []
     board = object()
-    def recognize(loaded, pixels, x, y):
+    def recognize(loaded, pixels, x, y, *, trace=None):
         observed.append((loaded, pixels.copy(), x, y))
         return board
     monkeypatch.setattr('cell_recognition.inference.recognize_board', recognize)

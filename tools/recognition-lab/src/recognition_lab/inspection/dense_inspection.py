@@ -1,9 +1,11 @@
 """Explicit, snapshot-scoped diagnostic re-inference; never used by recognition."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from time import perf_counter
 
 import numpy as np
 from PIL import Image, ImageDraw
+
+from ..recognition.trace import ExecutionTrace, trace_scope, traced_job
 
 CHANNEL_NAMES = ('Cos X', 'Sin X', 'Cos Y', 'Sin Y', 'Occupancy',
                  'Left boundary', 'Right boundary', 'Top boundary', 'Bottom boundary')
@@ -66,12 +68,14 @@ class DensePrediction:
     request: DenseRequest
     fields: np.ndarray
     duration_ms: float
+    execution_trace: ExecutionTrace | None = None
 
     @property
     def payload_bytes(self):
         return self.fields.nbytes
 
 
+@traced_job("Dense diagnostic re-inference", lambda value, trace: replace(value, execution_trace=trace))
 def predict_dense(pipeline, request):
     """One RGB input, original resolved device, same activation as compact inference."""
     import torch
@@ -86,13 +90,15 @@ def predict_dense(pipeline, request):
     tensor = torch.from_numpy(np.stack((canvas,))).permute(0, 3, 1, 2).contiguous()
     tensor = tensor.to(device, dtype=torch.float32).div_(255)
     with torch.inference_mode():
-        logits = model(tensor)
+        with trace_scope("Dense diagnostic model forward (host call)", inputs=1, passes=1, device=device):
+            logits = model(tensor)
         expected = (1, len(CHANNEL_NAMES), *canvas.shape[:2])
         if tuple(logits.shape) != expected:
             raise ValueError(f'Expected dense logits of shape {expected}, got {tuple(logits.shape)}')
         if not torch.isfinite(logits).all():
             raise FloatingPointError('Nonfinite diagnostic model prediction')
-        fields = phase_predictions(logits)[0].to(dtype=torch.float32, device='cpu').numpy()
+        with trace_scope('Dense activation and host output', device=device):
+            fields = phase_predictions(logits)[0].to(dtype=torch.float32, device='cpu').numpy()
     fields.setflags(write=False)
     if not model_matches(pipeline, request.provenance):
         raise ValueError('Geometry model changed during diagnostic inference.')

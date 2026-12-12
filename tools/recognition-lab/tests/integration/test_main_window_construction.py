@@ -19,7 +19,7 @@ def test_initial_window_structure_and_shared_actions(monkeypatch):
         assert window.workspace.currentWidget() is not window.viewer_container
         assert window.canvas.parent() is window.viewer_container
         assert [window.inspector_tabs.tabText(i) for i in range(window.inspector_tabs.count())] == [
-            'Inspect', 'Numeric CTC', 'Cell Inspector', 'Layers', 'Settings']
+            'Inspect', 'Numeric CTC', 'Cell Inspector', 'Performance', 'Layers', 'Settings']
         for dock, name, area in (
             (window.explorer_dock, 'explorerDock', Qt.DockWidgetArea.LeftDockWidgetArea),
             (window.inspector_dock, 'inspectorDock', Qt.DockWidgetArea.RightDockWidgetArea),

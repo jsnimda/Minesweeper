@@ -28,17 +28,20 @@ def test_diagnostics_dock_shrinks_and_pages_remain_accessible(monkeypatch, tmp_p
             app.processEvents()
             assert dock.height() <= 125
             page = tabs.widget(index)
-            if index < 2:
+            if page in (window.diagnostics_panel.diagnostics, window.diagnostics_panel.performance):
                 assert page.viewport().height() > 0
+                continue
+            if page is window.diagnostics_panel.timeline:
+                assert page.canvas.viewport().height() > 0
                 continue
             assert isinstance(page, QScrollArea)
             assert page.verticalScrollBar().maximum() > 0
-            if index == 2:
+            if tabs.tabText(index) == 'Phase / FFT':
                 targets = [window.diagnostics_panel.phase_panel.inspect, window.diagnostics_panel.phase_panel.phase,
                            window.diagnostics_panel.phase_panel.support, window.diagnostics_panel.phase_panel.spectrum,
                            window.diagnostics_panel.phase_panel.details]
                 assert all(plot.minimumHeight() == 170 for plot in targets[1:4])
-            elif index == 3:
+            elif tabs.tabText(index) == 'Boundaries':
                 targets = [window.diagnostics_panel.boundary_panel.inspect, window.diagnostics_panel.boundary_panel.chain,
                            window.diagnostics_panel.boundary_panel.response, window.diagnostics_panel.boundary_panel.counts,
                            window.diagnostics_panel.boundary_panel.details]

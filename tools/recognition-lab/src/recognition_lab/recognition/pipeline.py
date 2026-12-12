@@ -1,5 +1,5 @@
 """Reusable, capture-independent inference pipeline."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from itertools import count
 from time import perf_counter, perf_counter_ns
@@ -9,12 +9,28 @@ import numpy as np
 from grid_geometry.recognition.inference_policy import FULL_TILES
 from .results import (CellRecognition, CompleteRecognition, Crop, Detection, GeometryResult, RecognitionResult,
                       NumericRecognition, NumericAttemptPerformance, RunPerformance, StagePerformance)
+from .trace import trace_scope, traced_job
 from .provenance import DetectionProvenance, GeometryProvenance, require_settings
 from ..devices import device_for
 from ..models.configuration import PreparationState
 from ..models.identity import fingerprint_before_load, identity_after_load
 
 _MODEL_IDS = count(1)
+
+
+def _attach_upstream(result, trace):
+    result.execution_trace = trace
+    return result
+
+
+def _attach_complete(outcome, trace):
+    outcome.result.execution_trace = trace
+    return outcome
+
+
+def _attach_value(value, trace):
+    return replace(value, execution_trace=trace)
+
 
 
 @dataclass(frozen=True)
@@ -62,6 +78,7 @@ class Pipeline:
         self.numeric = self.numeric_path = self.numeric_id = self.numeric_identity = None
         self.numeric_requested_device = None
 
+    @traced_job('Numeric recognition API', _attach_value)
     def recognize_numeric(self, image, result, index):
         from numeric_recognition.inference import recognize_numeric
         if image is None or result is None or self.yolo is None or result.detection_provenance is None or result.detection_provenance.model_id != self.yolo_id:
@@ -80,9 +97,11 @@ class Pipeline:
         bounds = (max(0, raw[0]), max(0, raw[1]), min(image.width, raw[2]), min(image.height, raw[3]))
         if bounds[0] >= bounds[2] or bounds[1] >= bounds[3]:
             raise ValueError('Empty detection crop')
-        crop = image.crop(bounds).convert('RGB')
+        with trace_scope("Numeric crop extraction"):
+            crop = image.crop(bounds).convert('RGB')
         started = perf_counter()
-        inference = recognize_numeric(self.numeric, crop)
+        with trace_scope("Numeric inference API"):
+            inference = recognize_numeric(self.numeric, crop, trace=trace_scope)
         duration = (perf_counter() - started) * 1000
         identity = self.numeric_identity
         return NumericRecognition(inference, image, result, index, detection, Crop(bounds, raw != bounds), crop,
@@ -119,6 +138,7 @@ class Pipeline:
     def model_ids(self):
         return self.yolo_id, self.phase_id, self.cell_id
 
+    @traced_job('Run All', _attach_complete)
     def run_all(self, image, settings, model_ids, numeric_id=None):
         """Measure sequential worker computation, excluding capture, loading and UI work.
 
@@ -133,7 +153,8 @@ class Pipeline:
         started = perf_counter()
         run_start = perf_counter_ns()
         stage_start = perf_counter_ns()
-        detected = self.detect(image, settings)
+        with trace_scope("Detection stage"):
+            detected = self.detect(image, settings)
         detection_ms = (perf_counter_ns() - stage_start) / 1e6
         require_models()
         result = detected
@@ -144,7 +165,8 @@ class Pipeline:
             stage_start = perf_counter_ns()
             geometry_status = 'completed'
             try:
-                result = self.geometry(image, detected, settings)
+                with trace_scope("Geometry stage"):
+                    result = self.geometry(image, detected, settings)
             except Exception as exc:
                 if numeric_id is None:
                     raise
@@ -158,25 +180,27 @@ class Pipeline:
         numeric_ms = None
         if numeric_id is not None:
             stage_start = perf_counter_ns()
-            for index, detection in enumerate(result.detections):
-                if detection.name not in ('mine_counter', 'timer'):
-                    continue
-                attempt_start = perf_counter_ns()
-                try:
-                    numeric_results[index] = self.recognize_numeric(image, result, index)
-                except Exception as exc:
-                    error_text = f'{type(exc).__name__}: {exc}'
-                    numeric_errors[index] = (error_text, traceback.format_exc()[-12000:])
-                    attempts.append(NumericAttemptPerformance(index, detection.name, 'failed',
-                                                               (perf_counter_ns() - attempt_start) / 1e6,
-                                                               error=error_text))
-                else:
-                    value = numeric_results[index]
-                    attempts.append(NumericAttemptPerformance(
-                        index, detection.name, 'completed', (perf_counter_ns() - attempt_start) / 1e6,
-                        getattr(value, 'duration_ms', None), getattr(getattr(value, 'crop_image', None), 'size', None),
-                        getattr(value.inference, 'input_size', None), getattr(value, 'execution_device', None)))
-                require_models()
+            with trace_scope("Numeric recognition stage"):
+                for index, detection in enumerate(result.detections):
+                    if detection.name not in ('mine_counter', 'timer'):
+                        continue
+                    attempt_start = perf_counter_ns()
+                    try:
+                        with trace_scope(f"{detection.name} (detection {index + 1})"):
+                            numeric_results[index] = self.recognize_numeric(image, result, index)
+                    except Exception as exc:
+                        error_text = f'{type(exc).__name__}: {exc}'
+                        numeric_errors[index] = (error_text, traceback.format_exc()[-12000:])
+                        attempts.append(NumericAttemptPerformance(index, detection.name, 'failed',
+                                                                   (perf_counter_ns() - attempt_start) / 1e6,
+                                                                   error=error_text))
+                    else:
+                        value = numeric_results[index]
+                        attempts.append(NumericAttemptPerformance(
+                            index, detection.name, 'completed', (perf_counter_ns() - attempt_start) / 1e6,
+                            getattr(value, 'duration_ms', None), getattr(getattr(value, 'crop_image', None), 'size', None),
+                            getattr(value.inference, 'input_size', None), getattr(value, 'execution_device', None)))
+                    require_models()
             numeric_ms = (perf_counter_ns() - stage_start) / 1e6
         numeric_status = 'completed' if numeric_id is not None else 'no_model'
         cell, error, details = None, None, None
@@ -190,7 +214,8 @@ class Pipeline:
             else:
                 stage_start = perf_counter_ns()
                 try:
-                    cell = self.recognize_cells(image, result, grid)
+                    with trace_scope("Cell recognition stage"):
+                        cell = self.recognize_cells(image, result, grid)
                     status = 'completed'
                 except Exception as exc:
                     status = 'failed'
@@ -222,6 +247,7 @@ class Pipeline:
         return CompleteRecognition(result, cell, status, error, details, numeric_results, numeric_errors,
                                    numeric_status, geometry_error, geometry_details)
 
+    @traced_job('Cell recognition API', _attach_value)
     def recognize_cells(self, image, result, grid):
         """Recognize the selected accepted grid in native screenshot coordinates."""
         if image is None:
@@ -240,9 +266,10 @@ class Pipeline:
             raise ValueError('Selected grid has no accepted geometry')
         from cell_recognition.inference import recognize_board
         start = perf_counter()
-        rgb = np.asarray(image.convert('RGB'))
+        with trace_scope("Native RGB conversion"):
+            rgb = np.asarray(image.convert('RGB'))
         execution_device = str(next(self.cell.model.parameters()).device)
-        board = recognize_board(self.cell, rgb, *edges)
+        board = recognize_board(self.cell, rgb, *edges, trace=trace_scope)
         duration = (perf_counter() - start) * 1000
         identity = self.cell_identity
         return CellRecognition(board, image, result, grid, self.cell_id,
@@ -286,6 +313,7 @@ class Pipeline:
         self.preparation.reset('yolo')
         self.yolo = self.yolo_path = self.yolo_id = self.yolo_identity = None
 
+    @traced_job('Detection API', _attach_upstream)
     def detect(self, image, settings):
         if self.yolo is None:
             raise RuntimeError('Load a YOLO model first')
@@ -296,10 +324,12 @@ class Pipeline:
                                          checkpoint_sha256=self.yolo_identity.sha256 if self.yolo_identity else None,
                                          fingerprint_status=self.yolo_identity.fingerprint_status if self.yolo_identity else 'unavailable')
         start = perf_counter()
-        result = self.yolo.predict(source=image, imgsz=settings.imgsz, conf=settings.confidence,
-                                   device=device, verbose=False)[0]
-        detections = [Detection(result.names[int(c)], float(p), tuple(map(float, b)))
-                      for b, p, c in zip(result.boxes.xyxy.cpu().numpy(), result.boxes.conf.cpu().numpy(), result.boxes.cls.cpu().numpy())]
+        with trace_scope("YOLO predict (opaque API)", inputs=1, device=device):
+            result = self.yolo.predict(source=image, imgsz=settings.imgsz, conf=settings.confidence,
+                                       device=device, verbose=False)[0]
+        with trace_scope("Detection output materialization", device=device):
+            detections = [Detection(result.names[int(c)], float(p), tuple(map(float, b)))
+                          for b, p, c in zip(result.boxes.xyxy.cpu().numpy(), result.boxes.conf.cpu().numpy(), result.boxes.cls.cpu().numpy())]
         return RecognitionResult(detections, timings={'YOLO wall ms': (perf_counter()-start)*1000,
                                                        **{f'YOLO reported {k} ms': v for k, v in result.speed.items()}},
                                  detection_provenance=provenance)
@@ -317,9 +347,14 @@ class Pipeline:
             checkpoint_sha256=self.phase_identity.sha256 if self.phase_identity else None,
             fingerprint_status=self.phase_identity.fingerprint_status if self.phase_identity else "unavailable",
         )
+        detection_trace = result.detection_trace
+        if (detection_trace is None and result.execution_trace is not None
+                and result.execution_trace.root.name == 'Detection API'):
+            detection_trace = result.execution_trace
         return RecognitionResult(list(result.detections), [], result.detection_timings(),
-                                 result.detection_provenance, provenance)
+                                 result.detection_provenance, provenance, detection_trace=detection_trace)
 
+    @traced_job('Geometry API', _attach_upstream)
     def geometry(self, image, result, settings):
         """Use the same compact boundary-first recognizer as global evaluation."""
         from grid_geometry.recognition.boundary_recognition import recognize_boundary_adaptive
@@ -337,10 +372,11 @@ class Pipeline:
             if detection.name != "grid":
                 continue
             begin = perf_counter()
-            predictor = ModelPredictor(model, device, batch_size=settings.batch_size)
-            adaptive = recognize_boundary_adaptive(
-                source, detection.box, settings.padding, predictor, inference_policy=settings.inference_policy,
-            )
+            with trace_scope(f"Grid {len(output.grids) + 1} (detection {index + 1})"):
+                predictor = ModelPredictor(model, device, batch_size=settings.batch_size, trace=trace_scope)
+                adaptive = recognize_boundary_adaptive(
+                    source, detection.box, settings.padding, predictor, inference_policy=settings.inference_policy, trace=trace_scope,
+                )
             box = adaptive.plan.prepared.requested_box if adaptive.plan is not None else adaptive.search.domain
             crop = Crop(box, box[0] < 0 or box[1] < 0 or box[2] > source.width or box[3] > source.height)
             candidate = adaptive.candidate_geometry

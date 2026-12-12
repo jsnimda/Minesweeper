@@ -31,6 +31,9 @@ def test_numeric_crop_and_rejections():
     assert output.checkpoint_epoch == 3
     assert output.crop.box == (0, 1, 5, 9)
     assert output.crop.clipped and output.inference.text == ''
+    forward = [s for s in output.execution_trace.spans if s.passes == 1]
+    assert len(forward) == 1 and forward[0].inputs == 1 and forward[0].device == 'cpu'
+    assert any(s.name == 'CTC decoding' for s in output.execution_trace.spans)
     for detection in (Detection('grid', .5, (0, 0, 2, 2)),
                       Detection('timer', .5, (float('nan'), 0, 2, 2)),
                       Detection('timer', .5, (20, 0, 21, 2))):

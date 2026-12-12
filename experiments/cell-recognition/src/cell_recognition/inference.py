@@ -10,6 +10,7 @@ part of the stage in which it occurs.
 
 from dataclasses import dataclass
 from time import perf_counter
+from contextlib import nullcontext
 
 import numpy as np
 import torch
@@ -92,14 +93,16 @@ def _synchronize(device: torch.device) -> None:
         torch.mps.synchronize()
 
 
-def recognize_board(loaded: LoadedModel, image: np.ndarray, x_edges, y_edges) -> BoardRecognitionResult:
+def recognize_board(loaded: LoadedModel, image: np.ndarray, x_edges, y_edges, *, trace=None) -> BoardRecognitionResult:
     """Recognize all row-major slots of a native RGB image and lattice.
 
     The model remains on its current parameter device and is put in evaluation
     mode. Inference runs without gradients. Edges are continuous image-space
     coordinates; invalid slots retain their extracted pixels and model outputs.
     Timing excludes initial validation and synchronization, and is reported in
-    seconds as described in this module's documentation.
+    seconds as described in this module's documentation. Optional
+    trace(name, **metadata) returns a context manager for host spans and does
+    not introduce device synchronization beyond the existing timed stages.
     """
     if (not isinstance(image, np.ndarray) or image.ndim != 3 or image.shape[2] != 3
             or image.dtype != np.uint8 or not all(image.shape[:2])):
@@ -125,82 +128,90 @@ def recognize_board(loaded: LoadedModel, image: np.ndarray, x_edges, y_edges) ->
         size, method = 32, "fractional"
     options = {"output_height": size, "output_width": size, "extraction_method": method}
 
+    trace = trace if trace is not None else lambda *args, **kwargs: nullcontext()
     loaded.model.eval()
     _synchronize(device)
     start = perf_counter()
     with torch.inference_mode():
-        if implementation == REFERENCE_EXTRACTOR:
-            extracted = extract_cells(image, x, y, **options)
-        else:
-            native = torch.from_numpy(np.array(image, copy=True)).to(device)
-            extracted = extract_cells_torch(native, x, y, **options)
-        _synchronize(device)
+        with trace('Extraction', device=device):
+            if implementation == REFERENCE_EXTRACTOR:
+                extracted = extract_cells(image, x, y, **options)
+            else:
+                native = torch.from_numpy(np.array(image, copy=True)).to(device)
+                extracted = extract_cells_torch(native, x, y, **options)
+            _synchronize(device)
         extraction_time = perf_counter() - start
 
         start = perf_counter()
-        if implementation == REFERENCE_EXTRACTOR:
-            valid = torch.from_numpy(extracted.valid).to(device)
-            inputs = rgb_cells_to_tensor(extracted.images.reshape(-1, size, size, 3)).to(device)
-        else:
-            valid = extracted.valid
-            inputs = (extracted.images.reshape(-1, size, size, 3).permute(0, 3, 1, 2)
-                      .to(dtype=torch.float32, memory_format=torch.contiguous_format).div_(255))
-        if not valid.any().item():
-            raise ValueError("Board has no extraction-valid cells")
-        _synchronize(device)
+        with trace('Input preparation', device=device):
+            if implementation == REFERENCE_EXTRACTOR:
+                valid = torch.from_numpy(extracted.valid).to(device)
+                inputs = rgb_cells_to_tensor(extracted.images.reshape(-1, size, size, 3)).to(device)
+            else:
+                valid = extracted.valid
+                inputs = (extracted.images.reshape(-1, size, size, 3).permute(0, 3, 1, 2)
+                          .to(dtype=torch.float32, memory_format=torch.contiguous_format).div_(255))
+            if not valid.any().item():
+                raise ValueError("Board has no extraction-valid cells")
+            _synchronize(device)
         preparation_time = perf_counter() - start
 
         start = perf_counter()
-        if architecture == BOARD_CONTEXT_ARCHITECTURE or loaded.spec.is_adaptive:
-            offsets = torch.tensor([0, rows * columns], dtype=torch.int64, device=device)
-            output = loaded.model(inputs, offsets, valid.reshape(-1))
-        else:
-            output = loaded.model(inputs)
-        _synchronize(device)
+        with trace('Forward (synchronized)', device=device):
+            if architecture == BOARD_CONTEXT_ARCHITECTURE or loaded.spec.is_adaptive:
+                offsets = torch.tensor([0, rows * columns], dtype=torch.int64, device=device)
+                with trace("Cell model forward (host call)", inputs=rows * columns, passes=1, device=device):
+                    output = loaded.model(inputs, offsets, valid.reshape(-1))
+            else:
+                with trace("Cell model forward (host call)", inputs=rows * columns, passes=1, device=device):
+                    output = loaded.model(inputs)
+            _synchronize(device)
         forward_time = perf_counter() - start
 
         start = perf_counter()
-        if architecture == INDEPENDENT_ARCHITECTURE:
-            if not torch.isfinite(output).all().item():
-                raise ValueError("Model outputs must be finite")
-            probabilities = torch.softmax(output, dim=-1)
-            predictions = probabilities.argmax(dim=-1)
-            surface = content = invalid = valid_mass = None
-            surface_logits = content_logits = None
-            visible_logits = output
-        else:
-            surface_logits, content_logits = output
-            visible_logits = None
-            decoded = decode_visible(output)
-            probabilities = decoded.conditional_visible_probabilities
-            predictions = decoded.visible_predictions
-            valid_mass = decoded.valid_mass
-            surface, content, invalid = (decoded.surface_probabilities,
-                                         decoded.content_probabilities, decoded.invalid_mass)
-        _synchronize(device)
+        with trace('Decoding', device=device):
+            if architecture == INDEPENDENT_ARCHITECTURE:
+                if not torch.isfinite(output).all().item():
+                    raise ValueError("Model outputs must be finite")
+                probabilities = torch.softmax(output, dim=-1)
+                predictions = probabilities.argmax(dim=-1)
+                surface = content = invalid = valid_mass = None
+                surface_logits = content_logits = None
+                visible_logits = output
+            else:
+                surface_logits, content_logits = output
+                visible_logits = None
+                decoded = decode_visible(output)
+                probabilities = decoded.conditional_visible_probabilities
+                predictions = decoded.visible_predictions
+                valid_mass = decoded.valid_mass
+                surface, content, invalid = (decoded.surface_probabilities,
+                                             decoded.content_probabilities, decoded.invalid_mass)
+            _synchronize(device)
         decoding_time = perf_counter() - start
 
         start = perf_counter()
-        def cpu_array(value):
-            return value.detach().cpu().numpy().copy()
+        with trace('Output materialization', device=device):
+            def cpu_array(value):
+                return value.detach().cpu().numpy().copy()
 
-        cell_images = (extracted.images.copy() if implementation == REFERENCE_EXTRACTOR
-                       else cpu_array(extracted.images))
-        valid_array = cpu_array(valid).reshape(rows, columns)
-        prediction_array = cpu_array(predictions).reshape(rows, columns).astype(np.int64, copy=False)
-        probability_array = cpu_array(probabilities).reshape(rows, columns, len(VISIBLE_CLASSES))
-        surface_array = None if surface is None else cpu_array(surface).reshape(rows, columns, len(SURFACE_CLASSES))
-        content_array = None if content is None else cpu_array(content).reshape(rows, columns, len(CONTENT_CLASSES))
-        invalid_array = None if invalid is None else cpu_array(invalid).reshape(rows, columns)
-        def head_array(logits, classes):
-            return None if logits is None else cpu_array(logits).reshape(rows, columns, len(classes))
+            cell_images = (extracted.images.copy() if implementation == REFERENCE_EXTRACTOR
+                           else cpu_array(extracted.images))
+            valid_array = cpu_array(valid).reshape(rows, columns)
+            prediction_array = cpu_array(predictions).reshape(rows, columns).astype(np.int64, copy=False)
+            probability_array = cpu_array(probabilities).reshape(rows, columns, len(VISIBLE_CLASSES))
+            surface_array = None if surface is None else cpu_array(surface).reshape(rows, columns, len(SURFACE_CLASSES))
+            content_array = None if content is None else cpu_array(content).reshape(rows, columns, len(CONTENT_CLASSES))
+            invalid_array = None if invalid is None else cpu_array(invalid).reshape(rows, columns)
+            def head_array(logits, classes):
+                return None if logits is None else cpu_array(logits).reshape(rows, columns, len(classes))
 
-        surface_logit_array = head_array(surface_logits, SURFACE_CLASSES)
-        content_logit_array = head_array(content_logits, CONTENT_CLASSES)
-        visible_logit_array = head_array(visible_logits, VISIBLE_CLASSES)
-        valid_mass_array = None if valid_mass is None else cpu_array(valid_mass).reshape(rows, columns)
-        rectangles = extracted.source_rectangles.copy()
-        _synchronize(device)
+            surface_logit_array = head_array(surface_logits, SURFACE_CLASSES)
+            content_logit_array = head_array(content_logits, CONTENT_CLASSES)
+            visible_logit_array = head_array(visible_logits, VISIBLE_CLASSES)
+            valid_mass_array = None if valid_mass is None else cpu_array(valid_mass).reshape(rows, columns)
+            rectangles = extracted.source_rectangles.copy()
+            _synchronize(device)
         materialization_time = perf_counter() - start
 
     return BoardRecognitionResult(x, y, rectangles, cell_images, valid_array, prediction_array,

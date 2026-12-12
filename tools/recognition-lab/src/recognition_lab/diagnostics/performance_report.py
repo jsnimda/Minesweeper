@@ -3,81 +3,10 @@
 Wall intervals nest; workload counters and arithmetic estimates are not timers.
 No device operations, inference, or diagnostic recomputation occur here.
 """
-from dataclasses import dataclass
-from math import isfinite
-from numbers import Real, Integral
-
 from grid_geometry.recognition.inference_policy import INFERENCE_POLICIES
 
-
-def _ms(value):
-    return float(value) if isinstance(value, Real) and not isinstance(value, bool) and isfinite(value) and value >= 0 else None
-
-
-def _count(value):
-    return int(value) if isinstance(value, Integral) and not isinstance(value, bool) and value >= 0 else None
-
-
-def _sum(values):
-    return sum(values) if all(value is not None for value in values) else None
-
-
-def _difference(parent, children):
-    total = _sum(children)
-    if parent is None or total is None or total > parent:
-        return None
-    return parent - total
-
-
-@dataclass(frozen=True)
-class Workload:
-    inputs: int | None
-    passes: int | None
-    payload: int | None
-    dense_equivalent: int | None
-    inference_ms: float | None
-    preliminary_inputs: int | None
-    final_inputs: int | None
-    preliminary_reuse: int | None
-    cache_hits: int | None
-    initial_unique: int | None
-    retry_unique: int | None
-    unpredicted: int | None
-    retry_prediction_requests: int | None
-
-
-def grid_workload(grid):
-    """Distinguish actual model inputs, predicted observations and cache hits."""
-    diagnostics = grid.diagnostics
-    inputs = _count(diagnostics.get('inference inputs'))
-    passes = _count(diagnostics.get('forward passes'))
-    payload = _count(diagnostics.get('prediction payload bytes'))
-    interval = _ms(grid.timings.get('inference interval ms (inclusive)'))
-    result = grid.compact_result
-    if result is None or not hasattr(result, 'search'):
-        return Workload(inputs, passes, payload, None, interval, *([None] * 8))
-    trials = result.search.trials
-    search = result.boundary_search
-    initial = set(search.initial_indices) if search is not None else set()
-    observations = search.observations if search is not None else ()
-    # An exact preliminary reuse requires the same canvas shape. All model
-    # inputs in this pipeline share a fixed canvas size; do not estimate if
-    # the evidence or actual count fails to establish that invariant.
-    sizes = {trial.prepared.image.size for trial in trials}
-    sizes.update(obs.prepared.image.size for obs in observations if obs.predicted)
-    final_inputs = result.final_model_calls
-    reuse = result.reused_predictions
-    dense = None
-    if inputs == 0:
-        dense = 0
-    elif inputs == len(trials) + final_inputs and len(sizes) == 1:
-        width, height = next(iter(sizes))
-        dense = inputs * width * height * 9 * 4
-    return Workload(inputs, passes, payload, dense, interval, len(trials), final_inputs, reuse,
-                    search.reused_observations if search is not None else 0,
-                    len(initial), len(observations) - len(initial),
-                    sum(not obs.predicted for obs in observations),
-                    search.additional_model_calls if search is not None else 0)
+from .performance_data import (combined_workload, grid_workload, sum_known as _sum,
+                               timing_remainder as _difference, valid_ms as _ms)
 
 
 def _workload_lines(work, indent='  '):
@@ -218,8 +147,7 @@ def performance_report(result, grid=None, cell=None, dense=None, current_model_i
             status = getattr(g.compact_result, 'status', 'unavailable')
             timing(f'Grid {g.detection_index + 1} ({status})', total, 2)
         workloads = [grid_workload(g) for g in result.grids]
-        combined = Workload(**{name: _sum([getattr(w, name) for w in workloads])
-                               for name in Workload.__dataclass_fields__})
+        combined = combined_workload(workloads)
         heading('ALL GRIDS — WORKLOAD')
         timing('Predictor interval (derived sum, nested)', combined.inference_ms)
         lines.extend(_workload_lines(combined))

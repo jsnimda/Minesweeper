@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (QApplication, QHBoxLayout, QPushButton, QScrollAr
 from .boundary_panel import BoundaryPanel
 from .performance_report import performance_report
 from .phase_panel import PhasePanel
+from .timeline_panel import TimelinePanel
 
 
 class DiagnosticsPanel(QTabWidget):
@@ -19,7 +20,10 @@ class DiagnosticsPanel(QTabWidget):
             report.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         self.diagnostics.setPlaceholderText('No image diagnostics available.')
         self.performance.setPlaceholderText('No timing information available.')
-        self.addTab(self.diagnostics, 'Diagnostics'); self.addTab(self.performance, 'Performance')
+        self.addTab(self.diagnostics, 'Diagnostics')
+        self.timeline = TimelinePanel()
+        self.addTab(self.timeline, 'Timeline')
+        self.addTab(self.performance, 'Raw performance')
         self.phase_panel = PhasePanel()
         self.addTab(self._scroll_panel(self.phase_panel), 'Phase / FFT')
         self.boundary_panel = BoundaryPanel()

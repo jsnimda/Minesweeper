@@ -1,4 +1,6 @@
 """Compose the real boundary-first stages with deterministic target fields."""
+from contextlib import contextmanager
+
 import numpy as np
 from PIL import Image
 import pytest
@@ -167,7 +169,25 @@ def test_batch_integration_preserves_geometry_and_image_count():
         batches.append(len(canvases))
         return [compact_from_fields(predict(canvas), mask) for canvas, mask in zip(canvases, masks)]
 
-    actual = recognize_boundary_adaptive(_image(), box, 0, predict_batch, search_settings=SETTINGS)
+    events = []
+
+    @contextmanager
+    def trace(name, **metadata):
+        events.append(('start', name))
+        try:
+            yield
+        finally:
+            events.append(('end', name))
+
+    actual = recognize_boundary_adaptive(_image(), box, 0, predict_batch, search_settings=SETTINGS, trace=trace)
+    assert events == [
+        ('start', 'Preliminary search'), ('end', 'Preliminary search'),
+        ('start', 'Initial preparation'), ('end', 'Initial preparation'),
+        ('start', 'Final inference and boundary search'), ('end', 'Final inference and boundary search'),
+        ('start', 'Global decoding'), ('start', 'Global lattice'), ('end', 'Global lattice'),
+        ('start', 'Boundary consensus and candidate geometry'), ('end', 'Boundary consensus and candidate geometry'),
+        ('start', 'Rectangle validation'), ('end', 'Rectangle validation'), ('end', 'Global decoding'),
+    ]
     assert batches[0] == 1 and batches[1] > 1
     assert expected.accepted and actual.accepted
     assert actual.total_model_calls == expected.total_model_calls == len(calls)

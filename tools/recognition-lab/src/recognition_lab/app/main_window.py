@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 from ..capture.frame import Frame
 from ..capture.screen import capture_frame, monitors
 from ..diagnostics.panel import DiagnosticsPanel
+from ..diagnostics.performance_panel import PerformancePanel
 from ..diagnostics.session_log import SessionLog
 from ..inspection.cell_inspection import hit_recognition, selected_bounds
 from ..inspection.dense_inspection import OVERVIEW_MODE, PREDICTION_MODES
@@ -232,11 +233,17 @@ class MainWindow(QMainWindow):
         explorer_layout.addWidget(self.result_tree, 1)
         explorer_layout.addStretch(1)
         self.explorer_layout = explorer_layout
-        self.explorer_dock = self.make_dock('Explorer', explorer, Qt.DockWidgetArea.LeftDockWidgetArea)
+        self.performance_panel = PerformancePanel()
+        self.explorer_tabs = QTabWidget()
+        self.explorer_tabs.addTab(explorer, 'Recognition')
+        self.explorer_tabs.addTab(self.performance_panel.explorer, 'Performance')
+        self.explorer_dock = self.make_dock('Explorer', self.explorer_tabs, Qt.DockWidgetArea.LeftDockWidgetArea)
 
     def _build_inspector_dock(self):
         tabs = QTabWidget(); self.inspector_tabs = tabs
         self.inspector_controller = InspectorController(tabs, self.session, self.pipeline)
+        tabs.addTab(self.performance_panel.inspector, 'Performance')
+        self.performance_panel.bind_tabs(self.explorer_tabs, tabs)
         self._build_layers_tab(tabs)
         self._build_settings_tab(tabs)
         self.inspector_dock = self.make_dock('Inspector', tabs, Qt.DockWidgetArea.RightDockWidgetArea)
@@ -311,6 +318,7 @@ class MainWindow(QMainWindow):
 
     def _build_diagnostics_dock(self):
         self.diagnostics_panel = DiagnosticsPanel(self.session_log)
+        self.performance_panel.bind_timeline(self.diagnostics_panel.timeline)
         self.diagnostics_panel.overlay_changed.connect(self.redraw)
         self.diagnostics_dock = self.make_dock('Diagnostics', self.diagnostics_panel, Qt.DockWidgetArea.BottomDockWidgetArea)
 
@@ -807,11 +815,17 @@ class MainWindow(QMainWindow):
         self.diagnostics_panel.set_context(selection.snapshot, selection.selected)
         self.inspector_controller.refresh()
         self.model_controls.cell_status.setText(selection.cell_status)
-        if self.session.frame is None:
+        frame, result = self.session.frame, self.session.result
+        model_ids = (*self.pipeline.model_ids(), self.pipeline.numeric_id)
+        cells = tuple(value for _, value in selection.cell_results())
+        numerics = tuple(value for index in range(len(result.detections) if result is not None else 0)
+                         if (value := selection.current_numeric_result(
+                             index, frame.image if frame is not None else None, self.pipeline)) is not None)
+        self.performance_panel.set_context(result, cells, numerics, selection.dense_prediction, model_ids)
+        if frame is None:
             return
         self.diagnostics_panel.update_reports(
-            self.session.frame, self.session.result, selection.grid(), selection.cell_result,
-            selection.dense_prediction, (*self.pipeline.model_ids(), self.pipeline.numeric_id))
+            frame, result, selection.grid(), selection.cell_result, selection.dense_prediction, model_ids)
 
     def toggle_overlay(self):
         if self.overlay.isVisible():

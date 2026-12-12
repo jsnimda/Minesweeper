@@ -6,6 +6,7 @@ this entry point independent of the legacy crop-relative GlobalResult.
 """
 from dataclasses import dataclass
 from time import perf_counter
+from contextlib import nullcontext
 
 import numpy as np
 
@@ -100,6 +101,7 @@ def recognize_boundary_adaptive(
     acceptance_settings=BoundaryGeometrySettings(),
     reuse_preliminary=True,
     inference_policy=FULL_TILES,
+    trace=None,
 ) -> BoundaryAdaptiveResult:
     """Run the complete boundary-first geometry pipeline on one screenshot.
 
@@ -115,20 +117,24 @@ def recognize_boundary_adaptive(
     Acceptance requires reliable lattice and boundary consensus, not full
     spatial coverage. No dense occupancy fusion or coverage repair is run.
     No recursive search, alternative rectangles, or preliminary lattice fallback.
+    Optional trace(name, **metadata) returns a context manager for host spans.
+    It does not change synchronization or inference decisions.
     """
+    trace = trace if trace is not None else lambda *args, **kwargs: nullcontext()
     validate_inference_policy(inference_policy)
     if (not isinstance(search_settings, SearchSettings)
             or not isinstance(acceptance_settings, BoundaryGeometrySettings)
             or type(reuse_preliminary) is not bool):
         raise ValueError("invalid boundary recognition settings")
     start = perf_counter()
-    search = search_boundary_lattice(
-        image,
-        detection_box,
-        initial_padding,
-        predict,
-        search_settings,
-    )
+    with trace('Preliminary search'):
+        search = search_boundary_lattice(
+            image,
+            detection_box,
+            initial_padding,
+            predict,
+            search_settings,
+        )
     search_ms = (perf_counter() - start) * 1000
     if search.termination != "accepted" or search.lattice is None or search.selected_scale is None:
         return BoundaryAdaptiveResult(
@@ -140,13 +146,14 @@ def recognize_boundary_adaptive(
         )
 
     start = perf_counter()
-    plan = prepare_boundary_observations(
-        image,
-        detection_box,
-        scale=search.selected_scale,
-        tile_size=search_settings.input_size,
-        inference_policy=inference_policy,
-    )
+    with trace('Initial preparation'):
+        plan = prepare_boundary_observations(
+            image,
+            detection_box,
+            scale=search.selected_scale,
+            tile_size=search_settings.input_size,
+            inference_policy=inference_policy,
+        )
     preparation_ms = (perf_counter() - start) * 1000
     preliminary = search.selected_trial
     model_calls = reused = 0
@@ -178,24 +185,29 @@ def recognize_boundary_adaptive(
         return outputs
 
     start = perf_counter()
-    observations = search_boundaries(
-        image,
-        plan,
-        predict_final_batch,
-        scale=search.selected_scale,
-        reference_pitch=(search.lattice.pitch_x, search.lattice.pitch_y),
-    )
+    with trace('Final inference and boundary search'):
+        observations = search_boundaries(
+            image,
+            plan,
+            predict_final_batch,
+            scale=search.selected_scale,
+            reference_pitch=(search.lattice.pitch_x, search.lattice.pitch_y),
+        )
     observation_ms = (perf_counter() - start) * 1000
-    start = perf_counter()
-    lattice_evidence = estimate_compact_boundary_lattice(observations)
-    lattice = lattice_evidence.lattice
-    lattice_done = perf_counter()
-    consensus = reconstruct_boundary_consensus(observations, lattice)
-    candidate = _geometry(consensus.rectangle, lattice)
-    consensus_done = perf_counter()
-    validation = validate_boundary_geometry(consensus, settings=acceptance_settings)
-    validation_done = perf_counter()
-    global_ms = (validation_done - start) * 1000
+    with trace("Global decoding"):
+        start = perf_counter()
+        with trace('Global lattice'):
+            lattice_evidence = estimate_compact_boundary_lattice(observations)
+            lattice = lattice_evidence.lattice
+        lattice_done = perf_counter()
+        with trace('Boundary consensus and candidate geometry'):
+            consensus = reconstruct_boundary_consensus(observations, lattice)
+            candidate = _geometry(consensus.rectangle, lattice)
+        consensus_done = perf_counter()
+        with trace('Rectangle validation'):
+            validation = validate_boundary_geometry(consensus, settings=acceptance_settings)
+        validation_done = perf_counter()
+        global_ms = (validation_done - start) * 1000
     decoding_timings = {
         "lattice": (lattice_done - start) * 1000,
         "boundary_consensus": (consensus_done - lattice_done) * 1000,
