@@ -36,7 +36,7 @@ def test_preference_defaults_accept_cancel_and_restore(project, monkeypatch):
         assert DEFAULTS['auto_load_models'] is False
         assert window.preferences['auto_load_models'] is False
         calls = []
-        monkeypatch.setattr(window, 'load_all_models', lambda: calls.append(True))
+        monkeypatch.setattr(window.lifecycle_controller, 'load_all_models', lambda: calls.append(True))
         def accept(dialog):
             dialog.auto_load_models.setChecked(True)
             dialog.accept()
@@ -72,7 +72,7 @@ def test_preference_defaults_accept_cancel_and_restore(project, monkeypatch):
 def test_disabled_never_schedules_even_if_preference_changes(project, monkeypatch):
     window = ui.MainWindow()
     calls = []
-    monkeypatch.setattr(window, 'load_all_models', lambda: calls.append(True))
+    monkeypatch.setattr(window.lifecycle_controller, 'load_all_models', lambda: calls.append(True))
     try:
         window.preferences['auto_load_models'] = True
         window.show(); QApplication.processEvents()
@@ -86,7 +86,7 @@ def test_enabled_is_deferred_until_show_and_runs_once(project, monkeypatch):
     set_settings(project, {'preferences/auto_load_models': True})
     window = ui.MainWindow()
     calls = []
-    monkeypatch.setattr(window, 'load_all_models', lambda: calls.append(window.isVisible()))
+    monkeypatch.setattr(window.lifecycle_controller, 'load_all_models', lambda: calls.append(window.isVisible()))
     try:
         QApplication.processEvents()
         assert calls == []
@@ -106,7 +106,7 @@ def test_no_configured_checkpoints_skips_startup_operation(project, monkeypatch)
     set_settings(project, values)
     window = ui.MainWindow()
     calls = []
-    monkeypatch.setattr(window, 'load_all_models', lambda: calls.append(True))
+    monkeypatch.setattr(window.lifecycle_controller, 'load_all_models', lambda: calls.append(True))
     try:
         window.show(); QApplication.processEvents()
         assert calls == []
@@ -128,7 +128,7 @@ def test_restored_modified_profile_uses_working_configuration(project, monkeypat
         close(first)
     window = ui.MainWindow()
     calls = []
-    monkeypatch.setattr(window, 'load_all_models', lambda: calls.append((window.configuration_controller.model_configuration(), window.configuration_controller.profile_is_modified())))
+    monkeypatch.setattr(window.lifecycle_controller, 'load_all_models', lambda: calls.append((window.configuration_controller.model_configuration(), window.configuration_controller.profile_is_modified())))
     try:
         window.show(); QApplication.processEvents()
         assert len(calls) == 1
@@ -146,7 +146,7 @@ def test_pending_startup_skips_busy_or_closed_window(project, monkeypatch, block
     set_settings(project, {'preferences/auto_load_models': True})
     window = ui.MainWindow()
     calls = []
-    monkeypatch.setattr(window, 'load_all_models', lambda: calls.append(True))
+    monkeypatch.setattr(window.lifecycle_controller, 'load_all_models', lambda: calls.append(True))
     try:
         window.show()
         if blocked == 'worker': window.worker = object()
@@ -203,7 +203,7 @@ def test_startup_runs_existing_worker_and_isolates_failures(project, monkeypatch
         QApplication.processEvents()
         assert loaded == [str(project / 'ok.pt')]
         assert window.pipeline.yolo_id == 1 and window.pipeline.phase is None
-        assert 'phase' in window._model_failures
+        assert 'phase' in window.lifecycle_controller.failures
         assert 'yolo: loaded' in window.session_log.text()
         assert 'phase: failed' in window.session_log.text()
     finally:

@@ -202,12 +202,12 @@ def test_bulk_availability_change_invalidation_and_status(tmp_path, monkeypatch)
             pipeline.unload_phase()
             raise RuntimeError('recovery failed')
         monkeypatch.setattr(prep, 'warm_model', fail)
-        window.load_all_models()
+        window.lifecycle_controller.load_all_models()
         assert cleared == ['dense', 'cell']
         assert window.pipeline.phase is None
-        assert '1 warm-up failed' in window._preparation_status
-        assert '3 unconfigured' in window._preparation_status
-        assert len(window._preparation_status) < 100
+        assert '1 warm-up failed' in window.lifecycle_controller.preparation_summary
+        assert '3 unconfigured' in window.lifecycle_controller.preparation_summary
+        assert len(window.lifecycle_controller.preparation_summary) < 100
         assert 'model unavailable' in window.session_log.text()
     finally:
         window.worker = None
@@ -237,10 +237,10 @@ def test_failed_warm_preserves_unchanged_results_and_panel_status(tmp_path, monk
         monkeypatch.setattr(window, 'start_worker', lambda action, done, **kw: (
             setattr(window, 'worker', SimpleNamespace(progress=SimpleNamespace(emit=lambda *args: None))),
             done(action()), setattr(window, 'worker', None)))
-        window.load_all_models()
+        window.lifecycle_controller.load_all_models()
         assert window.recognition.numeric_results[0] is sentinel
         assert 'Preparation: Failed' in window.model_controls.loaded.text()
-        assert 'warm-up failed' in window._preparation_status
+        assert 'warm-up failed' in window.lifecycle_controller.preparation_summary
         window.model_controls.imgsz.setValue(640)
         assert 'Preparation: Loaded, not prepared' in window.model_controls.loaded.text()
         assert 'yolo' not in window.pipeline._preparation_failures
@@ -273,11 +273,11 @@ def test_individual_loading_warm_preference(tmp_path, monkeypatch):
             setattr(window, 'worker', SimpleNamespace(progress=SimpleNamespace(emit=lambda *args: None))),
             done(action()), setattr(window, 'worker', None)))
         window.preferences['warm_up_models'] = False
-        window.model_action('yolo', True)
-        assert calls == [] and 'warm-up disabled' in window._preparation_status
+        window.lifecycle_controller.model_action('yolo', True)
+        assert calls == [] and 'warm-up disabled' in window.lifecycle_controller.preparation_summary
         window.preferences['warm_up_models'] = True
-        window.model_action('yolo', True)
-        assert calls == ['warm'] and '1/1 model(s) prepared' in window._preparation_status
+        window.lifecycle_controller.model_action('yolo', True)
+        assert calls == ['warm'] and '1/1 model(s) prepared' in window.lifecycle_controller.preparation_summary
         assert 'Prepared for representative inputs' in window.model_controls.loaded.text()
     finally:
         window.worker = None
@@ -415,7 +415,7 @@ def test_device_resolution_failure_retained_until_relevant_settings_change(tmp_p
         monkeypatch.setattr(window, 'start_worker', lambda action, done, **kw: (
             setattr(window, 'worker', SimpleNamespace(progress=SimpleNamespace(emit=lambda *args: None))),
             done(action()), setattr(window, 'worker', None)))
-        window.load_all_models()
+        window.lifecycle_controller.load_all_models()
         failure = window.pipeline._preparation_failures['yolo']
         assert failure.signature is None and 'cuda unavailable' in failure.error
         assert 'Preparation: Failed — RuntimeError: cuda unavailable' in window.model_controls.loaded.text()

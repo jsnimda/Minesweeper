@@ -1,3 +1,4 @@
+from conftest import lifecycle_for_test_window
 """Cell recognition uses native image evidence and current accepted geometry."""
 from types import SimpleNamespace
 
@@ -201,16 +202,16 @@ def test_model_load_failure_preserves_cells_success_and_unload_clear_them():
         raise ValueError('bad checkpoint')
     pipeline.load_cell = fail
     with pytest.raises(ValueError, match='bad checkpoint'):
-        MainWindow.model_action(window, 'cell', True)
+        lifecycle_for_test_window(window).model_action( 'cell', True)
     assert selection.cell_result is marker and pipeline.cell is previous_model
     def replace(path, device):
         pipeline.cell = object()
         pipeline.cell_identity = SimpleNamespace(sha256='digest', fingerprint_status='available')
         pipeline.cell_id += 1
     pipeline.load_cell = replace
-    MainWindow.model_action(window, 'cell', True)
+    lifecycle_for_test_window(window).model_action( 'cell', True)
     assert selection.cell_result is None and pipeline.cell is not previous_model
     selection.cell_result = marker
-    MainWindow.model_action(window, 'cell', False)
+    lifecycle_for_test_window(window).model_action( 'cell', False)
     assert selection.cell_result is None and pipeline.cell is None
     assert selection.snapshot.result is result and result.grids[0] is grid

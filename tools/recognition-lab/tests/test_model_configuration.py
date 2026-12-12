@@ -112,14 +112,14 @@ def test_bulk_ui_preserves_configuration_and_invalidates_only_replaced_models(mo
     monkeypatch.setattr(window, 'start_worker', start)
     try:
         window.recognition.numeric_results[0] = object()
-        window.load_all_models()
+        window.lifecycle_controller.load_all_models()
         assert len(calls) == 1 and not window.recognition.numeric_results
         assert 'Configured checkpoint loaded' in window.model_controls.loaded.text()
         window.recognition.numeric_results[0] = object()
-        window.load_all_models()
+        window.lifecycle_controller.load_all_models()
         assert len(calls) == 1 and window.recognition.numeric_results
         window.recognition.replace(RecognitionResult([Detection('grid', .9, (0, 0, 10, 10))]))
-        window.unload_all_models()
+        window.lifecycle_controller.unload_all_models()
         assert window.pipeline.yolo is None and not window.recognition.numeric_results
         assert window.result is None
         assert window.model_controls.yolo_path.text() == str(path)
@@ -146,7 +146,7 @@ def test_bulk_uses_worker_and_disables_conflicting_operations(monkeypatch, tmp_p
         window.pipeline.yolo_identity = ModelIdentity(digest, status)
     monkeypatch.setattr(window.pipeline, 'load_yolo', load)
     try:
-        window.load_all_models()
+        window.lifecycle_controller.load_all_models()
         assert window.worker is not None
         assert not window.actions['load_yolo'].isEnabled()
         assert not window.actions['load_all_models'].isEnabled()
@@ -182,23 +182,23 @@ def test_failure_status_tracks_configuration_and_unload(monkeypatch, tmp_path):
             window.worker = None
     monkeypatch.setattr(window, 'start_worker', start)
     try:
-        window.load_all_models()
+        window.lifecycle_controller.load_all_models()
         assert window.pipeline.yolo is previous
         assert 'Loading failed:' in window.model_controls.loaded.text()
         log = window.session_log.text()
         assert 'yolo: failed' in log
         window.model_controls.conf.setValue(.5)
         window.model_controls.device.setCurrentText('cpu')
-        assert 'yolo' in window._model_failures
+        assert 'yolo' in window.lifecycle_controller.failures
         window.model_controls.yolo_path.setText('another.pt')
-        assert 'yolo' not in window._model_failures
+        assert 'yolo' not in window.lifecycle_controller.failures
         assert 'Configuration changed since loading' in window.model_controls.loaded.text()
         assert window.pipeline.yolo is previous
         assert log in window.session_log.text()
-        window._model_failures.update(yolo='failure', phase='other failure')
-        window.model_action('yolo', False)
-        assert 'yolo' not in window._model_failures
-        assert window._model_failures['phase'] == 'other failure'
+        window.lifecycle_controller.failures.update(yolo='failure', phase='other failure')
+        window.lifecycle_controller.model_action('yolo', False)
+        assert 'yolo' not in window.lifecycle_controller.failures
+        assert window.lifecycle_controller.failures['phase'] == 'other failure'
         assert log in window.session_log.text()
     finally:
         window.close(); app.processEvents()
@@ -209,15 +209,15 @@ def test_failure_status_clears_only_for_relevant_changes(monkeypatch, tmp_path):
     monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path)
     window = ui.MainWindow()
     try:
-        window._model_failures.update({key: key + ' failure' for key in ('yolo', 'phase', 'cell', 'numeric')})
+        window.lifecycle_controller.failures.update({key: key + ' failure' for key in ('yolo', 'phase', 'cell', 'numeric')})
         window.model_controls.padding.setValue(3)
-        assert set(window._model_failures) == {'yolo', 'phase', 'cell', 'numeric'}
+        assert set(window.lifecycle_controller.failures) == {'yolo', 'phase', 'cell', 'numeric'}
         window.model_controls.cell_path.setText('other.pt')
-        assert set(window._model_failures) == {'yolo', 'phase', 'numeric'}
+        assert set(window.lifecycle_controller.failures) == {'yolo', 'phase', 'numeric'}
         window.model_controls.device.setCurrentText('cpu')
-        assert set(window._model_failures) == {'yolo', 'phase'}
+        assert set(window.lifecycle_controller.failures) == {'yolo', 'phase'}
         window.model_controls.phase_path.setText('other-phase.pt')
-        assert set(window._model_failures) == {'yolo'}
+        assert set(window.lifecycle_controller.failures) == {'yolo'}
     finally:
         window.close(); app.processEvents()
 

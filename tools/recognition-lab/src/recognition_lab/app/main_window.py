@@ -28,7 +28,8 @@ from ..viewer.rendering import draw, draw_selection, draw_boundary_diagnostics, 
 from ..viewer.image_viewer import ImageViewer
 from .preferences import DEFAULTS, PreferencesDialog
 from ..models.controls import ModelControls
-from ..models.configuration import MODEL_KEYS, checkpoint_path, load_configured, summary
+from ..models.configuration import MODEL_KEYS
+from ..models.lifecycle_controller import ModelLifecycleController
 from ..models.configuration_controller import ModelConfigurationController
 from .appearance import apply_appearance
 from .icons import icon
@@ -82,7 +83,6 @@ class MainWindow(QMainWindow):
         self.generation = 0; self.worker = None; self.folder_files = []; self.capture_in_progress = False
         self.next_job = 0; self.operation = None; self.session_log = SessionLog()
         self._dense_request = None
-        self._model_failures = {}
 
     def _initialize_settings(self):
         settings_dir = PROJECT_ROOT / '.local'
@@ -142,16 +142,16 @@ class MainWindow(QMainWindow):
             ('fit', 'Fit to window', self.canvas.fit),
             ('actual', 'Actual size', self.actual_size),
             ('mouse', 'Inspect mouse position', self.mouse_position),
-            ('load_yolo', 'Load YOLO', lambda: self.model_action('yolo', True)),
-            ('unload_yolo', 'Unload YOLO', lambda: self.model_action('yolo', False)),
-            ('load_phase', 'Load PhaseGridUNet', lambda: self.model_action('phase', True)),
-            ('unload_phase', 'Unload PhaseGridUNet', lambda: self.model_action('phase', False)),
-            ('load_cell', 'Load cell model', lambda: self.model_action('cell', True)),
-            ('unload_cell', 'Unload cell model', lambda: self.model_action('cell', False)),
-            ('load_numeric', 'Load numeric model', lambda: self.model_action('numeric', True)),
-            ('unload_numeric', 'Unload numeric model', lambda: self.model_action('numeric', False)),
-            ('load_all_models', 'Load All Models', self.load_all_models),
-            ('unload_all_models', 'Unload All Models', self.unload_all_models),
+            ('load_yolo', 'Load YOLO', lambda: self.lifecycle_controller.model_action('yolo', True)),
+            ('unload_yolo', 'Unload YOLO', lambda: self.lifecycle_controller.model_action('yolo', False)),
+            ('load_phase', 'Load PhaseGridUNet', lambda: self.lifecycle_controller.model_action('phase', True)),
+            ('unload_phase', 'Unload PhaseGridUNet', lambda: self.lifecycle_controller.model_action('phase', False)),
+            ('load_cell', 'Load cell model', lambda: self.lifecycle_controller.model_action('cell', True)),
+            ('unload_cell', 'Unload cell model', lambda: self.lifecycle_controller.model_action('cell', False)),
+            ('load_numeric', 'Load numeric model', lambda: self.lifecycle_controller.model_action('numeric', True)),
+            ('unload_numeric', 'Unload numeric model', lambda: self.lifecycle_controller.model_action('numeric', False)),
+            ('load_all_models', 'Load All Models', lambda: self.lifecycle_controller.load_all_models()),
+            ('unload_all_models', 'Unload All Models', lambda: self.lifecycle_controller.unload_all_models()),
             ('profile_save', 'Save Profile', lambda: self.configuration_controller.save_profile()),
             ('profile_new', 'Save as New Profile…', lambda: self.configuration_controller.new_profile()),
             ('profile_rename', 'Rename Profile…', lambda: self.configuration_controller.rename_profile()),
@@ -375,9 +375,16 @@ class MainWindow(QMainWindow):
         self.configuration_controller = ModelConfigurationController(
             self.model_controls, self.app_settings, PROJECT_ROOT, self.actions, self,
             lambda: self.worker is None and not self.capture_in_progress,
-            self._checkpoint_configuration_changed, self.clear_device_model_failures,
+            lambda key: self.lifecycle_controller.checkpoint_changed(key),
+            lambda *args: self.lifecycle_controller.device_changed(*args),
             lambda device: self.device_status.setText(f'Device setting: {device}'),
             self.pending_settings_changed, self.statusBar().showMessage)
+        self.lifecycle_controller = ModelLifecycleController(
+            self.model_controls, self.configuration_controller, self.pipeline, PROJECT_ROOT, self.actions,
+            self.settings, lambda: self.preferences['warm_up_models'], lambda: self.worker is None,
+            lambda: self.worker is None and not self.capture_in_progress, self._start_model_operation,
+            lambda: self.next_job, self.apply_model_change, self._model_unloaded, self._models_unloaded,
+            self.log_event, self.update_action_states)
         self.refresh_monitors()
         self.apply_preferences()
         self.restore_workspace()
@@ -390,7 +397,7 @@ class MainWindow(QMainWindow):
     def _refresh_initial_ui(self):
         self.update_empty_states()
         self.update_action_states()
-        self.update_loaded()
+        self.lifecycle_controller.update_loaded()
         self.update_inspector()
         self.redraw()
         QApplication.instance().paletteChanged.connect(self.update_action_icons)
@@ -719,28 +726,14 @@ class MainWindow(QMainWindow):
         for key in ('fit', 'actual', 'grid'): self.actions[key].setEnabled(image)
         for widget in (self.zoom_out, self.zoom_in, self.zoom_selector): widget.setEnabled(image)
         self.sampling_action.setEnabled(image); self.toolbar_pixel_grid.setEnabled(image)
-        for key in ('load_yolo', 'load_phase', 'load_cell', 'load_numeric'): self.actions[key].setEnabled(not busy and not capturing)
-        self.actions['unload_yolo'].setEnabled(not busy and not capturing and self.pipeline.yolo is not None)
-        self.actions['unload_phase'].setEnabled(not busy and not capturing and self.pipeline.phase is not None)
-        self.actions['unload_cell'].setEnabled(not busy and not capturing and self.pipeline.cell is not None)
-        self.actions['unload_numeric'].setEnabled(not busy and not capturing and self.pipeline.numeric is not None)
-        self.actions['load_all_models'].setEnabled(idle and any(self.configuration_controller.configured_path(key) is not None for key in MODEL_KEYS))
-        self.actions['unload_all_models'].setEnabled(idle and any(getattr(self.pipeline, key) is not None for key in MODEL_KEYS))
+        self.lifecycle_controller.update_action_availability(idle)
         self.actions['exit_focus'].setEnabled(self.focus_state is not None)
         if hasattr(self, 'configuration_controller') and hasattr(self.configuration_controller, 'profiles'): self.configuration_controller.update_profile_actions()
 
     def pending_settings_changed(self, *args):
         if hasattr(self, 'configuration_controller') and hasattr(self.configuration_controller, 'profiles'): self.configuration_controller.update_profile_actions()
-        self.update_loaded()
+        self.lifecycle_controller.update_loaded()
         self.update_action_states()
-
-    def _checkpoint_configuration_changed(self, key):
-        self._model_failures.pop(key, None)
-        self.pipeline._preparation_failures.pop(key, None)
-
-    def clear_device_model_failures(self, *args):
-        for key in ('cell', 'numeric'):
-            self._model_failures.pop(key, None)
 
     def update_settings_status(self, settings):
         result = self.result
@@ -1020,11 +1013,12 @@ class MainWindow(QMainWindow):
         return Settings(self.model_controls.device.currentText(), self.model_controls.imgsz.value(), self.model_controls.conf.value(), self.model_controls.padding.value(), self.model_controls.batch_size.value())
     def start_worker(self, fn, done, guard_generation=True, operation='recognition'):
         if self.worker is not None: return
+        self.lifecycle_controller.consume_preparation_summary()
         self.next_job += 1
         self.operation = (self.next_job, operation, guard_generation, done)
         self.statusBar().showMessage('Processing…'); self.worker = Worker(fn, self.generation, self.next_job)
         self.log_event('info', operation, 'Started', self.next_job)
-        self.set_model_controls_enabled(False)
+        self.model_controls.set_enabled(False)
         self.update_action_states()
         self.worker.succeeded.connect(self.worker_succeeded)
         self.worker.failed.connect(self.worker_failed)
@@ -1071,8 +1065,7 @@ class MainWindow(QMainWindow):
             self.recognition.cell_status = f'Cell recognition failed: {error}'
             self.show_diagnostics(); self.redraw()
         if ' model ' in label:
-            self._model_failures[label.split()[0]] = error
-            self.update_loaded()
+            self.lifecycle_controller.record_failure(label.split()[0], error)
         QMessageBox.warning(self, f'{label} failed', error)
     @Slot()
     def worker_finished(self):
@@ -1081,48 +1074,10 @@ class MainWindow(QMainWindow):
         self.operation = None
         self._dense_request = None
         self._numeric_failure_handler = None
-        self.set_model_controls_enabled(True)
+        self.model_controls.set_enabled(True)
         self.update_action_states()
-        if not getattr(self, '_preparation_status', None):
-            self.statusBar().showMessage('Ready')
-        else:
-            self.statusBar().showMessage(self._preparation_status)
-            self._preparation_status = None
-    def set_model_controls_enabled(self, enabled):
-        self.model_controls.set_enabled(enabled)
-    def model_action(self, key, load):
-        if self.worker is not None: return
-        if not load:
-            getattr(self.pipeline, 'unload_'+key)()
-            getattr(self.pipeline, '_prepared_models', {}).pop(key, None)
-            if hasattr(self, '_model_failures'): self._model_failures.pop(key, None)
-            if key == 'phase': self.recognition.clear_dense()
-            if key in ('numeric', 'yolo'): self.recognition.clear_numeric()
-            if key != 'numeric': self.invalidate_cells()
-            else: self.show_diagnostics(); self.redraw()
-            self.log_event('info', f'{key} model', 'Unloaded'); self.update_loaded(); return
-        path = str(checkpoint_path(self.model_controls.checkpoint_field(key).text(), PROJECT_ROOT) or '')
-        device = self.model_controls.device.currentText()
-        settings = self.settings() if hasattr(self, 'settings') else Settings(device=device)
-        warm_up = getattr(self, 'preferences', {}).get('warm_up_models', False)
-        outcomes = []
-        def action():
-            progress = self.worker.progress.emit if self.worker is not None else lambda *args: None
-            outcomes.extend(load_configured(self.pipeline, [(key, Path(path), device)], progress,
-                                            settings=settings, warm_up=warm_up, force=True, raise_load=True))
-        verb = 'replacement' if getattr(self.pipeline, key) is not None else 'load'
-        def loaded(_):
-            outcome = outcomes[0]
-            if hasattr(self, '_model_failures'): self._model_failures.pop(key, None)
-            MainWindow.apply_model_change(self, outcome)
-            self.update_loaded()
-            identity = getattr(self.pipeline, key + '_identity')
-            self.log_event('info', f'{key} model {verb}', f'Checkpoint {path}; SHA-256 {identity.sha256 or identity.fingerprint_status if identity else "unavailable"}', self.next_job)
-            self._preparation_status = summary(outcomes)
-            self.log_event('warning' if outcome.preparation == 'failed' else 'info',
-                           f'{key} model {verb}', f'{key}: {outcome.load}; {outcome.detail}', self.next_job)
-        self.start_worker(action, loaded, guard_generation=False, operation=f'{key} model {verb}')
-
+        preparation_summary = self.lifecycle_controller.consume_preparation_summary()
+        self.statusBar().showMessage(preparation_summary or 'Ready')
     def apply_model_change(self, outcome):
         if not outcome.changed: return
         key = outcome.key
@@ -1131,105 +1086,25 @@ class MainWindow(QMainWindow):
         if key != 'numeric': self.invalidate_cells()
         else: self.show_diagnostics(); self.redraw()
 
+    def _model_unloaded(self, key):
+        if key == 'phase': self.recognition.clear_dense()
+        if key in ('numeric', 'yolo'): self.recognition.clear_numeric()
+        if key != 'numeric': self.invalidate_cells()
+        else: self.show_diagnostics(); self.redraw()
+
+    def _models_unloaded(self):
+        self.recognition.replace(None)
+        self.rebuild_result_tree(); self.show_diagnostics(); self.redraw()
+        self.update_empty_states(); self.update_action_states()
+
     @Slot(str, str)
     def model_load_progress(self, key, message):
         self.statusBar().showMessage(f'{key}: {message}')
         self.log_event('info', 'load all models', f'{key}: {message}', self.next_job)
 
-    def load_all_models(self):
-        if self.worker is not None or self.capture_in_progress: return
-        device = self.model_controls.device.currentText()
-        configurations = [(key, self.configuration_controller.configured_path(key), device) for key in MODEL_KEYS]
-        if not any(path is not None for _, path, _ in configurations): return
-        settings = self.settings()
-        warm_up = self.preferences['warm_up_models']
-        def action():
-            return load_configured(self.pipeline, configurations, self.worker.progress.emit, settings=settings, warm_up=warm_up)
-        def completed(outcomes):
-            for outcome in outcomes:
-                key = outcome.key
-                if outcome.load == 'failed':
-                    self._model_failures[key] = outcome.error
-                else:
-                    self._model_failures.pop(key, None)
-                self.apply_model_change(outcome)
-                self.log_event('error' if outcome.load == 'failed' or outcome.preparation == 'failed' else 'info',
-                               'load all models', f'{key}: {outcome.load}' + (f' — {outcome.detail}' if outcome.detail else ''), self.next_job)
-            unconfigured = sum(path is None for _, path, _ in configurations)
-            self._preparation_status = summary(outcomes, unconfigured)
-            self.log_event('info', 'load all models', self._preparation_status, self.next_job)
-            self.update_loaded()
-        self.start_worker(action, completed, guard_generation=False, operation='load all models')
+    def _start_model_operation(self, fn, done, **kwargs):
+        self.start_worker(lambda: fn(self.worker.progress.emit), done, **kwargs)
 
-    def unload_all_models(self):
-        if self.worker is not None or self.capture_in_progress: return
-        had_models = any(getattr(self.pipeline, key) is not None for key in MODEL_KEYS)
-        for key in MODEL_KEYS:
-            if getattr(self.pipeline, key) is not None:
-                self.model_action(key, False)
-        if had_models:
-            self.recognition.replace(None)
-            self.rebuild_result_tree(); self.show_diagnostics(); self.redraw()
-            self.update_empty_states(); self.update_action_states()
-    def model_preparation_status(self, key):
-        from ..models.preparation import preparation_key, preparation_request_key, still_on_device
-        prepared = self.pipeline._prepared_models.get(key)
-        failures = self.pipeline._preparation_failures
-        try:
-            signature = preparation_key(self.pipeline, key, self.settings())
-        except Exception:
-            signature = None
-        failure = failures.get(key)
-        request = preparation_request_key(self.pipeline, key, self.settings())
-        if failure and (failure.request != request or
-                        failure.signature is not None and failure.signature != signature):
-            failures.pop(key, None)
-            failure = None
-        if failure: return 'Failed — ' + failure.error
-        if prepared is None: return 'Loaded, not prepared'
-        if signature != prepared: return 'Outdated'
-        try:
-            if not still_on_device(self.pipeline, key, self.settings()): return 'Outdated'
-        except Exception:
-            return 'Outdated'
-        return 'Prepared for representative inputs'
-
-    def update_loaded(self):
-        def describe(label, key):
-            path = getattr(self.pipeline, key + '_path')
-            identity = getattr(self.pipeline, key + '_identity')
-            configured = self.configuration_controller.configured_path(key)
-            failure = self._model_failures.get(key)
-            changed = path is not None and (configured != path or
-                (key in ('cell', 'numeric') and getattr(self.pipeline, key + '_requested_device', None) != self.model_controls.device.currentText()))
-            status = ('Loading failed: ' + failure if failure else 'No checkpoint configured' if configured is None else
-                      'Configured, not loaded' if path is None else 'Configuration changed since loading' if changed else 'Configured checkpoint loaded')
-            if path is None:
-                if key in self.pipeline._preparation_failures:
-                    preparation = self.model_preparation_status(key)
-                    if preparation.startswith('Failed'): status += f'\nPreparation: {preparation}; model unavailable'
-                return f'{label}: {status}'
-            preparation = self.model_preparation_status(key)
-            status += f'\nPreparation: {preparation}'
-            if identity is None: return f'{label}: {status}\nLoaded: {path}\nSHA-256: unavailable'
-            return (f'{label}: {status}\nLoaded: {path}\nLoad ID: {getattr(self.pipeline, key + "_id")}\n'
-                    f'SHA-256: {identity.sha256 or identity.fingerprint_status}\n'
-                    f'Architecture: {identity.architecture or "unavailable"}; parameters: {identity.parameters if identity.parameters is not None else "unavailable"}')
-        cell = describe('Cell recognition', 'cell')
-        if self.pipeline.cell is not None:
-            loaded = self.pipeline.cell
-            cell += (f'\nCheckpoint architecture: {loaded.spec.architecture}; '
-                     f'device: {next(loaded.model.parameters()).device}; '
-                     f'epoch: {loaded.metadata.get("epoch", "unavailable")}; '
-                     f'extraction: {loaded.metadata.get("extraction_implementation", "unavailable")}')
-        numeric = describe('Numeric recognition', 'numeric')
-        if self.pipeline.numeric is not None:
-            loaded = self.pipeline.numeric
-            numeric += (f'\nCheckpoint architecture: {loaded.metadata.get("architecture", "unavailable")}; '
-                        f'device: {next(loaded.model.parameters()).device}; '
-                        f'epoch: {loaded.metadata.get("epoch", "unavailable")}')
-        self.model_controls.loaded.setText(describe('YOLO', 'yolo') + '\n\n' + describe('PhaseGridUNet', 'phase') + '\n\n' + cell + '\n\n' + numeric)
-        self.update_action_states()
     def run(self, mode):
         if self.worker is not None: return
         if self.frame is None: QMessageBox.warning(self,'Recognition','Open or capture an image first'); return
@@ -1617,7 +1492,7 @@ class MainWindow(QMainWindow):
         if self._closing or not self.isVisible() or self.worker is not None or self.capture_in_progress:
             return
         if any(self.configuration_controller.configured_path(key) is not None for key in MODEL_KEYS):
-            self.load_all_models()
+            self.lifecycle_controller.load_all_models()
 
     def closeEvent(self, event):
         self._closing = True

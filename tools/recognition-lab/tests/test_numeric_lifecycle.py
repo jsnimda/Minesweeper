@@ -1,3 +1,4 @@
+from conftest import lifecycle_for_test_window
 from types import SimpleNamespace
 
 import pytest
@@ -137,16 +138,16 @@ def test_model_controls_preserve_unrelated_state_and_invalidate_numeric(tmp_path
     window.update_loaded = lambda: None
     window.invalidate_cells = lambda: pytest.fail('numeric model operation cleared cells')
     window.start_worker = lambda fn, done, **kwargs: (fn(), done(None))
-    MainWindow.model_action(window, 'numeric', True)
+    lifecycle_for_test_window(window).model_action( 'numeric', True)
     assert not state.numeric_results and state.cell_result is cell and state.snapshot is snapshot
     current = window.pipeline.numeric, window.pipeline.numeric_id
     state.numeric_results[0] = object()
     path.write_bytes(b'bad checkpoint')
     with pytest.raises(Exception):
-        MainWindow.model_action(window, 'numeric', True)
+        lifecycle_for_test_window(window).model_action( 'numeric', True)
     assert (window.pipeline.numeric, window.pipeline.numeric_id) == current
     assert 0 in state.numeric_results and state.cell_result is cell
-    MainWindow.model_action(window, 'numeric', False)
+    lifecycle_for_test_window(window).model_action( 'numeric', False)
     assert window.pipeline.numeric is None and not state.numeric_results
     assert state.cell_result is cell and state.snapshot is snapshot
 
@@ -169,6 +170,6 @@ def test_detection_model_changes_invalidate_numeric_results():
     state.numeric_results[0] = value(window, 0)
     window.invalidate_cells = lambda: None
     window.update_loaded = lambda: None
-    MainWindow.model_action(window, 'yolo', False)
+    lifecycle_for_test_window(window).model_action( 'yolo', False)
     assert not state.numeric_results
     assert state.snapshot is not None

@@ -195,6 +195,8 @@ def test_run_all_action_enabled_without_cell_model():
         file_list=Widget(), zoom_out=Widget(), zoom_in=Widget(), zoom_selector=Widget(),
         sampling_action=Widget(), toolbar_pixel_grid=Widget(), focus_state=None)
     window.configuration_controller = SimpleNamespace(configured_path=lambda key: None)
+    from recognition_lab.models.lifecycle_controller import ModelLifecycleController
+    window.lifecycle_controller = SimpleNamespace(update_action_availability=lambda idle: ModelLifecycleController.update_action_availability(SimpleNamespace(actions=actions, pipeline=pipeline, configuration_controller=window.configuration_controller), idle))
     MainWindow.update_action_states(window)
     assert actions['all'].enabled and not actions['cells'].enabled
     assert not actions['dense'].enabled

@@ -92,7 +92,7 @@ def test_switch_modified_profile_to_unnamed_preserves_work_and_saved_snapshot(wi
     window.pipeline.yolo_identity = ModelIdentity('fingerprint', 'available')
     result = RecognitionResult([Detection('grid', .9, (0, 0, 10, 10))])
     window.recognition.replace(result)
-    window._model_failures['yolo'] = 'Previous failure'
+    window.lifecycle_controller.failures['yolo'] = 'Previous failure'
     monkeypatch.setattr(window.configuration_controller, 'confirm_profile_switch', lambda *args: pytest.fail('Unexpected confirmation'))
 
     select(window, '')
@@ -103,7 +103,7 @@ def test_switch_modified_profile_to_unnamed_preserves_work_and_saved_snapshot(wi
     assert window.configuration_controller.model_configuration() == working
     assert window.configuration_controller.profiles.profiles[ident]['config'] == saved
     assert window.pipeline.yolo is model and window.pipeline.yolo_id == 42
-    assert window.result is result and window._model_failures['yolo'] == 'Previous failure'
+    assert window.result is result and window.lifecycle_controller.failures['yolo'] == 'Previous failure'
     settings = QSettings(window.app_settings.fileName(), QSettings.Format.IniFormat)
     assert settings.value('model_profiles/selected', type=str) == ''
     assert ModelProfiles(settings).profiles[ident]['config'] == saved
