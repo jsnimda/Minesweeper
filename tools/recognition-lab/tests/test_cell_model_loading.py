@@ -142,8 +142,9 @@ def test_model_control_uses_captured_device_and_preserves_result(tmp_path):
         assert kwargs['guard_generation'] is False
         action()
         callback(None)
-    window = SimpleNamespace(worker=None, pipeline=pipeline, yolo_path=text(''), phase_path=text(''),
-                             cell_path=text(str(path)), device=SimpleNamespace(currentText=lambda: 'cpu'),
+    window = SimpleNamespace(worker=None, pipeline=pipeline,
+                             model_controls=SimpleNamespace(checkpoint_field=lambda key: text(str(path)),
+                                                            device=SimpleNamespace(currentText=lambda: 'cpu')),
                              result=result, next_job=1, start_worker=start,
                              invalidate_cells=lambda: None,
                              update_loaded=lambda: events.append('updated'), log_event=lambda *args: events.append(args))

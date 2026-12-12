@@ -119,8 +119,8 @@ def test_restored_modified_profile_uses_working_configuration(project, monkeypat
     try:
         ident = first.model_profiles.create('Saved', first.model_configuration())
         first.model_profiles.select(ident)
-        first.imgsz.setValue(640)
-        first.yolo_path.setText('models/working.pt')
+        first.model_controls.imgsz.setValue(640)
+        first.model_controls.yolo_path.setText('models/working.pt')
         first.app_settings.setValue('preferences/auto_load_models', True)
         first.app_settings.sync()
         saved = dict(first.model_profiles.profiles[ident]['config'])

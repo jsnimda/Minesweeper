@@ -185,8 +185,8 @@ def test_bulk_availability_change_invalidation_and_status(tmp_path, monkeypatch)
     window = ui.MainWindow()
     try:
         for key in ('yolo', 'cell', 'numeric'):
-            getattr(window, key + '_path').clear()
-        window.phase_path.setText(str(path))
+            window.model_controls.checkpoint_field(key).clear()
+        window.model_controls.phase_path.setText(str(path))
         digest, _, status = fingerprint_before_load(path)
         window.pipeline.phase = object()
         window.pipeline.phase_path = path
@@ -223,8 +223,8 @@ def test_failed_warm_preserves_unchanged_results_and_panel_status(tmp_path, monk
     path = tmp_path / 'yolo.pt'; path.write_bytes(b'checkpoint')
     window = ui.MainWindow()
     try:
-        for key in ('phase', 'cell', 'numeric'): getattr(window, key + '_path').clear()
-        window.yolo_path.setText(str(path))
+        for key in ('phase', 'cell', 'numeric'): window.model_controls.checkpoint_field(key).clear()
+        window.model_controls.yolo_path.setText(str(path))
         digest, _, status = fingerprint_before_load(path)
         window.pipeline.yolo = object()
         window.pipeline.yolo_path = path
@@ -239,10 +239,10 @@ def test_failed_warm_preserves_unchanged_results_and_panel_status(tmp_path, monk
             done(action()), setattr(window, 'worker', None)))
         window.load_all_models()
         assert window.recognition.numeric_results[0] is sentinel
-        assert 'Preparation: Failed' in window.loaded.text()
+        assert 'Preparation: Failed' in window.model_controls.loaded.text()
         assert 'warm-up failed' in window._preparation_status
-        window.imgsz.setValue(640)
-        assert 'Preparation: Loaded, not prepared' in window.loaded.text()
+        window.model_controls.imgsz.setValue(640)
+        assert 'Preparation: Loaded, not prepared' in window.model_controls.loaded.text()
         assert 'yolo' not in window.pipeline._preparation_failures
         assert 'fixture failure' in window.session_log.text()
     finally:
@@ -259,7 +259,7 @@ def test_individual_loading_warm_preference(tmp_path, monkeypatch):
     path = tmp_path / 'yolo.pt'; path.write_bytes(b'checkpoint')
     window = ui.MainWindow()
     try:
-        window.yolo_path.setText(str(path))
+        window.model_controls.yolo_path.setText(str(path))
         calls = []
         def loader(filename):
             digest, _, status = fingerprint_before_load(Path(filename))
@@ -278,7 +278,7 @@ def test_individual_loading_warm_preference(tmp_path, monkeypatch):
         window.preferences['warm_up_models'] = True
         window.model_action('yolo', True)
         assert calls == ['warm'] and '1/1 model(s) prepared' in window._preparation_status
-        assert 'Prepared for representative inputs' in window.loaded.text()
+        assert 'Prepared for representative inputs' in window.model_controls.loaded.text()
     finally:
         window.worker = None
         window.close(); app.processEvents()
@@ -398,9 +398,9 @@ def test_device_resolution_failure_retained_until_relevant_settings_change(tmp_p
     path = tmp_path / 'yolo.pt'; path.write_bytes(b'checkpoint')
     window = ui.MainWindow()
     try:
-        for key in ('phase', 'cell', 'numeric'): getattr(window, key + '_path').clear()
-        window.yolo_path.setText(str(path))
-        window.device.setCurrentText('cuda')
+        for key in ('phase', 'cell', 'numeric'): window.model_controls.checkpoint_field(key).clear()
+        window.model_controls.yolo_path.setText(str(path))
+        window.model_controls.device.setCurrentText('cuda')
         digest, _, status = fingerprint_before_load(path)
         model = window.pipeline.yolo = object()
         window.pipeline.yolo_path = path
@@ -418,14 +418,14 @@ def test_device_resolution_failure_retained_until_relevant_settings_change(tmp_p
         window.load_all_models()
         failure = window.pipeline._preparation_failures['yolo']
         assert failure.signature is None and 'cuda unavailable' in failure.error
-        assert 'Preparation: Failed — RuntimeError: cuda unavailable' in window.loaded.text()
+        assert 'Preparation: Failed — RuntimeError: cuda unavailable' in window.model_controls.loaded.text()
         assert window.pipeline.yolo is model and window.recognition.numeric_results[0] is sentinel
         assert 'yolo' not in window.pipeline._prepared_models
-        window.padding.setValue(1)
+        window.model_controls.padding.setValue(1)
         assert window.pipeline._preparation_failures['yolo'] == failure
-        window.imgsz.setValue(640)
+        window.model_controls.imgsz.setValue(640)
         assert 'yolo' not in window.pipeline._preparation_failures
-        assert 'Preparation: Loaded, not prepared' in window.loaded.text()
+        assert 'Preparation: Loaded, not prepared' in window.model_controls.loaded.text()
         assert 'cuda unavailable' in window.session_log.text()
     finally:
         window.worker = None

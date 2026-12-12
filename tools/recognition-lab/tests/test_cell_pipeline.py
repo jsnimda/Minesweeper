@@ -192,8 +192,8 @@ def test_model_load_failure_preserves_cells_success_and_unload_clear_them():
         action()
         done(None)
     window = SimpleNamespace(worker=None, pipeline=pipeline, recognition=selection,
-                             yolo_path=paths, phase_path=paths, cell_path=paths,
-                             device=SimpleNamespace(currentText=lambda: 'cpu'), next_job=1,
+                             model_controls=SimpleNamespace(checkpoint_field=lambda key: paths,
+                                                            device=SimpleNamespace(currentText=lambda: 'cpu')), next_job=1,
                              start_worker=start, invalidate_cells=selection.clear_cells,
                              update_loaded=lambda: None, log_event=lambda *args: None)
     previous_model = pipeline.cell

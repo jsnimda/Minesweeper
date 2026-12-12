@@ -132,8 +132,8 @@ def test_model_controls_preserve_unrelated_state_and_invalidate_numeric(tmp_path
     cell = object(); state.cell_result = cell
     snapshot = state.snapshot
     state.numeric_results[0] = value(window, 0)
-    window.numeric_path = SimpleNamespace(text=lambda: str(path))
-    window.device = SimpleNamespace(currentText=lambda: 'cpu')
+    window.model_controls = SimpleNamespace(checkpoint_field=lambda key: SimpleNamespace(text=lambda: str(path)),
+                                            device=SimpleNamespace(currentText=lambda: 'cpu'))
     window.update_loaded = lambda: None
     window.invalidate_cells = lambda: pytest.fail('numeric model operation cleared cells')
     window.start_worker = lambda fn, done, **kwargs: (fn(), done(None))

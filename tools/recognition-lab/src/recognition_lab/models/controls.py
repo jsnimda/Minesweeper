@@ -1,0 +1,76 @@
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QLineEdit,
+                               QMenu, QSpinBox, QToolButton, QWidget)
+
+from .configuration import MODEL_KEYS
+
+
+class ModelControls:
+    """Model configuration controls within the application's settings form."""
+    def __init__(self, form, actions, project_root, browse_checkpoint):
+        profile_row = QWidget(); profile_layout = QHBoxLayout(profile_row)
+        profile_layout.setContentsMargins(0, 0, 0, 0)
+        self.profile_selector = QComboBox(); self.profile_selector.setToolTip('Select a saved model configuration')
+        self.profile_modified = QLabel(); self.profile_modified.setToolTip('Working configuration differs from the saved profile')
+        self.profile_menu_button = QToolButton(); self.profile_menu_button.setText('⋯')
+        self.profile_menu_button.setToolTip('Manage model profiles')
+        menu = QMenu(self.profile_menu_button)
+        for key in ('profile_save', 'profile_new', 'profile_rename', 'profile_revert', 'profile_delete'):
+            menu.addAction(actions[key])
+        self.profile_menu_button.setMenu(menu); self.profile_menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        profile_layout.addWidget(self.profile_selector, 1); profile_layout.addWidget(self.profile_modified); profile_layout.addWidget(self.profile_menu_button)
+        form.addRow('Profile', profile_row)
+        self.yolo_path = QLineEdit(str(project_root/'models/yolo.pt'))
+        self.phase_path = QLineEdit(str(project_root / 'models/phase_grid_unet.pt'))
+        self.cell_path = QLineEdit(str(project_root / 'models'))
+        self.numeric_path = QLineEdit(str(project_root / 'models'))
+        self.model_browse_buttons = []
+        self.cell_path.setToolTip('Choose a cell checkpoint in the models directory, such as '
+                                 'cell_independent_v1.pt, cell_dual_head_v1.pt, or cell_board_context_v1.pt. '
+                                 'Smoke checkpoints use the _smoke suffix before .pt.')
+        self.yolo_path.setMinimumWidth(0); self.phase_path.setMinimumWidth(0); self.cell_path.setMinimumWidth(0)
+        for name, field, key in [('YOLO model', self.yolo_path, 'yolo'), ('PhaseGridUNet model', self.phase_path, 'phase'),
+                                 ('Cell model', self.cell_path, 'cell'), ('Numeric model', self.numeric_path, 'numeric')]:
+            row = QWidget(); layout = QHBoxLayout(row); layout.setContentsMargins(0,0,0,0); layout.addWidget(field)
+            browse = QToolButton(); browse.setText('…'); browse.clicked.connect(lambda checked=False, f=field: browse_checkpoint(f)); layout.addWidget(browse)
+            self.model_browse_buttons.append(browse)
+            for verb in ('load', 'unload'):
+                button = QToolButton(); button.setDefaultAction(actions[f'{verb}_{key}']); button.setText(verb.title()); layout.addWidget(button)
+            form.addRow(name, row)
+        self.loaded = QLabel('No models loaded'); self.loaded.setWordWrap(True)
+        self.loaded.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        form.addRow('Loaded', self.loaded)
+        self.device = QComboBox(); self.device.addItems(['auto','cpu','mps','cuda']); form.addRow('Device', self.device)
+        self.imgsz = self.spin(1280, 32, 8192); form.addRow('YOLO image size', self.imgsz)
+        self.conf = QDoubleSpinBox(); self.conf.setRange(0,1); self.conf.setSingleStep(.05); self.conf.setValue(.25); form.addRow('Confidence', self.conf)
+        self.padding = self.spin(0, 0, 2000); form.addRow('Initial search padding (px)', self.padding)
+        self.batch_size = self.spin(8, 1, 128); form.addRow('Geometry inference batch size', self.batch_size)
+        form.addRow(actions['load_all_models'].text(), self.action_button(actions['load_all_models']))
+        form.addRow(actions['unload_all_models'].text(), self.action_button(actions['unload_all_models']))
+        form.addRow('Recognition method', QLabel('Compact boundary-first'))
+        self.settings_status = QLabel(); self.settings_status.setWordWrap(True)
+        self.settings_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        form.addRow('Completed runs', self.settings_status)
+        self.cell_status = QLabel('No cell recognition result.'); self.cell_status.setWordWrap(True)
+        form.addRow('Cell recognition', self.cell_status)
+
+    def checkpoint_field(self, key):
+        if key not in MODEL_KEYS:
+            raise KeyError(key)
+        return getattr(self, key + '_path')
+
+    def set_enabled(self, enabled):
+        for widget in (*(self.checkpoint_field(key) for key in MODEL_KEYS),
+                       self.device, self.imgsz, self.conf, self.padding, self.batch_size,
+                       *self.model_browse_buttons):
+            widget.setEnabled(enabled)
+
+    @staticmethod
+    def spin(value, low, high):
+        widget = QSpinBox(); widget.setRange(low, high); widget.setValue(value); return widget
+
+    @staticmethod
+    def action_button(action):
+        button = QToolButton()
+        button.setDefaultAction(action)
+        return button

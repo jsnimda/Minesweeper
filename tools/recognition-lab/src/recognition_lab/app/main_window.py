@@ -5,7 +5,7 @@ from time import perf_counter
 from PIL import Image
 from PySide6.QtCore import QEvent, QSettings, QSignalBlocker, QSize, Qt, QThread, Signal, QTimer, Slot
 from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPalette
-from PySide6.QtWidgets import (QApplication, QDialog, QPushButton, QStackedWidget, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QDockWidget, QTabWidget, QToolButton, QFileDialog, QComboBox, QLabel, QSpinBox, QDoubleSpinBox, QCheckBox, QLineEdit, QListWidget, QTreeWidget, QTreeWidgetItem, QHeaderView, QMessageBox, QInputDialog, QScrollArea, QToolBar, QSizePolicy, QMenu)
+from PySide6.QtWidgets import (QApplication, QDialog, QPushButton, QStackedWidget, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QDockWidget, QTabWidget, QToolButton, QFileDialog, QComboBox, QLabel, QSpinBox, QDoubleSpinBox, QCheckBox, QListWidget, QTreeWidget, QTreeWidgetItem, QHeaderView, QMessageBox, QInputDialog, QScrollArea, QToolBar, QSizePolicy, QMenu)
 from ..capture.screen import Frame, capture_frame, monitors
 from ..recognition.pipeline import Pipeline, Settings
 from ..devices import device_for
@@ -27,6 +27,7 @@ from ..diagnostics.numeric_diagnostics import NumericDiagnostics
 from ..viewer.rendering import draw, draw_selection, draw_boundary_diagnostics, RecognitionStyle, current_numeric_labels
 from ..viewer.image_viewer import ImageViewer
 from .preferences import DEFAULTS, PreferencesDialog
+from ..models.controls import ModelControls
 from ..models.configuration import MODEL_KEYS, checkpoint_path, stored_path, load_configured, summary
 from ..models.profiles import ModelProfiles
 from .appearance import apply_appearance
@@ -312,51 +313,7 @@ class MainWindow(QMainWindow):
     def _build_settings_tab(self, tabs):
         panel = QWidget(); form = QFormLayout(panel)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        profile_row = QWidget(); profile_layout = QHBoxLayout(profile_row)
-        profile_layout.setContentsMargins(0, 0, 0, 0)
-        self.profile_selector = QComboBox(); self.profile_selector.setToolTip('Select a saved model configuration')
-        self.profile_modified = QLabel(); self.profile_modified.setToolTip('Working configuration differs from the saved profile')
-        self.profile_menu_button = QToolButton(); self.profile_menu_button.setText('⋯')
-        self.profile_menu_button.setToolTip('Manage model profiles')
-        menu = QMenu(self.profile_menu_button)
-        for key in ('profile_save', 'profile_new', 'profile_rename', 'profile_revert', 'profile_delete'):
-            menu.addAction(self.actions[key])
-        self.profile_menu_button.setMenu(menu); self.profile_menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        profile_layout.addWidget(self.profile_selector, 1); profile_layout.addWidget(self.profile_modified); profile_layout.addWidget(self.profile_menu_button)
-        form.addRow('Profile', profile_row)
-        self.yolo_path = QLineEdit(str(PROJECT_ROOT/'models/yolo.pt'))
-        self.phase_path = QLineEdit(str(PROJECT_ROOT / 'models/phase_grid_unet.pt'))
-        self.cell_path = QLineEdit(str(PROJECT_ROOT / 'models'))
-        self.numeric_path = QLineEdit(str(PROJECT_ROOT / 'models'))
-        self.model_browse_buttons = []
-        self.cell_path.setToolTip('Choose a cell checkpoint in the models directory, such as '
-                                 'cell_independent_v1.pt, cell_dual_head_v1.pt, or cell_board_context_v1.pt. '
-                                 'Smoke checkpoints use the _smoke suffix before .pt.')
-        self.yolo_path.setMinimumWidth(0); self.phase_path.setMinimumWidth(0); self.cell_path.setMinimumWidth(0)
-        for name, field, key in [('YOLO model', self.yolo_path, 'yolo'), ('PhaseGridUNet model', self.phase_path, 'phase'),
-                                 ('Cell model', self.cell_path, 'cell'), ('Numeric model', self.numeric_path, 'numeric')]:
-            row = QWidget(); layout = QHBoxLayout(row); layout.setContentsMargins(0,0,0,0); layout.addWidget(field)
-            browse = QToolButton(); browse.setText('…'); browse.clicked.connect(lambda checked=False, f=field: self.choose_path(f)); layout.addWidget(browse)
-            self.model_browse_buttons.append(browse)
-            for verb in ('load', 'unload'):
-                button = QToolButton(); button.setDefaultAction(self.actions[f'{verb}_{key}']); button.setText(verb.title()); layout.addWidget(button)
-            form.addRow(name, row)
-        self.loaded = QLabel('No models loaded'); self.loaded.setWordWrap(True)
-        self.loaded.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        form.addRow('Loaded', self.loaded)
-        self.device = QComboBox(); self.device.addItems(['auto','cpu','mps','cuda']); form.addRow('Device', self.device)
-        self.imgsz = self.spin(1280, 32, 8192); form.addRow('YOLO image size', self.imgsz)
-        self.conf = QDoubleSpinBox(); self.conf.setRange(0,1); self.conf.setSingleStep(.05); self.conf.setValue(.25); form.addRow('Confidence', self.conf)
-        self.padding = self.spin(0, 0, 2000); form.addRow('Initial search padding (px)', self.padding)
-        self.batch_size = self.spin(8, 1, 128); form.addRow('Geometry inference batch size', self.batch_size)
-        form.addRow(self.actions['load_all_models'].text(), self.action_button('load_all_models'))
-        form.addRow(self.actions['unload_all_models'].text(), self.action_button('unload_all_models'))
-        form.addRow('Recognition method', QLabel('Compact boundary-first'))
-        self.settings_status = QLabel(); self.settings_status.setWordWrap(True)
-        self.settings_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        form.addRow('Completed runs', self.settings_status)
-        self.cell_status = QLabel('No cell recognition result.'); self.cell_status.setWordWrap(True)
-        form.addRow('Cell recognition', self.cell_status)
+        self.model_controls = ModelControls(form, self.actions, PROJECT_ROOT, self.choose_path)
         self.backend = QComboBox(); self.backend.addItems(['MSS', 'Qt']); self.backend.currentTextChanged.connect(self.refresh_monitors)
         self.monitor = QComboBox(); self.highres = QCheckBox('MSS high resolution on macOS'); self.highres.setChecked(True)
         self.hide_panel = QCheckBox('Hide lab during capture'); self.hide_panel.setChecked(True)
@@ -411,7 +368,7 @@ class MainWindow(QMainWindow):
         self.canvas.magnification_changed.connect(self.update_zoom_status)
         self.canvas.cursor_changed.connect(self.update_cursor_status)
         self.canvas.cursor_left.connect(lambda: self.cursor_status.setText('Cursor: —'))
-        self.device.currentTextChanged.connect(lambda value: self.device_status.setText(f'Device setting: {value}'))
+        self.model_controls.device.currentTextChanged.connect(lambda value: self.device_status.setText(f'Device setting: {value}'))
         self.statusBar().showMessage('Ready')
 
     def _restore_session(self):
@@ -423,20 +380,20 @@ class MainWindow(QMainWindow):
         self.refresh_profile_selector()
 
     def _connect_configuration_signals(self):
-        self.profile_selector.currentIndexChanged.connect(self.switch_profile)
-        self.device.currentIndexChanged.connect(self.clear_device_model_failures)
-        self.device.currentIndexChanged.connect(self.pending_settings_changed)
-        for widget in (self.imgsz, self.conf, self.padding, self.batch_size):
+        self.model_controls.profile_selector.currentIndexChanged.connect(self.switch_profile)
+        self.model_controls.device.currentIndexChanged.connect(self.clear_device_model_failures)
+        self.model_controls.device.currentIndexChanged.connect(self.pending_settings_changed)
+        for widget in (self.model_controls.imgsz, self.model_controls.conf, self.model_controls.padding, self.model_controls.batch_size):
             widget.valueChanged.connect(self.pending_settings_changed)
         for key in MODEL_KEYS:
-            widget = getattr(self, key + '_path')
+            widget = self.model_controls.checkpoint_field(key)
             widget.textChanged.connect(lambda _text, model=key: self._model_failures.pop(model, None))
             widget.textChanged.connect(lambda _text, model=key: self.pipeline._preparation_failures.pop(model, None))
             widget.textChanged.connect(self.pending_settings_changed)
-        for widget in (self.yolo_path, self.phase_path, self.cell_path, self.numeric_path):
+        for widget in (self.model_controls.checkpoint_field('yolo'), self.model_controls.checkpoint_field('phase'), self.model_controls.checkpoint_field('cell'), self.model_controls.checkpoint_field('numeric')):
             widget.textChanged.connect(self.save_model_configuration)
-        self.device.currentIndexChanged.connect(self.save_model_configuration)
-        for widget in (self.imgsz, self.conf, self.padding, self.batch_size):
+        self.model_controls.device.currentIndexChanged.connect(self.save_model_configuration)
+        for widget in (self.model_controls.imgsz, self.model_controls.conf, self.model_controls.padding, self.model_controls.batch_size):
             widget.valueChanged.connect(self.save_model_configuration)
         self.content_mode.currentIndexChanged.connect(self.redraw)
 
@@ -791,33 +748,28 @@ class MainWindow(QMainWindow):
         for key in ('cell', 'numeric'):
             self._model_failures.pop(key, None)
 
-    def action_button(self, key):
-        button = QToolButton()
-        button.setDefaultAction(self.actions[key])
-        return button
-
     def configured_path(self, key):
-        path = checkpoint_path(getattr(self, key + '_path').text(), PROJECT_ROOT)
+        path = checkpoint_path(self.model_controls.checkpoint_field(key).text(), PROJECT_ROOT)
         # The existing cell and numeric defaults point to the browse directory.
         return None if key in ('cell', 'numeric') and path == (PROJECT_ROOT / 'models').resolve() else path
 
     def model_configuration(self):
-        config = {f'{key}/path': stored_path(getattr(self, key + '_path').text(), PROJECT_ROOT) for key in MODEL_KEYS}
-        config.update(device=self.device.currentText(), imgsz=self.imgsz.value(), confidence=self.conf.value(),
-                      padding=self.padding.value(), batch_size=self.batch_size.value())
+        config = {f'{key}/path': stored_path(self.model_controls.checkpoint_field(key).text(), PROJECT_ROOT) for key in MODEL_KEYS}
+        config.update(device=self.model_controls.device.currentText(), imgsz=self.model_controls.imgsz.value(), confidence=self.model_controls.conf.value(),
+                      padding=self.model_controls.padding.value(), batch_size=self.model_controls.batch_size.value())
         return config
 
     def apply_model_configuration(self, config):
         before = self.model_configuration()
-        widgets = [getattr(self, key + '_path') for key in MODEL_KEYS] + [self.device, self.imgsz, self.conf, self.padding, self.batch_size]
+        widgets = [self.model_controls.checkpoint_field(key) for key in MODEL_KEYS] + [self.model_controls.device, self.model_controls.imgsz, self.model_controls.conf, self.model_controls.padding, self.model_controls.batch_size]
         blockers = [QSignalBlocker(widget) for widget in widgets]
         try:
             for key in MODEL_KEYS:
                 path = checkpoint_path(config[f'{key}/path'], PROJECT_ROOT)
-                getattr(self, key + '_path').setText(str(path) if path is not None else '')
-            self.device.setCurrentText(config['device'])
-            for key, widget in (('imgsz', self.imgsz), ('confidence', self.conf),
-                                ('padding', self.padding), ('batch_size', self.batch_size)):
+                self.model_controls.checkpoint_field(key).setText(str(path) if path is not None else '')
+            self.model_controls.device.setCurrentText(config['device'])
+            for key, widget in (('imgsz', self.model_controls.imgsz), ('confidence', self.model_controls.conf),
+                                ('padding', self.model_controls.padding), ('batch_size', self.model_controls.batch_size)):
                 widget.setValue(config[key])
         finally:
             del blockers
@@ -826,7 +778,7 @@ class MainWindow(QMainWindow):
                 self._model_failures.pop(key, None)
                 self.pipeline._preparation_failures.pop(key, None)
         if before['device'] != config['device']: self.clear_device_model_failures()
-        self.device_status.setText(f'Device setting: {self.device.currentText()}')
+        self.device_status.setText(f'Device setting: {self.model_controls.device.currentText()}')
         self.save_model_configuration()
         self.pending_settings_changed()
 
@@ -835,21 +787,21 @@ class MainWindow(QMainWindow):
         return bool(ident and self.model_configuration() != self.model_profiles.profiles[ident]['config'])
 
     def refresh_profile_selector(self):
-        with QSignalBlocker(self.profile_selector):
-            self.profile_selector.clear()
-            self.profile_selector.addItem('Unnamed configuration', '')
+        with QSignalBlocker(self.model_controls.profile_selector):
+            self.model_controls.profile_selector.clear()
+            self.model_controls.profile_selector.addItem('Unnamed configuration', '')
             for ident, entry in self.model_profiles.profiles.items():
-                self.profile_selector.addItem(entry['name'], ident)
-            self.profile_selector.setCurrentIndex(max(0, self.profile_selector.findData(self.model_profiles.selected)))
+                self.model_controls.profile_selector.addItem(entry['name'], ident)
+            self.model_controls.profile_selector.setCurrentIndex(max(0, self.model_controls.profile_selector.findData(self.model_profiles.selected)))
         self.update_profile_actions()
 
     def update_profile_actions(self):
         selected = bool(self.model_profiles.selected)
         modified = self.profile_is_modified()
         idle = self.worker is None and not self.capture_in_progress
-        self.profile_modified.setText('Modified' if modified else '')
-        self.profile_selector.setEnabled(idle)
-        self.profile_menu_button.setEnabled(idle)
+        self.model_controls.profile_modified.setText('Modified' if modified else '')
+        self.model_controls.profile_selector.setEnabled(idle)
+        self.model_controls.profile_menu_button.setEnabled(idle)
         for key, enabled in (('profile_save', selected and modified), ('profile_new', True),
                              ('profile_rename', selected), ('profile_revert', selected and modified),
                              ('profile_delete', selected)):
@@ -919,7 +871,7 @@ class MainWindow(QMainWindow):
         return 'save' if dialog.clickedButton() is save else 'discard' if dialog.clickedButton() is discard else 'cancel'
 
     def switch_profile(self, index):
-        target = self.profile_selector.itemData(index) or ''
+        target = self.model_controls.profile_selector.itemData(index) or ''
         current = self.model_profiles.selected
         if target == current: return
         if self.worker is not None or self.capture_in_progress:
@@ -945,12 +897,12 @@ class MainWindow(QMainWindow):
             value = self.app_settings.value(f'models/{key}/path')
             if value is not None:
                 path = checkpoint_path(str(value), PROJECT_ROOT)
-                getattr(self, key + '_path').setText(str(path) if path is not None else '')
+                self.model_controls.checkpoint_field(key).setText(str(path) if path is not None else '')
         device = self.app_settings.value('models/device', 'auto', type=str)
-        index = self.device.findText(device)
-        if index >= 0: self.device.setCurrentIndex(index)
-        for key, widget, value_type in (('imgsz', self.imgsz, int), ('confidence', self.conf, float),
-                                        ('padding', self.padding, int), ('batch_size', self.batch_size, int)):
+        index = self.model_controls.device.findText(device)
+        if index >= 0: self.model_controls.device.setCurrentIndex(index)
+        for key, widget, value_type in (('imgsz', self.model_controls.imgsz, int), ('confidence', self.model_controls.conf, float),
+                                        ('padding', self.model_controls.padding, int), ('batch_size', self.model_controls.batch_size, int)):
             try:
                 value = self.app_settings.value('models/' + key, widget.value(), type=value_type)
                 widget.setValue(value)
@@ -968,14 +920,12 @@ class MainWindow(QMainWindow):
         result = self.result
         detection = result.detection_provenance if result is not None else None
         geometry = result.geometry_provenance if result is not None else None
-        self.settings_status.setText('Pending configuration: controls above\n\n' +
+        self.model_controls.settings_status.setText('Pending configuration: controls above\n\n' +
             stage_summary('Detection', settings, detection, self.pipeline.yolo_path,
                           self.pipeline.yolo_id, self.configured_path('yolo')) + '\n\n' +
             stage_summary('Geometry', settings, geometry, self.pipeline.phase_path,
                           self.pipeline.phase_id, self.configured_path('phase')))
 
-    def spin(self, value, low, high):
-        widget = QSpinBox(); widget.setRange(low,high); widget.setValue(value); return widget
     def layers(self): return {k:v.isChecked() for k,v in self.layer_widgets.items()}
     def overlay_layers(self): return {k:v.isChecked() for k,v in self.overlay_layer_widgets.items()}
     def stroke_mode_changed(self, *args):
@@ -1241,7 +1191,7 @@ class MainWindow(QMainWindow):
                 self.update_action_states()
         QTimer.singleShot(250, finish)
     def settings(self):
-        return Settings(self.device.currentText(), self.imgsz.value(), self.conf.value(), self.padding.value(), self.batch_size.value())
+        return Settings(self.model_controls.device.currentText(), self.model_controls.imgsz.value(), self.model_controls.conf.value(), self.model_controls.padding.value(), self.model_controls.batch_size.value())
     def start_worker(self, fn, done, guard_generation=True, operation='recognition'):
         if self.worker is not None: return
         self.next_job += 1
@@ -1313,10 +1263,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(self._preparation_status)
             self._preparation_status = None
     def set_model_controls_enabled(self, enabled):
-        for widget in (self.yolo_path, self.phase_path, self.cell_path, self.numeric_path,
-                       self.device, self.imgsz, self.conf, self.padding, self.batch_size,
-                       *self.model_browse_buttons):
-            widget.setEnabled(enabled)
+        self.model_controls.set_enabled(enabled)
     def model_action(self, key, load):
         if self.worker is not None: return
         if not load:
@@ -1328,8 +1275,8 @@ class MainWindow(QMainWindow):
             if key != 'numeric': self.invalidate_cells()
             else: self.show_diagnostics(); self.redraw()
             self.log_event('info', f'{key} model', 'Unloaded'); self.update_loaded(); return
-        path = str(checkpoint_path(getattr(self, key + '_path').text(), PROJECT_ROOT) or '')
-        device = self.device.currentText()
+        path = str(checkpoint_path(self.model_controls.checkpoint_field(key).text(), PROJECT_ROOT) or '')
+        device = self.model_controls.device.currentText()
         settings = self.settings() if hasattr(self, 'settings') else Settings(device=device)
         warm_up = getattr(self, 'preferences', {}).get('warm_up_models', False)
         outcomes = []
@@ -1365,7 +1312,7 @@ class MainWindow(QMainWindow):
 
     def load_all_models(self):
         if self.worker is not None or self.capture_in_progress: return
-        device = self.device.currentText()
+        device = self.model_controls.device.currentText()
         configurations = [(key, self.configured_path(key), device) for key in MODEL_KEYS]
         if not any(path is not None for _, path, _ in configurations): return
         settings = self.settings()
@@ -1428,7 +1375,7 @@ class MainWindow(QMainWindow):
             configured = self.configured_path(key)
             failure = self._model_failures.get(key)
             changed = path is not None and (configured != path or
-                (key in ('cell', 'numeric') and getattr(self.pipeline, key + '_requested_device', None) != self.device.currentText()))
+                (key in ('cell', 'numeric') and getattr(self.pipeline, key + '_requested_device', None) != self.model_controls.device.currentText()))
             status = ('Loading failed: ' + failure if failure else 'No checkpoint configured' if configured is None else
                       'Configured, not loaded' if path is None else 'Configuration changed since loading' if changed else 'Configured checkpoint loaded')
             if path is None:
@@ -1455,7 +1402,7 @@ class MainWindow(QMainWindow):
             numeric += (f'\nCheckpoint architecture: {loaded.metadata.get("architecture", "unavailable")}; '
                         f'device: {next(loaded.model.parameters()).device}; '
                         f'epoch: {loaded.metadata.get("epoch", "unavailable")}')
-        self.loaded.setText(describe('YOLO', 'yolo') + '\n\n' + describe('PhaseGridUNet', 'phase') + '\n\n' + cell + '\n\n' + numeric)
+        self.model_controls.loaded.setText(describe('YOLO', 'yolo') + '\n\n' + describe('PhaseGridUNet', 'phase') + '\n\n' + cell + '\n\n' + numeric)
         self.update_action_states()
     def run(self, mode):
         if self.worker is not None: return
@@ -1814,7 +1761,7 @@ class MainWindow(QMainWindow):
         self.diagnostics_panel.set_context(self.recognition.snapshot, self.recognition.selected)
         self.update_inspector()
         self.cell_inspector.set_selection(self.recognition.cell_result, self.recognition.selected_cell)
-        self.cell_status.setText(self.recognition.cell_status)
+        self.model_controls.cell_status.setText(self.recognition.cell_status)
         if not self.frame: return
         grid = self.selected_grid() if self.result else None
         self.diagnostics_panel.update_reports(self.frame, self.result, grid, self.recognition.cell_result,

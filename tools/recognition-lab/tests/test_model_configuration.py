@@ -27,27 +27,27 @@ def test_configuration_persists_without_loading(monkeypatch, tmp_path):
     project = tmp_path / 'project'
     monkeypatch.setattr(ui, 'PROJECT_ROOT', project)
     window = ui.MainWindow()
-    defaults = (window.device.currentText(), window.imgsz.value(), window.conf.value(),
-                window.padding.value(), window.batch_size.value())
+    defaults = (window.model_controls.device.currentText(), window.model_controls.imgsz.value(), window.model_controls.conf.value(),
+                window.model_controls.padding.value(), window.model_controls.batch_size.value())
     assert defaults == ('auto', 1280, .25, 0, 8)
     external = tmp_path / 'external.pt'
     paths = [project / 'models/a.pt', project / 'models/b.pt', external, project / 'models/d.pt']
     for key, path in zip(('yolo', 'phase', 'cell', 'numeric'), paths):
-        getattr(window, key + '_path').setText(str(path))
-    window.device.setCurrentText('cpu')
-    window.imgsz.setValue(640); window.conf.setValue(.4)
-    window.padding.setValue(12); window.batch_size.setValue(4)
+        window.model_controls.checkpoint_field(key).setText(str(path))
+    window.model_controls.device.setCurrentText('cpu')
+    window.model_controls.imgsz.setValue(640); window.model_controls.conf.setValue(.4)
+    window.model_controls.padding.setValue(12); window.model_controls.batch_size.setValue(4)
     assert window.app_settings.value('models/yolo/path') == 'models/a.pt'
     assert window.app_settings.value('models/cell/path') == str(external)
     window.close(); app.processEvents()
     other = tmp_path / 'cwd'; other.mkdir(); monkeypatch.chdir(other)
     restored = ui.MainWindow()
     try:
-        assert [getattr(restored, key + '_path').text() for key in ('yolo', 'phase', 'cell', 'numeric')] == list(map(str, paths))
-        assert (restored.device.currentText(), restored.imgsz.value(), restored.conf.value(),
-                restored.padding.value(), restored.batch_size.value()) == ('cpu', 640, .4, 12, 4)
+        assert [restored.model_controls.checkpoint_field(key).text() for key in ('yolo', 'phase', 'cell', 'numeric')] == list(map(str, paths))
+        assert (restored.model_controls.device.currentText(), restored.model_controls.imgsz.value(), restored.model_controls.conf.value(),
+                restored.model_controls.padding.value(), restored.model_controls.batch_size.value()) == ('cpu', 640, .4, 12, 4)
         assert all(getattr(restored.pipeline, key) is None for key in ('yolo', 'phase', 'cell', 'numeric'))
-        assert 'Configured, not loaded' in restored.loaded.text()
+        assert 'Configured, not loaded' in restored.model_controls.loaded.text()
     finally:
         restored.close(); app.processEvents()
 
@@ -92,8 +92,8 @@ def test_bulk_ui_preserves_configuration_and_invalidates_only_replaced_models(mo
     window = ui.MainWindow()
     path = tmp_path / 'model.pt'; path.write_bytes(b'model')
     for key in ('phase', 'cell', 'numeric'):
-        getattr(window, key + '_path').clear()
-    window.yolo_path.setText(str(path))
+        window.model_controls.checkpoint_field(key).clear()
+    window.model_controls.yolo_path.setText(str(path))
     calls = []
     def load_yolo(filename):
         calls.append(filename)
@@ -114,7 +114,7 @@ def test_bulk_ui_preserves_configuration_and_invalidates_only_replaced_models(mo
         window.recognition.numeric_results[0] = object()
         window.load_all_models()
         assert len(calls) == 1 and not window.recognition.numeric_results
-        assert 'Configured checkpoint loaded' in window.loaded.text()
+        assert 'Configured checkpoint loaded' in window.model_controls.loaded.text()
         window.recognition.numeric_results[0] = object()
         window.load_all_models()
         assert len(calls) == 1 and window.recognition.numeric_results
@@ -122,9 +122,9 @@ def test_bulk_ui_preserves_configuration_and_invalidates_only_replaced_models(mo
         window.unload_all_models()
         assert window.pipeline.yolo is None and not window.recognition.numeric_results
         assert window.result is None
-        assert window.yolo_path.text() == str(path)
+        assert window.model_controls.yolo_path.text() == str(path)
         assert window.app_settings.value('models/yolo/path') == 'model.pt'
-        assert 'Configured, not loaded' in window.loaded.text()
+        assert 'Configured, not loaded' in window.model_controls.loaded.text()
     finally:
         window.close(); app.processEvents()
 
@@ -135,9 +135,9 @@ def test_bulk_uses_worker_and_disables_conflicting_operations(monkeypatch, tmp_p
     monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path)
     window = ui.MainWindow()
     path = tmp_path / 'checkpoint.pt'; path.write_bytes(b'checkpoint')
-    window.yolo_path.setText(str(path))
+    window.model_controls.yolo_path.setText(str(path))
     for key in ('phase', 'cell', 'numeric'):
-        getattr(window, key + '_path').clear()
+        window.model_controls.checkpoint_field(key).clear()
     def load(filename):
         digest, _, status = fingerprint_before_load(Path(filename))
         window.pipeline.yolo = object()
@@ -150,14 +150,14 @@ def test_bulk_uses_worker_and_disables_conflicting_operations(monkeypatch, tmp_p
         assert window.worker is not None
         assert not window.actions['load_yolo'].isEnabled()
         assert not window.actions['load_all_models'].isEnabled()
-        assert not window.yolo_path.isEnabled()
+        assert not window.model_controls.yolo_path.isEnabled()
         loop = QEventLoop()
         window.worker.finished.connect(loop.quit)
         QTimer.singleShot(5000, loop.quit)
         loop.exec()
         app.processEvents()
         assert window.worker is None and window.pipeline.yolo_id == 1
-        assert window.yolo_path.isEnabled()
+        assert window.model_controls.yolo_path.isEnabled()
     finally:
         window.close(); app.processEvents()
 
@@ -172,8 +172,8 @@ def test_failure_status_tracks_configuration_and_unload(monkeypatch, tmp_path):
     window.pipeline.yolo_id = 7
     window.pipeline.yolo_identity = ModelIdentity('abc', 'available')
     for key in ('phase', 'cell', 'numeric'):
-        getattr(window, key + '_path').clear()
-    window.yolo_path.setText('missing.pt')
+        window.model_controls.checkpoint_field(key).clear()
+    window.model_controls.yolo_path.setText('missing.pt')
     def start(action, done, **kwargs):
         window.worker = SimpleNamespace(progress=SimpleNamespace(emit=lambda *args: None))
         try:
@@ -184,15 +184,15 @@ def test_failure_status_tracks_configuration_and_unload(monkeypatch, tmp_path):
     try:
         window.load_all_models()
         assert window.pipeline.yolo is previous
-        assert 'Loading failed:' in window.loaded.text()
+        assert 'Loading failed:' in window.model_controls.loaded.text()
         log = window.session_log.text()
         assert 'yolo: failed' in log
-        window.conf.setValue(.5)
-        window.device.setCurrentText('cpu')
+        window.model_controls.conf.setValue(.5)
+        window.model_controls.device.setCurrentText('cpu')
         assert 'yolo' in window._model_failures
-        window.yolo_path.setText('another.pt')
+        window.model_controls.yolo_path.setText('another.pt')
         assert 'yolo' not in window._model_failures
-        assert 'Configuration changed since loading' in window.loaded.text()
+        assert 'Configuration changed since loading' in window.model_controls.loaded.text()
         assert window.pipeline.yolo is previous
         assert log in window.session_log.text()
         window._model_failures.update(yolo='failure', phase='other failure')
@@ -210,13 +210,13 @@ def test_failure_status_clears_only_for_relevant_changes(monkeypatch, tmp_path):
     window = ui.MainWindow()
     try:
         window._model_failures.update({key: key + ' failure' for key in ('yolo', 'phase', 'cell', 'numeric')})
-        window.padding.setValue(3)
+        window.model_controls.padding.setValue(3)
         assert set(window._model_failures) == {'yolo', 'phase', 'cell', 'numeric'}
-        window.cell_path.setText('other.pt')
+        window.model_controls.cell_path.setText('other.pt')
         assert set(window._model_failures) == {'yolo', 'phase', 'numeric'}
-        window.device.setCurrentText('cpu')
+        window.model_controls.device.setCurrentText('cpu')
         assert set(window._model_failures) == {'yolo', 'phase'}
-        window.phase_path.setText('other-phase.pt')
+        window.model_controls.phase_path.setText('other-phase.pt')
         assert set(window._model_failures) == {'yolo'}
     finally:
         window.close(); app.processEvents()
@@ -233,14 +233,14 @@ def test_pending_summary_resolves_relative_paths_from_project(monkeypatch, tmp_p
     try:
         yolo = project / 'models' / 'det.pt'
         phase = project / 'models' / 'geo.pt'
-        window.yolo_path.setText('models/det.pt')
-        window.phase_path.setText('models/geo.pt')
+        window.model_controls.yolo_path.setText('models/det.pt')
+        window.model_controls.phase_path.setText('models/geo.pt')
         window.pipeline.yolo_path, window.pipeline.yolo_id = yolo, 1
         window.pipeline.phase_path, window.pipeline.phase_id = phase, 2
         result = RecognitionResult([], detection_provenance=DetectionProvenance('auto', 'cpu', str(yolo), 1, 1280, .25),
                                    geometry_provenance=GeometryProvenance('auto', 'cpu', str(phase), 2, 0, 8))
         window.recognition.replace(result)
         window.update_settings_status(window.settings())
-        assert window.settings_status.text().count('Matches pending settings') == 2
+        assert window.model_controls.settings_status.text().count('Matches pending settings') == 2
     finally:
         window.close(); app.processEvents()
