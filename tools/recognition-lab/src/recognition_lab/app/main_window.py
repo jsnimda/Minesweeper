@@ -58,11 +58,32 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle('Minesweeper Recognition Lab')
         self.resize(1450, 850)
+        self._initialize_state()
+        self._initialize_settings()
+        self._build_workspace()
+        self._create_actions()
+        self.setup_shortcuts()
+        self.setup_viewer_toolbar()
+        self._build_welcome_page()
+        self._build_explorer_dock()
+        self._build_inspector_dock()
+        self._build_diagnostics_dock()
+        self._initialize_dock_layout()
+        self._build_menus()
+        self._build_main_toolbar()
+        self._build_status_bar()
+        self._restore_session()
+        self._connect_configuration_signals()
+        self._refresh_initial_ui()
+
+    def _initialize_state(self):
         self.pipeline = Pipeline(); self.frame = None; self.recognition = RecognitionSelection()
         self.generation = 0; self.worker = None; self.folder_files = []; self.capture_in_progress = False
         self.next_job = 0; self.operation = None; self.session_log = SessionLog()
         self._dense_request = None
         self._model_failures = {}
+
+    def _initialize_settings(self):
         settings_dir = PROJECT_ROOT / '.local'
         settings_dir.mkdir(parents=True, exist_ok=True)
         self.app_settings = QSettings(str(settings_dir / 'settings.ini'), QSettings.Format.IniFormat)
@@ -73,6 +94,8 @@ class MainWindow(QMainWindow):
         self._startup_load_timer = QTimer(self)
         self._startup_load_timer.setSingleShot(True)
         self._startup_load_timer.timeout.connect(self.startup_load_models)
+
+    def _build_workspace(self):
         self.system_style = QApplication.style().objectName()
         self.focus_state = None
         self.folder_open = False
@@ -99,6 +122,7 @@ class MainWindow(QMainWindow):
         self.workspace.addWidget(self.viewer_container)
         self.setDockNestingEnabled(True)
 
+    def _create_actions(self):
         # Commands are shared by menus, toolbar, and model controls.
         self.actions = {}
         for key, title, fn in [
@@ -146,8 +170,8 @@ class MainWindow(QMainWindow):
             self.actions[key] = action
         self.actions['focus'].setCheckable(True)
         self.actions['grid'].setCheckable(True)
-        self.setup_shortcuts()
-        self.setup_viewer_toolbar()
+
+    def _build_welcome_page(self):
         welcome = QWidget(); welcome.setAutoFillBackground(True)
         welcome_palette = QPalette()
         welcome_palette.setColor(QPalette.ColorRole.Window, QColor('#272727'))
@@ -168,6 +192,7 @@ class MainWindow(QMainWindow):
         welcome_buttons.addStretch(); welcome_layout.addLayout(welcome_buttons); welcome_layout.addStretch()
         self.workspace.addWidget(welcome); self.workspace.setCurrentWidget(welcome)
 
+    def _build_explorer_dock(self):
         explorer = QWidget(); explorer_layout = QVBoxLayout(explorer)
         explorer_layout.setSpacing(8)
         images_heading = QLabel('Images')
@@ -198,7 +223,14 @@ class MainWindow(QMainWindow):
         self.explorer_layout = explorer_layout
         self.explorer_dock = self.make_dock('Explorer', explorer, Qt.DockWidgetArea.LeftDockWidgetArea)
 
+    def _build_inspector_dock(self):
         tabs = QTabWidget(); self.inspector_tabs = tabs
+        self._build_inspect_tabs(tabs)
+        self._build_layers_tab(tabs)
+        self._build_settings_tab(tabs)
+        self.inspector_dock = self.make_dock('Inspector', tabs, Qt.DockWidgetArea.RightDockWidgetArea)
+
+    def _build_inspect_tabs(self, tabs):
         inspect_panel = QWidget(); inspect_layout = QVBoxLayout(inspect_panel)
         self.inspect_empty = QLabel('Select a recognition result to inspect it.'); self.inspect_empty.setWordWrap(True)
         self.inspect = QTreeWidget(); self.inspect.setColumnCount(2)
@@ -225,6 +257,8 @@ class MainWindow(QMainWindow):
         tabs.addTab(self.numeric_diagnostics, 'Numeric CTC')
         self.cell_inspector = CellInspector()
         tabs.addTab(self.cell_inspector, 'Cell Inspector')
+
+    def _build_layers_tab(self, tabs):
         layers_panel = QWidget(); layers_form = QFormLayout(layers_panel)
         layers_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.image_sampling = QComboBox()
@@ -275,6 +309,7 @@ class MainWindow(QMainWindow):
         self.opacity = QDoubleSpinBox(); self.opacity.setRange(.1,1); self.opacity.setSingleStep(.1); self.opacity.setValue(.8); self.opacity.valueChanged.connect(self.change_opacity); layers_form.addRow('Overlay opacity', self.opacity)
         tabs.addTab(self.scroll_panel(layers_panel), 'Layers')
 
+    def _build_settings_tab(self, tabs):
         panel = QWidget(); form = QFormLayout(panel)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         profile_row = QWidget(); profile_layout = QHBoxLayout(profile_row)
@@ -328,15 +363,18 @@ class MainWindow(QMainWindow):
         form.addRow('Capture backend', self.backend); form.addRow('Monitor', self.monitor)
         form.addRow(self.highres); form.addRow(self.hide_panel)
         tabs.addTab(self.scroll_panel(panel), 'Settings')
-        self.inspector_dock = self.make_dock('Inspector', tabs, Qt.DockWidgetArea.RightDockWidgetArea)
 
+    def _build_diagnostics_dock(self):
         self.diagnostics_panel = DiagnosticsPanel(self.session_log)
         self.diagnostics_panel.overlay_changed.connect(self.redraw)
         self.diagnostics_dock = self.make_dock('Diagnostics', self.diagnostics_panel, Qt.DockWidgetArea.BottomDockWidgetArea)
+
+    def _initialize_dock_layout(self):
         self.setCorner(Qt.Corner.BottomLeftCorner, Qt.DockWidgetArea.LeftDockWidgetArea)
         self.setCorner(Qt.Corner.BottomRightCorner, Qt.DockWidgetArea.RightDockWidgetArea)
         self.set_default_dock_sizes()
 
+    def _build_menus(self):
         menu_bar = self.menuBar()
         file_menu = menu_bar.addMenu('File')
         for key in ('open_image', 'open_folder', 'capture_screen', 'capture_region', 'save'): file_menu.addAction(self.actions[key])
@@ -351,6 +389,8 @@ class MainWindow(QMainWindow):
         models_menu.addAction(self.actions['load_all_models']); models_menu.addAction(self.actions['unload_all_models']); models_menu.addSeparator()
         for key in ('load_yolo', 'unload_yolo', 'load_phase', 'unload_phase', 'load_cell', 'unload_cell', 'load_numeric', 'unload_numeric'): models_menu.addAction(self.actions[key])
         tools_menu = menu_bar.addMenu('Tools'); tools_menu.addAction(self.actions['mouse'])
+
+    def _build_main_toolbar(self):
         self.bar = QToolBar('Main', self); self.bar.setObjectName('mainToolbar'); self.addToolBar(self.bar)
         self.bar.setIconSize(QSize(18, 18))
         for key, label in [('open_image', 'Open image'), ('open_folder', 'Open folder'),
@@ -364,6 +404,7 @@ class MainWindow(QMainWindow):
             if self.bar.actions(): self.bar.addSeparator()
             for key in group: self.bar.addAction(self.actions[key])
 
+    def _build_status_bar(self):
         self.image_status = QLabel('Image: —'); self.zoom_status = QLabel('Zoom: —')
         self.cursor_status = QLabel('Cursor: —'); self.device_status = QLabel('Device setting: auto')
         for label in (self.image_status, self.zoom_status, self.cursor_status, self.device_status): self.statusBar().addPermanentWidget(label)
@@ -372,12 +413,16 @@ class MainWindow(QMainWindow):
         self.canvas.cursor_left.connect(lambda: self.cursor_status.setText('Cursor: —'))
         self.device.currentTextChanged.connect(lambda value: self.device_status.setText(f'Device setting: {value}'))
         self.statusBar().showMessage('Ready')
+
+    def _restore_session(self):
         self.refresh_monitors()
         self.apply_preferences()
         self.restore_workspace()
         self.restore_model_configuration()
         self.model_profiles = ModelProfiles(self.app_settings)
         self.refresh_profile_selector()
+
+    def _connect_configuration_signals(self):
         self.profile_selector.currentIndexChanged.connect(self.switch_profile)
         self.device.currentIndexChanged.connect(self.clear_device_model_failures)
         self.device.currentIndexChanged.connect(self.pending_settings_changed)
@@ -394,6 +439,8 @@ class MainWindow(QMainWindow):
         for widget in (self.imgsz, self.conf, self.padding, self.batch_size):
             widget.valueChanged.connect(self.save_model_configuration)
         self.content_mode.currentIndexChanged.connect(self.redraw)
+
+    def _refresh_initial_ui(self):
         self.update_empty_states()
         self.update_action_states()
         self.update_loaded()
