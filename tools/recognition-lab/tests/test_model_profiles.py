@@ -91,7 +91,7 @@ def test_switch_modified_profile_to_unnamed_preserves_work_and_saved_snapshot(wi
     window.pipeline.yolo_id = 42
     window.pipeline.yolo_identity = ModelIdentity('fingerprint', 'available')
     result = RecognitionResult([Detection('grid', .9, (0, 0, 10, 10))])
-    window.recognition.replace(result)
+    window.session.selection.replace(result)
     window.lifecycle_controller.failures['yolo'] = 'Previous failure'
     monkeypatch.setattr(window.configuration_controller, 'confirm_profile_switch', lambda *args: pytest.fail('Unexpected confirmation'))
 
@@ -103,7 +103,7 @@ def test_switch_modified_profile_to_unnamed_preserves_work_and_saved_snapshot(wi
     assert window.configuration_controller.model_configuration() == working
     assert window.configuration_controller.profiles.profiles[ident]['config'] == saved
     assert window.pipeline.yolo is model and window.pipeline.yolo_id == 42
-    assert window.result is result and window.lifecycle_controller.failures['yolo'] == 'Previous failure'
+    assert window.session.result is result and window.lifecycle_controller.failures['yolo'] == 'Previous failure'
     settings = QSettings(window.app_settings.fileName(), QSettings.Format.IniFormat)
     assert settings.value('model_profiles/selected', type=str) == ''
     assert ModelProfiles(settings).profiles[ident]['config'] == saved
@@ -198,9 +198,9 @@ def test_switch_preserves_loaded_identity_and_reuses_checkpoint(window, monkeypa
     window.pipeline.yolo_id = 42
     window.pipeline.yolo_identity = ModelIdentity(digest, status)
     result = RecognitionResult([Detection('grid', .9, (0, 0, 10, 10))])
-    window.recognition.replace(result)
+    window.session.selection.replace(result)
     select(window, first)
-    assert window.pipeline.yolo is model and window.pipeline.yolo_id == 42 and window.result is result
+    assert window.pipeline.yolo is model and window.pipeline.yolo_id == 42 and window.session.result is result
     outcomes = load_configured(window.pipeline, [('yolo', window.configuration_controller.configured_path('yolo'), 'auto')], lambda *a: None)
     assert outcomes[0][1] == 'reused' and window.pipeline.yolo_id == 42
     select(window, second)

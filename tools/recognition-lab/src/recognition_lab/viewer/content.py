@@ -1,0 +1,182 @@
+"""Image content, labels and navigation for each viewer coordinate space."""
+from ..inspection.cell_inspection import hit_cell
+from ..inspection.dense_inspection import (CHANNEL_MODES, OVERVIEW_MODE, PHASE_LEGEND, PREDICTION_MODES,
+                                           PROBABILITY_LEGEND, channel_image, overview_size, prediction_overview)
+from ..inspection.observation_view import mask_image
+from ..recognition.session import RecognitionSession
+from .cell_visualization import CellVisualizationCache
+from .viewport import reanchor_viewport
+
+
+class ViewerContent:
+    def __init__(self, session: RecognitionSession, canvas, content_mode, content_label, legend_label,
+                 image_status, cursor_status):
+        self.session = session
+        self.canvas = canvas
+        self.content_mode = content_mode
+        self.content_label = content_label
+        self.legend_label = legend_label
+        self.image_status = image_status
+        self.cursor_status = cursor_status
+        self._cell_cache = CellVisualizationCache()
+        self._view_states = {}
+        self._view_key = None
+        self.kind = None
+
+    def reset_navigation(self):
+        self._view_states.clear()
+        self._view_key = None
+        self.kind = None
+
+    def _set_image(self, kind, key, image):
+        canvas = self.canvas
+        if self.kind is not None and canvas.image_size is not None:
+            size = (canvas.width(), canvas.height())
+            self._view_states[self.kind] = (canvas.image_size, canvas.transform, canvas.mode, size, canvas._dpr)
+        self.kind, self._view_key = kind, key
+        canvas.set_image(image)
+        old = self._view_states.get(kind)
+        if image is None or old is None or old[0] != image.size:
+            return
+        _, transform, navigation_mode, old_size, dpr = old
+        if navigation_mode == 'fit':
+            canvas.fit()
+        else:
+            size = (canvas.width(), canvas.height())
+            if min(*old_size, *size) > 0:
+                canvas.set_transform(reanchor_viewport(transform, old_size, size, dpr, canvas._dpr))
+
+    def update(self):
+        mode = self.content_mode.currentText()
+        source = mode == 'Source image'
+        board_mode = mode == 'Recognized board'
+        frame = self.session.frame
+        selection = self.session.selection
+        board_result = selection.cell_result
+        tile = None
+        dense = None
+        if mode in PREDICTION_MODES:
+            dense = selection.dense_prediction
+            kind = 'prediction_overview' if mode == OVERVIEW_MODE else 'prediction'
+            key = (kind, mode, dense)
+            image = None
+            dimensions = None
+            if dense is not None:
+                h, w = dense.fields.shape[1:]
+                dimensions = overview_size(w, h) if mode == OVERVIEW_MODE else (w, h)
+                if key != self._view_key:
+                    image = (prediction_overview(dense.fields) if mode == OVERVIEW_MODE
+                             else channel_image(dense.fields, CHANNEL_MODES.index(mode)))
+        elif source or board_mode:
+            board_image = self._cell_cache.get(board_result, build=board_mode)
+            image = frame.image if source and frame is not None else (board_image if board_mode else None)
+            kind = 'source' if source else 'board'
+            key = (kind, id(frame) if source else id(board_result))
+            dimensions = image.size if image is not None else None
+        else:
+            kind = 'mask' if mode == 'Known mask' else 'observation'
+            snapshot = selection.snapshot
+            identity = selection.selected
+            tile = None if snapshot is None else snapshot.prepared(identity)
+            key = (kind, identity if tile is not None else None)
+            dimensions = tile.image.size if tile is not None else None
+            image = None
+            if tile is not None and key != self._view_key:
+                image = mask_image(tile) if kind == 'mask' else tile.image
+        if frame is not None:
+            space = 'Screenshot' if source else 'Board' if board_mode else 'Montage' if kind == 'prediction_overview' else 'Model input'
+            self.image_status.setText(f'{space}: {dimensions[0]} × {dimensions[1]}' if dimensions else f'{space}: —')
+            self.image_status.setToolTip(f'Source image: {frame.image.width} × {frame.image.height}')
+        if key != self._view_key:
+            self._set_image(kind, key, image)
+        self._update_labels(mode, kind, board_result, dense, tile)
+
+    def _update_labels(self, mode, kind, board_result, dense, tile):
+        if kind == 'source':
+            self.content_label.setText('Source image · Screenshot pixels')
+            self.legend_label.clear()
+            self.legend_label.hide()
+        elif kind == 'board':
+            if board_result is None:
+                self.content_label.setText('Recognized board · Cell recognition unavailable')
+            else:
+                board = board_result.board
+                valid = int(board.extraction_valid.sum())
+                self.content_label.setText(f'Recognized board · Model predictions, not verified game state · '
+                                           f'{board.rows} × {board.columns} · {valid} valid, {board.rows * board.columns - valid} invalid')
+            self.legend_label.clear()
+            self.legend_label.hide()
+        elif mode in PREDICTION_MODES:
+            self.legend_label.clear()
+            self.legend_label.hide()
+            if dense is None:
+                self.content_label.setText(f'{mode} · Select predicted evidence and click Inspect prediction')
+            else:
+                request = dense.request
+                leaf = 'Trial' if request.identity.kind == 'trial' else 'Observation'
+                legend = (PHASE_LEGEND + '; ' + PROBABILITY_LEGEND if mode == OVERVIEW_MODE else
+                          PHASE_LEGEND if CHANNEL_MODES.index(mode) < 4 else PROBABILITY_LEGEND)
+                self.content_label.setText(f'{mode} · {leaf} {request.identity.subindex} · Diagnostic re-inference · '
+                                           f'{request.provenance.resolved_device} · {dense.duration_ms:.1f} ms · '
+                                           f'{"Montage pixels" if mode == OVERVIEW_MODE else "Model-input pixels"}')
+                self.legend_label.setText(legend + ' · Unknown pixels shown unmasked')
+                self.legend_label.show()
+        else:
+            self.legend_label.clear()
+            self.legend_label.hide()
+            if tile is None:
+                self.content_label.setText(f'{mode} · Select a trial or observation in the result tree')
+            else:
+                identity = self.session.selection.selected
+                leaf = 'Trial' if identity.kind == 'trial' else 'Observation'
+                detail = ' · White = known, black = unknown' if kind == 'mask' else ' · Retained RGB canvas'
+                self.content_label.setText(f'{mode} · {leaf} {identity.subindex} · Model-input pixels{detail}')
+
+    def update_cursor_status(self, inspection):
+        if self.kind == 'board':
+            pixel = inspection.pixel
+            text = f'Board pixels: {inspection.x:.3f}, {inspection.y:.3f}' + (f' | Pixel: {pixel[0]}, {pixel[1]}' if pixel is not None else ' | Pixel: —')
+            result = self.session.selection.cell_result
+            hit = hit_cell(result.board, 'Recognized board', inspection.x, inspection.y) if result is not None and pixel is not None else None
+            if hit is not None:
+                text += f' | Recognition cell row {hit[0]}, column {hit[1]}'
+            self.cursor_status.setText(text)
+            self.cursor_status.setToolTip('Coordinates refer to the reconstructed prediction board.')
+            return
+        if inspection.pixel is None:
+            detail = 'Pixel: — | RGB: —'
+        else:
+            x, y = inspection.pixel
+            r, g, b, _ = inspection.rgba
+            detail = f'Pixel: {x}, {y} | RGB: {r}, {g}, {b}'
+        if self.kind == 'prediction_overview':
+            self.cursor_status.setText('Prediction overview · Montage pixels; select a channel for pixel inspection')
+            self.cursor_status.setToolTip('The overview contains labels and gutters, not a model-input coordinate space.')
+            return
+        if self.kind in ('observation', 'mask', 'prediction'):
+            snapshot = self.session.selection.snapshot
+            tile = None if snapshot is None else snapshot.prepared(self.session.selection.selected)
+            if self.kind == 'prediction' and inspection.pixel is not None:
+                dense = self.session.selection.dense_prediction
+                if dense is not None:
+                    x, y = inspection.pixel
+                    channel = CHANNEL_MODES.index(self.content_mode.currentText())
+                    detail = f'Pixel: {x}, {y} | Value: {dense.fields[channel, y, x]:.6f}'
+            text = f'Model input: {inspection.x:.3f}, {inspection.y:.3f} | {detail}'
+            if tile is not None and inspection.pixel is not None:
+                sx, sy = tile.input_to_screen((inspection.x, inspection.y))
+                x, y = inspection.pixel
+                text += f' | Screenshot: {sx:.3f}, {sy:.3f} | {"Known" if tile.known_mask[y, x] else "Unknown"}'
+            self.cursor_status.setText(text)
+            self.cursor_status.setToolTip('Model-input coordinates; screenshot mapping uses this observation’s transform.')
+            return
+        self._set_cursor_with_cell(f'Cursor: {inspection.x:.3f}, {inspection.y:.3f} | {detail}', inspection)
+
+    def _set_cursor_with_cell(self, text, inspection):
+        result = self.session.selection.cell_result
+        if inspection.pixel is not None and self.kind == 'source' and result is not None:
+            hit = hit_cell(result.board, 'Source image', inspection.x, inspection.y)
+            if hit is not None:
+                text += f' | Recognition cell row {hit[0]}, column {hit[1]}'
+        self.cursor_status.setText(text)
+        self.cursor_status.setToolTip(text + f' | Exact viewer coordinate: ({inspection.x!r}, {inspection.y!r})')

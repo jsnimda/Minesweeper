@@ -8,7 +8,7 @@ from numeric_recognition.labels import CHARACTERS, CTC_BLANK_INDEX, NUM_CLASSES
 
 from recognition_lab.diagnostics.numeric_diagnostics import FrameCanvas, NumericDiagnostics, frame_diagnostics
 from recognition_lab.recognition.results import NumericFailure
-from recognition_lab.app.main_window import MainWindow
+from recognition_lab.inspection.inspector_controller import inspection_content
 from test_numeric_lifecycle import make_window, value
 
 
@@ -68,32 +68,39 @@ def test_widget_selection_clear_and_no_inference(app, monkeypatch):
 def test_status_for_model_unattempted_empty_failure_and_non_numeric():
     window, _ = make_window()
     def properties():
-        return MainWindow.selected_inspector_sections(window)[-1]
+        return inspection_content(window.session, window.pipeline)[0][-1]
     assert properties().properties[0].value == 'Not yet recognized'
     window.pipeline.numeric = None
     assert properties().properties[0].value == 'No numeric model loaded'
     window.pipeline.numeric = object()
     prediction = value(window, 0); prediction.inference.text = ''
-    window.recognition.numeric_results[0] = prediction
+    window.session.selection.numeric_results[0] = prediction
     assert properties().properties[-1].value == 'Recognized (empty transcription)'
-    window.recognition.numeric_results[0] = NumericFailure(prediction.detection, 'ValueError: invalid crop', 'trace')
+    window.session.selection.numeric_results[0] = NumericFailure(prediction.detection, 'ValueError: invalid crop', 'trace')
     assert [p.value for p in properties().properties] == ['Failed', 'ValueError: invalid crop']
-    window.recognition.select(window.recognition.snapshot.detection_id(2))
-    assert all(section.title != 'Numeric recognition' for section in MainWindow.selected_inspector_sections(window))
+    window.session.selection.select(window.session.selection.snapshot.detection_id(2))
+    assert all(section.title != 'Numeric recognition' for section in inspection_content(window.session, window.pipeline)[0])
 
 
 def test_standalone_failure_replaces_prediction_only_if_current():
     window, pending = make_window()
+    from recognition_lab.app.operations import Operation
+    warnings = []
+    controller = window.recognition_controller
+    controller.warn = lambda *args: warnings.append(args)
+    operation = Operation(1, 'numeric recognition', True, lambda value: None)
     first, other = value(window, 0), value(window, 1)
-    window.recognition.numeric_results.update({0: first, 1: other})
-    MainWindow.run_numeric(window)
-    window._numeric_failure_handler('ValueError: bad crop', 'trace')
-    assert isinstance(window.recognition.numeric_results[0], NumericFailure)
-    assert window.recognition.numeric_results[1] is other
-    MainWindow.run_numeric(window)
-    window.recognition.select(window.recognition.snapshot.detection_id(1))
-    window._numeric_failure_handler('RuntimeError: stale', 'trace')
-    assert window.recognition.numeric_results[0].error == 'ValueError: bad crop'
+    window.session.selection.numeric_results.update({0: first, 1: other})
+    window.recognition_controller.run_numeric()
+    controller.handle_failure(operation, 'ValueError: bad crop', 'trace')
+    assert isinstance(window.session.selection.numeric_results[0], NumericFailure)
+    assert window.session.selection.numeric_results[1] is other
+    window.recognition_controller.run_numeric()
+    window.session.selection.select(window.session.selection.snapshot.detection_id(1))
+    controller.handle_failure(operation, 'RuntimeError: stale', 'trace')
+    assert window.session.selection.numeric_results[0].error == 'ValueError: bad crop'
+    assert warnings == [('numeric recognition failed', 'ValueError: bad crop'),
+                        ('numeric recognition failed', 'RuntimeError: stale')]
 
 
 def test_diagnostic_canvas_paints_and_retains_nearest_pixels(app):

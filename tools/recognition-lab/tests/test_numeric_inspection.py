@@ -5,9 +5,10 @@ from PIL import Image
 from PySide6.QtWidgets import QApplication
 
 from recognition_lab.inspection.numeric_inspection import NumericPreviews, numeric_section, rgb_qimage
-from recognition_lab.recognition.state import RecognitionSelection
+from recognition_lab.recognition.pipeline import Pipeline
+from conftest import recognition_session
 from recognition_lab.recognition.results import Crop, Detection, NumericRecognition, RecognitionResult
-from recognition_lab.app.main_window import MainWindow
+from recognition_lab.inspection.inspector_controller import inspection_content, selected_numeric_result
 
 
 @pytest.fixture(scope='module')
@@ -68,29 +69,30 @@ def test_selection_and_invalidation_preserve_other_inspector_sections(app):
     detections = [Detection('timer', .8, (0, 0, 2, 1)), Detection('mine_counter', .7, (2, 0, 4, 1)),
                   Detection('reset_button', .6, (4, 0, 6, 1))]
     source = RecognitionResult(detections)
-    state = RecognitionSelection(); state.replace(source)
+    session = recognition_session(object(), source)
+    state = session.selection
     crop = Image.new('RGB', (2, 1), (255, 0, 0))
     first = result_for(crop, source, 0, '001', crop)
     second = result_for(Image.new('RGB', (2, 1), (0, 0, 255)), source, 1, '', crop)
     state.numeric_results.update({0: first, 1: second})
-    window = SimpleNamespace(recognition=state)
+    pipeline = Pipeline()
     panel = NumericPreviews()
     for index, text, color in [(0, '001', (255, 0, 0)), (1, '(empty prediction)', (0, 0, 255))]:
         state.select(state.snapshot.detection_id(index))
-        selected = MainWindow.selected_numeric_result(window)
+        selected = selected_numeric_result(session, pipeline)
         panel.set_result(selected)
         assert text in panel.text.text()
         assert panel.crop_preview.image.pixelColor(0, 0).getRgb()[:3] == color
-        assert MainWindow.selected_inspector_sections(window)[0].title == 'Detection'
+        assert inspection_content(session, pipeline)[0][0].title == 'Detection'
     state.select(state.snapshot.detection_id(2))
-    panel.set_result(MainWindow.selected_numeric_result(window))
+    panel.set_result(selected_numeric_result(session, pipeline))
     assert panel.crop_preview.image.isNull()
-    assert MainWindow.selected_inspector_sections(window)[0].title == 'Detection'
+    assert inspection_content(session, pipeline)[0][0].title == 'Detection'
     state.select(state.snapshot.detection_id(0)); state.clear_numeric()
-    panel.set_result(MainWindow.selected_numeric_result(window))
+    panel.set_result(selected_numeric_result(session, pipeline))
     assert panel.crop_preview.image.isNull() and panel.input_preview.image.isNull()
     state.replace(None)
-    assert MainWindow.selected_inspector_sections(window) == ()
+    assert inspection_content(session, pipeline)[0] == ()
 
 
 def test_qimage_owns_rgb_data():
@@ -112,3 +114,64 @@ def test_enlarged_preview_uses_nearest_neighbor(app):
     assert pixels.pixelColor(71, 36).getRgb()[:3] == (255, 0, 0)
     assert pixels.pixelColor(72, 36).getRgb()[:3] == (0, 0, 255)
     assert panel.input_preview.image.pixelColor(0, 0).getRgb()[:3] == (255, 0, 0)
+
+
+@pytest.mark.parametrize('change', ['frame', 'detection', 'provenance', 'numeric_id', 'yolo_id', 'unload'])
+def test_inspector_checks_numeric_freshness_after_geometry_updates(change):
+    from dataclasses import replace
+    from test_numeric_lifecycle import make_window, value
+
+    window, _ = make_window()
+    session, pipeline = window.session, window.pipeline
+    result = value(window, 0)
+    session.selection.numeric_results[0] = result
+    window.recognition_controller.accept_result(replace(session.result), geometry_update=True)
+    assert selected_numeric_result(session, pipeline) is result
+    if change == 'frame':
+        result.source_image = object()
+    elif change == 'detection':
+        result.detection = replace(result.detection)
+    elif change == 'provenance':
+        result.source_result = replace(session.result, detection_provenance=replace(session.result.detection_provenance))
+    elif change == 'numeric_id':
+        pipeline.numeric_id += 1
+    elif change == 'yolo_id':
+        pipeline.yolo_id += 1
+    else:
+        pipeline.numeric = None
+    sections, numeric = inspection_content(session, pipeline)
+    assert numeric is None and sections[0].title == 'Detection'
+    assert sections[-1].properties[0].value == ('No numeric model loaded' if change == 'unload' else 'Not yet recognized')
+
+
+def test_inspector_controller_properties_copy_and_empty_state(app, monkeypatch):
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QTabWidget
+    from recognition_lab.inspection.inspector import property_report
+    from recognition_lab.inspection.inspector_controller import InspectorController
+
+    tabs = QTabWidget()
+    session = recognition_session(object(), RecognitionResult([Detection('grid', .875, (1, 2, 4, 5))]))
+    pipeline = Pipeline()
+    inspector = InspectorController(tabs, session, pipeline)
+    inspector.refresh()
+    assert inspector.inspect.isHidden() and not inspector.copy_report_button.isEnabled()
+    session.selection.select(session.selection.snapshot.detection_id(0))
+    inspector.refresh()
+    sections, _ = inspection_content(session, pipeline)
+    heading = inspector.inspect.topLevelItem(0)
+    assert heading.text(0) == sections[0].title and heading.isExpanded()
+    item = heading.child(0)
+    prop = sections[0].properties[0]
+    assert item.toolTip(0) == prop.name and item.toolTip(1) == prop.value
+    assert item.data(1, Qt.ItemDataRole.UserRole) == prop.value
+    copied = []
+    monkeypatch.setattr(QApplication, 'clipboard', lambda: SimpleNamespace(setText=copied.append))
+    inspector.inspect.setCurrentItem(item)
+    inspector.inspect.actions()[0].trigger()
+    inspector.copy_report_button.click()
+    assert copied == [prop.value, property_report(sections)]
+    session.selection.replace(None)
+    inspector.refresh()
+    assert not inspector.inspect.topLevelItemCount() and not inspector.copy_report_button.isEnabled()
+    tabs.close()

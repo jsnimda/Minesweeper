@@ -1,46 +1,47 @@
 import sys
 from pathlib import Path
-from time import perf_counter
 from PIL import Image
 from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QTimer, Slot
 from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPalette
-from PySide6.QtWidgets import (QApplication, QPushButton, QStackedWidget, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QDockWidget, QTabWidget, QToolButton, QFileDialog, QComboBox, QLabel, QSpinBox, QDoubleSpinBox, QCheckBox, QListWidget, QTreeWidget, QTreeWidgetItem, QHeaderView, QMessageBox, QInputDialog, QScrollArea, QToolBar, QSizePolicy, QMenu)
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QDockWidget, QDoubleSpinBox, QFileDialog, QFormLayout,
+    QHBoxLayout, QHeaderView, QInputDialog, QLabel, QListWidget, QMainWindow, QMenu, QMessageBox,
+    QPushButton, QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QTabWidget, QToolBar,
+    QToolButton, QTreeWidget, QVBoxLayout, QWidget,
+)
+
 from ..capture.screen import Frame, capture_frame, monitors
-from ..recognition.pipeline import Pipeline, Settings
-from ..devices import device_for
-from ..paths import PROJECT_ROOT
-from ..recognition.results import NumericFailure, CompleteRecognition, RecognitionResult
-from ..recognition.provenance import validation_errors, stage_summary
-from ..diagnostics.session_log import SessionLog
-from ..recognition.state import RecognitionSelection
-from ..inspection.explorer import explorer_items
-from ..viewer.selection import hit_detection, image_point, selection_region
-from ..inspection.observation_view import mask_image
 from ..diagnostics.panel import DiagnosticsPanel
-from ..inspection.dense_inspection import (DenseRequest, predict_dense, unavailable_reason, channel_image,
-                               prediction_overview, overview_size, OVERVIEW_MODE, CHANNEL_MODES, PREDICTION_MODES,
-                               PHASE_LEGEND, PROBABILITY_LEGEND)
-from ..inspection.inspector import inspector_sections, property_report
-from ..inspection.numeric_inspection import NumericPreviews, numeric_section, numeric_status_section
-from ..diagnostics.numeric_diagnostics import NumericDiagnostics
-from ..viewer.rendering import draw, draw_selection, draw_boundary_diagnostics, RecognitionStyle, current_numeric_labels
+from ..diagnostics.session_log import SessionLog
+from ..inspection.cell_inspection import hit_cell, selected_bounds
+from ..inspection.dense_inspection import OVERVIEW_MODE, PREDICTION_MODES
+from ..inspection.inspector_controller import InspectorController
+from ..inspection.result_tree_controller import ResultTreeController
+from ..models.configuration import MODEL_KEYS
+from ..models.configuration_controller import ModelConfigurationController
+from ..models.controls import ModelControls
+from ..models.lifecycle_controller import ModelLifecycleController
+from ..paths import PROJECT_ROOT
+from ..recognition.controller import RecognitionController
+from ..recognition.pipeline import Pipeline, Settings
+from ..recognition.provenance import stage_summary
+from ..recognition.reporting import completion_summary, grid_validation_messages
+from ..recognition.session import RecognitionSession
+from ..viewer.cell_visualization import (CONFIDENCE_LEGEND, STATE_LEGEND, draw_cell_outline,
+                                         draw_cells, overlay_available)
+from ..viewer.content import ViewerContent
+from ..viewer.desktop_overlay import Overlay, OverlayState
 from ..viewer.image_viewer import ImageViewer
+from ..viewer.rendering import (RecognitionStyle, current_numeric_labels, draw,
+                                draw_boundary_diagnostics, draw_selection)
+from ..viewer.selection import hit_detection, image_point, selection_region
+from ..viewer.viewport import WHEEL_STEP_FACTOR
+from ..viewer.zoom_selector import ZoomSelector
+from ..viewer.zoom_text import format_percent
+from .icons import icon
 from .operations import OperationController
 from .preferences_controller import PreferencesController
 from .workspace_controller import WorkspaceController
-from ..models.controls import ModelControls
-from ..models.configuration import MODEL_KEYS
-from ..models.lifecycle_controller import ModelLifecycleController
-from ..models.configuration_controller import ModelConfigurationController
-from .icons import icon
-from ..viewer.zoom_text import format_percent
-from ..viewer.zoom_selector import ZoomSelector
-from ..viewer.desktop_overlay import Overlay
-from ..viewer.viewport import WHEEL_STEP_FACTOR
-from ..viewer.viewport import reanchor_viewport
-from ..viewer.cell_visualization import (CellVisualizationCache, draw_cells, draw_cell_outline, overlay_available, STATE_LEGEND, CONFIDENCE_LEGEND)
-from ..inspection.cell_inspection import hit_cell, selected_bounds
-from ..inspection.cell_inspector import CellInspector
 
 
 class MainWindow(QMainWindow):
@@ -74,16 +75,25 @@ class MainWindow(QMainWindow):
         self._refresh_initial_ui()
 
     def _initialize_state(self):
-        self.pipeline = Pipeline(); self.frame = None; self.recognition = RecognitionSelection()
-        self.generation = 0; self.folder_files = []; self.capture_in_progress = False
+        self.pipeline = Pipeline()
+        self.session = RecognitionSession()
+        self.folder_files = []
+        self.capture_in_progress = False
         self.session_log = SessionLog()
-        self.operations = OperationController(lambda: self.generation, self.log_event, self)
+        self.operations = OperationController(lambda: self.session.generation, self.log_event, self)
         self.operations.started.connect(self.operation_started)
         self.operations.progress.connect(self.model_load_progress)
         self.operations.succeeded.connect(self.operation_succeeded)
         self.operations.failed.connect(self.operation_failed)
         self.operations.finished.connect(self.operation_finished)
-        self._dense_request = None
+        self.recognition_controller = RecognitionController(
+            self.session, self.pipeline, self.operations, settings=self.settings,
+            capture_in_progress=lambda: self.capture_in_progress, log_event=self.log_event,
+            warn=lambda title, message: QMessageBox.warning(self, title, message),
+            derived_changed=self.refresh_derived_results,
+            show_prediction=lambda: self.content_mode.setCurrentText(OVERVIEW_MODE),
+            before_replace=lambda: self.canvas.cancel_pointer(),
+            snapshot_changed=self.refresh_snapshot, status_changed=self.show_diagnostics)
 
     def _initialize_settings(self):
         settings_dir = PROJECT_ROOT / '.local'
@@ -102,11 +112,7 @@ class MainWindow(QMainWindow):
 
     def _build_workspace(self):
         self.folder_open = False
-        self.overlay = Overlay(self)
-        self._cell_cache = CellVisualizationCache()
-        self._view_key = None
-        self._view_kind = None
-        self._view_states = {}
+        self.overlay = Overlay(self.overlay_state)
         self.canvas = ImageViewer()
         self.canvas.clicked.connect(self.viewer_clicked)
         self.workspace = QStackedWidget()
@@ -134,12 +140,12 @@ class MainWindow(QMainWindow):
             ('capture_screen', 'Capture screen', lambda: self.capture(False)),
             ('capture_region', 'Capture region…', lambda: self.capture(True)),
             ('save', 'Save screenshot…', self.save_image),
-            ('yolo', 'Run detection', lambda: self.run('yolo')),
-            ('geometry', 'Run geometry', lambda: self.run('geometry')),
-            ('all', 'Run all', lambda: self.run('all')),
-            ('cells', 'Recognize cells', self.run_cells),
-            ('numeric', 'Recognize numeric display', self.run_numeric),
-            ('dense', 'Inspect prediction', self.run_dense_inspection),
+            ('yolo', 'Run detection', lambda: self.recognition_controller.run('yolo')),
+            ('geometry', 'Run geometry', lambda: self.recognition_controller.run('geometry')),
+            ('all', 'Run all', lambda: self.recognition_controller.run('all')),
+            ('cells', 'Recognize cells', self.recognition_controller.run_cells),
+            ('numeric', 'Recognize numeric display', self.recognition_controller.run_numeric),
+            ('dense', 'Inspect prediction', self.recognition_controller.run_dense_inspection),
             ('overlay', 'Toggle desktop overlay', self.toggle_overlay),
             ('fit', 'Fit to window', self.canvas.fit),
             ('actual', 'Actual size', self.actual_size),
@@ -212,8 +218,8 @@ class MainWindow(QMainWindow):
         self.result_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.result_tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.result_tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.result_tree.currentItemChanged.connect(self.selection_changed)
-        self.result_tree.itemDoubleClicked.connect(self.navigate_result)
+        self.result_tree_controller = ResultTreeController(
+            self.result_tree, self.session.selection, self.refresh_selection, self.navigate_result)
         self.results_empty = QLabel('No recognition results available.'); self.results_empty.setWordWrap(True)
         explorer_layout.addWidget(images_heading)
         explorer_layout.addWidget(self.images_empty)
@@ -229,38 +235,10 @@ class MainWindow(QMainWindow):
 
     def _build_inspector_dock(self):
         tabs = QTabWidget(); self.inspector_tabs = tabs
-        self._build_inspect_tabs(tabs)
+        self.inspector_controller = InspectorController(tabs, self.session, self.pipeline)
         self._build_layers_tab(tabs)
         self._build_settings_tab(tabs)
         self.inspector_dock = self.make_dock('Inspector', tabs, Qt.DockWidgetArea.RightDockWidgetArea)
-
-    def _build_inspect_tabs(self, tabs):
-        inspect_panel = QWidget(); inspect_layout = QVBoxLayout(inspect_panel)
-        self.inspect_empty = QLabel('Select a recognition result to inspect it.'); self.inspect_empty.setWordWrap(True)
-        self.inspect = QTreeWidget(); self.inspect.setColumnCount(2)
-        self.inspect.setHeaderLabels(['Property', 'Value'])
-        self.inspect.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
-        self.inspect.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
-        self.inspect.setColumnWidth(0, 190); self.inspect.setColumnWidth(1, 230)
-        self.inspect.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.inspect.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.inspect.customContextMenuRequested.connect(self.inspect_context_menu)
-        copy_value = QAction('Copy property value', self.inspect)
-        copy_value.setShortcut(QKeySequence(QKeySequence.StandardKey.Copy))
-        copy_value.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        copy_value.triggered.connect(self.copy_inspect_value)
-        self.inspect.addAction(copy_value)
-        self.copy_report_button = QPushButton('Copy property report')
-        self.copy_report_button.clicked.connect(self.copy_inspect_report)
-        self.numeric_previews = NumericPreviews()
-        inspect_layout.addWidget(self.inspect_empty); inspect_layout.addWidget(self.numeric_previews)
-        inspect_layout.addWidget(self.inspect, 1)
-        inspect_layout.addWidget(self.copy_report_button)
-        tabs.addTab(inspect_panel, 'Inspect')
-        self.numeric_diagnostics = NumericDiagnostics()
-        tabs.addTab(self.numeric_diagnostics, 'Numeric CTC')
-        self.cell_inspector = CellInspector()
-        tabs.addTab(self.cell_inspector, 'Cell Inspector')
 
     def _build_layers_tab(self, tabs):
         layers_panel = QWidget(); layers_form = QFormLayout(layers_panel)
@@ -310,7 +288,12 @@ class MainWindow(QMainWindow):
         self.overlay_layer_widgets = {}
         for key, label in [('detections','Overlay detections'),('numeric','Overlay numeric recognition'),('crops','Overlay crop boundaries'),('boundaries','Overlay grid boundaries'),('centers','Overlay cell centers')]:
             check = QCheckBox(label); check.setChecked(True); check.toggled.connect(self.redraw); self.overlay_layer_widgets[key] = check; layers_form.addRow(check)
-        self.opacity = QDoubleSpinBox(); self.opacity.setRange(.1,1); self.opacity.setSingleStep(.1); self.opacity.setValue(.8); self.opacity.valueChanged.connect(self.change_opacity); layers_form.addRow('Overlay opacity', self.opacity)
+        self.opacity = QDoubleSpinBox()
+        self.opacity.setRange(.1, 1)
+        self.opacity.setSingleStep(.1)
+        self.opacity.setValue(.8)
+        self.opacity.valueChanged.connect(self.overlay.setWindowOpacity)
+        layers_form.addRow('Overlay opacity', self.opacity)
         tabs.addTab(self.scroll_panel(layers_panel), 'Layers')
 
     def _build_settings_tab(self, tabs):
@@ -364,7 +347,10 @@ class MainWindow(QMainWindow):
         self.cursor_status = QLabel('Cursor: —'); self.device_status = QLabel('Device setting: auto')
         for label in (self.image_status, self.zoom_status, self.cursor_status, self.device_status): self.statusBar().addPermanentWidget(label)
         self.canvas.magnification_changed.connect(self.update_zoom_status)
-        self.canvas.cursor_changed.connect(self.update_cursor_status)
+        self.viewer_content = ViewerContent(
+            self.session, self.canvas, self.content_mode, self.content_label, self.legend_label,
+            self.image_status, self.cursor_status)
+        self.canvas.cursor_changed.connect(self.viewer_content.update_cursor_status)
         self.canvas.cursor_left.connect(lambda: self.cursor_status.setText('Cursor: —'))
         self.model_controls.device.currentTextChanged.connect(lambda value: self.device_status.setText(f'Device setting: {value}'))
         self.statusBar().showMessage('Ready')
@@ -380,7 +366,8 @@ class MainWindow(QMainWindow):
         self.lifecycle_controller = ModelLifecycleController(
             self.model_controls, self.configuration_controller, self.pipeline, PROJECT_ROOT, self.actions,
             self.settings, self.preferences_controller.warm_up_models, self.operations,
-            lambda: self.capture_in_progress, self.apply_model_change, self._model_unloaded, self._models_unloaded,
+            lambda: self.capture_in_progress, self.recognition_controller.model_changed,
+            self.recognition_controller.invalidate_model_results, self.recognition_controller.models_unloaded,
             self.log_event, self.update_action_states)
         self.refresh_monitors()
         self.preferences_controller.apply_preferences()
@@ -395,7 +382,7 @@ class MainWindow(QMainWindow):
         self.update_empty_states()
         self.update_action_states()
         self.lifecycle_controller.update_loaded()
-        self.update_inspector()
+        self.inspector_controller.refresh_properties()
         self.redraw()
         QApplication.instance().paletteChanged.connect(self.update_action_icons)
         QApplication.instance().installEventFilter(self)
@@ -413,54 +400,6 @@ class MainWindow(QMainWindow):
     def scroll_panel(self, panel):
         scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(panel)
         return scroll
-
-    def update_cursor_status(self, inspection):
-        if self._view_kind == 'board':
-            pixel = inspection.pixel
-            text = f'Board pixels: {inspection.x:.3f}, {inspection.y:.3f}' + (f' | Pixel: {pixel[0]}, {pixel[1]}' if pixel is not None else ' | Pixel: —')
-            result = self.recognition.cell_result
-            hit = hit_cell(result.board, 'Recognized board', inspection.x, inspection.y) if result is not None and pixel is not None else None
-            if hit is not None: text += f' | Recognition cell row {hit[0]}, column {hit[1]}'
-            self.cursor_status.setText(text)
-            self.cursor_status.setToolTip('Coordinates refer to the reconstructed prediction board.')
-            return
-        if inspection.pixel is None:
-            detail = 'Pixel: — | RGB: —'
-        else:
-            x, y = inspection.pixel
-            r, g, b, _ = inspection.rgba
-            detail = f'Pixel: {x}, {y} | RGB: {r}, {g}, {b}'
-        if self._view_kind == 'prediction_overview':
-            self.cursor_status.setText('Prediction overview · Montage pixels; select a channel for pixel inspection')
-            self.cursor_status.setToolTip('The overview contains labels and gutters, not a model-input coordinate space.')
-            return
-        if self._view_kind in ('observation', 'mask', 'prediction'):
-            snapshot = self.recognition.snapshot
-            tile = None if snapshot is None else snapshot.prepared(self.recognition.selected)
-            if self._view_kind == 'prediction' and inspection.pixel is not None:
-                dense = self.recognition.dense_prediction
-                if dense is not None:
-                    x, y = inspection.pixel
-                    channel = CHANNEL_MODES.index(self.content_mode.currentText())
-                    detail = f'Pixel: {x}, {y} | Value: {dense.fields[channel, y, x]:.6f}'
-            text = f'Model input: {inspection.x:.3f}, {inspection.y:.3f} | {detail}'
-            if tile is not None and inspection.pixel is not None:
-                sx, sy = tile.input_to_screen((inspection.x, inspection.y))
-                x, y = inspection.pixel
-                text += f' | Screenshot: {sx:.3f}, {sy:.3f} | {"Known" if tile.known_mask[y, x] else "Unknown"}'
-            self.cursor_status.setText(text)
-            self.cursor_status.setToolTip('Model-input coordinates; screenshot mapping uses this observation’s transform.')
-            return
-        self.set_cursor_with_cell(f'Cursor: {inspection.x:.3f}, {inspection.y:.3f} | {detail}', inspection)
-
-    def set_cursor_with_cell(self, text, inspection):
-        result = self.recognition.cell_result
-        if inspection.pixel is not None and self._view_kind == 'source' and result is not None:
-            hit = hit_cell(result.board, 'Source image', inspection.x, inspection.y)
-            if hit is not None:
-                text += f' | Recognition cell row {hit[0]}, column {hit[1]}'
-        self.cursor_status.setText(text)
-        self.cursor_status.setToolTip(text + f' | Exact viewer coordinate: ({inspection.x!r}, {inspection.y!r})')
 
     def update_zoom_status(self, magnification):
         self.zoom_status.setText(f'Zoom: {format_percent(magnification)}')
@@ -580,7 +519,7 @@ class MainWindow(QMainWindow):
         self.images_empty.setVisible(not self.folder_files)
         self.open_folder_empty.setVisible(not self.folder_files)
         self.file_list.setVisible(bool(self.folder_files))
-        self.results_empty.setText('No detections or geometry results.' if self.result is not None else 'No recognition results available.')
+        self.results_empty.setText('No detections or geometry results.' if self.session.result is not None else 'No recognition results available.')
         self.results_empty.setVisible(self.result_tree.topLevelItemCount() == 0)
         self.result_tree.setVisible(self.result_tree.topLevelItemCount() != 0)
         self.explorer_layout.setStretch(self.explorer_layout.count() - 1,
@@ -589,42 +528,18 @@ class MainWindow(QMainWindow):
     def update_action_states(self):
         busy = self.operations.active
         capturing = self.capture_in_progress
-        image = self.frame is not None
-        result = self.result is not None
-        grids = result and any(d.name == 'grid' for d in self.result.detections)
-        mapped = image and self.frame.mapping is not None
+        image = self.session.frame is not None
+        result = self.session.result is not None
+        mapped = image and self.session.frame.mapping is not None
         for key in ('open_image', 'open_folder', 'capture_screen', 'capture_region'):
             self.actions[key].setEnabled(not capturing)
         self.actions['save'].setEnabled(image and not capturing)
-        yolo_loaded = self.pipeline.yolo is not None
-        phase_loaded = self.pipeline.phase is not None
         idle = not busy and not capturing
         settings = self.settings()
-        device_errors = []
-        if settings.device != 'auto':
-            try: device_for(settings.device)
-            except (RuntimeError, ValueError) as exc: device_errors.append(str(exc))
-        errors = {key: list(validation_errors(settings, stage)) + device_errors
-                  for key, stage in (('yolo', 'detection'), ('geometry', 'geometry'),
-                                     ('all', 'all' if phase_loaded else 'detection'))}
-        self.actions['yolo'].setEnabled(image and yolo_loaded and idle and not errors['yolo'])
-        self.actions['geometry'].setEnabled(image and bool(grids) and phase_loaded and idle and not errors['geometry'])
-        self.actions['all'].setEnabled(image and yolo_loaded and idle and not errors['all'])
-        cell_errors = self.cell_prerequisites()
-        self.actions['cells'].setEnabled(idle and not cell_errors)
-        numeric_errors = MainWindow.numeric_prerequisites(self)
-        self.actions['numeric'].setEnabled(idle and not numeric_errors)
-        dense_reason = unavailable_reason(self.recognition, self.pipeline)
-        self.actions['dense'].setEnabled(idle and image and dense_reason is None)
-        common = ([] if image else ['an image']) + ([] if idle else ['the current operation to finish'])
-        self.update_command_tips({
-            'yolo': common + ([] if yolo_loaded else ['the YOLO model']) + errors['yolo'],
-            'geometry': common + ([] if grids else ['detected grids']) + ([] if phase_loaded else ['the PhaseGridUNet model']) + errors['geometry'],
-            'all': common + ([] if yolo_loaded else ['the YOLO model']) + errors['all'],
-            'cells': ([] if idle else ['the current operation to finish']) + cell_errors,
-            'numeric': ([] if idle else ['the current operation to finish']) + numeric_errors,
-            'dense': ([] if idle else ['the current operation to finish']) + ([dense_reason] if dense_reason else []),
-        })
+        prerequisites = self.recognition_controller.action_prerequisites(settings, idle)
+        for key, missing in prerequisites.items():
+            self.actions[key].setEnabled(not missing and (key != 'dense' or image))
+        self.update_command_tips(prerequisites)
         self.update_settings_status(settings)
         self.actions['overlay'].setEnabled(not capturing and ((result and mapped) or self.overlay.isVisible()))
         self.file_list.setEnabled(not capturing)
@@ -641,7 +556,7 @@ class MainWindow(QMainWindow):
         self.update_action_states()
 
     def update_settings_status(self, settings):
-        result = self.result
+        result = self.session.result
         detection = result.detection_provenance if result is not None else None
         geometry = result.geometry_provenance if result is not None else None
         self.model_controls.settings_status.setText('Pending configuration: controls above\n\n' +
@@ -651,7 +566,15 @@ class MainWindow(QMainWindow):
                           self.pipeline.phase_id, self.configuration_controller.configured_path('phase')))
 
     def layers(self): return {k:v.isChecked() for k,v in self.layer_widgets.items()}
-    def overlay_layers(self): return {k:v.isChecked() for k,v in self.overlay_layer_widgets.items()}
+
+    def overlay_state(self) -> OverlayState | None:
+        frame = self.session.frame
+        if frame is None or frame.mapping is None:
+            return None
+        layers = {key: widget.isChecked() for key, widget in self.overlay_layer_widgets.items()}
+        labels = current_numeric_labels(self.session.selection, frame.image, self.pipeline)
+        return OverlayState(frame.mapping, self.session.result, layers, labels, frame.image.size, self.opacity.value())
+
     def stroke_mode_changed(self, *args):
         screen = self.stroke_mode.currentData() == 'screen'
         self.stroke_width.setSuffix(' physical px' if screen else ' source px')
@@ -661,13 +584,14 @@ class MainWindow(QMainWindow):
         self.redraw()
 
     def redraw(self, *args):
-        result = self.result
+        selection = self.session.selection
+        result = self.session.result
         layers = self.layers()
-        bounds = selection_region(self.recognition.snapshot, self.recognition.selected, layers)
+        bounds = selection_region(selection.snapshot, selection.selected, layers)
         style = RecognitionStyle(self.stroke_mode.currentData(), self.stroke_width.value(), self.vector_opacity.value() / 100)
-        self.update_viewer_content()
-        cell_result = self.recognition.cell_result
-        cell_selection = self.recognition.selected_cell
+        self.viewer_content.update()
+        cell_result = selection.cell_result
+        cell_selection = selection.selected_cell
         cell_mode = self.cell_overlay.currentText()
         cell_available = overlay_available(self.content_mode.currentText(), cell_result)
         self.cell_overlay.setEnabled(cell_available)
@@ -676,11 +600,11 @@ class MainWindow(QMainWindow):
                                   STATE_LEGEND if cell_mode == 'Predicted states' else
                                   CONFIDENCE_LEGEND if cell_mode == 'Confidence' else 'Cell visualization off'))
         cell_opacity = self.cell_opacity.value() / 100
-        if self._view_kind == 'source':
-            image = self.frame.image if self.frame is not None else None
-            numeric_labels = current_numeric_labels(self.recognition, image, self.pipeline)
+        if self.viewer_content.kind == 'source':
+            image = self.session.frame.image if self.session.frame is not None else None
+            numeric_labels = current_numeric_labels(selection, image, self.pipeline)
             image_size = image.size if image is not None else None
-            boundary_overlay = self.diagnostics_panel.boundary_overlay(self.recognition.snapshot, self.recognition.selected)
+            boundary_overlay = self.diagnostics_panel.boundary_overlay(selection.snapshot, selection.selected)
             def visualize(canvas, magnification, dpr):
                 if cell_result is not None:
                     tr = self.canvas.transform
@@ -691,7 +615,7 @@ class MainWindow(QMainWindow):
                 draw_selection(canvas, bounds, magnification, dpr, style.opacity)
                 draw_cell_outline(canvas, selected_bounds(cell_result.board if cell_result else None, cell_selection, 'Source image'), magnification, dpr)
             self.canvas.set_visualization(visualize)
-        elif self._view_kind == 'board':
+        elif self.viewer_content.kind == 'board':
             def visualize(canvas, magnification, dpr):
                 draw_cell_outline(canvas, selected_bounds(cell_result.board if cell_result else None, cell_selection, 'Recognized board'), magnification, dpr)
             self.canvas.set_visualization(visualize)
@@ -700,136 +624,19 @@ class MainWindow(QMainWindow):
         self.canvas._refresh_cursor()
         self.overlay.update()
 
-    def update_viewer_content(self):
-        mode = self.content_mode.currentText()
-        source = mode == 'Source image'
-        board_mode = mode == 'Recognized board'
-        board_result = self.recognition.cell_result
-        tile = None
-        dense = None
-        if mode in PREDICTION_MODES:
-            dense = self.recognition.dense_prediction
-            kind = 'prediction_overview' if mode == OVERVIEW_MODE else 'prediction'
-            key = (kind, mode, dense)
-            image = None
-            dimensions = None
-            if dense is not None:
-                tile = dense.request.tile
-                h, w = dense.fields.shape[1:]
-                dimensions = overview_size(w, h) if mode == OVERVIEW_MODE else (w, h)
-                if key != self._view_key:
-                    image = prediction_overview(dense.fields) if mode == OVERVIEW_MODE else channel_image(dense.fields, CHANNEL_MODES.index(mode))
-        elif source or board_mode:
-            board_image = self._cell_cache.get(board_result, build=board_mode)
-            image = self.frame.image if source and self.frame is not None else (board_image if board_mode else None)
-            kind = 'source' if source else 'board'
-            key = (kind, id(self.frame) if source else id(board_result))
-            dimensions = image.size if image is not None else None
-        else:
-            kind = 'mask' if mode == 'Known mask' else 'observation'
-            snapshot = self.recognition.snapshot
-            identity = self.recognition.selected
-            tile = None if snapshot is None else snapshot.prepared(identity)
-            key = (kind, identity if tile is not None else None)
-            dimensions = tile.image.size if tile is not None else None
-            image = None
-            if tile is not None and key != self._view_key:
-                image = mask_image(tile) if kind == 'mask' else tile.image
-        if self.frame is not None:
-            space = 'Screenshot' if source else 'Board' if board_mode else 'Montage' if kind == 'prediction_overview' else 'Model input'
-            self.image_status.setText(f'{space}: {dimensions[0]} × {dimensions[1]}' if dimensions else f'{space}: —')
-            self.image_status.setToolTip(f'Source image: {self.frame.image.width} × {self.frame.image.height}')
-        if key != self._view_key:
-            if self._view_kind is not None and self.canvas.image_size is not None:
-                self._view_states[self._view_kind] = (self.canvas.image_size, self.canvas.transform, self.canvas.mode,
-                                                       (self.canvas.width(), self.canvas.height()), self.canvas._dpr)
-            self._view_kind, self._view_key = kind, key
-            self.canvas.set_image(image)
-            old = self._view_states.get(kind)
-            if image is not None and old is not None and old[0] == image.size:
-                _, transform, navigation_mode, size, dpr = old
-                if navigation_mode == 'fit':
-                    self.canvas.fit()
-                elif min(*size, self.canvas.width(), self.canvas.height()) > 0:
-                    self.canvas.set_transform(reanchor_viewport(transform, size, (self.canvas.width(), self.canvas.height()), dpr, self.canvas._dpr))
-        if source:
-            self.content_label.setText('Source image · Screenshot pixels')
-            self.legend_label.clear(); self.legend_label.hide()
-        elif board_mode:
-            if board_result is None:
-                self.content_label.setText('Recognized board · Cell recognition unavailable')
-            else:
-                board = board_result.board
-                valid = int(board.extraction_valid.sum())
-                self.content_label.setText(f'Recognized board · Model predictions, not verified game state · '
-                                           f'{board.rows} × {board.columns} · {valid} valid, {board.rows * board.columns - valid} invalid')
-            self.legend_label.clear(); self.legend_label.hide()
-        elif mode in PREDICTION_MODES:
-            self.legend_label.clear(); self.legend_label.hide()
-            if dense is None:
-                self.content_label.setText(f'{mode} · Select predicted evidence and click Inspect prediction')
-            else:
-                request = dense.request
-                leaf = 'Trial' if request.identity.kind == 'trial' else 'Observation'
-                legend = (PHASE_LEGEND + '; ' + PROBABILITY_LEGEND if mode == OVERVIEW_MODE else
-                          PHASE_LEGEND if CHANNEL_MODES.index(mode) < 4 else PROBABILITY_LEGEND)
-                self.content_label.setText(f'{mode} · {leaf} {request.identity.subindex} · Diagnostic re-inference · '
-                                           f'{request.provenance.resolved_device} · {dense.duration_ms:.1f} ms · '
-                                           f'{"Montage pixels" if mode == OVERVIEW_MODE else "Model-input pixels"}')
-                self.legend_label.setText(legend + ' · Unknown pixels shown unmasked')
-                self.legend_label.show()
-        else:
-            self.legend_label.clear(); self.legend_label.hide()
-            if tile is None:
-                self.content_label.setText(f'{mode} · Select a trial or observation in the result tree')
-            else:
-                identity = self.recognition.selected
-                leaf = 'Trial' if identity.kind == 'trial' else 'Observation'
-                detail = ' · White = known, black = unknown' if kind == 'mask' else ' · Retained RGB canvas'
-                self.content_label.setText(f'{mode} · {leaf} {identity.subindex} · Model-input pixels{detail}')
+    def refresh_derived_results(self):
+        self.show_diagnostics()
+        self.redraw()
 
-    def change_opacity(self, value): self.overlay.setWindowOpacity(value)
-    @property
-    def result(self):
-        return self.recognition.snapshot.result if self.recognition.snapshot is not None else None
+    def refresh_snapshot(self):
+        self.result_tree_controller.rebuild()
+        self.refresh_selection()
 
-    def selected_detection(self):
-        return self.recognition.detection_index()
-    def selected_grid(self):
-        return self.recognition.grid()
-    def numeric_prerequisites(self):
-        errors = []
-        if self.frame is None: errors.append('an image')
-        if self.pipeline.numeric is None: errors.append('a loaded numeric model')
-        result = self.result
-        provenance = None if result is None else result.detection_provenance
-        if (self.pipeline.yolo is None or provenance is None or provenance.model_id is None
-                or provenance.model_id != self.pipeline.yolo_id):
-            errors.append('a current detection result')
-        detection = self.recognition.detection()
-        if detection is None or detection.name not in ('mine_counter', 'timer'):
-            errors.append('a selected numeric detection')
-        return errors
-    def cell_prerequisites(self):
-        errors = []
-        if self.frame is None: errors.append('an image')
-        if self.pipeline.cell is None: errors.append('a loaded cell model')
-        grid = self.selected_grid()
-        result = self.result
-        if (grid is None or result is None or not any(candidate is grid for candidate in result.grids)
-                or not 0 <= grid.detection_index < len(result.detections)
-                or result.detections[grid.detection_index].name != 'grid'):
-            errors.append('a selected grid with geometry')
-        elif grid.accepted_geometry is None:
-            errors.append('accepted grid geometry')
-        if grid is not None and result is not None:
-            if not self.pipeline.geometry_is_current(result):
-                errors.append('current detection and geometry models')
-        return errors
+    def refresh_selection(self):
+        self.refresh_derived_results()
+        self.update_empty_states()
+        self.update_action_states()
 
-    def invalidate_cells(self):
-        self.recognition.clear_cells()
-        self.show_diagnostics(); self.redraw()
     def actual_size(self): self.canvas.actual_size()
     def choose_path(self, field):
         path, _ = QFileDialog.getOpenFileName(self, 'Choose file', field.text())
@@ -841,9 +648,10 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             self.log_event('error', 'capture', f'Monitor enumeration failed: {type(exc).__name__}: {exc}')
             self.diagnostics_panel.show_message(f'Monitor enumeration failed: {exc}')
-    def set_frame(self, frame):
-        self.generation += 1; self.overlay.hide(); self.frame = frame; self.recognition.replace(None)
-        self._view_states.clear(); self._view_kind = None; self._view_key = None
+
+    def set_frame(self, frame: Frame):
+        self.session.replace_frame(frame, before_replace=self.overlay.hide)
+        self.viewer_content.reset_navigation()
         if self.content_mode.currentText() in ('Observation input', 'Known mask', *PREDICTION_MODES):
             # A new screenshot has no observation evidence yet.
             self.content_mode.blockSignals(True)
@@ -852,10 +660,14 @@ class MainWindow(QMainWindow):
             finally:
                 self.content_mode.blockSignals(False)
         self.canvas.set_image(frame.image)
-        self.rebuild_result_tree(); self.show_diagnostics(); self.redraw()
-        self.workspace.setCurrentWidget(self.viewer_container); self.canvas.fit()
+        self.result_tree_controller.rebuild()
+        self.refresh_derived_results()
+        self.workspace.setCurrentWidget(self.viewer_container)
+        self.canvas.fit()
         self.cursor_status.setText('Cursor: —')
-        self.update_empty_states(); self.update_action_states()
+        self.update_empty_states()
+        self.update_action_states()
+
     def open_image(self):
         path, _ = QFileDialog.getOpenFileName(self, 'Open image', '', 'Images (*.png *.jpg *.jpeg *.bmp *.webp)')
         if path: self.load_image(path)
@@ -879,9 +691,9 @@ class MainWindow(QMainWindow):
     def folder_selected(self, index):
         if 0 <= index < len(self.folder_files): self.load_image(self.folder_files[index])
     def save_image(self):
-        if self.frame:
+        if self.session.frame:
             path, _ = QFileDialog.getSaveFileName(self, 'Save original image', '', 'PNG (*.png)')
-            if path: self.frame.image.save(path)
+            if path: self.session.frame.image.save(path)
     def capture(self, region):
         if self.capture_in_progress: return
         monitor = self.monitor.currentData()
@@ -927,308 +739,34 @@ class MainWindow(QMainWindow):
 
     @Slot(object, object)
     def operation_succeeded(self, operation, result):
-        label, job = operation.label, operation.job
-        failures = []
-        if isinstance(result, CompleteRecognition):
-            if result.geometry_error: failures.append('geometry failed')
-            if result.cell_status == 'failed': failures.append('cell recognition failed')
-            if result.numeric_errors: failures.append(f'{len(result.numeric_errors)} numeric recognition failure(s)')
-        self.log_event('warning' if failures else 'info', label,
-                       'Completed with ' + '; '.join(failures) if failures else 'Completed', job)
-        upstream = result.result if isinstance(result, CompleteRecognition) else result
-        if operation.guard_generation and isinstance(upstream, RecognitionResult):
-            for index, grid in enumerate(upstream.grids, 1):
-                validation = grid.compact_result
-                if validation is not None:
-                    self.log_event('info', label, f'Grid {index}: global {getattr(validation, "status", "unavailable")}; accepted={getattr(validation, "accepted", "unavailable")}; reasons={getattr(validation, "reasons", "unavailable")}', job)
+        severity, summary = completion_summary(result)
+        self.log_event(severity, operation.label, summary, operation.job)
+        if operation.guard_generation:
+            for message in grid_validation_messages(result):
+                self.log_event('info', operation.label, message, operation.job)
 
     @Slot(object, str, str)
     def operation_failed(self, operation, error, details):
-        label, job = operation.label, operation.job
-        if label == 'dense inspection' and not self._dense_request.is_current(self.recognition, self.pipeline):
-            self.log_event('warning', label, f'Obsolete observation failure ignored: {details}', job); return
-        self.log_event('error', label, details, job)
-        if label == 'numeric recognition':
-            handler = getattr(self, '_numeric_failure_handler', None)
-            if handler is not None:
-                handler(error, details)
-        if label == 'cell recognition' and self.recognition.cell_revision == self._cell_job_revision:
-            self.recognition.cell_status = f'Cell recognition failed: {error}'
-            self.show_diagnostics(); self.redraw()
+        if self.recognition_controller.handle_failure(operation, error, details):
+            return
+        label = operation.label
+        self.log_event('error', label, details, operation.job)
         if ' model ' in label:
             self.lifecycle_controller.record_failure(label.split()[0], error)
         QMessageBox.warning(self, f'{label} failed', error)
 
     @Slot()
     def operation_finished(self):
-        self._dense_request = None
-        self._numeric_failure_handler = None
+        self.recognition_controller.operation_finished()
         self.model_controls.set_enabled(True)
         self.update_action_states()
         preparation_summary = self.lifecycle_controller.consume_preparation_summary()
         self.statusBar().showMessage(preparation_summary or 'Ready')
 
-    def apply_model_change(self, outcome):
-        if not outcome.changed: return
-        key = outcome.key
-        if key == 'phase': self.recognition.clear_dense()
-        if key in ('numeric', 'yolo'): self.recognition.clear_numeric()
-        if key != 'numeric': self.invalidate_cells()
-        else: self.show_diagnostics(); self.redraw()
-
-    def _model_unloaded(self, key):
-        if key == 'phase': self.recognition.clear_dense()
-        if key in ('numeric', 'yolo'): self.recognition.clear_numeric()
-        if key != 'numeric': self.invalidate_cells()
-        else: self.show_diagnostics(); self.redraw()
-
-    def _models_unloaded(self):
-        self.recognition.replace(None)
-        self.rebuild_result_tree(); self.show_diagnostics(); self.redraw()
-        self.update_empty_states(); self.update_action_states()
-
     @Slot(str, str, int)
     def model_load_progress(self, key, message, job):
         self.statusBar().showMessage(f'{key}: {message}')
         self.log_event('info', 'load all models', f'{key}: {message}', job)
-
-    def run(self, mode):
-        if self.operations.active: return
-        if self.frame is None: QMessageBox.warning(self,'Recognition','Open or capture an image first'); return
-        image = self.frame.image; settings = self.settings(); previous = self.result
-        if mode == 'geometry' and (previous is None or not any(d.name == 'grid' for d in previous.detections)):
-            QMessageBox.warning(self,'Recognition','Run detection and obtain a grid first'); return
-        stage = {'yolo': 'detection', 'geometry': 'geometry', 'all': 'all'}[mode]
-        if mode == 'all' and self.pipeline.phase is None:
-            stage = 'detection'
-        errors = list(validation_errors(settings, stage))
-        try: device_for(settings.device)
-        except (RuntimeError, ValueError) as exc: errors.append(str(exc))
-        if errors:
-            QMessageBox.warning(self, 'Invalid settings', '\n'.join(errors)); return
-        self.invalidate_cells()
-        if mode in ('geometry', 'all') and previous is not None:
-            self.accept_result(RecognitionResult(list(previous.detections), [], previous.detection_timings(),
-                                                  previous.detection_provenance, None), geometry_update=True)
-        if mode == 'all':
-            pipeline = self.pipeline
-            model_ids = pipeline.model_ids()
-            numeric_id = pipeline.numeric_id
-            self.operations.start_worker(
-                lambda: pipeline.run_all(image, settings, model_ids, numeric_id),
-                lambda outcome: self.publish_complete(outcome, image, model_ids, numeric_id),
-                operation='all recognition')
-            return
-        def action():
-            start = perf_counter()
-            result = self.pipeline.detect(image, settings) if mode in ('all','yolo') else previous
-            if mode in ('all','geometry'): result = self.pipeline.geometry(image, result, settings)
-            result.timings['job wall ms'] = (perf_counter()-start)*1000
-            result.job_scope = mode
-            return result
-        self.operations.start_worker(
-            action, lambda result: self.accept_result(result, geometry_update=mode == 'geometry'),
-            operation=f'{mode} recognition')
-
-    def run_dense_inspection(self):
-        if self.operations.active or self.capture_in_progress:
-            return
-        reason = unavailable_reason(self.recognition, self.pipeline)
-        if reason:
-            QMessageBox.warning(self, 'Inspect prediction', reason)
-            return
-        pipeline = self.pipeline
-        self.recognition.clear_dense()
-        # Capture after invalidating any earlier inspection of this selection.
-        request = DenseRequest.capture(self.recognition, pipeline)
-        self._dense_request = request
-        self.show_diagnostics(); self.redraw()
-
-        def completed(value):
-            if value.request is not request or not request.is_current(self.recognition, self.pipeline):
-                self.log_event('info', 'dense inspection', 'Obsolete observation or model; completion ignored', self.operations.current_job)
-                return
-            self.recognition.dense_prediction = value
-            self.content_mode.setCurrentText(OVERVIEW_MODE)
-            self.show_diagnostics(); self.redraw()
-            self.log_event('info', 'dense inspection',
-                           f'Diagnostic re-inference: {value.duration_ms:.1f} ms; {value.payload_bytes} host bytes; '
-                           f'load ID {request.provenance.model_id}; SHA-256 '
-                           f'{request.provenance.checkpoint_sha256 or request.provenance.fingerprint_status}', self.operations.current_job)
-
-        self.operations.start_worker(lambda: predict_dense(pipeline, request), completed, operation='dense inspection')
-
-    def run_cells(self):
-        if self.operations.active: return
-        errors = self.cell_prerequisites()
-        if errors:
-            self.recognition.clear_cells('Cell recognition unavailable: ' + ', '.join(errors))
-            self.show_diagnostics(); self.redraw()
-            QMessageBox.warning(self, 'Cell recognition', 'Requires: ' + ', '.join(errors))
-            return
-        image, result, grid = self.frame.image, self.result, self.selected_grid()
-        model_id = self.pipeline.cell_id
-        self.recognition.clear_cells('Recognizing cells…')
-        revision = self.recognition.cell_revision
-        self._cell_job_revision = revision
-        self.show_diagnostics(); self.redraw()
-        def completed(value):
-            if (self.recognition.cell_revision != revision or self.frame is None
-                    or self.frame.image is not image or self.result is not result
-                    or self.selected_grid() is not grid or self.pipeline.cell_id != model_id
-                    or self.cell_prerequisites()):
-                return
-            MainWindow.publish_cell_result(self, value)
-        self.operations.start_worker(lambda: self.pipeline.recognize_cells(image, result, grid), completed,
-                                     operation='cell recognition')
-
-    def run_numeric(self):
-        if self.operations.active or self.capture_in_progress:
-            return
-        errors = self.numeric_prerequisites()
-        if errors:
-            QMessageBox.warning(self, 'Numeric recognition', 'Requires: ' + ', '.join(errors))
-            return
-        image, result = self.frame.image, self.result
-        index = self.selected_detection()
-        detection = result.detections[index]
-        selected = self.recognition.selected
-        revision = self.recognition.numeric_revision
-        selection_revision = self.recognition.selection_revision
-        model_id = self.pipeline.numeric_id
-        detection_model_id = self.pipeline.yolo_id
-        def current():
-            return not (self.recognition.numeric_revision != revision or self.frame is None
-                    or self.recognition.selection_revision != selection_revision
-                    or self.frame.image is not image or self.result is not result
-                    or self.recognition.selected != selected or self.selected_detection() != index
-                    or not 0 <= index < len(result.detections)
-                    or result.detections[index] is not detection
-                    or self.pipeline.numeric_id != model_id or self.pipeline.yolo_id != detection_model_id
-                    or self.numeric_prerequisites())
-        def failed(error, details):
-            if current():
-                self.recognition.numeric_results[index] = NumericFailure(detection, error, details)
-                self.show_diagnostics(); self.redraw()
-        self._numeric_failure_handler = failed
-        def completed(value):
-            if (not current()
-                    or value.source_image is not image or value.source_result is not result
-                    or value.detection_index != index or value.detection is not detection
-                    or value.model_id != model_id):
-                self.log_event('info', 'numeric recognition', 'Obsolete completion ignored', self.operations.current_job)
-                return
-            self.recognition.numeric_results[index] = value
-            self.recognition.numeric_status = 'completed'
-            self.show_diagnostics(); self.redraw()
-        self.operations.start_worker(lambda: self.pipeline.recognize_numeric(image, result, index), completed,
-                                     operation='numeric recognition')
-
-    def publish_cell_result(self, value):
-        self.recognition.cell_result = value
-        board = value.board
-        valid = int(board.extraction_valid.sum())
-        invalid = board.rows * board.columns - valid
-        self.recognition.cell_status = (f'Recognized {board.rows} × {board.columns}: {valid} valid, '
-                                        f'{invalid} invalid; {value.duration_ms:.1f} ms; '
-                                        f'device: {value.execution_device or "unavailable"}')
-        self.show_diagnostics(); self.redraw()
-
-    def publish_complete(self, outcome, image, model_ids, numeric_id=None):
-        if (self.frame is None or self.frame.image is not image or self.pipeline.model_ids() != model_ids
-                or self.pipeline.numeric_id != numeric_id
-                or (outcome.result.detection_provenance is not None
-                    and outcome.result.detection_provenance.model_id != model_ids[0])
-                or (outcome.result.geometry_provenance is not None and not self.pipeline.geometry_is_current(outcome.result))):
-            self.log_event('warning', 'all recognition', 'Obsolete model or frame identity; completion ignored', self.operations.current_job)
-            return
-        cell = outcome.cell
-        if cell is not None and (cell.source_image is not image or cell.source_result is not outcome.result
-                                 or cell.model_id != model_ids[2]
-                                 or not any(grid is cell.grid for grid in outcome.result.grids)):
-            self.log_event('error', 'all recognition', 'Cell result identity mismatch; completion ignored', self.operations.current_job)
-            return
-        for index, value in outcome.numeric_results.items():
-            if (type(index) is not int or not 0 <= index < len(outcome.result.detections)
-                    or value.source_image is not image or value.source_result is not outcome.result
-                    or value.detection_index != index or value.detection is not outcome.result.detections[index]
-                    or value.model_id != numeric_id):
-                self.log_event('error', 'all recognition', 'Numeric result identity mismatch; completion ignored', self.operations.current_job)
-                return
-        self.accept_result(outcome.result, selected_grid=cell.grid if cell is not None else None)
-        self.recognition.numeric_results.update(outcome.numeric_results)
-        self.recognition.numeric_status = outcome.numeric_status
-        for index, (error, details) in outcome.numeric_errors.items():
-            self.recognition.numeric_results[index] = NumericFailure(outcome.result.detections[index], error, details)
-            self.log_event('error', 'numeric recognition', f'Detection {index}: {error}\n{details}', self.operations.current_job)
-        if outcome.geometry_error:
-            self.log_event('error', 'geometry recognition', outcome.geometry_error_details or outcome.geometry_error, self.operations.current_job)
-        failures = []
-        if outcome.geometry_error: failures.append('geometry failed')
-        if outcome.numeric_errors: failures.append(f'{len(outcome.numeric_errors)} numeric recognition failure(s)')
-        if cell is not None:
-            if self.selected_grid() is cell.grid:
-                self.publish_cell_result(cell)
-                if failures:
-                    self.recognition.cell_status += ' · Run All: ' + '; '.join(failures)
-                    self.show_diagnostics()
-            else:
-                self.recognition.cell_status = 'Cell recognition failed: selected grid is unavailable.'
-                self.log_event('error', 'cell recognition', 'Recognized grid could not be selected', self.operations.current_job)
-                self.show_diagnostics(); self.redraw()
-            return
-        messages = {'no_model': 'Cell recognition skipped: no cell model loaded.',
-                    'no_geometry': 'Cell recognition skipped: no accepted grid geometry.',
-                    'failed': f'Cell recognition failed: {outcome.error}'}
-        self.recognition.cell_status = messages[outcome.cell_status]
-        if failures:
-            self.recognition.cell_status += ' · Run All: ' + '; '.join(failures)
-        self.log_event('error' if outcome.cell_status == 'failed' else 'info', 'cell recognition',
-                       outcome.error_details or self.recognition.cell_status, self.operations.current_job)
-        self.show_diagnostics(); self.redraw()
-
-    def accept_result(self, result, geometry_update=False, selected_grid=None):
-        self.canvas.cancel_pointer()
-        self.recognition.replace(result, geometry_update=geometry_update, fallback_to_first_grid=True)
-        if selected_grid is not None:
-            index = next((i for i, grid in enumerate(result.grids) if grid is selected_grid), None)
-            identity = self.recognition.snapshot.geometry_id(index) if index is not None else None
-            if identity is not None:
-                self.recognition.select(identity)
-        self.rebuild_result_tree()
-        self.show_diagnostics(); self.redraw(); self.update_empty_states(); self.update_action_states()
-
-    def rebuild_result_tree(self):
-        self.result_tree.blockSignals(True)
-        try:
-            self.result_tree.clear()
-            selected_item = None
-            def add_item(parent, data):
-                nonlocal selected_item
-                item = QTreeWidgetItem(parent, [data.label, data.summary])
-                item.setData(0, Qt.ItemDataRole.UserRole, data.identity)
-                item.setToolTip(0, data.label); item.setToolTip(1, data.summary)
-                if data.identity == self.recognition.selected:
-                    selected_item = item
-                for child in data.children:
-                    add_item(item, child)
-                item.setExpanded(data.identity.kind not in ('preliminary', 'observations'))
-            for data in explorer_items(self.recognition.snapshot):
-                add_item(self.result_tree, data)
-            if selected_item is not None:
-                parent = selected_item.parent()
-                while parent is not None:
-                    parent.setExpanded(True)
-                    parent = parent.parent()
-                self.result_tree.setCurrentItem(selected_item)
-                self.result_tree.scrollToItem(selected_item)
-        finally:
-            self.result_tree.blockSignals(False)
-
-    def selection_changed(self, current, previous):
-        identity = current.data(0, Qt.ItemDataRole.UserRole) if current is not None else None
-        self.recognition.select(identity)
-        self.show_diagnostics(); self.redraw(); self.update_empty_states(); self.update_action_states()
 
     def viewer_clicked(self, point):
         mode = self.content_mode.currentText()
@@ -1236,136 +774,53 @@ class MainWindow(QMainWindow):
             return
         # Resolve on release against the current snapshot, never an ID saved at press.
         position = image_point(self.canvas.transform, point, self.canvas.image_size)
-        result = self.recognition.cell_result
+        selection = self.session.selection
+        result = selection.cell_result
         cell = hit_cell(result.board, mode, *position) if result is not None and position is not None else None
         if cell is not None:
-            self.recognition.select_cell(*cell)
-            self.inspector_tabs.setCurrentWidget(self.cell_inspector)
+            selection.select_cell(*cell)
+            self.inspector_tabs.setCurrentWidget(self.inspector_controller.cell_inspector)
             self.show_diagnostics(); self.redraw()
             return
-        self.recognition.clear_selected_cell()
+        selection.clear_selected_cell()
         if mode == 'Recognized board' or position is None:
             self.show_diagnostics(); self.redraw()
             return
-        identity = hit_detection(self.recognition.snapshot, self.canvas.transform, point,
+        identity = hit_detection(selection.snapshot, self.canvas.transform, point,
                                  self.canvas.image_size, self.layers().get('detections') and self.vector_opacity.value() > 0)
-        self.recognition.select(identity)
-        self.sync_result_tree_selection()
-        self.show_diagnostics(); self.redraw(); self.update_empty_states(); self.update_action_states()
+        selection.select(identity)
+        self.result_tree_controller.sync_selection()
+        self.refresh_selection()
 
-    def sync_result_tree_selection(self):
-        def find(parent):
-            for index in range(parent.childCount()):
-                item = parent.child(index)
-                if item.data(0, Qt.ItemDataRole.UserRole) == self.recognition.selected:
-                    return item
-                found = find(item)
-                if found is not None:
-                    return found
-            return None
-        item = find(self.result_tree.invisibleRootItem()) if self.recognition.selected is not None else None
-        self.result_tree.blockSignals(True)
-        try:
-            self.result_tree.setCurrentItem(item)
-            if item is None:
-                self.result_tree.clearSelection()
-            else:
-                parent = item.parent()
-                while parent is not None:
-                    parent.setExpanded(True)
-                    parent = parent.parent()
-                self.result_tree.scrollToItem(item)
-        finally:
-            self.result_tree.blockSignals(False)
-
-    def navigate_result(self, item, column):
-        identity = item.data(0, Qt.ItemDataRole.UserRole)
-        bounds = selection_region(self.recognition.snapshot, identity)
+    def navigate_result(self, identity):
+        bounds = selection_region(self.session.selection.snapshot, identity)
         if bounds is not None:
             if self.content_mode.currentText() != 'Source image':
                 self.content_mode.setCurrentText('Source image')
             self.canvas.fit_region(bounds)
 
-    def selected_inspector_sections(self):
-        sections = inspector_sections(self.recognition.snapshot, self.recognition.selected)
-        numeric = MainWindow.selected_numeric_result(self)
-        if numeric is not None:
-            sections += (numeric_section(numeric),)
-        else:
-            detection = self.recognition.detection()
-            if detection is not None and detection.name in ('mine_counter', 'timer'):
-                value = self.recognition.numeric_results.get(self.recognition.detection_index())
-                if value is not None and getattr(value, 'detection', None) is not detection:
-                    value = None
-                pipeline = getattr(self, 'pipeline', None)
-                sections += (numeric_status_section(value, pipeline is not None and pipeline.numeric is not None),)
-        return sections
-
-    def selected_numeric_result(self):
-        index = self.recognition.detection_index()
-        numeric = self.recognition.numeric_results.get(index)
-        if numeric is not None and not isinstance(numeric, NumericFailure) and self.recognition.detection() is numeric.detection:
-            if (hasattr(self, 'pipeline') and hasattr(self, 'frame')
-                    and self.recognition.snapshot.result.detection_provenance is not None):
-                image = self.frame.image if self.frame is not None else None
-                if not any(i == index for i, _ in current_numeric_labels(self.recognition, image, self.pipeline)):
-                    return None
-            return numeric
-        return None
-
-    def update_inspector(self):
-        sections = self.selected_inspector_sections()
-        numeric = self.selected_numeric_result()
-        self.numeric_previews.set_result(numeric)
-        self.numeric_diagnostics.set_result(numeric)
-        self.inspect.clear()
-        for section in sections:
-            heading = QTreeWidgetItem(self.inspect, [section.title, ''])
-            font = heading.font(0); font.setBold(True); heading.setFont(0, font)
-            for prop in section.properties:
-                item = QTreeWidgetItem(heading, [prop.name, prop.value])
-                item.setData(1, Qt.ItemDataRole.UserRole, prop.value)
-                item.setToolTip(0, prop.name); item.setToolTip(1, prop.value)
-        self.inspect.expandAll()
-        self.inspect.setVisible(bool(sections)); self.inspect_empty.setVisible(not sections)
-        self.copy_report_button.setEnabled(bool(sections))
-
-    def copy_inspect_value(self):
-        item = self.inspect.currentItem()
-        value = item.data(1, Qt.ItemDataRole.UserRole) if item is not None else None
-        if value is not None:
-            QApplication.clipboard().setText(value)
-
-    def copy_inspect_report(self):
-        sections = self.selected_inspector_sections()
-        if sections:
-            QApplication.clipboard().setText(property_report(sections))
-
-    def inspect_context_menu(self, position):
-        item = self.inspect.itemAt(position)
-        if item is None or item.data(1, Qt.ItemDataRole.UserRole) is None:
-            return
-        self.inspect.setCurrentItem(item)
-        menu = QMenu(self.inspect)
-        menu.addAction('Copy property value', self.copy_inspect_value)
-        menu.exec(self.inspect.viewport().mapToGlobal(position))
-
     def show_diagnostics(self):
-        self.diagnostics_panel.set_context(self.recognition.snapshot, self.recognition.selected)
-        self.update_inspector()
-        self.cell_inspector.set_selection(self.recognition.cell_result, self.recognition.selected_cell)
-        self.model_controls.cell_status.setText(self.recognition.cell_status)
-        if not self.frame: return
-        grid = self.selected_grid() if self.result else None
-        self.diagnostics_panel.update_reports(self.frame, self.result, grid, self.recognition.cell_result,
-                                              self.recognition.dense_prediction,
-                                              (*self.pipeline.model_ids(), self.pipeline.numeric_id))
+        selection = self.session.selection
+        self.diagnostics_panel.set_context(selection.snapshot, selection.selected)
+        self.inspector_controller.refresh()
+        self.model_controls.cell_status.setText(selection.cell_status)
+        if self.session.frame is None:
+            return
+        self.diagnostics_panel.update_reports(
+            self.session.frame, self.session.result, selection.grid(), selection.cell_result,
+            selection.dense_prediction, (*self.pipeline.model_ids(), self.pipeline.numeric_id))
+
     def toggle_overlay(self):
-        if self.overlay.isVisible(): self.overlay.hide(); return
+        if self.overlay.isVisible():
+            self.overlay.hide()
+            return
         try:
-            if not self.result: raise ValueError('Run recognition first')
+            if self.session.result is None:
+                raise ValueError('Run recognition first')
             self.overlay.show_frame()
-        except ValueError as exc: QMessageBox.warning(self,'Overlay',str(exc))
+        except ValueError as exc:
+            QMessageBox.warning(self, 'Overlay', str(exc))
+
     def mouse_position(self):
         try:
             import pyautogui

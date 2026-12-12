@@ -1,5 +1,4 @@
 """Numeric overlays use only current recognition results and source coordinates."""
-from types import SimpleNamespace
 
 import pytest
 import skia
@@ -27,22 +26,22 @@ class Canvas:
 
 
 def labels(window):
-    return current_numeric_labels(window.recognition, window.frame.image, window.pipeline)
+    return current_numeric_labels(window.session.selection, window.session.frame.image, window.pipeline)
 
 
 def test_current_results_are_ordered_literal_and_failure_safe():
     window, _ = make_window()
-    state = window.recognition
+    state = window.session.selection
     timer, counter = value(window, 0), value(window, 1)
     timer.inference.text, counter.inference.text = '-00:01', ''
-    state.numeric_results.update({1: counter, 0: timer, 2: NumericFailure(window.result.detections[2], 'error', 'details')})
+    state.numeric_results.update({1: counter, 0: timer, 2: NumericFailure(window.session.result.detections[2], 'error', 'details')})
     assert labels(window) == ((0, '-00:01'), (1, ''))
     canvas = Canvas()
-    draw(canvas, window.result, {'numeric': True}, RecognitionStyle(), 1, 1, labels(window), (200, 100))
+    draw(canvas, window.session.result, {'numeric': True}, RecognitionStyle(), 1, 1, labels(window), (200, 100))
     assert [text for text, _ in canvas.strings] == ['-00:01', '(empty prediction)']
     assert len(canvas.rectangles) == 2
     canvas = Canvas()
-    draw(canvas, window.result, {'numeric': False}, RecognitionStyle(), 1, 1, labels(window), (200, 100))
+    draw(canvas, window.session.result, {'numeric': False}, RecognitionStyle(), 1, 1, labels(window), (200, 100))
     assert not canvas.strings and not canvas.rectangles
     del state.numeric_results[1]
     state.numeric_results[0] = NumericFailure(timer.detection, 'failed', 'details')
@@ -53,12 +52,12 @@ def test_current_results_are_ordered_literal_and_failure_safe():
 def test_stale_labels_are_rejected(change):
     window, _ = make_window()
     prediction = value(window, 0)
-    window.recognition.numeric_results[0] = prediction
-    if change == 'frame': window.frame.image = object()
+    window.session.selection.numeric_results[0] = prediction
+    if change == 'frame': window.session.frame.image = object()
     elif change == 'numeric_model': window.pipeline.numeric_id += 1
     elif change == 'detection_model': window.pipeline.yolo_id += 1
     elif change == 'index': prediction.detection_index = 1
-    elif change == 'detection': prediction.detection = window.result.detections[1]
+    elif change == 'detection': prediction.detection = window.session.result.detections[1]
     elif change == 'unload_numeric': window.pipeline.numeric = None
     else: window.pipeline.yolo = None
     assert labels(window) == ()
@@ -66,7 +65,7 @@ def test_stale_labels_are_rejected(change):
 
 def test_selection_geometry_update_and_replacement_lifecycle():
     window, _ = make_window()
-    state, original = window.recognition, window.result
+    state, original = window.session.selection, window.session.result
     state.numeric_results[0] = value(window, 0)
     state.select(state.snapshot.detection_id(1))
     assert labels(window) == ((0, '007'),)
@@ -114,12 +113,12 @@ def test_numeric_controls_are_independent_and_default_on(monkeypatch, tmp_path):
     try:
         source, desktop = window.layer_widgets['numeric'], window.overlay_layer_widgets['numeric']
         assert source.isChecked() and desktop.isChecked()
-        selected = window.recognition.selected
+        selected = window.session.selection.selected
         source.setChecked(False)
         assert desktop.isChecked() and window.layer_widgets['detections'].isChecked()
         desktop.setChecked(False)
         assert window.overlay_layer_widgets['detections'].isChecked()
-        assert window.recognition.selected is selected and not window.recognition.numeric_results
+        assert window.session.selection.selected is selected and not window.session.selection.numeric_results
     finally:
         window.close()
         app.processEvents()
@@ -128,14 +127,14 @@ def test_numeric_controls_are_independent_and_default_on(monkeypatch, tmp_path):
 def test_standalone_completion_updates_overlay_and_preserves_other_results():
     window, pending = make_window()
     first = value(window, 0)
-    window.recognition.numeric_results[0] = first
-    window.recognition.select(window.recognition.snapshot.detection_id(1))
-    MainWindow.run_numeric(window)
+    window.session.selection.numeric_results[0] = first
+    window.session.selection.select(window.session.selection.snapshot.detection_id(1))
+    window.recognition_controller.run_numeric()
     second = value(window, 1)
     second.inference.text = '00:09'
     pending.pop()[1](second)
     assert labels(window) == ((0, '007'), (1, '00:09'))
-    window.recognition.clear_numeric()
+    window.session.selection.clear_numeric()
     assert labels(window) == ()
 
 
@@ -147,3 +146,48 @@ def test_labels_draw_on_skia_surface_without_inference():
     draw(canvas, result, {'numeric': True}, RecognitionStyle(), 1, 1,
          ((0, '001'),), (200, 100))
     assert surface.makeImageSnapshot().toarray()[:, :, 3].max() > 0
+
+
+def test_window_overlay_provider_tracks_frame_labels_model_layers_and_opacity(monkeypatch):
+    from PIL import Image
+    from recognition_lab.app import main_window
+    from recognition_lab.capture.screen import Frame
+    from recognition_lab.recognition.results import DesktopMapping
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    try:
+        fixture, _ = make_window()
+        image = fixture.session.frame.image
+        mapping = DesktopMapping(-5.5, 2.5, 20, 10, 40, 20)
+        window.set_frame(Frame(image, mapping, 'mapped'))
+        window.pipeline.numeric, window.pipeline.numeric_id = object(), 22
+        window.pipeline.yolo, window.pipeline.yolo_id = object(), 11
+        window.recognition_controller.accept_result(fixture.session.result)
+        window.session.selection.numeric_results[0] = value(window, 0)
+        calls = []
+
+        def validated_labels(*args):
+            calls.append(args)
+            return current_numeric_labels(*args)
+
+        monkeypatch.setattr(main_window, 'current_numeric_labels', validated_labels)
+        window.overlay.show_frame()
+        assert (window.session.selection, image, window.pipeline) in calls
+        state = window.overlay_state()
+        assert state.mapping is mapping and state.image_size == (40, 20)
+        assert state.result is fixture.session.result and state.numeric_labels == ((0, '007'),)
+        assert state.layers['numeric'] and state.opacity == .8
+        window.overlay_layer_widgets['numeric'].setChecked(False)
+        window.opacity.setValue(.5)
+        window.pipeline.numeric_id += 1
+        state = window.overlay_state()
+        assert state.numeric_labels == () and not state.layers['numeric'] and state.opacity == .5
+        assert abs(window.overlay.windowOpacity() - .5) < .01
+        window.set_frame(Frame(Image.new('RGB', (20, 20)), None, 'replacement'))
+        assert not window.overlay.isVisible() and window.overlay_state() is None
+        with pytest.raises(ValueError, match='no verified desktop mapping'):
+            window.overlay.show_frame()
+    finally:
+        window.close()
+        app.processEvents()

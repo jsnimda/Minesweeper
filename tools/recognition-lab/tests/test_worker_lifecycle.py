@@ -1,7 +1,7 @@
 """Exercise worker delivery guards without starting a thread or Qt application."""
 from types import SimpleNamespace
 
-from recognition_lab.recognition.pipeline import Settings
+from recognition_lab.recognition.pipeline import Pipeline, Settings
 from recognition_lab.recognition.provenance import DetectionProvenance, GeometryProvenance, stage_mismatches
 from recognition_lab.recognition.state import RecognitionSelection
 from recognition_lab.recognition.results import Crop, Detection, GeometryResult, RecognitionResult
@@ -12,6 +12,9 @@ from recognition_lab.app.operations import OperationController, Worker
 def pending_operation(monkeypatch, window, fn, done, **options):
     monkeypatch.setattr(Worker, 'start', lambda self: None)
     operations = OperationController(lambda: window.generation, window.log_event)
+    from conftest import recognition_controller
+    from recognition_lab.recognition.session import RecognitionSession
+    window.recognition_controller = recognition_controller(RecognitionSession(), Pipeline(), operations)
     operations.succeeded.connect(lambda op, result: MainWindow.operation_succeeded(window, op, result))
     operations.failed.connect(lambda op, error, details: MainWindow.operation_failed(window, op, error, details))
     operations.start_worker(fn, done, **options)

@@ -1,11 +1,12 @@
 """Complete-job sequencing and publication without external artifacts."""
 from types import SimpleNamespace
 
+from conftest import recognition_controller, recognition_session
+
 import numpy as np
 import pytest
 
 from recognition_lab.recognition.pipeline import Pipeline, Settings
-from recognition_lab.recognition.state import RecognitionSelection
 from recognition_lab.recognition.results import CellRecognition, CompleteRecognition, Crop, Detection, GeometryResult, RecognitionResult
 from recognition_lab.app.main_window import MainWindow
 
@@ -96,32 +97,27 @@ def test_model_identity_change_aborts_job():
         pipeline.run_all(object(), Settings(), (1, 2, 3))
 
 
-def ui_window(image, pipeline):
-    selection = RecognitionSelection()
+def publication_controller(image, pipeline):
     logs, refresh = [], []
-    window = SimpleNamespace(frame=SimpleNamespace(image=image), pipeline=pipeline, recognition=selection,
-                             operations=SimpleNamespace(current_job=1), log_event=lambda *args: logs.append(args),
-                             show_diagnostics=lambda: refresh.append('diagnostics'), redraw=lambda: refresh.append('redraw'))
-    window.selected_grid = selection.grid
-    window.publish_cell_result = lambda cell: MainWindow.publish_cell_result(window, cell)
-    def accept(result, selected_grid=None):
-        selection.replace(result, fallback_to_first_grid=True)
-        if selected_grid is not None:
-            index = next(i for i, value in enumerate(result.grids) if value is selected_grid)
-            selection.select(selection.snapshot.geometry_id(index))
-    window.accept_result = accept
-    pipeline.geometry_is_current = lambda result: True
-    return window, logs, refresh
+
+    def derived_changed():
+        refresh.append('diagnostics')
+        refresh.append('redraw')
+
+    controller = recognition_controller(
+        recognition_session(image), pipeline, SimpleNamespace(current_job=1),
+        log_event=lambda *args: logs.append(args), derived_changed=derived_changed)
+    return controller, logs, refresh
 
 
 def test_publish_selected_recognized_grid_and_exact_result_identity():
     pipeline, _, _, result = setup_pipeline([False, True])
     image = object(); outcome = pipeline.run_all(image, Settings(), pipeline.model_ids())
-    window, _, refresh = ui_window(image, pipeline)
-    window.recognition.cell_result = SimpleNamespace(board=outcome.cell.board)
-    assert window.recognition.select_cell(0, 0)
-    MainWindow.publish_complete(window, outcome, image, pipeline.model_ids())
-    state = window.recognition
+    controller, _, refresh = publication_controller(image, pipeline)
+    controller.session.selection.cell_result = SimpleNamespace(board=outcome.cell.board)
+    assert controller.session.selection.select_cell(0, 0)
+    controller.publish_complete(outcome, image, pipeline.model_ids())
+    state = controller.session.selection
     assert state.snapshot.result is result and state.grid() is result.grids[1]
     assert state.cell_result is outcome.cell and state.cell_result.source_result is state.snapshot.result
     assert state.cell_result.grid is state.grid() and state.selected_cell is None
@@ -131,13 +127,10 @@ def test_publish_selected_recognized_grid_and_exact_result_identity():
 
 def test_accept_result_selects_exact_geometry_node():
     _, _, _, result = setup_pipeline([False, True])
-    state = RecognitionSelection()
-    cache = SimpleNamespace(clear=lambda: None)
-    window = SimpleNamespace(canvas=SimpleNamespace(cancel_pointer=lambda: None),
-        _diagnostic_cache=cache, _support_cache=cache, _global_heat_cache=cache, _global_cell_cache=cache,
-        recognition=state, rebuild_result_tree=lambda: None, show_diagnostics=lambda: None,
-        redraw=lambda: None, update_empty_states=lambda: None, update_action_states=lambda: None)
-    MainWindow.accept_result(window, result, selected_grid=result.grids[1])
+    session = recognition_session(object())
+    state = session.selection
+    controller = recognition_controller(session, Pipeline())
+    controller.accept_result(result, selected_grid=result.grids[1])
     assert state.snapshot.result is result and state.grid() is result.grids[1]
     assert state.selected.kind == 'geometry'
 
@@ -145,13 +138,13 @@ def test_accept_result_selects_exact_geometry_node():
 @pytest.mark.parametrize('status', ['failed', 'no_model', 'no_geometry'])
 def test_skipped_or_failed_publication_preserves_upstream_and_clears_cells(status):
     pipeline, _, _, result = setup_pipeline([True])
-    image = object(); window, logs, refresh = ui_window(image, pipeline)
-    window.recognition.cell_result = object()
+    image = object(); controller, logs, refresh = publication_controller(image, pipeline)
+    controller.session.selection.cell_result = object()
     outcome = CompleteRecognition(result, None, status, 'RuntimeError: problem' if status == 'failed' else None,
                                   'traceback details' if status == 'failed' else None)
-    MainWindow.publish_complete(window, outcome, image, pipeline.model_ids())
-    assert window.recognition.snapshot.result is result and window.recognition.cell_result is None
-    assert ('failed' if status == 'failed' else 'skipped') in window.recognition.cell_status
+    controller.publish_complete(outcome, image, pipeline.model_ids())
+    assert controller.session.selection.snapshot.result is result and controller.session.selection.cell_result is None
+    assert ('failed' if status == 'failed' else 'skipped') in controller.session.selection.cell_status
     assert logs[-1][0] == ('error' if status == 'failed' else 'info')
     assert refresh == ['diagnostics', 'redraw']
 
@@ -159,33 +152,33 @@ def test_skipped_or_failed_publication_preserves_upstream_and_clears_cells(statu
 def test_worker_generation_guard_blocks_complete_publication(monkeypatch):
     pipeline, _, _, result = setup_pipeline([True])
     image = object(); outcome = pipeline.run_all(image, Settings(), pipeline.model_ids())
-    window, _, _ = ui_window(image, pipeline)
-    previous = RecognitionResult(); window.recognition.replace(previous)
+    controller, _, _ = publication_controller(image, pipeline)
+    previous = RecognitionResult(); controller.session.selection.replace(previous)
     from recognition_lab.app.operations import OperationController, Worker
     monkeypatch.setattr(Worker, 'start', lambda self: None)
-    window.generation = 1
-    window.operations = OperationController(lambda: window.generation, window.log_event)
-    window.operations.start_worker(lambda: outcome,
-                                   lambda value: MainWindow.publish_complete(window, value, image, pipeline.model_ids()),
+    generation = 1
+    controller.operations = OperationController(lambda: generation, controller.log_event)
+    controller.operations.start_worker(lambda: outcome,
+                                   lambda value: controller.publish_complete(value, image, pipeline.model_ids()),
                                    operation='all recognition')
-    window.generation = 2
-    window.operations.worker.run()
-    assert window.recognition.snapshot.result is previous and window.recognition.cell_result is None
+    generation = 2
+    controller.operations.worker.run()
+    assert controller.session.selection.snapshot.result is previous and controller.session.selection.cell_result is None
 
 
 def test_changed_model_or_frame_does_not_publish():
     pipeline, _, _, _ = setup_pipeline([True])
     image = object(); ids = pipeline.model_ids()
     outcome = pipeline.run_all(image, Settings(), ids)
-    window, logs, _ = ui_window(image, pipeline)
-    previous = RecognitionResult(); window.recognition.replace(previous)
+    controller, logs, _ = publication_controller(image, pipeline)
+    previous = RecognitionResult(); controller.session.selection.replace(previous)
     pipeline.cell_id += 1
-    MainWindow.publish_complete(window, outcome, image, ids)
-    assert window.recognition.snapshot.result is previous
+    controller.publish_complete(outcome, image, ids)
+    assert controller.session.selection.snapshot.result is previous
     pipeline.cell_id -= 1
-    window.frame.image = object()
-    MainWindow.publish_complete(window, outcome, image, ids)
-    assert window.recognition.snapshot.result is previous and len(logs) == 2
+    controller.session.frame.image = object()
+    controller.publish_complete(outcome, image, ids)
+    assert controller.session.selection.snapshot.result is previous and len(logs) == 2
 
 
 def test_run_all_action_enabled_without_cell_model():
@@ -194,15 +187,17 @@ def test_run_all_action_enabled_without_cell_model():
         def setEnabled(self, value): self.enabled = bool(value)
     pipeline, _, _, _ = setup_pipeline([True], cell=False)
     actions = defaultdict(Widget)
-    window = SimpleNamespace(operations=SimpleNamespace(active=False), capture_in_progress=False, frame=SimpleNamespace(mapping=None),
-        result=None, pipeline=pipeline, actions=actions, recognition=RecognitionSelection(), settings=lambda: Settings(device='cpu'),
-        cell_prerequisites=lambda: ['a loaded cell model'], update_command_tips=lambda *args: None,
+    window = SimpleNamespace(operations=SimpleNamespace(active=False), capture_in_progress=False,
+        session=recognition_session(object()),
+        pipeline=pipeline, actions=actions, settings=lambda: Settings(device='cpu'),
+        update_command_tips=lambda *args: None,
         update_settings_status=lambda *args: None, overlay=SimpleNamespace(isVisible=lambda: False),
         file_list=Widget(), zoom_out=Widget(), zoom_in=Widget(), zoom_selector=Widget(),
         sampling_action=Widget(), toolbar_pixel_grid=Widget(), workspace_controller=SimpleNamespace(focus_active=False))
     window.configuration_controller = SimpleNamespace(configured_path=lambda key: None)
     from recognition_lab.models.lifecycle_controller import ModelLifecycleController
     window.lifecycle_controller = SimpleNamespace(update_action_availability=lambda idle: ModelLifecycleController.update_action_availability(SimpleNamespace(actions=actions, pipeline=pipeline, configuration_controller=window.configuration_controller), idle))
+    window.recognition_controller = recognition_controller(window.session, pipeline, window.operations)
     MainWindow.update_action_states(window)
     assert actions['all'].enabled and not actions['cells'].enabled
     assert not actions['dense'].enabled
@@ -211,12 +206,12 @@ def test_run_all_action_enabled_without_cell_model():
 def test_run_all_uses_single_guarded_worker_and_clears_old_cells(monkeypatch):
     pipeline, calls, _, result = setup_pipeline([True], cell=False)
     image = object(); pending, invalidated = [], []
-    monkeypatch.setattr('recognition_lab.app.main_window.device_for', lambda value: 'cpu')
-    window = SimpleNamespace(frame=SimpleNamespace(image=image), pipeline=pipeline,
-        result=None, settings=lambda: Settings(device='cpu'), invalidate_cells=lambda: invalidated.append(True),
-        operations=SimpleNamespace(active=False, start_worker=lambda fn, done, **kwargs: pending.append((fn, done, kwargs))),
-        publish_complete=lambda value, source, ids, numeric_id: pending.append((value, source, ids)))
-    MainWindow.run(window, 'all')
+    monkeypatch.setattr('recognition_lab.recognition.controller.device_for', lambda value: 'cpu')
+    operations = SimpleNamespace(active=False, start_worker=lambda fn, done, **kwargs: pending.append((fn, done, kwargs)))
+    controller = recognition_controller(recognition_session(image), pipeline, operations)
+    monkeypatch.setattr(controller, 'invalidate_cells', lambda: invalidated.append(True))
+    controller.publish_complete = lambda value, source, ids, numeric_id: pending.append((value, source, ids))
+    controller.run('all')
     assert invalidated == [True] and len(pending) == 1
     action, complete, options = pending[0]
     assert options['operation'] == 'all recognition'

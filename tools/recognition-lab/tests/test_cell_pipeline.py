@@ -1,4 +1,4 @@
-from conftest import lifecycle_for_test_window
+from conftest import lifecycle_for_test_window, recognition_controller, recognition_session
 """Cell recognition uses native image evidence and current accepted geometry."""
 from types import SimpleNamespace
 
@@ -14,7 +14,6 @@ from recognition_lab.recognition.pipeline import Pipeline
 from recognition_lab.recognition.provenance import DetectionProvenance, GeometryProvenance
 from recognition_lab.recognition.state import RecognitionSelection
 from recognition_lab.recognition.results import Crop, Detection, GeometryResult, RecognitionResult
-from recognition_lab.app.main_window import MainWindow
 
 
 def fixture(accepted=True):
@@ -125,59 +124,57 @@ def test_selection_invalidates_only_on_grid_or_snapshot_change():
 def test_stale_geometry_and_selection_prerequisites():
     image, result, grid = fixture()
     pipeline = pipeline_for(INDEPENDENT_ARCHITECTURE)
-    selection = RecognitionSelection(); selection.replace(result); selection.select(selection.snapshot.roots[0].id)
-    window = SimpleNamespace(frame=SimpleNamespace(image=image), pipeline=pipeline, recognition=selection,
-                             result=result, selected_grid=selection.grid)
-    assert not MainWindow.cell_prerequisites(window)
+    session = recognition_session(image, result)
+    selection = session.selection
+    selection.select(selection.snapshot.roots[0].id)
+    controller = recognition_controller(session, pipeline)
+    assert not controller.cell_prerequisites()
     pipeline.phase_id += 1
-    assert 'current detection and geometry models' in MainWindow.cell_prerequisites(window)
+    assert 'current detection and geometry models' in controller.cell_prerequisites()
     with pytest.raises(ValueError, match='model has changed'):
         pipeline.recognize_cells(image, result, grid)
     pipeline.phase_id -= 1
     grid.compact_result.accepted = False
-    assert 'accepted grid geometry' in MainWindow.cell_prerequisites(window)
+    assert 'accepted grid geometry' in controller.cell_prerequisites()
     selection.select(None)
-    assert 'a selected grid with geometry' in MainWindow.cell_prerequisites(window)
+    assert 'a selected grid with geometry' in controller.cell_prerequisites()
 
 
-def test_async_result_ignored_if_grid_changes_and_failure_clears(monkeypatch):
+def test_async_result_ignored_if_grid_changes_and_failure_clears():
     image, result, grid = fixture()
     pipeline = pipeline_for(INDEPENDENT_ARCHITECTURE)
-    selection = RecognitionSelection(); selection.replace(result); selection.select(selection.snapshot.roots[0].id)
+    session = recognition_session(image, result)
+    selection = session.selection
+    selection.select(selection.snapshot.roots[0].id)
     selection.cell_result = object()
     pending = []
-    window = SimpleNamespace(frame=SimpleNamespace(image=image), pipeline=pipeline,
-                             recognition=selection, result=result, selected_grid=selection.grid,
-                             show_diagnostics=lambda: None, redraw=lambda: None,
-                             operations=SimpleNamespace(active=False, start_worker=lambda action, done, **kwargs: pending.append((action, done))),
-                             cell_prerequisites=lambda: MainWindow.cell_prerequisites(window))
-    MainWindow.run_cells(window)
+    warnings = []
+    operations = SimpleNamespace(active=False, start_worker=lambda action, done, **kwargs: pending.append((action, done)))
+    controller = recognition_controller(session, pipeline, operations, warn=lambda *args: warnings.append(args))
+    controller.run_cells()
     assert selection.cell_result is None and 'Recognizing' in selection.cell_status
     selection.select(None)
     pending[0][1](object())
     assert selection.cell_result is None
     selection.select(selection.snapshot.roots[0].id)
-    MainWindow.run_cells(window)
-    warnings = []
-    monkeypatch.setattr('recognition_lab.app.main_window.QMessageBox', SimpleNamespace(warning=lambda *args: warnings.append(args)))
+    controller.run_cells()
     from recognition_lab.app.operations import Operation
     operation = Operation(1, 'cell recognition', True, pending[-1][1])
-    window.log_event = lambda *args: None
-    MainWindow.operation_failed(window, operation, 'failure', 'details')
+    assert controller.handle_failure(operation, 'failure', 'details')
     assert selection.cell_result is None and 'failed' in selection.cell_status and warnings
 
 
 def test_success_status_retains_board_and_upstream_results():
     image, result, grid = fixture()
     pipeline = pipeline_for(DUAL_HEAD_ARCHITECTURE)
-    selection = RecognitionSelection(); selection.replace(result); selection.select(selection.snapshot.roots[0].id)
+    session = recognition_session(image, result)
+    selection = session.selection
+    selection.select(selection.snapshot.roots[0].id)
     redraws = []
-    window = SimpleNamespace(frame=SimpleNamespace(image=image), pipeline=pipeline,
-                             recognition=selection, result=result, selected_grid=selection.grid,
-                             show_diagnostics=lambda: None, redraw=lambda: redraws.append(selection.cell_result),
-                             operations=SimpleNamespace(active=False, start_worker=lambda action, done, **kwargs: done(action())),
-                             cell_prerequisites=lambda: MainWindow.cell_prerequisites(window))
-    MainWindow.run_cells(window)
+    operations = SimpleNamespace(active=False, start_worker=lambda action, done, **kwargs: done(action()))
+    controller = recognition_controller(session, pipeline, operations,
+                                        derived_changed=lambda: redraws.append(selection.cell_result))
+    controller.run_cells()
     assert selection.cell_result.board.rows == 2 and selection.cell_result.board.columns == 3
     assert '4 valid, 2 invalid' in selection.cell_status and 'ms' in selection.cell_status
     assert redraws == [None, selection.cell_result]
@@ -187,18 +184,20 @@ def test_success_status_retains_board_and_upstream_results():
 def test_model_load_failure_preserves_cells_success_and_unload_clear_them():
     image, result, grid = fixture()
     pipeline = pipeline_for(INDEPENDENT_ARCHITECTURE)
-    selection = RecognitionSelection(); selection.replace(result); selection.select(selection.snapshot.roots[0].id)
+    session = recognition_session(image, result)
+    selection = session.selection
+    selection.select(selection.snapshot.roots[0].id)
     marker = object(); selection.cell_result = marker
     paths = SimpleNamespace(text=lambda: 'model.pt')
     def start(action, done, **kwargs):
         action(lambda *args: None)
         done(None)
-    window = SimpleNamespace(pipeline=pipeline, recognition=selection,
+    window = SimpleNamespace(pipeline=pipeline, session=session,
                              model_controls=SimpleNamespace(checkpoint_field=lambda key: paths,
                                                             device=SimpleNamespace(currentText=lambda: 'cpu')),
                              operations=SimpleNamespace(active=False, current_job=1, start_with_progress=start),
-                             invalidate_cells=selection.clear_cells,
                              update_loaded=lambda: None, log_event=lambda *args: None)
+    window.recognition_controller = recognition_controller(session, pipeline, window.operations)
     previous_model = pipeline.cell
     def fail(path, device):
         raise ValueError('bad checkpoint')

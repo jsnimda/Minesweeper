@@ -1,7 +1,6 @@
 """Viewer and worker integration without loading checkpoints or starting a thread."""
 from types import SimpleNamespace
 
-import numpy as np
 from PIL import Image
 import pytest
 
@@ -46,46 +45,46 @@ class Canvas:
 
 
 def test_dense_view_modes_and_pixel_inspection():
-    from recognition_lab.app.main_window import MainWindow
+    from recognition_lab.viewer.content import ViewerContent
     state, pipeline, groups, _, _ = fixture()
     state.dense_prediction = predict_dense(pipeline, DenseRequest.capture(state, pipeline))
     canvas = Canvas()
-    window = SimpleNamespace(recognition=state, pipeline=pipeline, canvas=canvas,
-                             content_mode=Choice(OVERVIEW_MODE), frame=SimpleNamespace(image=Image.new('RGB', (200, 200))),
-                             _view_kind=None, _view_key=None, _view_states={},
-                             content_label=Label(), legend_label=Label(), image_status=Label(), cursor_status=Label())
-    update = lambda: MainWindow.update_viewer_content(window)
+    session = SimpleNamespace(selection=state, frame=SimpleNamespace(image=Image.new('RGB', (200, 200))))
+    content = ViewerContent(session, canvas, Choice(OVERVIEW_MODE), Label(), Label(), Label(), Label())
+    update = content.update
     update()
     assert canvas.image_size == (136, 196)
-    assert 'Montage pixels' in window.content_label.text and 'Diagnostic re-inference' in window.content_label.text
+    assert 'Montage pixels' in content.content_label.text and 'Diagnostic re-inference' in content.content_label.text
     update(); assert canvas.calls == 1
-    MainWindow.update_cursor_status(window, SimpleNamespace(pixel=(2, 2), rgba=(0, 0, 0, 255), x=2.5, y=2.5))
-    assert 'Montage pixels' in window.cursor_status.text and 'Screenshot:' not in window.cursor_status.text
-    window.content_mode.text = CHANNEL_MODES[0]; update()
-    assert canvas.image_size == (40, 40) and 'Model-input pixels' in window.content_label.text
-    assert window.legend_label.visible and 'Blue' in window.legend_label.text
+    content.update_cursor_status(SimpleNamespace(pixel=(2, 2), rgba=(0, 0, 0, 255), x=2.5, y=2.5))
+    assert 'Montage pixels' in content.cursor_status.text and 'Screenshot:' not in content.cursor_status.text
+    content.content_mode.text = CHANNEL_MODES[0]; update()
+    assert canvas.image_size == (40, 40) and 'Model-input pixels' in content.content_label.text
+    assert content.legend_label.visible and 'Blue' in content.legend_label.text
     transform = ViewportTransform(3, 13, 17)
     canvas.set_transform(transform)
-    window.content_mode.text = CHANNEL_MODES[4]; update()
-    assert canvas.transform == transform and 'Black' in window.legend_label.text
-    MainWindow.update_cursor_status(window, SimpleNamespace(pixel=(10, 10), rgba=(0, 0, 0, 255), x=10.5, y=10.5))
-    assert 'Value: 0.500000' in window.cursor_status.text and 'Screenshot:' in window.cursor_status.text
+    content.content_mode.text = CHANNEL_MODES[4]; update()
+    assert canvas.transform == transform and 'Black' in content.legend_label.text
+    content.update_cursor_status(SimpleNamespace(pixel=(10, 10), rgba=(0, 0, 0, 255), x=10.5, y=10.5))
+    assert 'Value: 0.500000' in content.cursor_status.text and 'Screenshot:' in content.cursor_status.text
     assert len(pipeline.phase.inputs) == 1
     state.select(groups['observations'].children[1].id); update()
-    assert canvas.image is None and 'Inspect prediction' in window.content_label.text
+    assert canvas.image is None and 'Inspect prediction' in content.content_label.text
 
 
 @pytest.mark.parametrize('obsolete', [None, 'selection', 'away_back', 'snapshot', 'model'])
 def test_dense_worker_publication_is_explicit_and_guarded(obsolete):
-    from recognition_lab.app.main_window import MainWindow
+    from conftest import recognition_controller
     state, pipeline, groups, _, _ = fixture()
-    pending = []; logs = []
-    window = SimpleNamespace(recognition=state, pipeline=pipeline, capture_in_progress=False,
-                             content_mode=Choice('Source image'), show_diagnostics=lambda: None,
-                             redraw=lambda: None, log_event=lambda *args: logs.append(args),
-                             operations=SimpleNamespace(active=False, current_job=1,
-                                 start_worker=lambda fn, done, **kwargs: pending.append((fn, done, kwargs))))
-    MainWindow.run_dense_inspection(window)
+    pending = []
+    logs = []
+    content_mode = Choice('Source image')
+    operations = SimpleNamespace(active=False, current_job=1,
+                                 start_worker=lambda fn, done, **kwargs: pending.append((fn, done, kwargs)))
+    controller = recognition_controller(
+        SimpleNamespace(selection=state), pipeline, operations,
+        log_event=lambda *args: logs.append(args), show_prediction=lambda: content_mode.setCurrentText(OVERVIEW_MODE))
+    controller.run_dense_inspection()
     assert len(pending) == 1 and not pipeline.phase.inputs and state.dense_prediction is None
     fn, done, options = pending[0]
     assert options['operation'] == 'dense inspection'
@@ -98,8 +97,8 @@ def test_dense_worker_publication_is_explicit_and_guarded(obsolete):
     elif obsolete == 'model': pipeline.phase_id += 1
     done(value)
     if obsolete:
-        assert state.dense_prediction is None and window.content_mode.text == 'Source image'
+        assert state.dense_prediction is None and content_mode.text == 'Source image'
         assert 'ignored' in logs[-1][2]
     else:
-        assert state.dense_prediction is value and window.content_mode.text == OVERVIEW_MODE
+        assert state.dense_prediction is value and content_mode.text == OVERVIEW_MODE
         assert 'host bytes' in logs[-1][2]

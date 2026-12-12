@@ -1,4 +1,4 @@
-from conftest import lifecycle_for_test_window
+from conftest import lifecycle_for_test_window, recognition_controller, recognition_session
 from types import SimpleNamespace
 
 import pytest
@@ -10,9 +10,8 @@ from numeric_recognition.config import TrainingConfig
 from numeric_recognition.models import NUMERIC_CTC_ARCHITECTURE, NumericCTCNet
 from recognition_lab.recognition.pipeline import Pipeline
 from recognition_lab.recognition.provenance import DetectionProvenance
-from recognition_lab.recognition.state import RecognitionSelection
 from recognition_lab.recognition.results import Detection, RecognitionResult
-from recognition_lab.app.main_window import MainWindow
+from recognition_lab.inspection.inspector_controller import inspection_content
 
 
 def checkpoint(path):
@@ -55,22 +54,20 @@ def make_window():
     result = RecognitionResult([Detection('timer', .8, (0, 0, 10, 10)),
                                 Detection('mine_counter', .9, (10, 0, 20, 10)),
                                 Detection('grid', .7, (20, 0, 30, 10))], detection_provenance=provenance)
-    selection = RecognitionSelection(); selection.replace(result)
+    session = recognition_session(image, result)
+    selection = session.selection
     selection.select(selection.snapshot.detection_id(0))
     pending = []
-    window = SimpleNamespace(capture_in_progress=False, frame=SimpleNamespace(image=image),
-                             result=result, pipeline=pipeline, recognition=selection,
-                             selected_detection=selection.detection_index, show_diagnostics=lambda: None,
-                             redraw=lambda: None, log_event=lambda *args: None,
+    window = SimpleNamespace(pipeline=pipeline, session=session, log_event=lambda *args: None,
                              operations=SimpleNamespace(active=False, current_job=1,
                                  start_worker=lambda fn, done, **kw: pending.append((fn, done))))
-    window.numeric_prerequisites = lambda: MainWindow.numeric_prerequisites(window)
+    window.recognition_controller = recognition_controller(session, pipeline, window.operations)
     return window, pending
 
 
 def value(window, index):
-    return SimpleNamespace(source_image=window.frame.image, source_result=window.result,
-                           detection_index=index, detection=window.result.detections[index],
+    return SimpleNamespace(source_image=window.session.frame.image, source_result=window.session.result,
+                           detection_index=index, detection=window.session.result.detections[index],
                            model_id=window.pipeline.numeric_id,
                            inference=SimpleNamespace(text='007', original_size=(10, 10), input_size=(10, 10)),
                            crop=SimpleNamespace(box=(0, 0, 10, 10), clipped=False),
@@ -80,42 +77,42 @@ def value(window, index):
 
 def test_prerequisites_and_multiple_results_without_geometry_or_cells():
     window, pending = make_window()
-    assert not window.numeric_prerequisites()
+    assert not window.recognition_controller.numeric_prerequisites()
     assert window.pipeline.phase is window.pipeline.cell is None
-    MainWindow.run_numeric(window); pending.pop()[1](value(window, 0))
-    window.recognition.select(window.recognition.snapshot.detection_id(1))
-    MainWindow.run_numeric(window); pending.pop()[1](value(window, 1))
-    assert set(window.recognition.numeric_results) == {0, 1}
-    window.recognition.select(window.recognition.snapshot.detection_id(2))
-    assert 'a selected numeric detection' in window.numeric_prerequisites()
+    window.recognition_controller.run_numeric(); pending.pop()[1](value(window, 0))
+    window.session.selection.select(window.session.selection.snapshot.detection_id(1))
+    window.recognition_controller.run_numeric(); pending.pop()[1](value(window, 1))
+    assert set(window.session.selection.numeric_results) == {0, 1}
+    window.session.selection.select(window.session.selection.snapshot.detection_id(2))
+    assert 'a selected numeric detection' in window.recognition_controller.numeric_prerequisites()
     window.pipeline.yolo_id = 99
-    assert 'a current detection result' in window.numeric_prerequisites()
+    assert 'a current detection result' in window.recognition_controller.numeric_prerequisites()
     window.pipeline.numeric = None
-    assert 'a loaded numeric model' in window.numeric_prerequisites()
+    assert 'a loaded numeric model' in window.recognition_controller.numeric_prerequisites()
 
 
 @pytest.mark.parametrize('change', ['selection', 'selection_return', 'frame', 'result', 'numeric_model', 'detection_model', 'revision', 'identity'])
 def test_stale_numeric_completion(change):
     window, pending = make_window()
-    MainWindow.run_numeric(window)
+    window.recognition_controller.run_numeric()
     completion = value(window, 0)
-    if change == 'selection': window.recognition.select(window.recognition.snapshot.detection_id(1))
+    if change == 'selection': window.session.selection.select(window.session.selection.snapshot.detection_id(1))
     elif change == 'selection_return':
-        window.recognition.select(window.recognition.snapshot.detection_id(1))
-        window.recognition.select(window.recognition.snapshot.detection_id(0))
-    elif change == 'frame': window.frame = SimpleNamespace(image=Image.new('RGB', (40, 20)))
-    elif change == 'result': window.result = RecognitionResult()
+        window.session.selection.select(window.session.selection.snapshot.detection_id(1))
+        window.session.selection.select(window.session.selection.snapshot.detection_id(0))
+    elif change == 'frame': window.session.frame.image = Image.new('RGB', (40, 20))
+    elif change == 'result': window.session.selection.replace(RecognitionResult())
     elif change == 'numeric_model': window.pipeline.numeric_id += 1
     elif change == 'detection_model': window.pipeline.yolo_id += 1
-    elif change == 'revision': window.recognition.clear_numeric()
-    else: completion.detection = window.result.detections[1]
+    elif change == 'revision': window.session.selection.clear_numeric()
+    else: completion.detection = window.session.result.detections[1]
     pending.pop()[1](completion)
-    assert not window.recognition.numeric_results
+    assert not window.session.selection.numeric_results
 
 
 def test_numeric_results_follow_detection_dependencies():
     window, pending = make_window()
-    state, result = window.recognition, window.result
+    state, result = window.session.selection, window.session.result
     state.numeric_results[0] = value(window, 0)
     cell = object(); state.cell_result = cell
     state.select(state.snapshot.detection_id(1))
@@ -130,14 +127,14 @@ def test_numeric_results_follow_detection_dependencies():
 def test_model_controls_preserve_unrelated_state_and_invalidate_numeric(tmp_path):
     path = tmp_path / 'numeric.pt'; checkpoint(path)
     window, pending = make_window()
-    state = window.recognition
+    state = window.session.selection
     cell = object(); state.cell_result = cell
     snapshot = state.snapshot
     state.numeric_results[0] = value(window, 0)
     window.model_controls = SimpleNamespace(checkpoint_field=lambda key: SimpleNamespace(text=lambda: str(path)),
                                             device=SimpleNamespace(currentText=lambda: 'cpu'))
     window.update_loaded = lambda: None
-    window.invalidate_cells = lambda: pytest.fail('numeric model operation cleared cells')
+    window.recognition_controller.invalidate_cells = lambda: pytest.fail('numeric model operation cleared cells')
     window.operations.start_with_progress = lambda fn, done, **kwargs: (fn(lambda *args: None), done(None))
     lifecycle_for_test_window(window).model_action( 'numeric', True)
     assert not state.numeric_results and state.cell_result is cell and state.snapshot is snapshot
@@ -156,20 +153,19 @@ def test_model_controls_preserve_unrelated_state_and_invalidate_numeric(tmp_path
 def test_minimal_inspector_selection():
     window, _ = make_window()
     result = value(window, 0)
-    window.recognition.numeric_results[0] = result
-    sections = MainWindow.selected_inspector_sections(window)
+    window.session.selection.numeric_results[0] = result
+    sections = inspection_content(window.session, window.pipeline)[0]
     assert sections[-1].properties[0].value == '007'
     result.inference.text = ''
-    assert MainWindow.selected_inspector_sections(window)[-1].properties[0].value == '(empty prediction)'
-    window.recognition.select(window.recognition.snapshot.detection_id(1))
-    assert MainWindow.selected_inspector_sections(window)[-1].properties[0].value == 'Not yet recognized'
+    assert inspection_content(window.session, window.pipeline)[0][-1].properties[0].value == '(empty prediction)'
+    window.session.selection.select(window.session.selection.snapshot.detection_id(1))
+    assert inspection_content(window.session, window.pipeline)[0][-1].properties[0].value == 'Not yet recognized'
 
 
 def test_detection_model_changes_invalidate_numeric_results():
     window, _ = make_window()
-    state = window.recognition
+    state = window.session.selection
     state.numeric_results[0] = value(window, 0)
-    window.invalidate_cells = lambda: None
     window.update_loaded = lambda: None
     lifecycle_for_test_window(window).model_action( 'yolo', False)
     assert not state.numeric_results

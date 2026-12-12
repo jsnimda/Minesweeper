@@ -157,7 +157,9 @@ def test_individual_load_failure_during_capture_reaches_window_before_cleanup(mo
         window.lifecycle_controller.load_all_models()
         assert not window.operations.active
         window.lifecycle_controller.model_action('yolo', True)
-        window.generation += 1
+        from PIL import Image
+        from recognition_lab.capture.screen import Frame
+        window.set_frame(Frame(Image.new('RGB', (16, 16)), None, 'during load'))
         deliver(app, window.operations)
         assert calls == [('load', False), ('yolo model load failed', 'RuntimeError: invalid checkpoint',
                                            True, 'RuntimeError: invalid checkpoint', True)]

@@ -106,17 +106,17 @@ def test_bulk_ui_preserves_configuration_and_invalidates_only_replaced_models(mo
         done(action(lambda *args: None))
     monkeypatch.setattr(window.operations, 'start_with_progress', start)
     try:
-        window.recognition.numeric_results[0] = object()
+        window.session.selection.numeric_results[0] = object()
         window.lifecycle_controller.load_all_models()
-        assert len(calls) == 1 and not window.recognition.numeric_results
+        assert len(calls) == 1 and not window.session.selection.numeric_results
         assert 'Configured checkpoint loaded' in window.model_controls.loaded.text()
-        window.recognition.numeric_results[0] = object()
+        window.session.selection.numeric_results[0] = object()
         window.lifecycle_controller.load_all_models()
-        assert len(calls) == 1 and window.recognition.numeric_results
-        window.recognition.replace(RecognitionResult([Detection('grid', .9, (0, 0, 10, 10))]))
+        assert len(calls) == 1 and window.session.selection.numeric_results
+        window.session.selection.replace(RecognitionResult([Detection('grid', .9, (0, 0, 10, 10))]))
         window.lifecycle_controller.unload_all_models()
-        assert window.pipeline.yolo is None and not window.recognition.numeric_results
-        assert window.result is None
+        assert window.pipeline.yolo is None and not window.session.selection.numeric_results
+        assert window.session.result is None
         assert window.model_controls.yolo_path.text() == str(path)
         assert window.app_settings.value('models/yolo/path') == 'model.pt'
         assert 'Configured, not loaded' in window.model_controls.loaded.text()
@@ -230,7 +230,7 @@ def test_pending_summary_resolves_relative_paths_from_project(monkeypatch, tmp_p
         window.pipeline.phase_path, window.pipeline.phase_id = phase, 2
         result = RecognitionResult([], detection_provenance=DetectionProvenance('auto', 'cpu', str(yolo), 1, 1280, .25),
                                    geometry_provenance=GeometryProvenance('auto', 'cpu', str(phase), 2, 0, 8))
-        window.recognition.replace(result)
+        window.session.selection.replace(result)
         window.update_settings_status(window.settings())
         assert window.model_controls.settings_status.text().count('Matches pending settings') == 2
     finally:

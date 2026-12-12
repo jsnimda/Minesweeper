@@ -6,8 +6,7 @@ from PIL import Image
 
 from recognition_lab.diagnostics.performance_report import performance_report
 from recognition_lab.recognition.pipeline import Settings
-from recognition_lab.app.main_window import MainWindow
-from test_run_all_cells import setup_pipeline, ui_window
+from test_run_all_cells import setup_pipeline, publication_controller
 from test_run_all_numeric import configure
 
 
@@ -52,9 +51,9 @@ def test_complete_run_has_operation_scoped_stage_and_numeric_timings(clock):
     assert 'Crop: 4 × 2 px' in report and 'Model input: 8 × 4 px' in report and 'Device: cpu' in report
     assert 'Numeric API wall (nested): 0.500 ms' in report
     assert 'Historical operation; current loaded models differ' in performance_report(result, current_model_ids=(1, 2, 3, 9))
-    window, _, _ = ui_window(image, pipeline)
-    MainWindow.publish_complete(window, outcome, image, pipeline.model_ids(), 4)
-    window.recognition.numeric_results.clear()
+    controller, _, _ = publication_controller(image, pipeline)
+    controller.publish_complete(outcome, image, pipeline.model_ids(), 4)
+    controller.session.selection.numeric_results.clear()
     assert performance_report(result) == performance_report(outcome.result)
     assert len(result.run_performance.numeric_attempts) == 3
 
@@ -97,9 +96,9 @@ def test_partial_failures_keep_wall_time_and_report_error(clock):
     image = object()
     # Verify publication summary with the frame used by the worker.
     outcome = pipeline.run_all(image, Settings(), pipeline.model_ids(), 4)
-    window, _, _ = ui_window(image, pipeline)
-    MainWindow.publish_complete(window, outcome, image, pipeline.model_ids(), 4)
-    assert 'geometry failed' in window.recognition.cell_status and '1 numeric recognition failure' in window.recognition.cell_status
+    controller, _, _ = publication_controller(image, pipeline)
+    controller.publish_complete(outcome, image, pipeline.model_ids(), 4)
+    assert 'geometry failed' in controller.session.selection.cell_status and '1 numeric recognition failure' in controller.session.selection.cell_status
 
 
 def test_cell_failure_timing_and_stale_completion(clock):
@@ -110,7 +109,7 @@ def test_cell_failure_timing_and_stale_completion(clock):
     outcome = pipeline.run_all(image, Settings(), ids)
     assert outcome.result.run_performance.cell.status == 'failed'
     assert outcome.result.run_performance.cell.duration_ms == 1
-    window, _, _ = ui_window(image, pipeline)
-    window.frame.image = object()
-    MainWindow.publish_complete(window, outcome, image, ids)
-    assert window.recognition.snapshot is None
+    controller, _, _ = publication_controller(image, pipeline)
+    controller.session.frame.image = object()
+    controller.publish_complete(outcome, image, ids)
+    assert controller.session.selection.snapshot is None

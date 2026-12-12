@@ -1,4 +1,4 @@
-from conftest import lifecycle_for_test_window
+from conftest import lifecycle_for_test_window, recognition_controller, recognition_session
 """Cell checkpoint loading without training artifacts or inference."""
 from dataclasses import asdict
 from types import SimpleNamespace
@@ -15,7 +15,6 @@ from cell_recognition.models.architecture import (BOARD_CONTEXT_ARCHITECTURE, DU
 from recognition_lab.recognition.pipeline import Pipeline
 from recognition_lab.recognition.state import RecognitionSelection
 from recognition_lab.recognition.results import Crop, Detection, GeometryResult, RecognitionResult
-from recognition_lab.app.main_window import MainWindow
 
 
 def save_checkpoint(path, architecture, extraction=None):
@@ -146,12 +145,12 @@ def test_model_control_uses_captured_device_and_preserves_result(tmp_path):
     window = SimpleNamespace(pipeline=pipeline,
                              model_controls=SimpleNamespace(checkpoint_field=lambda key: text(str(path)),
                                                             device=SimpleNamespace(currentText=lambda: 'cpu')),
-                             result=result,
+                             session=recognition_session(object(), result),
                              operations=SimpleNamespace(active=False, current_job=1, start_with_progress=start),
-                             invalidate_cells=lambda: None,
                              update_loaded=lambda: events.append('updated'), log_event=lambda *args: events.append(args))
+    window.recognition_controller = recognition_controller(window.session, pipeline, window.operations)
     lifecycle_for_test_window(window).model_action( 'cell', True)
-    assert pipeline.cell.spec.architecture == DUAL_HEAD_ARCHITECTURE and window.result is result
+    assert pipeline.cell.spec.architecture == DUAL_HEAD_ARCHITECTURE and window.session.result is result
     assert events[0] == 'updated'
     lifecycle_for_test_window(window).model_action( 'cell', False)
-    assert pipeline.cell is None and window.result is result
+    assert pipeline.cell is None and window.session.result is result

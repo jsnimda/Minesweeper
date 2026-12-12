@@ -120,10 +120,10 @@ def test_click_priority_modes_and_detection_fallback():
     content = SimpleNamespace(value='Source image')
     content.currentText = lambda: content.value
     window = SimpleNamespace(content_mode=content, canvas=SimpleNamespace(transform=ViewportTransform(), image_size=(10, 10)),
-        recognition=selection, inspector_tabs=SimpleNamespace(setCurrentWidget=lambda x: events.append('tab')),
-        cell_inspector=object(), show_diagnostics=lambda: events.append('diagnostics'), redraw=lambda: events.append('redraw'),
-        sync_result_tree_selection=lambda: events.append('tree'), update_empty_states=lambda: None,
-        update_action_states=lambda: None, layers=lambda: {'detections': True},
+        session=SimpleNamespace(selection=selection), inspector_tabs=SimpleNamespace(setCurrentWidget=lambda x: events.append('tab')),
+        inspector_controller=SimpleNamespace(cell_inspector=object()), show_diagnostics=lambda: events.append('diagnostics'), redraw=lambda: events.append('redraw'),
+        result_tree_controller=SimpleNamespace(sync_selection=lambda: events.append('tree')),
+        refresh_selection=lambda: events.extend(['diagnostics', 'redraw']), layers=lambda: {'detections': True},
         vector_opacity=SimpleNamespace(value=lambda: 100))
     MainWindow.viewer_clicked(window, (4.5, 2))
     assert selection.selected_cell == (0, 1) and selection.selected == selected_detection and 'tree' not in events

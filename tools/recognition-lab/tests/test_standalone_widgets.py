@@ -6,7 +6,7 @@ from PySide6.QtGui import QKeyEvent, QWheelEvent
 from PySide6.QtWidgets import QApplication, QWidget
 
 from recognition_lab.viewer import desktop_overlay
-from recognition_lab.viewer.desktop_overlay import Overlay
+from recognition_lab.viewer.desktop_overlay import Overlay, OverlayState
 from recognition_lab.viewer.zoom_selector import ZoomSelector
 
 
@@ -72,14 +72,15 @@ def test_zoom_escape_and_wheel(app):
 
 
 def test_overlay_mapping_geometry_opacity_and_flags(app, monkeypatch):
-    main = SimpleNamespace(frame=None, opacity=SimpleNamespace(value=lambda: .6))
-    overlay = Overlay(main)
+    state = None
+    overlay = Overlay(lambda: state)
     with pytest.raises(ValueError, match='no verified desktop mapping'):
         overlay.show_frame()
-    main.frame = SimpleNamespace(mapping=None)
+    state = OverlayState(None, None, {}, (), (400, 200), .6)
     with pytest.raises(ValueError, match='no verified desktop mapping'):
         overlay.show_frame()
-    main.frame.mapping = SimpleNamespace(origin_x=12.4, origin_y=25.6, logical_width=200.2, logical_height=100.7)
+    mapping = SimpleNamespace(origin_x=12.4, origin_y=25.6, logical_width=200.2, logical_height=100.7)
+    state = OverlayState(mapping, None, {}, (), (400, 200), .6)
     opacity = []
     monkeypatch.setattr(overlay, 'setWindowOpacity', opacity.append)
     monkeypatch.setattr(overlay, 'show', lambda: None)
@@ -98,9 +99,10 @@ def test_overlay_mapping_geometry_opacity_and_flags(app, monkeypatch):
 def test_overlay_rendering_scales_physical_pixels(app, monkeypatch):
     mapping = SimpleNamespace(pixel_width=400, pixel_height=200)
     image = SimpleNamespace(size=(400, 200))
-    main = SimpleNamespace(frame=SimpleNamespace(mapping=mapping, image=image), recognition=object(),
-                           pipeline=object(), result=object(), overlay_layers=lambda: {'centers': True})
-    overlay = Overlay(main)
+    result = object()
+    labels = ((0, '001'),)
+    state = OverlayState(mapping, result, {'centers': True}, labels, image.size, .8)
+    overlay = Overlay(lambda: state)
     overlay.resize(200, 100)
     monkeypatch.setattr(overlay, 'devicePixelRatioF', lambda: 2.0)
     calls = []
@@ -108,15 +110,24 @@ def test_overlay_rendering_scales_physical_pixels(app, monkeypatch):
                              scale=lambda x, y: calls.append(('scale', x, y)))
     surface = SimpleNamespace(getCanvas=lambda: canvas)
     monkeypatch.setattr(desktop_overlay.skia, 'Surface', lambda w, h: calls.append(('surface', w, h)) or surface)
-    labels = object()
-    monkeypatch.setattr(desktop_overlay, 'current_numeric_labels', lambda *args: calls.append(('labels', *args)) or labels)
     monkeypatch.setattr(desktop_overlay, 'draw', lambda *args, **kwargs: calls.append(('draw', args, kwargs)))
     pixmap = SimpleNamespace(setDevicePixelRatio=lambda value: calls.append(('dpr', value)))
     monkeypatch.setattr(desktop_overlay, 'surface_pixmap', lambda value: pixmap)
     monkeypatch.setattr(desktop_overlay, 'QPainter', lambda widget: SimpleNamespace(drawPixmap=lambda *args: calls.append(('pixmap', *args))))
     overlay.paintEvent(None)
     assert ('surface', 400, 200) in calls and ('scale', 1.0, 1.0) in calls
-    assert ('labels', main.recognition, image, main.pipeline) in calls
-    assert ('draw', (canvas, main.result, {'centers': True}), {'numeric_labels': labels, 'image_size': image.size}) in calls
+    assert ('draw', (canvas, result, {'centers': True}), {'numeric_labels': labels, 'image_size': image.size}) in calls
     assert ('dpr', 2.0) in calls and ('pixmap', 0, 0, pixmap) in calls
+    calls.clear()
+    result = object()
+    state = OverlayState(mapping, result, {'numeric': False}, (), image.size, .4)
+    monkeypatch.setattr(overlay, 'devicePixelRatioF', lambda: 1.25)
+    overlay.paintEvent(None)
+    assert ('surface', 250, 125) in calls and ('scale', .625, .625) in calls
+    assert ('draw', (canvas, result, {'numeric': False}), {'numeric_labels': (), 'image_size': image.size}) in calls
+    assert ('dpr', 1.25) in calls
+    state = None
+    calls.clear()
+    overlay.paintEvent(None)
+    assert not calls
     overlay.close()

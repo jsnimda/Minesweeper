@@ -5,8 +5,8 @@ from PIL import Image
 
 from recognition_lab.recognition.pipeline import Pipeline, Settings
 from recognition_lab.recognition.results import Detection, RecognitionResult, NumericFailure
-from recognition_lab.app.main_window import MainWindow
-from test_run_all_cells import setup_pipeline, ui_window
+from recognition_lab.inspection.inspector_controller import selected_numeric_result
+from test_run_all_cells import setup_pipeline, publication_controller
 
 
 def configure(*, phase=True, cell=True, names=('mine_counter', 'timer', 'mine_counter')):
@@ -61,10 +61,10 @@ def test_geometry_and_numeric_failures_are_isolated():
     assert outcome.cell_status == 'no_geometry'
     assert set(outcome.numeric_results) == {1, 3}
     assert outcome.numeric_errors[2][0] == 'ValueError: invalid crop'
-    window, logs, _ = ui_window(image, pipeline)
-    MainWindow.publish_complete(window, outcome, image, pipeline.model_ids(), 4)
-    assert isinstance(window.recognition.numeric_results[2], NumericFailure)
-    assert window.recognition.numeric_results[1].inference.text == ''
+    controller, logs, _ = publication_controller(image, pipeline)
+    controller.publish_complete(outcome, image, pipeline.model_ids(), 4)
+    assert isinstance(controller.session.selection.numeric_results[2], NumericFailure)
+    assert controller.session.selection.numeric_results[1].inference.text == ''
     assert any('invalid crop' in entry[2] for entry in logs)
 
 
@@ -72,10 +72,10 @@ def test_numeric_model_change_rejects_completion():
     pipeline, _ = configure()
     image = object()
     outcome = pipeline.run_all(image, Settings(), pipeline.model_ids(), 4)
-    window, _, _ = ui_window(image, pipeline)
+    controller, _, _ = publication_controller(image, pipeline)
     pipeline.numeric_id = 5
-    MainWindow.publish_complete(window, outcome, image, pipeline.model_ids(), 4)
-    assert window.recognition.snapshot is None
+    controller.publish_complete(outcome, image, pipeline.model_ids(), 4)
+    assert controller.session.selection.snapshot is None
 
 
 @pytest.mark.parametrize('mode', ['RGB', 'RGBA', 'L'])
@@ -101,11 +101,11 @@ def test_selection_changes_do_not_redirect_results():
     pipeline, _ = configure(phase=False, cell=False)
     image = object()
     outcome = pipeline.run_all(image, Settings(), pipeline.model_ids(), 4)
-    window, _, _ = ui_window(image, pipeline)
-    window.recognition.replace(RecognitionResult([Detection('timer', 1, (0, 0, 1, 1))]))
-    window.recognition.select(window.recognition.snapshot.detection_id(0))
-    MainWindow.publish_complete(window, outcome, image, pipeline.model_ids(), 4)
+    controller, _, _ = publication_controller(image, pipeline)
+    controller.session.selection.replace(RecognitionResult([Detection('timer', 1, (0, 0, 1, 1))]))
+    controller.session.selection.select(controller.session.selection.snapshot.detection_id(0))
+    controller.publish_complete(outcome, image, pipeline.model_ids(), 4)
     for index, value in outcome.numeric_results.items():
-        window.recognition.select(window.recognition.snapshot.detection_id(index))
-        assert MainWindow.selected_numeric_result(window) is value
-    assert window.recognition.numeric_status == 'completed'
+        controller.session.selection.select(controller.session.selection.snapshot.detection_id(index))
+        assert selected_numeric_result(controller.session, controller.pipeline) is value
+    assert controller.session.selection.numeric_status == 'completed'

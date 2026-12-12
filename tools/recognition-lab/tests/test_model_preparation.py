@@ -193,8 +193,8 @@ def test_bulk_availability_change_invalidation_and_status(tmp_path, monkeypatch)
         window.pipeline.phase_id = 42
         window.pipeline.phase_identity = ModelIdentity(digest, status)
         cleared = []
-        monkeypatch.setattr(window.recognition, 'clear_dense', lambda: cleared.append('dense'))
-        monkeypatch.setattr(window, 'invalidate_cells', lambda: cleared.append('cell'))
+        monkeypatch.setattr(window.session.selection, 'clear_dense', lambda: cleared.append('dense'))
+        monkeypatch.setattr(window.recognition_controller, 'invalidate_cells', lambda: cleared.append('cell'))
         monkeypatch.setattr(window.operations, 'start_with_progress',
                             lambda action, done, **kw: done(action(lambda *args: None)))
         def fail(pipeline, key, settings, progress):
@@ -229,13 +229,13 @@ def test_failed_warm_preserves_unchanged_results_and_panel_status(tmp_path, monk
         window.pipeline.yolo_id = 1
         window.pipeline.yolo_identity = ModelIdentity(digest, status)
         sentinel = object()
-        window.recognition.numeric_results[0] = sentinel
+        window.session.selection.numeric_results[0] = sentinel
         def fail(*args): raise ValueError('fixture failure')
         monkeypatch.setattr(prep, 'warm_model', fail)
         monkeypatch.setattr(window.operations, 'start_with_progress',
                             lambda action, done, **kw: done(action(lambda *args: None)))
         window.lifecycle_controller.load_all_models()
-        assert window.recognition.numeric_results[0] is sentinel
+        assert window.session.selection.numeric_results[0] is sentinel
         assert 'Preparation: Failed' in window.model_controls.loaded.text()
         assert 'warm-up failed' in window.lifecycle_controller.preparation_summary
         window.model_controls.imgsz.setValue(640)
@@ -401,7 +401,7 @@ def test_device_resolution_failure_retained_until_relevant_settings_change(tmp_p
         window.pipeline.yolo_id = 1
         window.pipeline.yolo_identity = ModelIdentity(digest, status)
         sentinel = object()
-        window.recognition.numeric_results[0] = sentinel
+        window.session.selection.numeric_results[0] = sentinel
         def resolve(device):
             if device == 'cuda': raise RuntimeError('cuda unavailable')
             return device
@@ -412,7 +412,7 @@ def test_device_resolution_failure_retained_until_relevant_settings_change(tmp_p
         failure = window.pipeline._preparation_failures['yolo']
         assert failure.signature is None and 'cuda unavailable' in failure.error
         assert 'Preparation: Failed — RuntimeError: cuda unavailable' in window.model_controls.loaded.text()
-        assert window.pipeline.yolo is model and window.recognition.numeric_results[0] is sentinel
+        assert window.pipeline.yolo is model and window.session.selection.numeric_results[0] is sentinel
         assert 'yolo' not in window.pipeline._prepared_models
         window.model_controls.padding.setValue(1)
         assert window.pipeline._preparation_failures['yolo'] == failure
