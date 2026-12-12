@@ -1,0 +1,67 @@
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QPushButton, QScrollArea
+
+from recognition_lab import ui
+
+
+def test_diagnostics_dock_shrinks_and_pages_remain_accessible(monkeypatch, tmp_path):
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(ui, 'ROOT', tmp_path)
+    window = ui.MainWindow()
+    try:
+        window.resize(1200, 800)
+        window.show()
+        app.processEvents()
+        dock = window.diagnostics_dock
+        tabs = dock.widget()
+        window.resizeDocks([dock], [100], Qt.Orientation.Vertical)
+        app.processEvents()
+        assert dock.height() <= 125
+        assert dock.minimumSizeHint().height() <= 125
+
+        for index in range(tabs.count()):
+            tabs.setCurrentIndex(index)
+            app.processEvents()
+            assert dock.height() <= 125
+            page = tabs.widget(index)
+            if index < 2:
+                assert page.viewport().height() > 0
+                continue
+            assert isinstance(page, QScrollArea)
+            assert page.verticalScrollBar().maximum() > 0
+            if index == 2:
+                targets = [window.phase_panel.inspect, window.phase_panel.phase,
+                           window.phase_panel.support, window.phase_panel.spectrum,
+                           window.phase_panel.details]
+                assert all(plot.minimumHeight() == 170 for plot in targets[1:4])
+            elif index == 3:
+                targets = [window.boundary_panel.inspect, window.boundary_panel.chain,
+                           window.boundary_panel.response, window.boundary_panel.counts,
+                           window.boundary_panel.details]
+                assert all(plot.minimumHeight() == 170 for plot in targets[2:4])
+            else:
+                targets = [window.log_view, *page.widget().findChildren(QPushButton)]
+                assert len(targets) == 3
+            for target in targets:
+                page.ensureWidgetVisible(target, 0, 0)
+                app.processEvents()
+                position = target.mapTo(page.viewport(), target.rect().topLeft())
+                assert position.y() < page.viewport().height()
+                assert position.y() + target.height() > 0
+
+        window.save_workspace()
+        state = window.app_settings.value('workspace/state')
+        dock.setFloating(True)
+        app.processEvents()
+        assert dock.isFloating()
+        assert window.restoreState(state, 1)
+        app.processEvents()
+        assert not dock.isFloating()
+        window.reset_layout()
+        app.processEvents()
+        assert not dock.isFloating()
+        assert window.dockWidgetArea(dock) == Qt.DockWidgetArea.BottomDockWidgetArea
+        assert dock.height() <= 125
+    finally:
+        window.close()
+        app.processEvents()

@@ -420,14 +420,16 @@ class MainWindow(QMainWindow):
         diagnostic_tabs = QTabWidget()
         self.diagnostics = QTextEdit(); self.diagnostics.setReadOnly(True)
         self.performance = QTextEdit(); self.performance.setReadOnly(True)
+        for report in (self.diagnostics, self.performance):
+            report.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         self.diagnostics.setPlaceholderText('No image diagnostics available.')
         self.performance.setPlaceholderText('No timing information available.')
         diagnostic_tabs.addTab(self.diagnostics, 'Diagnostics'); diagnostic_tabs.addTab(self.performance, 'Performance')
         self.phase_panel = PhasePanel()
-        diagnostic_tabs.addTab(self.phase_panel, 'Phase / FFT')
+        diagnostic_tabs.addTab(self.diagnostic_scroll_panel(self.phase_panel), 'Phase / FFT')
         self.boundary_panel = BoundaryPanel()
         self.boundary_panel.overlay_changed.connect(self.redraw)
-        diagnostic_tabs.addTab(self.boundary_panel, 'Boundaries')
+        diagnostic_tabs.addTab(self.diagnostic_scroll_panel(self.boundary_panel), 'Boundaries')
         log_panel = QWidget(); log_layout = QVBoxLayout(log_panel)
         self.log_view = QTextEdit(); self.log_view.setReadOnly(True)
         log_layout.addWidget(self.log_view)
@@ -435,7 +437,7 @@ class MainWindow(QMainWindow):
         copy_log = QPushButton('Copy log'); copy_log.clicked.connect(self.copy_log)
         clear_log = QPushButton('Clear log'); clear_log.clicked.connect(self.clear_log)
         log_buttons.addWidget(copy_log); log_buttons.addWidget(clear_log); log_buttons.addStretch()
-        diagnostic_tabs.addTab(log_panel, 'Logs')
+        diagnostic_tabs.addTab(self.diagnostic_scroll_panel(log_panel), 'Logs')
         self.diagnostics_dock = self.make_dock('Diagnostics', diagnostic_tabs, Qt.DockWidgetArea.BottomDockWidgetArea)
         self.setCorner(Qt.Corner.BottomLeftCorner, Qt.DockWidgetArea.LeftDockWidgetArea)
         self.setCorner(Qt.Corner.BottomRightCorner, Qt.DockWidgetArea.RightDockWidgetArea)
@@ -523,6 +525,11 @@ class MainWindow(QMainWindow):
 
     def scroll_panel(self, panel):
         scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(panel)
+        return scroll
+
+    def diagnostic_scroll_panel(self, panel):
+        scroll = self.scroll_panel(panel)
+        scroll.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         return scroll
 
     def update_cursor_status(self, inspection):

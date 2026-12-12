@@ -3,7 +3,7 @@ import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QPushButton,
-                               QScrollArea, QTextEdit, QToolTip, QVBoxLayout, QWidget)
+                               QTextEdit, QToolTip, QVBoxLayout, QWidget)
 
 from .phase_inspection import (available_scopes, build_diagnostic, lattice_preview,
                                observation_series, stored_frequency)
@@ -103,8 +103,7 @@ class PhasePanel(QWidget):
         self.axis = QComboBox(); self.axis.addItems(['X axis', 'Y axis']); controls.addWidget(self.axis)
         self.observation = QComboBox(); controls.addWidget(self.observation, 1)
         self.status = QLabel(); self.status.setWordWrap(True); layout.addWidget(self.status)
-        scroll = QScrollArea(); scroll.setWidgetResizable(True); layout.addWidget(scroll, 1)
-        content = QWidget(); scroll.setWidget(content); body = QVBoxLayout(content)
+        body = layout
         self.phase = PhasePlot(); self.support = PhasePlot(); self.spectrum = PhasePlot()
         for plot in (self.phase, self.support, self.spectrum): body.addWidget(plot)
         self.legend = QLabel(); self.legend.setWordWrap(True); body.addWidget(self.legend)

@@ -2,7 +2,7 @@
 import numpy as np
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QPushButton,
-                               QScrollArea, QTextEdit, QVBoxLayout, QWidget)
+                               QTextEdit, QVBoxLayout, QWidget)
 
 from .boundary_inspection import (SIDES, CLOSE_EDGE, boundary_context, build_boundary_diagnostic,
                                   describe_boundary, source_overlay)
@@ -27,8 +27,7 @@ class BoundaryPanel(QWidget):
         self.chain = QComboBox(); navigation.addWidget(self.chain, 2)
         self.attempt = QComboBox(); navigation.addWidget(self.attempt, 1)
         self.status = QLabel(); self.status.setWordWrap(True); layout.addWidget(self.status)
-        scroll = QScrollArea(); scroll.setWidgetResizable(True); layout.addWidget(scroll, 1)
-        content = QWidget(); scroll.setWidget(content); body = QVBoxLayout(content)
+        body = layout
         self.response = PhasePlot(); self.counts = PhasePlot()
         body.addWidget(self.response); body.addWidget(self.counts)
         self.legend = QLabel('Orange dashed: strongest eligible samples; green: stored peak; purple: diagnostic-only peak; gray dashed: movement edge cutoffs. '
