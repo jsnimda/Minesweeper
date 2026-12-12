@@ -5,7 +5,7 @@ from time import perf_counter
 from PIL import Image
 from PySide6.QtCore import QEvent, QSettings, QSignalBlocker, QSize, Qt, QThread, Signal, QTimer, Slot
 from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPalette
-from PySide6.QtWidgets import (QApplication, QDialog, QPushButton, QStackedWidget, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QDockWidget, QTabWidget, QToolButton, QFileDialog, QComboBox, QLabel, QSpinBox, QDoubleSpinBox, QCheckBox, QLineEdit, QTextEdit, QListWidget, QTreeWidget, QTreeWidgetItem, QHeaderView, QMessageBox, QInputDialog, QScrollArea, QToolBar, QSizePolicy, QMenu)
+from PySide6.QtWidgets import (QApplication, QDialog, QPushButton, QStackedWidget, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QDockWidget, QTabWidget, QToolButton, QFileDialog, QComboBox, QLabel, QSpinBox, QDoubleSpinBox, QCheckBox, QLineEdit, QListWidget, QTreeWidget, QTreeWidgetItem, QHeaderView, QMessageBox, QInputDialog, QScrollArea, QToolBar, QSizePolicy, QMenu)
 from ..capture.screen import Frame, capture_frame, monitors
 from ..recognition.pipeline import Pipeline, Settings
 from ..devices import device_for
@@ -17,9 +17,7 @@ from ..recognition.state import RecognitionSelection
 from ..inspection.explorer import explorer_items
 from ..viewer.selection import hit_detection, image_point, selection_region
 from ..inspection.observation_view import mask_image
-from ..diagnostics.performance_report import performance_report
-from ..diagnostics.phase_panel import PhasePanel
-from ..diagnostics.boundary_panel import BoundaryPanel
+from ..diagnostics.panel import DiagnosticsPanel
 from ..inspection.dense_inspection import (DenseRequest, predict_dense, unavailable_reason, channel_image,
                                prediction_overview, overview_size, OVERVIEW_MODE, CHANNEL_MODES, PREDICTION_MODES,
                                PHASE_LEGEND, PROBABILITY_LEGEND)
@@ -332,28 +330,9 @@ class MainWindow(QMainWindow):
         tabs.addTab(self.scroll_panel(panel), 'Settings')
         self.inspector_dock = self.make_dock('Inspector', tabs, Qt.DockWidgetArea.RightDockWidgetArea)
 
-        diagnostic_tabs = QTabWidget()
-        self.diagnostics = QTextEdit(); self.diagnostics.setReadOnly(True)
-        self.performance = QTextEdit(); self.performance.setReadOnly(True)
-        for report in (self.diagnostics, self.performance):
-            report.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
-        self.diagnostics.setPlaceholderText('No image diagnostics available.')
-        self.performance.setPlaceholderText('No timing information available.')
-        diagnostic_tabs.addTab(self.diagnostics, 'Diagnostics'); diagnostic_tabs.addTab(self.performance, 'Performance')
-        self.phase_panel = PhasePanel()
-        diagnostic_tabs.addTab(self.diagnostic_scroll_panel(self.phase_panel), 'Phase / FFT')
-        self.boundary_panel = BoundaryPanel()
-        self.boundary_panel.overlay_changed.connect(self.redraw)
-        diagnostic_tabs.addTab(self.diagnostic_scroll_panel(self.boundary_panel), 'Boundaries')
-        log_panel = QWidget(); log_layout = QVBoxLayout(log_panel)
-        self.log_view = QTextEdit(); self.log_view.setReadOnly(True)
-        log_layout.addWidget(self.log_view)
-        log_buttons = QHBoxLayout(); log_layout.addLayout(log_buttons)
-        copy_log = QPushButton('Copy log'); copy_log.clicked.connect(self.copy_log)
-        clear_log = QPushButton('Clear log'); clear_log.clicked.connect(self.clear_log)
-        log_buttons.addWidget(copy_log); log_buttons.addWidget(clear_log); log_buttons.addStretch()
-        diagnostic_tabs.addTab(self.diagnostic_scroll_panel(log_panel), 'Logs')
-        self.diagnostics_dock = self.make_dock('Diagnostics', diagnostic_tabs, Qt.DockWidgetArea.BottomDockWidgetArea)
+        self.diagnostics_panel = DiagnosticsPanel(self.session_log)
+        self.diagnostics_panel.overlay_changed.connect(self.redraw)
+        self.diagnostics_dock = self.make_dock('Diagnostics', self.diagnostics_panel, Qt.DockWidgetArea.BottomDockWidgetArea)
         self.setCorner(Qt.Corner.BottomLeftCorner, Qt.DockWidgetArea.LeftDockWidgetArea)
         self.setCorner(Qt.Corner.BottomRightCorner, Qt.DockWidgetArea.RightDockWidgetArea)
         self.set_default_dock_sizes()
@@ -430,22 +409,11 @@ class MainWindow(QMainWindow):
 
     def log_event(self, severity, operation, message, job=None):
         self.session_log.add(severity, operation, message, job)
-        if hasattr(self, 'log_view'):
-            self.log_view.setPlainText(self.session_log.text())
-
-    def copy_log(self):
-        QApplication.clipboard().setText(self.session_log.text())
-
-    def clear_log(self):
-        self.session_log.clear(); self.log_view.clear()
+        if hasattr(self, 'diagnostics_panel'):
+            self.diagnostics_panel.refresh_log()
 
     def scroll_panel(self, panel):
         scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(panel)
-        return scroll
-
-    def diagnostic_scroll_panel(self, panel):
-        scroll = self.scroll_panel(panel)
-        scroll.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         return scroll
 
     def update_cursor_status(self, inspection):
@@ -991,7 +959,7 @@ class MainWindow(QMainWindow):
             image = self.frame.image if self.frame is not None else None
             numeric_labels = current_numeric_labels(self.recognition, image, self.pipeline)
             image_size = image.size if image is not None else None
-            boundary_overlay = self.boundary_panel.overlay_for(self.recognition.snapshot, self.recognition.selected)
+            boundary_overlay = self.diagnostics_panel.boundary_overlay(self.recognition.snapshot, self.recognition.selected)
             def visualize(canvas, magnification, dpr):
                 if cell_result is not None:
                     tr = self.canvas.transform
@@ -1151,7 +1119,7 @@ class MainWindow(QMainWindow):
             for label, value in monitors(self.backend.currentText()): self.monitor.addItem(label, value)
         except Exception as exc:
             self.log_event('error', 'capture', f'Monitor enumeration failed: {type(exc).__name__}: {exc}')
-            self.diagnostics.setPlainText(f'Monitor enumeration failed: {exc}')
+            self.diagnostics_panel.show_message(f'Monitor enumeration failed: {exc}')
     def set_frame(self, frame):
         self.generation += 1; self.overlay.hide(); self.frame = frame; self.recognition.replace(None)
         self._view_states.clear(); self._view_kind = None; self._view_key = None
@@ -1796,27 +1764,15 @@ class MainWindow(QMainWindow):
         menu.exec(self.inspect.viewport().mapToGlobal(position))
 
     def show_diagnostics(self):
-        self.phase_panel.set_context(self.recognition.snapshot, self.recognition.selected)
-        self.boundary_panel.set_context(self.recognition.snapshot, self.recognition.selected)
+        self.diagnostics_panel.set_context(self.recognition.snapshot, self.recognition.selected)
         self.update_inspector()
         self.cell_inspector.set_selection(self.recognition.cell_result, self.recognition.selected_cell)
         self.cell_status.setText(self.recognition.cell_status)
         if not self.frame: return
-        details = self.frame.diagnostics
         grid = self.selected_grid() if self.result else None
-        if grid is not None:
-            details += '\n\nSelected grid:\n' + '\n'.join(f'{k}: {v}' for k,v in grid.diagnostics.items())
-        cell = self.recognition.cell_result
-        dense = self.recognition.dense_prediction
-        if dense is not None:
-            provenance = dense.request.provenance
-            details += (f'\n\nDiagnostic re-inference (not original prediction):\n'
-                        f'Model load ID: {provenance.model_id}\nCheckpoint: {provenance.checkpoint_path}\n'
-                        f'SHA-256: {provenance.checkpoint_sha256 or provenance.fingerprint_status}\n'
-                        f'Device: {provenance.resolved_device}\nDense host output: {dense.payload_bytes} bytes')
-        self.diagnostics.setPlainText(details)
-        self.performance.setPlainText(performance_report(self.result, grid, cell, dense,
-                                                         (*self.pipeline.model_ids(), self.pipeline.numeric_id)))
+        self.diagnostics_panel.update_reports(self.frame, self.result, grid, self.recognition.cell_result,
+                                              self.recognition.dense_prediction,
+                                              (*self.pipeline.model_ids(), self.pipeline.numeric_id))
     def toggle_overlay(self):
         if self.overlay.isVisible(): self.overlay.hide(); return
         try:

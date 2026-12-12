@@ -30,17 +30,17 @@ def test_diagnostics_dock_shrinks_and_pages_remain_accessible(monkeypatch, tmp_p
             assert isinstance(page, QScrollArea)
             assert page.verticalScrollBar().maximum() > 0
             if index == 2:
-                targets = [window.phase_panel.inspect, window.phase_panel.phase,
-                           window.phase_panel.support, window.phase_panel.spectrum,
-                           window.phase_panel.details]
+                targets = [window.diagnostics_panel.phase_panel.inspect, window.diagnostics_panel.phase_panel.phase,
+                           window.diagnostics_panel.phase_panel.support, window.diagnostics_panel.phase_panel.spectrum,
+                           window.diagnostics_panel.phase_panel.details]
                 assert all(plot.minimumHeight() == 170 for plot in targets[1:4])
             elif index == 3:
-                targets = [window.boundary_panel.inspect, window.boundary_panel.chain,
-                           window.boundary_panel.response, window.boundary_panel.counts,
-                           window.boundary_panel.details]
+                targets = [window.diagnostics_panel.boundary_panel.inspect, window.diagnostics_panel.boundary_panel.chain,
+                           window.diagnostics_panel.boundary_panel.response, window.diagnostics_panel.boundary_panel.counts,
+                           window.diagnostics_panel.boundary_panel.details]
                 assert all(plot.minimumHeight() == 170 for plot in targets[2:4])
             else:
-                targets = [window.log_view, *page.widget().findChildren(QPushButton)]
+                targets = [window.diagnostics_panel.log_view, *page.widget().findChildren(QPushButton)]
                 assert len(targets) == 3
             for target in targets:
                 page.ensureWidgetVisible(target, 0, 0)
