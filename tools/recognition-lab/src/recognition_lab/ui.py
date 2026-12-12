@@ -146,7 +146,9 @@ class MainWindow(QMainWindow):
         self.generation = 0; self.worker = None; self.folder_files = []; self.capture_in_progress = False
         self.next_job = 0; self.operation = None; self.session_log = SessionLog()
         self._dense_request = None
-        self.app_settings = QSettings('Minesweeper Recognition Lab', 'Recognition Lab')
+        settings_dir = ROOT / '.local'
+        settings_dir.mkdir(parents=True, exist_ok=True)
+        self.app_settings = QSettings(str(settings_dir / 'settings.ini'), QSettings.Format.IniFormat)
         self.preferences = self.read_preferences()
         self.system_style = QApplication.style().objectName()
         self.focus_state = None

@@ -107,7 +107,8 @@ def test_detection_layer_and_numeric_layer_are_independent():
     assert [item[0] for item in canvas.strings] == ['timer 0.90']
 
 
-def test_numeric_controls_are_independent_and_default_on(monkeypatch):
+def test_numeric_controls_are_independent_and_default_on(monkeypatch, tmp_path):
+    monkeypatch.setattr('recognition_lab.ui.ROOT', tmp_path)
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(MainWindow, 'restore_workspace', lambda self: None, raising=False)
     window = MainWindow()
