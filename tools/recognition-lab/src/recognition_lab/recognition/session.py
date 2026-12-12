@@ -38,6 +38,13 @@ class RecognitionSession:
         self._frame = frame
         self.selection.replace(None)
 
+    def can_continue_frame(self):
+        """Whether the selected grid has a current initialized cell session."""
+        previous = self.selection.cell_result
+        return (self._frame is not None and previous is not None
+                and previous.incremental_session is not None
+                and previous.incremental_session.loaded_model is self.selection._pipeline.cell)
+
     def continue_frame(self, frame: Frame, *, before_replace: Callable[[], None] | None = None):
         """Continue the selected board when the caller guarantees visual compatibility.
 
@@ -46,11 +53,12 @@ class RecognitionSession:
         """
         selection = self.selection
         previous = selection.cell_result
-        if (self._frame is None or previous is None or previous.incremental_session is None
-                or previous.incremental_session.loaded_model is not selection._pipeline.cell):
+        if not self.can_continue_frame():
             raise ValueError('Select a grid with an initialized cell recognition session')
         if frame.image.size != self._frame.image.size:
             raise ValueError('Continuation requires identical screenshot dimensions')
+        selected_cell = selection.selected_cell
+        refresh_cells = selection.refresh_cells
         old_result = selection.snapshot.result
         grid = replace(previous.grid, detection_index=0, timings={}, diagnostics={})
         result = RecognitionResult(
@@ -67,3 +75,6 @@ class RecognitionSession:
         identity = selection.snapshot.geometry_id(0)
         selection.select(identity)
         selection.publish_cell_result(identity, carried)
+        selection.restore_refresh_cells(refresh_cells)
+        if selected_cell is not None:
+            selection.select_cell(*selected_cell)

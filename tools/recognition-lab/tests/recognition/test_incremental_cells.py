@@ -273,3 +273,25 @@ def test_continuation_rejects_obsolete_worker_delivery():
     complete(pending)
     assert state.cell_result is carried and carried.incremental_session is first.incremental_session
     assert len(state.cell_results()) == 1 and 'Obsolete' in logs[-1][2]
+
+
+def test_carried_status_distinguishes_partial_and_full_recognition():
+    controller, _, state, _, pending, _ = setup()
+    controller.run_cells()
+    complete(pending)
+    controller.session.continue_frame(Frame(Image.new('RGB', (32, 20), 'white'), None, 'continued'))
+    assert 'Carried forward' in state.cell_status
+    state.select_refresh_cell(0, 0)
+    controller.run_incremental_cells()
+    complete(pending)
+    assert 'Unrequested cell predictions carried forward' in state.cell_status
+    controller.run_cells()
+    complete(pending)
+    assert 'carried forward' not in state.cell_status.lower()
+    for row in range(2):
+        for column in range(3):
+            if (row, column) not in state.refresh_cells:
+                state.select_refresh_cell(row, column)
+    controller.run_incremental_cells()
+    complete(pending)
+    assert 'carried forward' not in state.cell_status.lower()

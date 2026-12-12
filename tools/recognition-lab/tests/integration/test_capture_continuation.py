@@ -1,0 +1,140 @@
+from dataclasses import replace
+from types import SimpleNamespace
+
+import pytest
+from PIL import Image
+from PySide6.QtTest import QTest
+
+from cell_recognition.incremental import IncrementalWorkload
+
+from recognition_lab.app import main_window as ui
+from recognition_lab.capture.frame import Frame
+from tests.support.cells import board, grids_result, publish, recognition
+from tests.support.operations import deliver
+
+real_single_shot = ui.QTimer.singleShot
+
+
+@pytest.fixture
+def window(app, isolate_window_project_root, monkeypatch):
+    window = ui.MainWindow()
+    window.hide_panel.setChecked(False)
+    window.set_frame(Frame(Image.new('RGB', (32, 20)), None, 'old'))
+    window.pipeline.yolo, window.pipeline.yolo_id = object(), 1
+    window.pipeline.phase, window.pipeline.phase_id = object(), 2
+    window.pipeline.cell, window.pipeline.cell_id = object(), 3
+    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, fn: fn())
+    yield window
+    if window.operations.active:
+        deliver(app, window.operations)
+    window.close()
+
+
+def initialized(window):
+    prediction = board()
+    result = grids_result(prediction)
+    window.recognition_controller.accept_result(result)
+    state = window.session.selection
+    state.select(state.snapshot.geometry_id(0))
+    value = recognition(window.session.frame.image, result, result.grids[0], prediction)
+    value = replace(value, incremental_session=SimpleNamespace(loaded_model=window.pipeline.cell))
+    publish(state, value)
+    state.select_cell(1, 2)
+    state.select_refresh_cell(0, 1)
+    window.refresh_selection()
+    return value
+
+
+def test_capture_continue_preserves_selection_and_updates_from_new_frame(app, window, monkeypatch):
+    first = initialized(window)
+    frame = Frame(Image.new('RGB', (32, 20), 'white'), None, 'new')
+    calls = []
+    monkeypatch.setattr(ui, 'capture_frame', lambda *args: frame)
+    def recognize(image, result, grid, *, session, cells, batch_policy):
+        calls.append((image, session, cells))
+        first.board.incremental_workload = IncrementalWorkload(6, (1,), (1,))
+        return replace(first, source_image=image, source_result=result, grid=grid,
+                       incremental_session=session, carried_forward=False)
+    monkeypatch.setattr(window.pipeline, 'recognize_cells', recognize)
+    assert window.actions['capture_continue'].isEnabled()
+    window.actions['capture_continue'].trigger()
+    state = window.session.selection
+    assert window.session.frame is frame and window.canvas.source_image.convert("RGB").tobytes() == frame.image.tobytes()
+    assert state.selected_cell == (1, 2) and state.refresh_cells == ((0, 1),)
+    assert state.cell_result.incremental_session is first.incremental_session
+    assert 'carried forward' in window.result_tree.topLevelItem(0).child(0).text(0)
+    assert 'Carried forward' in window.model_controls.cell_status.text()
+    assert window.actions['incremental_cells'].isEnabled()
+    window.actions['incremental_cells'].trigger()
+    deliver(app, window.operations)
+    assert calls == [(frame.image, first.incremental_session, ((0, 1),))]
+    assert 'Unrequested cell predictions carried forward' in window.model_controls.cell_status.text()
+
+
+def test_capture_new_invalidates(window, monkeypatch):
+    initialized(window)
+    frame = Frame(Image.new('RGB', (32, 20)), None, 'new')
+    monkeypatch.setattr(ui, 'capture_frame', lambda *args: frame)
+    window.actions['capture_screen'].trigger()
+    assert window.session.frame is frame and window.session.result is None
+    assert not window.actions['capture_continue'].isEnabled()
+
+
+@pytest.mark.parametrize('failure', ['missing', 'dimensions', 'capture'])
+def test_failed_capture_preserves_state(window, monkeypatch, failure):
+    if failure != 'missing':
+        initialized(window)
+    state = window.session.selection
+    before = (window.session.frame, window.session.generation, state.snapshot, state.cell_result,
+              state.selected_cell, state.refresh_cells, window.canvas.source_image)
+    warnings = []
+    monkeypatch.setattr(ui.QMessageBox, 'warning', lambda *args: warnings.append(args))
+    def capture(*args):
+        if failure == 'capture':
+            raise RuntimeError('capture failed')
+        return Frame(Image.new('RGB', (33, 20)), None, 'wrong size')
+    monkeypatch.setattr(ui, 'capture_frame', capture)
+    window.capture(False, continuation=True)
+    assert warnings
+    assert (window.session.frame, window.session.generation, state.snapshot, state.cell_result,
+            state.selected_cell, state.refresh_cells, window.canvas.source_image) == before
+
+
+def test_region_continue_uses_existing_region_capture(window, monkeypatch):
+    initialized(window)
+    seen = []
+    monkeypatch.setattr(ui.QInputDialog, 'getText', lambda *args: ('2,3,32,20', True))
+    monkeypatch.setattr(ui, 'capture_frame', lambda *args: (seen.append(args) or Frame(Image.new('RGB', (32, 20)), None, 'region')))
+    window.actions['capture_region_continue'].trigger()
+    assert seen[0][2] == (2, 3, 32, 20)
+    assert window.session.frame.diagnostics == 'region'
+
+
+@pytest.mark.parametrize('change', ['generation', 'grid', 'session'])
+def test_delayed_capture_rejects_obsolete_request(app, window, monkeypatch, change):
+    first = initialized(window)
+    state = window.session.selection
+    if change == 'grid':
+        result = grids_result(board(), board(offset=12))
+        window.recognition_controller.accept_result(result)
+        for index in range(2):
+            value = recognition(window.session.frame.image, result, result.grids[index], board())
+            publish(state, replace(value, incremental_session=SimpleNamespace(loaded_model=window.pipeline.cell)))
+        state.select(state.snapshot.geometry_id(0))
+    warnings, captures = [], []
+    monkeypatch.setattr(ui.QTimer, 'singleShot', real_single_shot)
+    monkeypatch.setattr(ui.QMessageBox, 'warning', lambda *args: warnings.append(args))
+    monkeypatch.setattr(ui, 'capture_frame', lambda *args: captures.append(args))
+    window.capture(False, continuation=True)
+    assert window.capture_in_progress
+    if change == 'generation':
+        window.set_frame(Frame(Image.new('RGB', (32, 20)), None, 'replacement'))
+    elif change == 'grid':
+        state.select(state.snapshot.geometry_id(1))
+    else:
+        publish(state, replace(first, incremental_session=SimpleNamespace(loaded_model=window.pipeline.cell)))
+    before = (window.session.frame, window.session.generation, state.snapshot, state.cell_result, state.selected)
+    QTest.qWait(400)
+    assert not window.capture_in_progress and not captures
+    assert warnings and 'obsolete' in warnings[0][2]
+    assert (window.session.frame, window.session.generation, state.snapshot, state.cell_result, state.selected) == before

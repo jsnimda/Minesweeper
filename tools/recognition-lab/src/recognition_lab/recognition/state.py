@@ -292,6 +292,10 @@ class RecognitionSelection:
         value = self.cell_result_for(identity)
         if value is not None:
             summary = value.summary()
+            work = getattr(value.board, 'incremental_workload', None)
+            if (self.snapshot.result.carried_geometry and not value.carried_forward
+                    and work is not None and work.targeted and work.unrequested_slots):
+                summary += ' · Unrequested cell predictions carried forward'
             if self.refresh_cells:
                 summary += f' · {len(self.refresh_cells):,} selected slots'
             return f'{summary} · {self.cell_notice}' if self.cell_notice else summary

@@ -40,6 +40,8 @@ def explorer_items(snapshot):
             summary = f'Confidence {data.confidence:.3f}'
         elif identity.kind == 'geometry':
             label = 'Geometry result'
+            if snapshot.result.carried_geometry:
+                label += ' (carried forward)'
             if snapshot.detection_index(identity) is None:
                 label += ' (unassociated)'
             compact = data.compact_result

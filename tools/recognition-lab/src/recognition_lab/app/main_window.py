@@ -140,8 +140,10 @@ class MainWindow(QMainWindow):
         for key, title, fn in [
             ('open_image', 'Open image…', self.open_image),
             ('open_folder', 'Open folder…', self.open_folder),
-            ('capture_screen', 'Capture screen', lambda: self.capture(False)),
-            ('capture_region', 'Capture region…', lambda: self.capture(True)),
+            ('capture_screen', 'Capture new screen', lambda: self.capture(False)),
+            ('capture_continue', 'Capture screen and continue', lambda: self.capture(False, continuation=True)),
+            ('capture_region', 'Capture new region…', lambda: self.capture(True)),
+            ('capture_region_continue', 'Capture region and continue…', lambda: self.capture(True, continuation=True)),
             ('save', 'Save screenshot…', self.save_image),
             ('yolo', 'Run detection', lambda: self.recognition_controller.run('yolo')),
             ('geometry', 'Run geometry', lambda: self.recognition_controller.run('geometry')),
@@ -330,7 +332,7 @@ class MainWindow(QMainWindow):
     def _build_menus(self):
         menu_bar = self.menuBar()
         file_menu = menu_bar.addMenu('File')
-        for key in ('open_image', 'open_folder', 'capture_screen', 'capture_region', 'save'): file_menu.addAction(self.actions[key])
+        for key in ('open_image', 'open_folder', 'capture_screen', 'capture_continue', 'capture_region', 'capture_region_continue', 'save'): file_menu.addAction(self.actions[key])
         file_menu.addSeparator(); file_menu.addAction(self.actions['preferences']); file_menu.addAction(self.actions['quit'])
         view_menu = menu_bar.addMenu('View')
         for key in ('fit', 'actual', 'grid', 'overlay', 'focus', 'reset_layout'): view_menu.addAction(self.actions[key])
@@ -351,12 +353,12 @@ class MainWindow(QMainWindow):
         self.bar = QToolBar('Main', self); self.bar.setObjectName('mainToolbar'); self.addToolBar(self.bar)
         self.bar.setIconSize(QSize(18, 18))
         for key, label in [('open_image', 'Open image'), ('open_folder', 'Open folder'),
-                           ('capture_screen', 'Capture screen'), ('capture_region', 'Capture region'),
+                           ('capture_screen', 'Capture new'), ('capture_continue', 'Capture and continue'), ('capture_region', 'Capture region'),
                            ('yolo', 'Detect'), ('geometry', 'Geometry'), ('all', 'Run all'),
                            ('fit', 'Fit'), ('actual', 'Actual size'), ('focus', 'Focus'),
                            ('preferences', 'Preferences')]:
             self.actions[key].setIconText(label)
-        for group in (('open_image', 'open_folder', 'capture_screen', 'capture_region'),
+        for group in (('open_image', 'open_folder', 'capture_screen', 'capture_continue', 'capture_region'),
                       ('yolo', 'geometry', 'all', 'numeric'), ('preferences',)):
             if self.bar.actions(): self.bar.addSeparator()
             for key in group: self.bar.addAction(self.actions[key])
@@ -500,7 +502,7 @@ class MainWindow(QMainWindow):
 
     def update_action_icons(self, *args):
         names = {'open_image': 'folder-open', 'open_folder': 'folder', 'capture_screen': 'monitor',
-                 'capture_region': 'scan-line', 'yolo': 'scan', 'geometry': 'grid-3x3',
+                 'capture_region': 'scan-line', 'capture_continue': 'monitor', 'yolo': 'scan', 'geometry': 'grid-3x3',
                  'all': 'play', 'fit': 'maximize', 'actual': 'scaling',
                  'focus': 'panels-top-left', 'preferences': 'settings', 'save': 'save'}
         palette = QApplication.palette()
@@ -514,7 +516,9 @@ class MainWindow(QMainWindow):
 
     def update_command_tips(self, prerequisites=None):
         descriptions = {'open_image': 'Open an image file', 'open_folder': 'Browse images in a folder',
-                        'capture_screen': 'Capture the selected screen', 'capture_region': 'Capture a region of the selected screen',
+                        'capture_screen': 'Capture a new screen and clear recognition', 'capture_region': 'Capture a new region and clear recognition',
+                        'capture_continue': 'Capture the selected screen and continue the selected grid; board position and geometry must be unchanged',
+                        'capture_region_continue': 'Capture a region and continue the selected grid; board position and geometry must be unchanged',
                         'yolo': 'Run grid detection', 'geometry': 'Run geometry on detected grids',
                         'all': 'Run detection and geometry; recognize the first accepted grid when a cell model is loaded',
                         'cells': 'Recognize the entire grid and initialize it for selected updates',
@@ -560,6 +564,8 @@ class MainWindow(QMainWindow):
         mapped = image and self.session.frame.mapping is not None
         for key in ('open_image', 'open_folder', 'capture_screen', 'capture_region'):
             self.actions[key].setEnabled(not capturing)
+        for key in ('capture_continue', 'capture_region_continue'):
+            self.actions[key].setEnabled(not capturing and not busy and self.session.can_continue_frame())
         self.actions['save'].setEnabled(image and not capturing)
         idle = not busy and not capturing
         settings = self.settings()
@@ -682,9 +688,12 @@ class MainWindow(QMainWindow):
             self.log_event('error', 'capture', f'Monitor enumeration failed: {type(exc).__name__}: {exc}')
             self.diagnostics_panel.show_message(f'Monitor enumeration failed: {exc}')
 
-    def set_frame(self, frame: Frame):
-        self.session.replace_frame(frame, before_replace=self.overlay.hide)
-        self.actions['select_cells'].setChecked(False)
+    def set_frame(self, frame: Frame, *, continuation=False):
+        if continuation:
+            self.session.continue_frame(frame, before_replace=self.overlay.hide)
+        else:
+            self.session.replace_frame(frame, before_replace=self.overlay.hide)
+            self.actions['select_cells'].setChecked(False)
         self.viewer_content.reset_navigation()
         if self.content_mode.currentText() in ('Observation input', 'Known mask', *PREDICTION_MODES):
             # A new screenshot has no observation evidence yet.
@@ -728,8 +737,24 @@ class MainWindow(QMainWindow):
         if self.session.frame:
             path, _ = QFileDialog.getSaveFileName(self, 'Save original image', '', 'PNG (*.png)')
             if path: self.session.frame.image.save(path)
-    def capture(self, region):
+    def capture(self, region, *, continuation=False):
         if self.capture_in_progress: return
+        if continuation and (self.operations.active or not self.session.can_continue_frame()):
+            QMessageBox.warning(self, 'Capture and continue', 'Select a grid with an initialized cell recognition session and wait for any operation to finish.')
+            return
+        selection = self.session.selection
+        if continuation:
+            generation = self.session.generation
+            geometry_id = selection.geometry_id()
+            selection_revision = selection.selection_revision
+            incremental_session = selection.cell_result.incremental_session
+
+            def continuation_is_current():
+                value = selection.cell_result
+                return (self.session.generation == generation and selection.geometry_id() == geometry_id
+                        and selection.selection_revision == selection_revision and value is not None
+                        and value.incremental_session is incremental_session
+                        and self.session.can_continue_frame() and not self.operations.active)
         monitor = self.monitor.currentData()
         if monitor is None: QMessageBox.warning(self, 'Capture', 'No monitor selected'); return
         rect = None
@@ -750,7 +775,13 @@ class MainWindow(QMainWindow):
         if self.hide_panel.isChecked(): self.hide()
         backend = self.backend.currentText(); highres = self.highres.isChecked()
         def finish():
-            try: self.set_frame(capture_frame(backend, monitor, rect, highres))
+            try:
+                if continuation and not continuation_is_current():
+                    raise ValueError('Capture request is obsolete; the frame, selected grid, or cell session changed.')
+                frame = capture_frame(backend, monitor, rect, highres)
+                if continuation and not continuation_is_current():
+                    raise ValueError('Capture request is obsolete; the frame, selected grid, or cell session changed.')
+                self.set_frame(frame, continuation=continuation)
             except Exception as exc:
                 if overlay_visible: self.overlay.show()
                 self.log_event('error', 'capture', f'{type(exc).__name__}: {exc}')
