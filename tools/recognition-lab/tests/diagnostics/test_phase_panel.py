@@ -5,8 +5,7 @@ import pytest
 from tests.inspection.test_phase_inspection import fixture
 
 
-def test_phase_panel_selection_and_axis_navigation(monkeypatch):
-    monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
+def test_phase_panel_selection_and_axis_navigation():
     pytest.importorskip('PySide6')
     from PySide6.QtWidgets import QApplication
     from recognition_lab.diagnostics.phase_panel import PhasePanel

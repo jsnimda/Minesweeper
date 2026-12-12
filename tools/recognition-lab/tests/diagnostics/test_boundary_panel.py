@@ -4,8 +4,7 @@ import pytest
 from tests.inspection.test_boundary_inspection import fixture
 
 
-def test_boundary_panel_navigation_and_snapshot_lifecycle(monkeypatch):
-    monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
+def test_boundary_panel_navigation_and_snapshot_lifecycle():
     pytest.importorskip('PySide6')
     from PySide6.QtWidgets import QApplication
     from recognition_lab.diagnostics.boundary_panel import BoundaryPanel

@@ -1,4 +1,11 @@
+import os
+
 import pytest
+
+
+# Set these before test collection can import or construct Qt objects.
+os.environ['QT_QPA_PLATFORM'] = 'offscreen'
+os.environ['QT_SCALE_FACTOR'] = '1'
 
 
 @pytest.fixture
