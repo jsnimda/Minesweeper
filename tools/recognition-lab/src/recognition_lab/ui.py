@@ -611,10 +611,18 @@ class MainWindow(QMainWindow):
 
     def edit_preferences(self):
         dialog = PreferencesDialog(self.preferences, self)
+        original_appearance = self.preferences['appearance']
+        def preview_appearance():
+            apply_appearance(dialog.appearance.currentData(), self.system_style)
+            self.update_action_icons()
+        dialog.appearance.currentIndexChanged.connect(preview_appearance)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.preferences = dialog.values()
             for key, value in self.preferences.items(): self.app_settings.setValue('preferences/' + key, value)
             self.apply_preferences()
+        else:
+            apply_appearance(original_appearance, self.system_style)
+            self.update_action_icons()
 
     def apply_preferences(self):
         apply_appearance(self.preferences['appearance'], self.system_style)
