@@ -5,12 +5,12 @@ import numpy as np
 import pytest
 
 from cell_recognition.labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES
-from recognition_lab.cell_inspection import cell_details, hit_cell, probability_rows, selected_bounds
-from recognition_lab.cell_visualization import CellVisualizationCache, draw_cell_outline
-from recognition_lab.recognition_state import RecognitionSelection
-from recognition_lab.results import Crop, Detection, GeometryResult, RecognitionResult
-from recognition_lab.ui import MainWindow
-from recognition_lab.viewport import ViewportTransform
+from recognition_lab.inspection.cell_inspection import cell_details, hit_cell, probability_rows, selected_bounds
+from recognition_lab.viewer.cell_visualization import CellVisualizationCache, draw_cell_outline
+from recognition_lab.recognition.state import RecognitionSelection
+from recognition_lab.recognition.results import Crop, Detection, GeometryResult, RecognitionResult
+from recognition_lab.app.main_window import MainWindow
+from recognition_lab.viewer.viewport import ViewportTransform
 
 
 def board(factorized=True):
@@ -71,7 +71,7 @@ def test_selected_geometry_and_inspector_details():
 
 
 def test_result_identity_and_cache_survive_selection_only(monkeypatch):
-    from recognition_lab import cell_visualization
+    from recognition_lab.viewer import cell_visualization
     calls = []
     monkeypatch.setattr(cell_visualization, 'render_board', lambda b: calls.append(b) or object())
     selection = RecognitionSelection()
@@ -145,7 +145,7 @@ def test_click_priority_modes_and_detection_fallback():
 
 
 def test_inspector_empty_valid_and_invalid_states_without_rebuilding(monkeypatch):
-    from recognition_lab import cell_inspector as module
+    from recognition_lab.inspection import cell_inspector as module
     class Label:
         def setText(self, value): self.text = value
         def setWordWrap(self, value): pass

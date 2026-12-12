@@ -3,12 +3,12 @@ from types import SimpleNamespace
 import numpy as np
 from PIL import Image
 
-from recognition_lab.recognition_state import RecognitionSelection
-from recognition_lab.viewport import ViewportTransform
+from recognition_lab.recognition.state import RecognitionSelection
+from recognition_lab.viewer.viewport import ViewportTransform
 
 
 def test_source_and_board_viewport_states_and_no_replacement_for_same_result():
-    from recognition_lab.ui import MainWindow
+    from recognition_lab.app.main_window import MainWindow
 
     class Choice:
         def __init__(self, text):
@@ -110,7 +110,7 @@ def test_source_and_board_viewport_states_and_no_replacement_for_same_result():
 
 
 def test_observation_and_mask_viewports_preserve_navigation_and_reject_stale_selection():
-    from recognition_lab.ui import MainWindow
+    from recognition_lab.app.main_window import MainWindow
     from test_observation_explorer import example, nodes
 
     class Canvas:

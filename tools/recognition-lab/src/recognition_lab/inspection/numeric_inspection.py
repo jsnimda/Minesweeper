@@ -4,7 +4,7 @@ from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from .inspector import Property, Section
-from .results import NumericFailure
+from ..recognition.results import NumericFailure
 
 
 def numeric_section(result):

@@ -11,10 +11,10 @@ from grid_geometry.recognition.boundary_search import BoundarySearchAttempt, Bou
 from grid_geometry.recognition.boundary_validation import validate_boundary_geometry
 from grid_geometry.recognition.observation_planning import prepare_observations
 from grid_geometry.recognition.phase_evidence import CompactPrediction, PhaseProjection
-from recognition_lab.boundary_inspection import (boundary_context, build_boundary_diagnostic,
+from recognition_lab.inspection.boundary_inspection import (boundary_context, build_boundary_diagnostic,
                                                   describe_boundary, source_overlay)
-from recognition_lab.observation_view import canvas_bounds
-from recognition_lab.recognition_state import RecognitionSelection
+from recognition_lab.inspection.observation_view import canvas_bounds
+from recognition_lab.recognition.state import RecognitionSelection
 from test_observation_explorer import example, nodes
 
 

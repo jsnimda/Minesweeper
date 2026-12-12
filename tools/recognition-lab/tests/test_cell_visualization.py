@@ -6,7 +6,7 @@ from PIL import Image
 import skia
 
 from cell_recognition.labels import VISIBLE_CLASSES
-from recognition_lab.cell_visualization import (STATE_LABELS, CellVisualizationCache, confidence_color,
+from recognition_lab.viewer.cell_visualization import (STATE_LABELS, CellVisualizationCache, confidence_color,
                                                 draw_cells, overlay_available, render_board, visible_rectangles)
 
 
@@ -73,7 +73,7 @@ def test_overlay_color_invalid_and_opacity():
 
 
 def test_cache_and_availability(monkeypatch):
-    from recognition_lab import cell_visualization as module
+    from recognition_lab.viewer import cell_visualization as module
     b = board(); first, second = SimpleNamespace(board=b), SimpleNamespace(board=b)
     calls = []
     monkeypatch.setattr(module, 'render_board', lambda value: calls.append(value) or Image.new('RGB', (1, 1)))

@@ -9,7 +9,7 @@ def test_phase_panel_selection_and_axis_navigation(monkeypatch):
     monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
     pytest.importorskip('PySide6')
     from PySide6.QtWidgets import QApplication
-    from recognition_lab.phase_panel import PhasePanel
+    from recognition_lab.diagnostics.phase_panel import PhasePanel
     app = QApplication.instance() or QApplication([])
     panel = PhasePanel(); panel.resize(800, 700)
     try:

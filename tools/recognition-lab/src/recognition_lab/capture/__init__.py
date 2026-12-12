@@ -1,0 +1,1 @@
+"""Recognition Lab capture package."""

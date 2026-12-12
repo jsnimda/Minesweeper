@@ -1,8 +1,8 @@
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
-from recognition_lab import ui
-from recognition_lab.preferences import DEFAULTS
+from recognition_lab.app import main_window as ui
+from recognition_lab.app.preferences import DEFAULTS
 
 
 def test_local_settings_defaults_persistence_and_no_native_access(monkeypatch, tmp_path):

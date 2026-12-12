@@ -2,9 +2,9 @@ import math
 
 import pytest
 
-from recognition_lab.rendering import DESKTOP_STYLE, RecognitionStyle, draw
-from recognition_lab.results import Detection, RecognitionResult
-from recognition_lab.viewport import physical_scale
+from recognition_lab.viewer.rendering import DESKTOP_STYLE, RecognitionStyle, draw
+from recognition_lab.recognition.results import Detection, RecognitionResult
+from recognition_lab.viewer.viewport import physical_scale
 
 
 @pytest.mark.parametrize(('logical', 'dpr', 'width'), [

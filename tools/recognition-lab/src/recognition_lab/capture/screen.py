@@ -4,7 +4,7 @@ import sys
 from time import perf_counter
 from PIL import Image
 from PySide6.QtGui import QGuiApplication, QImage
-from .results import DesktopMapping, validate_region
+from ..recognition.results import DesktopMapping, validate_region
 
 
 @dataclass

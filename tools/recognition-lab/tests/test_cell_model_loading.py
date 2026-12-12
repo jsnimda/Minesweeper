@@ -11,10 +11,10 @@ from cell_recognition.dataset.schema import label_contract
 from cell_recognition.models import create_model
 from cell_recognition.models.architecture import (BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
                                                    INDEPENDENT_ARCHITECTURE)
-from recognition_lab.pipeline import Pipeline
-from recognition_lab.recognition_state import RecognitionSelection
-from recognition_lab.results import Crop, Detection, GeometryResult, RecognitionResult
-from recognition_lab.ui import MainWindow
+from recognition_lab.recognition.pipeline import Pipeline
+from recognition_lab.recognition.state import RecognitionSelection
+from recognition_lab.recognition.results import Crop, Detection, GeometryResult, RecognitionResult
+from recognition_lab.app.main_window import MainWindow
 
 
 def save_checkpoint(path, architecture, extraction=None):
@@ -102,7 +102,7 @@ def test_device_selection_and_failed_device_preserves_model(tmp_path, monkeypatc
         if device == 'bad':
             raise RuntimeError('device unavailable')
         return 'cpu'
-    monkeypatch.setattr('recognition_lab.pipeline.device_for', resolve)
+    monkeypatch.setattr('recognition_lab.recognition.pipeline.device_for', resolve)
     pipeline = Pipeline()
     pipeline.load_cell(path, 'auto')
     previous = pipeline.cell, pipeline.cell_id, pipeline.cell_identity

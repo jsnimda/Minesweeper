@@ -4,9 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from recognition_lab.model_identity import fingerprint_before_load, identity_after_load
-from recognition_lab.pipeline import Pipeline, Settings
-from recognition_lab.session_log import SessionLog
+from recognition_lab.models.identity import fingerprint_before_load, identity_after_load
+from recognition_lab.recognition.pipeline import Pipeline, Settings
+from recognition_lab.diagnostics.session_log import SessionLog
 
 
 def test_log_capacity_order_and_clear():
@@ -48,7 +48,7 @@ def test_replacement_failure_and_completed_provenance_keep_identity(monkeypatch,
                 def numpy(self): return []
             return [SimpleNamespace(names={}, boxes=SimpleNamespace(xyxy=Array(), conf=Array(), cls=Array()), speed={})]
     monkeypatch.setitem(sys.modules, 'ultralytics', SimpleNamespace(YOLO=FakeYolo))
-    monkeypatch.setattr('recognition_lab.pipeline.device_for', lambda device: 'cpu')
+    monkeypatch.setattr('recognition_lab.recognition.pipeline.device_for', lambda device: 'cpu')
     pipeline = Pipeline(); pipeline.load_yolo(path)
     old_model, old_identity, old_id = pipeline.yolo, pipeline.yolo_identity, pipeline.yolo_id
     result = pipeline.detect(None, Settings())
@@ -67,6 +67,6 @@ def test_yolo_rejects_five_class_checkpoint(monkeypatch, tmp_path):
     path.write_bytes(b'checkpoint')
     names = dict(enumerate(['game_region', 'grid', 'mine_counter', 'reset_button', 'timer']))
     monkeypatch.setitem(sys.modules, 'ultralytics', SimpleNamespace(YOLO=lambda path: SimpleNamespace(names=names)))
-    monkeypatch.setattr('recognition_lab.pipeline.device_for', lambda device: 'cpu')
+    monkeypatch.setattr('recognition_lab.recognition.pipeline.device_for', lambda device: 'cpu')
     with pytest.raises(ValueError, match='class order'):
         Pipeline().load_yolo(path)

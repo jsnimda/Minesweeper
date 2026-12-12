@@ -138,7 +138,7 @@ def visible_pixel_grid(transform, image_size, viewport_size, dpr):
 
 def fit_region(bounds, viewport_size, dpr, padding=24.0):
     """Fit source bounds with logical-pixel padding and normal magnification limits."""
-    from .viewer_selection import valid_bounds
+    from .selection import valid_bounds
     region = valid_bounds(bounds)
     if region is None or not all(math.isfinite(v) and v > 0 for v in (*viewport_size, dpr)):
         return None

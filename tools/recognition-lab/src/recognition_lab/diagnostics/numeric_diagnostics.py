@@ -7,7 +7,7 @@ from PySide6.QtCore import QEvent, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QLabel, QScrollArea, QSizePolicy, QToolTip, QVBoxLayout, QWidget
 
-from .numeric_inspection import rgb_qimage
+from ..inspection.numeric_inspection import rgb_qimage
 
 
 @dataclass(frozen=True)

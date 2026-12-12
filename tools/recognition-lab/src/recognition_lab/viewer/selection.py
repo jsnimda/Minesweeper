@@ -1,7 +1,7 @@
 """Source-space selection and logical-pointer policies, independent of Qt."""
 import math
 
-from .observation_view import canvas_bounds
+from ..inspection.observation_view import canvas_bounds
 
 
 def valid_bounds(bounds):

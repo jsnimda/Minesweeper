@@ -1,5 +1,5 @@
 import pytest
-from recognition_lab.zoom_text import format_percent, parse_percent
+from recognition_lab.viewer.zoom_text import format_percent, parse_percent
 
 
 @pytest.mark.parametrize(('text', 'expected'), [('125.5%', 1.255), (' .5 ', .01), ('7000%', 64), ('100', 1)])

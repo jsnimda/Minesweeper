@@ -5,7 +5,7 @@ import math
 import numpy as np
 
 from cell_recognition.labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES
-from .cell_visualization import CELL_SIZE
+from ..viewer.cell_visualization import CELL_SIZE
 
 
 def hit_cell(board, mode, x, y):

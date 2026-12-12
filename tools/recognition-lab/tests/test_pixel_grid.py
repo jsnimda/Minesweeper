@@ -1,6 +1,6 @@
 import pytest
 
-from recognition_lab.viewport import ViewportTransform, visible_pixel_grid
+from recognition_lab.viewer.viewport import ViewportTransform, visible_pixel_grid
 
 
 def test_fractional_visible_region_and_boundaries():

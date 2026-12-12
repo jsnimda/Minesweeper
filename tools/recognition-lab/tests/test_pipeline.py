@@ -1,7 +1,7 @@
 from pathlib import Path
 import pytest
-from recognition_lab.pipeline import Pipeline, Settings
-from recognition_lab.results import RecognitionResult, GeometryResult, Crop
+from recognition_lab.recognition.pipeline import Pipeline, Settings
+from recognition_lab.recognition.results import RecognitionResult, GeometryResult, Crop
 
 
 def test_missing_models():
@@ -39,7 +39,7 @@ def test_compact_overlay_accepts_validated_edges():
     from types import SimpleNamespace
     import numpy as np
     import skia
-    from recognition_lab.rendering import draw
+    from recognition_lab.viewer.rendering import draw
     edges = np.array([12., 20., 28.])
     compact = SimpleNamespace(status='accepted', accepted=True, boundary_search=None,
                               candidate_geometry=SimpleNamespace(x_edges=edges, y_edges=edges))
@@ -53,7 +53,7 @@ def test_compact_overlay_uses_each_observation_source_transform():
     from types import SimpleNamespace
     from PIL import Image
     from grid_geometry.recognition.observation_planning import prepare_observations
-    from recognition_lab.rendering import draw
+    from recognition_lab.viewer.rendering import draw
 
     image = Image.new('RGB', (200, 200))
     first = prepare_observations(image, (-10, 20, 70, 100), scale=.5, tile_size=(40, 40)).tiles[0]
@@ -69,7 +69,7 @@ def test_compact_overlay_uses_each_observation_source_transform():
             self.rectangles.append((rect.left(), rect.top(), rect.right(), rect.bottom()))
             self.colors.append(paint.getColor())
 
-    from recognition_lab.observation_view import INITIAL_COLOR, RETRY_COLOR
+    from recognition_lab.inspection.observation_view import INITIAL_COLOR, RETRY_COLOR
     result = RecognitionResult(grids=[grid])
     canvas = Canvas()
     draw(canvas, result, {'tiles': True})

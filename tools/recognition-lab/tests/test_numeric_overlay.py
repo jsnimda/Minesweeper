@@ -5,11 +5,11 @@ import pytest
 import skia
 from PySide6.QtWidgets import QApplication
 
-from recognition_lab.rendering import (RecognitionStyle, current_numeric_labels, draw,
+from recognition_lab.viewer.rendering import (RecognitionStyle, current_numeric_labels, draw,
                                        numeric_label_position)
-from recognition_lab.results import Detection, NumericFailure, RecognitionResult
-from recognition_lab.ui import MainWindow
-from recognition_lab.viewport import ViewportTransform
+from recognition_lab.recognition.results import Detection, NumericFailure, RecognitionResult
+from recognition_lab.app.main_window import MainWindow
+from recognition_lab.viewer.viewport import ViewportTransform
 from test_numeric_lifecycle import make_window, value
 
 
@@ -108,7 +108,7 @@ def test_detection_layer_and_numeric_layer_are_independent():
 
 
 def test_numeric_controls_are_independent_and_default_on(monkeypatch, tmp_path):
-    monkeypatch.setattr('recognition_lab.ui.PROJECT_ROOT', tmp_path)
+    monkeypatch.setattr('recognition_lab.app.main_window.PROJECT_ROOT', tmp_path)
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(MainWindow, 'restore_workspace', lambda self: None, raising=False)
     window = MainWindow()

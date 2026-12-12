@@ -1,9 +1,9 @@
 """Immutable stage provenance, validation and pending-settings comparison."""
 from dataclasses import dataclass
 import math
-from .model_configuration import checkpoint_path
+from ..models.configuration import checkpoint_path
 
-from .paths import PROJECT_ROOT
+from ..paths import PROJECT_ROOT
 
 
 @dataclass(frozen=True)

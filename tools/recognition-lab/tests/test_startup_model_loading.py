@@ -2,8 +2,8 @@ import pytest
 from PySide6.QtCore import QEventLoop, QSettings, QTimer
 from PySide6.QtWidgets import QApplication, QDialog
 
-from recognition_lab import ui
-from recognition_lab.preferences import DEFAULTS, PreferencesDialog
+from recognition_lab.app import main_window as ui
+from recognition_lab.app.preferences import DEFAULTS, PreferencesDialog
 
 
 @pytest.fixture

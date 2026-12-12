@@ -2,11 +2,11 @@ import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from recognition_lab import ui
-from recognition_lab.model_profiles import ModelProfiles
-from recognition_lab.model_identity import ModelIdentity, fingerprint_before_load
-from recognition_lab.model_configuration import load_configured
-from recognition_lab.results import Detection, RecognitionResult
+from recognition_lab.app import main_window as ui
+from recognition_lab.models.profiles import ModelProfiles
+from recognition_lab.models.identity import ModelIdentity, fingerprint_before_load
+from recognition_lab.models.configuration import load_configured
+from recognition_lab.recognition.results import Detection, RecognitionResult
 
 
 @pytest.fixture
@@ -202,8 +202,8 @@ def test_switch_preserves_loaded_identity_and_reuses_checkpoint(window, monkeypa
 
 
 def test_profile_path_change_clears_only_its_preparation_failure(window, monkeypatch):
-    from recognition_lab.model_configuration import PreparationFailure
-    from recognition_lab.model_preparation import preparation_key, preparation_request_key
+    from recognition_lab.models.configuration import PreparationFailure
+    from recognition_lab.models.preparation import preparation_key, preparation_request_key
 
     window.device.setCurrentText('cpu')
     window.yolo_path.setText('models/first.pt')

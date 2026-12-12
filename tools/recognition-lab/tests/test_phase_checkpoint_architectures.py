@@ -7,9 +7,9 @@ import torch
 from grid_geometry.models.factory import architecture_spec, create_model
 from grid_geometry.models.unet import BASELINE_MODEL_ID, phase_predictions
 from grid_geometry.representation import REPRESENTATION_ID
-from recognition_lab.pipeline import Pipeline, Settings
-from recognition_lab.provenance import stage_mismatches
-from recognition_lab.results import Detection, RecognitionResult
+from recognition_lab.recognition.pipeline import Pipeline, Settings
+from recognition_lab.recognition.provenance import stage_mismatches
+from recognition_lab.recognition.results import Detection, RecognitionResult
 
 
 def save_checkpoint(path, architecture, *, distance=3):

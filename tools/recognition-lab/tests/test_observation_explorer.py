@@ -9,12 +9,12 @@ from grid_geometry.recognition.boundary_planning import BoundaryTilePlan
 from grid_geometry.recognition.boundary_recognition import BoundaryAdaptiveResult
 from grid_geometry.recognition.boundary_search import BoundarySearchChain, BoundarySearchObservation, BoundarySearchResult
 from grid_geometry.recognition.observation_planning import prepare_observations, known_rectangle
-from recognition_lab.explorer import explorer_items
-from recognition_lab.inspector import inspector_sections
-from recognition_lab.observation_view import canvas_bounds, mask_image
-from recognition_lab.recognition_state import RecognitionSelection
-from recognition_lab.results import Crop, Detection, GeometryResult, RecognitionResult
-from recognition_lab.viewer_selection import selection_region
+from recognition_lab.inspection.explorer import explorer_items
+from recognition_lab.inspection.inspector import inspector_sections
+from recognition_lab.inspection.observation_view import canvas_bounds, mask_image
+from recognition_lab.recognition.state import RecognitionSelection
+from recognition_lab.recognition.results import Crop, Detection, GeometryResult, RecognitionResult
+from recognition_lab.viewer.selection import selection_region
 
 
 def example():

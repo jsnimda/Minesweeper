@@ -1,11 +1,11 @@
 """Exercise worker delivery guards without starting a thread or Qt application."""
 from types import SimpleNamespace
 
-from recognition_lab.pipeline import Settings
-from recognition_lab.provenance import DetectionProvenance, GeometryProvenance, stage_mismatches
-from recognition_lab.recognition_state import RecognitionSelection
-from recognition_lab.results import Crop, Detection, GeometryResult, RecognitionResult
-from recognition_lab.ui import MainWindow, Worker
+from recognition_lab.recognition.pipeline import Settings
+from recognition_lab.recognition.provenance import DetectionProvenance, GeometryProvenance, stage_mismatches
+from recognition_lab.recognition.state import RecognitionSelection
+from recognition_lab.recognition.results import Crop, Detection, GeometryResult, RecognitionResult
+from recognition_lab.app.main_window import MainWindow, Worker
 
 
 class SignalSpy:
@@ -31,7 +31,7 @@ def test_failed_worker_does_not_replace_snapshot(monkeypatch):
     state.replace(previous); selected = state.snapshot.roots[0].id; state.select(selected)
     before = state.snapshot
     warnings = []
-    monkeypatch.setattr('recognition_lab.ui.QMessageBox',
+    monkeypatch.setattr('recognition_lab.app.main_window.QMessageBox',
                         SimpleNamespace(warning=lambda parent, title, error: warnings.append(error)))
     window = SimpleNamespace(generation=4, operation=(1, 'recognition', True, lambda result: state.replace(result)),
                              log_event=lambda *args: None)
@@ -65,7 +65,7 @@ def test_obsolete_worker_success_does_not_replace_current_snapshot():
 
 def test_obsolete_failure_and_wrong_job_do_not_disturb_current_operation(monkeypatch):
     warnings = []; logs = []; delivered = []
-    monkeypatch.setattr('recognition_lab.ui.QMessageBox', SimpleNamespace(warning=lambda *args: warnings.append(args)))
+    monkeypatch.setattr('recognition_lab.app.main_window.QMessageBox', SimpleNamespace(warning=lambda *args: warnings.append(args)))
     window = SimpleNamespace(generation=5, operation=(2, 'recognition', True, delivered.append),
                              log_event=lambda *args: logs.append(args))
     MainWindow.worker_failed(window, 'failure', 'details', 4, 2)
@@ -93,7 +93,7 @@ def test_finished_only_clears_own_worker():
 
 def test_close_during_worker_is_deferred(monkeypatch):
     messages = []; event = SimpleNamespace(ignore=lambda: messages.append('ignored'))
-    monkeypatch.setattr('recognition_lab.ui.QMessageBox', SimpleNamespace(information=lambda *args: messages.append('notice')))
+    monkeypatch.setattr('recognition_lab.app.main_window.QMessageBox', SimpleNamespace(information=lambda *args: messages.append('notice')))
     MainWindow.closeEvent(SimpleNamespace(capture_in_progress=False, worker=object()), event)
     assert messages == ['notice', 'ignored']
 

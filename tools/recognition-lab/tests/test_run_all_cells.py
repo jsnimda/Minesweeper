@@ -4,10 +4,10 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from recognition_lab.pipeline import Pipeline, Settings
-from recognition_lab.recognition_state import RecognitionSelection
-from recognition_lab.results import CellRecognition, CompleteRecognition, Crop, Detection, GeometryResult, RecognitionResult
-from recognition_lab.ui import MainWindow
+from recognition_lab.recognition.pipeline import Pipeline, Settings
+from recognition_lab.recognition.state import RecognitionSelection
+from recognition_lab.recognition.results import CellRecognition, CompleteRecognition, Crop, Detection, GeometryResult, RecognitionResult
+from recognition_lab.app.main_window import MainWindow
 
 
 def grid(index, accepted):
@@ -45,7 +45,7 @@ def setup_pipeline(accepted, *, cell=True):
 def test_run_all_stage_order_and_grid_choice(monkeypatch, accepted, has_cell, status, chosen):
     pipeline, calls, detected, result = setup_pipeline(accepted, cell=has_cell)
     ticks = iter([10., 12.5])
-    monkeypatch.setattr('recognition_lab.pipeline.perf_counter', lambda: next(ticks))
+    monkeypatch.setattr('recognition_lab.recognition.pipeline.perf_counter', lambda: next(ticks))
     image, settings = object(), Settings(device='cpu')
     outcome = pipeline.run_all(image, settings, pipeline.model_ids())
     assert outcome.result is result and outcome.cell_status == status
@@ -68,7 +68,7 @@ def test_detection_order_not_geometry_list_order():
 def test_cell_failure_returns_upstream_and_inclusive_timing(monkeypatch):
     pipeline, _, _, result = setup_pipeline([True])
     ticks = iter([1., 4.])
-    monkeypatch.setattr('recognition_lab.pipeline.perf_counter', lambda: next(ticks))
+    monkeypatch.setattr('recognition_lab.recognition.pipeline.perf_counter', lambda: next(ticks))
     def fail(*args): raise RuntimeError('cell failed')
     pipeline.recognize_cells = fail
     outcome = pipeline.run_all(object(), Settings(), pipeline.model_ids())
@@ -203,7 +203,7 @@ def test_run_all_action_enabled_without_cell_model():
 def test_run_all_uses_single_guarded_worker_and_clears_old_cells(monkeypatch):
     pipeline, calls, _, result = setup_pipeline([True], cell=False)
     image = object(); pending, invalidated = [], []
-    monkeypatch.setattr('recognition_lab.ui.device_for', lambda value: 'cpu')
+    monkeypatch.setattr('recognition_lab.app.main_window.device_for', lambda value: 'cpu')
     window = SimpleNamespace(worker=None, frame=SimpleNamespace(image=image), pipeline=pipeline,
         result=None, settings=lambda: Settings(device='cpu'), invalidate_cells=lambda: invalidated.append(True),
         start_worker=lambda fn, done, **kwargs: pending.append((fn, done, kwargs)),

@@ -10,8 +10,8 @@ from PIL import Image
 from .results import (CellRecognition, CompleteRecognition, Crop, Detection, GeometryResult, RecognitionResult,
                       NumericRecognition, NumericAttemptPerformance, RunPerformance, StagePerformance)
 from .provenance import DetectionProvenance, GeometryProvenance, require_settings
-from .devices import device_for
-from .model_identity import fingerprint_before_load, identity_after_load
+from ..devices import device_for
+from ..models.identity import fingerprint_before_load, identity_after_load
 
 _MODEL_IDS = count(1)
 

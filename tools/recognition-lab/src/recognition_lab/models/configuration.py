@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
 
-from .model_identity import fingerprint_before_load
+from .identity import fingerprint_before_load
 
 MODEL_KEYS = ('yolo', 'phase', 'cell', 'numeric')
 
@@ -123,7 +123,7 @@ def load_configured(pipeline, configurations, progress, *, settings=None, warm_u
             else:
                 signature = None
                 try:
-                    from .model_preparation import preparation_key, preparation_request_key, warm_model, still_on_device
+                    from .preparation import preparation_key, preparation_request_key, warm_model, still_on_device
                     signature = preparation_key(pipeline, key, settings)
                     if pipeline._prepared_models.get(key) == signature and still_on_device(pipeline, key, settings):
                         preparation = 'reused'

@@ -10,10 +10,10 @@ from grid_geometry.recognition import boundary_recognition
 from grid_geometry.recognition.adaptive_search import SearchResult
 from grid_geometry.recognition.boundary_recognition import BoundaryAdaptiveResult
 from grid_geometry.recognition.predictor import ModelPredictor
-from recognition_lab.pipeline import Pipeline, Settings
-from recognition_lab.results import Detection, RecognitionResult
-from recognition_lab.recognition_state import ResultSnapshot
-from recognition_lab.inspector import inspector_sections
+from recognition_lab.recognition.pipeline import Pipeline, Settings
+from recognition_lab.recognition.results import Detection, RecognitionResult
+from recognition_lab.recognition.state import ResultSnapshot
+from recognition_lab.inspection.inspector import inspector_sections
 
 
 class Model(torch.nn.Module):

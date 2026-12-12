@@ -3,9 +3,9 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from recognition_lab.pipeline import Pipeline, Settings
-from recognition_lab.results import Detection, RecognitionResult, NumericFailure
-from recognition_lab.ui import MainWindow
+from recognition_lab.recognition.pipeline import Pipeline, Settings
+from recognition_lab.recognition.results import Detection, RecognitionResult, NumericFailure
+from recognition_lab.app.main_window import MainWindow
 from test_run_all_cells import setup_pipeline, ui_window
 
 

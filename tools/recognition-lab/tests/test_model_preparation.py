@@ -1,10 +1,10 @@
 from pathlib import Path
 from types import SimpleNamespace
 
-from recognition_lab.model_configuration import load_configured
-from recognition_lab.model_identity import ModelIdentity, fingerprint_before_load
-from recognition_lab.pipeline import Pipeline, Settings
-from recognition_lab.preferences import DEFAULTS, PreferencesDialog
+from recognition_lab.models.configuration import load_configured
+from recognition_lab.models.identity import ModelIdentity, fingerprint_before_load
+from recognition_lab.recognition.pipeline import Pipeline, Settings
+from recognition_lab.app.preferences import DEFAULTS, PreferencesDialog
 
 
 def test_preparation_preference_default_and_restore(qt_app=None):
@@ -19,7 +19,7 @@ def test_preparation_preference_default_and_restore(qt_app=None):
 
 
 def test_reuse_invalidation_and_failure_isolation(tmp_path, monkeypatch):
-    from recognition_lab import model_preparation
+    from recognition_lab.models import preparation as model_preparation
     pipeline = Pipeline()
     paths = []
     for key in ('yolo', 'phase', 'cell', 'numeric'):
@@ -66,7 +66,7 @@ def test_reuse_invalidation_and_failure_isolation(tmp_path, monkeypatch):
 def test_warm_model_workloads_and_inference_mode(monkeypatch):
     import numpy as np
     import torch
-    from recognition_lab import model_preparation as prep
+    from recognition_lab.models import preparation as prep
     from grid_geometry.recognition import predictor as geometry_predictor
     from cell_recognition import inference as cell_inference
     from numeric_recognition import inference as numeric_inference
@@ -127,7 +127,7 @@ def test_warm_model_workloads_and_inference_mode(monkeypatch):
 def test_synchronization_dispatch_and_failure(monkeypatch):
     import pytest
     import torch
-    from recognition_lab import model_preparation as prep
+    from recognition_lab.models import preparation as prep
     calls = []
     monkeypatch.setattr(torch.cuda, 'synchronize', lambda: calls.append('cuda'))
     monkeypatch.setattr(torch.mps, 'synchronize', lambda: calls.append('mps'))
@@ -141,7 +141,7 @@ def test_synchronization_dispatch_and_failure(monkeypatch):
 def test_geometry_device_recovery_and_unavailability(monkeypatch):
     import pytest
     import torch
-    from recognition_lab import model_preparation as prep
+    from recognition_lab.models import preparation as prep
     class Net(torch.nn.Module):
         def __init__(self, recovery_fails):
             super().__init__()
@@ -165,7 +165,7 @@ def test_geometry_device_recovery_and_unavailability(monkeypatch):
 def test_actual_device_mismatch_does_not_prepare(monkeypatch):
     import pytest
     import torch
-    from recognition_lab import model_preparation as prep
+    from recognition_lab.models import preparation as prep
     pipeline = Pipeline()
     pipeline.yolo = SimpleNamespace(model=torch.nn.Linear(1, 1),
                                     predictor=SimpleNamespace(model=SimpleNamespace(device='mps')),
@@ -176,7 +176,8 @@ def test_actual_device_mismatch_does_not_prepare(monkeypatch):
 
 def test_bulk_availability_change_invalidation_and_status(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication
-    from recognition_lab import ui, model_preparation as prep
+    from recognition_lab.app import main_window as ui
+    from recognition_lab.models import preparation as prep
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path)
     path = tmp_path / 'phase.pt'
@@ -215,7 +216,8 @@ def test_bulk_availability_change_invalidation_and_status(tmp_path, monkeypatch)
 
 def test_failed_warm_preserves_unchanged_results_and_panel_status(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication
-    from recognition_lab import ui, model_preparation as prep
+    from recognition_lab.app import main_window as ui
+    from recognition_lab.models import preparation as prep
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path)
     path = tmp_path / 'yolo.pt'; path.write_bytes(b'checkpoint')
@@ -250,7 +252,8 @@ def test_failed_warm_preserves_unchanged_results_and_panel_status(tmp_path, monk
 
 def test_individual_loading_warm_preference(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication
-    from recognition_lab import ui, model_preparation as prep
+    from recognition_lab.app import main_window as ui
+    from recognition_lab.models import preparation as prep
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path)
     path = tmp_path / 'yolo.pt'; path.write_bytes(b'checkpoint')
@@ -283,7 +286,7 @@ def test_individual_loading_warm_preference(tmp_path, monkeypatch):
 
 def test_warm_sync_failure_does_not_mark_prepared(tmp_path, monkeypatch):
     import torch
-    from recognition_lab import model_preparation as prep
+    from recognition_lab.models import preparation as prep
     path = tmp_path / 'yolo'; path.write_bytes(b'checkpoint')
     pipeline = Pipeline()
     digest, _, status = fingerprint_before_load(path)
@@ -302,7 +305,7 @@ def test_warm_sync_failure_does_not_mark_prepared(tmp_path, monkeypatch):
 
 
 def test_preparation_summary_counts():
-    from recognition_lab.model_configuration import PreparationOutcome, summary
+    from recognition_lab.models.configuration import PreparationOutcome, summary
     def outcome(load, preparation, available=True):
         return PreparationOutcome('yolo', load, preparation, available, False)
     assert '2 prepared model(s) reused' in summary([outcome('reused', 'reused')] * 2)
@@ -316,7 +319,7 @@ def test_cell_workload_real_board_extraction(monkeypatch):
     from cell_recognition import inference
     from cell_recognition.models.architecture import INDEPENDENT_ARCHITECTURE
     from cell_recognition.labels import VISIBLE_CLASSES
-    from recognition_lab.model_preparation import warm_model
+    from recognition_lab.models.preparation import warm_model
     class CellNet(torch.nn.Module):
         def __init__(self):
             super().__init__()
@@ -341,7 +344,7 @@ def test_cell_workload_real_board_extraction(monkeypatch):
 def test_detection_failed_rebuild_restores_previous_predictor(monkeypatch):
     import pytest
     import torch
-    from recognition_lab.model_preparation import warm_model
+    from recognition_lab.models.preparation import warm_model
     old = object()
     class Detector:
         model = torch.nn.Linear(1, 1)
@@ -357,7 +360,7 @@ def test_detection_failed_rebuild_restores_previous_predictor(monkeypatch):
 
 def test_warm_preference_persistence_and_cancel(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication
-    from recognition_lab import ui
+    from recognition_lab.app import main_window as ui
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path)
     window = ui.MainWindow()
@@ -388,7 +391,8 @@ def test_warm_preference_persistence_and_cancel(tmp_path, monkeypatch):
 
 def test_device_resolution_failure_retained_until_relevant_settings_change(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication
-    from recognition_lab import ui, model_preparation as prep
+    from recognition_lab.app import main_window as ui
+    from recognition_lab.models import preparation as prep
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path)
     path = tmp_path / 'yolo.pt'; path.write_bytes(b'checkpoint')

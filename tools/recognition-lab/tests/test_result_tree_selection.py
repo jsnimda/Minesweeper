@@ -1,11 +1,11 @@
 from types import SimpleNamespace
 
-from recognition_lab.recognition_state import RecognitionSelection
-from recognition_lab.results import Crop, Detection, GeometryResult, RecognitionResult
+from recognition_lab.recognition.state import RecognitionSelection
+from recognition_lab.recognition.results import Crop, Detection, GeometryResult, RecognitionResult
 
 
 def test_result_tree_updates_the_authoritative_selection():
-    from recognition_lab.ui import MainWindow
+    from recognition_lab.app.main_window import MainWindow
 
     compact = SimpleNamespace(
         status="rejected",

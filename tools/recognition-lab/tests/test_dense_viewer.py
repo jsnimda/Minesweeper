@@ -5,8 +5,8 @@ import numpy as np
 from PIL import Image
 import pytest
 
-from recognition_lab.dense_inspection import CHANNEL_MODES, OVERVIEW_MODE, DenseRequest, predict_dense
-from recognition_lab.viewport import ViewportTransform
+from recognition_lab.inspection.dense_inspection import CHANNEL_MODES, OVERVIEW_MODE, DenseRequest, predict_dense
+from recognition_lab.viewer.viewport import ViewportTransform
 from test_dense_inspection import fixture
 
 
@@ -46,7 +46,7 @@ class Canvas:
 
 
 def test_dense_view_modes_and_pixel_inspection():
-    from recognition_lab.ui import MainWindow
+    from recognition_lab.app.main_window import MainWindow
     state, pipeline, groups, _, _ = fixture()
     state.dense_prediction = predict_dense(pipeline, DenseRequest.capture(state, pipeline))
     canvas = Canvas()
@@ -77,7 +77,7 @@ def test_dense_view_modes_and_pixel_inspection():
 
 @pytest.mark.parametrize('obsolete', [None, 'selection', 'away_back', 'snapshot', 'model'])
 def test_dense_worker_publication_is_explicit_and_guarded(obsolete):
-    from recognition_lab.ui import MainWindow
+    from recognition_lab.app.main_window import MainWindow
     state, pipeline, groups, _, _ = fixture()
     pending = []; logs = []
     window = SimpleNamespace(recognition=state, pipeline=pipeline, worker=None, capture_in_progress=False,

@@ -5,9 +5,9 @@ import math
 
 import skia
 
-from .viewer_selection import bracket_dimensions, valid_bounds
-from .observation_view import canvas_bounds, INITIAL_COLOR, RETRY_COLOR
-from .results import NumericFailure
+from .selection import bracket_dimensions, valid_bounds
+from ..inspection.observation_view import canvas_bounds, INITIAL_COLOR, RETRY_COLOR
+from ..recognition.results import NumericFailure
 
 DETECTION_COLORS = {'game_region': 0xffe75c32, 'game_content': 0xff21a878, 'grid': 0xff1683c7, 'mine counter': 0xffb84669, 'timer': 0xff8a5abd, 'reset button': 0xffad6200}
 

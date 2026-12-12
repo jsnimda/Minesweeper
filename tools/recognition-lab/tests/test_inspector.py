@@ -1,6 +1,6 @@
-from recognition_lab.inspector import inspector_sections, property_report
-from recognition_lab.recognition_state import RecognitionSelection, ResultId
-from recognition_lab.results import Crop, Detection, GeometryResult, RecognitionResult
+from recognition_lab.inspection.inspector import inspector_sections, property_report
+from recognition_lab.recognition.state import RecognitionSelection, ResultId
+from recognition_lab.recognition.results import Crop, Detection, GeometryResult, RecognitionResult
 
 
 def values(sections):

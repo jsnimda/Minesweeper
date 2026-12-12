@@ -7,8 +7,8 @@ from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QCursor, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QWidget
 
-from .inspection import inspect_pixel
-from .viewer_selection import is_drag
+from .pixel_inspection import inspect_pixel
+from .selection import is_drag
 from .minimap import Minimap, centered_transform
 from .viewport import (ViewportTransform, WHEEL_STEP_FACTOR, clamp_magnification,
                        logical_scale, physical_scale, reanchor_viewport,

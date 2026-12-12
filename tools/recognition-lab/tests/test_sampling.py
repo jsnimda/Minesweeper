@@ -3,8 +3,8 @@ import pytest
 import skia
 from PIL import Image
 
-from recognition_lab.inspection import inspect_pixel
-from recognition_lab.viewer import image_sampling
+from recognition_lab.viewer.pixel_inspection import inspect_pixel
+from recognition_lab.viewer.image_viewer import image_sampling
 
 
 def test_sampling_modes_render_without_changing_source():

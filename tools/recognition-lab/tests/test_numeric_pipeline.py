@@ -4,8 +4,8 @@ import pytest
 import torch
 from PIL import Image
 
-from recognition_lab.pipeline import Pipeline
-from recognition_lab.results import Detection, RecognitionResult
+from recognition_lab.recognition.pipeline import Pipeline
+from recognition_lab.recognition.results import Detection, RecognitionResult
 
 
 class Model(torch.nn.Module):

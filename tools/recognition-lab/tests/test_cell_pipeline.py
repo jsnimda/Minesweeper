@@ -9,11 +9,11 @@ from cell_recognition.checkpoints import LoadedModel, TORCH_EXTRACTOR
 from cell_recognition.models import ModelSpec, create_model
 from cell_recognition.models.architecture import (ADAPTIVE_SURFACE_FILM_ARCHITECTURE, BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
                                                   INDEPENDENT_ARCHITECTURE)
-from recognition_lab.pipeline import Pipeline
-from recognition_lab.provenance import DetectionProvenance, GeometryProvenance
-from recognition_lab.recognition_state import RecognitionSelection
-from recognition_lab.results import Crop, Detection, GeometryResult, RecognitionResult
-from recognition_lab.ui import MainWindow
+from recognition_lab.recognition.pipeline import Pipeline
+from recognition_lab.recognition.provenance import DetectionProvenance, GeometryProvenance
+from recognition_lab.recognition.state import RecognitionSelection
+from recognition_lab.recognition.results import Crop, Detection, GeometryResult, RecognitionResult
+from recognition_lab.app.main_window import MainWindow
 
 
 def fixture(accepted=True):
@@ -158,7 +158,7 @@ def test_async_result_ignored_if_grid_changes_and_failure_clears(monkeypatch):
     selection.select(selection.snapshot.roots[0].id)
     MainWindow.run_cells(window)
     warnings = []
-    monkeypatch.setattr('recognition_lab.ui.QMessageBox', SimpleNamespace(warning=lambda *args: warnings.append(args)))
+    monkeypatch.setattr('recognition_lab.app.main_window.QMessageBox', SimpleNamespace(warning=lambda *args: warnings.append(args)))
     window.generation = 1; window.operation = (1, 'cell recognition', True, pending[-1][1])
     window.log_event = lambda *args: None
     MainWindow.worker_failed(window, 'failure', 'details', 1, 1)

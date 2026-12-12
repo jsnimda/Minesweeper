@@ -6,9 +6,9 @@ from PIL import Image
 from PySide6.QtWidgets import QApplication
 from numeric_recognition.labels import CHARACTERS, CTC_BLANK_INDEX, NUM_CLASSES
 
-from recognition_lab.numeric_diagnostics import FrameCanvas, NumericDiagnostics, frame_diagnostics
-from recognition_lab.results import NumericFailure
-from recognition_lab.ui import MainWindow
+from recognition_lab.diagnostics.numeric_diagnostics import FrameCanvas, NumericDiagnostics, frame_diagnostics
+from recognition_lab.recognition.results import NumericFailure
+from recognition_lab.app.main_window import MainWindow
 from test_numeric_lifecycle import make_window, value
 
 

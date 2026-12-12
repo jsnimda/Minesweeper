@@ -6,12 +6,12 @@ import sys
 import numpy as np
 import pytest
 
-from recognition_lab.pipeline import Pipeline, Settings
-from recognition_lab.provenance import (DetectionProvenance, GeometryProvenance, validation_errors,
+from recognition_lab.recognition.pipeline import Pipeline, Settings
+from recognition_lab.recognition.provenance import (DetectionProvenance, GeometryProvenance, validation_errors,
                                         stage_mismatches, stage_summary)
-from recognition_lab.results import Crop, Detection, GeometryResult, RecognitionResult
-from recognition_lab.recognition_state import ResultSnapshot
-from recognition_lab.inspector import inspector_sections
+from recognition_lab.recognition.results import Crop, Detection, GeometryResult, RecognitionResult
+from recognition_lab.recognition.state import ResultSnapshot
+from recognition_lab.inspection.inspector import inspector_sections
 
 
 def detection_provenance(path='/models/yolo.pt', model_id=1):
@@ -79,7 +79,7 @@ class FakePhase:
 
 
 def test_pipeline_capture_and_geometry_lifecycle(monkeypatch):
-    monkeypatch.setattr('recognition_lab.pipeline.device_for', lambda name: 'cpu')
+    monkeypatch.setattr('recognition_lab.recognition.pipeline.device_for', lambda name: 'cpu')
     pipeline = Pipeline(); pipeline.yolo = FakeDetector(); pipeline.yolo_path = Path('/models/yolo.pt'); pipeline.yolo_id = 7
     pipeline.phase = FakePhase(); pipeline.phase_path = Path('/models/phase.pt'); pipeline.phase_id = 8
     detection = pipeline.detect(None, Settings())
@@ -131,7 +131,7 @@ def test_inspector_provenance():
 
 
 def test_failed_or_invalid_inference_preserves_previous_result(monkeypatch):
-    monkeypatch.setattr('recognition_lab.pipeline.device_for', lambda name: 'cpu')
+    monkeypatch.setattr('recognition_lab.recognition.pipeline.device_for', lambda name: 'cpu')
     class FailedDetector:
         def predict(self, **kwargs): raise RuntimeError('inference failed')
     pipeline = Pipeline(); pipeline.yolo = FailedDetector()
@@ -154,7 +154,7 @@ def test_compact_settings_are_recorded_without_legacy_selectors():
 
 
 def test_relative_checkpoint_comparison_uses_project_root(monkeypatch, tmp_path):
-    from recognition_lab import provenance as provenance_module
+    from recognition_lab.recognition import provenance as provenance_module
     project = tmp_path / 'project'
     elsewhere = tmp_path / 'elsewhere'
     project.mkdir(); elsewhere.mkdir()

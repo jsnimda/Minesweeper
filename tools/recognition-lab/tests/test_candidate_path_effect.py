@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 import skia
 
-from recognition_lab.rendering import RecognitionStyle, draw
-from recognition_lab.results import Crop, GeometryResult, RecognitionResult
+from recognition_lab.viewer.rendering import RecognitionStyle, draw
+from recognition_lab.recognition.results import Crop, GeometryResult, RecognitionResult
 
 
 def geometry(accepted, offset=0):

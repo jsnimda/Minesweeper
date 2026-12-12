@@ -5,7 +5,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QPushButton,
                                QTextEdit, QToolTip, QVBoxLayout, QWidget)
 
-from .phase_inspection import (available_scopes, build_diagnostic, lattice_preview,
+from ..inspection.phase_inspection import (available_scopes, build_diagnostic, lattice_preview,
                                observation_series, stored_frequency)
 
 

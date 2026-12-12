@@ -7,11 +7,11 @@ from PIL import Image
 from numeric_recognition.checkpoints import label_contract, preprocessing_contract
 from numeric_recognition.config import TrainingConfig
 from numeric_recognition.models import NUMERIC_CTC_ARCHITECTURE, NumericCTCNet
-from recognition_lab.pipeline import Pipeline
-from recognition_lab.provenance import DetectionProvenance
-from recognition_lab.recognition_state import RecognitionSelection
-from recognition_lab.results import Detection, RecognitionResult
-from recognition_lab.ui import MainWindow
+from recognition_lab.recognition.pipeline import Pipeline
+from recognition_lab.recognition.provenance import DetectionProvenance
+from recognition_lab.recognition.state import RecognitionSelection
+from recognition_lab.recognition.results import Detection, RecognitionResult
+from recognition_lab.app.main_window import MainWindow
 
 
 def checkpoint(path):

@@ -1,8 +1,8 @@
 from types import SimpleNamespace
 
-from recognition_lab.explorer import explorer_items
-from recognition_lab.recognition_state import RecognitionSelection
-from recognition_lab.results import Crop, Detection, GeometryResult, RecognitionResult
+from recognition_lab.inspection.explorer import explorer_items
+from recognition_lab.recognition.state import RecognitionSelection
+from recognition_lab.recognition.results import Crop, Detection, GeometryResult, RecognitionResult
 
 
 def detection(name, confidence=.875):
@@ -103,7 +103,7 @@ def test_non_grid_and_orphan_selection():
 
 
 def test_renderer_displays_all_geometry_including_unassociated():
-    from recognition_lab.rendering import draw
+    from recognition_lab.viewer.rendering import draw
 
     class Canvas:
         def __init__(self): self.rectangles = []

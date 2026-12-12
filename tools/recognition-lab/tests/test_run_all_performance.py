@@ -4,9 +4,9 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from recognition_lab.performance_report import performance_report
-from recognition_lab.pipeline import Settings
-from recognition_lab.ui import MainWindow
+from recognition_lab.diagnostics.performance_report import performance_report
+from recognition_lab.recognition.pipeline import Settings
+from recognition_lab.app.main_window import MainWindow
 from test_run_all_cells import setup_pipeline, ui_window
 from test_run_all_numeric import configure
 
@@ -14,7 +14,7 @@ from test_run_all_numeric import configure
 @pytest.fixture
 def clock(monkeypatch):
     ticks = count(0, 1_000_000)
-    monkeypatch.setattr('recognition_lab.pipeline.perf_counter_ns', lambda: next(ticks))
+    monkeypatch.setattr('recognition_lab.recognition.pipeline.perf_counter_ns', lambda: next(ticks))
 
 
 def test_complete_run_has_operation_scoped_stage_and_numeric_timings(clock):

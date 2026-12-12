@@ -1,7 +1,7 @@
 """Presentation data and viewer selection policy for recognition results."""
 from dataclasses import dataclass
 
-from .recognition_state import ResultId
+from ..recognition.state import ResultId
 
 
 @dataclass(frozen=True)

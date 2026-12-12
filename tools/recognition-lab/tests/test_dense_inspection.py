@@ -6,13 +6,13 @@ import numpy as np
 import pytest
 import torch
 
-from recognition_lab.dense_inspection import (
+from recognition_lab.inspection.dense_inspection import (
     CHANNEL_NAMES, DenseRequest, channel_image, prediction_overview,
     overview_size, predict_dense, unavailable_reason,
 )
-from recognition_lab.recognition_state import RecognitionSelection
-from recognition_lab.provenance import GeometryProvenance
-from recognition_lab.model_identity import ModelIdentity
+from recognition_lab.recognition.state import RecognitionSelection
+from recognition_lab.recognition.provenance import GeometryProvenance
+from recognition_lab.models.identity import ModelIdentity
 from test_observation_explorer import example, nodes
 
 

@@ -1,7 +1,7 @@
 import pytest
 
-from recognition_lab.minimap import thumbnail_transform, visible_region, centered_transform, minimap_size
-from recognition_lab.viewport import ViewportTransform
+from recognition_lab.viewer.minimap import thumbnail_transform, visible_region, centered_transform, minimap_size
+from recognition_lab.viewer.viewport import ViewportTransform
 
 
 def test_thumbnail_letterbox_and_round_trip():

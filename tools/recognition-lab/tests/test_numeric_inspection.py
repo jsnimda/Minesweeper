@@ -4,10 +4,10 @@ import pytest
 from PIL import Image
 from PySide6.QtWidgets import QApplication
 
-from recognition_lab.numeric_inspection import NumericPreviews, numeric_section, rgb_qimage
-from recognition_lab.recognition_state import RecognitionSelection
-from recognition_lab.results import Crop, Detection, NumericRecognition, RecognitionResult
-from recognition_lab.ui import MainWindow
+from recognition_lab.inspection.numeric_inspection import NumericPreviews, numeric_section, rgb_qimage
+from recognition_lab.recognition.state import RecognitionSelection
+from recognition_lab.recognition.results import Crop, Detection, NumericRecognition, RecognitionResult
+from recognition_lab.app.main_window import MainWindow
 
 
 @pytest.fixture(scope='module')

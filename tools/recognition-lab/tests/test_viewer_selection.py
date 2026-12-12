@@ -4,11 +4,11 @@ import math
 import numpy as np
 import pytest
 
-from recognition_lab.results import Crop, Detection, GeometryResult, RecognitionResult
-from recognition_lab.recognition_state import RecognitionSelection
-from recognition_lab.viewer_selection import (bracket_dimensions, hit_detection, image_point,
+from recognition_lab.recognition.results import Crop, Detection, GeometryResult, RecognitionResult
+from recognition_lab.recognition.state import RecognitionSelection
+from recognition_lab.viewer.selection import (bracket_dimensions, hit_detection, image_point,
                                                 is_drag, selection_region)
-from recognition_lab.viewport import ViewportTransform, fit_region, physical_scale, MAX_MAGNIFICATION
+from recognition_lab.viewer.viewport import ViewportTransform, fit_region, physical_scale, MAX_MAGNIFICATION
 
 
 def grid(index, crop=(4, 5, 80, 90)):
@@ -95,7 +95,7 @@ def test_region_fit_padding_limits_and_invalid_bounds():
 
 
 def test_viewer_geometry_is_not_filtered_and_desktop_has_no_brackets():
-    from recognition_lab.rendering import draw, RecognitionStyle
+    from recognition_lab.viewer.rendering import draw, RecognitionStyle
 
     class Canvas:
         def __init__(self): self.rectangles = []; self.lines = []
@@ -114,7 +114,7 @@ def test_viewer_geometry_is_not_filtered_and_desktop_has_no_brackets():
 
 
 def test_selection_brackets_preserve_bounds_and_opacity():
-    from recognition_lab.rendering import draw_selection
+    from recognition_lab.viewer.rendering import draw_selection
 
     class Canvas:
         def __init__(self): self.lines = []

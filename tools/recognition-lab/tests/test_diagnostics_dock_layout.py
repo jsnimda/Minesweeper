@@ -1,7 +1,7 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QPushButton, QScrollArea
 
-from recognition_lab import ui
+from recognition_lab.app import main_window as ui
 
 
 def test_diagnostics_dock_shrinks_and_pages_remain_accessible(monkeypatch, tmp_path):

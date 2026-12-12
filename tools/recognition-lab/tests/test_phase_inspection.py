@@ -8,9 +8,9 @@ from grid_geometry.recognition.boundary_evidence import estimate_compact_boundar
 from grid_geometry.recognition.frequency import frequency_candidates, _proposals
 from grid_geometry.recognition.global_phase import PhaseObservation, estimate_local_phase_lattice
 from grid_geometry.recognition.phase_evidence import CompactPrediction, PhaseProjection
-from recognition_lab.phase_inspection import (axis_diagnostic, available_scopes, build_diagnostic,
+from recognition_lab.inspection.phase_inspection import (axis_diagnostic, available_scopes, build_diagnostic,
                                                lattice_preview, observation_series, stored_frequency)
-from recognition_lab.recognition_state import RecognitionSelection
+from recognition_lab.recognition.state import RecognitionSelection
 from test_observation_explorer import example, nodes
 
 

@@ -1,7 +1,7 @@
 """Named snapshots of the model configuration in the application's QSettings."""
 from uuid import uuid4
 
-from .model_configuration import MODEL_KEYS
+from .configuration import MODEL_KEYS
 
 CONFIG_KEYS = tuple(f'{key}/path' for key in MODEL_KEYS) + ('device', 'imgsz', 'confidence', 'padding', 'batch_size')
 CONFIG_TYPES = {'imgsz': int, 'confidence': float, 'padding': int, 'batch_size': int}

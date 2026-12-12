@@ -8,7 +8,7 @@ def test_boundary_panel_navigation_and_snapshot_lifecycle(monkeypatch):
     monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
     pytest.importorskip('PySide6')
     from PySide6.QtWidgets import QApplication
-    from recognition_lab.boundary_panel import BoundaryPanel
+    from recognition_lab.diagnostics.boundary_panel import BoundaryPanel
     app = QApplication.instance() or QApplication([])
     panel = BoundaryPanel(); panel.resize(800, 700)
     try:
@@ -47,8 +47,8 @@ def test_boundary_panel_navigation_and_snapshot_lifecycle(monkeypatch):
 
 def test_boundary_source_overlay_draws_on_real_skia_canvas():
     skia = pytest.importorskip('skia')
-    from recognition_lab.boundary_inspection import boundary_context, build_boundary_diagnostic, source_overlay
-    from recognition_lab.rendering import RecognitionStyle, draw_boundary_diagnostics
+    from recognition_lab.inspection.boundary_inspection import boundary_context, build_boundary_diagnostic, source_overlay
+    from recognition_lab.viewer.rendering import RecognitionStyle, draw_boundary_diagnostics
     state, groups, _ = fixture()
     context = boundary_context(state.snapshot, groups['observations'].id)
     diagnostic = build_boundary_diagnostic(context, 'bottom', chain_index=0, attempt_index=1)

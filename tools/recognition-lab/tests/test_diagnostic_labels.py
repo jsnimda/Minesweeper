@@ -1,8 +1,8 @@
 import pytest
 import skia
 
-from recognition_lab.rendering import RecognitionStyle, draw
-from recognition_lab.results import Detection, RecognitionResult
+from recognition_lab.viewer.rendering import RecognitionStyle, draw
+from recognition_lab.recognition.results import Detection, RecognitionResult
 
 
 @pytest.mark.parametrize('dpr,magnification', [(1., 2.), (2., 2.), (3., 6.)])

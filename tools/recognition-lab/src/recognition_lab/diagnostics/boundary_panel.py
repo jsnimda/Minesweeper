@@ -4,7 +4,7 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QPushButton,
                                QTextEdit, QVBoxLayout, QWidget)
 
-from .boundary_inspection import (SIDES, CLOSE_EDGE, boundary_context, build_boundary_diagnostic,
+from ..inspection.boundary_inspection import (SIDES, CLOSE_EDGE, boundary_context, build_boundary_diagnostic,
                                   describe_boundary, source_overlay)
 from .phase_panel import PhasePlot
 

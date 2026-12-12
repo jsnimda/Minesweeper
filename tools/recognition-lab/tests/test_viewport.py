@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from recognition_lab.viewport import ViewportTransform
+from recognition_lab.viewer.viewport import ViewportTransform
 
 
 def test_identity_and_fractional_round_trip():
@@ -61,7 +61,7 @@ def test_invalid_operations():
         transform.panned(math.inf, 0)
 
 
-from recognition_lab.viewport import (MAX_MAGNIFICATION, MIN_MAGNIFICATION,
+from recognition_lab.viewer.viewport import (MAX_MAGNIFICATION, MIN_MAGNIFICATION,
                                       clamp_magnification, logical_scale,
                                       physical_scale, reanchor_viewport,
                                       wheel_factor, zoom_by_factor)

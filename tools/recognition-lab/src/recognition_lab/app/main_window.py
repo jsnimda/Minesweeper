@@ -7,39 +7,39 @@ from PIL import Image
 from PySide6.QtCore import QEvent, QSettings, QSignalBlocker, QSize, Qt, QThread, Signal, QTimer, Slot
 from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPalette, QPainter
 from PySide6.QtWidgets import (QApplication, QDialog, QPushButton, QStackedWidget, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QDockWidget, QTabWidget, QToolButton, QFileDialog, QComboBox, QLabel, QSpinBox, QDoubleSpinBox, QCheckBox, QLineEdit, QTextEdit, QListWidget, QTreeWidget, QTreeWidgetItem, QHeaderView, QMessageBox, QInputDialog, QScrollArea, QToolBar, QSizePolicy, QMenu)
-from .capture import Frame, capture_frame, monitors
-from .pipeline import Pipeline, Settings
-from .devices import device_for
-from .paths import PROJECT_ROOT
-from .results import NumericFailure, CompleteRecognition, RecognitionResult
-from .provenance import validation_errors, stage_summary
-from .session_log import SessionLog
-from .recognition_state import RecognitionSelection
-from .explorer import explorer_items
-from .viewer_selection import hit_detection, image_point, selection_region
-from .observation_view import mask_image
-from .performance_report import performance_report
-from .phase_panel import PhasePanel
-from .boundary_panel import BoundaryPanel
-from .dense_inspection import (DenseRequest, predict_dense, unavailable_reason, channel_image,
+from ..capture.screen import Frame, capture_frame, monitors
+from ..recognition.pipeline import Pipeline, Settings
+from ..devices import device_for
+from ..paths import PROJECT_ROOT
+from ..recognition.results import NumericFailure, CompleteRecognition, RecognitionResult
+from ..recognition.provenance import validation_errors, stage_summary
+from ..diagnostics.session_log import SessionLog
+from ..recognition.state import RecognitionSelection
+from ..inspection.explorer import explorer_items
+from ..viewer.selection import hit_detection, image_point, selection_region
+from ..inspection.observation_view import mask_image
+from ..diagnostics.performance_report import performance_report
+from ..diagnostics.phase_panel import PhasePanel
+from ..diagnostics.boundary_panel import BoundaryPanel
+from ..inspection.dense_inspection import (DenseRequest, predict_dense, unavailable_reason, channel_image,
                                prediction_overview, overview_size, OVERVIEW_MODE, CHANNEL_MODES, PREDICTION_MODES,
                                PHASE_LEGEND, PROBABILITY_LEGEND)
-from .inspector import inspector_sections, property_report
-from .numeric_inspection import NumericPreviews, numeric_section, numeric_status_section
-from .numeric_diagnostics import NumericDiagnostics
-from .rendering import draw, draw_selection, draw_boundary_diagnostics, RecognitionStyle, current_numeric_labels
-from .viewer import ImageViewer, surface_pixmap
+from ..inspection.inspector import inspector_sections, property_report
+from ..inspection.numeric_inspection import NumericPreviews, numeric_section, numeric_status_section
+from ..diagnostics.numeric_diagnostics import NumericDiagnostics
+from ..viewer.rendering import draw, draw_selection, draw_boundary_diagnostics, RecognitionStyle, current_numeric_labels
+from ..viewer.image_viewer import ImageViewer, surface_pixmap
 from .preferences import DEFAULTS, PreferencesDialog
-from .model_configuration import MODEL_KEYS, checkpoint_path, stored_path, load_configured, summary
-from .model_profiles import ModelProfiles
+from ..models.configuration import MODEL_KEYS, checkpoint_path, stored_path, load_configured, summary
+from ..models.profiles import ModelProfiles
 from .appearance import apply_appearance
 from .icons import icon
-from .zoom_text import parse_percent, format_percent
-from .viewport import WHEEL_STEP_FACTOR
-from .viewport import reanchor_viewport
-from .cell_visualization import (CellVisualizationCache, draw_cells, draw_cell_outline, overlay_available, STATE_LEGEND, CONFIDENCE_LEGEND)
-from .cell_inspection import hit_cell, selected_bounds
-from .cell_inspector import CellInspector
+from ..viewer.zoom_text import parse_percent, format_percent
+from ..viewer.viewport import WHEEL_STEP_FACTOR
+from ..viewer.viewport import reanchor_viewport
+from ..viewer.cell_visualization import (CellVisualizationCache, draw_cells, draw_cell_outline, overlay_available, STATE_LEGEND, CONFIDENCE_LEGEND)
+from ..inspection.cell_inspection import hit_cell, selected_bounds
+from ..inspection.cell_inspector import CellInspector
 
 
 class ZoomSelector(QComboBox):
@@ -1471,7 +1471,7 @@ class MainWindow(QMainWindow):
             self.rebuild_result_tree(); self.show_diagnostics(); self.redraw()
             self.update_empty_states(); self.update_action_states()
     def model_preparation_status(self, key):
-        from .model_preparation import preparation_key, preparation_request_key, still_on_device
+        from ..models.preparation import preparation_key, preparation_request_key, still_on_device
         prepared = self.pipeline._prepared_models.get(key)
         failures = self.pipeline._preparation_failures
         try:

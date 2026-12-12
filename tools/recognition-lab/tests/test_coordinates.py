@@ -1,5 +1,5 @@
 import pytest
-from recognition_lab.results import DesktopMapping
+from recognition_lab.recognition.results import DesktopMapping
 
 
 def test_retina_coordinates():
@@ -10,7 +10,7 @@ def test_retina_coordinates():
 
 
 def test_capture_region_bounds():
-    from recognition_lab.results import validate_region
+    from recognition_lab.recognition.results import validate_region
     assert validate_region(None, 100, 80) == (0, 0, 100, 80)
     assert validate_region((10, 20, 90, 60), 100, 80) == (10, 20, 90, 60)
     for region in [(0, 0, 0, 1), (-1, 0, 1, 1), (99, 0, 2, 1), (0, 79, 1, 2)]:

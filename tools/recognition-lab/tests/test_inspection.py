@@ -1,7 +1,7 @@
 import pytest
 from PIL import Image
 
-from recognition_lab.inspection import inspect_pixel
+from recognition_lab.viewer.pixel_inspection import inspect_pixel
 
 
 @pytest.mark.parametrize(('point', 'index', 'rgba'), [

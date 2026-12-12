@@ -3,11 +3,11 @@ from types import SimpleNamespace
 
 from PySide6.QtWidgets import QApplication
 
-from recognition_lab import ui
-from recognition_lab.model_configuration import checkpoint_path, load_configured, stored_path
-from recognition_lab.model_identity import ModelIdentity, fingerprint_before_load
-from recognition_lab.pipeline import Pipeline
-from recognition_lab.results import Detection, RecognitionResult
+from recognition_lab.app import main_window as ui
+from recognition_lab.models.configuration import checkpoint_path, load_configured, stored_path
+from recognition_lab.models.identity import ModelIdentity, fingerprint_before_load
+from recognition_lab.recognition.pipeline import Pipeline
+from recognition_lab.recognition.results import Detection, RecognitionResult
 
 
 def test_paths_are_portable_and_missing_paths_are_preserved(tmp_path, monkeypatch):
@@ -223,7 +223,7 @@ def test_failure_status_clears_only_for_relevant_changes(monkeypatch, tmp_path):
 
 
 def test_pending_summary_resolves_relative_paths_from_project(monkeypatch, tmp_path):
-    from recognition_lab.provenance import DetectionProvenance, GeometryProvenance
+    from recognition_lab.recognition.provenance import DetectionProvenance, GeometryProvenance
     app = QApplication.instance() or QApplication([])
     project = tmp_path / 'project'
     elsewhere = tmp_path / 'elsewhere'; elsewhere.mkdir()

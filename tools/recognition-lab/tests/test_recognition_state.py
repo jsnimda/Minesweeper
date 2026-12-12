@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
-from recognition_lab.recognition_state import RecognitionSelection, ResultId, ResultSnapshot
-from recognition_lab.results import Crop, Detection, GeometryResult, RecognitionResult
+from recognition_lab.recognition.state import RecognitionSelection, ResultId, ResultSnapshot
+from recognition_lab.recognition.results import Crop, Detection, GeometryResult, RecognitionResult
 
 
 def detection(name='grid'):

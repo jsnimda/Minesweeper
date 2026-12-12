@@ -4,7 +4,7 @@ from PySide6.QtGui import QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog
 
-from recognition_lab import ui
+from recognition_lab.app import main_window as ui
 
 
 @pytest.fixture
