@@ -199,6 +199,20 @@ def performance_report(result, grid=None, cell=None, dense=None, current_model_i
         heading('CURRENT CELL RESULT (may be a separate job)')
         value('Grid', cell.grid.detection_index + 1)
         total = timing('Cell wall (inclusive)', cell.duration_ms)
+        work = getattr(cell.board, 'incremental_workload', None)
+        if work is not None:
+            value('Inference mode', 'Incremental (complete extraction)')
+            value('Cache reset', str(work.cache_reset))
+            value('Total slots', work.total_slots)
+            value('Changed extracted slots', 'Unavailable (cold cache)' if work.changed_indices is None else len(work.changed_indices))
+            value('Explicit refresh slots', len(work.requested_indices))
+            value('Actual encoder inputs', work.encoded_slots)
+            value('Encoder calls', work.encoder_calls)
+            value('Reused embeddings', work.reused_slots)
+            value('Context slots', work.context_slots)
+            value('Surface classified slots', work.surface_classified_slots)
+            value('Content classified slots', work.content_classified_slots)
+            value('Visible classified slots', work.visible_classified_slots)
         board_timing = getattr(cell.board, 'timing', None)
         if board_timing is not None:
             stages = []

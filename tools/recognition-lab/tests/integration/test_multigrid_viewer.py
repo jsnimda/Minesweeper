@@ -215,3 +215,35 @@ def test_release_resolves_current_cells_after_replacement(window):
     controller.accept_result(grids_result(first))
     QTest.mouseRelease(window.canvas, Qt.MouseButton.LeftButton, pos=QPoint(15, 5))
     assert state.selected == state.snapshot.detection_id(0) and state.selected_cell is None
+
+
+def test_refresh_selection_gestures_and_independent_inspection(window):
+    prediction = board()
+    result = grids_result(prediction)
+    window.recognition_controller.accept_result(result)
+    state = window.session.selection
+    value = publish(state, recognition(window.session.frame.image, result, result.grids[0], prediction))
+    window.refresh_selection()
+    window.canvas.set_transform(ViewportTransform())
+    action = window.actions['select_cells']
+    assert action.isEnabled() and not action.isChecked()
+    action.trigger()
+    assert action.isChecked()
+    QTest.mouseClick(window.canvas, Qt.MouseButton.LeftButton, pos=QPoint(3, 2))
+    QTest.mouseClick(window.canvas, Qt.MouseButton.LeftButton,
+                     Qt.KeyboardModifier.ShiftModifier, QPoint(6, 5))
+    assert state.refresh_cells == ((0, 0), (0, 1), (1, 0), (1, 1))
+    assert state.selected_cell == (1, 1) and state.cell_result is value
+    assert window.refresh_selection_label.text() == '4 selected'
+    QTest.mouseClick(window.canvas, Qt.MouseButton.LeftButton, pos=QPoint(3, 2))
+    assert state.refresh_cells == ((0, 1), (1, 0), (1, 1))
+    action.trigger()
+    QTest.mouseClick(window.canvas, Qt.MouseButton.LeftButton, pos=QPoint(9, 5))
+    assert state.selected_cell == (1, 2) and len(state.refresh_cells) == 3
+    window.actions['clear_refresh_cells'].trigger()
+    assert state.refresh_cells == () and state.selected_cell == (1, 2)
+    assert window.refresh_selection_label.text() == '0 selected'
+    action.trigger()
+    click(window, 3, 2)
+    window.set_frame(Frame(Image.new('RGB', (32, 20)), None, 'next'))
+    assert not action.isChecked() and not action.isEnabled() and state.refresh_cells == ()

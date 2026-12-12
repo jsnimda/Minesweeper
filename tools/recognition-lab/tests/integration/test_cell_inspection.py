@@ -97,6 +97,7 @@ def test_click_priority_modes_and_detection_fallback():
     content = SimpleNamespace(value='Source image')
     content.currentText = lambda: content.value
     window = SimpleNamespace(content_mode=content, canvas=SimpleNamespace(transform=ViewportTransform(), image_size=(10, 10)),
+        actions={'select_cells': SimpleNamespace(isEnabled=lambda: False, isChecked=lambda: False)},
         session=SimpleNamespace(selection=selection), inspector_tabs=SimpleNamespace(setCurrentWidget=lambda x: events.append('tab')),
         inspector_controller=SimpleNamespace(cell_inspector=object()), show_diagnostics=lambda: events.append('diagnostics'), redraw=lambda: events.append('redraw'),
         result_tree_controller=SimpleNamespace(sync_selection=lambda: events.append('tree')),

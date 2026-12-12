@@ -106,6 +106,10 @@ class IncrementalBoardSession:
         self._cache: _Cache | None = None
         self._lock = Lock()
 
+    @property
+    def loaded_model(self):
+        return self._loaded
+
     def reset(self):
         with self._lock:
             self._cache = None

@@ -113,6 +113,7 @@ class RecognitionController:
             'geometry': common + grids + phase + self._settings_errors('geometry', settings) + device,
             'all': common + detector + self._settings_errors('all', settings) + device,
             'cells': busy + self.cell_prerequisites(),
+            'incremental_cells': busy + self.cell_prerequisites(),
             'numeric': busy + self.numeric_prerequisites(),
             'dense': busy + ([dense_reason] if dense_reason else []),
         }
@@ -213,7 +214,15 @@ class RecognitionController:
 
         self.operations.start_worker(lambda: predict_dense(pipeline, request), completed, operation='dense inspection')
 
+    def run_incremental_cells(self):
+        if self.capture_in_progress():
+            return
+        self._run_cells(incremental=True)
+
     def run_cells(self):
+        self._run_cells(incremental=False)
+
+    def _run_cells(self, *, incremental):
         if self.operations.active:
             return
         selection = self.session.selection
@@ -225,7 +234,7 @@ class RecognitionController:
             self.warn('Cell recognition', 'Requires: ' + ', '.join(errors))
             return
         pipeline = self.pipeline
-        request = selection.begin_cells()
+        request = selection.begin_cells(incremental=incremental)
         self._cell_request = request
         self.derived_changed()
 
@@ -239,10 +248,17 @@ class RecognitionController:
                 selection.fail_cells(request.identity, 'Result identity mismatch.')
                 self.log_event('error', 'cell recognition', 'Cell result identity mismatch; completion ignored',
                                self.operations.current_job)
+            elif incremental and selection.geometry_id() == request.identity:
+                selection.restore_refresh_cells(request.refresh_cells)
             self.derived_changed()
 
-        self.operations.start_worker(lambda: pipeline.recognize_cells(request.image, request.result, request.grid),
-                                     completed, operation='cell recognition')
+        def action():
+            if incremental:
+                return pipeline.recognize_cells(request.image, request.result, request.grid, incremental=True,
+                                                session=request.incremental_session, refresh_cells=request.refresh_cells)
+            return pipeline.recognize_cells(request.image, request.result, request.grid)
+
+        self.operations.start_worker(action, completed, operation='cell recognition')
 
     def run_numeric(self):
         if self.operations.active or self.capture_in_progress():

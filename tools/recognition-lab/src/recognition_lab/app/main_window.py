@@ -30,7 +30,7 @@ from ..recognition.provenance import stage_summary
 from ..recognition.reporting import completion_summary, grid_validation_messages
 from ..recognition.session import RecognitionSession
 from ..viewer.cell_visualization import (CONFIDENCE_LEGEND, STATE_LEGEND, draw_cell_outline,
-                                         draw_cells, overlay_available)
+                                         draw_cells, draw_refresh_cells, overlay_available)
 from ..viewer.content import ViewerContent
 from ..viewer.desktop_overlay import Overlay, OverlayState
 from ..viewer.image_viewer import ImageViewer
@@ -117,6 +117,7 @@ class MainWindow(QMainWindow):
         self.overlay = Overlay(self.overlay_state)
         self.canvas = ImageViewer()
         self.canvas.clicked.connect(self.viewer_clicked)
+        self.canvas.range_clicked.connect(lambda point: self.viewer_clicked(point, extend=True))
         self.workspace = QStackedWidget()
         self.setCentralWidget(self.workspace)
         self.viewer_container = QWidget()
@@ -146,6 +147,9 @@ class MainWindow(QMainWindow):
             ('geometry', 'Run geometry', lambda: self.recognition_controller.run('geometry')),
             ('all', 'Run all', lambda: self.recognition_controller.run('all')),
             ('cells', 'Recognize cells', self.recognition_controller.run_cells),
+            ('incremental_cells', 'Update cells (incremental)', self.recognition_controller.run_incremental_cells),
+            ('select_cells', 'Select cells', None),
+            ('clear_refresh_cells', 'Clear cell selection', self.clear_refresh_selection),
             ('numeric', 'Recognize numeric display', self.recognition_controller.run_numeric),
             ('dense', 'Inspect prediction', self.recognition_controller.run_dense_inspection),
             ('overlay', 'Toggle desktop overlay', self.toggle_overlay),
@@ -182,6 +186,7 @@ class MainWindow(QMainWindow):
             self.actions[key] = action
         self.actions['focus'].setCheckable(True)
         self.actions['grid'].setCheckable(True)
+        self.actions['select_cells'].setCheckable(True)
 
     def _build_welcome_page(self):
         welcome = QWidget(); welcome.setAutoFillBackground(True)
@@ -332,7 +337,11 @@ class MainWindow(QMainWindow):
         view_menu.addSeparator()
         for dock in (self.explorer_dock, self.inspector_dock, self.diagnostics_dock): view_menu.addAction(dock.toggleViewAction())
         recognition_menu = menu_bar.addMenu('Recognition')
-        for key in ('yolo', 'geometry', 'all', 'cells', 'numeric'): recognition_menu.addAction(self.actions[key])
+        for key in ('yolo', 'geometry', 'all', 'cells', 'incremental_cells', 'numeric'):
+            recognition_menu.addAction(self.actions[key])
+        recognition_menu.addSeparator()
+        for key in ('select_cells', 'clear_refresh_cells'):
+            recognition_menu.addAction(self.actions[key])
         models_menu = menu_bar.addMenu('Models')
         models_menu.addAction(self.actions['load_all_models']); models_menu.addAction(self.actions['unload_all_models']); models_menu.addSeparator()
         for key in ('load_yolo', 'unload_yolo', 'load_phase', 'unload_phase', 'load_cell', 'unload_cell', 'load_numeric', 'unload_numeric'): models_menu.addAction(self.actions[key])
@@ -422,6 +431,14 @@ class MainWindow(QMainWindow):
         bar.addAction(self.actions['dense'])
         bar.widgetForAction(self.actions['dense']).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         bar.addSeparator()
+        self.actions['incremental_cells'].setIconText('Update cells')
+        self.actions['clear_refresh_cells'].setIconText('Clear cells')
+        for key in ('select_cells', 'incremental_cells', 'clear_refresh_cells'):
+            bar.addAction(self.actions[key])
+            bar.widgetForAction(self.actions[key]).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.refresh_selection_label = QLabel('0 selected')
+        bar.addWidget(self.refresh_selection_label)
+        bar.addSeparator()
         self.zoom_out = QAction('Zoom out', self); self.zoom_out.setToolTip('Zoom out at viewport center')
         self.zoom_out.triggered.connect(lambda: self.canvas.zoom_by(1 / WHEEL_STEP_FACTOR))
         bar.addAction(self.zoom_out)
@@ -500,7 +517,10 @@ class MainWindow(QMainWindow):
                         'capture_screen': 'Capture the selected screen', 'capture_region': 'Capture a region of the selected screen',
                         'yolo': 'Run grid detection', 'geometry': 'Run geometry on detected grids',
                         'all': 'Run detection and geometry; recognize the first accepted grid when a cell model is loaded',
-                        'cells': 'Recognize cells in the selected accepted grid',
+                        'cells': 'Recognize all cells in the selected accepted grid without an incremental cache',
+                        'incremental_cells': 'Initialize or update the selected grid incrementally; explicitly selected slots are re-encoded',
+                        'select_cells': 'Toggle cell refresh selection mode; click a slot to toggle, Shift-click to add a rectangle',
+                        'clear_refresh_cells': 'Clear the current grid’s refresh selection',
                         'numeric': 'Recognize the selected numeric display',
                         'dense': 'Re-infer nine dense channels for the selected observation',
                         'fit': 'Fit the image to the workspace',
@@ -546,6 +566,9 @@ class MainWindow(QMainWindow):
         prerequisites = self.recognition_controller.action_prerequisites(settings, idle)
         for key, missing in prerequisites.items():
             self.actions[key].setEnabled(not missing and (key != 'dense' or image))
+        selection = self.session.selection
+        self.actions['select_cells'].setEnabled(idle and selection.cell_result is not None)
+        self.actions['clear_refresh_cells'].setEnabled(idle and bool(selection.refresh_cells))
         self.update_command_tips(prerequisites)
         self.update_settings_status(settings)
         self.actions['overlay'].setEnabled(not capturing and ((result and mapped) or self.overlay.isVisible()))
@@ -594,6 +617,8 @@ class MainWindow(QMainWindow):
         self.viewer_content.update()
         cell_result = selection.cell_result
         cell_selection = selection.selected_cell
+        refresh_cells = selection.refresh_cells
+        self.refresh_selection_label.setText(f'{len(refresh_cells):,} selected')
         cell_mode = self.cell_overlay.currentText()
         cell_results = selection.cell_results() if self.viewer_content.kind == 'source' else ()
         cell_available = overlay_available(self.content_mode.currentText(), cell_results)
@@ -617,10 +642,14 @@ class MainWindow(QMainWindow):
                 draw(canvas, result, layers, style, magnification, dpr, numeric_labels, image_size)
                 draw_boundary_diagnostics(canvas, boundary_overlay, style, magnification, dpr)
                 draw_selection(canvas, bounds, magnification, dpr, style.opacity)
+                draw_refresh_cells(canvas, cell_result.board if cell_result else None, refresh_cells,
+                                   'Source image', magnification, dpr)
                 draw_cell_outline(canvas, selected_bounds(cell_result.board if cell_result else None, cell_selection, 'Source image'), magnification, dpr)
             self.canvas.set_visualization(visualize)
         elif self.viewer_content.kind == 'board':
             def visualize(canvas, magnification, dpr):
+                draw_refresh_cells(canvas, cell_result.board if cell_result else None, refresh_cells,
+                                   'Recognized board', magnification, dpr)
                 draw_cell_outline(canvas, selected_bounds(cell_result.board if cell_result else None, cell_selection, 'Recognized board'), magnification, dpr)
             self.canvas.set_visualization(visualize)
         else:
@@ -655,6 +684,7 @@ class MainWindow(QMainWindow):
 
     def set_frame(self, frame: Frame):
         self.session.replace_frame(frame, before_replace=self.overlay.hide)
+        self.actions['select_cells'].setChecked(False)
         self.viewer_content.reset_navigation()
         if self.content_mode.currentText() in ('Observation input', 'Known mask', *PREDICTION_MODES):
             # A new screenshot has no observation evidence yet.
@@ -776,7 +806,11 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f'{key}: {message}')
         self.log_event('info', 'load all models', f'{key}: {message}', job)
 
-    def viewer_clicked(self, point):
+    def clear_refresh_selection(self):
+        self.session.selection.clear_refresh_cells()
+        self.refresh_selection()
+
+    def viewer_clicked(self, point, *, extend=False):
         mode = self.content_mode.currentText()
         if mode not in ('Source image', 'Recognized board'):
             return
@@ -784,14 +818,20 @@ class MainWindow(QMainWindow):
         position = image_point(self.canvas.transform, point, self.canvas.image_size)
         selection = self.session.selection
         hit = hit_recognition(selection, mode, *position) if position is not None else None
+        action = self.actions['select_cells']
+        selecting = action.isEnabled() and action.isChecked()
         if hit is not None:
             identity, cell = hit
             if identity != selection.geometry_id():
                 selection.select(identity)
                 self.result_tree_controller.sync_selection()
+            if selecting:
+                selection.select_refresh_cell(*cell, extend=extend)
             selection.select_cell(*cell)
             self.inspector_tabs.setCurrentWidget(self.inspector_controller.cell_inspector)
             self.refresh_selection()
+            return
+        if selecting:
             return
         selection.clear_selected_cell()
         if mode == 'Recognized board':

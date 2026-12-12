@@ -4,7 +4,7 @@ from PIL import Image
 import skia
 
 from cell_recognition.labels import VISIBLE_CLASSES
-from ..inspection.cell_inspection import CELL_SIZE
+from ..inspection.cell_inspection import CELL_SIZE, selected_bounds
 from .rendering import label_typeface
 
 # Keys are canonical names, not a second mapping of class IDs.
@@ -145,6 +145,28 @@ def draw_cell_outline(canvas, bounds, magnification, dpr):
     for color, width in ((0xff000000, 4 * scale), (0xffffffff, 2 * scale)):
         canvas.drawRect(rect, skia.Paint(Color=color, Style=skia.Paint.kStroke_Style,
                                          StrokeWidth=width, AntiAlias=True))
+
+
+def draw_refresh_cells(canvas, board, cells, mode, magnification, dpr):
+    """Tint selected slots separately from the single inspected white outline."""
+    if board is None or not cells:
+        return
+    from itertools import groupby
+    fill = _paint(0xff21d5cf, .32)
+    stroke = _paint(0xff21d5cf, .95, Style=skia.Paint.kStroke_Style,
+                    StrokeWidth=dpr / magnification)
+    # Coalesce adjacent selected cells into horizontal runs.
+    for row, group in groupby(sorted(cells), key=lambda cell: cell[0]):
+        columns = [c for _, c in group]
+        for _, run in groupby(enumerate(columns), key=lambda pair: pair[1] - pair[0]):
+            cols = [c for _, c in run]
+            first = selected_bounds(board, (row, cols[0]), mode)
+            last = selected_bounds(board, (row, cols[-1]), mode)
+            if first is None or last is None:
+                continue
+            rect = skia.Rect.MakeLTRB(first[0], first[1], last[2], last[3])
+            canvas.drawRect(rect, fill)
+            canvas.drawRect(rect, stroke)
 
 
 class CellVisualizationCache:

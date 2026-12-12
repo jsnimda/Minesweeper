@@ -248,7 +248,7 @@ class Pipeline:
                                    numeric_status, geometry_error, geometry_details)
 
     @traced_job('Cell recognition API', _attach_value)
-    def recognize_cells(self, image, result, grid):
+    def recognize_cells(self, image, result, grid, *, incremental=False, session=None, refresh_cells=()):
         """Recognize the selected accepted grid in native screenshot coordinates."""
         if image is None:
             raise ValueError('Open or capture an image first')
@@ -269,13 +269,24 @@ class Pipeline:
         with trace_scope("Native RGB conversion"):
             rgb = np.asarray(image.convert('RGB'))
         execution_device = str(next(self.cell.model.parameters()).device)
-        board = recognize_board(self.cell, rgb, *edges, trace=trace_scope)
+        if incremental:
+            from cell_recognition.incremental import IncrementalBoardSession
+            if session is None:
+                session = IncrementalBoardSession(self.cell)
+            elif session.loaded_model is not self.cell:
+                raise ValueError('Incremental session belongs to a different model load')
+            board = session.recognize(rgb, *edges, refresh_cells=refresh_cells, trace=trace_scope)
+        else:
+            if session is not None or refresh_cells:
+                raise ValueError('Cell refresh requires incremental recognition')
+            board = recognize_board(self.cell, rgb, *edges, trace=trace_scope)
         duration = (perf_counter() - start) * 1000
         identity = self.cell_identity
         return CellRecognition(board, image, result, grid, self.cell_id,
                                str(self.cell_path) if self.cell_path is not None else None,
                                identity.sha256 if identity else None,
-                               identity.fingerprint_status if identity else 'unavailable', duration, execution_device)
+                               identity.fingerprint_status if identity else 'unavailable', duration, execution_device,
+                               incremental_session=session)
 
     def load_phase(self, path):
         import torch

@@ -269,23 +269,42 @@ def _cell_node(index, cell):
     count = valid_count(getattr(valid, 'size', None))
     shape = getattr(getattr(board, 'cell_images', None), 'shape', ())
     size = (shape[-2], shape[-3]) if len(shape) >= 3 else None
+    incremental = getattr(board, 'incremental_workload', None)
+    encoded = count if incremental is None else incremental.encoded_slots
+    calls = None if incremental is None else incremental.encoder_calls
+    workload = () if incremental is None else _details(
+        Inference_mode='Incremental', Cache_reset=incremental.cache_reset,
+        Changed_slots=None if incremental.changed_indices is None else len(incremental.changed_indices),
+        Explicit_refresh_slots=len(incremental.requested_indices), Encoded_slots=encoded,
+        Reused_encoder_slots=incremental.reused_slots, Encoder_calls=calls,
+        Context_slots=incremental.context_slots, Surface_classified_slots=incremental.surface_classified_slots,
+        Content_classified_slots=incremental.content_classified_slots,
+        Visible_classified_slots=incremental.visible_classified_slots)
     children = []
     if timing is not None:
         for key, label, description, inputs, outputs in _CELL_STAGES:
             seconds = valid_ms(getattr(timing, key, None))
+            is_forward = key == 'forward'
+            if is_forward and incremental is not None:
+                description = ('Compare complete extracted cell inputs, encode changed or explicitly selected slots, '
+                               'reuse cached evidence and recompute context-dependent heads as needed. '
+                               'Inputs and passes here count CNN encodes and encoder calls, not head classifications.')
             children.append(_node(key, label, description, None if seconds is None else seconds * 1000,
-                                  inputs=count if key == 'forward' else None,
+                                  inputs=encoded if is_forward else None, passes=calls if is_forward else None,
                                   details=_details(Inputs=inputs, Outputs=outputs, Device=cell.execution_device,
-                                                   Cell_slots=count, Model_input=_size(size)),
+                                                   Cell_slots=count, Model_input=_size(size)) + (workload if is_forward else ()),
                                   measurement='Synchronized host wall time'))
         children.append(_remainder('other', cell.duration_ms, [n.duration_ms for n in children], 'Other cell work'))
-    return _node(f'cell:{id(cell)}', f'Grid {index + 1} — cells', 'Retained cell recognition API wall time; may be a standalone job. '
-                 'All slots enter the model; extraction-valid cells are not a measure of accuracy. Accelerator stages explicitly synchronize.',
-                 cell.duration_ms, inputs=count, status='completed', children=children,
+    description = ('Retained cell recognition API wall time; may be a standalone job. '
+                   'Extraction-valid cells are not a measure of accuracy. Accelerator stages explicitly synchronize. ')
+    description += ('All slots enter the model.' if incremental is None else
+                    'All slots are extracted; Inputs and Passes count actual encoder inputs and calls.')
+    return _node(f'cell:{id(cell)}', f'Grid {index + 1} — cells', description,
+                 cell.duration_ms, inputs=encoded, passes=calls, status='completed', children=children,
                  details=_details(Rows=getattr(board, 'rows', None), Columns=getattr(board, 'columns', None),
                                   Cell_slots=count, Extraction_valid=int(valid.sum()) if valid is not None else None,
                                   Model_input=_size(size), Device=cell.execution_device, Model_load_ID=cell.model_id,
-                                  Checkpoint=cell.checkpoint_path, SHA256=cell.checkpoint_sha256 or cell.fingerprint_status))
+                                  Checkpoint=cell.checkpoint_path, SHA256=cell.checkpoint_sha256 or cell.fingerprint_status) + workload)
 
 
 def _numeric_node(value):
@@ -309,7 +328,15 @@ _TRACE_DESCRIPTIONS = {
     'Compact predictor batch': 'Prepare one batch, run the model, project dense fields to compact evidence and copy the outputs to the host.',
     'Extraction': 'Extract all cell slots from the original screenshot using continuous grid edges.',
     'Input preparation': 'Arrange and normalize extracted pixels into model input tensors.',
-    'Forward (synchronized)': 'Run the cell network and complete the existing device synchronization.',
+    'Forward (synchronized)': 'Run or update the cell model and complete the existing device synchronization.',
+    'Compare extracted cell inputs': 'Compare all extracted uint8 pixels and validity against the preceding cache to identify dirty slots.',
+    'Cell encoder forward (host call)': 'One actual CNN encoder invocation for changed or explicitly requested cells; not a complete board-model forward or GPU kernel time.',
+    'Aggregate board context': 'Recompute context from all current extraction-valid cached embeddings.',
+    'Classify board surfaces': 'Apply adaptive board-conditioned surface classification to all embeddings.',
+    'Classify local content': 'Recompute content logits only for re-encoded cells.',
+    'Classify board context': 'Classify both heads using all current embeddings and complete valid board context.',
+    'Classify local surfaces and content': 'Recompute independent surface and content logits for re-encoded cells.',
+    'Classify local visible states': 'Recompute independent visible logits for re-encoded cells.',
     'Decoding': 'Convert model logits to class predictions and probabilities.',
     'Output materialization': 'Copy cell images, predictions and diagnostic arrays to the host.',
     'Numeric inference API': 'Preprocess the crop, run the numeric network, decode CTC and materialize CPU outputs.',
@@ -319,7 +346,7 @@ _TRACE_DESCRIPTIONS = {
 
 def _trace_node(trace, span, children_by_parent):
     description = _TRACE_DESCRIPTIONS.get(span.name, 'Recorded host wall-clock operation.')
-    if span.name.endswith('(host call)'):
+    if span.name.endswith('(host call)') and span.name not in _TRACE_DESCRIPTIONS:
         description = ('One actual model invocation on the host. The accelerator may continue executing after this call returns; '
                        'this is not GPU kernel time.')
     children = tuple(_trace_node(trace, child, children_by_parent)

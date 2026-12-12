@@ -98,3 +98,21 @@ def test_flag_on_mine_is_rendered_distinctly():
     assert not np.array_equal(composite, ordinary_flag)
     assert not np.array_equal(composite, mine)
     assert (composite[..., 0] > composite[..., 1]).any()
+
+
+def test_refresh_selection_uses_coalesced_source_and_board_bounds():
+    from recognition_lab.viewer.cell_visualization import draw_refresh_cells
+
+    class Canvas:
+        def __init__(self): self.rects = []
+        def drawRect(self, rect, paint):
+            self.rects.append((rect.left(), rect.top(), rect.right(), rect.bottom()))
+
+    b = board()
+    cells = ((0, 1), (0, 2), (1, 4))
+    canvas = Canvas()
+    draw_refresh_cells(canvas, b, cells, 'Source image', 2, 1)
+    assert canvas.rects == [(2.5, .5, 9., 3.25)] * 2 + [(14., 3.25, 20., 9.5)] * 2
+    canvas = Canvas()
+    draw_refresh_cells(canvas, b, cells, 'Recognized board', 2, 1)
+    assert canvas.rects == [(32., 0., 96., 32.)] * 2 + [(128., 32., 160., 64.)] * 2

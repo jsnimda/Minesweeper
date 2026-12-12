@@ -133,14 +133,18 @@ class CellRecognition:
     duration_ms: float
     execution_device: str | None = None
     execution_trace: ExecutionTrace | None = None
+    incremental_session: object | None = field(default=None, repr=False, compare=False)
 
     def summary(self):
         board = self.board
         valid = int(board.extraction_valid.sum())
         invalid = board.rows * board.columns - valid
+        work = getattr(board, 'incremental_workload', None)
+        suffix = (f'; encoded {work.encoded_slots}/{work.total_slots}, reused {work.reused_slots}'
+                  if work is not None else '')
         return (f'Recognized {board.rows} × {board.columns}: {valid} valid, '
                 f'{invalid} invalid; {self.duration_ms:.1f} ms; '
-                f'device: {self.execution_device or "unavailable"}')
+                f'device: {self.execution_device or "unavailable"}{suffix}')
 
 
 @dataclass(frozen=True)

@@ -159,6 +159,8 @@ class CellRequest:
     result: RecognitionResult
     grid: GeometryResult
     model_ids: tuple
+    refresh_cells: tuple[tuple[int, int], ...] = ()
+    incremental_session: object | None = None
 
 
 class RecognitionSelection:
@@ -173,6 +175,9 @@ class RecognitionSelection:
         self.cell_notice = None
         self._selected_cell = None
         self._cell_selection_owner = None
+        self._refresh_owner = None
+        self._refresh_cells = set()
+        self._refresh_anchor = None
         self.dense_revision = 0
         self.dense_prediction = None
         self.cell_revision = 0
@@ -241,7 +246,7 @@ class RecognitionSelection:
             self._cells[identity] = value
         return True
 
-    def begin_cells(self) -> CellRequest:
+    def begin_cells(self, *, incremental=False) -> CellRequest:
         """Capture a valid target before removing only its prior result."""
         identity = self.geometry_id()
         grid = self.snapshot.cell_grid(identity) if self.snapshot is not None else None
@@ -251,9 +256,13 @@ class RecognitionSelection:
         errors = cell_requirements(image, self.snapshot.result, grid, self._pipeline)
         if errors:
             raise ValueError(', '.join(errors))
+        previous = self.cell_result
+        refresh = self.refresh_cells if incremental else ()
+        session = previous.incremental_session if incremental and previous is not None else None
         self.clear_cell_result(identity)
         self.cell_revision += 1
-        request = CellRequest(identity, self.cell_revision, image, self.snapshot.result, grid, self._pipeline.model_ids())
+        request = CellRequest(identity, self.cell_revision, image, self.snapshot.result, grid,
+                              self._pipeline.model_ids(), refresh, session)
         self._cells[identity] = request
         return request
 
@@ -281,6 +290,8 @@ class RecognitionSelection:
         value = self.cell_result_for(identity)
         if value is not None:
             summary = value.summary()
+            if self.refresh_cells:
+                summary += f' · {len(self.refresh_cells):,} refresh-selected slots'
             return f'{summary} · {self.cell_notice}' if self.cell_notice else summary
         if self.cell_notice:
             return self.cell_notice
@@ -313,17 +324,61 @@ class RecognitionSelection:
     def clear_selected_cell(self):
         self._selected_cell = self._cell_selection_owner = None
 
+    @property
+    def refresh_cells(self):
+        """Selected refresh slots; independent of the single inspected cell."""
+        return (tuple(sorted(self._refresh_cells))
+                if self._refresh_owner is not None and self._refresh_owner is self.cell_result else ())
+
+    def select_refresh_cell(self, row, column, *, extend=False):
+        result = self.cell_result
+        if (result is None or type(row) is not int or type(column) is not int
+                or not 0 <= row < result.board.rows or not 0 <= column < result.board.columns):
+            return False
+        if self._refresh_owner is not result:
+            self.clear_refresh_cells()
+            self._refresh_owner = result
+        cell = (row, column)
+        if extend and self._refresh_anchor is not None:
+            r0, c0 = self._refresh_anchor
+            self._refresh_cells.update((r, c)
+                                       for r in range(min(r0, row), max(r0, row) + 1)
+                                       for c in range(min(c0, column), max(c0, column) + 1))
+        else:
+            if cell in self._refresh_cells:
+                self._refresh_cells.remove(cell)
+            else:
+                self._refresh_cells.add(cell)
+            self._refresh_anchor = cell
+        return True
+
+    def restore_refresh_cells(self, cells):
+        """Restore the request selection only on its newly published grid."""
+        self.clear_refresh_cells()
+        result = self.cell_result
+        if result is not None:
+            self._refresh_owner = result
+            self._refresh_cells = {(r, c) for r, c in cells
+                                   if 0 <= r < result.board.rows and 0 <= c < result.board.columns}
+            self._refresh_anchor = max(self._refresh_cells, default=None)
+
+    def clear_refresh_cells(self):
+        self._refresh_owner = self._refresh_anchor = None
+        self._refresh_cells.clear()
+
     def clear_cell_result(self, identity):
         if self.snapshot is None or self.snapshot.node(identity) is None or identity.kind != 'geometry':
             return
         self._cells.pop(identity, None)
         if identity == self.geometry_id():
             self.clear_selected_cell()
+            self.clear_refresh_cells()
         self.cell_notice = None
 
     def clear_cells(self):
         self._cells.clear()
         self.clear_selected_cell()
+        self.clear_refresh_cells()
         self.cell_revision += 1
         self.cell_notice = None
 
@@ -341,6 +396,7 @@ class RecognitionSelection:
             self.cell_notice = None
         if self.geometry_id() != old_grid:
             self.clear_selected_cell()
+            self.clear_refresh_cells()
         return self.selected is not None
 
     def replace(self, result, *, geometry_update=False, fallback_to_first_grid=False):

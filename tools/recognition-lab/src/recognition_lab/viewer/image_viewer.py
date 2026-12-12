@@ -37,6 +37,7 @@ class ImageViewer(QWidget):
     cursor_changed = Signal(object)
     cursor_left = Signal()
     clicked = Signal(object)  # viewer-local logical position
+    range_clicked = Signal(object)  # Shift-click; ordinary pan gestures are unchanged
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -360,7 +361,8 @@ class ImageViewer(QWidget):
                      and not is_drag(self.drag_start, (p.x(), p.y())))
             self.cancel_pointer()
             if click:
-                self.clicked.emit((p.x(), p.y()))
+                signal = self.range_clicked if event.modifiers() & Qt.KeyboardModifier.ShiftModifier else self.clicked
+                signal.emit((p.x(), p.y()))
             event.accept()
         else:
             super().mouseReleaseEvent(event)
