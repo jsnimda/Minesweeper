@@ -10,7 +10,7 @@ from recognition_lab import ui
 @pytest.fixture
 def window(monkeypatch, tmp_path):
     app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(ui, 'ROOT', tmp_path)
+    monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path)
     window = ui.MainWindow()
     yield window
     window.close()

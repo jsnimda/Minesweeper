@@ -178,7 +178,7 @@ def test_bulk_availability_change_invalidation_and_status(tmp_path, monkeypatch)
     from PySide6.QtWidgets import QApplication
     from recognition_lab import ui, model_preparation as prep
     app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(ui, 'ROOT', tmp_path)
+    monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path)
     path = tmp_path / 'phase.pt'
     path.write_bytes(b'phase')
     window = ui.MainWindow()
@@ -217,7 +217,7 @@ def test_failed_warm_preserves_unchanged_results_and_panel_status(tmp_path, monk
     from PySide6.QtWidgets import QApplication
     from recognition_lab import ui, model_preparation as prep
     app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(ui, 'ROOT', tmp_path)
+    monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path)
     path = tmp_path / 'yolo.pt'; path.write_bytes(b'checkpoint')
     window = ui.MainWindow()
     try:
@@ -252,7 +252,7 @@ def test_individual_loading_warm_preference(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication
     from recognition_lab import ui, model_preparation as prep
     app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(ui, 'ROOT', tmp_path)
+    monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path)
     path = tmp_path / 'yolo.pt'; path.write_bytes(b'checkpoint')
     window = ui.MainWindow()
     try:
@@ -359,7 +359,7 @@ def test_warm_preference_persistence_and_cancel(tmp_path, monkeypatch):
     from PySide6.QtWidgets import QApplication
     from recognition_lab import ui
     app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(ui, 'ROOT', tmp_path)
+    monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path)
     window = ui.MainWindow()
     try:
         def accept(dialog):
@@ -390,7 +390,7 @@ def test_device_resolution_failure_retained_until_relevant_settings_change(tmp_p
     from PySide6.QtWidgets import QApplication
     from recognition_lab import ui, model_preparation as prep
     app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(ui, 'ROOT', tmp_path)
+    monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path)
     path = tmp_path / 'yolo.pt'; path.write_bytes(b'checkpoint')
     window = ui.MainWindow()
     try:

@@ -12,7 +12,7 @@ from recognition_lab.results import Detection, RecognitionResult
 @pytest.fixture
 def window(monkeypatch, tmp_path):
     app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(ui, 'ROOT', tmp_path / 'project')
+    monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path / 'project')
     window = ui.MainWindow()
     yield window
     window.close(); app.processEvents()

@@ -10,7 +10,7 @@ def test_local_settings_defaults_persistence_and_no_native_access(monkeypatch, t
     project = tmp_path / 'checkout'
     elsewhere = tmp_path / 'elsewhere'
     elsewhere.mkdir()
-    monkeypatch.setattr(ui, 'ROOT', project)
+    monkeypatch.setattr(ui, 'PROJECT_ROOT', project)
     monkeypatch.chdir(elsewhere)
     calls = []
 
@@ -65,7 +65,7 @@ def test_local_settings_defaults_persistence_and_no_native_access(monkeypatch, t
 
 def test_settings_locations_are_isolated(monkeypatch, tmp_path):
     app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(ui, 'ROOT', tmp_path / 'first')
+    monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path / 'first')
     first = ui.MainWindow()
     try:
         first.app_settings.setValue('preferences/toolbar', 'text')
@@ -73,7 +73,7 @@ def test_settings_locations_are_isolated(monkeypatch, tmp_path):
     finally:
         first.close()
         app.processEvents()
-    monkeypatch.setattr(ui, 'ROOT', tmp_path / 'second')
+    monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path / 'second')
     second = ui.MainWindow()
     try:
         assert second.preferences == DEFAULTS

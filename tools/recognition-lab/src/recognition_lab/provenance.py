@@ -1,10 +1,9 @@
 """Immutable stage provenance, validation and pending-settings comparison."""
 from dataclasses import dataclass
 import math
-from pathlib import Path
 from .model_configuration import checkpoint_path
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+from .paths import PROJECT_ROOT
 
 
 @dataclass(frozen=True)

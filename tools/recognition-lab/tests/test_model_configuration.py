@@ -25,7 +25,7 @@ def test_paths_are_portable_and_missing_paths_are_preserved(tmp_path, monkeypatc
 def test_configuration_persists_without_loading(monkeypatch, tmp_path):
     app = QApplication.instance() or QApplication([])
     project = tmp_path / 'project'
-    monkeypatch.setattr(ui, 'ROOT', project)
+    monkeypatch.setattr(ui, 'PROJECT_ROOT', project)
     window = ui.MainWindow()
     defaults = (window.device.currentText(), window.imgsz.value(), window.conf.value(),
                 window.padding.value(), window.batch_size.value())
@@ -88,7 +88,7 @@ def test_bulk_loading_reuse_changed_file_device_and_failure(tmp_path):
 
 def test_bulk_ui_preserves_configuration_and_invalidates_only_replaced_models(monkeypatch, tmp_path):
     app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(ui, 'ROOT', tmp_path)
+    monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path)
     window = ui.MainWindow()
     path = tmp_path / 'model.pt'; path.write_bytes(b'model')
     for key in ('phase', 'cell', 'numeric'):
@@ -132,7 +132,7 @@ def test_bulk_ui_preserves_configuration_and_invalidates_only_replaced_models(mo
 def test_bulk_uses_worker_and_disables_conflicting_operations(monkeypatch, tmp_path):
     from PySide6.QtCore import QEventLoop, QTimer
     app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(ui, 'ROOT', tmp_path)
+    monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path)
     window = ui.MainWindow()
     path = tmp_path / 'checkpoint.pt'; path.write_bytes(b'checkpoint')
     window.yolo_path.setText(str(path))
@@ -164,7 +164,7 @@ def test_bulk_uses_worker_and_disables_conflicting_operations(monkeypatch, tmp_p
 
 def test_failure_status_tracks_configuration_and_unload(monkeypatch, tmp_path):
     app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(ui, 'ROOT', tmp_path)
+    monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path)
     window = ui.MainWindow()
     previous = object()
     window.pipeline.yolo = previous
@@ -206,7 +206,7 @@ def test_failure_status_tracks_configuration_and_unload(monkeypatch, tmp_path):
 
 def test_failure_status_clears_only_for_relevant_changes(monkeypatch, tmp_path):
     app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(ui, 'ROOT', tmp_path)
+    monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path)
     window = ui.MainWindow()
     try:
         window._model_failures.update({key: key + ' failure' for key in ('yolo', 'phase', 'cell', 'numeric')})
@@ -227,7 +227,7 @@ def test_pending_summary_resolves_relative_paths_from_project(monkeypatch, tmp_p
     app = QApplication.instance() or QApplication([])
     project = tmp_path / 'project'
     elsewhere = tmp_path / 'elsewhere'; elsewhere.mkdir()
-    monkeypatch.setattr(ui, 'ROOT', project)
+    monkeypatch.setattr(ui, 'PROJECT_ROOT', project)
     monkeypatch.chdir(elsewhere)
     window = ui.MainWindow()
     try:

@@ -6,7 +6,7 @@ from recognition_lab import ui
 
 def test_diagnostics_dock_shrinks_and_pages_remain_accessible(monkeypatch, tmp_path):
     app = QApplication.instance() or QApplication([])
-    monkeypatch.setattr(ui, 'ROOT', tmp_path)
+    monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path)
     window = ui.MainWindow()
     try:
         window.resize(1200, 800)

@@ -11,7 +11,7 @@ def project(monkeypatch, tmp_path):
     app = QApplication.instance() or QApplication([])
     root = tmp_path / 'checkout'
     root.mkdir()
-    monkeypatch.setattr(ui, 'ROOT', root)
+    monkeypatch.setattr(ui, 'PROJECT_ROOT', root)
     yield root
     app.processEvents()
 

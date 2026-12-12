@@ -108,7 +108,7 @@ def test_detection_layer_and_numeric_layer_are_independent():
 
 
 def test_numeric_controls_are_independent_and_default_on(monkeypatch, tmp_path):
-    monkeypatch.setattr('recognition_lab.ui.ROOT', tmp_path)
+    monkeypatch.setattr('recognition_lab.ui.PROJECT_ROOT', tmp_path)
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(MainWindow, 'restore_workspace', lambda self: None, raising=False)
     window = MainWindow()

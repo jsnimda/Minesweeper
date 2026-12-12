@@ -4,7 +4,7 @@ from time import perf_counter
 import numpy as np
 from PIL import Image
 
-from .pipeline import device_for
+from .devices import device_for
 
 
 def synchronize(device):

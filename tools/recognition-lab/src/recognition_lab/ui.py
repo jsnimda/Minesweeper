@@ -8,7 +8,9 @@ from PySide6.QtCore import QEvent, QSettings, QSignalBlocker, QSize, Qt, QThread
 from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPalette, QPainter
 from PySide6.QtWidgets import (QApplication, QDialog, QPushButton, QStackedWidget, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QDockWidget, QTabWidget, QToolButton, QFileDialog, QComboBox, QLabel, QSpinBox, QDoubleSpinBox, QCheckBox, QLineEdit, QTextEdit, QListWidget, QTreeWidget, QTreeWidgetItem, QHeaderView, QMessageBox, QInputDialog, QScrollArea, QToolBar, QSizePolicy, QMenu)
 from .capture import Frame, capture_frame, monitors
-from .pipeline import Pipeline, Settings, ROOT, GEOMETRY_ROOT, device_for
+from .pipeline import Pipeline, Settings
+from .devices import device_for
+from .paths import PROJECT_ROOT
 from .results import NumericFailure, CompleteRecognition, RecognitionResult
 from .provenance import validation_errors, stage_summary
 from .session_log import SessionLog
@@ -150,7 +152,7 @@ class MainWindow(QMainWindow):
         self.next_job = 0; self.operation = None; self.session_log = SessionLog()
         self._dense_request = None
         self._model_failures = {}
-        settings_dir = ROOT / '.local'
+        settings_dir = PROJECT_ROOT / '.local'
         settings_dir.mkdir(parents=True, exist_ok=True)
         self.app_settings = QSettings(str(settings_dir / 'settings.ini'), QSettings.Format.IniFormat)
         self.preferences = self.read_preferences()
@@ -376,10 +378,10 @@ class MainWindow(QMainWindow):
         self.profile_menu_button.setMenu(menu); self.profile_menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         profile_layout.addWidget(self.profile_selector, 1); profile_layout.addWidget(self.profile_modified); profile_layout.addWidget(self.profile_menu_button)
         form.addRow('Profile', profile_row)
-        self.yolo_path = QLineEdit(str(ROOT/'models/yolo.pt'))
-        self.phase_path = QLineEdit(str(ROOT / 'models/phase_grid_unet.pt'))
-        self.cell_path = QLineEdit(str(ROOT / 'models'))
-        self.numeric_path = QLineEdit(str(ROOT / 'models'))
+        self.yolo_path = QLineEdit(str(PROJECT_ROOT/'models/yolo.pt'))
+        self.phase_path = QLineEdit(str(PROJECT_ROOT / 'models/phase_grid_unet.pt'))
+        self.cell_path = QLineEdit(str(PROJECT_ROOT / 'models'))
+        self.numeric_path = QLineEdit(str(PROJECT_ROOT / 'models'))
         self.model_browse_buttons = []
         self.cell_path.setToolTip('Choose a cell checkpoint in the models directory, such as '
                                  'cell_independent_v1.pt, cell_dual_head_v1.pt, or cell_board_context_v1.pt. '
@@ -867,12 +869,12 @@ class MainWindow(QMainWindow):
         return button
 
     def configured_path(self, key):
-        path = checkpoint_path(getattr(self, key + '_path').text(), ROOT)
+        path = checkpoint_path(getattr(self, key + '_path').text(), PROJECT_ROOT)
         # The existing cell and numeric defaults point to the browse directory.
-        return None if key in ('cell', 'numeric') and path == (ROOT / 'models').resolve() else path
+        return None if key in ('cell', 'numeric') and path == (PROJECT_ROOT / 'models').resolve() else path
 
     def model_configuration(self):
-        config = {f'{key}/path': stored_path(getattr(self, key + '_path').text(), ROOT) for key in MODEL_KEYS}
+        config = {f'{key}/path': stored_path(getattr(self, key + '_path').text(), PROJECT_ROOT) for key in MODEL_KEYS}
         config.update(device=self.device.currentText(), imgsz=self.imgsz.value(), confidence=self.conf.value(),
                       padding=self.padding.value(), batch_size=self.batch_size.value())
         return config
@@ -883,7 +885,7 @@ class MainWindow(QMainWindow):
         blockers = [QSignalBlocker(widget) for widget in widgets]
         try:
             for key in MODEL_KEYS:
-                path = checkpoint_path(config[f'{key}/path'], ROOT)
+                path = checkpoint_path(config[f'{key}/path'], PROJECT_ROOT)
                 getattr(self, key + '_path').setText(str(path) if path is not None else '')
             self.device.setCurrentText(config['device'])
             for key, widget in (('imgsz', self.imgsz), ('confidence', self.conf),
@@ -1014,7 +1016,7 @@ class MainWindow(QMainWindow):
         for key in MODEL_KEYS:
             value = self.app_settings.value(f'models/{key}/path')
             if value is not None:
-                path = checkpoint_path(str(value), ROOT)
+                path = checkpoint_path(str(value), PROJECT_ROOT)
                 getattr(self, key + '_path').setText(str(path) if path is not None else '')
         device = self.app_settings.value('models/device', 'auto', type=str)
         index = self.device.findText(device)
@@ -1398,7 +1400,7 @@ class MainWindow(QMainWindow):
             if key != 'numeric': self.invalidate_cells()
             else: self.show_diagnostics(); self.redraw()
             self.log_event('info', f'{key} model', 'Unloaded'); self.update_loaded(); return
-        path = str(checkpoint_path(getattr(self, key + '_path').text(), ROOT) or '')
+        path = str(checkpoint_path(getattr(self, key + '_path').text(), PROJECT_ROOT) or '')
         device = self.device.currentText()
         settings = self.settings() if hasattr(self, 'settings') else Settings(device=device)
         warm_up = getattr(self, 'preferences', {}).get('warm_up_models', False)
