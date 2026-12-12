@@ -1,5 +1,5 @@
 """Image content, labels and navigation for each viewer coordinate space."""
-from ..inspection.cell_inspection import hit_cell
+from ..inspection.cell_inspection import hit_recognition
 from ..inspection.dense_inspection import (CHANNEL_MODES, OVERVIEW_MODE, PHASE_LEGEND, PREDICTION_MODES,
                                            PROBABILITY_LEGEND, channel_image, overview_size, prediction_overview)
 from ..inspection.observation_view import mask_image
@@ -53,6 +53,7 @@ class ViewerContent:
         frame = self.session.frame
         selection = self.session.selection
         board_result = selection.cell_result
+        board_image = self._cell_cache.get(board_result, build=board_mode)
         tile = None
         dense = None
         if mode in PREDICTION_MODES:
@@ -68,7 +69,6 @@ class ViewerContent:
                     image = (prediction_overview(dense.fields) if mode == OVERVIEW_MODE
                              else channel_image(dense.fields, CHANNEL_MODES.index(mode)))
         elif source or board_mode:
-            board_image = self._cell_cache.get(board_result, build=board_mode)
             image = frame.image if source and frame is not None else (board_image if board_mode else None)
             kind = 'source' if source else 'board'
             key = (kind, id(frame) if source else id(board_result))
@@ -136,11 +136,7 @@ class ViewerContent:
         if self.kind == 'board':
             pixel = inspection.pixel
             text = f'Board pixels: {inspection.x:.3f}, {inspection.y:.3f}' + (f' | Pixel: {pixel[0]}, {pixel[1]}' if pixel is not None else ' | Pixel: —')
-            result = self.session.selection.cell_result
-            hit = hit_cell(result.board, 'Recognized board', inspection.x, inspection.y) if result is not None and pixel is not None else None
-            if hit is not None:
-                text += f' | Recognition cell row {hit[0]}, column {hit[1]}'
-            self.cursor_status.setText(text)
+            self.cursor_status.setText(self._cell_cursor(text, 'Recognized board', inspection))
             self.cursor_status.setToolTip('Coordinates refer to the reconstructed prediction board.')
             return
         if inspection.pixel is None:
@@ -170,13 +166,16 @@ class ViewerContent:
             self.cursor_status.setText(text)
             self.cursor_status.setToolTip('Model-input coordinates; screenshot mapping uses this observation’s transform.')
             return
-        self._set_cursor_with_cell(f'Cursor: {inspection.x:.3f}, {inspection.y:.3f} | {detail}', inspection)
-
-    def _set_cursor_with_cell(self, text, inspection):
-        result = self.session.selection.cell_result
-        if inspection.pixel is not None and self.kind == 'source' and result is not None:
-            hit = hit_cell(result.board, 'Source image', inspection.x, inspection.y)
-            if hit is not None:
-                text += f' | Recognition cell row {hit[0]}, column {hit[1]}'
+        text = f'Cursor: {inspection.x:.3f}, {inspection.y:.3f} | {detail}'
+        if self.kind == 'source':
+            text = self._cell_cursor(text, 'Source image', inspection)
         self.cursor_status.setText(text)
         self.cursor_status.setToolTip(text + f' | Exact viewer coordinate: ({inspection.x!r}, {inspection.y!r})')
+
+    def _cell_cursor(self, text, mode, inspection):
+        if inspection.pixel is not None:
+            hit = hit_recognition(self.session.selection, mode, inspection.x, inspection.y)
+            if hit is not None:
+                identity, (row, column) = hit
+                text += f' | Recognition cell row {row}, column {column} · Geometry {identity.index + 1}'
+        return text

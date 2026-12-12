@@ -182,11 +182,7 @@ class Pipeline:
         if model_ids[2] is None:
             status = 'no_model'
         else:
-            grids = (grid for grid in result.grids
-                     if 0 <= grid.detection_index < len(result.detections)
-                     and result.detections[grid.detection_index].name == 'grid'
-                     and grid.accepted_geometry is not None)
-            grid = min(grids, key=lambda candidate: candidate.detection_index, default=None)
+            grid = result.cell_target()
             if grid is None:
                 status = 'no_geometry'
             else:

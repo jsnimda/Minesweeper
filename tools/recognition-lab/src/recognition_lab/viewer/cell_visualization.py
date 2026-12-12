@@ -19,8 +19,8 @@ NUMBER_COLORS = {'one': 0xff1647bb, 'two': 0xff17752e, 'three': 0xffc62828,
                  'seven': 0xff222222, 'eight': 0xff686868}
 
 
-def overlay_available(content_mode, result):
-    return content_mode == 'Source image' and result is not None
+def overlay_available(content_mode, results):
+    return content_mode == 'Source image' and bool(results)
 
 
 def confidence_color(value):

@@ -1,10 +1,9 @@
-from types import SimpleNamespace
-
 from PIL import Image
 
 from recognition_lab.capture.frame import Frame
-from recognition_lab.recognition.results import DesktopMapping, Detection, RecognitionResult
+from recognition_lab.recognition.results import DesktopMapping
 from recognition_lab.recognition.session import RecognitionSession
+from tests.support.cells import board, cell_pipeline, grids_result, publish, recognition
 
 
 def revisions(state):
@@ -33,13 +32,16 @@ def test_replacement_invalidates_pending_jobs_before_hiding_and_clears_derived_s
     previous = Frame(Image.new('RGB', (12, 12)), None, 'first')
     session.replace_frame(previous)
     state = session.selection
-    result = RecognitionResult([Detection('grid', .9, (0, 0, 10, 10))])
+    predictions = board(), board(offset=1)
+    result = grids_result(*predictions)
+    state.bind_cell_context(lambda: session.frame.image, cell_pipeline())
     state.replace(result)
     state.select(state.snapshot.detection_id(0))
     assert session.result is result
-    state.cell_result = SimpleNamespace(board=SimpleNamespace(rows=1, columns=1))
+    for grid, prediction in zip(result.grids, predictions):
+        publish(state, recognition(previous.image, result, grid, prediction))
+    assert len(state.cell_results()) == 2
     assert state.select_cell(0, 0)
-    state.cell_status = 'ready'
     state.dense_prediction = object()
     state.numeric_results[1] = object()
     state.numeric_status = 'completed'
@@ -51,6 +53,6 @@ def test_replacement_invalidates_pending_jobs_before_hiding_and_clears_derived_s
     assert session.frame is frame and session.generation == 2
     assert session.result is state.snapshot is state.selected is None
     assert state.cell_result is state.selected_cell is state.dense_prediction is None
-    assert state.cell_status == 'No cell recognition result.'
+    assert not state.cell_results() and state.cell_status == 'No cell recognition result.'
     assert not state.numeric_results and state.numeric_status == 'not_attempted'
     assert revisions(state) == (cells + 1, dense + 1, numeric + 1, selected)

@@ -5,6 +5,7 @@ from PIL import Image
 
 from recognition_lab.recognition.state import RecognitionSelection
 from recognition_lab.viewer.content import ViewerContent
+from tests.support.cells import cell_pipeline, grids_result, publish, recognition
 from recognition_lab.viewer.viewport import ViewportTransform
 
 
@@ -72,8 +73,12 @@ def test_source_and_board_viewport_states_and_no_replacement_for_same_result():
     assert canvas.transform == ViewportTransform(2, 7, 9)
     assert content.image_status.text == "Screenshot: 100 × 100"
 
-    board = SimpleNamespace(rows=1, columns=2, extraction_valid=np.array([[True, False]]))
-    state.cell_result = SimpleNamespace(board=board)
+    board = SimpleNamespace(rows=1, columns=2, extraction_valid=np.array([[True, False]]),
+                            x_edges=[0, 4, 8], y_edges=[0, 4])
+    result = grids_result(board)
+    state.bind_cell_context(lambda: frame.image, cell_pipeline())
+    state.replace(result, fallback_to_first_grid=True)
+    publish(state, recognition(frame.image, result, result.grids[0], board))
     content.content_mode.text = "Recognized board"
     content.update()
     assert content.kind == "board" and canvas.image_size == (64, 32)

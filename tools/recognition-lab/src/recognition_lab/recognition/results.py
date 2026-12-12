@@ -63,6 +63,14 @@ class RecognitionResult:
     job_cell_status: str | None = None
     run_performance: object | None = None
 
+    def cell_target(self) -> GeometryResult | None:
+        """Run All attempts the first accepted grid in detection order."""
+        grids = (grid for grid in self.grids
+                 if 0 <= grid.detection_index < len(self.detections)
+                 and self.detections[grid.detection_index].name == 'grid'
+                 and grid.accepted_geometry is not None)
+        return min(grids, key=lambda grid: grid.detection_index, default=None)
+
     def detection_timings(self):
         """Carry only upstream detection timings into a new geometry job."""
         return {key: value for key, value in self.timings.items()
@@ -121,6 +129,14 @@ class CellRecognition:
     fingerprint_status: str
     duration_ms: float
     execution_device: str | None = None
+
+    def summary(self):
+        board = self.board
+        valid = int(board.extraction_valid.sum())
+        invalid = board.rows * board.columns - valid
+        return (f'Recognized {board.rows} × {board.columns}: {valid} valid, '
+                f'{invalid} invalid; {self.duration_ms:.1f} ms; '
+                f'device: {self.execution_device or "unavailable"}')
 
 
 @dataclass(frozen=True)

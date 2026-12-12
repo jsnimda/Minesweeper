@@ -9,7 +9,8 @@ from ..devices import device_for
 from ..inspection.dense_inspection import DenseRequest, predict_dense, unavailable_reason
 from .provenance import validation_errors
 from .reporting import run_failures
-from .results import CellRecognition, CompleteRecognition, NumericFailure, RecognitionResult
+from .results import CompleteRecognition, NumericFailure, RecognitionResult
+from .state import CellRequest, cell_requirements, matches_cell
 
 if TYPE_CHECKING:
     from ..app.operations import Operation, OperationController
@@ -57,12 +58,13 @@ class RecognitionController:
         self.snapshot_changed = snapshot_changed
         self.status_changed = status_changed
         self._dense_request: DenseRequest | None = None
-        self._cell_job_revision: int | None = None
+        session.selection.bind_cell_context(lambda: session.frame.image if session.frame is not None else None, pipeline)
+        self._cell_request: CellRequest | None = None
         self._numeric_failure_handler: Callable[[str, str], None] | None = None
 
     def operation_finished(self):
         self._dense_request = None
-        self._cell_job_revision = None
+        self._cell_request = None
         self._numeric_failure_handler = None
 
     def handle_failure(self, operation: Operation, error: str, details: str) -> bool:
@@ -76,11 +78,17 @@ class RecognitionController:
             self.log_event('warning', label, f'Obsolete observation failure ignored: {details}', job)
             return True
 
+        if label == 'cell recognition' and not selection.cell_request_is_current(self._cell_request):
+            if selection.discard_cell_request(self._cell_request):
+                self.derived_changed()
+            self.log_event('warning', label, f'Obsolete cell failure ignored: {details}', job)
+            return True
+
         self.log_event('error', label, details, job)
         if label == 'numeric recognition' and self._numeric_failure_handler is not None:
             self._numeric_failure_handler(error, details)
-        if label == 'cell recognition' and selection.cell_revision == self._cell_job_revision:
-            selection.cell_status = f'Cell recognition failed: {error}'
+        if label == 'cell recognition':
+            selection.fail_cells(self._cell_request.identity, error)
             self.derived_changed()
         self.warn(f'{label} failed', error)
         return True
@@ -126,22 +134,10 @@ class RecognitionController:
         return errors
 
     def cell_prerequisites(self):
-        errors = []
-        if self.session.frame is None:
-            errors.append('an image')
-        if self.pipeline.cell is None:
-            errors.append('a loaded cell model')
-        grid = self.session.selection.grid()
-        result = self.session.result
-        if (grid is None or result is None or not any(candidate is grid for candidate in result.grids)
-                or not 0 <= grid.detection_index < len(result.detections)
-                or result.detections[grid.detection_index].name != 'grid'):
-            errors.append('a selected grid with geometry')
-        elif grid.accepted_geometry is None:
-            errors.append('accepted grid geometry')
-        if grid is not None and result is not None and not self.pipeline.geometry_is_current(result):
-            errors.append('current detection and geometry models')
-        return errors
+        selection = self.session.selection
+        grid = selection.snapshot.cell_grid(selection.geometry_id()) if selection.snapshot is not None else None
+        image = self.session.frame.image if self.session.frame is not None else None
+        return cell_requirements(image, self.session.result, grid, self.pipeline)
 
     def run(self, mode):
         if self.operations.active:
@@ -223,28 +219,30 @@ class RecognitionController:
         selection = self.session.selection
         errors = self.cell_prerequisites()
         if errors:
-            selection.clear_cells('Cell recognition unavailable: ' + ', '.join(errors))
-            self.derived_changed()
+            if not selection.cell_results():
+                selection.cell_notice = 'Cell recognition unavailable: ' + ', '.join(errors)
+                self.derived_changed()
             self.warn('Cell recognition', 'Requires: ' + ', '.join(errors))
             return
-        image, result, grid = self.session.frame.image, self.session.result, selection.grid()
         pipeline = self.pipeline
-        model_id = pipeline.cell_id
-        selection.clear_cells('Recognizing cells…')
-        revision = selection.cell_revision
-        self._cell_job_revision = revision
+        request = selection.begin_cells()
+        self._cell_request = request
         self.derived_changed()
 
         def completed(value):
-            if (selection.cell_revision != revision or self.session.frame is None
-                    or self.session.frame.image is not image or self.session.result is not result
-                    or selection.grid() is not grid or self.pipeline.cell_id != model_id
-                    or self.cell_prerequisites()):
+            if not selection.cell_request_is_current(request):
+                if selection.discard_cell_request(request):
+                    self.derived_changed()
+                self.log_event('info', 'cell recognition', 'Obsolete completion ignored', self.operations.current_job)
                 return
-            self.publish_cell_result(value)
+            if not selection.publish_cell_result(request.identity, value):
+                selection.fail_cells(request.identity, 'Result identity mismatch.')
+                self.log_event('error', 'cell recognition', 'Cell result identity mismatch; completion ignored',
+                               self.operations.current_job)
+            self.derived_changed()
 
-        self.operations.start_worker(lambda: pipeline.recognize_cells(image, result, grid), completed,
-                                     operation='cell recognition')
+        self.operations.start_worker(lambda: pipeline.recognize_cells(request.image, request.result, request.grid),
+                                     completed, operation='cell recognition')
 
     def run_numeric(self):
         if self.operations.active or self.capture_in_progress():
@@ -314,17 +312,6 @@ class RecognitionController:
         self.session.selection.replace(None)
         self.snapshot_changed()
 
-    def publish_cell_result(self, value: CellRecognition):
-        selection = self.session.selection
-        selection.cell_result = value
-        board = value.board
-        valid = int(board.extraction_valid.sum())
-        invalid = board.rows * board.columns - valid
-        selection.cell_status = (f'Recognized {board.rows} × {board.columns}: {valid} valid, '
-                                 f'{invalid} invalid; {value.duration_ms:.1f} ms; '
-                                 f'device: {value.execution_device or "unavailable"}')
-        self.derived_changed()
-
     def _can_publish_complete(self, outcome, image, model_ids, numeric_id):
         # Validate the entire outcome before replacing even the upstream snapshot.
         if (self.session.frame is None or self.session.frame.image is not image or self.pipeline.model_ids() != model_ids
@@ -336,9 +323,9 @@ class RecognitionController:
                            self.operations.current_job)
             return False
         cell = outcome.cell
-        if cell is not None and (cell.source_image is not image or cell.source_result is not outcome.result
-                                 or cell.model_id != model_ids[2]
-                                 or not any(grid is cell.grid for grid in outcome.result.grids)):
+        if ((cell is not None) != (outcome.cell_status == 'completed')
+                or cell is not None and not matches_cell(cell, image, outcome.result,
+                                                        outcome.result.cell_target(), self.pipeline)):
             self.log_event('error', 'all recognition', 'Cell result identity mismatch; completion ignored', self.operations.current_job)
             return False
         for index, value in outcome.numeric_results.items():
@@ -365,24 +352,28 @@ class RecognitionController:
                            self.operations.current_job)
         failures = run_failures(outcome, include_cells=False)
         if cell is not None:
-            if selection.grid() is cell.grid:
-                self.publish_cell_result(cell)
-                if failures:
-                    selection.cell_status += ' · Run All: ' + '; '.join(failures)
-                    self.status_changed()
-            else:
-                selection.cell_status = 'Cell recognition failed: selected grid is unavailable.'
-                self.log_event('error', 'cell recognition', 'Recognized grid could not be selected', self.operations.current_job)
-                self.derived_changed()
+            selection.publish_cell_result(selection.snapshot.id_for_grid(cell.grid), cell)
+            self.derived_changed()
+            if failures:
+                selection.cell_notice = 'Run All: ' + '; '.join(failures)
+                self.status_changed()
             return
         messages = {'no_model': 'Cell recognition skipped: no cell model loaded.',
                     'no_geometry': 'Cell recognition skipped: no accepted grid geometry.',
                     'failed': f'Cell recognition failed: {outcome.error}'}
-        selection.cell_status = messages[outcome.cell_status]
+        message = messages[outcome.cell_status]
+        if outcome.cell_status == 'failed':
+            target = outcome.result.cell_target()
+            if target is not None:
+                identity = selection.snapshot.id_for_grid(target)
+                selection.fail_cells(identity, outcome.error)
+                if identity != selection.geometry_id():
+                    message = f'Run All · Grid {target.detection_index + 1}, Geometry {identity.index + 1} · {message}'
         if failures:
-            selection.cell_status += ' · Run All: ' + '; '.join(failures)
+            message += ' · Run All: ' + '; '.join(failures)
+        selection.cell_notice = message
         self.log_event('error' if outcome.cell_status == 'failed' else 'info', 'cell recognition',
-                       outcome.error_details or selection.cell_status, self.operations.current_job)
+                       outcome.error_details or message, self.operations.current_job)
         self.derived_changed()
 
     def accept_result(self, result: RecognitionResult, *, geometry_update=False, selected_grid=None):
@@ -390,8 +381,7 @@ class RecognitionController:
         selection = self.session.selection
         selection.replace(result, geometry_update=geometry_update, fallback_to_first_grid=True)
         if selected_grid is not None:
-            index = next((i for i, grid in enumerate(result.grids) if grid is selected_grid), None)
-            identity = selection.snapshot.geometry_id(index) if index is not None else None
+            identity = selection.snapshot.id_for_grid(selected_grid)
             if identity is not None:
                 selection.select(identity)
         self.snapshot_changed()

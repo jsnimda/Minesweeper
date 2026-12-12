@@ -1,6 +1,5 @@
-from tests.support.models import lifecycle_for_test_window
-from tests.support.recognition import recognition_controller, recognition_session
 """Cell recognition uses native image evidence and current accepted geometry."""
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -13,8 +12,10 @@ from cell_recognition.models.architecture import (ADAPTIVE_SURFACE_FILM_ARCHITEC
                                                   INDEPENDENT_ARCHITECTURE)
 from recognition_lab.recognition.pipeline import Pipeline
 from recognition_lab.recognition.provenance import DetectionProvenance, GeometryProvenance
-from recognition_lab.recognition.state import RecognitionSelection
 from recognition_lab.recognition.results import Crop, Detection, GeometryResult, RecognitionResult
+from tests.support.cells import publish
+from tests.support.models import lifecycle_for_test_window
+from tests.support.recognition import recognition_controller, recognition_session
 
 
 def fixture(accepted=True):
@@ -99,27 +100,31 @@ def test_prerequisites_and_rejected_or_foreign_geometry():
         pipeline.recognize_cells(image, result, grid)
 
 
-def test_selection_invalidates_only_on_grid_or_snapshot_change():
-    _, result, grid = fixture()
+def test_selection_retains_each_grid_until_snapshot_change():
+    image, result, grid = fixture()
     second = GeometryResult(1, grid.crop, SimpleNamespace(accepted=True, final_lattice=None,
-                          candidate_geometry=grid.compact_result.candidate_geometry))
+                            candidate_geometry=grid.compact_result.candidate_geometry))
     result.detections.append(Detection('grid', .8, (1, 1, 5, 5)))
     result.grids.append(second)
-    selection = RecognitionSelection()
-    selection.replace(result)
+    pipeline = pipeline_for(INDEPENDENT_ARCHITECTURE)
+    session = recognition_session(image, result)
+    recognition_controller(session, pipeline)
+    selection = session.selection
     selection.select(selection.snapshot.roots[0].id)
-    marker = object()
-    selection.cell_result = marker
+    first = publish(selection, pipeline.recognize_cells(image, result, grid))
     selection.select(selection.snapshot.roots[0].children[0].id)
-    assert selection.cell_result is marker
+    assert selection.cell_result is first
     selection.select(selection.snapshot.roots[1].id)
     assert selection.cell_result is None and selection.grid() is second
-    selection.cell_result = marker
+    publish(selection, pipeline.recognize_cells(image, result, second))
+    assert len(selection.cell_results()) == 2
+    selection.select(selection.snapshot.roots[0].id)
+    assert selection.cell_result is first
     selection.replace(result, geometry_update=True)
-    assert selection.cell_result is None and result.grids[0] is grid
-    selection.cell_result = marker
+    assert not selection.cell_results() and result.grids[0] is grid
+    publish(selection, pipeline.recognize_cells(image, result, grid))
     selection.replace(None)
-    assert selection.cell_result is None
+    assert not selection.cell_results()
 
 
 def test_stale_geometry_and_selection_prerequisites():
@@ -141,23 +146,25 @@ def test_stale_geometry_and_selection_prerequisites():
     assert 'a selected grid with geometry' in controller.cell_prerequisites()
 
 
-def test_async_result_ignored_if_grid_changes_and_failure_clears():
+def test_async_result_retained_after_deselection_and_failure_clears_target():
     image, result, grid = fixture()
     pipeline = pipeline_for(INDEPENDENT_ARCHITECTURE)
     session = recognition_session(image, result)
     selection = session.selection
     selection.select(selection.snapshot.roots[0].id)
-    selection.cell_result = object()
     pending = []
     warnings = []
     operations = SimpleNamespace(active=False, start_worker=lambda action, done, **kwargs: pending.append((action, done)))
     controller = recognition_controller(session, pipeline, operations, warn=lambda *args: warnings.append(args))
+    publish(selection, pipeline.recognize_cells(image, result, grid))
     controller.run_cells()
     assert selection.cell_result is None and 'Recognizing' in selection.cell_status
     selection.select(None)
-    pending[0][1](object())
-    assert selection.cell_result is None
+    completed = pending[0][0]()
+    pending[0][1](completed)
+    assert selection.selected is None and selection.cell_result is None
     selection.select(selection.snapshot.roots[0].id)
+    assert selection.cell_result is completed
     controller.run_cells()
     from recognition_lab.app.operations import Operation
     operation = Operation(1, 'cell recognition', True, pending[-1][1])
@@ -188,7 +195,6 @@ def test_model_load_failure_preserves_cells_success_and_unload_clear_them():
     session = recognition_session(image, result)
     selection = session.selection
     selection.select(selection.snapshot.roots[0].id)
-    marker = object(); selection.cell_result = marker
     paths = SimpleNamespace(text=lambda: 'model.pt')
     def start(action, done, **kwargs):
         action(lambda *args: None)
@@ -199,21 +205,22 @@ def test_model_load_failure_preserves_cells_success_and_unload_clear_them():
                              operations=SimpleNamespace(active=False, current_job=1, start_with_progress=start),
                              update_loaded=lambda: None, log_event=lambda *args: None)
     window.recognition_controller = recognition_controller(session, pipeline, window.operations)
+    previous = publish(selection, pipeline.recognize_cells(image, result, grid))
     previous_model = pipeline.cell
     def fail(path, device):
         raise ValueError('bad checkpoint')
     pipeline.load_cell = fail
     with pytest.raises(ValueError, match='bad checkpoint'):
         lifecycle_for_test_window(window).model_action( 'cell', True)
-    assert selection.cell_result is marker and pipeline.cell is previous_model
-    def replace(path, device):
+    assert selection.cell_result is previous and pipeline.cell is previous_model
+    def replace_model(path, device):
         pipeline.cell = object()
         pipeline.cell_identity = SimpleNamespace(sha256='digest', fingerprint_status='available')
         pipeline.cell_id += 1
-    pipeline.load_cell = replace
+    pipeline.load_cell = replace_model
     lifecycle_for_test_window(window).model_action( 'cell', True)
     assert selection.cell_result is None and pipeline.cell is not previous_model
-    selection.cell_result = marker
+    publish(selection, replace(previous, model_id=pipeline.cell_id))
     lifecycle_for_test_window(window).model_action( 'cell', False)
     assert selection.cell_result is None and pipeline.cell is None
     assert selection.snapshot.result is result and result.grids[0] is grid

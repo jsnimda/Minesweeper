@@ -14,7 +14,7 @@ from ..capture.frame import Frame
 from ..capture.screen import capture_frame, monitors
 from ..diagnostics.panel import DiagnosticsPanel
 from ..diagnostics.session_log import SessionLog
-from ..inspection.cell_inspection import hit_cell, selected_bounds
+from ..inspection.cell_inspection import hit_recognition, selected_bounds
 from ..inspection.dense_inspection import OVERVIEW_MODE, PREDICTION_MODES
 from ..inspection.inspector_controller import InspectorController
 from ..inspection.result_tree_controller import ResultTreeController
@@ -587,10 +587,11 @@ class MainWindow(QMainWindow):
         cell_result = selection.cell_result
         cell_selection = selection.selected_cell
         cell_mode = self.cell_overlay.currentText()
-        cell_available = overlay_available(self.content_mode.currentText(), cell_result)
+        cell_results = selection.cell_results() if self.viewer_content.kind == 'source' else ()
+        cell_available = overlay_available(self.content_mode.currentText(), cell_results)
         self.cell_overlay.setEnabled(cell_available)
         self.cell_opacity.setEnabled(cell_available and cell_mode != 'None')
-        self.cell_legend.setText(('Cell visualization unavailable for this content or selection' if not cell_available else
+        self.cell_legend.setText(('Cell visualization unavailable for this content' if not cell_available else
                                   STATE_LEGEND if cell_mode == 'Predicted states' else
                                   CONFIDENCE_LEGEND if cell_mode == 'Confidence' else 'Cell visualization off'))
         cell_opacity = self.cell_opacity.value() / 100
@@ -600,10 +601,11 @@ class MainWindow(QMainWindow):
             image_size = image.size if image is not None else None
             boundary_overlay = self.diagnostics_panel.boundary_overlay(selection.snapshot, selection.selected)
             def visualize(canvas, magnification, dpr):
-                if cell_result is not None:
+                if cell_results:
                     tr = self.canvas.transform
                     viewport = (*tr.to_image(0, 0), *tr.to_image(self.canvas.width(), self.canvas.height()))
-                    draw_cells(canvas, cell_result.board, cell_mode, cell_opacity, magnification, viewport)
+                    for _, recognition in cell_results:
+                        draw_cells(canvas, recognition.board, cell_mode, cell_opacity, magnification, viewport)
                 draw(canvas, result, layers, style, magnification, dpr, numeric_labels, image_size)
                 draw_boundary_diagnostics(canvas, boundary_overlay, style, magnification, dpr)
                 draw_selection(canvas, bounds, magnification, dpr, style.opacity)
@@ -772,15 +774,18 @@ class MainWindow(QMainWindow):
         # Resolve on release against the current snapshot, never an ID saved at press.
         position = image_point(self.canvas.transform, point, self.canvas.image_size)
         selection = self.session.selection
-        result = selection.cell_result
-        cell = hit_cell(result.board, mode, *position) if result is not None and position is not None else None
-        if cell is not None:
+        hit = hit_recognition(selection, mode, *position) if position is not None else None
+        if hit is not None:
+            identity, cell = hit
+            if identity != selection.geometry_id():
+                selection.select(identity)
+                self.result_tree_controller.sync_selection()
             selection.select_cell(*cell)
             self.inspector_tabs.setCurrentWidget(self.inspector_controller.cell_inspector)
-            self.show_diagnostics(); self.redraw()
+            self.refresh_selection()
             return
         selection.clear_selected_cell()
-        if mode == 'Recognized board' or position is None:
+        if mode == 'Recognized board':
             self.show_diagnostics(); self.redraw()
             return
         identity = hit_detection(selection.snapshot, self.canvas.transform, point,

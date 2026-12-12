@@ -1,0 +1,185 @@
+"""Offscreen interaction with real tree, inspector, canvas, and worker delivery."""
+import pytest
+import skia
+from PIL import Image
+from PySide6.QtCore import QPoint, QThread, Qt
+from PySide6.QtTest import QTest
+
+from recognition_lab.app.main_window import MainWindow
+from recognition_lab.capture.frame import Frame
+from recognition_lab.viewer.viewport import ViewportTransform
+from tests.support.cells import board, grids_result, publish, recognition
+from tests.support.operations import deliver
+
+
+@pytest.fixture
+def window(app, isolate_window_project_root):
+    window = MainWindow()
+    try:
+        window.model_controls.device.setCurrentText('cpu')
+        window.set_frame(Frame(Image.new('RGB', (32, 20)), None, 'test'))
+        window.pipeline.yolo, window.pipeline.yolo_id = object(), 1
+        window.pipeline.phase, window.pipeline.phase_id = object(), 2
+        window.pipeline.cell, window.pipeline.cell_id = object(), 3
+        yield window
+    finally:
+        if window.operations.active:
+            deliver(app, window.operations)
+        window.close()
+        app.processEvents()
+
+
+def inspect(window, x, y):
+    point = window.canvas.transform.to_viewport(x, y)
+    window.viewer_content.update_cursor_status(window.canvas.inspect_at(*point))
+    return window.cursor_status.text()
+
+
+def click(window, x, y):
+    window.canvas.clicked.emit(window.canvas.transform.to_viewport(x, y))
+
+
+def render(window):
+    surface = skia.Surface(32, 20)
+    canvas = surface.getCanvas()
+    canvas.clear(0xffffffff)
+    window.canvas.visualization(canvas, 1, 1)
+    return surface.makeImageSnapshot().toarray(colorType=skia.ColorType.kRGBA_8888_ColorType)
+
+
+def test_two_grid_interaction_and_worker_delivery(app, window):
+    first, second = board(), board(offset=12)
+    second.visible_predictions[0, 0] = 9
+    first.confidence.fill(0.)
+    second.confidence.fill(1.)
+    result = grids_result(first, second)
+    calls = []
+
+    def recognize(image, source, grid):
+        calls.append((grid.detection_index, QThread.currentThread() == app.thread()))
+        return recognition(image, source, grid, (first, second)[grid.detection_index])
+
+    window.pipeline.recognize_cells = recognize
+    controller = window.recognition_controller
+    controller.accept_result(result)
+    state, tree = window.session.selection, window.result_tree
+    inspector = window.inspector_controller.cell_inspector
+    a, b = tree.topLevelItem(0).child(0), tree.topLevelItem(1).child(0)
+    window.actions['cells'].trigger()
+    assert window.operations.active
+    tree.setCurrentItem(b)
+    window.content_mode.setCurrentText('Recognized board')
+    deliver(app, window.operations)
+    assert tree.currentItem() is b and state.grid() is result.grids[1]
+    assert state.cell_result is None and 'not been recognized' in window.model_controls.cell_status.text()
+    assert window.canvas.image_size is None and 'unavailable' in window.content_label.text()
+    window.actions['cells'].trigger()
+    tree.setCurrentItem(a)
+    assert window.canvas.image_size == (96, 64)
+    image_a = window.canvas.source_image
+    deliver(app, window.operations)
+    assert calls == [(0, False), (1, False)]
+    assert tree.currentItem() is a and window.canvas.source_image is image_a
+    assert state.cell_result.board is first and len(state.cell_results()) == 2
+    tree.setCurrentItem(b)
+    assert state.cell_result.board is second and window.canvas.image_size == (96, 64)
+    assert window.canvas.source_image.tobytes() != image_a.tobytes()
+    assert 'row 0, column 0 · Geometry 2' in inspect(window, 3, 5)
+    click(window, 3, 5)
+    assert state.grid() is result.grids[1] and state.selected_cell == (0, 0)
+    assert '14.25' in inspector.summary.text()
+    tree.setCurrentItem(tree.topLevelItem(2))
+    assert window.canvas.image_size is None and state.selected_cell is None
+    assert 'No cell recognition' in inspector.summary.text()
+    assert '2 recognized grids' in window.model_controls.cell_status.text()
+
+    window.content_mode.setCurrentText('Source image')
+    window.canvas.set_transform(ViewportTransform())
+    window.vector_opacity.setValue(0)
+    window.cell_overlay.setCurrentText('Confidence')
+    window.cell_opacity.setValue(100)
+    assert window.cell_overlay.isEnabled() and window.cell_opacity.isEnabled()
+    pixels = render(window)
+    assert tuple(pixels[5, 3, :3]) == (255, 0, 0)
+    assert tuple(pixels[5, 15, :3]) == (0, 255, 0)
+    assert 'row 1, column 0 · Geometry 1' in inspect(window, 3, 5)
+    assert 'row 0, column 1 · Geometry 2' in inspect(window, 16.5, 2)
+    window.cell_opacity.setValue(0)
+    click(window, 16.5, 2)
+    assert tree.currentItem() is b and state.selected_cell == (0, 1)
+    assert window.inspector_tabs.currentWidget() is inspector and 'invalid extraction' in inspector.summary.text()
+    assert window.actions['cells'].isEnabled()
+    window.cell_overlay.setCurrentText('None')
+    click(window, 3, 5)
+    assert tree.currentItem() is a and state.selected_cell == (1, 0)
+    assert 'Row 1, column 0' in inspector.summary.text()
+    tree.setCurrentItem(a.child(1))
+    assert state.selected_cell == (1, 0)
+    click(window, 30, 18)
+    assert state.selected is state.selected_cell is tree.currentItem() is None
+    assert 'No cell recognition' in inspector.summary.text() and not window.actions['cells'].isEnabled()
+    assert window.cell_overlay.isEnabled() and len(state.cell_results()) == 2
+    window.cell_overlay.setCurrentText('Confidence')
+    window.cell_opacity.setValue(100)
+    assert (render(window) == pixels).all()
+    click(window, 3, 5)
+    assert state.selected_cell == (1, 0)
+    window.content_mode.setCurrentText('Recognized board')
+    window.pipeline.unload_cell()
+    controller.invalidate_model_results('cell')
+    assert not state.cell_results() and window.canvas.image_size is None and state.selected_cell is None
+    assert 'No cell recognition' in inspector.summary.text()
+    window.pipeline.cell, window.pipeline.cell_id = object(), 4
+    for grid, prediction in zip(result.grids, (first, second)):
+        publish(state, recognition(window.session.frame.image, result, grid, prediction, model_id=4))
+    window.content_mode.setCurrentText('Source image')
+    assert window.cell_overlay.isEnabled()
+    window.set_frame(Frame(Image.new('RGB', (32, 20)), None, 'next'))
+    assert not window.cell_overlay.isEnabled() and not state.cell_results()
+    assert 'Recognition cell' not in inspect(window, 3, 5)
+
+
+def test_overlap_uses_last_drawn_geometry_regardless_of_publication_order(window):
+    lower, upper = board(), board(offset=3)
+    lower.confidence.fill(0.)
+    upper.confidence.fill(1.)
+    result = grids_result(lower, upper)
+    result.grids[1].detection_index = 0
+    window.recognition_controller.accept_result(result)
+    state = window.session.selection
+    for index, prediction in [(1, upper), (0, lower)]:
+        publish(state, recognition(window.session.frame.image, result, result.grids[index], prediction))
+    window.canvas.set_transform(ViewportTransform())
+    window.vector_opacity.setValue(0)
+    window.cell_overlay.setCurrentText('Confidence')
+    window.cell_opacity.setValue(100)
+    assert tuple(render(window)[5, 6, :3]) == (0, 255, 0)
+    assert 'row 1, column 0 · Geometry 2' in inspect(window, 6, 5)
+    window.vector_opacity.setValue(100)
+    QTest.mouseClick(window.canvas, Qt.MouseButton.LeftButton, pos=QPoint(6, 5))
+    assert state.selected == state.snapshot.geometry_id(1) and state.selected_cell == (1, 0)
+    assert window.result_tree.currentItem() is window.result_tree.topLevelItem(0).child(1)
+
+
+def test_release_resolves_current_cells_after_replacement(window):
+    first, second = board(), board(offset=12)
+    result = grids_result(first, second)
+    controller = window.recognition_controller
+    controller.accept_result(result)
+    image = window.session.frame.image
+    state = window.session.selection
+    publish(state, recognition(image, result, result.grids[0], first))
+    window.canvas.set_transform(ViewportTransform())
+    window.vector_opacity.setValue(0)
+    position = QPoint(3, 5)
+    QTest.mousePress(window.canvas, Qt.MouseButton.LeftButton, pos=position)
+    state.clear_cell_result(state.snapshot.geometry_id(0))
+    publish(state, recognition(image, result, result.grids[1], second))
+    window.refresh_derived_results()
+    QTest.mouseRelease(window.canvas, Qt.MouseButton.LeftButton, pos=position)
+    assert state.selected is state.selected_cell is None
+    assert len(state.cell_results()) == 1
+    QTest.mousePress(window.canvas, Qt.MouseButton.LeftButton, pos=QPoint(15, 5))
+    controller.accept_result(grids_result(first))
+    QTest.mouseRelease(window.canvas, Qt.MouseButton.LeftButton, pos=QPoint(15, 5))
+    assert state.selected == state.snapshot.detection_id(0) and state.selected_cell is None

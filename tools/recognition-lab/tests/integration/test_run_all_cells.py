@@ -7,6 +7,8 @@ import numpy as np
 import pytest
 
 from recognition_lab.recognition.pipeline import Pipeline, Settings
+from recognition_lab.recognition.provenance import DetectionProvenance, GeometryProvenance
+from tests.support.cells import board, grids_result, publish, recognition
 from recognition_lab.recognition.results import CellRecognition, CompleteRecognition, Crop, Detection, GeometryResult, RecognitionResult
 from recognition_lab.app.main_window import MainWindow
 
@@ -14,7 +16,7 @@ from recognition_lab.app.main_window import MainWindow
 def grid(index, accepted):
     return GeometryResult(index, Crop((0, 0, 10, 10), False),
                           SimpleNamespace(accepted=accepted, final_lattice=None,
-                                          candidate_geometry=SimpleNamespace(x_edges=[0., 10.], y_edges=[0., 10.])))
+                                          candidate_geometry=SimpleNamespace(x_edges=[0., 5., 10.], y_edges=[0., 5., 10.])))
 
 
 def setup_pipeline(accepted, *, cell=True):
@@ -24,8 +26,11 @@ def setup_pipeline(accepted, *, cell=True):
     pipeline.cell, pipeline.cell_id = (object(), 3) if cell else (None, None)
     calls = []
     detections = [Detection('grid', .9, (0, 0, 10, 10)) for _ in accepted]
-    detection_result = RecognitionResult(detections)
-    geometry_result = RecognitionResult(detections, [grid(i, state) for i, state in enumerate(accepted)])
+    provenance = DetectionProvenance('cpu', 'cpu', '/d', 1, 1280, .25)
+    detection_result = RecognitionResult(detections, detection_provenance=provenance)
+    geometry_result = RecognitionResult(detections, [grid(i, state) for i, state in enumerate(accepted)],
+                                        detection_provenance=provenance,
+                                        geometry_provenance=GeometryProvenance('cpu', 'cpu', '/g', 2, 0, 8))
     def detect(image, settings):
         calls.append(('detect', image, settings)); return detection_result
     def geometry(image, result, settings):
@@ -110,11 +115,19 @@ def publication_controller(image, pipeline):
     return controller, logs, refresh
 
 
+def previous_recognition(controller):
+    prediction = board()
+    previous = grids_result(prediction)
+    state = controller.session.selection
+    state.replace(previous, fallback_to_first_grid=True)
+    publish(state, recognition(controller.session.frame.image, previous, previous.grids[0], prediction))
+
+
 def test_publish_selected_recognized_grid_and_exact_result_identity():
     pipeline, _, _, result = setup_pipeline([False, True])
     image = object(); outcome = pipeline.run_all(image, Settings(), pipeline.model_ids())
     controller, _, refresh = publication_controller(image, pipeline)
-    controller.session.selection.cell_result = SimpleNamespace(board=outcome.cell.board)
+    previous_recognition(controller)
     assert controller.session.selection.select_cell(0, 0)
     controller.publish_complete(outcome, image, pipeline.model_ids())
     state = controller.session.selection
@@ -139,7 +152,7 @@ def test_accept_result_selects_exact_geometry_node():
 def test_skipped_or_failed_publication_preserves_upstream_and_clears_cells(status):
     pipeline, _, _, result = setup_pipeline([True])
     image = object(); controller, logs, refresh = publication_controller(image, pipeline)
-    controller.session.selection.cell_result = object()
+    previous_recognition(controller)
     outcome = CompleteRecognition(result, None, status, 'RuntimeError: problem' if status == 'failed' else None,
                                   'traceback details' if status == 'failed' else None)
     controller.publish_complete(outcome, image, pipeline.model_ids())
@@ -219,3 +232,67 @@ def test_run_all_uses_single_guarded_worker_and_clears_old_cells(monkeypatch):
     assert outcome.result is result and outcome.cell_status == 'no_model'
     assert [call[0] for call in calls] == ['detect', 'geometry']
     assert pending[-1][1] is image and pending[-1][2] == (1, 2, None)
+
+
+def test_run_all_then_standalone_keeps_both_grids_and_original_job_timing():
+    pipeline, calls, _, result = setup_pipeline([True, True])
+    image = object()
+    outcome = pipeline.run_all(image, Settings(), pipeline.model_ids())
+    performance = result.run_performance
+    controller, _, _ = publication_controller(image, pipeline)
+    previous_recognition(controller)
+    controller.publish_complete(outcome, image, pipeline.model_ids())
+    state = controller.session.selection
+    a, b = state.snapshot.geometry_id(0), state.snapshot.geometry_id(1)
+    assert state.selected == a and state.cell_results() == ((a, outcome.cell),)
+    assert [call[0] for call in calls] == ['detect', 'geometry', 'cells']
+    controller.operations = SimpleNamespace(active=False, start_worker=lambda fn, done, **kw: done(fn()))
+    state.select(b)
+    controller.run_cells()
+    assert state.cell_result.grid is result.grids[1] and state.cell_result_for(a) is outcome.cell
+    assert [call[0] for call in calls] == ['detect', 'geometry', 'cells', 'cells']
+    assert result.run_performance is performance and performance.cell_count == 4
+
+
+@pytest.mark.parametrize('change', ['missing provenance', 'rejected', 'wrong grid', 'non-grid', 'unloaded'])
+def test_ineligible_cell_prevents_entire_run_all_publication(change):
+    from dataclasses import replace
+
+    pipeline, _, _, result = setup_pipeline([True, True])
+    image = object()
+    outcome = pipeline.run_all(image, Settings(), pipeline.model_ids())
+    controller, logs, _ = publication_controller(image, pipeline)
+    previous_recognition(controller)
+    state = controller.session.selection
+    previous = state.snapshot
+    if change == 'missing provenance':
+        result.geometry_provenance = None
+    elif change == 'rejected':
+        result.grids[0].compact_result.accepted = False
+    elif change == 'wrong grid':
+        outcome = replace(outcome, cell=replace(outcome.cell, grid=result.grids[1]))
+    elif change == 'non-grid':
+        result.detections[0].name = 'timer'
+    else:
+        pipeline.cell = None
+    controller.publish_complete(outcome, image, pipeline.model_ids())
+    assert state.snapshot is previous and 'completion ignored' in logs[-1][2]
+
+
+def test_run_all_failure_on_later_grid_preserves_fallback_selection():
+    pipeline, _, _, result = setup_pipeline([False, True, True])
+    image = object()
+
+    def failed(*args):
+        raise RuntimeError('target failed')
+
+    pipeline.recognize_cells = failed
+    outcome = pipeline.run_all(image, Settings(), pipeline.model_ids())
+    controller, _, _ = publication_controller(image, pipeline)
+    controller.publish_complete(outcome, image, pipeline.model_ids())
+    state = controller.session.selection
+    assert state.selected == state.snapshot.detection_id(0) and 'Grid 2' in state.cell_status
+    state.select(state.snapshot.geometry_id(2))
+    assert 'failed' not in state.cell_status
+    state.select(state.snapshot.geometry_id(1))
+    assert 'target failed' in state.cell_status

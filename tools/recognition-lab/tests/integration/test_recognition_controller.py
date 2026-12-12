@@ -13,6 +13,7 @@ from recognition_lab.recognition.provenance import DetectionProvenance
 from recognition_lab.recognition.results import Detection, RecognitionResult
 from recognition_lab.recognition.session import RecognitionSession
 from tests.support.operations import deliver
+from tests.support.cells import board, cell_pipeline, grids_result, publish, recognition
 
 
 pytestmark = pytest.mark.usefixtures('isolate_window_project_root')
@@ -222,16 +223,21 @@ def test_partial_publication_order_and_status_only_refresh():
 @pytest.mark.parametrize('key', ['phase', 'yolo', 'numeric', 'cell'])
 @pytest.mark.parametrize('unload', [False, True])
 def test_only_model_dependents_are_invalidated(key, unload):
-    session = recognition_session(object(), RecognitionResult())
+    image = object()
+    predictions = board(), board(offset=10)
+    result = grids_result(*predictions)
+    session = recognition_session(image, result)
     state = session.selection
     snapshot = state.snapshot
-    cell, numeric, dense = object(), object(), object()
-    state.cell_result = cell
+    events = []
+    controller = recognition_controller(session, cell_pipeline(), derived_changed=lambda: events.append('derived'),
+                                        snapshot_changed=lambda: events.append('snapshot'))
+    state.select(snapshot.geometry_id(0))
+    for grid, prediction in zip(result.grids, predictions):
+        publish(state, recognition(image, result, grid, prediction))
+    cell, numeric, dense = state.cell_result, object(), object()
     state.numeric_results[0] = numeric
     state.dense_prediction = dense
-    events = []
-    controller = recognition_controller(session, Pipeline(), derived_changed=lambda: events.append('derived'),
-                                        snapshot_changed=lambda: events.append('snapshot'))
     controller.model_changed(SimpleNamespace(key=key, changed=False))
     assert state.cell_result is cell and state.numeric_results[0] is numeric and state.dense_prediction is dense
     assert not events
@@ -241,6 +247,7 @@ def test_only_model_dependents_are_invalidated(key, unload):
         controller.model_changed(SimpleNamespace(key=key, changed=True))
     assert state.snapshot is snapshot and events == ['derived']
     assert state.cell_result is (cell if key == 'numeric' else None)
+    assert len(state.cell_results()) == (2 if key == 'numeric' else 0)
     assert state.numeric_results.get(0) is (None if key in ('numeric', 'yolo') else numeric)
     assert state.dense_prediction is (None if key == 'phase' else dense)
     controller.models_unloaded()
@@ -368,4 +375,6 @@ def test_cell_failure_after_selection_change_preserves_new_status():
     assert warnings == [('cell recognition failed', 'failed')]
     assert selection.cell_status == 'No cell recognition result.'
     controller.operation_finished()
-    assert controller._cell_job_revision is None
+    assert controller._cell_request is None
+    selection.select(selection.snapshot.detection_id(0))
+    assert selection.cell_status == 'Cell recognition failed: failed'

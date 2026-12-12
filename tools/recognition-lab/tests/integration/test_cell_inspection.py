@@ -1,4 +1,5 @@
 """Recognition-cell hit testing, selection and retained evidence."""
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -7,27 +8,9 @@ import pytest
 from cell_recognition.labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES
 from recognition_lab.inspection.cell_inspection import cell_details, hit_cell, probability_rows, selected_bounds
 from recognition_lab.viewer.cell_visualization import CellVisualizationCache, draw_cell_outline
-from recognition_lab.recognition.state import RecognitionSelection
-from recognition_lab.recognition.results import Crop, Detection, GeometryResult, RecognitionResult
+from tests.support.cells import board, publish, recognized_selection
 from recognition_lab.app.main_window import MainWindow
 from recognition_lab.viewer.viewport import ViewportTransform
-
-
-def board(factorized=True):
-    rows, columns = 2, 3
-    x, y = np.array([2.25, 4.5, 8.25, 9.5]), np.array([1.5, 3.25, 8.75])
-    rectangles = np.empty((rows, columns, 4), np.float64)
-    rectangles[..., 0], rectangles[..., 2] = x[:-1], x[1:]
-    rectangles[..., 1], rectangles[..., 3] = y[:-1, None], y[1:, None]
-    images = np.arange(rows * columns * 32 * 32 * 3, dtype=np.uint32).astype(np.uint8).reshape(rows, columns, 32, 32, 3)
-    visible = np.zeros((rows, columns, 16)); visible[..., 0] = .5; visible[..., 1:3] = .25
-    return SimpleNamespace(rows=rows, columns=columns, x_edges=x, y_edges=y,
-        source_rectangles=rectangles, cell_images=images,
-        extraction_valid=np.array([[True, False, True], [True, True, True]]),
-        visible_predictions=np.arange(rows * columns).reshape(rows, columns), visible_probabilities=visible,
-        surface_probabilities=np.tile([.25, .75], (rows, columns, 1)) if factorized else None,
-        content_probabilities=np.full((rows, columns, 15), 1/15) if factorized else None,
-        invalid_mass=np.full((rows, columns), .125) if factorized else None)
 
 
 @pytest.mark.parametrize('mode,point,expected', [
@@ -74,19 +57,19 @@ def test_result_identity_and_cache_survive_selection_only(monkeypatch):
     from recognition_lab.viewer import cell_visualization
     calls = []
     monkeypatch.setattr(cell_visualization, 'render_board', lambda b: calls.append(b) or object())
-    selection = RecognitionSelection()
-    first = SimpleNamespace(board=board()); second = SimpleNamespace(board=board())
-    selection.cell_result = first
+    selection = recognized_selection(board())
+    first = selection.cell_result
+    second = replace(first, board=board())
     cache = CellVisualizationCache(); image = cache.get(first)
     assert selection.select_cell(0, 1) and selection.selected_cell == (0, 1)
     assert not selection.cell_result.board.extraction_valid[0, 1]
     assert selection.select_cell(1, 2) and cache.get(first) is image and len(calls) == 1
-    selection.cell_result = second
+    publish(selection, second)
     assert selection.selected_cell is None
     assert selection.select_cell(1, 0)
     selection.clear_cells()
     assert selection.selected_cell is None and selection.cell_result is None
-    selection.cell_result = first; selection.select_cell(0, 0); selection.replace(None)
+    publish(selection, first); selection.select_cell(0, 0); selection.replace(None)
     assert selection.selected_cell is None
 
 
@@ -108,14 +91,8 @@ def test_highlight_uses_exact_bounds_and_screen_consistent_strokes():
 
 
 def test_click_priority_modes_and_detection_fallback():
-    b = board()
-    detection = Detection('grid', .9, (0, 0, 10, 10))
-    grid = GeometryResult(0, Crop((0, 0, 10, 10), False), None)
-    result = RecognitionResult([detection], [grid])
-    selection = RecognitionSelection(); selection.replace(result)
-    selected_detection = selection.snapshot.roots[0].id
-    selection.select(selected_detection)
-    selection.cell_result = SimpleNamespace(board=b)
+    selection = recognized_selection(board())
+    selected_detection = selection.selected
     events = []
     content = SimpleNamespace(value='Source image')
     content.currentText = lambda: content.value
@@ -137,10 +114,10 @@ def test_click_priority_modes_and_detection_fallback():
     assert selection.selected_cell == (1, 2) and selection.selected == selected_detection
     content.value = 'Source image'; window.canvas.image_size = (10, 10)
     window.canvas.transform = ViewportTransform()
-    MainWindow.viewer_clicked(window, (1, 1))
+    MainWindow.viewer_clicked(window, (2.1, 1.1))
     assert selection.selected_cell is None and selection.selected == selected_detection and 'tree' in events
     selection.clear_cells()
-    MainWindow.viewer_clicked(window, (1, 1))
+    MainWindow.viewer_clicked(window, (2.1, 1.1))
     assert selection.selected == selected_detection
 
 

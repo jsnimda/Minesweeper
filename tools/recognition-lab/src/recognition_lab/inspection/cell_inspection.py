@@ -22,6 +22,24 @@ def hit_cell(board, mode, x, y):
     return None
 
 
+def hit_recognition(selection, mode, x, y):
+    """Resolve the topmost source grid, or just the displayed reconstructed board."""
+    if mode == 'Source image':
+        candidates = reversed(selection.cell_results())
+    elif mode == 'Recognized board':
+        result = selection.cell_result
+        if result is None:
+            return None
+        candidates = ((selection.geometry_id(), result),)
+    else:
+        return None
+    for identity, result in candidates:
+        cell = hit_cell(result.board, mode, x, y)
+        if cell is not None:
+            return identity, cell
+    return None
+
+
 def selected_bounds(board, selected, mode):
     if board is None or selected is None:
         return None

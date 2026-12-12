@@ -1,3 +1,4 @@
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -8,10 +9,12 @@ from numeric_recognition.checkpoints import label_contract, preprocessing_contra
 from numeric_recognition.config import TrainingConfig
 from numeric_recognition.models import NUMERIC_CTC_ARCHITECTURE, NumericCTCNet
 from recognition_lab.recognition.pipeline import Pipeline
+from recognition_lab.recognition.provenance import GeometryProvenance
 from recognition_lab.recognition.results import RecognitionResult
 from recognition_lab.inspection.inspector_controller import inspection_content
 from tests.support.models import lifecycle_for_test_window
 from tests.support.numeric import make_window, value
+from tests.support.cells import board, geometry, publish, recognition
 
 
 def checkpoint(path):
@@ -80,16 +83,29 @@ def test_stale_numeric_completion(change):
     assert not window.session.selection.numeric_results
 
 
+def recognize_grid(window):
+    pipeline = window.pipeline
+    pipeline.phase, pipeline.phase_id = object(), 2
+    pipeline.cell, pipeline.cell_id = object(), 3
+    state, result = window.session.selection, window.session.result
+    prediction = board(offset=20)
+    grid = geometry(2, prediction)
+    result = replace(result, grids=[grid], geometry_provenance=GeometryProvenance('cpu', 'cpu', '/g', 2, 0, 8))
+    state.replace(result, geometry_update=True)
+    state.select(state.snapshot.geometry_id(0))
+    return publish(state, recognition(window.session.frame.image, result, grid, prediction))
+
+
 def test_numeric_results_follow_detection_dependencies():
     window, pending = make_window()
+    cell = recognize_grid(window)
     state, result = window.session.selection, window.session.result
     state.numeric_results[0] = value(window, 0)
-    cell = object(); state.cell_result = cell
     state.select(state.snapshot.detection_id(1))
-    assert 0 in state.numeric_results
+    assert 0 in state.numeric_results and state.cell_result_for(state.snapshot.geometry_id(0)) is cell
     updated = RecognitionResult(list(result.detections), detection_provenance=result.detection_provenance)
     state.replace(updated, geometry_update=True)
-    assert 0 in state.numeric_results
+    assert 0 in state.numeric_results and not state.cell_results()
     state.replace(RecognitionResult(list(updated.detections), detection_provenance=updated.detection_provenance))
     assert not state.numeric_results
 
@@ -98,7 +114,7 @@ def test_model_controls_preserve_unrelated_state_and_invalidate_numeric(tmp_path
     path = tmp_path / 'numeric.pt'; checkpoint(path)
     window, pending = make_window()
     state = window.session.selection
-    cell = object(); state.cell_result = cell
+    cell = recognize_grid(window)
     snapshot = state.snapshot
     state.numeric_results[0] = value(window, 0)
     window.model_controls = SimpleNamespace(checkpoint_field=lambda key: SimpleNamespace(text=lambda: str(path)),

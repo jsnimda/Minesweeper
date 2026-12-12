@@ -6,9 +6,10 @@ update may transfer selection to the same detection object; geometry-derived
 selections fall back to that detection because their underlying data changed.
 The hierarchy holds only metadata and references the authoritative result.
 """
+from collections.abc import Callable
 from dataclasses import dataclass
 
-from .results import NumericFailure, NumericRecognition, RecognitionResult
+from .results import CellRecognition, GeometryResult, NumericFailure, NumericRecognition, RecognitionResult
 
 
 @dataclass(frozen=True)
@@ -99,15 +100,65 @@ class ResultSnapshot:
     def detection_index(self, identity):
         return self._detection_indices.get(identity) if isinstance(identity, ResultId) else None
 
+    def id_for_grid(self, grid):
+        return next((self.geometry_id(i) for i, candidate in enumerate(self.result.grids) if candidate is grid), None)
+
+    def owning_geometry(self, identity):
+        """A detection refers to its first grid. Descendants keep the exact geometry."""
+        node = self.node(identity)
+        if node is None:
+            return None
+        if identity.kind == 'detection':
+            return node.children[0].id if node.children else None
+        return self.geometry_id(identity.index)
+
     def grid(self, identity):
-        if not isinstance(identity, ResultId) or identity not in self._nodes:
+        return self.resolve(self.owning_geometry(identity))
+
+    def cell_grid(self, identity):
+        """Only an exact, live geometry ID can own a cell result."""
+        grid = self.resolve(identity)
+        if (grid is None or identity.kind != 'geometry' or identity.index >= len(self.result.grids)
+                or self.result.grids[identity.index] is not grid):
             return None
-        if identity.kind != 'detection':
-            return self.result.grids[identity.index]
         index = self.detection_index(identity)
-        if self.result.detections[index].name != 'grid':
+        if (index is None or grid.detection_index != index or index >= len(self.result.detections)
+                or self.resolve(self.detection_id(index)) is not self.result.detections[index]):
             return None
-        return next((grid for grid in self.result.grids if grid.detection_index == index), None)
+        return grid
+
+
+def cell_requirements(image, result, grid, pipeline):
+    """The caller resolves grid membership from the snapshot or Run All target."""
+    errors = []
+    if image is None:
+        errors.append('an image')
+    if pipeline.cell is None or pipeline.cell_id is None:
+        errors.append('a loaded cell model')
+    if (grid is None or result is None or not 0 <= grid.detection_index < len(result.detections)
+            or result.detections[grid.detection_index].name != 'grid'):
+        errors.append('a selected grid with geometry')
+    elif grid.accepted_geometry is None:
+        errors.append('accepted grid geometry')
+    if grid is not None and result is not None and not pipeline.geometry_is_current(result):
+        errors.append('current detection and geometry models')
+    return errors
+
+
+def matches_cell(value, image, result, grid, pipeline):
+    return (isinstance(value, CellRecognition) and value.source_image is image
+            and value.source_result is result and value.grid is grid and value.model_id == pipeline.cell_id
+            and not cell_requirements(image, result, grid, pipeline))
+
+
+@dataclass(frozen=True, eq=False)
+class CellRequest:
+    identity: ResultId
+    revision: int
+    image: object
+    result: RecognitionResult
+    grid: GeometryResult
+    model_ids: tuple
 
 
 class RecognitionSelection:
@@ -115,13 +166,16 @@ class RecognitionSelection:
     def __init__(self):
         self.snapshot = None
         self.selected = None
-        self._cell_result = None
+        # Each grid is either pending, successful, failed (message), or absent.
+        self._cells: dict[ResultId, CellRecognition | CellRequest | str] = {}
+        self._current_image = None
+        self._pipeline = None
+        self.cell_notice = None
         self._selected_cell = None
         self._cell_selection_owner = None
         self.dense_revision = 0
         self.dense_prediction = None
         self.cell_revision = 0
-        self.cell_status = 'No cell recognition result.'
         self.numeric_results = {}
         self.numeric_status = 'not_attempted'
         self.numeric_revision = 0
@@ -150,16 +204,97 @@ class RecognitionSelection:
         self.numeric_status = 'not_attempted'
         self.numeric_revision += 1
 
+    def bind_cell_context(self, current_image: Callable[[], object | None], pipeline):
+        """Read live frame and model identities on every publication and lookup."""
+        if self._pipeline is not None and self._pipeline is not pipeline:
+            self.clear_cells()
+        self._current_image = current_image
+        self._pipeline = pipeline
+
+    def geometry_id(self) -> ResultId | None:
+        return self.snapshot.owning_geometry(self.selected) if self.snapshot is not None else None
+
+    def _eligible(self, identity, value):
+        if self.snapshot is None or self._pipeline is None:
+            return False
+        return matches_cell(value, self._current_image(), self.snapshot.result,
+                            self.snapshot.cell_grid(identity), self._pipeline)
+
+    def cell_result_for(self, identity: ResultId | None) -> CellRecognition | None:
+        value = self._cells.get(identity) if isinstance(identity, ResultId) else None
+        return value if value is not None and self._eligible(identity, value) else None
+
     @property
     def cell_result(self):
-        return self._cell_result
+        return self.cell_result_for(self.geometry_id())
 
-    @cell_result.setter
-    def cell_result(self, result):
-        if result is not self._cell_result:
-            self._selected_cell = None
-            self._cell_selection_owner = None
-        self._cell_result = result
+    def cell_results(self) -> tuple[tuple[ResultId, CellRecognition], ...]:
+        """Eligible (geometry ID, recognition) pairs in screenshot drawing order."""
+        return tuple((identity, value) for identity in sorted(self._cells, key=lambda key: key.index)
+                     if (value := self.cell_result_for(identity)) is not None)
+
+    def publish_cell_result(self, identity: ResultId, value: CellRecognition) -> bool:
+        if not self._eligible(identity, value):
+            return False
+        if self._cells.get(identity) is not value:
+            self.clear_cell_result(identity)
+            self._cells[identity] = value
+        return True
+
+    def begin_cells(self) -> CellRequest:
+        """Capture a valid target before removing only its prior result."""
+        identity = self.geometry_id()
+        grid = self.snapshot.cell_grid(identity) if self.snapshot is not None else None
+        if grid is None or self._pipeline is None:
+            raise ValueError('Select a grid with current geometry')
+        image = self._current_image()
+        errors = cell_requirements(image, self.snapshot.result, grid, self._pipeline)
+        if errors:
+            raise ValueError(', '.join(errors))
+        self.clear_cell_result(identity)
+        self.cell_revision += 1
+        request = CellRequest(identity, self.cell_revision, image, self.snapshot.result, grid, self._pipeline.model_ids())
+        self._cells[identity] = request
+        return request
+
+    def cell_request_is_current(self, request):
+        return (request is not None and self._cells.get(request.identity) is request
+                and self.cell_revision == request.revision and self._current_image() is request.image
+                and self.snapshot.result is request.result and self.snapshot.cell_grid(request.identity) is request.grid
+                and self._pipeline.model_ids() == request.model_ids
+                and not cell_requirements(request.image, request.result, request.grid, self._pipeline))
+
+    def discard_cell_request(self, request):
+        if request is not None and self._cells.get(request.identity) is request:
+            self.clear_cell_result(request.identity)
+            return True
+        return False
+
+    def fail_cells(self, identity, error):
+        if self.snapshot is not None and self.snapshot.cell_grid(identity) is not None:
+            self.clear_cell_result(identity)
+            self._cells[identity] = f'Cell recognition failed: {error}'
+
+    @property
+    def cell_status(self):
+        identity = self.geometry_id()
+        value = self.cell_result_for(identity)
+        if value is not None:
+            summary = value.summary()
+            return f'{summary} · {self.cell_notice}' if self.cell_notice else summary
+        if self.cell_notice:
+            return self.cell_notice
+        if identity is None:
+            count = len(self.cell_results())
+            if count:
+                return f'Cell recognition: {count} recognized grid{"s" if count != 1 else ""}. No grid selected.'
+            return 'No cell recognition result.'
+        entry = self._cells.get(identity)
+        if isinstance(entry, str):
+            return entry
+        if isinstance(entry, CellRequest) and self.cell_request_is_current(entry):
+            return 'Recognizing cells…'
+        return 'Selected grid has not been recognized.'
 
     @property
     def selected_cell(self):
@@ -178,25 +313,34 @@ class RecognitionSelection:
     def clear_selected_cell(self):
         self._selected_cell = self._cell_selection_owner = None
 
-    def clear_cells(self, status='No cell recognition result.'):
-        self.cell_result = None
+    def clear_cell_result(self, identity):
+        if self.snapshot is None or self.snapshot.node(identity) is None or identity.kind != 'geometry':
+            return
+        self._cells.pop(identity, None)
+        if identity == self.geometry_id():
+            self.clear_selected_cell()
+        self.cell_notice = None
+
+    def clear_cells(self):
+        self._cells.clear()
         self.clear_selected_cell()
         self.cell_revision += 1
-        self.cell_status = status
+        self.cell_notice = None
 
     def clear_dense(self):
         self.dense_prediction = None
         self.dense_revision += 1
 
     def select(self, identity):
-        old_grid = self.grid()
+        old_grid = self.geometry_id()
         old_selection = self.selected
         self.selected = identity if self.snapshot is not None and self.snapshot.node(identity) is not None else None
         if self.selected != old_selection:
             self.selection_revision += 1
             self.clear_dense()
-        if self.grid() is not old_grid:
-            self.clear_cells()
+            self.cell_notice = None
+        if self.geometry_id() != old_grid:
+            self.clear_selected_cell()
         return self.selected is not None
 
     def replace(self, result, *, geometry_update=False, fallback_to_first_grid=False):
