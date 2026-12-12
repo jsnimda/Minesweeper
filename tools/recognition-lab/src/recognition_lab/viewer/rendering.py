@@ -7,7 +7,6 @@ import skia
 
 from .selection import bracket_dimensions, valid_bounds
 from ..inspection.observation_view import canvas_bounds, INITIAL_COLOR, RETRY_COLOR
-from ..recognition.results import NumericFailure
 
 DETECTION_COLORS = {'game_region': 0xffe75c32, 'game_content': 0xff21a878, 'grid': 0xff1683c7, 'mine counter': 0xffb84669, 'timer': 0xff8a5abd, 'reset button': 0xffad6200}
 
@@ -58,22 +57,13 @@ def label_typeface():
 
 def current_numeric_labels(selection, image, pipeline):
     """Return current numeric labels in detection order, including empty predictions."""
-    snapshot = selection.snapshot
-    if (snapshot is None or image is None or pipeline.yolo is None or pipeline.numeric is None
-            or snapshot.result.detection_provenance is None
-            or snapshot.result.detection_provenance.model_id != pipeline.yolo_id):
+    if selection.snapshot is None:
         return ()
-    result = snapshot.result
     labels = []
-    for index, detection in enumerate(result.detections):
-        value = selection.numeric_results.get(index)
-        if (value is None or isinstance(value, NumericFailure)
-                or detection.name not in ('mine_counter', 'timer')
-                or value.source_image is not image or value.model_id != pipeline.numeric_id
-                or value.detection_index != index or value.detection is not detection
-                or value.source_result.detection_provenance is not result.detection_provenance):
-            continue
-        labels.append((index, value.inference.text))
+    for index in range(len(selection.snapshot.result.detections)):
+        value = selection.current_numeric_result(index, image, pipeline)
+        if value is not None:
+            labels.append((index, value.inference.text))
     return tuple(labels)
 
 

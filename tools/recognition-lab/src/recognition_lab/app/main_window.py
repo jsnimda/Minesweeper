@@ -10,7 +10,8 @@ from PySide6.QtWidgets import (
     QToolButton, QTreeWidget, QVBoxLayout, QWidget,
 )
 
-from ..capture.screen import Frame, capture_frame, monitors
+from ..capture.frame import Frame
+from ..capture.screen import capture_frame, monitors
 from ..diagnostics.panel import DiagnosticsPanel
 from ..diagnostics.session_log import SessionLog
 from ..inspection.cell_inspection import hit_cell, selected_bounds
@@ -148,7 +149,7 @@ class MainWindow(QMainWindow):
             ('dense', 'Inspect prediction', self.recognition_controller.run_dense_inspection),
             ('overlay', 'Toggle desktop overlay', self.toggle_overlay),
             ('fit', 'Fit to window', self.canvas.fit),
-            ('actual', 'Actual size', self.actual_size),
+            ('actual', 'Actual size', self.canvas.actual_size),
             ('mouse', 'Inspect mouse position', self.mouse_position),
             ('load_yolo', 'Load YOLO', lambda: self.lifecycle_controller.model_action('yolo', True)),
             ('unload_yolo', 'Unload YOLO', lambda: self.lifecycle_controller.model_action('yolo', False)),
@@ -169,13 +170,13 @@ class MainWindow(QMainWindow):
             ('quit', 'Quit', self.close),
             ('reset_layout', 'Reset layout', None),
             ('focus', 'Focus mode', None),
-            ('grid', 'Show grid boundaries', self.toggle_grid),
+            ('grid', 'Show grid boundaries', None),
             ('exit_focus', 'Exit focus mode', None),
         ]:
             action = QAction(title, self)
             if sys.platform == 'darwin':
                 action.setIconVisibleInMenu(False)
-            if fn is not None:  # Layout actions are connected once the toolbar exists.
+            if fn is not None:  # Grid and layout actions are connected after their targets exist.
                 action.triggered.connect(fn)
             self.actions[key] = action
         self.actions['focus'].setCheckable(True)
@@ -283,6 +284,7 @@ class MainWindow(QMainWindow):
                            ('retry_tiles', 'Retry tiles (orange)')]:
             check = QCheckBox(label); check.setChecked(key != 'tiles')
             check.toggled.connect(self.redraw); self.layer_widgets[key] = check; layers_form.addRow(check)
+        self.actions['grid'].triggered[bool].connect(self.layer_widgets['boundaries'].setChecked)
         self.actions['grid'].setChecked(self.layer_widgets['boundaries'].isChecked())
         self.layer_widgets['boundaries'].toggled.connect(self.actions['grid'].setChecked)
         self.overlay_layer_widgets = {}
@@ -362,7 +364,7 @@ class MainWindow(QMainWindow):
             lambda key: self.lifecycle_controller.checkpoint_changed(key),
             lambda *args: self.lifecycle_controller.device_changed(*args),
             lambda device: self.device_status.setText(f'Device setting: {device}'),
-            self.pending_settings_changed, self.statusBar().showMessage)
+            lambda *_: self.lifecycle_controller.update_loaded(), self.statusBar().showMessage)
         self.lifecycle_controller = ModelLifecycleController(
             self.model_controls, self.configuration_controller, self.pipeline, PROJECT_ROOT, self.actions,
             self.settings, self.preferences_controller.warm_up_models, self.operations,
@@ -380,7 +382,6 @@ class MainWindow(QMainWindow):
 
     def _refresh_initial_ui(self):
         self.update_empty_states()
-        self.update_action_states()
         self.lifecycle_controller.update_loaded()
         self.inspector_controller.refresh_properties()
         self.redraw()
@@ -511,19 +512,17 @@ class MainWindow(QMainWindow):
             return True
         return super().eventFilter(watched, event)
 
-    def toggle_grid(self, checked):
-        self.layer_widgets['boundaries'].setChecked(checked)
-
     def update_empty_states(self):
         self.images_empty.setText('No supported images in this folder.' if self.folder_open else 'No folder open.')
         self.images_empty.setVisible(not self.folder_files)
         self.open_folder_empty.setVisible(not self.folder_files)
         self.file_list.setVisible(bool(self.folder_files))
         self.results_empty.setText('No detections or geometry results.' if self.session.result is not None else 'No recognition results available.')
-        self.results_empty.setVisible(self.result_tree.topLevelItemCount() == 0)
-        self.result_tree.setVisible(self.result_tree.topLevelItemCount() != 0)
+        has_results = self.result_tree.topLevelItemCount() > 0
+        self.results_empty.setVisible(not has_results)
+        self.result_tree.setVisible(has_results)
         self.explorer_layout.setStretch(self.explorer_layout.count() - 1,
-                                        0 if self.folder_files or self.result_tree.topLevelItemCount() else 1)
+                                        0 if self.folder_files or has_results else 1)
 
     def update_action_states(self):
         busy = self.operations.active
@@ -548,12 +547,7 @@ class MainWindow(QMainWindow):
         self.sampling_action.setEnabled(image); self.toolbar_pixel_grid.setEnabled(image)
         self.lifecycle_controller.update_action_availability(idle)
         self.actions['exit_focus'].setEnabled(self.workspace_controller.focus_active)
-        if hasattr(self, 'configuration_controller') and hasattr(self.configuration_controller, 'profiles'): self.configuration_controller.update_profile_actions()
-
-    def pending_settings_changed(self, *args):
-        if hasattr(self, 'configuration_controller') and hasattr(self.configuration_controller, 'profiles'): self.configuration_controller.update_profile_actions()
-        self.lifecycle_controller.update_loaded()
-        self.update_action_states()
+        self.configuration_controller.update_profile_actions()
 
     def update_settings_status(self, settings):
         result = self.session.result
@@ -621,7 +615,7 @@ class MainWindow(QMainWindow):
             self.canvas.set_visualization(visualize)
         else:
             self.canvas.set_visualization(None)
-        self.canvas._refresh_cursor()
+        self.canvas.refresh_cursor()
         self.overlay.update()
 
     def refresh_derived_results(self):
@@ -637,10 +631,10 @@ class MainWindow(QMainWindow):
         self.update_empty_states()
         self.update_action_states()
 
-    def actual_size(self): self.canvas.actual_size()
     def choose_path(self, field):
         path, _ = QFileDialog.getOpenFileName(self, 'Choose file', field.text())
         if path: field.setText(path)
+
     def refresh_monitors(self, *args):
         self.monitor.clear()
         try:
@@ -726,8 +720,11 @@ class MainWindow(QMainWindow):
                 if panel_visible: self.show()
                 self.update_action_states()
         QTimer.singleShot(250, finish)
-    def settings(self):
-        return Settings(self.model_controls.device.currentText(), self.model_controls.imgsz.value(), self.model_controls.conf.value(), self.model_controls.padding.value(), self.model_controls.batch_size.value())
+
+    def settings(self) -> Settings:
+        controls = self.model_controls
+        return Settings(controls.device.currentText(), controls.imgsz.value(), controls.conf.value(),
+                        controls.padding.value(), controls.batch_size.value())
 
     @Slot(object)
     def operation_started(self, operation):

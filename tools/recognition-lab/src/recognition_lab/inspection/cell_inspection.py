@@ -4,8 +4,8 @@ import math
 
 import numpy as np
 
-from cell_recognition.labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES
-from ..viewer.cell_visualization import CELL_SIZE
+
+CELL_SIZE = 32
 
 
 def hit_cell(board, mode, x, y):
@@ -68,6 +68,8 @@ def cell_details(board, selected):
     valid = bool(board.extraction_valid[row, col])
     if not valid:
         return CellDetails(row, col, rect, patch, False)
+    from cell_recognition.labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES
+
     visible = board.visible_probabilities[row, col]
     surface = None if board.surface_probabilities is None else probability_rows(SURFACE_CLASSES, board.surface_probabilities[row, col])
     content = None if board.content_probabilities is None else probability_rows(CONTENT_CLASSES, board.content_probabilities[row, col])

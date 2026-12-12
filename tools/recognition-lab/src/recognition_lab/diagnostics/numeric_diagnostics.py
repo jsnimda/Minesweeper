@@ -1,13 +1,18 @@
 """Read-only CTC frame diagnostics from stored numeric inference output."""
-from dataclasses import dataclass
+from __future__ import annotations
 
-import torch
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
 from numeric_recognition.labels import CHARACTERS, CTC_BLANK_INDEX, NUM_CLASSES
 from PySide6.QtCore import QEvent, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QLabel, QScrollArea, QSizePolicy, QToolTip, QVBoxLayout, QWidget
 
 from ..inspection.numeric_inspection import rgb_qimage
+
+if TYPE_CHECKING:
+    import torch
 
 
 @dataclass(frozen=True)
@@ -21,6 +26,8 @@ class FrameDiagnostics:
 
 def frame_diagnostics(inference):
     """Softmax over classes; frame values are not sequence confidence."""
+    import torch
+
     logits = inference.frame_logits.detach().to(device='cpu', dtype=torch.float32)
     width, height = inference.input_size
     if (inference.input_image.size != (width, height) or logits.ndim != 2

@@ -32,7 +32,7 @@ class ViewerContent:
         canvas = self.canvas
         if self.kind is not None and canvas.image_size is not None:
             size = (canvas.width(), canvas.height())
-            self._view_states[self.kind] = (canvas.image_size, canvas.transform, canvas.mode, size, canvas._dpr)
+            self._view_states[self.kind] = (canvas.image_size, canvas.transform, canvas.mode, size, canvas.tracked_dpr)
         self.kind, self._view_key = kind, key
         canvas.set_image(image)
         old = self._view_states.get(kind)
@@ -44,7 +44,7 @@ class ViewerContent:
         else:
             size = (canvas.width(), canvas.height())
             if min(*old_size, *size) > 0:
-                canvas.set_transform(reanchor_viewport(transform, old_size, size, dpr, canvas._dpr))
+                canvas.set_transform(reanchor_viewport(transform, old_size, size, dpr, canvas.tracked_dpr))
 
     def update(self):
         mode = self.content_mode.currentText()

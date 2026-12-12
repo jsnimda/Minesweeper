@@ -26,7 +26,7 @@ class ModelLifecycleController:
 
     def checkpoint_changed(self, key):
         self.failures.pop(key, None)
-        self.pipeline._preparation_failures.pop(key, None)
+        self.pipeline.preparation.clear_failure(key)
 
     def device_changed(self, *args):
         for key in ('cell', 'numeric'):
@@ -52,7 +52,6 @@ class ModelLifecycleController:
         if self.operations.active: return
         if not load:
             getattr(self.pipeline, 'unload_'+key)()
-            getattr(self.pipeline, '_prepared_models', {}).pop(key, None)
             self.failures.pop(key, None)
             self.model_unloaded(key)
             self.log_event('info', f'{key} model', 'Unloaded'); self.update_loaded(); return
@@ -110,25 +109,26 @@ class ModelLifecycleController:
                 self.model_action(key, False)
         if had_models:
             self.bulk_unloaded()
+
     def model_preparation_status(self, key):
         from .preparation import preparation_key, preparation_request_key, still_on_device
-        prepared = self.pipeline._prepared_models.get(key)
-        failures = self.pipeline._preparation_failures
+        prepared = self.pipeline.preparation.signature(key)
+        settings = self.settings()
         try:
-            signature = preparation_key(self.pipeline, key, self.settings())
+            signature = preparation_key(self.pipeline, key, settings)
         except Exception:
             signature = None
-        failure = failures.get(key)
-        request = preparation_request_key(self.pipeline, key, self.settings())
+        failure = self.pipeline.preparation.failure(key)
+        request = preparation_request_key(self.pipeline, key, settings)
         if failure and (failure.request != request or
                         failure.signature is not None and failure.signature != signature):
-            failures.pop(key, None)
+            self.pipeline.preparation.clear_failure(key)
             failure = None
         if failure: return 'Failed — ' + failure.error
         if prepared is None: return 'Loaded, not prepared'
         if signature != prepared: return 'Outdated'
         try:
-            if not still_on_device(self.pipeline, key, self.settings()): return 'Outdated'
+            if not still_on_device(self.pipeline, key, settings): return 'Outdated'
         except Exception:
             return 'Outdated'
         return 'Prepared for representative inputs'
@@ -144,7 +144,7 @@ class ModelLifecycleController:
             status = ('Loading failed: ' + failure if failure else 'No checkpoint configured' if configured is None else
                       'Configured, not loaded' if path is None else 'Configuration changed since loading' if changed else 'Configured checkpoint loaded')
             if path is None:
-                if key in self.pipeline._preparation_failures:
+                if self.pipeline.preparation.failure(key) is not None:
                     preparation = self.model_preparation_status(key)
                     if preparation.startswith('Failed'): status += f'\nPreparation: {preparation}; model unavailable'
                 return f'{label}: {status}'

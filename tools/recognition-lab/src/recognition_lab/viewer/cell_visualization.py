@@ -4,9 +4,8 @@ from PIL import Image
 import skia
 
 from cell_recognition.labels import VISIBLE_CLASSES
+from ..inspection.cell_inspection import CELL_SIZE
 from .rendering import label_typeface
-
-CELL_SIZE = 32
 
 # Keys are canonical names, not a second mapping of class IDs.
 STATE_LABELS = {'revealed_empty': 'E', 'one': '1', 'two': '2', 'three': '3',

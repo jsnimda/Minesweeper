@@ -20,6 +20,7 @@ class ModelConfigurationController:
         self.update_device_status = update_device_status
         self.configuration_changed = configuration_changed
         self.show_status = show_status
+        self.profiles: ModelProfiles | None = None
 
     def restore(self):
         self.restore_model_configuration()
@@ -89,6 +90,9 @@ class ModelConfigurationController:
         self.update_profile_actions()
 
     def update_profile_actions(self):
+        # Applying the startup appearance refreshes actions before profile restoration.
+        if self.profiles is None:
+            return
         selected = bool(self.profiles.selected)
         modified = self.profile_is_modified()
         idle = self.operation_available()

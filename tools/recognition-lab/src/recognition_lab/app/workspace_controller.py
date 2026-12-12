@@ -88,9 +88,9 @@ class WorkspaceController:
             for dock in self.docks:
                 dock.hide()
                 dock.toggleViewAction().setEnabled(False)
+            self.update_action_states()
         else:
             self.exit_focus()
-        self.update_action_states()
 
     def exit_focus(self):
         if not self.focus_active:

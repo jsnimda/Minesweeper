@@ -6,9 +6,7 @@ from PySide6.QtWidgets import (QApplication, QHeaderView, QLabel, QMenu, QPushBu
 
 from ..diagnostics.numeric_diagnostics import NumericDiagnostics
 from ..recognition.pipeline import Pipeline
-from ..recognition.results import NumericFailure
 from ..recognition.session import RecognitionSession
-from ..viewer.rendering import current_numeric_labels
 from .cell_inspector import CellInspector
 from .inspector import inspector_sections, property_report
 from .numeric_inspection import NumericPreviews, numeric_section, numeric_status_section
@@ -16,15 +14,8 @@ from .numeric_inspection import NumericPreviews, numeric_section, numeric_status
 
 def selected_numeric_result(session: RecognitionSession, pipeline: Pipeline):
     selection = session.selection
-    index = selection.detection_index()
-    numeric = selection.numeric_results.get(index)
-    if numeric is None or isinstance(numeric, NumericFailure) or selection.detection() is not numeric.detection:
-        return None
-    if session.result.detection_provenance is not None:
-        image = session.frame.image if session.frame is not None else None
-        if not any(i == index for i, _ in current_numeric_labels(selection, image, pipeline)):
-            return None
-    return numeric
+    image = session.frame.image if session.frame is not None else None
+    return selection.current_numeric_result(selection.detection_index(), image, pipeline)
 
 
 def inspection_content(session: RecognitionSession, pipeline: Pipeline):

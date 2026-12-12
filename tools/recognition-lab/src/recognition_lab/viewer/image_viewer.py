@@ -92,7 +92,7 @@ class ImageViewer(QWidget):
         self.update()
         self.transform_changed.emit(transform)
         self.magnification_changed.emit(self.magnification())
-        self._refresh_cursor()
+        self.refresh_cursor()
 
     def set_transform(self, transform):
         """Set an explicit logical transform and enter manual navigation mode."""
@@ -100,6 +100,11 @@ class ImageViewer(QWidget):
             raise TypeError('expected a ViewportTransform')
         self.mode = 'manual'
         self._apply_transform(transform)
+
+    @property
+    def tracked_dpr(self) -> float:
+        """Device pixel ratio associated with the current viewport transform."""
+        return self._dpr
 
     def magnification(self):
         """Return physical rendering pixels per source image pixel."""
@@ -186,7 +191,7 @@ class ImageViewer(QWidget):
             return None
         return inspect_pixel(self.source_image, *self.transform.to_image(x, y))
 
-    def _refresh_cursor(self):
+    def refresh_cursor(self):
         if self.pointer is not None and self.image is not None:
             self.cursor_changed.emit(self.inspect_at(*self.pointer))
 
@@ -214,7 +219,7 @@ class ImageViewer(QWidget):
                 self._apply_transform(reanchor_viewport(self.transform, old_size, new_size, old_dpr, new_dpr))
             else:
                 self.magnification_changed.emit(self.magnification())
-                self._refresh_cursor()
+                self.refresh_cursor()
         self.update()
 
     def event(self, event):
@@ -240,7 +245,7 @@ class ImageViewer(QWidget):
                 factor = 1.0 + event.value()
                 if self._pinch_anchor is not None and math.isfinite(factor) and factor > 0:
                     self.zoom_by(factor, self._pinch_anchor)
-                self._refresh_cursor()
+                self.refresh_cursor()
                 event.accept()
                 return True
             if gesture == Qt.NativeGestureType.EndNativeGesture:
@@ -313,7 +318,7 @@ class ImageViewer(QWidget):
             p = event.position()
             self.pointer = (p.x(), p.y())
             self.zoom_by(factor, self.pointer)
-            self._refresh_cursor()
+            self.refresh_cursor()
         event.accept()
 
     def keyPressEvent(self, event):
@@ -379,7 +384,7 @@ class ImageViewer(QWidget):
                 if dx or dy:
                     self.set_transform(self.transform.panned(dx, dy))
                 self.drag = p
-        self._refresh_cursor()
+        self.refresh_cursor()
 
     def leaveEvent(self, event):
         self.pointer = None

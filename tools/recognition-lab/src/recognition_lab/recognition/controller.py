@@ -1,15 +1,20 @@
 """Recognition requests and GUI-thread coordination of worker results."""
+from __future__ import annotations
+
 from collections.abc import Callable
 from time import perf_counter
+from typing import TYPE_CHECKING
 
-from ..app.operations import Operation, OperationController
 from ..devices import device_for
 from ..inspection.dense_inspection import DenseRequest, predict_dense, unavailable_reason
-from .pipeline import Pipeline, Settings
 from .provenance import validation_errors
 from .reporting import run_failures
 from .results import CellRecognition, CompleteRecognition, NumericFailure, RecognitionResult
-from .session import RecognitionSession
+
+if TYPE_CHECKING:
+    from ..app.operations import Operation, OperationController
+    from .pipeline import Pipeline, Settings
+    from .session import RecognitionSession
 
 
 def _device_errors(settings):

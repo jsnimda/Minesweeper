@@ -1,7 +1,7 @@
 """The current screenshot and its recognition state."""
 from collections.abc import Callable
 
-from ..capture.screen import Frame
+from ..capture.frame import Frame
 from .results import RecognitionResult
 from .state import RecognitionSelection
 

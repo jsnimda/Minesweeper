@@ -33,6 +33,38 @@ class PreparationFailure:
     error: str
 
 
+class PreparationState:
+    """Per-model warm-up state owned by one pipeline."""
+
+    def __init__(self):
+        self._signatures: dict[str, tuple] = {}
+        self._failures: dict[str, PreparationFailure] = {}
+
+    def signature(self, key: str) -> tuple | None:
+        return self._signatures.get(key)
+
+    def failure(self, key: str) -> PreparationFailure | None:
+        return self._failures.get(key)
+
+    def record_success(self, key: str, signature: tuple) -> None:
+        self._signatures[key] = signature
+        self.clear_failure(key)
+
+    def record_failure(self, key: str, failure: PreparationFailure) -> None:
+        self.clear_signature(key)
+        self._failures[key] = failure
+
+    def clear_signature(self, key: str) -> None:
+        self._signatures.pop(key, None)
+
+    def clear_failure(self, key: str) -> None:
+        self._failures.pop(key, None)
+
+    def reset(self, key: str) -> None:
+        self.clear_signature(key)
+        self.clear_failure(key)
+
+
 def model_token(pipeline, key):
     return getattr(pipeline, key), getattr(pipeline, key + '_id')
 
@@ -90,8 +122,7 @@ def reusable(pipeline, key, path, device):
 def load_configured(pipeline, configurations, progress, *, settings=None, warm_up=False, force=False, raise_load=False):
     outcomes = []
     bulk_start = perf_counter()
-    if not hasattr(pipeline, '_prepared_models'): pipeline._prepared_models = {}
-    if not hasattr(pipeline, '_preparation_failures'): pipeline._preparation_failures = {}
+    state = pipeline.preparation
     for key, path, device in configurations:
         if path is None:
             continue
@@ -107,8 +138,7 @@ def load_configured(pipeline, configurations, progress, *, settings=None, warm_u
                 loader = getattr(pipeline, 'load_' + key)
                 if key in ('cell', 'numeric'): loader(str(path), device)
                 else: loader(str(path))
-                pipeline._prepared_models.pop(key, None)
-                pipeline._preparation_failures.pop(key, None)
+                state.reset(key)
                 load = 'loaded'
                 if settings is not None: detail = f'checkpoint loading {(perf_counter() - loading_start) * 1000:.3f} ms'
         except Exception as exc:
@@ -125,21 +155,21 @@ def load_configured(pipeline, configurations, progress, *, settings=None, warm_u
                 try:
                     from .preparation import preparation_key, preparation_request_key, warm_model, still_on_device
                     signature = preparation_key(pipeline, key, settings)
-                    if pipeline._prepared_models.get(key) == signature and still_on_device(pipeline, key, settings):
+                    if state.signature(key) == signature and still_on_device(pipeline, key, settings):
+                        state.clear_failure(key)
                         preparation = 'reused'
                         detail += '; reused prepared model'
                     else:
-                        pipeline._prepared_models.pop(key, None)
+                        state.clear_signature(key)
                         execution_device, shapes, device_ms, warm_ms = warm_model(pipeline, key, settings, progress)
                         if not still_on_device(pipeline, key, settings):
                             raise RuntimeError(f'actual execution device differs from {execution_device}')
-                        pipeline._prepared_models[key] = signature
+                        state.record_success(key, signature)
                         preparation = 'prepared'
                         detail += f'; warmed; device {execution_device}; inputs {shapes}; warm-up {warm_ms:.3f} ms'
                         if device_ms is not None: detail += f'; device preparation {device_ms:.3f} ms'
-                    pipeline._preparation_failures.pop(key, None)
                 except Exception as exc:
-                    pipeline._prepared_models.pop(key, None)
+                    state.clear_signature(key)
                     preparation = 'failed'
                     error = f'{type(exc).__name__}: {exc}'
                     request = preparation_request_key(pipeline, key, settings)
@@ -148,7 +178,7 @@ def load_configured(pipeline, configurations, progress, *, settings=None, warm_u
                             signature = preparation_key(pipeline, key, settings)
                         except Exception:
                             signature = None
-                    pipeline._preparation_failures[key] = PreparationFailure(request, signature, error)
+                    state.record_failure(key, PreparationFailure(request, signature, error))
                     detail += f'; warm-up failed: {error}'
             detail += f'; total {(perf_counter() - started) * 1000:.3f} ms'
         after_model, after_id = model_token(pipeline, key)

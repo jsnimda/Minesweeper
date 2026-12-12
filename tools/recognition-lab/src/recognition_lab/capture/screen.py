@@ -1,17 +1,10 @@
 """Capture on the Qt thread; mappings are explicit and monitor-specific."""
-from dataclasses import dataclass
 import sys
 from time import perf_counter
 from PIL import Image
 from PySide6.QtGui import QGuiApplication, QImage
 from ..recognition.results import DesktopMapping, validate_region
-
-
-@dataclass
-class Frame:
-    image: Image.Image
-    mapping: DesktopMapping | None
-    diagnostics: str
+from .frame import Frame
 
 
 def monitors(backend):

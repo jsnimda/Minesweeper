@@ -6,11 +6,11 @@ from time import perf_counter, perf_counter_ns
 import traceback
 import math
 import numpy as np
-from PIL import Image
 from .results import (CellRecognition, CompleteRecognition, Crop, Detection, GeometryResult, RecognitionResult,
                       NumericRecognition, NumericAttemptPerformance, RunPerformance, StagePerformance)
 from .provenance import DetectionProvenance, GeometryProvenance, require_settings
 from ..devices import device_for
+from ..models.configuration import PreparationState
 from ..models.identity import fingerprint_before_load, identity_after_load
 
 _MODEL_IDS = count(1)
@@ -41,8 +41,7 @@ class Pipeline:
         self.cell_identity = None
         self.numeric = self.numeric_path = self.numeric_id = self.numeric_identity = None
         self.cell_requested_device = self.numeric_requested_device = None
-        self._prepared_models = {}
-        self._preparation_failures = {}
+        self.preparation = PreparationState()
 
     def load_numeric(self, path, device='auto'):
         from numeric_recognition.checkpoints import load_model_from_checkpoint
@@ -52,14 +51,12 @@ class Pipeline:
         fingerprint, signature, status = fingerprint_before_load(path)
         loaded = load_model_from_checkpoint(path, device=device_for(device))
         identity = identity_after_load(path, fingerprint, signature, status, loaded.model)
-        self._prepared_models.pop('numeric', None)
-        self._preparation_failures.pop('numeric', None)
+        self.preparation.reset('numeric')
         self.numeric, self.numeric_path, self.numeric_id, self.numeric_identity = loaded, path, next(_MODEL_IDS), identity
         self.numeric_requested_device = device
 
     def unload_numeric(self):
-        self._prepared_models.pop('numeric', None)
-        self._preparation_failures.pop('numeric', None)
+        self.preparation.reset('numeric')
         self.numeric = self.numeric_path = self.numeric_id = self.numeric_identity = None
         self.numeric_requested_device = None
 
@@ -100,14 +97,12 @@ class Pipeline:
         fingerprint, signature, status = fingerprint_before_load(path)
         loaded = load_model_from_checkpoint(path, device=resolved)
         identity = identity_after_load(path, fingerprint, signature, status, loaded.model)
-        self._prepared_models.pop('cell', None)
-        self._preparation_failures.pop('cell', None)
+        self.preparation.reset('cell')
         self.cell, self.cell_path, self.cell_id, self.cell_identity = loaded, path, next(_MODEL_IDS), identity
         self.cell_requested_device = device
 
     def unload_cell(self):
-        self._prepared_models.pop('cell', None)
-        self._preparation_failures.pop('cell', None)
+        self.preparation.reset('cell')
         self.cell = self.cell_path = self.cell_id = self.cell_identity = None
         self.cell_requested_device = None
 
@@ -267,13 +262,11 @@ class Pipeline:
         state = torch.load(path, map_location='cpu', weights_only=False)
         model = load_checkpoint_model(state).eval()
         identity = identity_after_load(path, fingerprint, signature, status, model)
-        self._prepared_models.pop('phase', None)
-        self._preparation_failures.pop('phase', None)
+        self.preparation.reset('phase')
         self.phase, self.phase_path, self.phase_id, self.phase_identity = model, path, next(_MODEL_IDS), identity
 
     def unload_phase(self):
-        self._prepared_models.pop('phase', None)
-        self._preparation_failures.pop('phase', None)
+        self.preparation.reset('phase')
         self.phase = self.phase_path = self.phase_id = self.phase_identity = None
 
     def load_yolo(self, path):
@@ -288,13 +281,11 @@ class Pipeline:
         if [names[i] for i in range(len(names))] != expected:
             raise ValueError(f'Unexpected YOLO class order: {names}')
         identity = identity_after_load(path, fingerprint, signature, status, getattr(model, 'model', model))
-        self._prepared_models.pop('yolo', None)
-        self._preparation_failures.pop('yolo', None)
+        self.preparation.reset('yolo')
         self.yolo, self.yolo_path, self.yolo_id, self.yolo_identity = model, path, next(_MODEL_IDS), identity
 
     def unload_yolo(self):
-        self._prepared_models.pop('yolo', None)
-        self._preparation_failures.pop('yolo', None)
+        self.preparation.reset('yolo')
         self.yolo = self.yolo_path = self.yolo_id = self.yolo_identity = None
 
     def detect(self, image, settings):
