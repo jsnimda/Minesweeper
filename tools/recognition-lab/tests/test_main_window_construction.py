@@ -7,7 +7,7 @@ from recognition_lab.app.main_window import MainWindow
 def test_initial_window_structure_and_shared_actions(monkeypatch):
     app = QApplication.instance() or QApplication([])
     writes = []
-    monkeypatch.setattr(MainWindow, 'save_model_configuration', lambda self, *args: writes.append(True))
+    monkeypatch.setattr('recognition_lab.models.configuration_controller.ModelConfigurationController.save_model_configuration', lambda self, *args: writes.append(True))
     window = MainWindow()
     try:
         assert not writes

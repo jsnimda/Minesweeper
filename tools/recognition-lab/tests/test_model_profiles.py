@@ -19,9 +19,9 @@ def window(monkeypatch, tmp_path):
 
 
 def create(window, monkeypatch, name):
-    monkeypatch.setattr(window, 'ask_profile_name', lambda *args: name)
-    assert window.new_profile()
-    return window.model_profiles.selected
+    monkeypatch.setattr(window.configuration_controller, 'ask_profile_name', lambda *args: name)
+    assert window.configuration_controller.new_profile()
+    return window.configuration_controller.profiles.selected
 
 
 def select(window, ident):
@@ -36,13 +36,13 @@ def test_profiles_round_trip_independent_snapshots_and_unicode(window, monkeypat
     window.model_controls.numeric_path.setText('models/numeric.pt')
     window.model_controls.device.setCurrentText('cpu'); window.model_controls.imgsz.setValue(640)
     window.model_controls.conf.setValue(.4); window.model_controls.padding.setValue(15); window.model_controls.batch_size.setValue(4)
-    original = window.model_configuration()
+    original = window.configuration_controller.model_configuration()
     one = create(window, monkeypatch, '  測試 Model  ')
-    assert window.model_profiles.profiles[one]['name'] == '測試 Model'
+    assert window.configuration_controller.profiles.profiles[one]['name'] == '測試 Model'
     window.model_controls.imgsz.setValue(320)
     two = create(window, monkeypatch, 'Other')
-    assert window.model_profiles.profiles[one]['config'] == original
-    assert window.model_profiles.profiles[two]['config']['imgsz'] == 320
+    assert window.configuration_controller.profiles.profiles[one]['config'] == original
+    assert window.configuration_controller.profiles.profiles[two]['config']['imgsz'] == 320
     settings = QSettings(window.app_settings.fileName(), QSettings.Format.IniFormat)
     restored = ModelProfiles(settings)
     assert restored.selected == two and restored.profiles[one]['config'] == original
@@ -54,54 +54,54 @@ def test_profiles_round_trip_independent_snapshots_and_unicode(window, monkeypat
 
 def test_modified_rename_save_and_restart(window, monkeypatch):
     ident = create(window, monkeypatch, 'First')
-    original = window.model_configuration()
+    original = window.configuration_controller.model_configuration()
     window.model_controls.imgsz.setValue(640)
-    assert window.profile_is_modified() and window.actions['profile_save'].isEnabled()
-    monkeypatch.setattr(window, 'ask_profile_name', lambda *args: 'Renamed')
-    window.rename_profile()
-    assert window.model_profiles.selected == ident
-    assert window.model_profiles.profiles[ident]['config'] == original
-    assert window.profile_is_modified()
+    assert window.configuration_controller.profile_is_modified() and window.actions['profile_save'].isEnabled()
+    monkeypatch.setattr(window.configuration_controller, 'ask_profile_name', lambda *args: 'Renamed')
+    window.configuration_controller.rename_profile()
+    assert window.configuration_controller.profiles.selected == ident
+    assert window.configuration_controller.profiles.profiles[ident]['config'] == original
+    assert window.configuration_controller.profile_is_modified()
     settings_path = window.app_settings.fileName()
     window.save_workspace()
     restored = ui.MainWindow()
     try:
         assert restored.app_settings.fileName() == settings_path
-        assert restored.model_profiles.selected == ident
-        assert restored.model_controls.imgsz.value() == 640 and restored.profile_is_modified()
+        assert restored.configuration_controller.profiles.selected == ident
+        assert restored.model_controls.imgsz.value() == 640 and restored.configuration_controller.profile_is_modified()
         assert all(getattr(restored.pipeline, key) is None for key in ('yolo', 'phase', 'cell', 'numeric'))
         restored.model_controls.imgsz.setValue(original['imgsz'])
-        assert not restored.profile_is_modified()
+        assert not restored.configuration_controller.profile_is_modified()
         restored.model_controls.imgsz.setValue(512)
-        restored.save_profile()
-        assert not restored.profile_is_modified()
-        assert restored.model_profiles.profiles[ident]['config']['imgsz'] == 512
+        restored.configuration_controller.save_profile()
+        assert not restored.configuration_controller.profile_is_modified()
+        assert restored.configuration_controller.profiles.profiles[ident]['config']['imgsz'] == 512
     finally:
         restored.close(); QApplication.processEvents()
 
 
 def test_switch_modified_profile_to_unnamed_preserves_work_and_saved_snapshot(window, monkeypatch):
     ident = create(window, monkeypatch, 'Profile')
-    saved = dict(window.model_profiles.profiles[ident]['config'])
+    saved = dict(window.configuration_controller.profiles.profiles[ident]['config'])
     window.model_controls.imgsz.setValue(640)
-    working = window.model_configuration()
+    working = window.configuration_controller.model_configuration()
     model = object()
     window.pipeline.yolo = model
-    window.pipeline.yolo_path = window.configured_path('yolo')
+    window.pipeline.yolo_path = window.configuration_controller.configured_path('yolo')
     window.pipeline.yolo_id = 42
     window.pipeline.yolo_identity = ModelIdentity('fingerprint', 'available')
     result = RecognitionResult([Detection('grid', .9, (0, 0, 10, 10))])
     window.recognition.replace(result)
     window._model_failures['yolo'] = 'Previous failure'
-    monkeypatch.setattr(window, 'confirm_profile_switch', lambda *args: pytest.fail('Unexpected confirmation'))
+    monkeypatch.setattr(window.configuration_controller, 'confirm_profile_switch', lambda *args: pytest.fail('Unexpected confirmation'))
 
     select(window, '')
 
-    assert window.model_profiles.selected == ''
+    assert window.configuration_controller.profiles.selected == ''
     assert window.model_controls.profile_selector.currentData() == ''
-    assert not window.profile_is_modified() and not window.model_controls.profile_modified.text()
-    assert window.model_configuration() == working
-    assert window.model_profiles.profiles[ident]['config'] == saved
+    assert not window.configuration_controller.profile_is_modified() and not window.model_controls.profile_modified.text()
+    assert window.configuration_controller.model_configuration() == working
+    assert window.configuration_controller.profiles.profiles[ident]['config'] == saved
     assert window.pipeline.yolo is model and window.pipeline.yolo_id == 42
     assert window.result is result and window._model_failures['yolo'] == 'Previous failure'
     settings = QSettings(window.app_settings.fileName(), QSettings.Format.IniFormat)
@@ -115,19 +115,19 @@ def test_switch_named_save_discard_cancel(window, monkeypatch, choice):
     window.model_controls.imgsz.setValue(640)
     second = create(window, monkeypatch, 'Second')
     window.model_controls.imgsz.setValue(512)
-    before = window.model_configuration()
+    before = window.configuration_controller.model_configuration()
     writes = []
-    monkeypatch.setattr(window, 'confirm_profile_switch', lambda unnamed: choice)
-    original_save = window.save_model_configuration
-    monkeypatch.setattr(window, 'save_model_configuration', lambda *a: (writes.append(True), original_save(*a)))
+    monkeypatch.setattr(window.configuration_controller, 'confirm_profile_switch', lambda unnamed: choice)
+    original_save = window.configuration_controller.save_model_configuration
+    monkeypatch.setattr(window.configuration_controller, 'save_model_configuration', lambda *a: (writes.append(True), original_save(*a)))
     select(window, first)
     if choice == 'cancel':
-        assert window.model_profiles.selected == second and window.model_configuration() == before
+        assert window.configuration_controller.profiles.selected == second and window.configuration_controller.model_configuration() == before
         assert window.model_controls.profile_selector.currentData() == second and not writes
     else:
-        assert window.model_profiles.selected == first and window.model_controls.imgsz.value() == 1280
+        assert window.configuration_controller.profiles.selected == first and window.model_controls.imgsz.value() == 1280
         assert len(writes) == 1
-        assert window.model_profiles.profiles[second]['config']['imgsz'] == (512 if choice == 'save' else 640)
+        assert window.configuration_controller.profiles.profiles[second]['config']['imgsz'] == (512 if choice == 'save' else 640)
 
 
 @pytest.mark.parametrize('choice', ['save', 'discard', 'cancel'])
@@ -135,14 +135,14 @@ def test_switch_from_unnamed_protects_working_configuration(window, monkeypatch,
     target = create(window, monkeypatch, 'Target')
     select(window, '')
     window.model_controls.imgsz.setValue(700)
-    monkeypatch.setattr(window, 'confirm_profile_switch', lambda unnamed: choice if unnamed else pytest.fail('expected unnamed'))
-    monkeypatch.setattr(window, 'ask_profile_name', lambda *args: 'Saved unnamed')
+    monkeypatch.setattr(window.configuration_controller, 'confirm_profile_switch', lambda unnamed: choice if unnamed else pytest.fail('expected unnamed'))
+    monkeypatch.setattr(window.configuration_controller, 'ask_profile_name', lambda *args: 'Saved unnamed')
     select(window, target)
     if choice == 'cancel':
-        assert window.model_profiles.selected == '' and window.model_controls.imgsz.value() == 700
+        assert window.configuration_controller.profiles.selected == '' and window.model_controls.imgsz.value() == 700
     else:
-        assert window.model_profiles.selected == target and window.model_controls.imgsz.value() == 1280
-        saved = [entry for entry in window.model_profiles.profiles.values() if entry['name'] == 'Saved unnamed']
+        assert window.configuration_controller.profiles.selected == target and window.model_controls.imgsz.value() == 1280
+        saved = [entry for entry in window.configuration_controller.profiles.profiles.values() if entry['name'] == 'Saved unnamed']
         assert bool(saved) == (choice == 'save')
         if saved: assert saved[0]['config']['imgsz'] == 700
 
@@ -151,20 +151,20 @@ def test_revert_delete_and_worker_restrictions(window, monkeypatch):
     ident = create(window, monkeypatch, 'Profile')
     window.model_controls.imgsz.setValue(640)
     monkeypatch.setattr(ui.QMessageBox, 'question', lambda *args: QMessageBox.StandardButton.No)
-    window.revert_profile(); window.delete_profile()
-    assert window.model_controls.imgsz.value() == 640 and ident in window.model_profiles.profiles
+    window.configuration_controller.revert_profile(); window.configuration_controller.delete_profile()
+    assert window.model_controls.imgsz.value() == 640 and ident in window.configuration_controller.profiles.profiles
     monkeypatch.setattr(ui.QMessageBox, 'question', lambda *args: QMessageBox.StandardButton.Yes)
-    window.revert_profile()
-    assert window.model_controls.imgsz.value() == 1280 and not window.profile_is_modified()
+    window.configuration_controller.revert_profile()
+    assert window.model_controls.imgsz.value() == 1280 and not window.configuration_controller.profile_is_modified()
     window.model_controls.imgsz.setValue(700)
-    window.worker = object(); window.update_profile_actions()
+    window.worker = object(); window.configuration_controller.update_profile_actions()
     assert not window.model_controls.profile_selector.isEnabled()
     assert not window.actions['profile_new'].isEnabled()
-    window.delete_profile()
-    assert ident in window.model_profiles.profiles
-    window.worker = None; window.update_profile_actions()
-    window.delete_profile()
-    assert window.model_profiles.selected == '' and ident not in window.model_profiles.profiles
+    window.configuration_controller.delete_profile()
+    assert ident in window.configuration_controller.profiles.profiles
+    window.worker = None; window.configuration_controller.update_profile_actions()
+    window.configuration_controller.delete_profile()
+    assert window.configuration_controller.profiles.selected == '' and ident not in window.configuration_controller.profiles.profiles
     assert window.model_controls.imgsz.value() == 700
 
 
@@ -174,7 +174,7 @@ def test_missing_selection_falls_back_without_losing_work(window):
     window.app_settings.sync()
     restored = ui.MainWindow()
     try:
-        assert restored.model_profiles.selected == '' and restored.model_controls.imgsz.value() == 700
+        assert restored.configuration_controller.profiles.selected == '' and restored.model_controls.imgsz.value() == 700
     finally:
         restored.close(); QApplication.processEvents()
 
@@ -195,7 +195,7 @@ def test_switch_preserves_loaded_identity_and_reuses_checkpoint(window, monkeypa
     window.recognition.replace(result)
     select(window, first)
     assert window.pipeline.yolo is model and window.pipeline.yolo_id == 42 and window.result is result
-    outcomes = load_configured(window.pipeline, [('yolo', window.configured_path('yolo'), 'auto')], lambda *a: None)
+    outcomes = load_configured(window.pipeline, [('yolo', window.configuration_controller.configured_path('yolo'), 'auto')], lambda *a: None)
     assert outcomes[0][1] == 'reused' and window.pipeline.yolo_id == 42
     select(window, second)
     assert window.pipeline.yolo is model and window.pipeline.yolo_id == 42
@@ -213,7 +213,7 @@ def test_profile_path_change_clears_only_its_preparation_failure(window, monkeyp
     for key in ('yolo', 'phase'):
         setattr(window.pipeline, key, object())
         setattr(window.pipeline, key + '_id', key)
-        setattr(window.pipeline, key + '_path', window.configured_path(key))
+        setattr(window.pipeline, key + '_path', window.configuration_controller.configured_path(key))
         settings = window.settings()
         window.pipeline._preparation_failures[key] = PreparationFailure(
             preparation_request_key(window.pipeline, key, settings),

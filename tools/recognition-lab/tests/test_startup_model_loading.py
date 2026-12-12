@@ -117,25 +117,25 @@ def test_no_configured_checkpoints_skips_startup_operation(project, monkeypatch)
 def test_restored_modified_profile_uses_working_configuration(project, monkeypatch):
     first = ui.MainWindow()
     try:
-        ident = first.model_profiles.create('Saved', first.model_configuration())
-        first.model_profiles.select(ident)
+        ident = first.configuration_controller.profiles.create('Saved', first.configuration_controller.model_configuration())
+        first.configuration_controller.profiles.select(ident)
         first.model_controls.imgsz.setValue(640)
         first.model_controls.yolo_path.setText('models/working.pt')
         first.app_settings.setValue('preferences/auto_load_models', True)
         first.app_settings.sync()
-        saved = dict(first.model_profiles.profiles[ident]['config'])
+        saved = dict(first.configuration_controller.profiles.profiles[ident]['config'])
     finally:
         close(first)
     window = ui.MainWindow()
     calls = []
-    monkeypatch.setattr(window, 'load_all_models', lambda: calls.append((window.model_configuration(), window.profile_is_modified())))
+    monkeypatch.setattr(window, 'load_all_models', lambda: calls.append((window.configuration_controller.model_configuration(), window.configuration_controller.profile_is_modified())))
     try:
         window.show(); QApplication.processEvents()
         assert len(calls) == 1
         config, modified = calls[0]
         assert config['imgsz'] == 640 and config['yolo/path'] == 'models/working.pt'
-        assert modified and window.model_profiles.selected == ident
-        assert window.model_profiles.profiles[ident]['config'] == saved
+        assert modified and window.configuration_controller.profiles.selected == ident
+        assert window.configuration_controller.profiles.profiles[ident]['config'] == saved
         assert all(getattr(window.pipeline, key) is None for key in ('yolo', 'phase', 'cell', 'numeric'))
     finally:
         close(window)
