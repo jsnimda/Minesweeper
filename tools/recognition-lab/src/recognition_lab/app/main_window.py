@@ -2,10 +2,9 @@ import sys
 import traceback
 from pathlib import Path
 from time import perf_counter
-import skia
 from PIL import Image
 from PySide6.QtCore import QEvent, QSettings, QSignalBlocker, QSize, Qt, QThread, Signal, QTimer, Slot
-from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPalette, QPainter
+from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPalette
 from PySide6.QtWidgets import (QApplication, QDialog, QPushButton, QStackedWidget, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QDockWidget, QTabWidget, QToolButton, QFileDialog, QComboBox, QLabel, QSpinBox, QDoubleSpinBox, QCheckBox, QLineEdit, QTextEdit, QListWidget, QTreeWidget, QTreeWidgetItem, QHeaderView, QMessageBox, QInputDialog, QScrollArea, QToolBar, QSizePolicy, QMenu)
 from ..capture.screen import Frame, capture_frame, monitors
 from ..recognition.pipeline import Pipeline, Settings
@@ -28,106 +27,20 @@ from ..inspection.inspector import inspector_sections, property_report
 from ..inspection.numeric_inspection import NumericPreviews, numeric_section, numeric_status_section
 from ..diagnostics.numeric_diagnostics import NumericDiagnostics
 from ..viewer.rendering import draw, draw_selection, draw_boundary_diagnostics, RecognitionStyle, current_numeric_labels
-from ..viewer.image_viewer import ImageViewer, surface_pixmap
+from ..viewer.image_viewer import ImageViewer
 from .preferences import DEFAULTS, PreferencesDialog
 from ..models.configuration import MODEL_KEYS, checkpoint_path, stored_path, load_configured, summary
 from ..models.profiles import ModelProfiles
 from .appearance import apply_appearance
 from .icons import icon
-from ..viewer.zoom_text import parse_percent, format_percent
+from ..viewer.zoom_text import format_percent
+from ..viewer.zoom_selector import ZoomSelector
+from ..viewer.desktop_overlay import Overlay
 from ..viewer.viewport import WHEEL_STEP_FACTOR
 from ..viewer.viewport import reanchor_viewport
 from ..viewer.cell_visualization import (CellVisualizationCache, draw_cells, draw_cell_outline, overlay_available, STATE_LEGEND, CONFIDENCE_LEGEND)
 from ..inspection.cell_inspection import hit_cell, selected_bounds
 from ..inspection.cell_inspector import CellInspector
-
-
-class ZoomSelector(QComboBox):
-    """Editable percentage which leaves the user's active edit untouched."""
-    def __init__(self, viewer):
-        super().__init__()
-        self.viewer = viewer
-        self.dirty = False
-        self.setEditable(True)
-        self.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        self.addItems([f'{n}%' for n in (10, 25, 50, 75, 100, 200, 400, 800, 1600, 3200, 6400)])
-        self.setMinimumWidth(90); self.setMaximumWidth(120)
-        self.setToolTip('Physical magnification; enter a percentage')
-        self.lineEdit().textEdited.connect(self._edited)
-        self.lineEdit().editingFinished.connect(self.commit)
-        self.activated.connect(self._selected)
-        viewer.magnification_changed.connect(self.refresh)
-        self.refresh(viewer.magnification())
-
-    def _edited(self, text):
-        self.dirty = True
-
-    def _selected(self, index):
-        self.dirty = True
-        self.commit()
-
-    def refresh(self, value):
-        if not self.dirty:
-            self.setEditText(format_percent(value))
-
-    def commit(self):
-        if not self.dirty:
-            return
-        self.dirty = False
-        try:
-            self.viewer.set_magnification(parse_percent(self.currentText()))
-        except ValueError:
-            pass
-        self.refresh(self.viewer.magnification())
-
-    def event(self, event):
-        if (event.type() == QEvent.Type.ShortcutOverride and event.key() == Qt.Key.Key_Escape
-                and not self.view().isVisible()):
-            event.accept()
-            return True
-        return super().event(event)
-
-    def keyPressEvent(self, event):
-        if event.key() == Qt.Key.Key_Escape and not self.view().isVisible():
-            # Focus-out may emit editingFinished; clear the pending edit first.
-            self.dirty = False
-            self.refresh(self.viewer.magnification())
-            self.viewer.setFocus(Qt.FocusReason.OtherFocusReason)
-            event.accept()
-            return
-        super().keyPressEvent(event)
-
-    def wheelEvent(self, event):
-        event.ignore()
-
-
-class Overlay(QWidget):
-    def __init__(self, main):
-        super().__init__(None, Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowTransparentForInput | Qt.WindowType.WindowDoesNotAcceptFocus)
-        self.main = main
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-
-    def show_frame(self):
-        mapping = self.main.frame.mapping if self.main.frame else None
-        if mapping is None:
-            raise ValueError('This image has no verified desktop mapping')
-        self.setGeometry(round(mapping.origin_x), round(mapping.origin_y), round(mapping.logical_width), round(mapping.logical_height))
-        self.setWindowOpacity(self.main.opacity.value())
-        self.show(); self.update()
-
-    def paintEvent(self, event):
-        mapping = self.main.frame.mapping
-        if not mapping or not self.width() or not self.height(): return
-        dpr = self.devicePixelRatioF()
-        surface = skia.Surface(max(1, round(self.width()*dpr)), max(1, round(self.height()*dpr)))
-        canvas = surface.getCanvas(); canvas.clear(skia.ColorTRANSPARENT)
-        canvas.scale(dpr*self.width()/mapping.pixel_width, dpr*self.height()/mapping.pixel_height)
-        labels = current_numeric_labels(self.main.recognition, self.main.frame.image, self.main.pipeline)
-        draw(canvas, self.main.result, self.main.overlay_layers(), numeric_labels=labels,
-             image_size=self.main.frame.image.size)
-        pixmap = surface_pixmap(surface); pixmap.setDevicePixelRatio(dpr)
-        painter = QPainter(self); painter.drawPixmap(0, 0, pixmap)
 
 
 class Worker(QThread):
