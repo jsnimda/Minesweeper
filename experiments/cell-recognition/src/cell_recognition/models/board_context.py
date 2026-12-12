@@ -80,7 +80,11 @@ class BoardContextNet(nn.Module):
         self.content_head = nn.Linear(2 * dim, len(CONTENT_CLASSES))
 
     def forward(self, images: Tensor, board_offsets: Tensor, extraction_valid: Tensor) -> DualHeadOutput:
-        local = self.encoder(images)
+        return self.classify_embeddings(self.encoder(images), board_offsets, extraction_valid)
+
+    def classify_embeddings(self, local: Tensor, board_offsets: Tensor,
+                            extraction_valid: Tensor) -> DualHeadOutput:
+        """Classify cached local embeddings using the complete current board."""
         offsets = _validate_grouping(local, board_offsets, extraction_valid)
         context = self.context_projection(_board_statistics(local, offsets, extraction_valid))
         expanded = torch.cat([context[i].expand(end - start, -1)

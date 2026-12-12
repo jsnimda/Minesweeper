@@ -25,6 +25,7 @@ from .models.architecture import (BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITEC
                                   INDEPENDENT_ARCHITECTURE)
 from .torch_extraction import extract_cells_torch
 from .rejection import RecognitionDecision, RejectionPolicy, decide_recognition
+from .incremental import IncrementalWorkload, _indices
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,7 @@ class BoardRecognitionResult:
     content_logits: np.ndarray | None = None
     visible_logits: np.ndarray | None = None
     valid_mass: np.ndarray | None = None
+    incremental_workload: IncrementalWorkload | None = None
 
     def decide(self, policy: RejectionPolicy = RejectionPolicy()) -> RecognitionDecision:
         """Apply a recognition policy to retained evidence, without another forward pass.
@@ -104,12 +106,20 @@ def recognize_board(loaded: LoadedModel, image: np.ndarray, x_edges, y_edges, *,
     trace(name, **metadata) returns a context manager for host spans and does
     not introduce device synchronization beyond the existing timed stages.
     """
+    result, _ = _recognize_board(loaded, image, x_edges, y_edges, trace=trace)
+    return result
+
+
+def _recognize_board(loaded, image, x_edges, y_edges, *, trace=None,
+                     incremental=None, refresh_cells=()):
     if (not isinstance(image, np.ndarray) or image.ndim != 3 or image.shape[2] != 3
             or image.dtype != np.uint8 or not all(image.shape[:2])):
         raise ValueError("image must be a nonempty H × W × 3 uint8 RGB array")
     x = _edges(x_edges, "x_edges").copy()
     y = _edges(y_edges, "y_edges").copy()
     rows, columns = len(y) - 1, len(x) - 1
+    requested = _indices(refresh_cells, rows, columns) if incremental is not None else ()
+    candidate = workload = None
     try:
         device = next(loaded.model.parameters()).device
     except StopIteration as exc:
@@ -158,7 +168,14 @@ def recognize_board(loaded: LoadedModel, image: np.ndarray, x_edges, y_edges, *,
 
         start = perf_counter()
         with trace('Forward (synchronized)', device=device):
-            if architecture == BOARD_CONTEXT_ARCHITECTURE or loaded.spec.is_adaptive:
+            if incremental is not None:
+                pixels = (torch.from_numpy(extracted.images) if implementation == REFERENCE_EXTRACTOR
+                          else extracted.images)
+                key = (image.shape, x.tobytes(), y.tobytes(), size, method, implementation,
+                       loaded.spec, str(device))
+                output, candidate, workload = incremental._forward(
+                    inputs, pixels, valid, key, requested, trace)
+            elif architecture == BOARD_CONTEXT_ARCHITECTURE or loaded.spec.is_adaptive:
                 offsets = torch.tensor([0, rows * columns], dtype=torch.int64, device=device)
                 with trace("Cell model forward (host call)", inputs=rows * columns, passes=1, device=device):
                     output = loaded.model(inputs, offsets, valid.reshape(-1))
@@ -219,4 +236,5 @@ def recognize_board(loaded: LoadedModel, image: np.ndarray, x_edges, y_edges, *,
                                   InferenceTiming(extraction_time, preparation_time, forward_time,
                                                   decoding_time, materialization_time),
                                   surface_logits=surface_logit_array, content_logits=content_logit_array,
-                                  visible_logits=visible_logit_array, valid_mass=valid_mass_array)
+                                  visible_logits=visible_logit_array, valid_mass=valid_mass_array,
+                                  incremental_workload=workload), candidate
