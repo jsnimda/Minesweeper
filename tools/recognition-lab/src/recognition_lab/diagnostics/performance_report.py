@@ -116,86 +116,87 @@ def performance_report(result, grid=None, cell=None, dense=None, current_model_i
         lines.append('  Wall intervals may include previously queued device work; they are not GPU-only timings.')
         lines.append('  Failed attempts are wall intervals up to the exception and may not include completion of asynchronous device work.')
 
-    times = result.timings
-    heading('LATEST DETECTION / GEOMETRY JOB')
-    scope = {'all': 'Detection + optional geometry, numeric and cell stages', 'yolo': 'Detection only',
-             'geometry': 'Geometry only (detection retained)'}.get(result.job_scope, 'Not recorded')
-    value('Scope', scope)
-    if result.job_cell_status is not None:
-        value('Cell outcome at job completion', result.job_cell_status)
-    timing('Job wall (inclusive)', times.get('job wall ms'))
-    lines.append('  Job wall is not the sum of the current stage results; stages may be run separately.')
+    if not result.carried_geometry:
+        times = result.timings
+        heading('LATEST DETECTION / GEOMETRY JOB')
+        scope = {'all': 'Detection + optional geometry, numeric and cell stages', 'yolo': 'Detection only',
+                 'geometry': 'Geometry only (detection retained)'}.get(result.job_scope, 'Not recorded')
+        value('Scope', scope)
+        if result.job_cell_status is not None:
+            value('Cell outcome at job completion', result.job_cell_status)
+        timing('Job wall (inclusive)', times.get('job wall ms'))
+        lines.append('  Job wall is not the sum of the current stage results; stages may be run separately.')
 
-    heading('DETECTION (retained stage)')
-    timing('YOLO wall (inclusive)', times.get('YOLO wall ms'))
-    for key, duration in times.items():
-        if key.startswith('YOLO reported ') and key.endswith(' ms'):
-            timing(key[len('YOLO reported '):-3] + ' (model-reported)', duration, 2)
-    lines.append('  Model-reported times are nested, not extra wall time.')
+        heading('DETECTION (retained stage)')
+        timing('YOLO wall (inclusive)', times.get('YOLO wall ms'))
+        for key, duration in times.items():
+            if key.startswith('YOLO reported ') and key.endswith(' ms'):
+                timing(key[len('YOLO reported '):-3] + ' (model-reported)', duration, 2)
+        lines.append('  Model-reported times are nested, not extra wall time.')
 
-    heading('GEOMETRY (retained stage)')
-    geometry_wall = timing('Geometry wall (excludes model/device setup)', times.get('geometry wall ms'))
-    if result.geometry_provenance is not None:
-        value('Device', result.geometry_provenance.resolved_device)
-        value('Batch limit', result.geometry_provenance.batch_size)
-        value('Geometry inference method', INFERENCE_POLICIES[result.geometry_provenance.inference_policy])
-    if result.grids:
-        totals = [_ms(g.timings.get('total grid geometry ms')) for g in result.grids]
-        timing('All grid totals (derived sum)', _sum(totals), 2)
-        timing('Outside grid intervals (derived remainder)', _difference(geometry_wall, totals), 2)
-        for g, total in zip(result.grids, totals):
-            status = getattr(g.compact_result, 'status', 'unavailable')
-            timing(f'Grid {g.detection_index + 1} ({status})', total, 2)
-        workloads = [grid_workload(g) for g in result.grids]
-        combined = combined_workload(workloads)
-        heading('ALL GRIDS — WORKLOAD')
-        timing('Predictor interval (derived sum, nested)', combined.inference_ms)
-        lines.extend(_workload_lines(combined))
+        heading('GEOMETRY (retained stage)')
+        geometry_wall = timing('Geometry wall (excludes model/device setup)', times.get('geometry wall ms'))
+        if result.geometry_provenance is not None:
+            value('Device', result.geometry_provenance.resolved_device)
+            value('Batch limit', result.geometry_provenance.batch_size)
+            value('Geometry inference method', INFERENCE_POLICIES[result.geometry_provenance.inference_policy])
+        if result.grids:
+            totals = [_ms(g.timings.get('total grid geometry ms')) for g in result.grids]
+            timing('All grid totals (derived sum)', _sum(totals), 2)
+            timing('Outside grid intervals (derived remainder)', _difference(geometry_wall, totals), 2)
+            for g, total in zip(result.grids, totals):
+                status = getattr(g.compact_result, 'status', 'unavailable')
+                timing(f'Grid {g.detection_index + 1} ({status})', total, 2)
+            workloads = [grid_workload(g) for g in result.grids]
+            combined = combined_workload(workloads)
+            heading('ALL GRIDS — WORKLOAD')
+            timing('Predictor interval (derived sum, nested)', combined.inference_ms)
+            lines.extend(_workload_lines(combined))
 
-    if grid is not None and any(grid is g for g in result.grids):
-        heading(f'SELECTED GRID {grid.detection_index + 1} — TIMINGS')
-        t = grid.timings
-        total = timing('Grid total (inclusive)', t.get('total grid geometry ms'))
-        search_ms = timing('Preliminary search', t.get('preliminary search ms'), 2)
-        compact = grid.compact_result
-        if compact is not None and hasattr(compact, 'search'):
-            trials = compact.search.trials
-            inference = [_ms(trial.inference_ms) for trial in trials]
-            fitting = [_ms(trial.recognition_ms) for trial in trials]
-            timing('Trial predictor intervals (derived sum)', _sum(inference), 3)
-            timing('Trial lattice fitting (derived sum)', _sum(fitting), 3)
-            timing('Other preliminary work (derived remainder)', _difference(search_ms, inference + fitting), 3)
-            for trial in trials:
-                value(f'Trial {trial.index} / scale {trial.scale:g}', 'selected' if trial is compact.search.selected_trial else 'not selected', 3)
-                timing('Predictor wall', trial.inference_ms, 4)
-                timing('Local lattice fit', trial.recognition_ms, 4)
-        has_plan = compact is not None and getattr(compact, 'plan', None) is not None
-        preparation = timing('Initial preparation' if has_plan else 'Initial preparation (not reached or unavailable)', t.get('initial preparation ms') if has_plan else None, 2)
-        final_search = timing('Final inference and boundary search' if has_plan else 'Final search (not reached or unavailable)', t.get('final inference and search ms') if has_plan else None, 2)
-        if has_plan:
-            lines.append('      Includes retry preparation, reuse checks, peak extraction and movement; not separately timed.')
-        has_global = compact is not None and getattr(compact, 'boundary_search', None) is not None
-        global_ms = timing('Global decoding' if has_global else 'Global decoding (not reached or unavailable)', t.get('global decoding ms') if has_global else None, 2)
-        sub = getattr(compact, 'decoding_timings_ms', None) or {}
-        if has_global:
-            lattice = timing('Lattice (inclusive)', sub.get('lattice'), 3)
-            for key in ('signal_alignment', 'global_fft', 'global_coherence', 'local_fallback'):
-                if key in sub:
-                    timing(key.replace('_', ' ').capitalize(), sub[key], 4)
-            consensus = timing('Boundary consensus and candidate geometry', sub.get('boundary_consensus'), 3)
-            validation = timing('Rectangle validation', sub.get('rectangle_validation'), 3)
-            timing('Other global work (derived remainder)', _difference(global_ms, [lattice, consensus, validation]), 3)
-        stages = [search_ms] + ([preparation, final_search] if has_plan else []) + ([global_ms] if has_global else [])
-        if compact is not None and hasattr(compact, 'search'):
-            timing('Outside recognition stages (derived remainder)', _difference(total, stages), 2)
-        work = grid_workload(grid)
-        timing('Predictor interval (overlaps search stages; not additive)', work.inference_ms)
-        heading('SELECTED GRID — WORKLOAD')
-        if hasattr(compact, 'inference_policy'):
-            value('Geometry inference method', INFERENCE_POLICIES[compact.inference_policy])
-        lines.extend(_workload_lines(work))
+        if grid is not None and any(grid is g for g in result.grids):
+            heading(f'SELECTED GRID {grid.detection_index + 1} — TIMINGS')
+            t = grid.timings
+            total = timing('Grid total (inclusive)', t.get('total grid geometry ms'))
+            search_ms = timing('Preliminary search', t.get('preliminary search ms'), 2)
+            compact = grid.compact_result
+            if compact is not None and hasattr(compact, 'search'):
+                trials = compact.search.trials
+                inference = [_ms(trial.inference_ms) for trial in trials]
+                fitting = [_ms(trial.recognition_ms) for trial in trials]
+                timing('Trial predictor intervals (derived sum)', _sum(inference), 3)
+                timing('Trial lattice fitting (derived sum)', _sum(fitting), 3)
+                timing('Other preliminary work (derived remainder)', _difference(search_ms, inference + fitting), 3)
+                for trial in trials:
+                    value(f'Trial {trial.index} / scale {trial.scale:g}', 'selected' if trial is compact.search.selected_trial else 'not selected', 3)
+                    timing('Predictor wall', trial.inference_ms, 4)
+                    timing('Local lattice fit', trial.recognition_ms, 4)
+            has_plan = compact is not None and getattr(compact, 'plan', None) is not None
+            preparation = timing('Initial preparation' if has_plan else 'Initial preparation (not reached or unavailable)', t.get('initial preparation ms') if has_plan else None, 2)
+            final_search = timing('Final inference and boundary search' if has_plan else 'Final search (not reached or unavailable)', t.get('final inference and search ms') if has_plan else None, 2)
+            if has_plan:
+                lines.append('      Includes retry preparation, reuse checks, peak extraction and movement; not separately timed.')
+            has_global = compact is not None and getattr(compact, 'boundary_search', None) is not None
+            global_ms = timing('Global decoding' if has_global else 'Global decoding (not reached or unavailable)', t.get('global decoding ms') if has_global else None, 2)
+            sub = getattr(compact, 'decoding_timings_ms', None) or {}
+            if has_global:
+                lattice = timing('Lattice (inclusive)', sub.get('lattice'), 3)
+                for key in ('signal_alignment', 'global_fft', 'global_coherence', 'local_fallback'):
+                    if key in sub:
+                        timing(key.replace('_', ' ').capitalize(), sub[key], 4)
+                consensus = timing('Boundary consensus and candidate geometry', sub.get('boundary_consensus'), 3)
+                validation = timing('Rectangle validation', sub.get('rectangle_validation'), 3)
+                timing('Other global work (derived remainder)', _difference(global_ms, [lattice, consensus, validation]), 3)
+            stages = [search_ms] + ([preparation, final_search] if has_plan else []) + ([global_ms] if has_global else [])
+            if compact is not None and hasattr(compact, 'search'):
+                timing('Outside recognition stages (derived remainder)', _difference(total, stages), 2)
+            work = grid_workload(grid)
+            timing('Predictor interval (overlaps search stages; not additive)', work.inference_ms)
+            heading('SELECTED GRID — WORKLOAD')
+            if hasattr(compact, 'inference_policy'):
+                value('Geometry inference method', INFERENCE_POLICIES[compact.inference_policy])
+            lines.extend(_workload_lines(work))
 
-    if cell is not None and cell.source_result is result:
+    if cell is not None and cell.source_result is result and not cell.carried_forward:
         heading('CURRENT CELL RESULT (may be a separate job)')
         value('Grid', cell.grid.detection_index + 1)
         total = timing('Cell wall (inclusive)', cell.duration_ms)

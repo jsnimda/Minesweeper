@@ -65,6 +65,7 @@ class RecognitionResult:
     run_performance: object | None = None
     execution_trace: ExecutionTrace | None = None
     detection_trace: ExecutionTrace | None = None
+    carried_geometry: bool = False
 
     def cell_target(self) -> GeometryResult | None:
         """Run All attempts the first accepted grid in detection order."""
@@ -134,9 +135,12 @@ class CellRecognition:
     execution_device: str | None = None
     execution_trace: ExecutionTrace | None = None
     incremental_session: object | None = field(default=None, repr=False, compare=False)
+    carried_forward: bool = False
 
     def summary(self):
         board = self.board
+        if self.carried_forward:
+            return f'Carried forward {board.rows} × {board.columns} cell predictions from the previous frame'
         valid = int(board.extraction_valid.sum())
         invalid = board.rows * board.columns - valid
         work = getattr(board, 'incremental_workload', None)

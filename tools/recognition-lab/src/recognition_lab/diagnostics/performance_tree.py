@@ -438,15 +438,15 @@ def performance_nodes(result, cells=(), numerics=(), dense=None, current_model_i
                            result.timings.get('job wall ms'), details=_details(Scope=result.job_scope,
                                                                               Cell_outcome=result.job_cell_status)))
     children = []
-    if result.detection_provenance is not None or any(k.startswith('YOLO ') for k in result.timings):
+    if not result.carried_geometry and (result.detection_provenance is not None or any(k.startswith('YOLO ') for k in result.timings)):
         children.append(_detection_node(result))
-    if result.grids or result.geometry_provenance is not None or 'geometry wall ms' in result.timings:
+    if not result.carried_geometry and (result.grids or result.geometry_provenance is not None or 'geometry wall ms' in result.timings):
         children.append(_geometry_node(result, works, combined))
     if children:
         roots.append(_node(f'retained:{id(result)}', 'Retained detection / geometry', 'Current retained stage measurements; '
                            'may originate from different jobs. No combined duration is implied.', measurement='Grouping only', children=children))
     cell_nodes = [_cell_node(i, cell) for i, grid in enumerate(result.grids) for cell in cells
-                  if cell.source_result is result and cell.grid is grid]
+                  if cell.source_result is result and cell.grid is grid and not cell.carried_forward]
     if cell_nodes:
         roots.append(_node('cells', 'Retained cell results', 'Eligible cell results in snapshot geometry order. '
                            'Each can come from a different recognition job.', measurement='Grouping only', children=cell_nodes))

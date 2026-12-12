@@ -211,3 +211,65 @@ def test_pipeline_rejects_foreign_incremental_model():
     with pytest.raises(ValueError, match='Recognize cells'):
         pipeline.recognize_cells(first.source_image, result, first.grid, cells=[(0, 0)],
                                  session=first.incremental_session)
+
+
+def test_continue_frame_retains_only_selected_session_and_updates_new_image():
+    controller, pipeline, state, result, pending, _ = setup()
+    controller.run_cells()
+    first = complete(pending)
+    state.select(state.snapshot.geometry_id(1))
+    controller.run_cells()
+    complete(pending)
+    state.select(state.snapshot.geometry_id(0))
+    state.numeric_results[2] = object()
+    state.numeric_status = 'completed'
+    state.dense_prediction = object()
+    frame = Frame(Image.new('RGB', (32, 20), 'white'), None, 'continued')
+    generation = controller.session.generation
+    controller.session.continue_frame(frame)
+    carried = state.cell_result
+    assert controller.session.generation == generation + 1
+    assert carried.incremental_session is first.incremental_session
+    assert carried.board is first.board and carried.carried_forward
+    assert carried.grid.compact_result is first.grid.compact_result
+    assert len(state.snapshot.result.grids) == len(state.snapshot.result.detections) == 1
+    assert len(state.cell_results()) == 1 and not state.numeric_results
+    assert state.numeric_status == 'not_attempted' and state.dense_prediction is None
+    assert not performance_nodes(state.snapshot.result, (carried,))
+    assert 'CELL RECOGNITION' not in performance_report(state.snapshot.result, carried.grid, carried)
+    state.select_refresh_cell(0, 1)
+    controller.run_incremental_cells()
+    updated = complete(pending)
+    assert updated.source_image is frame.image and not updated.carried_forward
+    assert updated.incremental_session is first.incremental_session
+    assert updated.board.incremental_workload.changed_indices == (1,)
+
+
+def test_continue_rejections_preserve_state():
+    controller, _, state, _, pending, _ = setup()
+    session = controller.session
+    frame = session.frame
+    generation = session.generation
+    snapshot = state.snapshot
+    with pytest.raises(ValueError, match='initialized'):
+        session.continue_frame(Frame(Image.new('RGB', (32, 20)), None, 'missing'))
+    assert (session.frame, session.generation, state.snapshot) == (frame, generation, snapshot)
+    controller.run_cells()
+    previous = complete(pending)
+    with pytest.raises(ValueError, match='dimensions'):
+        session.continue_frame(Frame(Image.new('RGB', (33, 20)), None, 'wrong'))
+    assert (session.frame, session.generation, state.snapshot, state.cell_result) == (frame, generation, snapshot, previous)
+
+
+def test_continuation_rejects_obsolete_worker_delivery():
+    controller, _, state, _, pending, logs = setup()
+    controller.run_cells()
+    first = complete(pending)
+    state.select(state.snapshot.geometry_id(1))
+    controller.run_cells()
+    state.select(state.snapshot.geometry_id(0))
+    controller.session.continue_frame(Frame(Image.new('RGB', (32, 20)), None, 'new'))
+    carried = state.cell_result
+    complete(pending)
+    assert state.cell_result is carried and carried.incremental_session is first.incremental_session
+    assert len(state.cell_results()) == 1 and 'Obsolete' in logs[-1][2]
