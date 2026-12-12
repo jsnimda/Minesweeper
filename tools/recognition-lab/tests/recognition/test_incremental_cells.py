@@ -77,8 +77,9 @@ def complete(pending):
 
 def test_bucketed_operation_reports_physical_forward_and_retains_logical_counts():
     controller, pipeline, state, result, pending, _ = setup()
-    controller.run_incremental_cells()
+    controller.run_cells()
     original = complete(pending)
+    original.source_image.putpixel((6, 2), (255, 255, 255))
     pipeline.cell_batch_policy = EncoderBatchPolicy(buckets=(4,))
     assert state.cell_result is original
     state.select_refresh_cell(0, 1)
@@ -90,7 +91,7 @@ def test_bucketed_operation_reports_physical_forward_and_retains_logical_counts(
     assert refreshed.board.incremental_workload.reused_slots == 5
     report = performance_report(result, cell=refreshed)
     assert all(label in report for label in ('Batch policy: bucketed', 'Selected bucket: 4',
-               'Requested encoder inputs: 1', 'Physical encoder inputs: 4', 'Padded encoder inputs: 3',
+               'Logical encoder inputs: 1', 'Physical encoder inputs: 4', 'Padded encoder inputs: 3',
                'Batch utilization: 25.00%', 'Normalized inputs: 1', 'Content classified slots: 1'))
     cell = next(n for n in performance_nodes(result, (refreshed,)) if n.key == 'cells').children[0]
     forward = next(n for n in cell.children if n.key == 'forward')
@@ -113,66 +114,74 @@ def test_bucketed_operation_reports_physical_forward_and_retains_logical_counts(
     assert not any(s.name == pad.name for s in native.execution_trace.spans)
 
 
+def test_update_requires_recognition_and_selection_and_never_falls_back():
+    controller, pipeline, state, result, pending, _ = setup()
+    warnings = []
+    controller.warn = lambda *args: warnings.append(args)
+    controller.run_incremental_cells()
+    assert 'Recognize cells' in warnings[-1][1] and not pending
+    controller.run_cells()
+    initial = complete(pending)
+    controller.run_incremental_cells()
+    assert 'selected cell' in warnings[-1][1] and not pending and state.cell_result is initial
+    with pytest.raises(ValueError, match='Recognize cells'):
+        pipeline.recognize_cells(initial.source_image, result, initial.grid, cells=[(0, 1)])
+    with pytest.raises(ValueError, match='Select'):
+        pipeline.recognize_cells(initial.source_image, result, initial.grid, cells=[], session=initial.incremental_session)
+
+
 def test_incremental_jobs_capture_selection_reuse_session_and_report_workload():
     controller, pipeline, state, result, pending, _ = setup()
-    controller.run_incremental_cells()
+    controller.run_cells()
     first = complete(pending)
     assert state.cell_result is first
     assert first.board.incremental_workload.encoded_slots == 6
     assert first.incremental_session is not None
     initial = next(n for n in performance_nodes(result, (first,)) if n.key == 'cells').children[0]
     setup_stage = next(n for n in initial.children if n.key == 'change_detection')
-    assert setup_stage.inputs == 0 and setup_stage.measurement == 'Host wall time'
+    assert setup_stage.inputs == 0 and setup_stage.status == 'skipped'
+    assert not any(s.name == 'Compare selected inputs' for s in first.execution_trace.spans)
     state.select_refresh_cell(0, 0)
     state.select_refresh_cell(1, 1, extend=True)
+    assert not controller.cell_prerequisites(incremental=True)
     controller.run_incremental_cells()
     assert state.cell_result is None and state.refresh_cells == ()
     second = complete(pending)
     assert state.cell_result is second and second.incremental_session is first.incremental_session
     assert state.refresh_cells == ((0, 0), (0, 1), (1, 0), (1, 1))
     work = second.board.incremental_workload
-    assert (work.encoded_slots, work.reused_slots, work.context_slots, work.content_classified_slots) == (4, 2, 6, 4)
+    assert work.requested_indices == (0, 1, 3, 4)
+    assert (work.encoded_slots, work.reused_slots, work.context_slots, work.content_classified_slots) == (0, 6, 0, 0)
     assert work.changed_indices == ()
-    np.testing.assert_allclose(first.board.visible_probabilities, second.board.visible_probabilities, atol=1e-6)
-    assert 'encoded 4/6, reused 2' in second.summary()
+    np.testing.assert_array_equal(first.board.visible_probabilities, second.board.visible_probabilities)
+    assert 'encoded 0/6, reused 6' in second.summary()
     report = performance_report(result, cell=second)
-    assert all(label in report for label in ('Physical encoder inputs: 4', 'Normalized inputs: 4', 'Extracted slots: 6',
-                                             'Change detection', 'Prediction materialization: Fresh model outputs'))
+    assert all(label in report for label in ('Physical encoder inputs: 0', 'Normalized inputs: 0', 'Extracted slots: 4',
+               'Compared slots: 4', 'Changed requested slots: 0', 'Verified unchanged slots: 4', 'Unrequested slots: 2',
+               'Forward (skipped)', 'Prediction materialization: Cached CPU copies'))
+    spans = {s.name: s for s in second.execution_trace.spans}
+    assert spans['Extraction'].inputs == spans['Compare selected inputs'].inputs == 4
+    assert not any(s.passes for s in spans.values())
+    assert {'Decoding', 'Forward (synchronized)', 'Input preparation'}.isdisjoint(spans)
     cell = next(n for n in performance_nodes(result, (second,)) if n.key == 'cells').children[0]
-    forward = next(n for n in cell.children if n.key == 'forward')
-    assert (cell.inputs, cell.passes, forward.inputs, forward.passes) == (4, 1, 4, 1)
-    assert dict(cell.details)['Context slots'] == '6'
-    span = next(s for s in second.execution_trace.spans if s.name == 'Cell encoder forward (host call)')
-    assert (span.inputs, span.passes) == (4, 1)
-    state.clear_refresh_cells()
-    controller.run_incremental_cells()
-    third = complete(pending)
-    assert third.board.incremental_workload.encoder_calls == 0
-    assert not any(s.passes for s in third.execution_trace.spans)
-    names = {s.name for s in third.execution_trace.spans}
-    assert {'Compare extracted cell inputs', 'Copy cached CPU predictions'} <= names
-    assert {'Decoding', 'Forward (synchronized)', 'Input preparation'}.isdisjoint(names)
-    cell = next(n for n in performance_nodes(result, (third,)) if n.key == 'cells').children[0]
     assert (cell.inputs, cell.passes) == (0, 0)
     stages = {node.key: node for node in cell.children}
-    assert (stages['extraction'].inputs, stages['change_detection'].inputs, stages['input_preparation'].inputs) == (6, 6, 0)
-    assert 'dirty mask read' in stages['change_detection'].measurement
+    assert (stages['extraction'].inputs, stages['change_detection'].inputs, stages['input_preparation'].inputs) == (4, 4, 0)
     assert sum(n.duration_ms for n in cell.children) == pytest.approx(cell.duration_ms)
     assert {node.key for node in cell.children if node.status == 'skipped'} == {
         'input_preparation', 'forward', 'decoding'}
-    assert 'Prediction materialization: Cached CPU copies' in performance_report(result, cell=third)
     controller.run_cells()
     normal = complete(pending)
-    assert normal.incremental_session is None and normal.board.incremental_workload is None
+    assert normal.incremental_session is not first.incremental_session
 
 
 def test_per_grid_sessions_and_obsolete_completion():
     controller, pipeline, state, result, pending, logs = setup()
     a, b = state.snapshot.geometry_id(0), state.snapshot.geometry_id(1)
-    controller.run_incremental_cells()
+    controller.run_cells()
     first = complete(pending)
     state.select(b)
-    controller.run_incremental_cells()
+    controller.run_cells()
     second = complete(pending)
     assert second.incremental_session is not first.incremental_session
     state.select(a)
@@ -185,6 +194,7 @@ def test_per_grid_sessions_and_obsolete_completion():
     assert state.refresh_cells == ((1, 2),) and state.cell_result is second
     assert state.cell_result_for(a) is updated
     state.select(a)
+    state.select_refresh_cell(0, 2)
     controller.run_incremental_cells()
     controller.session.replace_frame(Frame(Image.new('RGB', (32, 20)), None, 'new'))
     complete(pending)
@@ -194,10 +204,10 @@ def test_per_grid_sessions_and_obsolete_completion():
 
 def test_pipeline_rejects_foreign_incremental_model():
     controller, pipeline, state, result, pending, _ = setup()
-    controller.run_incremental_cells()
+    controller.run_cells()
     first = complete(pending)
     spec = pipeline.cell.spec
     pipeline.cell = LoadedModel(create_model(spec), spec, pipeline.cell.metadata)
-    with pytest.raises(ValueError, match='different model load'):
-        pipeline.recognize_cells(first.source_image, result, first.grid, incremental=True,
+    with pytest.raises(ValueError, match='Recognize cells'):
+        pipeline.recognize_cells(first.source_image, result, first.grid, cells=[(0, 0)],
                                  session=first.incremental_session)

@@ -140,8 +140,8 @@ class CellRecognition:
         valid = int(board.extraction_valid.sum())
         invalid = board.rows * board.columns - valid
         work = getattr(board, 'incremental_workload', None)
-        suffix = (f'; encoded {work.encoded_slots}/{work.total_slots}, reused {work.reused_slots}'
-                  if work is not None else '')
+        suffix = (f'; checked {work.compared_slots}, encoded {work.encoded_slots}/{work.total_slots}, reused {work.reused_slots}'
+                  if work is not None and work.targeted else '')
         return (f'Recognized {board.rows} × {board.columns}: {valid} valid, '
                 f'{invalid} invalid; {self.duration_ms:.1f} ms; '
                 f'device: {self.execution_device or "unavailable"}{suffix}')

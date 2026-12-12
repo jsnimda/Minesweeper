@@ -10,7 +10,7 @@ from cell_recognition.checkpoints import LoadedModel, TORCH_EXTRACTOR
 from cell_recognition.models import ModelSpec, create_model
 from cell_recognition.models.architecture import (ADAPTIVE_SURFACE_FILM_ARCHITECTURE, BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
                                                   INDEPENDENT_ARCHITECTURE)
-from recognition_lab.recognition.pipeline import Pipeline
+from recognition_lab.recognition.pipeline import Pipeline, Settings
 from recognition_lab.recognition.provenance import DetectionProvenance, GeometryProvenance
 from recognition_lab.recognition.results import Crop, Detection, GeometryResult, RecognitionResult
 from tests.support.cells import publish
@@ -47,15 +47,12 @@ def test_native_frame_accepted_geometry_and_row_major_cells(architecture):
     image, result, grid = fixture()
     pipeline = pipeline_for(architecture)
     calls = []
-    if architecture in (BOARD_CONTEXT_ARCHITECTURE, ADAPTIVE_SURFACE_FILM_ARCHITECTURE):
-        def inspect(module, args):
-            calls.append((args[0].shape, args[1].tolist(), args[2].tolist()))
-        handle = pipeline.cell.model.register_forward_pre_hook(inspect)
+    handle = pipeline.cell.model.encoder.register_forward_pre_hook(lambda _, args: calls.append(args[0].shape))
     output = pipeline.recognize_cells(image, result, grid)
     size = 9 if architecture == ADAPTIVE_SURFACE_FILM_ARCHITECTURE else 32
-    if architecture in (BOARD_CONTEXT_ARCHITECTURE, ADAPTIVE_SURFACE_FILM_ARCHITECTURE):
-        handle.remove()
-        assert calls == [((6, 3, size, size), [0, 6], [False, True, True, False, True, True])]
+    handle.remove()
+    assert calls == [(6, 3, size, size)]
+    assert output.incremental_session.loaded_model is pipeline.cell
     board = output.board
     spans = output.execution_trace.spans
     forward = [span for span in spans if span.passes == 1]
@@ -77,10 +74,10 @@ def test_pipeline_passes_full_rgb_image_and_global_edges(monkeypatch):
     pipeline = pipeline_for(INDEPENDENT_ARCHITECTURE)
     observed = []
     board = object()
-    def recognize(loaded, pixels, x, y, *, trace=None):
-        observed.append((loaded, pixels.copy(), x, y))
+    def recognize(session, pixels, x, y, *, trace=None):
+        observed.append((session.loaded_model, pixels.copy(), x, y))
         return board
-    monkeypatch.setattr('cell_recognition.inference.recognize_board', recognize)
+    monkeypatch.setattr('cell_recognition.incremental.IncrementalBoardSession.recognize_full', recognize)
     output = pipeline.recognize_cells(image, result, grid)
     assert output.board is board and observed[0][0] is pipeline.cell
     np.testing.assert_array_equal(observed[0][1], np.asarray(image))
@@ -229,3 +226,19 @@ def test_model_load_failure_preserves_cells_success_and_unload_clear_them():
     lifecycle_for_test_window(window).model_action( 'cell', False)
     assert selection.cell_result is None and pipeline.cell is None
     assert selection.snapshot.result is result and result.grids[0] is grid
+
+
+def test_run_all_initializes_session_with_one_encoder_call(monkeypatch):
+    image, result, grid = fixture()
+    pipeline = pipeline_for(ADAPTIVE_SURFACE_FILM_ARCHITECTURE)
+    monkeypatch.setattr(pipeline, 'detect', lambda *args: result)
+    monkeypatch.setattr(pipeline, 'geometry', lambda *args: result)
+    calls = []
+    handle = pipeline.cell.model.encoder.register_forward_pre_hook(lambda _, args: calls.append(len(args[0])))
+    full = pipeline.run_all(image, Settings(device='cpu'), pipeline.model_ids())
+    assert full.cell_status == 'completed'
+    session = full.cell.incremental_session
+    updated = pipeline.recognize_cells(image, full.result, grid, session=session, cells=[(0, 2)])
+    assert updated.board.incremental_workload.reused_cpu_predictions
+    assert calls == [6]
+    handle.remove()

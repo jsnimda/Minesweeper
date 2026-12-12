@@ -201,16 +201,18 @@ def performance_report(result, grid=None, cell=None, dense=None, current_model_i
         total = timing('Cell wall (inclusive)', cell.duration_ms)
         work = getattr(cell.board, 'incremental_workload', None)
         if work is not None:
-            value('Inference mode', 'Incremental (complete extraction)')
-            value('Cache reset', str(work.cache_reset))
+            value('Inference mode', 'Targeted' if work.targeted else 'Full session initialization')
             value('Total slots', work.total_slots)
+            value('Requested slots', work.requested_slots)
             value('Extracted slots', work.extracted_slots)
-            value('Changed extracted slots', 'Unavailable (cold cache)' if work.changed_indices is None else len(work.changed_indices))
-            value('Explicit refresh slots', len(work.requested_indices))
+            value('Compared slots', work.compared_slots)
+            value('Changed requested slots', work.changed_slots if work.targeted else 'N/A')
+            value('Verified unchanged slots', work.verified_unchanged_slots)
+            value('Unrequested slots', work.unrequested_slots)
             value('Normalized inputs', work.normalized_slots)
             value('Batch policy', work.batch_policy)
             value('Selected bucket', work.bucket_size or 'None')
-            value('Requested encoder inputs', work.requested_encoder_inputs)
+            value('Logical encoder inputs', work.encoded_slots)
             value('Physical encoder inputs', work.physical_encoder_inputs)
             value('Padded encoder inputs', work.padded_encoder_inputs)
             value('Batch utilization', f'{work.batch_utilization:.2%}' if work.encoder_calls else 'N/A')
@@ -229,7 +231,12 @@ def performance_report(result, grid=None, cell=None, dense=None, current_model_i
                 keys.insert(1, 'change_detection')
             for key in keys:
                 seconds = _ms(getattr(board_timing, key, None))
-                stages.append(timing(key.replace('_', ' ').capitalize(), None if seconds is None else seconds * 1000, 2))
+                label = 'Selected input comparison' if key == 'change_detection' else key.replace('_', ' ').capitalize()
+                if work is not None and ((key == 'change_detection' and not work.compared_slots)
+                                         or (key == 'extraction' and not work.extracted_slots)
+                                         or (key in ('input_preparation', 'forward', 'decoding') and not work.encoded_slots)):
+                    label += ' (skipped)'
+                stages.append(timing(label, None if seconds is None else seconds * 1000, 2))
             timing('Other cell work (derived remainder)', _difference(total, stages), 2)
     if dense is not None:
         heading('DENSE DIAGNOSTIC RE-INFERENCE (separate)')

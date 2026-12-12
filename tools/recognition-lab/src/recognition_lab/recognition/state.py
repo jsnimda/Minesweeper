@@ -159,7 +159,7 @@ class CellRequest:
     result: RecognitionResult
     grid: GeometryResult
     model_ids: tuple
-    refresh_cells: tuple[tuple[int, int], ...] = ()
+    cells: tuple[tuple[int, int], ...] = ()
     incremental_session: object | None = None
 
 
@@ -257,12 +257,14 @@ class RecognitionSelection:
         if errors:
             raise ValueError(', '.join(errors))
         previous = self.cell_result
-        refresh = self.refresh_cells if incremental else ()
+        cells = self.refresh_cells if incremental else ()
         session = previous.incremental_session if incremental and previous is not None else None
+        if incremental and (session is None or session.loaded_model is not self._pipeline.cell or not cells):
+            raise ValueError('Run Recognize cells first and select cells to update.')
         self.clear_cell_result(identity)
         self.cell_revision += 1
         request = CellRequest(identity, self.cell_revision, image, self.snapshot.result, grid,
-                              self._pipeline.model_ids(), refresh, session)
+                              self._pipeline.model_ids(), cells, session)
         self._cells[identity] = request
         return request
 
@@ -291,7 +293,7 @@ class RecognitionSelection:
         if value is not None:
             summary = value.summary()
             if self.refresh_cells:
-                summary += f' · {len(self.refresh_cells):,} refresh-selected slots'
+                summary += f' · {len(self.refresh_cells):,} selected slots'
             return f'{summary} · {self.cell_notice}' if self.cell_notice else summary
         if self.cell_notice:
             return self.cell_notice
@@ -326,7 +328,7 @@ class RecognitionSelection:
 
     @property
     def refresh_cells(self):
-        """Selected refresh slots; independent of the single inspected cell."""
+        """Selected update slots; independent of the single inspected cell."""
         return (tuple(sorted(self._refresh_cells))
                 if self._refresh_owner is not None and self._refresh_owner is self.cell_result else ())
 

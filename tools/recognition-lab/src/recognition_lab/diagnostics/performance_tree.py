@@ -251,7 +251,7 @@ def _geometry_node(result, works, combined):
 _CELL_STAGES = (
     ('extraction', 'Extraction', 'Extract individual RGB cell images using continuous grid edges. The Torch extractor includes native image transfer.',
      'Native screenshot, grid edges', 'Cell images, source rectangles, extraction-valid mask'),
-    ('change_detection', 'Change detection', 'Check cache identity and compare extracted bytes and validity. Combine changed and explicitly requested slots.',
+    ('change_detection', 'Selected input comparison', 'Compare only requested uint8 pixels and validity with retained evidence.',
      'Extracted RGB cells and validity, session cache, explicit selection', 'Slots requiring encoder work'),
     ('input_preparation', 'Input preparation', 'Convert extracted cells to normalized channel-first model tensors. Includes reference-extractor device transfer.',
      'Extracted RGB cells and validity mask', 'Float model input tensors and validity mask'),
@@ -275,16 +275,17 @@ def _cell_node(index, cell):
     encoded = count if incremental is None else incremental.encoded_slots
     physical = count if incremental is None else incremental.physical_encoder_inputs
     normalized = count if incremental is None else incremental.normalized_slots
-    compared = count if incremental is not None and incremental.changed_indices is not None else 0
+    extracted = count if incremental is None else incremental.extracted_slots
+    compared = 0 if incremental is None else incremental.compared_slots
     reused_predictions = incremental is not None and incremental.reused_cpu_predictions
     calls = None if incremental is None else incremental.encoder_calls
     workload = () if incremental is None else _details(
-        Inference_mode='Incremental', Cache_reset=incremental.cache_reset,
-        Changed_slots=None if incremental.changed_indices is None else len(incremental.changed_indices),
-        Explicit_refresh_slots=len(incremental.requested_indices), Extracted_slots=incremental.extracted_slots,
-        Normalized_slots=normalized, Encoded_slots=encoded,
+        Inference_mode='Targeted' if incremental.targeted else 'Full session initialization',
+        Requested_slots=incremental.requested_slots, Extracted_slots=extracted, Compared_slots=compared,
+        Changed_slots=incremental.changed_slots, Verified_unchanged_slots=incremental.verified_unchanged_slots,
+        Unrequested_slots=incremental.unrequested_slots, Normalized_slots=normalized,
         Batch_policy=incremental.batch_policy, Selected_bucket=incremental.bucket_size or 'None',
-        Requested_encoder_inputs=incremental.requested_encoder_inputs,
+        Logical_encoder_inputs=encoded,
         Physical_encoder_inputs=physical, Padded_encoder_inputs=incremental.padded_encoder_inputs,
         Batch_utilization=f'{incremental.batch_utilization:.2%}' if calls else 'N/A',
         Reused_encoder_slots=incremental.reused_slots, Encoder_calls=calls,
@@ -299,21 +300,21 @@ def _cell_node(index, cell):
                 continue
             seconds = valid_ms(getattr(timing, key, None))
             is_forward = key == 'forward'
-            skipped = ((key in ('input_preparation', 'forward') and encoded == 0)
+            skipped = ((key == 'extraction' and extracted == 0)
+                       or (key == 'change_detection' and not compared)
+                       or (key in ('input_preparation', 'forward') and encoded == 0)
                        or (key == 'decoding' and reused_predictions))
             measurement = 'Synchronized host wall time'
             if key == 'change_detection':
-                measurement = 'Host wall time including dirty mask read' if compared else 'Host wall time'
-                if not compared:
-                    description = 'Check cache identity and select all slots to initialize the cache.'
+                measurement = 'Host wall time including change mask read' if compared else 'Host wall time'
             elif is_forward and incremental is not None:
                 description = ('Inputs count physical encoder rows including padding. Only real cells enter '
                                'classification and board context. Passes count encoder calls.')
             elif key == 'input_preparation' and incremental is not None:
                 description = 'Gather selected uint8 cell images, normalize them and prepare the complete validity mask.'
             elif key == 'output_materialization' and reused_predictions:
-                description = 'Copy the CPU prediction snapshot and materialize current extraction data.'
-            stage_inputs = {'extraction': count, 'change_detection': compared,
+                description = 'Copy the CPU prediction snapshot and materialize complete retained cell evidence.'
+            stage_inputs = {'extraction': extracted, 'change_detection': compared,
                             'input_preparation': normalized, 'forward': physical}.get(key)
             children.append(_node(key, label, description, None if seconds is None else seconds * 1000,
                                   inputs=stage_inputs, passes=calls if is_forward else None,
@@ -325,7 +326,7 @@ def _cell_node(index, cell):
     description = ('Retained cell recognition API wall time; may be a standalone job. '
                    'Extraction-valid cells are not a measure of accuracy. Accelerator stages explicitly synchronize. ')
     description += ('All slots enter the model.' if incremental is None else
-                    'All slots are extracted. Inputs count real cells encoded. Passes count encoder calls.')
+                    'Only requested slots are extracted. Inputs count real cells encoded. Passes count encoder calls.')
     return _node(f'cell:{id(cell)}', f'Grid {index + 1} — cells', description,
                  cell.duration_ms, inputs=encoded, passes=calls, status='completed', children=children,
                  details=_details(Rows=getattr(board, 'rows', None), Columns=getattr(board, 'columns', None),
@@ -353,11 +354,11 @@ _TRACE_DESCRIPTIONS = {
     'Final inference and boundary search': 'Predict observations, reuse evidence and search directional boundaries.',
     'Global decoding': 'Estimate the shared lattice and validate candidate geometry.',
     'Compact predictor batch': 'Prepare one batch, run the model, project dense fields to compact evidence and copy the outputs to the host.',
-    'Extraction': 'Extract all cell slots from the original screenshot using continuous grid edges.',
-    'Change detection': 'Resolve cache identity and determine which slots need encoder work.',
+    'Extraction': 'Extract requested cell slots from the original screenshot using continuous grid edges.',
+    'Prepare native screenshot tensor': 'Copy RGB pixels and enqueue device transfer. Completion is included in Extraction.',
     'Input preparation': 'Prepare validity and arrange and normalize encoder inputs.',
     'Forward (synchronized)': 'Run or update the cell model and complete the existing device synchronization.',
-    'Compare extracted cell inputs': 'Compare all extracted uint8 pixels and validity against the preceding cache to identify dirty slots.',
+    'Compare selected inputs': 'Compare requested uint8 images and validity. Unrequested slots retain prior evidence.',
     'Pad cell encoder inputs': 'Append duplicate input rows. Inputs count added rows. Host time is included in Forward.',
     'Cell encoder forward (host call)': 'One host invocation of the local encoder. Inputs include padding. Accelerator execution may continue after the call.',
     'Aggregate board context': 'Recompute context from all current extraction-valid cached embeddings.',
@@ -367,7 +368,7 @@ _TRACE_DESCRIPTIONS = {
     'Classify local surfaces and content': 'Recompute independent surface and content logits for re-encoded cells.',
     'Classify local visible states': 'Recompute independent visible logits for re-encoded cells.',
     'Decoding': 'Convert model logits to class predictions and probabilities.',
-    'Output materialization': 'Materialize current extraction data and publish independently owned CPU output arrays.',
+    'Output materialization': 'Materialize complete retained cell evidence and publish independently owned CPU output arrays.',
     'Materialize model predictions': 'Materialize newly decoded predictions and evidence as independent CPU arrays.',
     'Copy cached CPU predictions': 'Copy the retained CPU predictions and evidence into independently owned result arrays.',
     'Numeric inference API': 'Preprocess the crop, run the numeric network, decode CTC and materialize CPU outputs.',
@@ -387,7 +388,7 @@ def _trace_node(trace, span, children_by_parent):
                        Thread=span.thread_name, Thread_ID=span.thread_id, Device=span.device,
                        Error_type=span.error_type)
     if span.logical_inputs is not None:
-        details += _details(Requested_encoder_inputs=span.logical_inputs, Physical_encoder_inputs=span.inputs,
+        details += _details(Logical_encoder_inputs=span.logical_inputs, Physical_encoder_inputs=span.inputs,
                             Padded_encoder_inputs=span.padded_inputs, Batch_policy=span.batch_policy,
                             Selected_bucket=span.bucket_size or 'None')
     return PerformanceNode(f'span:{span.id}', span.name, description, span.duration_ms,

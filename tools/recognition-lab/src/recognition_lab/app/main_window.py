@@ -147,7 +147,7 @@ class MainWindow(QMainWindow):
             ('geometry', 'Run geometry', lambda: self.recognition_controller.run('geometry')),
             ('all', 'Run all', lambda: self.recognition_controller.run('all')),
             ('cells', 'Recognize cells', self.recognition_controller.run_cells),
-            ('incremental_cells', 'Update cells (incremental)', self.recognition_controller.run_incremental_cells),
+            ('incremental_cells', 'Update selected cells', self.recognition_controller.run_incremental_cells),
             ('select_cells', 'Select cells', None),
             ('clear_refresh_cells', 'Clear cell selection', self.clear_refresh_selection),
             ('numeric', 'Recognize numeric display', self.recognition_controller.run_numeric),
@@ -431,7 +431,7 @@ class MainWindow(QMainWindow):
         bar.addAction(self.actions['dense'])
         bar.widgetForAction(self.actions['dense']).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         bar.addSeparator()
-        self.actions['incremental_cells'].setIconText('Update cells')
+        self.actions['incremental_cells'].setIconText('Update selected cells')
         self.actions['clear_refresh_cells'].setIconText('Clear cells')
         for key in ('select_cells', 'incremental_cells', 'clear_refresh_cells'):
             bar.addAction(self.actions[key])
@@ -517,10 +517,10 @@ class MainWindow(QMainWindow):
                         'capture_screen': 'Capture the selected screen', 'capture_region': 'Capture a region of the selected screen',
                         'yolo': 'Run grid detection', 'geometry': 'Run geometry on detected grids',
                         'all': 'Run detection and geometry; recognize the first accepted grid when a cell model is loaded',
-                        'cells': 'Recognize all cells in the selected accepted grid without an incremental cache',
-                        'incremental_cells': 'Initialize or update the selected grid incrementally; explicitly selected slots are re-encoded',
-                        'select_cells': 'Toggle cell refresh selection mode; click a slot to toggle, Shift-click to add a rectangle',
-                        'clear_refresh_cells': 'Clear the current grid’s refresh selection',
+                        'cells': 'Recognize the entire grid and initialize it for selected updates',
+                        'incremental_cells': 'Check selected cells and encode only those whose extracted inputs changed',
+                        'select_cells': 'Click a cell to toggle selection or Shift-click to add a rectangle',
+                        'clear_refresh_cells': 'Clear the current grid’s cell selection',
                         'numeric': 'Recognize the selected numeric display',
                         'dense': 'Re-infer nine dense channels for the selected observation',
                         'fit': 'Fit the image to the workspace',

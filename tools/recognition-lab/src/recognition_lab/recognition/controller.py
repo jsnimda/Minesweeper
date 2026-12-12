@@ -113,7 +113,7 @@ class RecognitionController:
             'geometry': common + grids + phase + self._settings_errors('geometry', settings) + device,
             'all': common + detector + self._settings_errors('all', settings) + device,
             'cells': busy + self.cell_prerequisites(),
-            'incremental_cells': busy + self.cell_prerequisites(),
+            'incremental_cells': busy + self.cell_prerequisites(incremental=True),
             'numeric': busy + self.numeric_prerequisites(),
             'dense': busy + ([dense_reason] if dense_reason else []),
         }
@@ -134,11 +134,19 @@ class RecognitionController:
             errors.append('a selected numeric detection')
         return errors
 
-    def cell_prerequisites(self):
+    def cell_prerequisites(self, *, incremental=False):
         selection = self.session.selection
         grid = selection.snapshot.cell_grid(selection.geometry_id()) if selection.snapshot is not None else None
         image = self.session.frame.image if self.session.frame is not None else None
-        return cell_requirements(image, self.session.result, grid, self.pipeline)
+        errors = cell_requirements(image, self.session.result, grid, self.pipeline)
+        if incremental:
+            result = selection.cell_result
+            session = result.incremental_session if result is not None else None
+            if session is None or session.loaded_model is not self.pipeline.cell:
+                errors.append('full recognition first (Recognize cells)')
+            if not selection.refresh_cells:
+                errors.append('at least one selected cell')
+        return errors
 
     def run(self, mode):
         if self.operations.active:
@@ -226,7 +234,7 @@ class RecognitionController:
         if self.operations.active:
             return
         selection = self.session.selection
-        errors = self.cell_prerequisites()
+        errors = self.cell_prerequisites(incremental=incremental)
         if errors:
             if not selection.cell_results():
                 selection.cell_notice = 'Cell recognition unavailable: ' + ', '.join(errors)
@@ -250,13 +258,13 @@ class RecognitionController:
                 self.log_event('error', 'cell recognition', 'Cell result identity mismatch; completion ignored',
                                self.operations.current_job)
             elif incremental and selection.geometry_id() == request.identity:
-                selection.restore_refresh_cells(request.refresh_cells)
+                selection.restore_refresh_cells(request.cells)
             self.derived_changed()
 
         def action():
             if incremental:
-                return pipeline.recognize_cells(request.image, request.result, request.grid, incremental=True,
-                                                session=request.incremental_session, refresh_cells=request.refresh_cells,
+                return pipeline.recognize_cells(request.image, request.result, request.grid,
+                                                session=request.incremental_session, cells=request.cells,
                                                 batch_policy=batch_policy)
             return pipeline.recognize_cells(request.image, request.result, request.grid)
 

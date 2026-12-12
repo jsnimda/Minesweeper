@@ -1,12 +1,5 @@
-"""Explicit, per-board inference cache; no temporal state in trained models.
-
-The session compares complete extracted uint8 inputs before preparing encoder
-inputs and retains CPU predictions for updates that reuse every embedding.
-One session is owned by one logical board; callers must not share it between
-unrelated boards, or mutate the model concurrently with recognition.
-"""
-from dataclasses import dataclass
-from numbers import Integral
+"""Per-board evidence for full recognition and caller-scoped updates."""
+from dataclasses import dataclass, replace
 from threading import Lock
 
 import numpy as np
@@ -22,37 +15,61 @@ from .models.dual_head import DualHeadOutput
 
 @dataclass(frozen=True)
 class IncrementalWorkload:
-    """Row-major slot indices; no claim of selective extraction or GPU time."""
+    """Full initialization has no comparison. Targeted indices are row-major."""
 
     total_slots: int
-    changed_indices: tuple[int, ...] | None
     requested_indices: tuple[int, ...]
-    encoded_indices: tuple[int, ...]
-    context_slots: int
-    surface_classified_slots: int
-    content_classified_slots: int
-    visible_classified_slots: int
-    cache_reset: bool
-    reused_cpu_predictions: bool = False
+    changed_indices: tuple[int, ...] | None
+    context_slots: int = 0
+    surface_classified_slots: int = 0
+    content_classified_slots: int = 0
+    visible_classified_slots: int = 0
     batch_policy: str = 'native'
     bucket_size: int | None = None
 
     @property
-    def extracted_slots(self) -> int:
-        return self.total_slots
+    def targeted(self):
+        return self.changed_indices is not None
 
     @property
-    def normalized_slots(self) -> int:
-        return self.encoded_slots
+    def requested_slots(self):
+        return len(self.requested_indices)
 
     @property
-    def encoded_slots(self) -> int:
+    def extracted_slots(self):
+        return self.requested_slots
+
+    @property
+    def compared_slots(self):
+        return self.requested_slots if self.targeted else 0
+
+    @property
+    def changed_slots(self):
+        return len(self.changed_indices) if self.targeted else None
+
+    @property
+    def verified_unchanged_slots(self):
+        return self.compared_slots - self.changed_slots if self.targeted else 0
+
+    @property
+    def unrequested_slots(self):
+        return self.total_slots - self.requested_slots
+
+    @property
+    def encoded_indices(self):
+        return self.changed_indices if self.targeted else self.requested_indices
+
+    @property
+    def encoded_slots(self):
         return len(self.encoded_indices)
 
     @property
-    def requested_encoder_inputs(self) -> int:
-        """Union of dirty and explicitly requested cells, or all cells on reset."""
+    def normalized_slots(self):
         return self.encoded_slots
+
+    @property
+    def reused_cpu_predictions(self):
+        return not self.encoded_slots
 
     @property
     def physical_encoder_inputs(self) -> int:
@@ -77,48 +94,13 @@ class IncrementalWorkload:
 
 @dataclass(frozen=True)
 class _Cache:
-    key: tuple
+    key: tuple | None
     pixels: Tensor
     valid: Tensor
     embeddings: Tensor
-    output: Tensor | DualHeadOutput
-    predictions: dict[str, np.ndarray | None] | None = None
-
-
-@dataclass(frozen=True)
-class _Refresh:
-    key: tuple
-    pixels: Tensor
-    valid: Tensor
-    previous: _Cache | None
-    changed: tuple[int, ...] | None
-    requested: tuple[int, ...]
-    encoded: tuple[int, ...]
-    policy: EncoderBatchPolicy
-
-    def workload(self, *, bucket=None, context=0, surface=0, content=0, visible=0):
-        return IncrementalWorkload(
-            self.pixels.shape[0], self.changed, self.requested, self.encoded,
-            context, surface, content, visible, self.previous is None,
-            not self.encoded and self.previous is not None and self.previous.predictions is not None,
-            batch_policy=self.policy.mode, bucket_size=bucket,
-        )
-
-
-def _indices(cells, rows, columns):
-    """Validate and deduplicate explicit (row, column) refresh requests."""
-    selected = set()
-    for cell in cells:
-        try:
-            row, column = cell
-        except (TypeError, ValueError) as exc:
-            raise ValueError('refresh_cells must contain (row, column) pairs') from exc
-        if (not isinstance(row, Integral) or isinstance(row, (bool, np.bool_))
-                or not isinstance(column, Integral) or isinstance(column, (bool, np.bool_))
-                or not 0 <= row < rows or not 0 <= column < columns):
-            raise ValueError('refresh cell lies outside the board or is not an integer pair')
-        selected.add(int(row) * columns + int(column))
-    return tuple(sorted(selected))
+    rectangles: np.ndarray
+    content_logits: Tensor | None
+    predictions: dict[str, np.ndarray | None]
 
 
 def _model_signature(model):
@@ -140,15 +122,15 @@ def _replace(previous, index, updated, count):
 
 
 class IncrementalBoardSession:
-    """Recognize successive images of one board using a fixed loaded model.
+    """Own the complete retained evidence for one board and one loaded model.
 
-    Geometry, image shape, extraction contract and model mutation invalidate
-    reuse. Explicit refresh cells force additional encodes, never suppress
-    automatic change detection. Failed updates leave the preceding cache intact.
-    Calls to recognize/reset on the same session are serialized. This API is
-    intended for the registered checkpoint architectures in evaluation mode.
-    Standard PyTorch in-place parameter changes invalidate cached evidence;
-    callers replacing weights through untracked .data writes must reset.
+    Call recognize_full first and again after any incompatible change. The caller
+    must include every potentially affected cell in update_cells, including
+    neighbors reached by fractional filters. Omitted slots keep their previous
+    pixels and embeddings even on a different screenshot. Shared context can
+    still change their predictions. Calls are serialized and publish only
+    after successful result construction. Never mutate the model concurrently.
+    Untracked weight writes through .data require explicit full recognition.
     """
 
     def __init__(self, loaded: LoadedModel):
@@ -164,57 +146,46 @@ class IncrementalBoardSession:
         with self._lock:
             self._cache = None
 
-    def recognize(self, image, x_edges, y_edges, *, refresh_cells=(), trace=None,
-                  batch_policy: EncoderBatchPolicy | None = None):
-        """Recognize a complete board. Only reusable updates can use buckets.
-
-        By default MPS uses buckets and other devices use native batches.
-        Changing policy between calls preserves cached evidence.
-        """
+    def recognize_full(self, image, x_edges, y_edges, *, trace=None):
+        """Initialize or replace the board in one recognition pass."""
         from .inference import _recognize_board
         with self._lock:
-            result, candidate = _recognize_board(
-                self._loaded, image, x_edges, y_edges, trace=trace,
-                incremental=self, refresh_cells=refresh_cells, batch_policy=batch_policy)
-            self._cache = candidate
+            result, self._cache = _recognize_board(
+                self._loaded, image, x_edges, y_edges, trace=trace, session=self)
             return result
 
-    def _compare(self, pixels, valid, key, requested, trace, policy):
-        count = valid.numel()
-        signature = _model_signature(self._loaded.model)
-        key = (*key, signature)
-        previous = self._cache if (signature is not None and self._cache is not None
-                                   and self._cache.key == key) else None
-        flat_valid = valid.reshape(-1)
-        pixels = pixels.reshape(count, *pixels.shape[-3:])
-        if previous is None:
-            changed = None
-            encoded = tuple(range(count))
-        else:
-            with trace('Compare extracted cell inputs', device=pixels.device, inputs=count):
-                dirty = (pixels != previous.pixels).reshape(count, -1).any(dim=1)
-                dirty = dirty | (flat_valid != previous.valid)
-                changed = tuple(np.flatnonzero(dirty.cpu().numpy()).tolist())
-            encoded = tuple(sorted(set(changed).union(requested)))
-        return _Refresh(key, pixels, flat_valid, previous, changed, requested, encoded, policy)
+    def update_cells(self, image, x_edges, y_edges, cells, *, trace=None,
+                     batch_policy: EncoderBatchPolicy | None = None):
+        """Check only supplied (row, column) pairs. An empty iterable reads no pixels."""
+        from .inference import _recognize_board
+        if cells is None:
+            raise ValueError('Supply cells as (row, column) pairs')
+        with self._lock:
+            result, self._cache = _recognize_board(
+                self._loaded, image, x_edges, y_edges, trace=trace, session=self,
+                cells=cells, batch_policy=batch_policy)
+            return result
 
-    def _forward(self, inputs, index, valid, refresh, trace):
+    def _require_cache(self, key):
+        if self._cache is None or key is None or self._cache.key != key:
+            raise ValueError('Full recognition required. Run recognize_full first with the current model and grid.')
+        return self._cache
+
+    def _forward(self, inputs, index, valid, previous, work, policy, trace):
         model = self._loaded.model
         spec = self._loaded.spec
         device = inputs.device
-        count = refresh.pixels.shape[0]
-        previous = refresh.previous
+        count = work.total_slots
         old_embeddings = previous.embeddings if previous else None
-        old_output = previous.output if previous else None
         logical = len(inputs)
-        bucket = refresh.policy.bucket_for(logical) if previous is not None else None
+        bucket = policy.bucket_for(logical) if work.targeted else None
         padding = (bucket or logical) - logical
         batch = inputs
         if padding:
             with trace('Pad cell encoder inputs', device=device, inputs=padding):
                 batch = torch.cat((inputs, inputs[:1].expand(padding, -1, -1, -1)))
         with trace('Cell encoder forward (host call)', inputs=len(batch), passes=1, device=device,
-                   logical_inputs=logical, padded_inputs=padding, batch_policy=refresh.policy.mode,
+                   logical_inputs=logical, padded_inputs=padding, batch_policy=work.batch_policy,
                    bucket_size=bucket):
             selected = encode_batch(self._loaded, batch)
         if padding:
@@ -224,6 +195,7 @@ class IncrementalBoardSession:
                 selected = selected.clone()
         embeddings = _replace(old_embeddings, index, selected, count)
 
+        content = None
         context_slots = surface_slots = content_slots = visible_slots = 0
         architecture = spec.architecture
         if spec.is_adaptive:
@@ -233,7 +205,7 @@ class IncrementalBoardSession:
             with trace('Classify board surfaces', device=device):
                 surface = model.classify_surface(embeddings, context, offsets)
             with trace('Classify local content', device=device):
-                content = _replace(None if old_output is None else old_output.content_logits,
+                content = _replace(previous.content_logits if previous else None,
                                    index, model.classify_content(selected), count)
             output = DualHeadOutput(surface, content)
             context_slots = surface_slots = count
@@ -245,18 +217,15 @@ class IncrementalBoardSession:
             context_slots = surface_slots = content_slots = count
         elif architecture == DUAL_HEAD_ARCHITECTURE:
             with trace('Classify local surfaces and content', device=device):
-                output = DualHeadOutput(
-                    _replace(None if old_output is None else old_output.surface_logits,
-                             index, model.surface_head(selected), count),
-                    _replace(None if old_output is None else old_output.content_logits,
-                             index, model.content_head(selected), count))
-            surface_slots = content_slots = len(inputs)
+                output = DualHeadOutput(model.surface_head(selected), model.content_head(selected))
+            surface_slots = content_slots = logical
         elif architecture == INDEPENDENT_ARCHITECTURE:
             with trace('Classify local visible states', device=device):
-                output = _replace(old_output, index, model.head(selected), count)
-            visible_slots = len(inputs)
+                output = model.head(selected)
+            visible_slots = logical
         else:
             raise ValueError('Unsupported incremental model architecture')
-        workload = refresh.workload(bucket=bucket, context=context_slots, surface=surface_slots,
-                                    content=content_slots, visible=visible_slots)
-        return _Cache(refresh.key, refresh.pixels, refresh.valid, embeddings, output), workload
+        work = replace(work, bucket_size=bucket, context_slots=context_slots,
+                       surface_classified_slots=surface_slots, content_classified_slots=content_slots,
+                       visible_classified_slots=visible_slots)
+        return output, embeddings, content, work

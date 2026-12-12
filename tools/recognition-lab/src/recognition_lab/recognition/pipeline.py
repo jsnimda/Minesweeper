@@ -251,7 +251,7 @@ class Pipeline:
                                    numeric_status, geometry_error, geometry_details)
 
     @traced_job('Cell recognition API', _attach_value)
-    def recognize_cells(self, image, result, grid, *, incremental=False, session=None, refresh_cells=(),
+    def recognize_cells(self, image, result, grid, *, session=None, cells=None,
                         batch_policy=_PIPELINE_POLICY):
         """Recognize the selected accepted grid in native screenshot coordinates."""
         if image is None:
@@ -268,25 +268,25 @@ class Pipeline:
         edges = grid.accepted_geometry
         if edges is None:
             raise ValueError('Selected grid has no accepted geometry')
-        from cell_recognition.inference import recognize_board
+        from cell_recognition.incremental import IncrementalBoardSession
+        if cells is not None:
+            if session is None or session.loaded_model is not self.cell:
+                raise ValueError('Run Recognize cells first with the current model.')
+            if not cells:
+                raise ValueError('Select at least one cell to update.')
+        elif session is not None:
+            raise ValueError('A targeted session requires selected cells.')
         start = perf_counter()
         with trace_scope("Native RGB conversion"):
             rgb = np.asarray(image.convert('RGB'))
         execution_device = str(next(self.cell.model.parameters()).device)
-        if incremental:
-            from cell_recognition.incremental import IncrementalBoardSession
+        if cells is None:
+            session = IncrementalBoardSession(self.cell)
+            board = session.recognize_full(rgb, *edges, trace=trace_scope)
+        else:
             if batch_policy is _PIPELINE_POLICY:
                 batch_policy = self.cell_batch_policy
-            if session is None:
-                session = IncrementalBoardSession(self.cell)
-            elif session.loaded_model is not self.cell:
-                raise ValueError('Incremental session belongs to a different model load')
-            board = session.recognize(rgb, *edges, refresh_cells=refresh_cells, trace=trace_scope,
-                                      batch_policy=batch_policy)
-        else:
-            if session is not None or refresh_cells:
-                raise ValueError('Cell refresh requires incremental recognition')
-            board = recognize_board(self.cell, rgb, *edges, trace=trace_scope)
+            board = session.update_cells(rgb, *edges, cells, trace=trace_scope, batch_policy=batch_policy)
         duration = (perf_counter() - start) * 1000
         identity = self.cell_identity
         return CellRecognition(board, image, result, grid, self.cell_id,

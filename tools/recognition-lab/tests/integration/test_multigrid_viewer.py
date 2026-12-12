@@ -247,3 +247,31 @@ def test_refresh_selection_gestures_and_independent_inspection(window):
     click(window, 3, 2)
     window.set_frame(Frame(Image.new('RGB', (32, 20)), None, 'next'))
     assert not action.isChecked() and not action.isEnabled() and state.refresh_cells == ()
+
+
+def test_update_selected_action_requires_full_result_and_selection(window, app):
+    from cell_recognition.checkpoints import LoadedModel, TORCH_EXTRACTOR
+    from cell_recognition.models import ModelSpec, create_model
+
+    spec = ModelSpec()
+    window.pipeline.cell = LoadedModel(create_model(spec), spec, {'extraction_implementation': TORCH_EXTRACTOR})
+    window.recognition_controller.accept_result(grids_result(board()))
+    action = window.actions['incremental_cells']
+    assert action.text() == 'Update selected cells'
+    assert not action.isEnabled() and 'Recognize cells' in action.toolTip()
+    window.actions['cells'].trigger()
+    deliver(app, window.operations)
+    state = window.session.selection
+    session = state.cell_result.incremental_session
+    assert session is not None and not action.isEnabled()
+    state.select_refresh_cell(0, 1)
+    window.refresh_selection()
+    assert action.isEnabled()
+    action.trigger()
+    deliver(app, window.operations)
+    assert state.cell_result.incremental_session is session
+    work = state.cell_result.board.incremental_workload
+    assert work.extracted_slots == work.compared_slots == 1 and work.encoded_slots == 0
+    assert state.refresh_cells == ((0, 1),)
+    window.actions['clear_refresh_cells'].trigger()
+    assert not action.isEnabled()
