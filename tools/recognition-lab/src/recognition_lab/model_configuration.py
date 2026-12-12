@@ -1,9 +1,62 @@
 """Checkpoint path handling and sequential configured-model loading."""
+from dataclasses import dataclass
 from pathlib import Path
+from time import perf_counter
 
 from .model_identity import fingerprint_before_load
 
 MODEL_KEYS = ('yolo', 'phase', 'cell', 'numeric')
+
+
+@dataclass(frozen=True)
+class PreparationOutcome:
+    key: str
+    load: str
+    preparation: str
+    available: bool
+    changed: bool
+    detail: str = ''
+    error: str = ''
+
+    # Keep the original three-field iteration used by existing integrations.
+    def __iter__(self):
+        return iter((self.key, self.load, self.detail))
+
+    def __getitem__(self, index):
+        return (self.key, self.load, self.detail)[index]
+
+
+@dataclass(frozen=True)
+class PreparationFailure:
+    request: tuple
+    signature: tuple | None
+    error: str
+
+
+def model_token(pipeline, key):
+    return getattr(pipeline, key), getattr(pipeline, key + '_id')
+
+
+def summary(outcomes, unconfigured=0):
+    configured = len(outcomes)
+    prepared = sum(o.preparation in ('prepared', 'reused') and o.available for o in outcomes)
+    loading_failed = sum(o.load == 'failed' for o in outcomes)
+    warm_failed = sum(o.preparation == 'failed' for o in outcomes)
+    disabled = sum(o.preparation == 'disabled' and o.available for o in outcomes)
+    reused = sum(o.preparation == 'reused' and o.available for o in outcomes)
+    if configured and reused == configured:
+        text = f'Ready — {reused} prepared model(s) reused'
+    elif configured and disabled == configured:
+        text = f'Ready — {disabled} model(s) loaded, warm-up disabled'
+    else:
+        text = f'{prepared}/{configured} model(s) prepared'
+        if not loading_failed and not warm_failed: text = 'Ready — ' + text
+    parts = []
+    if disabled and disabled != configured: parts.append(f'{disabled} warm-up disabled')
+    if loading_failed: parts.append(f'{loading_failed} load failed')
+    if warm_failed: parts.append(f'{warm_failed} warm-up failed')
+    if unconfigured: parts.append(f'{unconfigured} unconfigured')
+    return text + (' — ' + ', '.join(parts) if parts else '')
 
 
 def checkpoint_path(value, root):
@@ -34,24 +87,77 @@ def reusable(pipeline, key, path, device):
     return digest is not None and digest == identity.sha256
 
 
-def load_configured(pipeline, configurations, progress):
+def load_configured(pipeline, configurations, progress, *, settings=None, warm_up=False, force=False, raise_load=False):
     outcomes = []
+    bulk_start = perf_counter()
+    if not hasattr(pipeline, '_prepared_models'): pipeline._prepared_models = {}
+    if not hasattr(pipeline, '_preparation_failures'): pipeline._preparation_failures = {}
     for key, path, device in configurations:
         if path is None:
             continue
-        progress(key, 'loading')
+        before_model, before_id = model_token(pipeline, key)
+        started = perf_counter()
+        progress(key, 'loading' if settings is None else f'Loading {dict(yolo="detection", phase="geometry", cell="cell recognition", numeric="numeric recognition")[key]} model…')
+        preparation, detail, error = 'not attempted', '', ''
         try:
-            if reusable(pipeline, key, path, device):
-                outcome, detail = 'reused', ''
+            if not force and reusable(pipeline, key, path, device):
+                load = 'reused'
             else:
+                loading_start = perf_counter()
                 loader = getattr(pipeline, 'load_' + key)
-                if key in ('cell', 'numeric'):
-                    loader(str(path), device)
-                else:
-                    loader(str(path))
-                outcome, detail = 'loaded', ''
+                if key in ('cell', 'numeric'): loader(str(path), device)
+                else: loader(str(path))
+                pipeline._prepared_models.pop(key, None)
+                pipeline._preparation_failures.pop(key, None)
+                load = 'loaded'
+                if settings is not None: detail = f'checkpoint loading {(perf_counter() - loading_start) * 1000:.3f} ms'
         except Exception as exc:
-            outcome, detail = 'failed', f'{type(exc).__name__}: {exc}'
-        outcomes.append((key, outcome, detail))
-        progress(key, f'{outcome}: {detail}' if detail else outcome)
+            if raise_load: raise
+            load = 'failed'
+            error = f'{type(exc).__name__}: {exc}'
+            detail = error
+        if settings is not None and load != 'failed':
+            if not warm_up:
+                preparation = 'disabled'
+                detail += '; warm-up disabled'
+            else:
+                signature = None
+                try:
+                    from .model_preparation import preparation_key, preparation_request_key, warm_model, still_on_device
+                    signature = preparation_key(pipeline, key, settings)
+                    if pipeline._prepared_models.get(key) == signature and still_on_device(pipeline, key, settings):
+                        preparation = 'reused'
+                        detail += '; reused prepared model'
+                    else:
+                        pipeline._prepared_models.pop(key, None)
+                        execution_device, shapes, device_ms, warm_ms = warm_model(pipeline, key, settings, progress)
+                        if not still_on_device(pipeline, key, settings):
+                            raise RuntimeError(f'actual execution device differs from {execution_device}')
+                        pipeline._prepared_models[key] = signature
+                        preparation = 'prepared'
+                        detail += f'; warmed; device {execution_device}; inputs {shapes}; warm-up {warm_ms:.3f} ms'
+                        if device_ms is not None: detail += f'; device preparation {device_ms:.3f} ms'
+                    pipeline._preparation_failures.pop(key, None)
+                except Exception as exc:
+                    pipeline._prepared_models.pop(key, None)
+                    preparation = 'failed'
+                    error = f'{type(exc).__name__}: {exc}'
+                    request = preparation_request_key(pipeline, key, settings)
+                    if getattr(pipeline, key) is None:
+                        try:
+                            signature = preparation_key(pipeline, key, settings)
+                        except Exception:
+                            signature = None
+                    pipeline._preparation_failures[key] = PreparationFailure(request, signature, error)
+                    detail += f'; warm-up failed: {error}'
+            detail += f'; total {(perf_counter() - started) * 1000:.3f} ms'
+        after_model, after_id = model_token(pipeline, key)
+        available = after_model is not None
+        changed = before_model is not after_model or before_id != after_id
+        if not available and preparation == 'failed': detail += '; model unavailable'
+        outcome = PreparationOutcome(key, load, preparation, available, changed, detail, error)
+        outcomes.append(outcome)
+        progress(key, f'{load}: {detail}' if detail else load)
+    if settings is not None:
+        progress('total', f'preparation wall {(perf_counter() - bulk_start) * 1000:.3f} ms')
     return outcomes

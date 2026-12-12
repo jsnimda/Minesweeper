@@ -199,3 +199,29 @@ def test_switch_preserves_loaded_identity_and_reuses_checkpoint(window, monkeypa
     assert outcomes[0][1] == 'reused' and window.pipeline.yolo_id == 42
     select(window, second)
     assert window.pipeline.yolo is model and window.pipeline.yolo_id == 42
+
+
+def test_profile_path_change_clears_only_its_preparation_failure(window, monkeypatch):
+    from recognition_lab.model_configuration import PreparationFailure
+    from recognition_lab.model_preparation import preparation_key, preparation_request_key
+
+    window.device.setCurrentText('cpu')
+    window.yolo_path.setText('models/first.pt')
+    first = create(window, monkeypatch, 'First')
+    window.yolo_path.setText('models/second.pt')
+    create(window, monkeypatch, 'Second')
+    for key in ('yolo', 'phase'):
+        setattr(window.pipeline, key, object())
+        setattr(window.pipeline, key + '_id', key)
+        setattr(window.pipeline, key + '_path', window.configured_path(key))
+        settings = window.settings()
+        window.pipeline._preparation_failures[key] = PreparationFailure(
+            preparation_request_key(window.pipeline, key, settings),
+            preparation_key(window.pipeline, key, settings), f'{key} historical failure')
+    phase_failure = window.pipeline._preparation_failures['phase']
+    window.log_event('warning', 'test', 'Historical preparation failure')
+    before_log = window.session_log.text()
+    select(window, first)
+    assert 'yolo' not in window.pipeline._preparation_failures
+    assert window.pipeline._preparation_failures['phase'] == phase_failure
+    assert before_log in window.session_log.text()

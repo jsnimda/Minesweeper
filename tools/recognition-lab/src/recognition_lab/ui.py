@@ -28,7 +28,7 @@ from .numeric_diagnostics import NumericDiagnostics
 from .rendering import draw, draw_selection, draw_boundary_diagnostics, RecognitionStyle, current_numeric_labels
 from .viewer import ImageViewer, surface_pixmap
 from .preferences import DEFAULTS, PreferencesDialog
-from .model_configuration import MODEL_KEYS, checkpoint_path, stored_path, load_configured
+from .model_configuration import MODEL_KEYS, checkpoint_path, stored_path, load_configured, summary
 from .model_profiles import ModelProfiles
 from .appearance import apply_appearance
 from .icons import icon
@@ -492,6 +492,7 @@ class MainWindow(QMainWindow):
         for key in MODEL_KEYS:
             widget = getattr(self, key + '_path')
             widget.textChanged.connect(lambda _text, model=key: self._model_failures.pop(model, None))
+            widget.textChanged.connect(lambda _text, model=key: self.pipeline._preparation_failures.pop(model, None))
             widget.textChanged.connect(self.pending_settings_changed)
         for widget in (self.yolo_path, self.phase_path, self.cell_path, self.numeric_path):
             widget.textChanged.connect(self.save_model_configuration)
@@ -893,6 +894,7 @@ class MainWindow(QMainWindow):
         for key in MODEL_KEYS:
             if before[f'{key}/path'] != config[f'{key}/path']:
                 self._model_failures.pop(key, None)
+                self.pipeline._preparation_failures.pop(key, None)
         if before['device'] != config['device']: self.clear_device_model_failures()
         self.device_status.setText(f'Device setting: {self.device.currentText()}')
         self.save_model_configuration()
@@ -1375,7 +1377,11 @@ class MainWindow(QMainWindow):
         self._numeric_failure_handler = None
         self.set_model_controls_enabled(True)
         self.update_action_states()
-        self.statusBar().showMessage('Ready')
+        if not getattr(self, '_preparation_status', None):
+            self.statusBar().showMessage('Ready')
+        else:
+            self.statusBar().showMessage(self._preparation_status)
+            self._preparation_status = None
     def set_model_controls_enabled(self, enabled):
         for widget in (self.yolo_path, self.phase_path, self.cell_path, self.numeric_path,
                        self.device, self.imgsz, self.conf, self.padding, self.batch_size,
@@ -1385,6 +1391,7 @@ class MainWindow(QMainWindow):
         if self.worker is not None: return
         if not load:
             getattr(self.pipeline, 'unload_'+key)()
+            getattr(self.pipeline, '_prepared_models', {}).pop(key, None)
             if hasattr(self, '_model_failures'): self._model_failures.pop(key, None)
             if key == 'phase': self.recognition.clear_dense()
             if key in ('numeric', 'yolo'): self.recognition.clear_numeric()
@@ -1393,21 +1400,33 @@ class MainWindow(QMainWindow):
             self.log_event('info', f'{key} model', 'Unloaded'); self.update_loaded(); return
         path = str(checkpoint_path(getattr(self, key + '_path').text(), ROOT) or '')
         device = self.device.currentText()
+        settings = self.settings() if hasattr(self, 'settings') else Settings(device=device)
+        warm_up = getattr(self, 'preferences', {}).get('warm_up_models', False)
+        outcomes = []
         def action():
-            if key == 'yolo': self.pipeline.load_yolo(path)
-            elif key == 'phase': self.pipeline.load_phase(path)
-            else: getattr(self.pipeline, 'load_' + key)(path, device)
+            progress = self.worker.progress.emit if self.worker is not None else lambda *args: None
+            outcomes.extend(load_configured(self.pipeline, [(key, Path(path), device)], progress,
+                                            settings=settings, warm_up=warm_up, force=True, raise_load=True))
         verb = 'replacement' if getattr(self.pipeline, key) is not None else 'load'
         def loaded(_):
+            outcome = outcomes[0]
             if hasattr(self, '_model_failures'): self._model_failures.pop(key, None)
-            if key == 'phase': self.recognition.clear_dense()
-            if key in ('numeric', 'yolo'): self.recognition.clear_numeric()
-            if key != 'numeric': self.invalidate_cells()
-            else: self.show_diagnostics(); self.redraw()
+            MainWindow.apply_model_change(self, outcome)
             self.update_loaded()
             identity = getattr(self.pipeline, key + '_identity')
-            self.log_event('info', f'{key} model {verb}', f'Checkpoint {path}; SHA-256 {identity.sha256 or identity.fingerprint_status}', self.next_job)
+            self.log_event('info', f'{key} model {verb}', f'Checkpoint {path}; SHA-256 {identity.sha256 or identity.fingerprint_status if identity else "unavailable"}', self.next_job)
+            self._preparation_status = summary(outcomes)
+            self.log_event('warning' if outcome.preparation == 'failed' else 'info',
+                           f'{key} model {verb}', f'{key}: {outcome.load}; {outcome.detail}', self.next_job)
         self.start_worker(action, loaded, guard_generation=False, operation=f'{key} model {verb}')
+
+    def apply_model_change(self, outcome):
+        if not outcome.changed: return
+        key = outcome.key
+        if key == 'phase': self.recognition.clear_dense()
+        if key in ('numeric', 'yolo'): self.recognition.clear_numeric()
+        if key != 'numeric': self.invalidate_cells()
+        else: self.show_diagnostics(); self.redraw()
 
     @Slot(str, str)
     def model_load_progress(self, key, message):
@@ -1419,21 +1438,23 @@ class MainWindow(QMainWindow):
         device = self.device.currentText()
         configurations = [(key, self.configured_path(key), device) for key in MODEL_KEYS]
         if not any(path is not None for _, path, _ in configurations): return
+        settings = self.settings()
+        warm_up = self.preferences['warm_up_models']
         def action():
-            return load_configured(self.pipeline, configurations, self.worker.progress.emit)
+            return load_configured(self.pipeline, configurations, self.worker.progress.emit, settings=settings, warm_up=warm_up)
         def completed(outcomes):
-            for key, outcome, detail in outcomes:
-                if outcome == 'failed':
-                    self._model_failures[key] = detail
+            for outcome in outcomes:
+                key = outcome.key
+                if outcome.load == 'failed':
+                    self._model_failures[key] = outcome.error
                 else:
                     self._model_failures.pop(key, None)
-                if outcome == 'loaded':
-                    if key == 'phase': self.recognition.clear_dense()
-                    if key in ('numeric', 'yolo'): self.recognition.clear_numeric()
-                    if key != 'numeric': self.invalidate_cells()
-                    else: self.show_diagnostics(); self.redraw()
-                self.log_event('error' if outcome == 'failed' else 'info', 'load all models',
-                               f'{key}: {outcome}' + (f' — {detail}' if detail else ''), self.next_job)
+                self.apply_model_change(outcome)
+                self.log_event('error' if outcome.load == 'failed' or outcome.preparation == 'failed' else 'info',
+                               'load all models', f'{key}: {outcome.load}' + (f' — {outcome.detail}' if outcome.detail else ''), self.next_job)
+            unconfigured = sum(path is None for _, path, _ in configurations)
+            self._preparation_status = summary(outcomes, unconfigured)
+            self.log_event('info', 'load all models', self._preparation_status, self.next_job)
             self.update_loaded()
         self.start_worker(action, completed, guard_generation=False, operation='load all models')
 
@@ -1447,6 +1468,29 @@ class MainWindow(QMainWindow):
             self.recognition.replace(None)
             self.rebuild_result_tree(); self.show_diagnostics(); self.redraw()
             self.update_empty_states(); self.update_action_states()
+    def model_preparation_status(self, key):
+        from .model_preparation import preparation_key, preparation_request_key, still_on_device
+        prepared = self.pipeline._prepared_models.get(key)
+        failures = self.pipeline._preparation_failures
+        try:
+            signature = preparation_key(self.pipeline, key, self.settings())
+        except Exception:
+            signature = None
+        failure = failures.get(key)
+        request = preparation_request_key(self.pipeline, key, self.settings())
+        if failure and (failure.request != request or
+                        failure.signature is not None and failure.signature != signature):
+            failures.pop(key, None)
+            failure = None
+        if failure: return 'Failed — ' + failure.error
+        if prepared is None: return 'Loaded, not prepared'
+        if signature != prepared: return 'Outdated'
+        try:
+            if not still_on_device(self.pipeline, key, self.settings()): return 'Outdated'
+        except Exception:
+            return 'Outdated'
+        return 'Prepared for representative inputs'
+
     def update_loaded(self):
         def describe(label, key):
             path = getattr(self.pipeline, key + '_path')
@@ -1457,7 +1501,13 @@ class MainWindow(QMainWindow):
                 (key in ('cell', 'numeric') and getattr(self.pipeline, key + '_requested_device', None) != self.device.currentText()))
             status = ('Loading failed: ' + failure if failure else 'No checkpoint configured' if configured is None else
                       'Configured, not loaded' if path is None else 'Configuration changed since loading' if changed else 'Configured checkpoint loaded')
-            if path is None: return f'{label}: {status}'
+            if path is None:
+                if key in self.pipeline._preparation_failures:
+                    preparation = self.model_preparation_status(key)
+                    if preparation.startswith('Failed'): status += f'\nPreparation: {preparation}; model unavailable'
+                return f'{label}: {status}'
+            preparation = self.model_preparation_status(key)
+            status += f'\nPreparation: {preparation}'
             if identity is None: return f'{label}: {status}\nLoaded: {path}\nSHA-256: unavailable'
             return (f'{label}: {status}\nLoaded: {path}\nLoad ID: {getattr(self.pipeline, key + "_id")}\n'
                     f'SHA-256: {identity.sha256 or identity.fingerprint_status}\n'
