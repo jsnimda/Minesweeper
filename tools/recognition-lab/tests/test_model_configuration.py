@@ -1,0 +1,246 @@
+from pathlib import Path
+from types import SimpleNamespace
+
+from PySide6.QtWidgets import QApplication
+
+from recognition_lab import ui
+from recognition_lab.model_configuration import checkpoint_path, load_configured, stored_path
+from recognition_lab.model_identity import ModelIdentity, fingerprint_before_load
+from recognition_lab.pipeline import Pipeline
+from recognition_lab.results import Detection, RecognitionResult
+
+
+def test_paths_are_portable_and_missing_paths_are_preserved(tmp_path, monkeypatch):
+    project = tmp_path / 'project'
+    project.mkdir()
+    elsewhere = tmp_path / 'elsewhere'
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    assert checkpoint_path('models/missing.pt', project) == project / 'models/missing.pt'
+    assert stored_path(str(project / 'models/missing.pt'), project) == 'models/missing.pt'
+    assert stored_path(str(elsewhere / 'external.pt'), project) == str(elsewhere / 'external.pt')
+    assert checkpoint_path('', project) is None
+
+
+def test_configuration_persists_without_loading(monkeypatch, tmp_path):
+    app = QApplication.instance() or QApplication([])
+    project = tmp_path / 'project'
+    monkeypatch.setattr(ui, 'ROOT', project)
+    window = ui.MainWindow()
+    defaults = (window.device.currentText(), window.imgsz.value(), window.conf.value(),
+                window.padding.value(), window.batch_size.value())
+    assert defaults == ('auto', 1280, .25, 0, 8)
+    external = tmp_path / 'external.pt'
+    paths = [project / 'models/a.pt', project / 'models/b.pt', external, project / 'models/d.pt']
+    for key, path in zip(('yolo', 'phase', 'cell', 'numeric'), paths):
+        getattr(window, key + '_path').setText(str(path))
+    window.device.setCurrentText('cpu')
+    window.imgsz.setValue(640); window.conf.setValue(.4)
+    window.padding.setValue(12); window.batch_size.setValue(4)
+    assert window.app_settings.value('models/yolo/path') == 'models/a.pt'
+    assert window.app_settings.value('models/cell/path') == str(external)
+    window.close(); app.processEvents()
+    other = tmp_path / 'cwd'; other.mkdir(); monkeypatch.chdir(other)
+    restored = ui.MainWindow()
+    try:
+        assert [getattr(restored, key + '_path').text() for key in ('yolo', 'phase', 'cell', 'numeric')] == list(map(str, paths))
+        assert (restored.device.currentText(), restored.imgsz.value(), restored.conf.value(),
+                restored.padding.value(), restored.batch_size.value()) == ('cpu', 640, .4, 12, 4)
+        assert all(getattr(restored.pipeline, key) is None for key in ('yolo', 'phase', 'cell', 'numeric'))
+        assert 'Configured, not loaded' in restored.loaded.text()
+    finally:
+        restored.close(); app.processEvents()
+
+
+def test_bulk_loading_reuse_changed_file_device_and_failure(tmp_path):
+    pipeline = Pipeline()
+    first = tmp_path / 'one.pt'; first.write_bytes(b'one')
+    second = tmp_path / 'two.pt'; second.write_bytes(b'two')
+    missing = tmp_path / 'missing.pt'
+    calls = []
+    def loader(key):
+        def load(path, device=None):
+            path = Path(path)
+            calls.append((key, path, device))
+            if not path.is_file(): raise FileNotFoundError(path)
+            digest, _, status = fingerprint_before_load(path)
+            setattr(pipeline, key, object()); setattr(pipeline, key + '_path', path)
+            setattr(pipeline, key + '_identity', ModelIdentity(digest, status))
+            setattr(pipeline, key + '_id', len(calls))
+            if key in ('cell', 'numeric'): setattr(pipeline, key + '_requested_device', device)
+        return load
+    pipeline.load_yolo = loader('yolo'); pipeline.load_cell = loader('cell'); pipeline.load_numeric = loader('numeric')
+    config = [('yolo', first, 'cpu'), ('phase', None, 'cpu'), ('cell', second, 'cpu'), ('numeric', missing, 'cpu')]
+    progress = []
+    outcomes = load_configured(pipeline, config, lambda *event: progress.append(event))
+    assert [item[1] for item in outcomes] == ['loaded', 'loaded', 'failed']
+    assert len(progress) == 6
+    old_cell = pipeline.cell
+    assert [x[1] for x in load_configured(pipeline, config, lambda *a: None)] == ['reused', 'reused', 'failed']
+    first.write_bytes(b'changed')
+    changed = [('yolo', first, 'cuda'), ('cell', second, 'cuda')]
+    assert [x[1] for x in load_configured(pipeline, changed, lambda *a: None)] == ['loaded', 'loaded']
+    assert pipeline.cell is not old_cell
+    current = pipeline.cell
+    failure = load_configured(pipeline, [('cell', missing, 'cpu')], lambda *a: None)
+    assert failure[0][1] == 'failed' and pipeline.cell is current
+
+
+def test_bulk_ui_preserves_configuration_and_invalidates_only_replaced_models(monkeypatch, tmp_path):
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(ui, 'ROOT', tmp_path)
+    window = ui.MainWindow()
+    path = tmp_path / 'model.pt'; path.write_bytes(b'model')
+    for key in ('phase', 'cell', 'numeric'):
+        getattr(window, key + '_path').clear()
+    window.yolo_path.setText(str(path))
+    calls = []
+    def load_yolo(filename):
+        calls.append(filename)
+        digest, _, status = fingerprint_before_load(Path(filename))
+        window.pipeline.yolo = object()
+        window.pipeline.yolo_path = Path(filename)
+        window.pipeline.yolo_id = len(calls)
+        window.pipeline.yolo_identity = ModelIdentity(digest, status)
+    monkeypatch.setattr(window.pipeline, 'load_yolo', load_yolo)
+    def start(action, done, **kwargs):
+        window.worker = SimpleNamespace(progress=SimpleNamespace(emit=lambda *args: None))
+        try:
+            done(action())
+        finally:
+            window.worker = None
+    monkeypatch.setattr(window, 'start_worker', start)
+    try:
+        window.recognition.numeric_results[0] = object()
+        window.load_all_models()
+        assert len(calls) == 1 and not window.recognition.numeric_results
+        assert 'Configured checkpoint loaded' in window.loaded.text()
+        window.recognition.numeric_results[0] = object()
+        window.load_all_models()
+        assert len(calls) == 1 and window.recognition.numeric_results
+        window.recognition.replace(RecognitionResult([Detection('grid', .9, (0, 0, 10, 10))]))
+        window.unload_all_models()
+        assert window.pipeline.yolo is None and not window.recognition.numeric_results
+        assert window.result is None
+        assert window.yolo_path.text() == str(path)
+        assert window.app_settings.value('models/yolo/path') == 'model.pt'
+        assert 'Configured, not loaded' in window.loaded.text()
+    finally:
+        window.close(); app.processEvents()
+
+
+def test_bulk_uses_worker_and_disables_conflicting_operations(monkeypatch, tmp_path):
+    from PySide6.QtCore import QEventLoop, QTimer
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(ui, 'ROOT', tmp_path)
+    window = ui.MainWindow()
+    path = tmp_path / 'checkpoint.pt'; path.write_bytes(b'checkpoint')
+    window.yolo_path.setText(str(path))
+    for key in ('phase', 'cell', 'numeric'):
+        getattr(window, key + '_path').clear()
+    def load(filename):
+        digest, _, status = fingerprint_before_load(Path(filename))
+        window.pipeline.yolo = object()
+        window.pipeline.yolo_path = Path(filename)
+        window.pipeline.yolo_id = 1
+        window.pipeline.yolo_identity = ModelIdentity(digest, status)
+    monkeypatch.setattr(window.pipeline, 'load_yolo', load)
+    try:
+        window.load_all_models()
+        assert window.worker is not None
+        assert not window.actions['load_yolo'].isEnabled()
+        assert not window.actions['load_all_models'].isEnabled()
+        assert not window.yolo_path.isEnabled()
+        loop = QEventLoop()
+        window.worker.finished.connect(loop.quit)
+        QTimer.singleShot(5000, loop.quit)
+        loop.exec()
+        app.processEvents()
+        assert window.worker is None and window.pipeline.yolo_id == 1
+        assert window.yolo_path.isEnabled()
+    finally:
+        window.close(); app.processEvents()
+
+
+def test_failure_status_tracks_configuration_and_unload(monkeypatch, tmp_path):
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(ui, 'ROOT', tmp_path)
+    window = ui.MainWindow()
+    previous = object()
+    window.pipeline.yolo = previous
+    window.pipeline.yolo_path = tmp_path / 'old.pt'
+    window.pipeline.yolo_id = 7
+    window.pipeline.yolo_identity = ModelIdentity('abc', 'available')
+    for key in ('phase', 'cell', 'numeric'):
+        getattr(window, key + '_path').clear()
+    window.yolo_path.setText('missing.pt')
+    def start(action, done, **kwargs):
+        window.worker = SimpleNamespace(progress=SimpleNamespace(emit=lambda *args: None))
+        try:
+            done(action())
+        finally:
+            window.worker = None
+    monkeypatch.setattr(window, 'start_worker', start)
+    try:
+        window.load_all_models()
+        assert window.pipeline.yolo is previous
+        assert 'Loading failed:' in window.loaded.text()
+        log = window.session_log.text()
+        assert 'yolo: failed' in log
+        window.conf.setValue(.5)
+        window.device.setCurrentText('cpu')
+        assert 'yolo' in window._model_failures
+        window.yolo_path.setText('another.pt')
+        assert 'yolo' not in window._model_failures
+        assert 'Configuration changed since loading' in window.loaded.text()
+        assert window.pipeline.yolo is previous
+        assert log in window.session_log.text()
+        window._model_failures.update(yolo='failure', phase='other failure')
+        window.model_action('yolo', False)
+        assert 'yolo' not in window._model_failures
+        assert window._model_failures['phase'] == 'other failure'
+        assert log in window.session_log.text()
+    finally:
+        window.close(); app.processEvents()
+
+
+def test_failure_status_clears_only_for_relevant_changes(monkeypatch, tmp_path):
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(ui, 'ROOT', tmp_path)
+    window = ui.MainWindow()
+    try:
+        window._model_failures.update({key: key + ' failure' for key in ('yolo', 'phase', 'cell', 'numeric')})
+        window.padding.setValue(3)
+        assert set(window._model_failures) == {'yolo', 'phase', 'cell', 'numeric'}
+        window.cell_path.setText('other.pt')
+        assert set(window._model_failures) == {'yolo', 'phase', 'numeric'}
+        window.device.setCurrentText('cpu')
+        assert set(window._model_failures) == {'yolo', 'phase'}
+        window.phase_path.setText('other-phase.pt')
+        assert set(window._model_failures) == {'yolo'}
+    finally:
+        window.close(); app.processEvents()
+
+
+def test_pending_summary_resolves_relative_paths_from_project(monkeypatch, tmp_path):
+    from recognition_lab.provenance import DetectionProvenance, GeometryProvenance
+    app = QApplication.instance() or QApplication([])
+    project = tmp_path / 'project'
+    elsewhere = tmp_path / 'elsewhere'; elsewhere.mkdir()
+    monkeypatch.setattr(ui, 'ROOT', project)
+    monkeypatch.chdir(elsewhere)
+    window = ui.MainWindow()
+    try:
+        yolo = project / 'models' / 'det.pt'
+        phase = project / 'models' / 'geo.pt'
+        window.yolo_path.setText('models/det.pt')
+        window.phase_path.setText('models/geo.pt')
+        window.pipeline.yolo_path, window.pipeline.yolo_id = yolo, 1
+        window.pipeline.phase_path, window.pipeline.phase_id = phase, 2
+        result = RecognitionResult([], detection_provenance=DetectionProvenance('auto', 'cpu', str(yolo), 1, 1280, .25),
+                                   geometry_provenance=GeometryProvenance('auto', 'cpu', str(phase), 2, 0, 8))
+        window.recognition.replace(result)
+        window.update_settings_status(window.settings())
+        assert window.settings_status.text().count('Matches pending settings') == 2
+    finally:
+        window.close(); app.processEvents()

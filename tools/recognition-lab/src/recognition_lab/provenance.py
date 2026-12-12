@@ -2,6 +2,9 @@
 from dataclasses import dataclass
 import math
 from pathlib import Path
+from .model_configuration import checkpoint_path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
 @dataclass(frozen=True)
@@ -61,7 +64,8 @@ def _path(path):
     if not path:
         return None
     try:
-        return str(Path(path).expanduser().resolve())
+        resolved = checkpoint_path(str(path), PROJECT_ROOT)
+        return str(resolved) if resolved is not None else None
     except (OSError, ValueError, RuntimeError):
         return str(path)
 

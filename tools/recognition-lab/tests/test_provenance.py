@@ -151,3 +151,18 @@ def test_compact_settings_are_recorded_without_legacy_selectors():
     recorded = geometry_provenance()
     assert "compact boundary-first" in stage_summary("Geometry", settings, recorded, recorded.checkpoint_path, 2, recorded.checkpoint_path)
     assert "inference batch size" in stage_mismatches(replace(settings, batch_size=16), recorded, recorded.checkpoint_path, 2, recorded.checkpoint_path)
+
+
+def test_relative_checkpoint_comparison_uses_project_root(monkeypatch, tmp_path):
+    from recognition_lab import provenance as provenance_module
+    project = tmp_path / 'project'
+    elsewhere = tmp_path / 'elsewhere'
+    project.mkdir(); elsewhere.mkdir()
+    monkeypatch.setattr(provenance_module, 'PROJECT_ROOT', project)
+    monkeypatch.chdir(elsewhere)
+    checkpoint = project / 'models' / 'model.pt'
+    det = DetectionProvenance('auto', 'cpu', str(checkpoint), 1, 1280, .25)
+    geo = GeometryProvenance('auto', 'cpu', str(checkpoint), 2, 0, 8)
+    assert stage_mismatches(Settings(), det, checkpoint, 1, 'models/model.pt') == ()
+    assert stage_mismatches(Settings(), geo, checkpoint, 2, 'models/model.pt') == ()
+    assert 'editable checkpoint path' in stage_mismatches(Settings(), det, checkpoint, 1, 'models/other.pt')

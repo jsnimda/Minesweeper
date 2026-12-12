@@ -52,6 +52,7 @@ class Pipeline:
         self.cell_id = None
         self.cell_identity = None
         self.numeric = self.numeric_path = self.numeric_id = self.numeric_identity = None
+        self.cell_requested_device = self.numeric_requested_device = None
 
     def load_numeric(self, path, device='auto'):
         from numeric_recognition.checkpoints import load_model_from_checkpoint
@@ -62,9 +63,11 @@ class Pipeline:
         loaded = load_model_from_checkpoint(path, device=device_for(device))
         identity = identity_after_load(path, fingerprint, signature, status, loaded.model)
         self.numeric, self.numeric_path, self.numeric_id, self.numeric_identity = loaded, path, next(_MODEL_IDS), identity
+        self.numeric_requested_device = device
 
     def unload_numeric(self):
         self.numeric = self.numeric_path = self.numeric_id = self.numeric_identity = None
+        self.numeric_requested_device = None
 
     def recognize_numeric(self, image, result, index):
         from numeric_recognition.inference import recognize_numeric
@@ -104,9 +107,11 @@ class Pipeline:
         loaded = load_model_from_checkpoint(path, device=resolved)
         identity = identity_after_load(path, fingerprint, signature, status, loaded.model)
         self.cell, self.cell_path, self.cell_id, self.cell_identity = loaded, path, next(_MODEL_IDS), identity
+        self.cell_requested_device = device
 
     def unload_cell(self):
         self.cell = self.cell_path = self.cell_id = self.cell_identity = None
+        self.cell_requested_device = None
 
     def geometry_is_current(self, result):
         if result is None or self.yolo is None or self.phase is None:

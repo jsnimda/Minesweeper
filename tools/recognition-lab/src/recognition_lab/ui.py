@@ -28,6 +28,7 @@ from .numeric_diagnostics import NumericDiagnostics
 from .rendering import draw, draw_selection, draw_boundary_diagnostics, RecognitionStyle, current_numeric_labels
 from .viewer import ImageViewer, surface_pixmap
 from .preferences import DEFAULTS, PreferencesDialog
+from .model_configuration import MODEL_KEYS, checkpoint_path, stored_path, load_configured
 from .appearance import apply_appearance
 from .icons import icon
 from .zoom_text import parse_percent, format_percent
@@ -129,6 +130,7 @@ class Overlay(QWidget):
 class Worker(QThread):
     succeeded = Signal(object, int, int)
     failed = Signal(str, str, int, int)
+    progress = Signal(str, str)
     def __init__(self, fn, generation, job):
         super().__init__(); self.fn = fn; self.generation = generation; self.job = job
     def run(self):
@@ -146,6 +148,7 @@ class MainWindow(QMainWindow):
         self.generation = 0; self.worker = None; self.folder_files = []; self.capture_in_progress = False
         self.next_job = 0; self.operation = None; self.session_log = SessionLog()
         self._dense_request = None
+        self._model_failures = {}
         settings_dir = ROOT / '.local'
         settings_dir.mkdir(parents=True, exist_ok=True)
         self.app_settings = QSettings(str(settings_dir / 'settings.ini'), QSettings.Format.IniFormat)
@@ -202,6 +205,8 @@ class MainWindow(QMainWindow):
             ('unload_cell', 'Unload cell model', lambda: self.model_action('cell', False)),
             ('load_numeric', 'Load numeric model', lambda: self.model_action('numeric', True)),
             ('unload_numeric', 'Unload numeric model', lambda: self.model_action('numeric', False)),
+            ('load_all_models', 'Load All Models', self.load_all_models),
+            ('unload_all_models', 'Unload All Models', self.unload_all_models),
             ('preferences', 'Preferences…', self.edit_preferences),
             ('quit', 'Quit', self.close),
             ('reset_layout', 'Reset layout', self.reset_layout),
@@ -351,6 +356,7 @@ class MainWindow(QMainWindow):
         self.phase_path = QLineEdit(str(ROOT / 'models/phase_grid_unet.pt'))
         self.cell_path = QLineEdit(str(ROOT / 'models'))
         self.numeric_path = QLineEdit(str(ROOT / 'models'))
+        self.model_browse_buttons = []
         self.cell_path.setToolTip('Choose a cell checkpoint in the models directory, such as '
                                  'cell_independent_v1.pt, cell_dual_head_v1.pt, or cell_board_context_v1.pt. '
                                  'Smoke checkpoints use the _smoke suffix before .pt.')
@@ -359,6 +365,7 @@ class MainWindow(QMainWindow):
                                  ('Cell model', self.cell_path, 'cell'), ('Numeric model', self.numeric_path, 'numeric')]:
             row = QWidget(); layout = QHBoxLayout(row); layout.setContentsMargins(0,0,0,0); layout.addWidget(field)
             browse = QToolButton(); browse.setText('…'); browse.clicked.connect(lambda checked=False, f=field: self.choose_path(f)); layout.addWidget(browse)
+            self.model_browse_buttons.append(browse)
             for verb in ('load', 'unload'):
                 button = QToolButton(); button.setDefaultAction(self.actions[f'{verb}_{key}']); button.setText(verb.title()); layout.addWidget(button)
             form.addRow(name, row)
@@ -370,6 +377,8 @@ class MainWindow(QMainWindow):
         self.conf = QDoubleSpinBox(); self.conf.setRange(0,1); self.conf.setSingleStep(.05); self.conf.setValue(.25); form.addRow('Confidence', self.conf)
         self.padding = self.spin(0, 0, 2000); form.addRow('Initial search padding (px)', self.padding)
         self.batch_size = self.spin(8, 1, 128); form.addRow('Geometry inference batch size', self.batch_size)
+        form.addRow(self.actions['load_all_models'].text(), self.action_button('load_all_models'))
+        form.addRow(self.actions['unload_all_models'].text(), self.action_button('unload_all_models'))
         form.addRow('Recognition method', QLabel('Compact boundary-first'))
         self.settings_status = QLabel(); self.settings_status.setWordWrap(True)
         self.settings_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -419,6 +428,7 @@ class MainWindow(QMainWindow):
         recognition_menu = menu_bar.addMenu('Recognition')
         for key in ('yolo', 'geometry', 'all', 'cells', 'numeric'): recognition_menu.addAction(self.actions[key])
         models_menu = menu_bar.addMenu('Models')
+        models_menu.addAction(self.actions['load_all_models']); models_menu.addAction(self.actions['unload_all_models']); models_menu.addSeparator()
         for key in ('load_yolo', 'unload_yolo', 'load_phase', 'unload_phase', 'load_cell', 'unload_cell', 'load_numeric', 'unload_numeric'): models_menu.addAction(self.actions[key])
         tools_menu = menu_bar.addMenu('Tools'); tools_menu.addAction(self.actions['mouse'])
         self.bar = QToolBar('Main', self); self.bar.setObjectName('mainToolbar'); self.addToolBar(self.bar)
@@ -445,14 +455,24 @@ class MainWindow(QMainWindow):
         self.refresh_monitors()
         self.apply_preferences()
         self.restore_workspace()
+        self.restore_model_configuration()
+        self.device.currentIndexChanged.connect(self.clear_device_model_failures)
         self.device.currentIndexChanged.connect(self.pending_settings_changed)
         for widget in (self.imgsz, self.conf, self.padding, self.batch_size):
             widget.valueChanged.connect(self.pending_settings_changed)
-        for widget in (self.yolo_path, self.phase_path):
+        for key in MODEL_KEYS:
+            widget = getattr(self, key + '_path')
+            widget.textChanged.connect(lambda _text, model=key: self._model_failures.pop(model, None))
             widget.textChanged.connect(self.pending_settings_changed)
+        for widget in (self.yolo_path, self.phase_path, self.cell_path, self.numeric_path):
+            widget.textChanged.connect(self.save_model_configuration)
+        self.device.currentIndexChanged.connect(self.save_model_configuration)
+        for widget in (self.imgsz, self.conf, self.padding, self.batch_size):
+            widget.valueChanged.connect(self.save_model_configuration)
         self.content_mode.currentIndexChanged.connect(self.redraw)
         self.update_empty_states()
         self.update_action_states()
+        self.update_loaded()
         self.update_inspector()
         self.redraw()
         QApplication.instance().paletteChanged.connect(self.update_action_icons)
@@ -792,10 +812,55 @@ class MainWindow(QMainWindow):
         self.actions['unload_phase'].setEnabled(not busy and not capturing and self.pipeline.phase is not None)
         self.actions['unload_cell'].setEnabled(not busy and not capturing and self.pipeline.cell is not None)
         self.actions['unload_numeric'].setEnabled(not busy and not capturing and self.pipeline.numeric is not None)
+        self.actions['load_all_models'].setEnabled(idle and any(self.configured_path(key) is not None for key in MODEL_KEYS))
+        self.actions['unload_all_models'].setEnabled(idle and any(getattr(self.pipeline, key) is not None for key in MODEL_KEYS))
         self.actions['exit_focus'].setEnabled(self.focus_state is not None)
 
     def pending_settings_changed(self, *args):
+        self.update_loaded()
         self.update_action_states()
+
+    def clear_device_model_failures(self, *args):
+        for key in ('cell', 'numeric'):
+            self._model_failures.pop(key, None)
+
+    def action_button(self, key):
+        button = QToolButton()
+        button.setDefaultAction(self.actions[key])
+        return button
+
+    def configured_path(self, key):
+        path = checkpoint_path(getattr(self, key + '_path').text(), ROOT)
+        # The existing cell and numeric defaults point to the browse directory.
+        return None if key in ('cell', 'numeric') and path == (ROOT / 'models').resolve() else path
+
+    def restore_model_configuration(self):
+        for key in MODEL_KEYS:
+            value = self.app_settings.value(f'models/{key}/path')
+            if value is not None:
+                path = checkpoint_path(str(value), ROOT)
+                getattr(self, key + '_path').setText(str(path) if path is not None else '')
+        device = self.app_settings.value('models/device', 'auto', type=str)
+        index = self.device.findText(device)
+        if index >= 0: self.device.setCurrentIndex(index)
+        for key, widget, value_type in (('imgsz', self.imgsz, int), ('confidence', self.conf, float),
+                                        ('padding', self.padding, int), ('batch_size', self.batch_size, int)):
+            try:
+                value = self.app_settings.value('models/' + key, widget.value(), type=value_type)
+                widget.setValue(value)
+            except (TypeError, ValueError):
+                pass
+
+    def save_model_configuration(self, *args):
+        for key in MODEL_KEYS:
+            self.app_settings.setValue(f'models/{key}/path', stored_path(getattr(self, key + '_path').text(), ROOT))
+        self.app_settings.setValue('models/device', self.device.currentText())
+        for key, widget in (('imgsz', self.imgsz), ('confidence', self.conf),
+                            ('padding', self.padding), ('batch_size', self.batch_size)):
+            self.app_settings.setValue('models/' + key, widget.value())
+        self.app_settings.sync()
+        if self.app_settings.status() != QSettings.Status.NoError:
+            self.statusBar().showMessage('Could not save model configuration to settings')
 
     def update_settings_status(self, settings):
         result = self.result
@@ -803,9 +868,9 @@ class MainWindow(QMainWindow):
         geometry = result.geometry_provenance if result is not None else None
         self.settings_status.setText('Pending configuration: controls above\n\n' +
             stage_summary('Detection', settings, detection, self.pipeline.yolo_path,
-                          self.pipeline.yolo_id, self.yolo_path.text()) + '\n\n' +
+                          self.pipeline.yolo_id, self.configured_path('yolo')) + '\n\n' +
             stage_summary('Geometry', settings, geometry, self.pipeline.phase_path,
-                          self.pipeline.phase_id, self.phase_path.text()))
+                          self.pipeline.phase_id, self.configured_path('phase')))
 
     def spin(self, value, low, high):
         widget = QSpinBox(); widget.setRange(low,high); widget.setValue(value); return widget
@@ -1081,9 +1146,11 @@ class MainWindow(QMainWindow):
         self.operation = (self.next_job, operation, guard_generation, done)
         self.statusBar().showMessage('Processing…'); self.worker = Worker(fn, self.generation, self.next_job)
         self.log_event('info', operation, 'Started', self.next_job)
+        self.set_model_controls_enabled(False)
         self.update_action_states()
         self.worker.succeeded.connect(self.worker_succeeded)
         self.worker.failed.connect(self.worker_failed)
+        self.worker.progress.connect(self.model_load_progress)
         self.worker.finished.connect(self.worker_finished); self.worker.start()
     @Slot(object, int, int)
     def worker_succeeded(self, result, generation, job):
@@ -1125,6 +1192,9 @@ class MainWindow(QMainWindow):
         if label == 'cell recognition' and self.recognition.cell_revision == self._cell_job_revision:
             self.recognition.cell_status = f'Cell recognition failed: {error}'
             self.show_diagnostics(); self.redraw()
+        if ' model ' in label:
+            self._model_failures[label.split()[0]] = error
+            self.update_loaded()
         QMessageBox.warning(self, f'{label} failed', error)
     @Slot()
     def worker_finished(self):
@@ -1133,18 +1203,25 @@ class MainWindow(QMainWindow):
         self.operation = None
         self._dense_request = None
         self._numeric_failure_handler = None
+        self.set_model_controls_enabled(True)
         self.update_action_states()
         self.statusBar().showMessage('Ready')
+    def set_model_controls_enabled(self, enabled):
+        for widget in (self.yolo_path, self.phase_path, self.cell_path, self.numeric_path,
+                       self.device, self.imgsz, self.conf, self.padding, self.batch_size,
+                       *self.model_browse_buttons):
+            widget.setEnabled(enabled)
     def model_action(self, key, load):
         if self.worker is not None: return
         if not load:
             getattr(self.pipeline, 'unload_'+key)()
+            if hasattr(self, '_model_failures'): self._model_failures.pop(key, None)
             if key == 'phase': self.recognition.clear_dense()
             if key in ('numeric', 'yolo'): self.recognition.clear_numeric()
             if key != 'numeric': self.invalidate_cells()
             else: self.show_diagnostics(); self.redraw()
             self.log_event('info', f'{key} model', 'Unloaded'); self.update_loaded(); return
-        path = getattr(self, key + '_path').text()
+        path = str(checkpoint_path(getattr(self, key + '_path').text(), ROOT) or '')
         device = self.device.currentText()
         def action():
             if key == 'yolo': self.pipeline.load_yolo(path)
@@ -1152,6 +1229,7 @@ class MainWindow(QMainWindow):
             else: getattr(self.pipeline, 'load_' + key)(path, device)
         verb = 'replacement' if getattr(self.pipeline, key) is not None else 'load'
         def loaded(_):
+            if hasattr(self, '_model_failures'): self._model_failures.pop(key, None)
             if key == 'phase': self.recognition.clear_dense()
             if key in ('numeric', 'yolo'): self.recognition.clear_numeric()
             if key != 'numeric': self.invalidate_cells()
@@ -1160,13 +1238,58 @@ class MainWindow(QMainWindow):
             identity = getattr(self.pipeline, key + '_identity')
             self.log_event('info', f'{key} model {verb}', f'Checkpoint {path}; SHA-256 {identity.sha256 or identity.fingerprint_status}', self.next_job)
         self.start_worker(action, loaded, guard_generation=False, operation=f'{key} model {verb}')
+
+    @Slot(str, str)
+    def model_load_progress(self, key, message):
+        self.statusBar().showMessage(f'{key}: {message}')
+        self.log_event('info', 'load all models', f'{key}: {message}', self.next_job)
+
+    def load_all_models(self):
+        if self.worker is not None or self.capture_in_progress: return
+        device = self.device.currentText()
+        configurations = [(key, self.configured_path(key), device) for key in MODEL_KEYS]
+        if not any(path is not None for _, path, _ in configurations): return
+        def action():
+            return load_configured(self.pipeline, configurations, self.worker.progress.emit)
+        def completed(outcomes):
+            for key, outcome, detail in outcomes:
+                if outcome == 'failed':
+                    self._model_failures[key] = detail
+                else:
+                    self._model_failures.pop(key, None)
+                if outcome == 'loaded':
+                    if key == 'phase': self.recognition.clear_dense()
+                    if key in ('numeric', 'yolo'): self.recognition.clear_numeric()
+                    if key != 'numeric': self.invalidate_cells()
+                    else: self.show_diagnostics(); self.redraw()
+                self.log_event('error' if outcome == 'failed' else 'info', 'load all models',
+                               f'{key}: {outcome}' + (f' — {detail}' if detail else ''), self.next_job)
+            self.update_loaded()
+        self.start_worker(action, completed, guard_generation=False, operation='load all models')
+
+    def unload_all_models(self):
+        if self.worker is not None or self.capture_in_progress: return
+        had_models = any(getattr(self.pipeline, key) is not None for key in MODEL_KEYS)
+        for key in MODEL_KEYS:
+            if getattr(self.pipeline, key) is not None:
+                self.model_action(key, False)
+        if had_models:
+            self.recognition.replace(None)
+            self.rebuild_result_tree(); self.show_diagnostics(); self.redraw()
+            self.update_empty_states(); self.update_action_states()
     def update_loaded(self):
         def describe(label, key):
             path = getattr(self.pipeline, key + '_path')
             identity = getattr(self.pipeline, key + '_identity')
-            if path is None: return f'{label}: unloaded'
-            if identity is None: return f'{label}: {path}\nSHA-256: unavailable'
-            return (f'{label}: {path}\nLoad ID: {getattr(self.pipeline, key + "_id")}\n'
+            configured = self.configured_path(key)
+            failure = self._model_failures.get(key)
+            changed = path is not None and (configured != path or
+                (key in ('cell', 'numeric') and getattr(self.pipeline, key + '_requested_device', None) != self.device.currentText()))
+            status = ('Loading failed: ' + failure if failure else 'No checkpoint configured' if configured is None else
+                      'Configured, not loaded' if path is None else 'Configuration changed since loading' if changed else 'Configured checkpoint loaded')
+            if path is None: return f'{label}: {status}'
+            if identity is None: return f'{label}: {status}\nLoaded: {path}\nSHA-256: unavailable'
+            return (f'{label}: {status}\nLoaded: {path}\nLoad ID: {getattr(self.pipeline, key + "_id")}\n'
                     f'SHA-256: {identity.sha256 or identity.fingerprint_status}\n'
                     f'Architecture: {identity.architecture or "unavailable"}; parameters: {identity.parameters if identity.parameters is not None else "unavailable"}')
         cell = describe('Cell recognition', 'cell')
