@@ -1,0 +1,210 @@
+import pytest
+from PySide6.QtCore import QEventLoop, QSettings, QTimer
+from PySide6.QtWidgets import QApplication, QDialog
+
+from recognition_lab import ui
+from recognition_lab.preferences import DEFAULTS, PreferencesDialog
+
+
+@pytest.fixture
+def project(monkeypatch, tmp_path):
+    app = QApplication.instance() or QApplication([])
+    root = tmp_path / 'checkout'
+    root.mkdir()
+    monkeypatch.setattr(ui, 'ROOT', root)
+    yield root
+    app.processEvents()
+
+
+def set_settings(project, values):
+    folder = project / '.local'
+    folder.mkdir(exist_ok=True)
+    settings = QSettings(str(folder / 'settings.ini'), QSettings.Format.IniFormat)
+    for key, value in values.items():
+        settings.setValue(key, value)
+    settings.sync()
+
+
+def close(window):
+    window.close()
+    QApplication.processEvents()
+
+
+def test_preference_defaults_accept_cancel_and_restore(project, monkeypatch):
+    window = ui.MainWindow()
+    try:
+        assert DEFAULTS['auto_load_models'] is False
+        assert window.preferences['auto_load_models'] is False
+        calls = []
+        monkeypatch.setattr(window, 'load_all_models', lambda: calls.append(True))
+        def accept(dialog):
+            dialog.auto_load_models.setChecked(True)
+            dialog.accept()
+            return dialog.result()
+        monkeypatch.setattr(PreferencesDialog, 'exec', accept)
+        window.edit_preferences()
+        window.app_settings.sync()
+        assert window.preferences['auto_load_models'] is True
+        assert window.app_settings.value('preferences/auto_load_models', type=bool) is True
+        assert not calls
+        def cancel(dialog):
+            dialog.auto_load_models.setChecked(False)
+            dialog.reject()
+            return dialog.result()
+        monkeypatch.setattr(PreferencesDialog, 'exec', cancel)
+        window.edit_preferences()
+        assert window.preferences['auto_load_models'] is True
+        assert window.app_settings.value('preferences/auto_load_models', type=bool) is True
+        dialog = PreferencesDialog(window.preferences)
+        assert dialog.auto_load_models.isChecked()
+        dialog.restore_defaults()
+        assert dialog.values() == DEFAULTS
+        assert dialog.result() == QDialog.DialogCode.Rejected
+        restored = ui.MainWindow()
+        try:
+            assert restored.preferences['auto_load_models'] is True
+        finally:
+            close(restored)
+    finally:
+        close(window)
+
+
+def test_disabled_never_schedules_even_if_preference_changes(project, monkeypatch):
+    window = ui.MainWindow()
+    calls = []
+    monkeypatch.setattr(window, 'load_all_models', lambda: calls.append(True))
+    try:
+        window.preferences['auto_load_models'] = True
+        window.show(); QApplication.processEvents()
+        window.hide(); window.show(); QApplication.processEvents()
+        assert calls == []
+    finally:
+        close(window)
+
+
+def test_enabled_is_deferred_until_show_and_runs_once(project, monkeypatch):
+    set_settings(project, {'preferences/auto_load_models': True})
+    window = ui.MainWindow()
+    calls = []
+    monkeypatch.setattr(window, 'load_all_models', lambda: calls.append(window.isVisible()))
+    try:
+        QApplication.processEvents()
+        assert calls == []
+        window.show()
+        assert calls == []
+        QApplication.processEvents()
+        assert calls == [True]
+        window.hide(); window.show(); QApplication.processEvents()
+        assert calls == [True]
+    finally:
+        close(window)
+
+
+def test_no_configured_checkpoints_skips_startup_operation(project, monkeypatch):
+    values = {'preferences/auto_load_models': True}
+    values.update({f'models/{key}/path': '' for key in ('yolo', 'phase', 'cell', 'numeric')})
+    set_settings(project, values)
+    window = ui.MainWindow()
+    calls = []
+    monkeypatch.setattr(window, 'load_all_models', lambda: calls.append(True))
+    try:
+        window.show(); QApplication.processEvents()
+        assert calls == []
+    finally:
+        close(window)
+
+
+def test_restored_modified_profile_uses_working_configuration(project, monkeypatch):
+    first = ui.MainWindow()
+    try:
+        ident = first.model_profiles.create('Saved', first.model_configuration())
+        first.model_profiles.select(ident)
+        first.imgsz.setValue(640)
+        first.yolo_path.setText('models/working.pt')
+        first.app_settings.setValue('preferences/auto_load_models', True)
+        first.app_settings.sync()
+        saved = dict(first.model_profiles.profiles[ident]['config'])
+    finally:
+        close(first)
+    window = ui.MainWindow()
+    calls = []
+    monkeypatch.setattr(window, 'load_all_models', lambda: calls.append((window.model_configuration(), window.profile_is_modified())))
+    try:
+        window.show(); QApplication.processEvents()
+        assert len(calls) == 1
+        config, modified = calls[0]
+        assert config['imgsz'] == 640 and config['yolo/path'] == 'models/working.pt'
+        assert modified and window.model_profiles.selected == ident
+        assert window.model_profiles.profiles[ident]['config'] == saved
+        assert all(getattr(window.pipeline, key) is None for key in ('yolo', 'phase', 'cell', 'numeric'))
+    finally:
+        close(window)
+
+
+@pytest.mark.parametrize('blocked', ['worker', 'capture', 'closed'])
+def test_pending_startup_skips_busy_or_closed_window(project, monkeypatch, blocked):
+    set_settings(project, {'preferences/auto_load_models': True})
+    window = ui.MainWindow()
+    calls = []
+    monkeypatch.setattr(window, 'load_all_models', lambda: calls.append(True))
+    try:
+        window.show()
+        if blocked == 'worker': window.worker = object()
+        elif blocked == 'capture': window.capture_in_progress = True
+        else: window.close()
+        QApplication.processEvents()
+        assert not calls
+        window.worker = None
+        window.capture_in_progress = False
+        QApplication.processEvents()
+        assert not calls
+    finally:
+        window.worker = None; window.capture_in_progress = False
+        close(window)
+
+
+def test_manual_load_all_remains_available_when_disabled(project, monkeypatch):
+    window = ui.MainWindow()
+    calls = []
+    monkeypatch.setattr(window, 'start_worker', lambda fn, done, **kwargs: calls.append(kwargs))
+    try:
+        assert window.actions['load_all_models'].isEnabled()
+        window.actions['load_all_models'].trigger()
+        assert len(calls) == 1 and calls[0]['operation'] == 'load all models'
+    finally:
+        close(window)
+
+
+def test_startup_runs_existing_worker_and_isolates_failures(project, monkeypatch):
+    values = {'preferences/auto_load_models': True, 'models/yolo/path': 'ok.pt',
+              'models/phase/path': 'missing.pt', 'models/cell/path': '', 'models/numeric/path': ''}
+    set_settings(project, values)
+    (project / 'ok.pt').write_bytes(b'checkpoint')
+    window = ui.MainWindow()
+    loaded = []
+    def load_yolo(path):
+        loaded.append(path)
+        window.pipeline.yolo = object()
+        window.pipeline.yolo_path = project / 'ok.pt'
+        window.pipeline.yolo_id = 1
+    monkeypatch.setattr(window.pipeline, 'load_yolo', load_yolo)
+    try:
+        assert not loaded
+        window.show()
+        QApplication.processEvents()
+        assert window.worker is not None
+        loop = QEventLoop()
+        poll = QTimer()
+        poll.timeout.connect(lambda: loop.quit() if window.worker is None else None)
+        poll.start(10)
+        QTimer.singleShot(5000, loop.quit)
+        loop.exec()
+        poll.stop()
+        QApplication.processEvents()
+        assert loaded == [str(project / 'ok.pt')]
+        assert window.pipeline.yolo_id == 1 and window.pipeline.phase is None
+        assert 'phase' in window._model_failures
+        assert 'yolo: loaded' in window.session_log.text()
+        assert 'phase: failed' in window.session_log.text()
+    finally:
+        close(window)

@@ -154,6 +154,12 @@ class MainWindow(QMainWindow):
         settings_dir.mkdir(parents=True, exist_ok=True)
         self.app_settings = QSettings(str(settings_dir / 'settings.ini'), QSettings.Format.IniFormat)
         self.preferences = self.read_preferences()
+        self._startup_load_enabled = self.preferences['auto_load_models']
+        self._startup_load_scheduled = False
+        self._closing = False
+        self._startup_load_timer = QTimer(self)
+        self._startup_load_timer.setSingleShot(True)
+        self._startup_load_timer.timeout.connect(self.startup_load_models)
         self.system_style = QApplication.style().objectName()
         self.focus_state = None
         self.folder_open = False
@@ -1852,7 +1858,22 @@ class MainWindow(QMainWindow):
             p=pyautogui.position(); q=QCursor.pos()
             QMessageBox.information(self,'Coordinate diagnostics',f'PyAutoGUI: {p}\nQt logical desktop: {q.x()}, {q.y()}\nThese coordinate systems can differ, especially on secondary monitors.')
         except Exception as exc: QMessageBox.warning(self,'Mouse diagnostics',str(exc))
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._startup_load_scheduled:
+            self._startup_load_scheduled = True
+            if self._startup_load_enabled:
+                self._startup_load_timer.start(0)
+
+    def startup_load_models(self):
+        if self._closing or not self.isVisible() or self.worker is not None or self.capture_in_progress:
+            return
+        if any(self.configured_path(key) is not None for key in MODEL_KEYS):
+            self.load_all_models()
+
     def closeEvent(self, event):
+        self._closing = True
+        if hasattr(self, '_startup_load_timer'): self._startup_load_timer.stop()
         if self.capture_in_progress:
             QMessageBox.information(self, 'Capture', 'Wait for the current capture to finish before closing.'); event.ignore(); return
         if self.worker is not None:
