@@ -1,3 +1,4 @@
+import numpy as np
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -68,7 +69,7 @@ def test_selection_and_invalidation_preserve_other_inspector_sections(module_app
                   Detection('reset_button', .6, (4, 0, 6, 1))]
     provenance = DetectionProvenance('cpu', 'cpu', 'detector.pt', 11, 1280, .25)
     source = RecognitionResult(detections, detection_provenance=provenance)
-    image = Image.new('RGB', (6, 1))
+    image = np.array(Image.new('RGB', (6, 1)))
     session = recognition_session(image, source)
     state = session.selection
     crop = Image.new('RGB', (2, 1), (255, 0, 0))
@@ -128,7 +129,7 @@ def test_inspector_checks_numeric_freshness_after_geometry_updates(change, modul
     window, _ = make_window()
     session, pipeline = window.session, window.pipeline
     result = value(window, 0)
-    result.crop_image = session.frame.image.crop(result.crop.box)
+    result.crop_image = Image.fromarray(session.frame.image).crop(result.crop.box)
     result.inference.input_image = result.crop_image
     result.inference.frame_logits = torch.zeros(10, NUM_CLASSES)
     result.inference.frame_path = (0,) * 10
@@ -171,7 +172,7 @@ def test_inspector_controller_properties_copy_and_empty_state(module_app, monkey
     from recognition_lab.inspection.inspector import property_report
 
     tabs = QTabWidget()
-    session = recognition_session(object(), RecognitionResult([Detection('grid', .875, (1, 2, 4, 5))]))
+    session = recognition_session(np.zeros((20, 32, 3), dtype=np.uint8), RecognitionResult([Detection('grid', .875, (1, 2, 4, 5))]))
     pipeline = Pipeline()
     inspector = InspectorController(tabs, session, pipeline)
     inspector.refresh()

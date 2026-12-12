@@ -1,3 +1,4 @@
+import numpy as np
 """Offscreen painting and synchronized performance selection."""
 from PIL import Image
 import pytest
@@ -105,7 +106,7 @@ def test_timeline_jobs_zoom_filter_paint_and_tree_selection(app):
 def test_timeline_in_dock_selects_performance_without_touching_recognition(app, isolate_window_project_root):
     window = MainWindow()
     try:
-        window.set_frame(Frame(Image.new('RGB', (32, 20)), None, 'test'))
+        window.set_frame(Frame(np.array(Image.new('RGB', (32, 20))), None, 'test'))
         prediction = board()
         result = grids_result(prediction)
         result.execution_trace = trace('run', 'Run All')
@@ -132,7 +133,7 @@ def test_timeline_in_dock_selects_performance_without_touching_recognition(app, 
         window.explorer_tabs.setCurrentIndex(0)
         assert window.inspector_tabs.currentWidget() is previous
         assert (state.selected, state.selected_cell) == (selected, cell)
-        window.set_frame(Frame(Image.new('RGB', (20, 20)), None, 'new'))
+        window.set_frame(Frame(np.array(Image.new('RGB', (20, 20))), None, 'new'))
         assert timeline.active_trace_id is None and timeline.selected_identity is None
     finally:
         window.close(); app.processEvents()

@@ -1,3 +1,4 @@
+import numpy as np
 from itertools import count
 from types import SimpleNamespace
 
@@ -33,7 +34,7 @@ def test_complete_run_has_operation_scoped_stage_and_numeric_timings(clock):
         value.execution_device = 'cpu'
         return value
     pipeline.recognize_numeric = numeric
-    image = Image.new('RGB', (200, 100))
+    image = np.array(Image.new('RGB', (200, 100)))
     outcome = pipeline.run_all(image, Settings(), pipeline.model_ids(), 4)
     result, run = outcome.result, outcome.result.run_performance
     assert run.detection.duration_ms == 1 and run.geometry.duration_ms == 1 and run.cell.duration_ms == 1
@@ -93,7 +94,7 @@ def test_partial_failures_keep_wall_time_and_report_error(clock):
     report = performance_report(outcome.result)
     assert 'Geometry status: failed' in report and 'Successful: 2' in report and 'Failed: 1' in report
     assert 'Failure: ValueError: invalid crop' in report
-    image = object()
+    image = np.zeros((20, 32, 3), dtype=np.uint8)
     # Verify publication summary with the frame used by the worker.
     outcome = pipeline.run_all(image, Settings(), pipeline.model_ids(), 4)
     controller, _, _ = publication_controller(image, pipeline)
@@ -105,11 +106,11 @@ def test_cell_failure_timing_and_stale_completion(clock):
     pipeline, _, _, _ = setup_pipeline([True])
     def fail(*args): raise RuntimeError('cell problem')
     pipeline.recognize_cells = fail
-    image = object(); ids = pipeline.model_ids()
+    image = np.zeros((20, 32, 3), dtype=np.uint8); ids = pipeline.model_ids()
     outcome = pipeline.run_all(image, Settings(), ids)
     assert outcome.result.run_performance.cell.status == 'failed'
     assert outcome.result.run_performance.cell.duration_ms == 1
     controller, _, _ = publication_controller(image, pipeline)
-    controller.session.frame.image = object()
+    controller.session.frame.image = np.zeros((20, 32, 3), dtype=np.uint8)
     controller.publish_complete(outcome, image, ids)
     assert controller.session.selection.snapshot is None

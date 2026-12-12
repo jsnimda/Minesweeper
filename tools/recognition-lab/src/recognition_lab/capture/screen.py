@@ -1,10 +1,29 @@
 """Capture on the Qt thread; mappings are explicit and monitor-specific."""
 import sys
 from time import perf_counter
-from PIL import Image
+import numpy as np
 from PySide6.QtGui import QGuiApplication, QImage
 from ..recognition.results import DesktopMapping, validate_region
 from .frame import Frame
+
+
+def _qt_rgb(qimage):
+    """Copy Qt RGBA pixels into owned RGB storage, including padded rows."""
+    height, width = qimage.height(), qimage.width()
+    rows = np.frombuffer(qimage.constBits(), dtype=np.uint8).reshape(height, qimage.bytesPerLine())
+    image = np.empty((height, width, 3), dtype=np.uint8)
+    for channel in range(3):
+        image[:, :, channel] = rows[:, channel:width * 4:4]
+    return image
+
+
+def _mss_rgb(shot):
+    """Copy native MSS BGRA pixels into owned RGB storage."""
+    bgra = np.asarray(shot)
+    image = np.empty((bgra.shape[0], bgra.shape[1], 3), dtype=np.uint8)
+    for channel in range(3):
+        image[:, :, channel] = bgra[:, :, 2 - channel]
+    return image
 
 
 def monitors(backend):
@@ -26,9 +45,8 @@ def capture_frame(backend, monitor, region=None, high_resolution=True):
         if pixmap.isNull():
             raise RuntimeError('Qt capture failed; check screen recording permission')
         qimage = pixmap.toImage().convertToFormat(QImage.Format.Format_RGBA8888)
-        raw = bytes(qimage.constBits())
-        image = Image.frombytes('RGBA', (qimage.width(), qimage.height()), raw, 'raw', 'RGBA', qimage.bytesPerLine()).convert('RGB')
-        mapping = DesktopMapping(geo.x()+x, geo.y()+y, w, h, image.width, image.height)
+        image = _qt_rgb(qimage)
+        mapping = DesktopMapping(geo.x()+x, geo.y()+y, w, h, image.shape[1], image.shape[0])
         identity = screen.name()
         dpr = screen.devicePixelRatio()
     else:
@@ -41,9 +59,9 @@ def capture_frame(backend, monitor, region=None, high_resolution=True):
         rect = {'left': monitor['left']+x, 'top': monitor['top']+y, 'width': w, 'height': h}
         with mss.MSS() as capture:
             shot = capture.grab(rect)
-            image = Image.frombytes('RGB', shot.size, shot.rgb)
+            image = _mss_rgb(shot)
         matches = [s for s in QGuiApplication.screens() if (s.geometry().x(), s.geometry().y(), s.geometry().width(), s.geometry().height()) == (monitor['left'], monitor['top'], monitor['width'], monitor['height'])]
-        mapping = DesktopMapping(rect['left'], rect['top'], w, h, image.width, image.height) if len(matches) == 1 else None
+        mapping = DesktopMapping(rect['left'], rect['top'], w, h, image.shape[1], image.shape[0]) if len(matches) == 1 else None
         identity = str(monitor)
         dpr = matches[0].devicePixelRatio() if len(matches) == 1 else None
     if w <= 0 or h <= 0:
@@ -51,4 +69,4 @@ def capture_frame(backend, monitor, region=None, high_resolution=True):
     duration = (perf_counter()-t)*1000
     origin = (mapping.origin_x, mapping.origin_y) if mapping else 'unknown'
     return Frame(image, mapping,
-                 f'{backend} | {identity}\nDesktop origin: {origin}; region offset: {x}, {y}; logical size: {w}×{h}\nPixels: {image.width}×{image.height}; DPR: {dpr}; scale: {image.width/w:.3f} × {image.height/h:.3f}\nCapture: {duration:.1f} ms; desktop mapping: {"available" if mapping else "unavailable (monitor mismatch)"}')
+                 f'{backend} | {identity}\nDesktop origin: {origin}; region offset: {x}, {y}; logical size: {w}×{h}\nPixels: {image.shape[1]}×{image.shape[0]}; DPR: {dpr}; scale: {image.shape[1]/w:.3f} × {image.shape[0]/h:.3f}\nCapture: {duration:.1f} ms; desktop mapping: {"available" if mapping else "unavailable (monitor mismatch)"}')

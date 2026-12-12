@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 from types import SimpleNamespace
 
@@ -110,7 +111,7 @@ def test_window_synchronizes_hits_navigation_and_replacement(monkeypatch):
     app = QApplication.instance() or QApplication([])
     window = MainWindow()
     try:
-        frame = Frame(Image.new('RGB', (80, 80)), None, 'test')
+        frame = Frame(np.array(Image.new('RGB', (80, 80))), None, 'test')
         window.set_frame(frame)
         result = RecognitionResult([Detection('grid', .99, (0, 0, 30, 30)), Detection('timer', .86, (2, 3, 9, 8))])
         window.recognition_controller.accept_result(result)

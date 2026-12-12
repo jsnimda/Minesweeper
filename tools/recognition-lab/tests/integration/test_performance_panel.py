@@ -1,3 +1,4 @@
+import numpy as np
 """Real offscreen Qt integration for the new explorer and inspector."""
 from PIL import Image
 import pytest
@@ -54,7 +55,7 @@ def test_tree_details_and_refresh_preserve_expansion_and_selection(app):
 def test_explorer_tabs_and_inspector_do_not_change_recognition_selection(app, isolate_window_project_root):
     window = MainWindow()
     try:
-        window.set_frame(Frame(Image.new('RGB', (32, 20)), None, 'test'))
+        window.set_frame(Frame(np.array(Image.new('RGB', (32, 20))), None, 'test'))
         a, b = board(), board(offset=12)
         result = grids_result(a, b)
         window.pipeline.yolo, window.pipeline.yolo_id = object(), 1
@@ -83,7 +84,7 @@ def test_explorer_tabs_and_inspector_do_not_change_recognition_selection(app, is
         window.explorer_tabs.setCurrentIndex(0)
         assert window.inspector_tabs.currentWidget() is recognition_inspector
         assert state.selected == selected and state.selected_cell == cell
-        window.set_frame(Frame(Image.new('RGB', (20, 20)), None, 'new'))
+        window.set_frame(Frame(np.array(Image.new('RGB', (20, 20))), None, 'new'))
         assert panel.tree.topLevelItemCount() == 0 and panel.selected_key is None
     finally:
         window.close()

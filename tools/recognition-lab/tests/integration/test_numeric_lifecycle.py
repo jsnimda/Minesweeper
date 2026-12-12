@@ -73,7 +73,7 @@ def test_stale_numeric_completion(change):
     elif change == 'selection_return':
         window.session.selection.select(window.session.selection.snapshot.detection_id(1))
         window.session.selection.select(window.session.selection.snapshot.detection_id(0))
-    elif change == 'frame': window.session.frame.image = Image.new('RGB', (40, 20))
+    elif change == 'frame': window.session.frame.image = window.session.frame.image.copy()
     elif change == 'result': window.session.selection.replace(RecognitionResult())
     elif change == 'numeric_model': window.pipeline.numeric_id += 1
     elif change == 'detection_model': window.pipeline.yolo_id += 1

@@ -1,4 +1,7 @@
 """Image content, labels and navigation for each viewer coordinate space."""
+from PIL import Image
+import numpy as np
+
 from ..inspection.cell_inspection import hit_recognition
 from ..inspection.dense_inspection import (CHANNEL_MODES, OVERVIEW_MODE, PHASE_LEGEND, PREDICTION_MODES,
                                            PROBABILITY_LEGEND, channel_image, overview_size, prediction_overview)
@@ -30,6 +33,8 @@ class ViewerContent:
 
     def _set_image(self, kind, key, image):
         canvas = self.canvas
+        if isinstance(image, np.ndarray):
+            image = Image.fromarray(image)
         if self.kind is not None and canvas.image_size is not None:
             size = (canvas.width(), canvas.height())
             self._view_states[self.kind] = (canvas.image_size, canvas.transform, canvas.mode, size, canvas.tracked_dpr)
@@ -72,7 +77,7 @@ class ViewerContent:
             image = frame.image if source and frame is not None else (board_image if board_mode else None)
             kind = 'source' if source else 'board'
             key = (kind, id(frame) if source else id(board_result))
-            dimensions = image.size if image is not None else None
+            dimensions = (frame.size if source and frame is not None else image.size if image is not None else None)
         else:
             kind = 'mask' if mode == 'Known mask' else 'observation'
             snapshot = selection.snapshot
@@ -86,7 +91,7 @@ class ViewerContent:
         if frame is not None:
             space = 'Screenshot' if source else 'Board' if board_mode else 'Montage' if kind == 'prediction_overview' else 'Model input'
             self.image_status.setText(f'{space}: {dimensions[0]} × {dimensions[1]}' if dimensions else f'{space}: —')
-            self.image_status.setToolTip(f'Source image: {frame.image.width} × {frame.image.height}')
+            self.image_status.setToolTip(f'Source image: {frame.size[0]} × {frame.size[1]}')
         if key != self._view_key:
             self._set_image(kind, key, image)
         self._update_labels(mode, kind, board_result, dense, tile)

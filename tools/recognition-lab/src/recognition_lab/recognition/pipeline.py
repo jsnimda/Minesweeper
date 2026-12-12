@@ -6,6 +6,7 @@ from time import perf_counter, perf_counter_ns
 import traceback
 import math
 import numpy as np
+from PIL import Image
 from grid_geometry.recognition.inference_policy import FULL_TILES
 from .results import (CellRecognition, CompleteRecognition, Crop, Detection, GeometryResult, RecognitionResult,
                       NumericRecognition, NumericAttemptPerformance, RunPerformance, StagePerformance)
@@ -21,12 +22,14 @@ _PIPELINE_POLICY = object()
 
 def _rgb_image(image):
     """Reuse RGB images; convert other modes with Pillow's normal semantics."""
+    if isinstance(image, np.ndarray):
+        return Image.fromarray(image)
     return image if image.mode == 'RGB' else image.convert('RGB')
 
 
 def _native_rgb_array(image):
     """Materialize the native RGB pixels without a redundant Pillow image copy."""
-    return np.asarray(_rgb_image(image))
+    return image if isinstance(image, np.ndarray) else np.asarray(_rgb_image(image))
 
 
 def _attach_upstream(result, trace):
@@ -107,11 +110,13 @@ class Pipeline:
         if len(box) != 4 or not all(math.isfinite(v) for v in box) or box[0] >= box[2] or box[1] >= box[3]:
             raise ValueError('Invalid detection box')
         raw = (math.floor(box[0]), math.floor(box[1]), math.ceil(box[2]), math.ceil(box[3]))
-        bounds = (max(0, raw[0]), max(0, raw[1]), min(image.width, raw[2]), min(image.height, raw[3]))
+        width, height = (image.shape[1], image.shape[0]) if isinstance(image, np.ndarray) else image.size
+        bounds = (max(0, raw[0]), max(0, raw[1]), min(width, raw[2]), min(height, raw[3]))
         if bounds[0] >= bounds[2] or bounds[1] >= bounds[3]:
             raise ValueError('Empty detection crop')
         with trace_scope("Numeric crop extraction"):
-            crop = _rgb_image(image.crop(bounds))
+            crop = (Image.fromarray(image[bounds[1]:bounds[3], bounds[0]:bounds[2]])
+                    if isinstance(image, np.ndarray) else _rgb_image(image.crop(bounds)))
         started = perf_counter()
         with trace_scope("Numeric inference API"):
             inference = recognize_numeric(self.numeric, crop, trace=trace_scope)
@@ -250,7 +255,7 @@ class Pipeline:
             StagePerformance(geometry_status, geometry_ms),
             StagePerformance('failed' if numeric_errors else ('completed' if numeric_id is not None else 'skipped (no model)'), numeric_ms),
             StagePerformance(status if status in ('completed', 'failed') else f'skipped ({status})', cell_ms),
-            eligible, tuple(attempts), getattr(image, 'size', None), (*model_ids, numeric_id), paths,
+            eligible, tuple(attempts), ((image.shape[1], image.shape[0]) if isinstance(image, np.ndarray) else getattr(image, 'size', None)), (*model_ids, numeric_id), paths,
             tuple(getattr(identity, 'sha256', None) for identity in identities),
             int(valid.size) if valid is not None else None, int(valid.sum()) if valid is not None else None,
             getattr(cell, 'execution_device', None), cell_input_size)
@@ -287,8 +292,7 @@ class Pipeline:
         elif session is not None:
             raise ValueError('A targeted session requires selected cells.')
         start = perf_counter()
-        with trace_scope("Native RGB conversion"):
-            rgb = _native_rgb_array(image)
+        rgb = _native_rgb_array(image)
         execution_device = str(next(self.cell.model.parameters()).device)
         if cells is None:
             session = IncrementalBoardSession(self.cell)
@@ -352,8 +356,10 @@ class Pipeline:
                                          checkpoint_sha256=self.yolo_identity.sha256 if self.yolo_identity else None,
                                          fingerprint_status=self.yolo_identity.fingerprint_status if self.yolo_identity else 'unavailable')
         start = perf_counter()
+        with trace_scope("RGB to Pillow for detection"):
+            source = _rgb_image(image)
         with trace_scope("YOLO predict (opaque API)", inputs=1, device=device):
-            result = self.yolo.predict(source=image, imgsz=settings.imgsz, conf=settings.confidence,
+            result = self.yolo.predict(source=source, imgsz=settings.imgsz, conf=settings.confidence,
                                        device=device, verbose=False)[0]
         with trace_scope("Detection output materialization", device=device):
             detections = [Detection(result.names[int(c)], float(p), tuple(map(float, b)))
@@ -395,7 +401,8 @@ class Pipeline:
         model = self.phase.to(device).eval()
         output = self._geometry_output(result, settings, device)
         started = perf_counter()
-        source = _rgb_image(image)
+        with trace_scope("RGB to Pillow for geometry"):
+            source = _rgb_image(image)
         for index, detection in enumerate(result.detections):
             if detection.name != "grid":
                 continue

@@ -1,3 +1,4 @@
+import numpy as np
 """Numeric selections and pending worker delivery without constructing a window."""
 from types import SimpleNamespace
 
@@ -13,7 +14,7 @@ def make_window():
     pipeline = Pipeline()
     pipeline.yolo, pipeline.yolo_id = object(), 11
     pipeline.numeric, pipeline.numeric_id = object(), 22
-    image = Image.new('RGB', (40, 20))
+    image = np.array(Image.new('RGB', (40, 20)))
     provenance = DetectionProvenance('cpu', 'cpu', 'detector.pt', 11, 1280, .25)
     result = RecognitionResult([Detection('timer', .8, (0, 0, 10, 10)),
                                 Detection('mine_counter', .9, (10, 0, 20, 10)),

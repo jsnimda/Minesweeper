@@ -49,7 +49,7 @@ def test_run_all_captures_policy_and_draws_only_planned_tiles(app, isolate_windo
     pixels = np.zeros((1200, 1200, 3), dtype=np.uint8)
     pixels[:, :, 0] = np.arange(1200) // 4
     pixels[:, :, 1] = np.arange(1200)[:, None] // 4
-    window.set_frame(Frame(Image.fromarray(pixels), None, 'controlled'))
+    window.set_frame(Frame(np.array(Image.fromarray(pixels)), None, 'controlled'))
     pipeline = window.pipeline
     pipeline.yolo, pipeline.yolo_id = object(), 1
     pipeline.phase, pipeline.phase_id = TargetModel(), 2

@@ -1,3 +1,4 @@
+import numpy as np
 import hashlib
 import sys
 from types import SimpleNamespace
@@ -51,7 +52,7 @@ def test_replacement_failure_and_completed_provenance_keep_identity(monkeypatch,
     monkeypatch.setattr('recognition_lab.recognition.pipeline.device_for', lambda device: 'cpu')
     pipeline = Pipeline(); pipeline.load_yolo(path)
     old_model, old_identity, old_id = pipeline.yolo, pipeline.yolo_identity, pipeline.yolo_id
-    result = pipeline.detect(None, Settings())
+    result = pipeline.detect(np.zeros((10, 10, 3), dtype=np.uint8), Settings())
     path.write_bytes(b'second')
     names[0] = 'wrong'
     with pytest.raises(ValueError): pipeline.load_yolo(path)

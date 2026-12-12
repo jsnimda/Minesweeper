@@ -1,3 +1,4 @@
+import numpy as np
 from tests.support.models import lifecycle_for_test_window
 from tests.support.recognition import recognition_controller, recognition_session
 """Cell checkpoint loading without training artifacts or inference."""
@@ -146,7 +147,7 @@ def test_model_control_uses_captured_device_and_preserves_result(tmp_path):
     window = SimpleNamespace(pipeline=pipeline,
                              model_controls=SimpleNamespace(checkpoint_field=lambda key: text(str(path)),
                                                             device=SimpleNamespace(currentText=lambda: 'cpu')),
-                             session=recognition_session(object(), result),
+                             session=recognition_session(np.zeros((20, 32, 3), dtype=np.uint8), result),
                              operations=SimpleNamespace(active=False, current_job=1, start_with_progress=start),
                              update_loaded=lambda: events.append('updated'), log_event=lambda *args: events.append(args))
     window.recognition_controller = recognition_controller(window.session, pipeline, window.operations)

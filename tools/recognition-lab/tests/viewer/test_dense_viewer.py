@@ -1,3 +1,5 @@
+import numpy as np
+from recognition_lab.capture.frame import Frame
 """Viewer and worker integration without loading checkpoints or starting a thread."""
 from types import SimpleNamespace
 
@@ -49,7 +51,7 @@ def test_dense_view_modes_and_pixel_inspection():
     state, pipeline, groups, _, _ = fixture()
     state.dense_prediction = predict_dense(pipeline, DenseRequest.capture(state, pipeline))
     canvas = Canvas()
-    session = SimpleNamespace(selection=state, frame=SimpleNamespace(image=Image.new('RGB', (200, 200))))
+    session = SimpleNamespace(selection=state, frame=Frame(np.array(Image.new('RGB', (200, 200))), None, 'test'))
     content = ViewerContent(session, canvas, Choice(OVERVIEW_MODE), Label(), Label(), Label(), Label())
     update = content.update
     update()

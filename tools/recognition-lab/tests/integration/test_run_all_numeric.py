@@ -1,3 +1,4 @@
+import numpy as np
 from types import SimpleNamespace
 
 import pytest
@@ -58,7 +59,7 @@ def test_geometry_and_numeric_failures_are_isolated():
         if index == 2: raise ValueError('invalid crop')
         return original(image, result, index)
     pipeline.recognize_numeric = recognize
-    image = object()
+    image = np.zeros((20, 32, 3), dtype=np.uint8)
     outcome = pipeline.run_all(image, Settings(), pipeline.model_ids(), 4)
     assert outcome.geometry_error == 'RuntimeError: geometry failed'
     assert outcome.cell_status == 'no_geometry'
@@ -73,7 +74,7 @@ def test_geometry_and_numeric_failures_are_isolated():
 
 def test_numeric_model_change_rejects_completion():
     pipeline, _ = configure()
-    image = object()
+    image = np.zeros((20, 32, 3), dtype=np.uint8)
     outcome = pipeline.run_all(image, Settings(), pipeline.model_ids(), 4)
     controller, _, _ = publication_controller(image, pipeline)
     pipeline.numeric_id = 5
@@ -102,7 +103,7 @@ def test_crop_pixels_match_previous_conversion(mode, monkeypatch):
 
 def test_selection_changes_do_not_redirect_results():
     pipeline, _ = configure(phase=False, cell=False)
-    image = object()
+    image = np.zeros((20, 32, 3), dtype=np.uint8)
     outcome = pipeline.run_all(image, Settings(), pipeline.model_ids(), 4)
     controller, _, _ = publication_controller(image, pipeline)
     controller.session.selection.replace(RecognitionResult([Detection('timer', 1, (0, 0, 1, 1))]))

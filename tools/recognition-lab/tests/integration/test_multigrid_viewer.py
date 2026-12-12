@@ -1,3 +1,4 @@
+import numpy as np
 """Offscreen interaction with real tree, inspector, canvas, and worker delivery."""
 from types import SimpleNamespace
 
@@ -20,7 +21,7 @@ def window(app, isolate_window_project_root):
     window = MainWindow()
     try:
         window.model_controls.device.setCurrentText('cpu')
-        window.set_frame(Frame(Image.new('RGB', (32, 20)), None, 'test'))
+        window.set_frame(Frame(np.array(Image.new('RGB', (32, 20))), None, 'test'))
         window.pipeline.yolo, window.pipeline.yolo_id = object(), 1
         window.pipeline.phase, window.pipeline.phase_id = object(), 2
         window.pipeline.cell, window.pipeline.cell_id = object(), 3
@@ -166,7 +167,7 @@ def test_two_grid_interaction_and_worker_delivery(app, window):
         publish(state, recognition(window.session.frame.image, result, grid, prediction, model_id=4))
     window.content_mode.setCurrentText('Source image')
     assert window.cell_overlay.isEnabled()
-    window.set_frame(Frame(Image.new('RGB', (32, 20)), None, 'next'))
+    window.set_frame(Frame(np.array(Image.new('RGB', (32, 20))), None, 'next'))
     assert not window.cell_overlay.isEnabled() and not state.cell_results()
     assert 'Recognition cell' not in inspect(window, 3, 5)
 
@@ -245,7 +246,7 @@ def test_refresh_selection_gestures_and_independent_inspection(window):
     assert window.refresh_selection_label.text() == '0 selected'
     action.trigger()
     click(window, 3, 2)
-    window.set_frame(Frame(Image.new('RGB', (32, 20)), None, 'next'))
+    window.set_frame(Frame(np.array(Image.new('RGB', (32, 20))), None, 'next'))
     assert not action.isChecked() and not action.isEnabled() and state.refresh_cells == ()
 
 

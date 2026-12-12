@@ -1,6 +1,7 @@
 import sys
 from pathlib import Path
 from PIL import Image
+import numpy as np
 from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QTimer, Slot
 from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPalette
 from PySide6.QtWidgets import (
@@ -604,7 +605,7 @@ class MainWindow(QMainWindow):
             return None
         layers = {key: widget.isChecked() for key, widget in self.overlay_layer_widgets.items()}
         labels = current_numeric_labels(self.session.selection, frame.image, self.pipeline)
-        return OverlayState(frame.mapping, self.session.result, layers, labels, frame.image.size, self.opacity.value())
+        return OverlayState(frame.mapping, self.session.result, layers, labels, frame.size, self.opacity.value())
 
     def stroke_mode_changed(self, *args):
         screen = self.stroke_mode.currentData() == 'screen'
@@ -637,7 +638,7 @@ class MainWindow(QMainWindow):
         if self.viewer_content.kind == 'source':
             image = self.session.frame.image if self.session.frame is not None else None
             numeric_labels = current_numeric_labels(selection, image, self.pipeline)
-            image_size = image.size if image is not None else None
+            image_size = self.session.frame.size if image is not None else None
             boundary_overlay = self.diagnostics_panel.boundary_overlay(selection.snapshot, selection.selected)
             def visualize(canvas, magnification, dpr):
                 if cell_results:
@@ -716,7 +717,7 @@ class MainWindow(QMainWindow):
         if path: self.load_image(path)
     def load_image(self, path):
         try:
-            with Image.open(path) as image: self.set_frame(Frame(image.convert('RGB'), None, f'File: {path}\nDesktop mapping unavailable'))
+            with Image.open(path) as image: self.set_frame(Frame(np.array(image.convert('RGB'), dtype=np.uint8), None, f'File: {path}\nDesktop mapping unavailable'))
         except Exception as exc:
             self.log_event('error', 'image loading', f'{path}: {type(exc).__name__}: {exc}')
             QMessageBox.warning(self, 'Image error', str(exc))
@@ -736,7 +737,7 @@ class MainWindow(QMainWindow):
     def save_image(self):
         if self.session.frame:
             path, _ = QFileDialog.getSaveFileName(self, 'Save original image', '', 'PNG (*.png)')
-            if path: self.session.frame.image.save(path)
+            if path: Image.fromarray(self.session.frame.image).save(path)
     def capture(self, region, *, continuation=False):
         if self.capture_in_progress: return
         if continuation and (self.operations.active or not self.session.can_continue_frame()):

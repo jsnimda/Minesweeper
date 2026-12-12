@@ -18,7 +18,7 @@ from tests.support.recognition import recognition_controller, recognition_sessio
 
 
 def test_refresh_selection_is_not_inspector_selection_and_is_grid_scoped():
-    image, pipeline = object(), cell_pipeline()
+    image, pipeline = np.zeros((20, 32, 3), dtype=np.uint8), cell_pipeline()
     predictions = board(), board(offset=10)
     result = grids_result(*predictions)
     session = recognition_session(image, result)
@@ -49,7 +49,7 @@ def test_refresh_selection_is_not_inspector_selection_and_is_grid_scoped():
 
 
 def setup():
-    image = Image.new('RGB', (32, 20))
+    image = np.array(Image.new('RGB', (32, 20)))
     pipeline = cell_pipeline()
     spec = ModelSpec(architecture=ADAPTIVE_SURFACE_FILM_ARCHITECTURE)
     torch.manual_seed(0)
@@ -79,7 +79,7 @@ def test_bucketed_operation_reports_physical_forward_and_retains_logical_counts(
     controller, pipeline, state, result, pending, _ = setup()
     controller.run_cells()
     original = complete(pending)
-    original.source_image.putpixel((6, 2), (255, 255, 255))
+    original.source_image[2, 6] = (255, 255, 255)
     pipeline.cell_batch_policy = EncoderBatchPolicy(buckets=(4,))
     assert state.cell_result is original
     state.select_refresh_cell(0, 1)
@@ -196,7 +196,7 @@ def test_per_grid_sessions_and_obsolete_completion():
     state.select(a)
     state.select_refresh_cell(0, 2)
     controller.run_incremental_cells()
-    controller.session.replace_frame(Frame(Image.new('RGB', (32, 20)), None, 'new'))
+    controller.session.replace_frame(Frame(np.array(Image.new('RGB', (32, 20))), None, 'new'))
     complete(pending)
     assert state.refresh_cells == () and not state.cell_results()
     assert 'Obsolete' in logs[-1][2]
@@ -224,7 +224,7 @@ def test_continue_frame_retains_only_selected_session_and_updates_new_image():
     state.numeric_results[2] = object()
     state.numeric_status = 'completed'
     state.dense_prediction = object()
-    frame = Frame(Image.new('RGB', (32, 20), 'white'), None, 'continued')
+    frame = Frame(np.array(Image.new('RGB', (32, 20), 'white')), None, 'continued')
     generation = controller.session.generation
     controller.session.continue_frame(frame)
     carried = state.cell_result
@@ -252,12 +252,12 @@ def test_continue_rejections_preserve_state():
     generation = session.generation
     snapshot = state.snapshot
     with pytest.raises(ValueError, match='initialized'):
-        session.continue_frame(Frame(Image.new('RGB', (32, 20)), None, 'missing'))
+        session.continue_frame(Frame(np.array(Image.new('RGB', (32, 20))), None, 'missing'))
     assert (session.frame, session.generation, state.snapshot) == (frame, generation, snapshot)
     controller.run_cells()
     previous = complete(pending)
     with pytest.raises(ValueError, match='dimensions'):
-        session.continue_frame(Frame(Image.new('RGB', (33, 20)), None, 'wrong'))
+        session.continue_frame(Frame(np.array(Image.new('RGB', (33, 20))), None, 'wrong'))
     assert (session.frame, session.generation, state.snapshot, state.cell_result) == (frame, generation, snapshot, previous)
 
 
@@ -268,7 +268,7 @@ def test_continuation_rejects_obsolete_worker_delivery():
     state.select(state.snapshot.geometry_id(1))
     controller.run_cells()
     state.select(state.snapshot.geometry_id(0))
-    controller.session.continue_frame(Frame(Image.new('RGB', (32, 20)), None, 'new'))
+    controller.session.continue_frame(Frame(np.array(Image.new('RGB', (32, 20))), None, 'new'))
     carried = state.cell_result
     complete(pending)
     assert state.cell_result is carried and carried.incremental_session is first.incremental_session
@@ -279,7 +279,7 @@ def test_carried_status_distinguishes_partial_and_full_recognition():
     controller, _, state, _, pending, _ = setup()
     controller.run_cells()
     complete(pending)
-    controller.session.continue_frame(Frame(Image.new('RGB', (32, 20), 'white'), None, 'continued'))
+    controller.session.continue_frame(Frame(np.array(Image.new('RGB', (32, 20), 'white')), None, 'continued'))
     assert 'Carried forward' in state.cell_status
     state.select_refresh_cell(0, 0)
     controller.run_incremental_cells()

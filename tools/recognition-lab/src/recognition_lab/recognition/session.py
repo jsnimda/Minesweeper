@@ -55,7 +55,7 @@ class RecognitionSession:
         previous = selection.cell_result
         if not self.can_continue_frame():
             raise ValueError('Select a grid with an initialized cell recognition session')
-        if frame.image.size != self._frame.image.size:
+        if frame.size != self._frame.size:
             raise ValueError('Continuation requires identical screenshot dimensions')
         selected_cell = selection.selected_cell
         refresh_cells = selection.refresh_cells

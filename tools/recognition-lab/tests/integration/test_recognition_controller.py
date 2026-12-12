@@ -1,3 +1,4 @@
+import numpy as np
 from types import SimpleNamespace
 
 import pytest
@@ -34,7 +35,7 @@ def test_prerequisite_order_and_direct_request_guards():
     assert missing['geometry'] == ['an image', 'the current operation to finish', 'detected grids',
                                    'the PhaseGridUNet model', 'Initial search padding must be an integer from 0 to 2000 pixels']
     controller.run('all')
-    session.replace_frame(Frame(Image.new('RGB', (10, 10)), None, 'test'))
+    session.replace_frame(Frame(np.array(Image.new('RGB', (10, 10))), None, 'test'))
     controller.run('geometry')
     pipeline.phase = object()
     controller.run('all')
@@ -57,7 +58,7 @@ def test_prerequisite_order_and_direct_request_guards():
 @pytest.mark.parametrize('mode', ['yolo', 'geometry', 'all'])
 def test_worker_captures_inputs_and_publishes_on_gui_thread(mode):
     app = QApplication.instance() or QApplication([])
-    image = Image.new('RGB', (40, 20))
+    image = np.array(Image.new('RGB', (40, 20)))
     provenance = DetectionProvenance('cpu', 'cpu', 'yolo.pt', 1, 1280, .25)
     previous = RecognitionResult([Detection('grid', .9, (1, 2, 12, 16))],
                                  timings={'YOLO wall ms': 3, 'job wall ms': 14},
@@ -114,8 +115,8 @@ def test_window_replaces_frame_during_recognition_and_model_work():
     window = MainWindow()
     try:
         window.model_controls.device.setCurrentText('cpu')
-        first = Frame(Image.new('RGB', (32, 24)), None, 'first')
-        second = Frame(Image.new('RGB', (40, 20)), None, 'second')
+        first = Frame(np.array(Image.new('RGB', (32, 24))), None, 'first')
+        second = Frame(np.array(Image.new('RGB', (40, 20))), None, 'second')
         window.set_frame(first)
         window.pipeline.yolo = object()
         window.pipeline.detect = lambda *args: RecognitionResult()
@@ -149,7 +150,7 @@ def test_complete_rejects_mismatched_identities_before_replacement(mismatch):
     from tests.integration.test_run_all_numeric import configure
 
     pipeline, _ = configure()
-    image = object()
+    image = np.zeros((20, 32, 3), dtype=np.uint8)
     outcome = pipeline.run_all(image, Settings(), pipeline.model_ids(), 4)
     previous = RecognitionResult()
     session = recognition_session(image, previous)
@@ -195,7 +196,7 @@ def test_partial_publication_order_and_status_only_refresh():
     from tests.integration.test_run_all_numeric import configure
 
     pipeline, _ = configure()
-    image = object()
+    image = np.zeros((20, 32, 3), dtype=np.uint8)
     outcome = pipeline.run_all(image, Settings(), pipeline.model_ids(), 4)
     outcome.numeric_results.pop(2)
     outcome.numeric_errors[2] = ('bad crop', 'details')
@@ -223,7 +224,7 @@ def test_partial_publication_order_and_status_only_refresh():
 @pytest.mark.parametrize('key', ['phase', 'yolo', 'numeric', 'cell'])
 @pytest.mark.parametrize('unload', [False, True])
 def test_only_model_dependents_are_invalidated(key, unload):
-    image = object()
+    image = np.zeros((20, 32, 3), dtype=np.uint8)
     predictions = board(), board(offset=10)
     result = grids_result(*predictions)
     session = recognition_session(image, result)
@@ -284,7 +285,7 @@ def test_completed_log_follows_rejected_publication():
     app = QApplication.instance() or QApplication([])
     window = MainWindow()
     try:
-        window.set_frame(Frame(Image.new('RGB', (20, 20)), None, 'test'))
+        window.set_frame(Frame(np.array(Image.new('RGB', (20, 20))), None, 'test'))
         controller = window.recognition_controller
         outcome = CompleteRecognition(RecognitionResult(), None, 'no_model')
         window.operations.start_worker(lambda: outcome, lambda value: controller.publish_complete(

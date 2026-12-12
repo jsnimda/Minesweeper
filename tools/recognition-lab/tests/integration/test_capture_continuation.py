@@ -1,3 +1,4 @@
+import numpy as np
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -19,7 +20,7 @@ real_single_shot = ui.QTimer.singleShot
 def window(app, isolate_window_project_root, monkeypatch):
     window = ui.MainWindow()
     window.hide_panel.setChecked(False)
-    window.set_frame(Frame(Image.new('RGB', (32, 20)), None, 'old'))
+    window.set_frame(Frame(np.array(Image.new('RGB', (32, 20))), None, 'old'))
     window.pipeline.yolo, window.pipeline.yolo_id = object(), 1
     window.pipeline.phase, window.pipeline.phase_id = object(), 2
     window.pipeline.cell, window.pipeline.cell_id = object(), 3
@@ -47,7 +48,7 @@ def initialized(window):
 
 def test_capture_continue_preserves_selection_and_updates_from_new_frame(app, window, monkeypatch):
     first = initialized(window)
-    frame = Frame(Image.new('RGB', (32, 20), 'white'), None, 'new')
+    frame = Frame(np.array(Image.new('RGB', (32, 20), 'white')), None, 'new')
     calls = []
     monkeypatch.setattr(ui, 'capture_frame', lambda *args: frame)
     def recognize(image, result, grid, *, session, cells, batch_policy):
@@ -73,7 +74,7 @@ def test_capture_continue_preserves_selection_and_updates_from_new_frame(app, wi
 
 def test_capture_new_invalidates(window, monkeypatch):
     initialized(window)
-    frame = Frame(Image.new('RGB', (32, 20)), None, 'new')
+    frame = Frame(np.array(Image.new('RGB', (32, 20))), None, 'new')
     monkeypatch.setattr(ui, 'capture_frame', lambda *args: frame)
     window.actions['capture_screen'].trigger()
     assert window.session.frame is frame and window.session.result is None
@@ -92,7 +93,7 @@ def test_failed_capture_preserves_state(window, monkeypatch, failure):
     def capture(*args):
         if failure == 'capture':
             raise RuntimeError('capture failed')
-        return Frame(Image.new('RGB', (33, 20)), None, 'wrong size')
+        return Frame(np.array(Image.new('RGB', (33, 20))), None, 'wrong size')
     monkeypatch.setattr(ui, 'capture_frame', capture)
     window.capture(False, continuation=True)
     assert warnings
@@ -104,7 +105,7 @@ def test_region_continue_uses_existing_region_capture(window, monkeypatch):
     initialized(window)
     seen = []
     monkeypatch.setattr(ui.QInputDialog, 'getText', lambda *args: ('2,3,32,20', True))
-    monkeypatch.setattr(ui, 'capture_frame', lambda *args: (seen.append(args) or Frame(Image.new('RGB', (32, 20)), None, 'region')))
+    monkeypatch.setattr(ui, 'capture_frame', lambda *args: (seen.append(args) or Frame(np.array(Image.new('RGB', (32, 20))), None, 'region')))
     window.actions['capture_region_continue'].trigger()
     assert seen[0][2] == (2, 3, 32, 20)
     assert window.session.frame.diagnostics == 'region'
@@ -128,7 +129,7 @@ def test_delayed_capture_rejects_obsolete_request(app, window, monkeypatch, chan
     window.capture(False, continuation=True)
     assert window.capture_in_progress
     if change == 'generation':
-        window.set_frame(Frame(Image.new('RGB', (32, 20)), None, 'replacement'))
+        window.set_frame(Frame(np.array(Image.new('RGB', (32, 20))), None, 'replacement'))
     elif change == 'grid':
         state.select(state.snapshot.geometry_id(1))
     else:

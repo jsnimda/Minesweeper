@@ -19,7 +19,7 @@ from tests.support.recognition import recognition_controller, recognition_sessio
 
 
 def fixture(accepted=True):
-    image = Image.fromarray(np.arange(20 * 30 * 3, dtype=np.uint8).reshape(20, 30, 3))
+    image = np.array(Image.fromarray(np.arange(20 * 30 * 3, dtype=np.uint8).reshape(20, 30, 3)))
     detection = Detection('grid', .9, (4, 2, 29, 19))
     x, y = np.array([-1., 5.5, 18.25, 29.]), np.array([2.25, 9.5, 19.])
     grid = GeometryResult(0, Crop((4, 2, 29, 19), False),
@@ -75,12 +75,12 @@ def test_pipeline_passes_full_rgb_image_and_global_edges(monkeypatch):
     observed = []
     board = object()
     def recognize(session, pixels, x, y, *, trace=None):
-        observed.append((session.loaded_model, pixels.copy(), x, y))
+        observed.append((session.loaded_model, pixels, x, y))
         return board
     monkeypatch.setattr('cell_recognition.incremental.IncrementalBoardSession.recognize_full', recognize)
     output = pipeline.recognize_cells(image, result, grid)
     assert output.board is board and observed[0][0] is pipeline.cell
-    np.testing.assert_array_equal(observed[0][1], np.asarray(image))
+    assert observed[0][1] is image
     assert observed[0][2] is grid.candidate_edges[0] and observed[0][3] is grid.candidate_edges[1]
 
 
@@ -269,7 +269,7 @@ def test_empty_targeted_request_never_converts_image(monkeypatch):
 def test_cell_recognition_matches_previous_rgb_conversion(monkeypatch, mode):
     from recognition_lab.recognition import pipeline as pipeline_module
     image, result, grid = fixture()
-    image = image.convert(mode)
+    image = Image.fromarray(image).convert(mode)
     pipeline = pipeline_for(ADAPTIVE_SURFACE_FILM_ARCHITECTURE)
     optimized = pipeline_module._native_rgb_array
     monkeypatch.setattr(pipeline_module, '_native_rgb_array', lambda image: np.asarray(image.convert('RGB')))

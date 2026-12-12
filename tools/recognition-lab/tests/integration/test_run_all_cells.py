@@ -52,7 +52,7 @@ def test_run_all_stage_order_and_grid_choice(monkeypatch, accepted, has_cell, st
     pipeline, calls, detected, result = setup_pipeline(accepted, cell=has_cell)
     ticks = iter([10., 12.5])
     monkeypatch.setattr('recognition_lab.recognition.pipeline.perf_counter', lambda: next(ticks))
-    image, settings = object(), Settings(device='cpu')
+    image, settings = np.zeros((20, 32, 3), dtype=np.uint8), Settings(device='cpu')
     outcome = pipeline.run_all(image, settings, pipeline.model_ids())
     assert outcome.result is result and outcome.cell_status == status
     assert [call[0] for call in calls] == ['detect', 'geometry'] + (['cells'] if chosen is not None else [])
@@ -125,7 +125,7 @@ def previous_recognition(controller):
 
 def test_publish_selected_recognized_grid_and_exact_result_identity():
     pipeline, _, _, result = setup_pipeline([False, True])
-    image = object(); outcome = pipeline.run_all(image, Settings(), pipeline.model_ids())
+    image = np.zeros((20, 32, 3), dtype=np.uint8); outcome = pipeline.run_all(image, Settings(), pipeline.model_ids())
     controller, _, refresh = publication_controller(image, pipeline)
     previous_recognition(controller)
     assert controller.session.selection.select_cell(0, 0)
@@ -140,7 +140,7 @@ def test_publish_selected_recognized_grid_and_exact_result_identity():
 
 def test_accept_result_selects_exact_geometry_node():
     _, _, _, result = setup_pipeline([False, True])
-    session = recognition_session(object())
+    session = recognition_session(np.zeros((20, 32, 3), dtype=np.uint8))
     state = session.selection
     controller = recognition_controller(session, Pipeline())
     controller.accept_result(result, selected_grid=result.grids[1])
@@ -151,7 +151,7 @@ def test_accept_result_selects_exact_geometry_node():
 @pytest.mark.parametrize('status', ['failed', 'no_model', 'no_geometry'])
 def test_skipped_or_failed_publication_preserves_upstream_and_clears_cells(status):
     pipeline, _, _, result = setup_pipeline([True])
-    image = object(); controller, logs, refresh = publication_controller(image, pipeline)
+    image = np.zeros((20, 32, 3), dtype=np.uint8); controller, logs, refresh = publication_controller(image, pipeline)
     previous_recognition(controller)
     outcome = CompleteRecognition(result, None, status, 'RuntimeError: problem' if status == 'failed' else None,
                                   'traceback details' if status == 'failed' else None)
@@ -164,7 +164,7 @@ def test_skipped_or_failed_publication_preserves_upstream_and_clears_cells(statu
 
 def test_worker_generation_guard_blocks_complete_publication(monkeypatch):
     pipeline, _, _, result = setup_pipeline([True])
-    image = object(); outcome = pipeline.run_all(image, Settings(), pipeline.model_ids())
+    image = np.zeros((20, 32, 3), dtype=np.uint8); outcome = pipeline.run_all(image, Settings(), pipeline.model_ids())
     controller, _, _ = publication_controller(image, pipeline)
     previous = RecognitionResult(); controller.session.selection.replace(previous)
     from recognition_lab.app.operations import OperationController, Worker
@@ -181,7 +181,7 @@ def test_worker_generation_guard_blocks_complete_publication(monkeypatch):
 
 def test_changed_model_or_frame_does_not_publish():
     pipeline, _, _, _ = setup_pipeline([True])
-    image = object(); ids = pipeline.model_ids()
+    image = np.zeros((20, 32, 3), dtype=np.uint8); ids = pipeline.model_ids()
     outcome = pipeline.run_all(image, Settings(), ids)
     controller, logs, _ = publication_controller(image, pipeline)
     previous = RecognitionResult(); controller.session.selection.replace(previous)
@@ -189,7 +189,7 @@ def test_changed_model_or_frame_does_not_publish():
     controller.publish_complete(outcome, image, ids)
     assert controller.session.selection.snapshot.result is previous
     pipeline.cell_id -= 1
-    controller.session.frame.image = object()
+    controller.session.frame.image = controller.session.frame.image.copy()
     controller.publish_complete(outcome, image, ids)
     assert controller.session.selection.snapshot.result is previous and len(logs) == 2
 
@@ -201,7 +201,7 @@ def test_run_all_action_enabled_without_cell_model():
     pipeline, _, _, _ = setup_pipeline([True], cell=False)
     actions = defaultdict(Widget)
     window = SimpleNamespace(operations=SimpleNamespace(active=False), capture_in_progress=False,
-        session=recognition_session(object()),
+        session=recognition_session(np.zeros((20, 32, 3), dtype=np.uint8)),
         pipeline=pipeline, actions=actions, settings=lambda: Settings(device='cpu'),
         update_command_tips=lambda *args: None,
         update_settings_status=lambda *args: None, overlay=SimpleNamespace(isVisible=lambda: False),
@@ -218,7 +218,7 @@ def test_run_all_action_enabled_without_cell_model():
 
 def test_run_all_uses_single_guarded_worker_and_clears_old_cells(monkeypatch):
     pipeline, calls, _, result = setup_pipeline([True], cell=False)
-    image = object(); pending, invalidated = [], []
+    image = np.zeros((20, 32, 3), dtype=np.uint8); pending, invalidated = [], []
     monkeypatch.setattr('recognition_lab.recognition.controller.device_for', lambda value: 'cpu')
     operations = SimpleNamespace(active=False, start_worker=lambda fn, done, **kwargs: pending.append((fn, done, kwargs)))
     controller = recognition_controller(recognition_session(image), pipeline, operations)
@@ -236,7 +236,7 @@ def test_run_all_uses_single_guarded_worker_and_clears_old_cells(monkeypatch):
 
 def test_run_all_then_standalone_keeps_both_grids_and_original_job_timing():
     pipeline, calls, _, result = setup_pipeline([True, True])
-    image = object()
+    image = np.zeros((20, 32, 3), dtype=np.uint8)
     outcome = pipeline.run_all(image, Settings(), pipeline.model_ids())
     performance = result.run_performance
     controller, _, _ = publication_controller(image, pipeline)
@@ -259,7 +259,7 @@ def test_ineligible_cell_prevents_entire_run_all_publication(change):
     from dataclasses import replace
 
     pipeline, _, _, result = setup_pipeline([True, True])
-    image = object()
+    image = np.zeros((20, 32, 3), dtype=np.uint8)
     outcome = pipeline.run_all(image, Settings(), pipeline.model_ids())
     controller, logs, _ = publication_controller(image, pipeline)
     previous_recognition(controller)
@@ -281,7 +281,7 @@ def test_ineligible_cell_prevents_entire_run_all_publication(change):
 
 def test_run_all_failure_on_later_grid_preserves_fallback_selection():
     pipeline, _, _, result = setup_pipeline([False, True, True])
-    image = object()
+    image = np.zeros((20, 32, 3), dtype=np.uint8)
 
     def failed(*args):
         raise RuntimeError('target failed')

@@ -3,6 +3,7 @@ import math
 
 import numpy as np
 import skia
+from PIL import Image
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QCursor, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QWidget
@@ -64,6 +65,8 @@ class ImageViewer(QWidget):
 
     def set_image(self, image):
         """Replace the image, clear old visualization and enter fit mode."""
+        if isinstance(image, np.ndarray):
+            image = Image.fromarray(image)
         self.source_image = None if image is None else image.convert('RGBA').copy()
         self.image = None if image is None else skia.Image.fromarray(np.asarray(self.source_image).copy())
         self.image_size = None if image is None else image.size

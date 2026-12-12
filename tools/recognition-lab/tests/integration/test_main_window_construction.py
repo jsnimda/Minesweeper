@@ -78,7 +78,7 @@ def test_monitor_selection_and_offscreen_capture(app, widget_parent):
         app.processEvents()
         frame = capture_frame('Qt', screen, (15, 15, 12, 14))
         assert frame.mapping == DesktopMapping(15, 15, 12, 14, 12, 14)
-        assert frame.image.size == (12, 14)
-        assert frame.image.getpixel((5, 5)) == (18, 86, 153)
+        assert frame.size == (12, 14)
+        assert tuple(frame.image[5, 5]) == (18, 86, 153)
     finally:
         window.close()

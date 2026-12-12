@@ -1,3 +1,4 @@
+import numpy as np
 """Numeric overlays use only current recognition results and source coordinates."""
 
 import pytest
@@ -56,7 +57,7 @@ def test_stale_labels_are_rejected(change):
     window, _ = make_window()
     prediction = value(window, 0)
     window.session.selection.numeric_results[0] = prediction
-    if change == 'frame': window.session.frame.image = object()
+    if change == 'frame': window.session.frame.image = window.session.frame.image.copy()
     elif change == 'numeric_model': window.pipeline.numeric_id += 1
     elif change == 'detection_model': window.pipeline.yolo_id += 1
     elif change == 'index': prediction.detection_index = 1
@@ -187,7 +188,7 @@ def test_window_overlay_provider_tracks_frame_labels_model_layers_and_opacity(mo
         state = window.overlay_state()
         assert state.numeric_labels == () and not state.layers['numeric'] and state.opacity == .5
         assert abs(window.overlay.windowOpacity() - .5) < .01
-        window.set_frame(Frame(Image.new('RGB', (20, 20)), None, 'replacement'))
+        window.set_frame(Frame(np.array(Image.new('RGB', (20, 20))), None, 'replacement'))
         assert not window.overlay.isVisible() and window.overlay_state() is None
         with pytest.raises(ValueError, match='no verified desktop mapping'):
             window.overlay.show_frame()

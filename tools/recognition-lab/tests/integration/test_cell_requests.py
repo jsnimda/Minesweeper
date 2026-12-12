@@ -1,3 +1,4 @@
+import numpy as np
 """Deliver cell completions explicitly to exercise identity changes during a job."""
 from dataclasses import replace
 from types import SimpleNamespace
@@ -12,7 +13,7 @@ from tests.support.recognition import recognition_controller, recognition_sessio
 
 @pytest.fixture
 def job():
-    image, pipeline = object(), cell_pipeline()
+    image, pipeline = np.zeros((20, 32, 3), dtype=np.uint8), cell_pipeline()
     predictions = board(), board(offset=10)
     result = grids_result(*predictions)
     session = recognition_session(image, result)
@@ -68,7 +69,7 @@ def test_obsolete_completion_cannot_publish(job, change):
     worker, done = job.pending.pop()
     value = worker()
     if change == 'image':
-        controller.session.frame.image = object()
+        controller.session.frame.image = controller.session.frame.image.copy()
     elif change == 'frame':
         controller.session.replace_frame(Frame(value.source_image, None, 'replaced'))
     elif change == 'snapshot':

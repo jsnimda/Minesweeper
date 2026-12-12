@@ -1,3 +1,4 @@
+from recognition_lab.capture.frame import Frame
 from types import SimpleNamespace
 
 import numpy as np
@@ -59,7 +60,7 @@ def test_source_and_board_viewport_states_and_no_replacement_for_same_result():
             self.mode = "fit"
 
     state = RecognitionSelection()
-    frame = SimpleNamespace(image=Image.new("RGB", (100, 100)))
+    frame = Frame(np.array(Image.new("RGB", (100, 100))), None, "test")
     canvas = Canvas()
     reconstructed = Image.new("RGB", (64, 32))
     content = ViewerContent(SimpleNamespace(selection=state, frame=frame), canvas,
@@ -142,7 +143,7 @@ def test_observation_and_mask_viewports_preserve_navigation_and_reject_stale_sel
     choice = SimpleNamespace(text='Observation input')
     choice.currentText = lambda: choice.text
     canvas = Canvas()
-    session = SimpleNamespace(selection=state, frame=SimpleNamespace(image=Image.new('RGB', (200, 200))))
+    session = SimpleNamespace(selection=state, frame=Frame(np.array(Image.new('RGB', (200, 200))), None, 'test'))
     content = ViewerContent(session, canvas, choice, Label(), Label(), Label(), Label())
     update = content.update
     update()

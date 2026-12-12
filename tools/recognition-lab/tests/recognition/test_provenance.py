@@ -1,3 +1,4 @@
+import numpy as np
 from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -88,7 +89,7 @@ def test_pipeline_capture_and_geometry_lifecycle(monkeypatch):
     monkeypatch.setattr('recognition_lab.recognition.pipeline.device_for', lambda name: 'cpu')
     pipeline = Pipeline(); pipeline.yolo = FakeDetector(); pipeline.yolo_path = Path('/models/yolo.pt'); pipeline.yolo_id = 7
     pipeline.phase = FakePhase(); pipeline.phase_path = Path('/models/phase.pt'); pipeline.phase_id = 8
-    detection = pipeline.detect(None, Settings())
+    detection = pipeline.detect(np.zeros((10, 10, 3), dtype=np.uint8), Settings())
     assert detection.detection_provenance == detection_provenance(model_id=7)
     assert detection.geometry_provenance is None and pipeline.yolo.kwargs['device'] == 'cpu'
     # A non-grid detection avoids inference while exercising the actual stage boundary.
@@ -103,7 +104,7 @@ def test_pipeline_capture_and_geometry_lifecycle(monkeypatch):
     again = pipeline.geometry(image, geometry, Settings(batch_size=16))
     assert again.detection_provenance is detection.detection_provenance
     assert again.geometry_provenance == replace(geometry_provenance(), model_id=8, batch_size=16)
-    new_detection = pipeline.detect(None, Settings())
+    new_detection = pipeline.detect(np.zeros((10, 10, 3), dtype=np.uint8), Settings())
     assert new_detection.geometry_provenance is None
     assert detection.detection_provenance is geometry.detection_provenance
 
@@ -144,9 +145,9 @@ def test_failed_or_invalid_inference_preserves_previous_result(monkeypatch):
     original = Detection('grid', .8, (1.125, 2, 10, 12))
     previous = RecognitionResult([original], detection_provenance=detection_provenance())
     with pytest.raises(RuntimeError, match='inference failed'):
-        pipeline.detect(None, Settings())
+        pipeline.detect(np.zeros((10, 10, 3), dtype=np.uint8), Settings())
     with pytest.raises(ValueError, match='image size'):
-        pipeline.detect(None, Settings(imgsz=0))
+        pipeline.detect(np.zeros((10, 10, 3), dtype=np.uint8), Settings(imgsz=0))
     assert previous.detections[0] is original
     assert previous.detection_provenance == detection_provenance()
 

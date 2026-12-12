@@ -1,3 +1,4 @@
+import numpy as np
 from PIL import Image
 
 from recognition_lab.capture.frame import Frame
@@ -15,7 +16,7 @@ def test_empty_session_and_repeated_frame_replacement():
     state = session.selection
     assert session.frame is session.result is state.snapshot is state.selected is None
     assert session.generation == 0 and revisions(state) == (0, 0, 0, 0)
-    image = Image.new('RGB', (32, 24))
+    image = np.array(Image.new('RGB', (32, 24)))
     mapping = DesktopMapping(-12.5, 7.25, 16, 12, 32, 24)
     frame = Frame(image, mapping, 'capture diagnostics')
     for generation in (1, 2):
@@ -29,7 +30,7 @@ def test_empty_session_and_repeated_frame_replacement():
 
 def test_replacement_invalidates_pending_jobs_before_hiding_and_clears_derived_state():
     session = RecognitionSession()
-    previous = Frame(Image.new('RGB', (12, 12)), None, 'first')
+    previous = Frame(np.array(Image.new('RGB', (12, 12))), None, 'first')
     session.replace_frame(previous)
     state = session.selection
     predictions = board(), board(offset=1)
@@ -47,7 +48,7 @@ def test_replacement_invalidates_pending_jobs_before_hiding_and_clears_derived_s
     state.numeric_status = 'completed'
     cells, dense, numeric, selected = revisions(state)
     seen = []
-    frame = Frame(Image.new('RGB', (20, 20)), None, 'second')
+    frame = Frame(np.array(Image.new('RGB', (20, 20))), None, 'second')
     session.replace_frame(frame, before_replace=lambda: seen.append((session.generation, session.frame, session.result)))
     assert seen == [(2, previous, result)]
     assert session.frame is frame and session.generation == 2

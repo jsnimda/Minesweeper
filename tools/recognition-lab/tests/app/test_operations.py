@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 from PySide6.QtCore import QThread
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -86,7 +87,7 @@ def test_window_rejects_close_and_drops_replaced_frame_completion(monkeypatch):
         assert not window.model_controls.device.isEnabled()
         assert not window.close()
         assert notices == [('Processing', 'Wait for the current job to finish before closing.')]
-        window.set_frame(Frame(Image.new('RGB', (32, 32)), None, 'replacement'))
+        window.set_frame(Frame(np.array(Image.new('RGB', (32, 32))), None, 'replacement'))
         deliver(app, window.operations)
         assert not results
         assert 'recognition #1 | Obsolete completion ignored' in window.session_log.text()
@@ -154,7 +155,7 @@ def test_individual_load_failure_during_capture_reaches_window_before_cleanup(mo
         window.lifecycle_controller.model_action('yolo', True)
         from PIL import Image
         from recognition_lab.capture.frame import Frame
-        window.set_frame(Frame(Image.new('RGB', (16, 16)), None, 'during load'))
+        window.set_frame(Frame(np.array(Image.new('RGB', (16, 16))), None, 'during load'))
         deliver(app, window.operations)
         assert calls == [('load', False), ('yolo model load failed', 'RuntimeError: invalid checkpoint',
                                            True, 'RuntimeError: invalid checkpoint', True)]
