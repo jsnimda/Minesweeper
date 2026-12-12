@@ -4,7 +4,7 @@ from pathlib import Path
 from time import perf_counter
 import skia
 from PIL import Image
-from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QThread, Signal, QTimer, Slot
+from PySide6.QtCore import QEvent, QSettings, QSignalBlocker, QSize, Qt, QThread, Signal, QTimer, Slot
 from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPalette, QPainter
 from PySide6.QtWidgets import (QApplication, QDialog, QPushButton, QStackedWidget, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QDockWidget, QTabWidget, QToolButton, QFileDialog, QComboBox, QLabel, QSpinBox, QDoubleSpinBox, QCheckBox, QLineEdit, QTextEdit, QListWidget, QTreeWidget, QTreeWidgetItem, QHeaderView, QMessageBox, QInputDialog, QScrollArea, QToolBar, QSizePolicy, QMenu)
 from .capture import Frame, capture_frame, monitors
@@ -29,6 +29,7 @@ from .rendering import draw, draw_selection, draw_boundary_diagnostics, Recognit
 from .viewer import ImageViewer, surface_pixmap
 from .preferences import DEFAULTS, PreferencesDialog
 from .model_configuration import MODEL_KEYS, checkpoint_path, stored_path, load_configured
+from .model_profiles import ModelProfiles
 from .appearance import apply_appearance
 from .icons import icon
 from .zoom_text import parse_percent, format_percent
@@ -207,6 +208,11 @@ class MainWindow(QMainWindow):
             ('unload_numeric', 'Unload numeric model', lambda: self.model_action('numeric', False)),
             ('load_all_models', 'Load All Models', self.load_all_models),
             ('unload_all_models', 'Unload All Models', self.unload_all_models),
+            ('profile_save', 'Save Profile', self.save_profile),
+            ('profile_new', 'Save as New Profile…', self.new_profile),
+            ('profile_rename', 'Rename Profile…', self.rename_profile),
+            ('profile_revert', 'Revert to Saved Profile', self.revert_profile),
+            ('profile_delete', 'Delete Profile…', self.delete_profile),
             ('preferences', 'Preferences…', self.edit_preferences),
             ('quit', 'Quit', self.close),
             ('reset_layout', 'Reset layout', self.reset_layout),
@@ -352,6 +358,18 @@ class MainWindow(QMainWindow):
 
         panel = QWidget(); form = QFormLayout(panel)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        profile_row = QWidget(); profile_layout = QHBoxLayout(profile_row)
+        profile_layout.setContentsMargins(0, 0, 0, 0)
+        self.profile_selector = QComboBox(); self.profile_selector.setToolTip('Select a saved model configuration')
+        self.profile_modified = QLabel(); self.profile_modified.setToolTip('Working configuration differs from the saved profile')
+        self.profile_menu_button = QToolButton(); self.profile_menu_button.setText('⋯')
+        self.profile_menu_button.setToolTip('Manage model profiles')
+        menu = QMenu(self.profile_menu_button)
+        for key in ('profile_save', 'profile_new', 'profile_rename', 'profile_revert', 'profile_delete'):
+            menu.addAction(self.actions[key])
+        self.profile_menu_button.setMenu(menu); self.profile_menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        profile_layout.addWidget(self.profile_selector, 1); profile_layout.addWidget(self.profile_modified); profile_layout.addWidget(self.profile_menu_button)
+        form.addRow('Profile', profile_row)
         self.yolo_path = QLineEdit(str(ROOT/'models/yolo.pt'))
         self.phase_path = QLineEdit(str(ROOT / 'models/phase_grid_unet.pt'))
         self.cell_path = QLineEdit(str(ROOT / 'models'))
@@ -456,6 +474,9 @@ class MainWindow(QMainWindow):
         self.apply_preferences()
         self.restore_workspace()
         self.restore_model_configuration()
+        self.model_profiles = ModelProfiles(self.app_settings)
+        self.refresh_profile_selector()
+        self.profile_selector.currentIndexChanged.connect(self.switch_profile)
         self.device.currentIndexChanged.connect(self.clear_device_model_failures)
         self.device.currentIndexChanged.connect(self.pending_settings_changed)
         for widget in (self.imgsz, self.conf, self.padding, self.batch_size):
@@ -815,8 +836,10 @@ class MainWindow(QMainWindow):
         self.actions['load_all_models'].setEnabled(idle and any(self.configured_path(key) is not None for key in MODEL_KEYS))
         self.actions['unload_all_models'].setEnabled(idle and any(getattr(self.pipeline, key) is not None for key in MODEL_KEYS))
         self.actions['exit_focus'].setEnabled(self.focus_state is not None)
+        if hasattr(self, 'model_profiles'): self.update_profile_actions()
 
     def pending_settings_changed(self, *args):
+        if hasattr(self, 'model_profiles'): self.update_profile_actions()
         self.update_loaded()
         self.update_action_states()
 
@@ -833,6 +856,144 @@ class MainWindow(QMainWindow):
         path = checkpoint_path(getattr(self, key + '_path').text(), ROOT)
         # The existing cell and numeric defaults point to the browse directory.
         return None if key in ('cell', 'numeric') and path == (ROOT / 'models').resolve() else path
+
+    def model_configuration(self):
+        config = {f'{key}/path': stored_path(getattr(self, key + '_path').text(), ROOT) for key in MODEL_KEYS}
+        config.update(device=self.device.currentText(), imgsz=self.imgsz.value(), confidence=self.conf.value(),
+                      padding=self.padding.value(), batch_size=self.batch_size.value())
+        return config
+
+    def apply_model_configuration(self, config):
+        before = self.model_configuration()
+        widgets = [getattr(self, key + '_path') for key in MODEL_KEYS] + [self.device, self.imgsz, self.conf, self.padding, self.batch_size]
+        blockers = [QSignalBlocker(widget) for widget in widgets]
+        try:
+            for key in MODEL_KEYS:
+                path = checkpoint_path(config[f'{key}/path'], ROOT)
+                getattr(self, key + '_path').setText(str(path) if path is not None else '')
+            self.device.setCurrentText(config['device'])
+            for key, widget in (('imgsz', self.imgsz), ('confidence', self.conf),
+                                ('padding', self.padding), ('batch_size', self.batch_size)):
+                widget.setValue(config[key])
+        finally:
+            del blockers
+        for key in MODEL_KEYS:
+            if before[f'{key}/path'] != config[f'{key}/path']:
+                self._model_failures.pop(key, None)
+        if before['device'] != config['device']: self.clear_device_model_failures()
+        self.device_status.setText(f'Device setting: {self.device.currentText()}')
+        self.save_model_configuration()
+        self.pending_settings_changed()
+
+    def profile_is_modified(self):
+        ident = self.model_profiles.selected
+        return bool(ident and self.model_configuration() != self.model_profiles.profiles[ident]['config'])
+
+    def refresh_profile_selector(self):
+        with QSignalBlocker(self.profile_selector):
+            self.profile_selector.clear()
+            self.profile_selector.addItem('Unnamed configuration', '')
+            for ident, entry in self.model_profiles.profiles.items():
+                self.profile_selector.addItem(entry['name'], ident)
+            self.profile_selector.setCurrentIndex(max(0, self.profile_selector.findData(self.model_profiles.selected)))
+        self.update_profile_actions()
+
+    def update_profile_actions(self):
+        selected = bool(self.model_profiles.selected)
+        modified = self.profile_is_modified()
+        idle = self.worker is None and not self.capture_in_progress
+        self.profile_modified.setText('Modified' if modified else '')
+        self.profile_selector.setEnabled(idle)
+        self.profile_menu_button.setEnabled(idle)
+        for key, enabled in (('profile_save', selected and modified), ('profile_new', True),
+                             ('profile_rename', selected), ('profile_revert', selected and modified),
+                             ('profile_delete', selected)):
+            self.actions[key].setEnabled(idle and enabled)
+
+    def sync_profiles(self):
+        self.app_settings.sync()
+        if self.app_settings.status() != QSettings.Status.NoError:
+            self.statusBar().showMessage('Could not save model profiles to settings')
+
+    def ask_profile_name(self, title, initial='', exclude=''):
+        while True:
+            name, ok = QInputDialog.getText(self, title, 'Profile name:', text=initial)
+            if not ok: return None
+            try:
+                return self.model_profiles.validate_name(name, exclude)
+            except ValueError as exc:
+                QMessageBox.warning(self, title, str(exc))
+                initial = name
+
+    def save_profile(self):
+        if self.worker is not None or self.capture_in_progress or not self.model_profiles.selected: return
+        self.model_profiles.save(self.model_profiles.selected, self.model_configuration())
+        self.sync_profiles(); self.update_profile_actions()
+
+    def new_profile(self):
+        if self.worker is not None or self.capture_in_progress: return False
+        name = self.ask_profile_name('Save as New Profile')
+        if name is None: return False
+        ident = self.model_profiles.create(name, self.model_configuration())
+        self.model_profiles.select(ident)
+        self.sync_profiles(); self.refresh_profile_selector()
+        return True
+
+    def rename_profile(self):
+        ident = self.model_profiles.selected
+        if self.worker is not None or self.capture_in_progress or not ident: return
+        name = self.ask_profile_name('Rename Profile', self.model_profiles.profiles[ident]['name'], ident)
+        if name is None: return
+        self.model_profiles.rename(ident, name)
+        self.sync_profiles(); self.refresh_profile_selector()
+
+    def revert_profile(self):
+        ident = self.model_profiles.selected
+        if self.worker is not None or self.capture_in_progress or not ident or not self.profile_is_modified(): return
+        if QMessageBox.question(self, 'Revert profile', 'Discard changes to the working configuration?',
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes: return
+        self.apply_model_configuration(self.model_profiles.profiles[ident]['config'])
+
+    def delete_profile(self):
+        ident = self.model_profiles.selected
+        if self.worker is not None or self.capture_in_progress or not ident: return
+        name = self.model_profiles.profiles[ident]['name']
+        if QMessageBox.question(self, 'Delete profile', f'Delete profile “{name}”?',
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No) != QMessageBox.StandardButton.Yes: return
+        self.model_profiles.delete(ident); self.model_profiles.select('')
+        self.sync_profiles(); self.refresh_profile_selector()
+
+    def confirm_profile_switch(self, unnamed):
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle('Switch profile')
+        dialog.setText('Save the current working configuration before switching?')
+        save = dialog.addButton('Save as New Profile…' if unnamed else 'Save', QMessageBox.ButtonRole.AcceptRole)
+        discard = dialog.addButton('Discard', QMessageBox.ButtonRole.DestructiveRole)
+        dialog.addButton(QMessageBox.StandardButton.Cancel)
+        dialog.exec()
+        return 'save' if dialog.clickedButton() is save else 'discard' if dialog.clickedButton() is discard else 'cancel'
+
+    def switch_profile(self, index):
+        target = self.profile_selector.itemData(index) or ''
+        current = self.model_profiles.selected
+        if target == current: return
+        if self.worker is not None or self.capture_in_progress:
+            self.refresh_profile_selector(); return
+        current_config = self.model_configuration()
+        needs_confirmation = bool(target and (self.profile_is_modified() if current else
+                                  current_config != self.model_profiles.profiles[target]['config']))
+        if needs_confirmation:
+            choice = self.confirm_profile_switch(not current)
+            if choice == 'cancel':
+                self.refresh_profile_selector(); return
+            if choice == 'save':
+                if current: self.save_profile()
+                elif not self.new_profile():
+                    self.refresh_profile_selector(); return
+        if target:
+            self.apply_model_configuration(self.model_profiles.profiles[target]['config'])
+        self.model_profiles.select(target)
+        self.sync_profiles(); self.refresh_profile_selector()
 
     def restore_model_configuration(self):
         for key in MODEL_KEYS:
@@ -852,12 +1013,8 @@ class MainWindow(QMainWindow):
                 pass
 
     def save_model_configuration(self, *args):
-        for key in MODEL_KEYS:
-            self.app_settings.setValue(f'models/{key}/path', stored_path(getattr(self, key + '_path').text(), ROOT))
-        self.app_settings.setValue('models/device', self.device.currentText())
-        for key, widget in (('imgsz', self.imgsz), ('confidence', self.conf),
-                            ('padding', self.padding), ('batch_size', self.batch_size)):
-            self.app_settings.setValue('models/' + key, widget.value())
+        for key, value in self.model_configuration().items():
+            self.app_settings.setValue('models/' + key, value)
         self.app_settings.sync()
         if self.app_settings.status() != QSettings.Status.NoError:
             self.statusBar().showMessage('Could not save model configuration to settings')
