@@ -6,6 +6,7 @@ import torch
 from cell_recognition import inference
 from cell_recognition.checkpoints import REFERENCE_EXTRACTOR, TORCH_EXTRACTOR
 from cell_recognition.data.board import rgb_cells_to_tensor
+from cell_recognition.encoder_batch import ENCODER_BATCH_BUCKETS, EncoderBatchPolicy, resolve_batch_policy
 from cell_recognition.incremental import IncrementalBoardSession
 from cell_recognition.inference import recognize_board
 from cell_recognition.models.architecture import (BOARD_CONTEXT_ARCHITECTURE,
@@ -25,6 +26,119 @@ def compare(actual, expected):
             np.testing.assert_array_equal(a, b, err_msg=key)
         else:
             np.testing.assert_allclose(a, b, rtol=1e-5, atol=2e-6, err_msg=key)
+
+
+def test_encoder_batch_policy():
+    policy = EncoderBatchPolicy()
+    native = EncoderBatchPolicy('native')
+    assert policy.active_buckets == ENCODER_BATCH_BUCKETS == (16, 32, 64, 128, 256)
+    assert resolve_batch_policy('mps:0') == policy
+    assert resolve_batch_policy('cpu') == resolve_batch_policy('cuda:0') == native
+    assert resolve_batch_policy('mps', native).active_buckets == ()
+    for n, bucket in [(0, None), (1, 16), (11, 16), (16, 16), (17, 32), (32, 32),
+                      (33, 64), (64, 64), (65, 128), (128, 128), (129, 256),
+                      (256, 256), (257, None), (6000, None)]:
+        assert policy.bucket_for(n) == bucket
+        assert native.bucket_for(n) is None
+    with pytest.raises(ValueError):
+        EncoderBatchPolicy('automatic')
+    with pytest.raises(ValueError):
+        policy.bucket_for(-1)
+    with pytest.raises(TypeError):
+        resolve_batch_policy('cpu', 'native')
+
+
+@pytest.mark.parametrize('buckets', [None, (), [1], (0,), (-1,), (True,), (1.5,), ('2',), (8, 8), (8, 4)])
+def test_invalid_buckets(buckets):
+    with pytest.raises(ValueError, match='buckets'):
+        EncoderBatchPolicy(buckets=buckets)
+
+
+@pytest.mark.parametrize('device', ['cpu', 'mps'])
+@pytest.mark.parametrize('architecture', ALL_ARCHITECTURES)
+@pytest.mark.parametrize('extractor', [REFERENCE_EXTRACTOR, TORCH_EXTRACTOR])
+def test_bucketed_refresh_matches_native_and_full(device, architecture, extractor):
+    if device == 'mps' and not torch.backends.mps.is_available():
+        pytest.skip('mps unavailable')
+    loaded = loaded_model(architecture, extractor, device=device)
+    native, padded = IncrementalBoardSession(loaded), IncrementalBoardSession(loaded)
+    policy = EncoderBatchPolicy()
+    image = np.random.default_rng(5).integers(0, 256, (48, 48, 3), dtype=np.uint8)
+    x, y = np.arange(-1, 4) * 16., np.arange(4) * 16.
+    calls = []
+
+    def record(module, args):
+        assert not module.training and torch.is_inference_mode_enabled()
+        batch, = args
+        assert batch.device.type == device and batch.dtype == torch.float32 and batch.is_contiguous()
+        calls.append(batch.cpu())
+
+    hook = loaded.model.encoder.register_forward_pre_hook(record)
+    loaded.model.train()
+    initial = padded.recognize(image, x, y, batch_policy=policy)
+    assert not initial.extraction_valid[:, 0].any()
+    assert initial.incremental_workload.bucket_size is None
+    native.recognize(image, x, y, batch_policy=EncoderBatchPolicy('native'))
+    assert [len(batch) for batch in calls] == [12, 12]
+    for selection, indices in [([(0, 0), (0, 0)], (0, 6)), ([(2, 1)], (9,)),
+                               (list(np.ndindex(3, 4)), tuple(range(12))), ([], ())]:
+        if indices == (0, 6):
+            image[24, 24] ^= 255
+        calls.clear()
+        actual = padded.recognize(image, x, y, refresh_cells=selection, batch_policy=policy)
+        work = actual.incremental_workload
+        assert work.batch_policy == 'bucketed' and work.encoded_indices == indices
+        assert work.normalized_slots == work.requested_encoder_inputs == len(indices)
+        assert work.reused_slots == 12 - len(indices)
+        assert work.encoder_calls == len(calls) == int(bool(indices))
+        assert work.physical_encoder_inputs == (16 if indices else 0)
+        assert work.padded_encoder_inputs == work.physical_encoder_inputs - len(indices)
+        if indices:
+            assert work.bucket_size == 16 and work.batch_utilization == len(indices) / 16
+            batch, = calls
+            cells = actual.cell_images.reshape(12, *actual.cell_images.shape[-3:])
+            expected = rgb_cells_to_tensor(cells[list(indices)])
+            torch.testing.assert_close(batch[:len(indices)], expected, rtol=0, atol=0)
+            torch.testing.assert_close(batch[len(indices):], expected[:1].expand_as(batch[len(indices):]))
+            if architecture in (BOARD_CONTEXT_ARCHITECTURE, ADAPTIVE_SURFACE_FILM_ARCHITECTURE):
+                assert work.context_slots == work.surface_classified_slots == 12
+        else:
+            assert work.bucket_size is work.batch_utilization is None and work.reused_cpu_predictions
+        embeddings = padded._cache.embeddings
+        assert embeddings.shape == (12, loaded.spec.embedding_dim)
+        assert embeddings.untyped_storage().nbytes() == embeddings.numel() * embeddings.element_size()
+        reference = native.recognize(image, x, y, refresh_cells=selection, batch_policy=EncoderBatchPolicy('native'))
+        assert reference.incremental_workload.physical_encoder_inputs == len(indices)
+        compare(actual, reference)
+        compare(actual, recognize_board(loaded, image, x, y))
+        actual.visible_predictions.fill(-1)
+        actual.visible_probabilities.fill(0)
+    hook.remove()
+
+
+def test_custom_buckets_switch_without_reset_or_repacking_exact_batches(monkeypatch):
+    loaded = loaded_model(ADAPTIVE_SURFACE_FILM_ARCHITECTURE, TORCH_EXTRACTOR)
+    session = IncrementalBoardSession(loaded)
+    image = np.zeros((32, 48, 3), np.uint8)
+    edges = ([0, 16, 32, 48], [0, 16, 32])
+    session.recognize(image, *edges)
+    normalized, batches = [], []
+    normalize = inference._normalize_cells
+
+    def record(cells, device):
+        normalized.append(normalize(cells, device))
+        return normalized[-1]
+
+    monkeypatch.setattr(inference, '_normalize_cells', record)
+    hook = loaded.model.encoder.register_forward_pre_hook(lambda _, args: batches.append(args[0]))
+    for n, policy, bucket in [(1, None, None), (2, EncoderBatchPolicy(buckets=(2, 4)), 2),
+                              (3, EncoderBatchPolicy(buckets=(2, 4)), 4), (5, EncoderBatchPolicy(buckets=(2, 4)), None)]:
+        actual = session.recognize(image, *edges, refresh_cells=list(np.ndindex(2, 3))[:n], batch_policy=policy)
+        work = actual.incremental_workload
+        assert not work.cache_reset and work.bucket_size == bucket
+        assert len(normalized[-1]) == n and len(batches[-1]) == (bucket or n)
+        assert (batches[-1] is normalized[-1]) == (work.padded_encoder_inputs == 0)
+    hook.remove()
 
 
 @pytest.mark.parametrize('architecture', ALL_ARCHITECTURES)
@@ -141,7 +255,8 @@ def test_invalidation_and_failed_update():
     assert session.recognize(image, x, y).incremental_workload.cache_reset
 
 
-def test_forced_cells_and_trace_counts_and_transaction(monkeypatch):
+@pytest.mark.parametrize('recovery_policy', [None, EncoderBatchPolicy()])
+def test_forced_cells_and_trace_counts_and_transaction(monkeypatch, recovery_policy):
     from contextlib import contextmanager
     loaded = loaded_model(ADAPTIVE_SURFACE_FILM_ARCHITECTURE, TORCH_EXTRACTOR)
     session = IncrementalBoardSession(loaded)
@@ -180,9 +295,10 @@ def test_forced_cells_and_trace_counts_and_transaction(monkeypatch):
             raise RuntimeError('injected classifier failure')
         patch.setattr(loaded.model, 'classify_surface', fail)
         with pytest.raises(RuntimeError, match='injected classifier failure'):
-            session.recognize(image, x, y)
-    recovered = session.recognize(image, x, y)
+            session.recognize(image, x, y, batch_policy=recovery_policy)
+    recovered = session.recognize(image, x, y, batch_policy=recovery_policy)
     assert recovered.incremental_workload.changed_indices == (0,)
+    assert recovered.incremental_workload.padded_encoder_inputs == (15 if recovery_policy else 0)
     compare(recovered, recognize_board(loaded, image, x, y))
 
 
@@ -273,6 +389,7 @@ def test_accelerator_incremental_equivalence(device, extractor):
     image[10, 10] ^= 255
     actual = session.recognize(image, x, y)
     assert actual.incremental_workload.encoded_indices == (0,)
+    assert actual.incremental_workload.physical_encoder_inputs == (16 if device == 'mps' else 1)
     compare(actual, recognize_board(loaded, image, x, y))
     same = session.recognize(image, x, y)
     assert same.incremental_workload.reused_cpu_predictions

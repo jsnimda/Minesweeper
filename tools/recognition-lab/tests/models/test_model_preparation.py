@@ -8,6 +8,72 @@ from recognition_lab.models.identity import ModelIdentity, fingerprint_before_lo
 from recognition_lab.recognition.pipeline import Pipeline, Settings
 
 
+@pytest.mark.parametrize('adaptive', [False, True])
+def test_cell_bucket_preparation_lifecycle(tmp_path, monkeypatch, adaptive):
+    import torch
+    from cell_recognition.checkpoints import LoadedModel, TORCH_EXTRACTOR
+    from cell_recognition.encoder_batch import EncoderBatchPolicy, ENCODER_BATCH_BUCKETS
+    from cell_recognition.incremental import IncrementalBoardSession
+    from cell_recognition.models import ModelSpec, create_model
+    from cell_recognition.models.architecture import ADAPTIVE_SURFACE_FILM_ARCHITECTURE
+
+    spec = ModelSpec(architecture=ADAPTIVE_SURFACE_FILM_ARCHITECTURE) if adaptive else ModelSpec()
+    path = tmp_path / 'cell.pt'
+    path.write_bytes(b'fixture')
+    digest, _, status = fingerprint_before_load(path)
+    pipeline = Pipeline(cell_batch_policy=EncoderBatchPolicy())
+    model = create_model(spec).train()
+    pipeline.cell = LoadedModel(model, spec, {'extraction_implementation': TORCH_EXTRACTOR,
+                                'preprocessing': {'extraction_method': 'hybrid', 'min_size': 10, 'max_size': 24}})
+    pipeline.cell_path, pipeline.cell_id = path, 7
+    pipeline.cell_requested_device = 'cpu'
+    pipeline.cell_identity = ModelIdentity(digest, status)
+    calls = []
+
+    def record(module, args):
+        batch, = args
+        assert not module.training and torch.is_inference_mode_enabled()
+        assert batch.device.type == 'cpu' and batch.dtype == torch.float32 and batch.is_contiguous()
+        calls.append(tuple(batch.shape))
+
+    def prepare(enabled=True):
+        outcome, = load_configured(pipeline, [('cell', path, 'cpu')], lambda *args: None,
+                                   settings=Settings(device='cpu'), warm_up=enabled)
+        assert outcome.load == 'reused' and not outcome.changed
+        return outcome
+
+    monkeypatch.setattr(IncrementalBoardSession, '__init__', lambda *args: pytest.fail('warm-up created a session'))
+    hook = model.encoder.register_forward_pre_hook(record)
+    assert prepare(False).preparation == 'disabled' and not calls
+    first = prepare()
+    assert first.preparation == 'prepared' and 'encoder buckets' in first.detail and 'ms included' in first.detail
+    size = 17 if adaptive else 32
+    full = (480, 3, 32, 32)
+    assert calls == [full] + [(n, 3, size, size) for n in ENCODER_BATCH_BUCKETS]
+    calls.clear()
+    assert prepare().preparation == 'reused' and not calls
+    pipeline.cell_batch_policy = EncoderBatchPolicy(buckets=(5,))
+    assert prepare().preparation == 'prepared' and calls == [full, (5, 3, size, size)]
+    calls.clear()
+    pipeline.cell_batch_policy = EncoderBatchPolicy('native')
+    assert prepare().preparation == 'prepared' and calls == [full]
+    pipeline.cell_batch_policy = None  # CPU default has the same effective policy.
+    assert prepare().preparation == 'reused' and calls == [full]
+    hook.remove()
+
+    def fail_bucket(module, args):
+        if len(args[0]) == 5:
+            raise RuntimeError('bucket failed')
+
+    hook = model.encoder.register_forward_pre_hook(fail_bucket)
+    pipeline.cell_batch_policy = EncoderBatchPolicy(buckets=(5,))
+    failed = prepare()
+    assert failed.preparation == 'failed' and failed.available and 'bucket failed' in failed.error
+    assert pipeline.preparation.signature('cell') is None
+    hook.remove()
+    assert prepare().preparation == 'prepared' and pipeline.preparation.failure('cell') is None
+
+
 def test_preparation_preference_default_and_restore(app):
     from recognition_lab.app.preferences import DEFAULTS, PreferencesDialog
 

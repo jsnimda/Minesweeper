@@ -7,11 +7,12 @@ import pytest
 import torch
 
 from cell_recognition.checkpoints import LoadedModel, TORCH_EXTRACTOR
+from cell_recognition.encoder_batch import EncoderBatchPolicy
 from cell_recognition.models import ModelSpec, create_model
 from cell_recognition.models.architecture import ADAPTIVE_SURFACE_FILM_ARCHITECTURE
 from recognition_lab.capture.frame import Frame
 from recognition_lab.diagnostics.performance_report import performance_report
-from recognition_lab.diagnostics.performance_tree import performance_nodes
+from recognition_lab.diagnostics.performance_tree import performance_nodes, trace_nodes
 from tests.support.cells import board, cell_pipeline, grids_result, publish, recognition
 from tests.support.recognition import recognition_controller, recognition_session
 
@@ -74,6 +75,44 @@ def complete(pending):
     return value
 
 
+def test_bucketed_operation_reports_physical_forward_and_retains_logical_counts():
+    controller, pipeline, state, result, pending, _ = setup()
+    controller.run_incremental_cells()
+    original = complete(pending)
+    pipeline.cell_batch_policy = EncoderBatchPolicy(buckets=(4,))
+    assert state.cell_result is original
+    state.select_refresh_cell(0, 1)
+    controller.run_incremental_cells()
+    # A pending worker must use the policy captured when its job was submitted.
+    pipeline.cell_batch_policy = EncoderBatchPolicy('native')
+    refreshed = complete(pending)
+    assert original.incremental_session is refreshed.incremental_session
+    assert refreshed.board.incremental_workload.reused_slots == 5
+    report = performance_report(result, cell=refreshed)
+    assert all(label in report for label in ('Batch policy: bucketed', 'Selected bucket: 4',
+               'Requested encoder inputs: 1', 'Physical encoder inputs: 4', 'Padded encoder inputs: 3',
+               'Batch utilization: 25.00%', 'Normalized inputs: 1', 'Content classified slots: 1'))
+    cell = next(n for n in performance_nodes(result, (refreshed,)) if n.key == 'cells').children[0]
+    forward = next(n for n in cell.children if n.key == 'forward')
+    assert (cell.inputs, forward.inputs, forward.passes) == (1, 4, 1)
+    assert sum(n.duration_ms for n in cell.children) == pytest.approx(cell.duration_ms)
+    assert dict(forward.details)['Physical encoder inputs'] == '4'
+    trace = refreshed.execution_trace
+    encoder, = [s for s in trace.spans if s.passes]
+    assert (encoder.inputs, encoder.logical_inputs, encoder.padded_inputs) == (4, 1, 3)
+    assert encoder.batch_policy == 'bucketed' and encoder.bucket_size == 4
+    pad, = [s for s in trace.spans if s.name == 'Pad cell encoder inputs']
+    assert pad.inputs == 3 and pad.parent_id == encoder.parent_id and pad.end_ns <= encoder.start_ns
+    root = trace_nodes([trace]).children[0]
+    node = next(n for n in root.children if n.label == 'Forward (synchronized)')
+    call = next(n for n in node.children if n.label == encoder.name)
+    assert dict(call.details)['Padded encoder inputs'] == '3'
+    controller.run_incremental_cells()
+    native = complete(pending)
+    assert native.board.incremental_workload.batch_policy == 'native'
+    assert not any(s.name == pad.name for s in native.execution_trace.spans)
+
+
 def test_incremental_jobs_capture_selection_reuse_session_and_report_workload():
     controller, pipeline, state, result, pending, _ = setup()
     controller.run_incremental_cells()
@@ -97,7 +136,7 @@ def test_incremental_jobs_capture_selection_reuse_session_and_report_workload():
     np.testing.assert_allclose(first.board.visible_probabilities, second.board.visible_probabilities, atol=1e-6)
     assert 'encoded 4/6, reused 2' in second.summary()
     report = performance_report(result, cell=second)
-    assert all(label in report for label in ('Actual encoder inputs: 4', 'Normalized inputs: 4', 'Extracted slots: 6',
+    assert all(label in report for label in ('Physical encoder inputs: 4', 'Normalized inputs: 4', 'Extracted slots: 6',
                                              'Change detection', 'Prediction materialization: Fresh model outputs'))
     cell = next(n for n in performance_nodes(result, (second,)) if n.key == 'cells').children[0]
     forward = next(n for n in cell.children if n.key == 'forward')

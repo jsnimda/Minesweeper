@@ -14,6 +14,7 @@ import torch
 from torch import Tensor
 
 from .checkpoints import LoadedModel
+from .encoder_batch import EncoderBatchPolicy, encode_batch
 from .models.architecture import (BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
                                   INDEPENDENT_ARCHITECTURE)
 from .models.dual_head import DualHeadOutput
@@ -33,6 +34,8 @@ class IncrementalWorkload:
     visible_classified_slots: int
     cache_reset: bool
     reused_cpu_predictions: bool = False
+    batch_policy: str = 'native'
+    bucket_size: int | None = None
 
     @property
     def extracted_slots(self) -> int:
@@ -45,6 +48,23 @@ class IncrementalWorkload:
     @property
     def encoded_slots(self) -> int:
         return len(self.encoded_indices)
+
+    @property
+    def requested_encoder_inputs(self) -> int:
+        """Union of dirty and explicitly requested cells, or all cells on reset."""
+        return self.encoded_slots
+
+    @property
+    def physical_encoder_inputs(self) -> int:
+        return self.bucket_size or self.encoded_slots
+
+    @property
+    def padded_encoder_inputs(self) -> int:
+        return self.physical_encoder_inputs - self.encoded_slots
+
+    @property
+    def batch_utilization(self) -> float | None:
+        return self.encoded_slots / self.physical_encoder_inputs if self.encoder_calls else None
 
     @property
     def reused_slots(self) -> int:
@@ -74,12 +94,14 @@ class _Refresh:
     changed: tuple[int, ...] | None
     requested: tuple[int, ...]
     encoded: tuple[int, ...]
+    policy: EncoderBatchPolicy
 
-    def workload(self, *, context=0, surface=0, content=0, visible=0):
+    def workload(self, *, bucket=None, context=0, surface=0, content=0, visible=0):
         return IncrementalWorkload(
             self.pixels.shape[0], self.changed, self.requested, self.encoded,
             context, surface, content, visible, self.previous is None,
             not self.encoded and self.previous is not None and self.previous.predictions is not None,
+            batch_policy=self.policy.mode, bucket_size=bucket,
         )
 
 
@@ -142,17 +164,22 @@ class IncrementalBoardSession:
         with self._lock:
             self._cache = None
 
-    def recognize(self, image, x_edges, y_edges, *, refresh_cells=(), trace=None):
-        """Return the ordinary complete BoardRecognitionResult with workload."""
+    def recognize(self, image, x_edges, y_edges, *, refresh_cells=(), trace=None,
+                  batch_policy: EncoderBatchPolicy | None = None):
+        """Recognize a complete board. Only reusable updates can use buckets.
+
+        By default MPS uses buckets and other devices use native batches.
+        Changing policy between calls preserves cached evidence.
+        """
         from .inference import _recognize_board
         with self._lock:
             result, candidate = _recognize_board(
                 self._loaded, image, x_edges, y_edges, trace=trace,
-                incremental=self, refresh_cells=refresh_cells)
+                incremental=self, refresh_cells=refresh_cells, batch_policy=batch_policy)
             self._cache = candidate
             return result
 
-    def _compare(self, pixels, valid, key, requested, trace):
+    def _compare(self, pixels, valid, key, requested, trace, policy):
         count = valid.numel()
         signature = _model_signature(self._loaded.model)
         key = (*key, signature)
@@ -169,7 +196,7 @@ class IncrementalBoardSession:
                 dirty = dirty | (flat_valid != previous.valid)
                 changed = tuple(np.flatnonzero(dirty.cpu().numpy()).tolist())
             encoded = tuple(sorted(set(changed).union(requested)))
-        return _Refresh(key, pixels, flat_valid, previous, changed, requested, encoded)
+        return _Refresh(key, pixels, flat_valid, previous, changed, requested, encoded, policy)
 
     def _forward(self, inputs, index, valid, refresh, trace):
         model = self._loaded.model
@@ -179,9 +206,22 @@ class IncrementalBoardSession:
         previous = refresh.previous
         old_embeddings = previous.embeddings if previous else None
         old_output = previous.output if previous else None
-        with trace('Cell encoder forward (host call)', inputs=len(inputs), passes=1, device=device):
-            encode = model.encode_cells if spec.is_adaptive else model.encoder
-            selected = encode(inputs)
+        logical = len(inputs)
+        bucket = refresh.policy.bucket_for(logical) if previous is not None else None
+        padding = (bucket or logical) - logical
+        batch = inputs
+        if padding:
+            with trace('Pad cell encoder inputs', device=device, inputs=padding):
+                batch = torch.cat((inputs, inputs[:1].expand(padding, -1, -1, -1)))
+        with trace('Cell encoder forward (host call)', inputs=len(batch), passes=1, device=device,
+                   logical_inputs=logical, padded_inputs=padding, batch_policy=refresh.policy.mode,
+                   bucket_size=bucket):
+            selected = encode_batch(self._loaded, batch)
+        if padding:
+            selected = selected[:logical]
+            if logical == count:
+                # A full replacement retains this tensor directly. Release padded storage.
+                selected = selected.clone()
         embeddings = _replace(old_embeddings, index, selected, count)
 
         context_slots = surface_slots = content_slots = visible_slots = 0
@@ -217,6 +257,6 @@ class IncrementalBoardSession:
             visible_slots = len(inputs)
         else:
             raise ValueError('Unsupported incremental model architecture')
-        workload = refresh.workload(context=context_slots, surface=surface_slots,
+        workload = refresh.workload(bucket=bucket, context=context_slots, surface=surface_slots,
                                     content=content_slots, visible=visible_slots)
         return _Cache(refresh.key, refresh.pixels, refresh.valid, embeddings, output), workload

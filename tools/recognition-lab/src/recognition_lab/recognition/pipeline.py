@@ -16,6 +16,7 @@ from ..models.configuration import PreparationState
 from ..models.identity import fingerprint_before_load, identity_after_load
 
 _MODEL_IDS = count(1)
+_PIPELINE_POLICY = object()
 
 
 def _attach_upstream(result, trace):
@@ -44,7 +45,9 @@ class Settings:
 
 
 class Pipeline:
-    def __init__(self):
+    def __init__(self, *, cell_batch_policy=None):
+        # Optional immutable EncoderBatchPolicy shared by preparation and recognition.
+        self.cell_batch_policy = cell_batch_policy
         self.yolo = None
         self.yolo_path = None
         self.yolo_id = None
@@ -248,7 +251,8 @@ class Pipeline:
                                    numeric_status, geometry_error, geometry_details)
 
     @traced_job('Cell recognition API', _attach_value)
-    def recognize_cells(self, image, result, grid, *, incremental=False, session=None, refresh_cells=()):
+    def recognize_cells(self, image, result, grid, *, incremental=False, session=None, refresh_cells=(),
+                        batch_policy=_PIPELINE_POLICY):
         """Recognize the selected accepted grid in native screenshot coordinates."""
         if image is None:
             raise ValueError('Open or capture an image first')
@@ -271,11 +275,14 @@ class Pipeline:
         execution_device = str(next(self.cell.model.parameters()).device)
         if incremental:
             from cell_recognition.incremental import IncrementalBoardSession
+            if batch_policy is _PIPELINE_POLICY:
+                batch_policy = self.cell_batch_policy
             if session is None:
                 session = IncrementalBoardSession(self.cell)
             elif session.loaded_model is not self.cell:
                 raise ValueError('Incremental session belongs to a different model load')
-            board = session.recognize(rgb, *edges, refresh_cells=refresh_cells, trace=trace_scope)
+            board = session.recognize(rgb, *edges, refresh_cells=refresh_cells, trace=trace_scope,
+                                      batch_policy=batch_policy)
         else:
             if session is not None or refresh_cells:
                 raise ValueError('Cell refresh requires incremental recognition')

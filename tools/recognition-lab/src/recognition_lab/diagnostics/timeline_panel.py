@@ -273,6 +273,8 @@ class TimelineCanvas(QAbstractScrollArea):
                      f'Wall time: {span.duration_ms:.6f} ms', f'Thread: {span.thread_name} ({span.thread_id})',
                      f'Status: {span.status}']
             for label, metadata in (('Inputs', span.inputs), ('Forward calls', span.passes),
+                                    ('Logical inputs', span.logical_inputs), ('Padded inputs', span.padded_inputs),
+                                    ('Batch policy', span.batch_policy), ('Bucket', span.bucket_size),
                                     ('Device', span.device), ('Error', span.error_type)):
                 if metadata is not None:
                     lines.append(f'{label}: {metadata}')

@@ -30,6 +30,10 @@ class TraceSpan:
     inputs: int | None = None
     passes: int | None = None
     device: str | None = None
+    logical_inputs: int | None = None
+    padded_inputs: int | None = None
+    batch_policy: str | None = None
+    bucket_size: int | None = None
 
     @property
     def duration_ms(self):
@@ -59,7 +63,8 @@ class TraceRecorder:
         self._parent = ContextVar('trace_parent', default=None)
 
     @contextmanager
-    def span(self, name, *, inputs=None, passes=None, device=None, parent_id=None):
+    def span(self, name, *, inputs=None, passes=None, device=None, parent_id=None,
+             logical_inputs=None, padded_inputs=None, batch_policy=None, bucket_size=None):
         parent = self._parent.get() if parent_id is None else parent_id
         with self._lock:
             identity = next(self._ids)
@@ -79,7 +84,7 @@ class TraceRecorder:
             self._parent.reset(token)
             event = TraceSpan(identity, parent, name, start, end, thread_id, thread_name,
                               'failed' if error is not None else 'completed', error,
-                              inputs, passes, device)
+                              inputs, passes, device, logical_inputs, padded_inputs, batch_policy, bucket_size)
             with self._lock:
                 self._spans.append(event)
                 self._active.remove(identity)

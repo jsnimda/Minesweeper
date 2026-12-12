@@ -234,6 +234,7 @@ class RecognitionController:
             self.warn('Cell recognition', 'Requires: ' + ', '.join(errors))
             return
         pipeline = self.pipeline
+        batch_policy = pipeline.cell_batch_policy if incremental else None
         request = selection.begin_cells(incremental=incremental)
         self._cell_request = request
         self.derived_changed()
@@ -255,7 +256,8 @@ class RecognitionController:
         def action():
             if incremental:
                 return pipeline.recognize_cells(request.image, request.result, request.grid, incremental=True,
-                                                session=request.incremental_session, refresh_cells=request.refresh_cells)
+                                                session=request.incremental_session, refresh_cells=request.refresh_cells,
+                                                batch_policy=batch_policy)
             return pipeline.recognize_cells(request.image, request.result, request.grid)
 
         self.operations.start_worker(action, completed, operation='cell recognition')

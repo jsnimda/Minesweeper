@@ -3,7 +3,8 @@
 Timing values are wall-clock seconds and include device completion on
 CUDA/MPS. The incremental comparison completes at the dirty-mask read.
 Extraction includes native image transfer for the torch extractor. Input
-preparation includes selected-cell gathering and any input transfer. Output
+preparation includes selected-cell gathering and any input transfer.
+Forward includes any encoder padding and trimming. Output
 materialization includes host copies and any device-to-host transfers.
 Skipped stages report zero. Model-internal waits stay in their own stage.
 """
@@ -25,6 +26,7 @@ from .models.architecture import (BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITEC
                                   INDEPENDENT_ARCHITECTURE)
 from .torch_extraction import extract_cells_torch
 from .rejection import RecognitionDecision, RejectionPolicy, decide_recognition
+from .encoder_batch import resolve_batch_policy
 from .incremental import IncrementalWorkload, _indices
 
 
@@ -158,7 +160,7 @@ def recognize_board(loaded: LoadedModel, image: np.ndarray, x_edges, y_edges, *,
 
 
 def _recognize_board(loaded, image, x_edges, y_edges, *, trace=None,
-                     incremental=None, refresh_cells=()):
+                     incremental=None, refresh_cells=(), batch_policy=None):
     if (not isinstance(image, np.ndarray) or image.ndim != 3 or image.shape[2] != 3
             or image.dtype != np.uint8 or not all(image.shape[:2])):
         raise ValueError("image must be a nonempty H × W × 3 uint8 RGB array")
@@ -210,7 +212,8 @@ def _recognize_board(loaded, image, x_edges, y_edges, *, trace=None,
                 source_valid = torch.from_numpy(extracted.valid) if reference else extracted.valid
                 key = (image.shape, x.tobytes(), y.tobytes(), size, method, implementation,
                        loaded.spec, str(device))
-                refresh = incremental._compare(pixels, source_valid, key, requested, trace)
+                policy = resolve_batch_policy(device, batch_policy)
+                refresh = incremental._compare(pixels, source_valid, key, requested, trace, policy)
             comparison_time = perf_counter() - start
 
         preparation_time = forward_time = 0.0

@@ -18,12 +18,41 @@ def synchronize(device):
 def preparation_request_key(pipeline, key, settings):
     """Identify relevant settings even when device resolution is unavailable."""
     extra = (settings.imgsz, settings.confidence) if key == 'yolo' else (settings.batch_size,) if key == 'phase' else ()
+    if key == 'cell':
+        extra = (pipeline.cell_batch_policy,)
     return (getattr(pipeline, key + '_id'), id(getattr(pipeline, key)), settings.device, *extra)
 
 
 def preparation_key(pipeline, key, settings):
     request = preparation_request_key(pipeline, key, settings)
-    return (*request[:2], device_for(settings.device), *request[3:])
+    device = device_for(settings.device)
+    if key == 'cell':
+        from cell_recognition.encoder_batch import resolve_batch_policy
+        return (*request[:2], device, resolve_batch_policy(device, pipeline.cell_batch_policy).active_buckets)
+    return (*request[:2], device, *request[3:])
+
+
+def _warm_cell_buckets(loaded, device, buckets):
+    import torch
+    from cell_recognition.encoder_batch import encode_batch
+
+    spec = loaded.spec
+    if spec.is_adaptive:
+        # Variable pitch has no single fixed shape. Prepare one representative resolution.
+        config = loaded.metadata['preprocessing']
+        encoder = loaded.model.encoder
+        height = width = (config.get('min_size', encoder.min_input_size)
+                          + config.get('max_size', encoder.max_input_size)) // 2
+    else:
+        height, width = spec.input_height, spec.input_width
+    synchronize(device)
+    start = perf_counter()
+    for batch in buckets:
+        inputs = torch.zeros((batch, spec.input_channels, height, width), dtype=torch.float32, device=device)
+        encode_batch(loaded, inputs)
+    synchronize(device)
+    elapsed = (perf_counter() - start) * 1000
+    return f'encoder buckets {buckets} at {height}×{width} ({elapsed:.3f} ms included)'
 
 
 def warm_model(pipeline, key, settings, progress):
@@ -74,11 +103,15 @@ def warm_model(pipeline, key, settings, progress):
                 predictor([canvas] * settings.batch_size, [mask] * settings.batch_size)
             shapes = f'RGB {width}×{height}; batches 1' + (f', {settings.batch_size}' if settings.batch_size > 1 else '')
         elif key == 'cell':
+            from cell_recognition.encoder_batch import resolve_batch_policy
             from cell_recognition.inference import recognize_board
             model.model.eval()
             image = np.zeros((16 * 32, 30 * 32, 3), dtype=np.uint8)
             recognize_board(model, image, np.arange(31) * 32, np.arange(17) * 32)
             shapes = '30×16 board; 480 valid cells, 32 px pitch'
+            buckets = resolve_batch_policy(device, pipeline.cell_batch_policy).active_buckets
+            if buckets:
+                shapes += '; ' + _warm_cell_buckets(model, device, buckets)
         else:
             from numeric_recognition.inference import recognize_numeric
             model.model.eval()
