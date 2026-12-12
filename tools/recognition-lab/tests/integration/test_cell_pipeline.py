@@ -242,3 +242,40 @@ def test_run_all_initializes_session_with_one_encoder_call(monkeypatch):
     assert updated.board.incremental_workload.reused_cpu_predictions
     assert calls == [6]
     handle.remove()
+
+
+@pytest.mark.parametrize('mode', ['RGB', 'RGBA', 'L', 'P'])
+def test_native_rgb_conversion_matches_pillow(mode):
+    from recognition_lab.recognition.pipeline import _native_rgb_array, _rgb_image
+    image = Image.new(mode, (11, 7))
+    if mode == 'P':
+        image.putpalette([i for i in range(256) for _ in range(3)])
+    expected = np.asarray(image.convert('RGB'))
+    np.testing.assert_array_equal(_native_rgb_array(image), expected)
+    assert (_rgb_image(image) is image) == (mode == 'RGB')
+
+
+def test_empty_targeted_request_never_converts_image(monkeypatch):
+    image, result, grid = fixture()
+    pipeline = pipeline_for(INDEPENDENT_ARCHITECTURE)
+    first = pipeline.recognize_cells(image, result, grid)
+    monkeypatch.setattr('recognition_lab.recognition.pipeline._native_rgb_array',
+                        lambda image: pytest.fail('empty request converted screenshot'))
+    with pytest.raises(ValueError, match='at least one cell'):
+        pipeline.recognize_cells(image, result, grid, session=first.incremental_session, cells=[])
+
+
+@pytest.mark.parametrize('mode', ['RGB', 'RGBA', 'L', 'P'])
+def test_cell_recognition_matches_previous_rgb_conversion(monkeypatch, mode):
+    from recognition_lab.recognition import pipeline as pipeline_module
+    image, result, grid = fixture()
+    image = image.convert(mode)
+    pipeline = pipeline_for(ADAPTIVE_SURFACE_FILM_ARCHITECTURE)
+    optimized = pipeline_module._native_rgb_array
+    monkeypatch.setattr(pipeline_module, '_native_rgb_array', lambda image: np.asarray(image.convert('RGB')))
+    old = pipeline.recognize_cells(image, result, grid)
+    monkeypatch.setattr(pipeline_module, '_native_rgb_array', optimized)
+    new = pipeline.recognize_cells(image, result, grid)
+    for name in ('extraction_valid', 'source_rectangles', 'cell_images', 'visible_predictions',
+                 'visible_probabilities', 'confidence', 'surface_probabilities', 'content_probabilities', 'invalid_mass'):
+        np.testing.assert_array_equal(getattr(old.board, name), getattr(new.board, name))

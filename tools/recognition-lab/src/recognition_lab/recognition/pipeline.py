@@ -19,6 +19,16 @@ _MODEL_IDS = count(1)
 _PIPELINE_POLICY = object()
 
 
+def _rgb_image(image):
+    """Reuse RGB images; convert other modes with Pillow's normal semantics."""
+    return image if image.mode == 'RGB' else image.convert('RGB')
+
+
+def _native_rgb_array(image):
+    """Materialize the native RGB pixels without a redundant Pillow image copy."""
+    return np.asarray(_rgb_image(image))
+
+
 def _attach_upstream(result, trace):
     result.execution_trace = trace
     return result
@@ -101,7 +111,7 @@ class Pipeline:
         if bounds[0] >= bounds[2] or bounds[1] >= bounds[3]:
             raise ValueError('Empty detection crop')
         with trace_scope("Numeric crop extraction"):
-            crop = image.crop(bounds).convert('RGB')
+            crop = _rgb_image(image.crop(bounds))
         started = perf_counter()
         with trace_scope("Numeric inference API"):
             inference = recognize_numeric(self.numeric, crop, trace=trace_scope)
@@ -278,7 +288,7 @@ class Pipeline:
             raise ValueError('A targeted session requires selected cells.')
         start = perf_counter()
         with trace_scope("Native RGB conversion"):
-            rgb = np.asarray(image.convert('RGB'))
+            rgb = _native_rgb_array(image)
         execution_device = str(next(self.cell.model.parameters()).device)
         if cells is None:
             session = IncrementalBoardSession(self.cell)
@@ -385,7 +395,7 @@ class Pipeline:
         model = self.phase.to(device).eval()
         output = self._geometry_output(result, settings, device)
         started = perf_counter()
-        source = image.convert("RGB")
+        source = _rgb_image(image)
         for index, detection in enumerate(result.detections):
             if detection.name != "grid":
                 continue
