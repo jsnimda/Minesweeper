@@ -1,10 +1,19 @@
 """Named snapshots of the model configuration in the application's QSettings."""
 from uuid import uuid4
 
+from grid_geometry.recognition.inference_policy import FULL_TILES, supported_inference_policy
+
 from .configuration import MODEL_KEYS
 
-CONFIG_KEYS = tuple(f'{key}/path' for key in MODEL_KEYS) + ('device', 'imgsz', 'confidence', 'padding', 'batch_size')
+CONFIG_KEYS = tuple(f'{key}/path' for key in MODEL_KEYS) + (
+    'device', 'imgsz', 'confidence', 'padding', 'batch_size', 'inference_policy',
+)
 CONFIG_TYPES = {'imgsz': int, 'confidence': float, 'padding': int, 'batch_size': int}
+
+
+def stored_inference_policy(value):
+    """Legacy settings and unknown identifiers restore the original full plan."""
+    return value if supported_inference_policy(value) else FULL_TILES
 
 
 class ModelProfiles:
@@ -19,6 +28,7 @@ class ModelProfiles:
                     name = settings.value('name', '', type=str)
                     config = {key: settings.value('config/' + key, type=CONFIG_TYPES.get(key, str))
                               for key in CONFIG_KEYS}
+                    config['inference_policy'] = stored_inference_policy(config['inference_policy'])
                     if name and all(value is not None for value in config.values()):
                         self.profiles[ident] = {'name': name, 'config': config}
                 finally:

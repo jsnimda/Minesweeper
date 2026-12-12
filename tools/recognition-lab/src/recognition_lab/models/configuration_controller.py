@@ -2,7 +2,7 @@ from PySide6.QtCore import QSettings, QSignalBlocker
 from PySide6.QtWidgets import QInputDialog, QMessageBox
 
 from .configuration import MODEL_KEYS, checkpoint_path, stored_path
-from .profiles import ModelProfiles
+from .profiles import ModelProfiles, stored_inference_policy
 
 
 class ModelConfigurationController:
@@ -31,6 +31,7 @@ class ModelConfigurationController:
         self.controls.profile_selector.currentIndexChanged.connect(self.switch_profile)
         self.controls.device.currentIndexChanged.connect(self.device_changed)
         self.controls.device.currentIndexChanged.connect(self.configuration_changed)
+        self.controls.inference_policy.currentIndexChanged.connect(self.configuration_changed)
         for widget in (self.controls.imgsz, self.controls.conf, self.controls.padding, self.controls.batch_size):
             widget.valueChanged.connect(self.configuration_changed)
         for key in MODEL_KEYS:
@@ -40,6 +41,7 @@ class ModelConfigurationController:
         for key in MODEL_KEYS:
             self.controls.checkpoint_field(key).textChanged.connect(self.save_model_configuration)
         self.controls.device.currentIndexChanged.connect(self.save_model_configuration)
+        self.controls.inference_policy.currentIndexChanged.connect(self.save_model_configuration)
         for widget in (self.controls.imgsz, self.controls.conf, self.controls.padding, self.controls.batch_size):
             widget.valueChanged.connect(self.save_model_configuration)
 
@@ -51,18 +53,27 @@ class ModelConfigurationController:
     def model_configuration(self):
         config = {f'{key}/path': stored_path(self.controls.checkpoint_field(key).text(), self.project_root) for key in MODEL_KEYS}
         config.update(device=self.controls.device.currentText(), imgsz=self.controls.imgsz.value(), confidence=self.controls.conf.value(),
-                      padding=self.controls.padding.value(), batch_size=self.controls.batch_size.value())
+                      padding=self.controls.padding.value(), batch_size=self.controls.batch_size.value(),
+                      inference_policy=self.controls.inference_policy.currentData())
         return config
+
+    def _set_inference_policy(self, value):
+        selector = self.controls.inference_policy
+        selector.setCurrentIndex(selector.findData(stored_inference_policy(value)))
 
     def apply_model_configuration(self, config):
         before = self.model_configuration()
-        widgets = [self.controls.checkpoint_field(key) for key in MODEL_KEYS] + [self.controls.device, self.controls.imgsz, self.controls.conf, self.controls.padding, self.controls.batch_size]
+        widgets = [self.controls.checkpoint_field(key) for key in MODEL_KEYS] + [
+            self.controls.device, self.controls.imgsz, self.controls.conf, self.controls.padding,
+            self.controls.batch_size, self.controls.inference_policy,
+        ]
         blockers = [QSignalBlocker(widget) for widget in widgets]
         try:
             for key in MODEL_KEYS:
                 path = checkpoint_path(config[f'{key}/path'], self.project_root)
                 self.controls.checkpoint_field(key).setText(str(path) if path is not None else '')
             self.controls.device.setCurrentText(config['device'])
+            self._set_inference_policy(config.get('inference_policy'))
             for key, widget in (('imgsz', self.controls.imgsz), ('confidence', self.controls.conf),
                                 ('padding', self.controls.padding), ('batch_size', self.controls.batch_size)):
                 widget.setValue(config[key])
@@ -198,6 +209,7 @@ class ModelConfigurationController:
         device = self.settings.value('models/device', 'auto', type=str)
         index = self.controls.device.findText(device)
         if index >= 0: self.controls.device.setCurrentIndex(index)
+        self._set_inference_policy(self.settings.value('models/inference_policy'))
         for key, widget, value_type in (('imgsz', self.controls.imgsz, int), ('confidence', self.controls.conf, float),
                                         ('padding', self.controls.padding, int), ('batch_size', self.controls.batch_size, int)):
             try:

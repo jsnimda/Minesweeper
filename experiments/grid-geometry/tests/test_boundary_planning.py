@@ -15,6 +15,83 @@ from grid_geometry.recognition.observation_planning import known_rectangle
 from grid_geometry.recognition.lattice_consensus import periodic_distance
 
 
+def test_sparse_prepares_only_five_tiles_on_shared_fractional_raster(monkeypatch):
+    image = Image.fromarray(np.random.default_rng(1).integers(1, 256, (430, 650, 3), dtype=np.uint8))
+    box = (3.25, -4.5, 642.6, 421.75)
+    options = dict(scale=.57, tile_size=(100, 80))
+    full = prepare_boundary_observations(image, box, **options).prepared
+    assert full.inference_policy == "full_tiles" and full.layout == (4, 4)
+    created = []
+    new = Image.new
+
+    def count_canvas(mode, size, *args, **kwargs):
+        created.append(size)
+        return new(mode, size, *args, **kwargs)
+
+    monkeypatch.setattr(Image, "new", count_canvas)
+    sparse = prepare_boundary_observations(image, box, inference_policy="sparse_tiles", **options)
+    assert created == [(100, 80)] * 5
+    plan = sparse.prepared
+    assert plan.inference_policy == "sparse_tiles" and plan.layout is None
+    assert plan.reference_layout == full.layout
+    assert plan.requested_box == full.requested_box and plan.transform == full.transform
+    assert plan.transform.scale_x != plan.transform.scale_y
+    w, h = plan.transform.resized_size
+    assert [tile.box[:2] for tile in plan.tiles] == [
+        (0, 0), (w-100, 0), ((w-99)//2, (h-79)//2), (0, h-80), (w-100, h-80),
+    ]
+    assert sparse.expected_sides == (
+        ("left", "top"), ("right", "top"), (), ("left", "bottom"), ("right", "bottom"),
+    )
+    center = plan.tiles[2]
+    assert center.box not in {tile.box for tile in full.tiles}
+    point = (231.625, 212.75)
+    actual = center.screen_to_input(point)
+    np.testing.assert_allclose(actual, full.tiles[0].screen_to_input(point) - center.box[:2])
+    np.testing.assert_allclose(center.input_to_screen(actual), point)
+    assert not plan.tiles[0].known_mask[0, 0] and not np.asarray(plan.tiles[0].image)[0, 0].any()
+    for index, other in zip((0, 1, 3, 4), (0, 3, 12, 15)):
+        tile, reference = plan.tiles[index], full.tiles[other]
+        assert tile.box == reference.box
+        np.testing.assert_array_equal(tile.image, reference.image)
+        np.testing.assert_array_equal(tile.known_mask, reference.known_mask)
+        np.testing.assert_allclose(tile.input_to_screen(point), reference.input_to_screen(point))
+
+
+@pytest.mark.parametrize("size", [(40, 40), (110, 110), (450, 30), (30, 450)])
+def test_sparse_retains_complete_small_plans(size):
+    image = Image.new("RGB", (500, 500))
+    plans = [prepare_boundary_observations(image, (0, 0, *size), tile_size=(100, 100), inference_policy=policy)
+             for policy in ("full_tiles", "sparse_tiles")]
+    full, sparse = plans
+    assert len(full.prepared.tiles) <= 5
+    assert sparse.prepared.layout == full.prepared.layout
+    assert sparse.prepared.inference_policy == "sparse_tiles"
+    assert sparse.expected_sides == full.expected_sides
+    assert [t.box for t in sparse.prepared.tiles] == [t.box for t in full.prepared.tiles]
+
+
+@pytest.mark.parametrize("size, starts, sides", [
+    ((40, 601), [(0, 0), (0, 266), (0, 531)],
+     (("left", "right", "top"), ("left", "right"), ("left", "right", "bottom"))),
+    ((601, 40), [(0, 0), (266, 0), (531, 0)],
+     (("left", "top", "bottom"), ("top", "bottom"), ("right", "top", "bottom"))),
+])
+def test_sparse_single_axis_merges_corner_sides(size, starts, sides):
+    plan = prepare_boundary_observations(Image.new("RGB", size), (0, 0, *size),
+                                         tile_size=(100, 100), inference_policy="sparse_tiles")
+    assert [tile.box[:2] for tile in plan.prepared.tiles] == starts
+    assert plan.expected_sides == sides
+
+
+def test_sparse_center_rounded_onto_edge_does_not_vote():
+    plan = prepare_boundary_observations(Image.new("RGB", (500, 500)), (0, 0, 71, 250),
+                                         tile_size=(100, 100), inference_policy="sparse_tiles")
+    assert plan.prepared.reference_layout == (2, 3)
+    assert plan.prepared.tiles[2].box[0] == 1
+    assert plan.expected_sides[2] == ()
+
+
 @pytest.mark.parametrize(
     "scale, box, expected_crop",
     [

@@ -3,6 +3,20 @@
 from numbers import Integral
 
 
+def five_point_starts(last_x, last_y):
+    """Corners and center in raster order, rounding half pixels upward.
+
+    A one-tile axis has last start zero. Deduplicate before sorting to
+    keep the center between the extremes on either single-tile axis.
+    """
+    positions = {
+        (0, 0), (last_x, 0),
+        ((last_x + 1) // 2, (last_y + 1) // 2),
+        (0, last_y), (last_x, last_y),
+    }
+    return sorted(positions, key=lambda point: (point[1], point[0]))
+
+
 def tile_starts(length, tile, overlap):
     if length <= 0 or tile <= 0 or not 0 <= overlap < tile:
         raise ValueError('invalid tile layout')

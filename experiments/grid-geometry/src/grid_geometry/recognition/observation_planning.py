@@ -12,7 +12,8 @@ from PIL import Image
 
 from ..geometry import coordinate_array, validate_size
 from ..preprocessing import DEFAULT_CANVAS_SIZE, ImageTransform
-from .tile_layout import adaptive_tile_starts
+from .inference_policy import FULL_TILES, SPARSE_TILES, validate_inference_policy
+from .tile_layout import adaptive_tile_starts, five_point_starts
 
 
 @dataclass(frozen=True)
@@ -66,10 +67,17 @@ class PreparedTile:
 
 @dataclass(frozen=True)
 class PreparedObservations:
+    """Tile boxes give the actual positions in the resized raster.
+
+    Only complete rectangles have a layout. For subsampled plans the full
+    dimensions are retained separately as reference_layout.
+    """
     requested_box: tuple[int, int, int, int]
     transform: ImageTransform
     tiles: tuple[PreparedTile, ...]
-    layout: tuple[int, int]
+    layout: tuple[int, int] | None
+    inference_policy: str = FULL_TILES
+    reference_layout: tuple[int, int] | None = None
 
 
 def _known_axis(source_length, resized_length, known_start, known_end):
@@ -87,13 +95,15 @@ def _known_axis(source_length, resized_length, known_start, known_end):
     return left & right
 
 
-def prepare_observations(image, requested_box, *, scale=1., tile_size=DEFAULT_CANVAS_SIZE, overlap=0):
+def prepare_observations(image, requested_box, *, scale=1., tile_size=DEFAULT_CANVAS_SIZE,
+                         overlap=0, inference_policy=FULL_TILES):
     """Extract an unclipped crop and prepare adaptive fixed-size model inputs.
 
     The source is always the supplied original screenshot. The requested box
     has integer pixel edges and can lie partly or wholly outside it. ``overlap``
     is a pixel count applied to both axes. This function does not decode fields.
     """
+    validate_inference_policy(inference_policy)
     if not isinstance(image, Image.Image):
         raise ValueError('image must be a PIL image')
     validate_size(image.size, name='image size')
@@ -116,19 +126,26 @@ def prepare_observations(image, requested_box, *, scale=1., tile_size=DEFAULT_CA
     kx1, ky1 = min(width, image.width-x0), min(height, image.height-y0)
     kx = _known_axis(width, resized[0], kx0, kx1)
     ky = _known_axis(height, resized[1], ky0, ky1)
-    known = ky[:, None] & kx[None, :]
     xs = adaptive_tile_starts(resized[0], tw, overlap)
     ys = adaptive_tile_starts(resized[1], th, overlap)
+    layout = (len(xs), len(ys))
+    reference_layout = None
+    if inference_policy == SPARSE_TILES and len(xs) * len(ys) > 5:
+        starts = five_point_starts(xs[-1], ys[-1])
+        reference_layout, layout = layout, None
+    else:
+        starts = ((x, y) for y in ys for x in xs)
     tiles = []
-    for y in ys:
-        for x in xs:
-            right, bottom = min(x+tw, resized[0]), min(y+th, resized[1])
-            canvas = Image.new('RGB', (tw, th))
-            canvas.paste(scaled.crop((x, y, right, bottom)), (0, 0))
-            mask = np.zeros((th, tw), dtype=bool)
-            mask[:bottom-y, :right-x] = known[y:bottom, x:right]
-            tiles.append(PreparedTile((x, y, right, bottom), canvas, mask, transform, (x0, y0, x1, y1)))
-    return PreparedObservations((x0, y0, x1, y1), transform, tuple(tiles), (len(xs), len(ys)))
+    for x, y in starts:
+        right, bottom = min(x+tw, resized[0]), min(y+th, resized[1])
+        box = (x, y, right, bottom)
+        canvas = Image.new('RGB', (tw, th))
+        canvas.paste(scaled.crop(box), (0, 0))
+        mask = np.zeros((th, tw), dtype=bool)
+        mask[:bottom-y, :right-x] = ky[y:bottom, None] & kx[None, x:right]
+        tiles.append(PreparedTile(box, canvas, mask, transform, (x0, y0, x1, y1)))
+    return PreparedObservations((x0, y0, x1, y1), transform, tuple(tiles), layout,
+                                inference_policy, reference_layout)
 
 
 def known_rectangle(mask):

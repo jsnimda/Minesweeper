@@ -1,6 +1,7 @@
 """Immutable stage provenance, validation and pending-settings comparison."""
 from dataclasses import dataclass
 import math
+from grid_geometry.recognition.inference_policy import FULL_TILES, INFERENCE_POLICIES, supported_inference_policy
 from ..models.configuration import checkpoint_path
 
 from ..paths import PROJECT_ROOT
@@ -29,6 +30,7 @@ class GeometryProvenance:
     batch_size: int = 8
     checkpoint_sha256: str | None = None
     fingerprint_status: str = 'unavailable'
+    inference_policy: str = FULL_TILES
 
 
 def validation_errors(settings, stage, available_devices=None):
@@ -50,6 +52,8 @@ def validation_errors(settings, stage, available_devices=None):
             errors.append('Initial search padding must be an integer from 0 to 2000 pixels')
         if type(settings.batch_size) is not int or not 1 <= settings.batch_size <= 128:
             errors.append('Inference batch size must be an integer from 1 to 128')
+        if not supported_inference_policy(settings.inference_policy):
+            errors.append('Choose a supported geometry inference method')
     return tuple(errors)
 
 
@@ -90,7 +94,8 @@ def stage_mismatches(settings, provenance, loaded_path, model_id, editable_path)
                  ('confidence', settings.confidence, provenance.confidence)]
     else:
         pairs = [('initial search padding', settings.padding, provenance.padding),
-                 ('inference batch size', settings.batch_size, provenance.batch_size)]
+                 ('inference batch size', settings.batch_size, provenance.batch_size),
+                 ('geometry inference method', settings.inference_policy, provenance.inference_policy)]
     differences.extend(label for label, current, old in pairs if current != old)
     return tuple(differences)
 
@@ -106,6 +111,7 @@ def stage_summary(label, settings, provenance, loaded_path, model_id, editable_p
     if isinstance(provenance, DetectionProvenance):
         detail = f'requested size {provenance.requested_image_size}; confidence {provenance.confidence}'
     else:
-        detail = (f'compact boundary-first; initial search padding {provenance.padding}; '
+        detail = (f'compact boundary-first · {INFERENCE_POLICIES[provenance.inference_policy]}; '
+                  f'initial search padding {provenance.padding}; '
                   f'inference batch size {provenance.batch_size}')
     return f'{label}: {state}\n{common}\n{detail}'

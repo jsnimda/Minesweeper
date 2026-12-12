@@ -103,7 +103,8 @@ def test_loaded_models_use_shared_compact_predictor(tmp_path, monkeypatch, archi
 
     monkeypatch.setattr(pipeline.phase, "forward", forward)
 
-    def recognize(image, box, padding, predict):
+    def recognize(image, box, padding, predict, *, inference_policy):
+        assert inference_policy == "full_tiles"
         assert isinstance(predict, ModelPredictor)
         canvas = np.full((384, 384, 3), (32, 128, 255), dtype=np.uint8)
         (compact,) = predict((canvas,), (np.ones((384, 384), dtype=bool),))

@@ -1,6 +1,8 @@
 """Presentation data and viewer selection policy for recognition results."""
 from dataclasses import dataclass
 
+from grid_geometry.recognition.inference_policy import INFERENCE_POLICIES, SPARSE_TILES
+
 from ..recognition.state import ResultId
 
 
@@ -55,11 +57,19 @@ def explorer_items(snapshot):
             summary = f'Scale {data.scale:g} · {status}'
         elif identity.kind == 'plan':
             label = 'Initial observation plan'
-            nx, ny = data.prepared.layout
-            summary = f'{nx} × {ny} tiles'
+            prepared = data.prepared
+            if prepared.layout is None:
+                nx, ny = prepared.reference_layout
+                summary = f'{len(prepared.tiles)} initial · full layout {nx} × {ny}'
+            else:
+                nx, ny = prepared.layout
+                summary = f'{nx} × {ny} tiles'
+            if prepared.inference_policy == SPARSE_TILES:
+                summary = f'{INFERENCE_POLICIES[SPARSE_TILES]} · {summary}'
         elif identity.kind == 'observations':
             label = 'Observations'
-            summary = f'{len(data.observations)} unique · {len(set(data.initial_indices))} initial'
+            initial = len(set(data.initial_indices))
+            summary = f'{len(data.observations)} unique · {initial} initial · {len(data.observations) - initial} retry'
         elif identity.kind == 'observation':
             label = f'Observation {identity.subindex}'
             search = snapshot.grid(identity).compact_result.boundary_search

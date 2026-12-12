@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from math import isfinite
 from numbers import Real, Integral
 
+from grid_geometry.recognition.inference_policy import INFERENCE_POLICIES
+
 
 def _ms(value):
     return float(value) if isinstance(value, Real) and not isinstance(value, bool) and isfinite(value) and value >= 0 else None
@@ -207,6 +209,7 @@ def performance_report(result, grid=None, cell=None, dense=None, current_model_i
     if result.geometry_provenance is not None:
         value('Device', result.geometry_provenance.resolved_device)
         value('Batch limit', result.geometry_provenance.batch_size)
+        value('Geometry inference method', INFERENCE_POLICIES[result.geometry_provenance.inference_policy])
     if result.grids:
         totals = [_ms(g.timings.get('total grid geometry ms')) for g in result.grids]
         timing('All grid totals (derived sum)', _sum(totals), 2)
@@ -260,6 +263,8 @@ def performance_report(result, grid=None, cell=None, dense=None, current_model_i
         work = grid_workload(grid)
         timing('Predictor interval (overlaps search stages; not additive)', work.inference_ms)
         heading('SELECTED GRID — WORKLOAD')
+        if hasattr(compact, 'inference_policy'):
+            value('Geometry inference method', INFERENCE_POLICIES[compact.inference_policy])
         lines.extend(_workload_lines(work))
 
     if cell is not None and cell.source_result is result:

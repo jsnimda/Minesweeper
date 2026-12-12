@@ -100,7 +100,8 @@ def test_multitile_outward_search_accepts_without_corner_coverage():
     assert any(len(chain.attempts) > 1 for chain in result.boundary_search.chains)
 
 
-def test_unresolved_preliminary_does_not_plan_final_tiles(monkeypatch):
+@pytest.mark.parametrize("policy", ["full_tiles", "sparse_tiles"])
+def test_unresolved_preliminary_does_not_plan_final_tiles(monkeypatch, policy):
     def unexpected(*args, **kwargs):
         pytest.fail("final planning must not run after failed preliminary search")
 
@@ -108,9 +109,10 @@ def test_unresolved_preliminary_does_not_plan_final_tiles(monkeypatch):
     result = recognize_boundary_adaptive(
         _image(), (80, 80, 176, 176), 0,
         compact_oracle(lambda canvas: np.zeros((9, *canvas.shape[:2]), dtype=np.float32)),
-        search_settings=SETTINGS,
+        search_settings=SETTINGS, inference_policy=policy,
     )
     assert result.status == "search_unresolved"
+    assert result.inference_policy == policy
     assert result.plan is None
     assert result.accepted_geometry is None
     assert result.total_model_calls == 1
@@ -227,3 +229,67 @@ def test_identical_rgb_with_different_known_masks_does_not_reuse_compact_predict
     assert not np.array_equal(masks[0], masks[1])
     assert result.reused_predictions == 0
     assert result.total_model_calls == len(masks)
+
+
+@pytest.mark.parametrize("left, batches", [(20, [1, 4]), (44, [1, 4, 2])])
+def test_sparse_reconstruction_reuse_and_collective_retry(left, batches):
+    box = (20, 20, 236, 236)
+    oracle, calls = _oracle(PhaseGeometry(20, 20, 12, 12, box))
+    observed = []
+
+    def predict(canvases, masks):
+        observed.append(len(canvases))
+        return compact_oracle(oracle)(canvases, masks)
+
+    result = recognize_boundary_adaptive(
+        _image(), (left, *box[1:]), 0, predict, inference_policy="sparse_tiles",
+        search_settings=SearchSettings(input_size=(96, 96), max_trials=1),
+    )
+    assert result.accepted, result.reasons
+    assert result.inference_policy == "sparse_tiles"
+    assert result.physical_box == pytest.approx(box, abs=.1)
+    assert (result.accepted_geometry.rows, result.accepted_geometry.columns) == (18, 18)
+    search = result.boundary_search
+    assert len(search.initial_indices) == 5 and len(search.chains) == 8
+    assert all(chain.initial_index != 2 for chain in search.chains)
+    center = search.observations[2]
+    trial = result.search.selected_trial
+    assert center.compact_prediction is trial.observation.compact_prediction
+    assert center.prepared is result.plan.prepared.tiles[2] and center.prepared is not trial.prepared
+    assert result.lattice_evidence.observations[2].projection is center.compact_prediction.phase
+    assert result.reused_predictions == 1
+    assert observed == batches
+    assert result.total_model_calls == sum(observed) == len(calls)
+    assert search.additional_model_calls == len(search.observations) - 5 == (2 if left == 44 else 0)
+    if left == 44:
+        chains = [chain for chain in search.chains if chain.side == "left"]
+        assert len(chains) == 2
+        assert all(c.recovered and c.attempts[0].group_movement == "left" for c in chains)
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_sparse_missing_or_conflicting_votes_reject_without_full_retry(missing):
+    box = (20, 20, 236, 236)
+    oracle, calls = _oracle(PhaseGeometry(20, 20, 12, 12, box), omit_boundaries=missing)
+
+    def predict(canvas):
+        fields = oracle(canvas)
+        if not missing and canvas[0, 0, 1] > 128:
+            fields[5] = np.roll(fields[5], 12, axis=1)
+        return fields
+
+    result = recognize_boundary_adaptive(
+        _image(), box, 0, compact_oracle(predict), inference_policy="sparse_tiles",
+        search_settings=SearchSettings(input_size=(96, 96), max_trials=1),
+    )
+    assert result.status == "rejected" and result.candidate_geometry is None
+    assert ("missing_left_boundary" if missing else "ambiguous_left_boundary") in result.reasons
+    assert result.plan.prepared.reference_layout == (3, 3)
+    assert len(result.plan.prepared.tiles) == 5
+    assert result.total_model_calls == len(calls) == 5
+
+
+@pytest.mark.parametrize("policy", ["Sparse tiles (5-point)", None, []])
+def test_invalid_policy_fails_before_inference(policy):
+    with pytest.raises(ValueError, match="inference policy"):
+        recognize_boundary_adaptive(_image(), (0, 0, 256, 256), 0, pytest.fail, inference_policy=policy)

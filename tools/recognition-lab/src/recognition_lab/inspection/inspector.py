@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from numbers import Number
 
 from .observation_view import canvas_bounds, observation_role
+from grid_geometry.recognition.inference_policy import INFERENCE_POLICIES, SPARSE_TILES
 from grid_geometry.recognition.observation_planning import known_rectangle
 
 
@@ -66,6 +67,7 @@ def _inspector_sections(snapshot, identity):
         sections = [_section('Observation input', [
             ('Coordinate space', 'Model-input pixels'),
             ('Canvas size (px)', tile.image.size),
+            ('Tile box (scaled crop px)', tile.box),
             ('Known rectangle (input px)', known),
             ('Known pixels', int(tile.known_mask.sum())),
             ('Total pixels', int(tile.known_mask.size)),
@@ -96,7 +98,7 @@ def _inspector_sections(snapshot, identity):
             sections.insert(0, _section('Boundary-search observation', [
                 ('Index (zero-based)', identity.subindex), ('Role', role),
                 ('Compact evidence available', data.predicted),
-                ('Initially assigned sides', tuple(sides) if role == 'Initial' else None),
+                ('Initially assigned sides', (tuple(sides) or 'None') if role == 'Initial' else None),
             ]))
         return tuple(sections)
     if identity.kind == 'preliminary':
@@ -106,10 +108,22 @@ def _inspector_sections(snapshot, identity):
             ('Selected trial', None if data.selected_trial is None else data.selected_trial.index),
         ]),)
     if identity.kind == 'plan':
-        return (_section('Initial observation plan', [
-            ('Requested region (screenshot px)', data.prepared.requested_box),
-            ('Layout (columns, rows)', data.prepared.layout), ('Tiles', len(data.prepared.tiles)),
-        ]),)
+        plan = data.prepared
+        pairs = [
+            ('Geometry inference method', INFERENCE_POLICIES[plan.inference_policy]),
+            ('Requested region (screenshot px)', plan.requested_box),
+            ('Scaled raster (px)', plan.transform.resized_size),
+            ('Tiles', len(plan.tiles)),
+        ]
+        if plan.layout is None:
+            pairs.append(('Reference full layout (columns, rows)', plan.reference_layout))
+        else:
+            pairs.append(('Layout (columns, rows)', plan.layout))
+        if plan.inference_policy == SPARSE_TILES:
+            for index, (tile, sides) in enumerate(zip(plan.tiles, data.expected_sides)):
+                pairs.append((f'Tile {index} bounds (screenshot px)', canvas_bounds(tile)))
+                pairs.append((f'Tile {index} expected sides', sides or 'None'))
+        return (_section('Initial observation plan', pairs),)
     if identity.kind == 'observations':
         initial = len(set(data.initial_indices))
         return (_section('Boundary-search observations', [
@@ -121,6 +135,7 @@ def _inspector_sections(snapshot, identity):
         geometry = compact.candidate_geometry
         lattice = compact.final_lattice
         sections = [_section('Compact geometry', [
+            ('Geometry inference method', INFERENCE_POLICIES.get(getattr(compact, 'inference_policy', None))),
             ('Status', compact.status), ('Accepted', compact.accepted),
             ('Reasons', _reasons(compact.reasons)), ('Coordinate space', 'Screenshot pixels'),
             ('Rows', None if geometry is None else geometry.rows),
@@ -167,6 +182,7 @@ def inspector_sections(snapshot, identity):
                   ('Confidence threshold', provenance.confidence)]
         else:
             pairs += [('Recognition policy', 'Compact boundary-first'),
+                      ('Geometry inference method', INFERENCE_POLICIES[provenance.inference_policy]),
                       ('Initial search padding (px)', provenance.padding),
                       ('Inference batch size', provenance.batch_size)]
         extra = _section('Inference provenance', pairs)

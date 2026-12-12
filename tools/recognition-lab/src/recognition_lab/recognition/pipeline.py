@@ -6,6 +6,7 @@ from time import perf_counter, perf_counter_ns
 import traceback
 import math
 import numpy as np
+from grid_geometry.recognition.inference_policy import FULL_TILES
 from .results import (CellRecognition, CompleteRecognition, Crop, Detection, GeometryResult, RecognitionResult,
                       NumericRecognition, NumericAttemptPerformance, RunPerformance, StagePerformance)
 from .provenance import DetectionProvenance, GeometryProvenance, require_settings
@@ -23,6 +24,7 @@ class Settings:
     confidence: float = .25
     padding: int = 0
     batch_size: int = 8
+    inference_policy: str = FULL_TILES
 
 
 class Pipeline:
@@ -303,7 +305,7 @@ class Pipeline:
                                  detection_provenance=provenance)
 
     def _geometry_output(self, result, settings, device):
-        """Record the fixed compact recognition policy and actual batch limit."""
+        """Record the requested initial sampling policy and actual batch limit."""
         provenance = GeometryProvenance(
             requested_device=settings.device,
             resolved_device=device,
@@ -311,6 +313,7 @@ class Pipeline:
             model_id=self.phase_id,
             padding=settings.padding,
             batch_size=settings.batch_size,
+            inference_policy=settings.inference_policy,
             checkpoint_sha256=self.phase_identity.sha256 if self.phase_identity else None,
             fingerprint_status=self.phase_identity.fingerprint_status if self.phase_identity else "unavailable",
         )
@@ -335,7 +338,9 @@ class Pipeline:
                 continue
             begin = perf_counter()
             predictor = ModelPredictor(model, device, batch_size=settings.batch_size)
-            adaptive = recognize_boundary_adaptive(source, detection.box, settings.padding, predictor)
+            adaptive = recognize_boundary_adaptive(
+                source, detection.box, settings.padding, predictor, inference_policy=settings.inference_policy,
+            )
             box = adaptive.plan.prepared.requested_box if adaptive.plan is not None else adaptive.search.domain
             crop = Crop(box, box[0] < 0 or box[1] < 0 or box[2] > source.width or box[3] > source.height)
             candidate = adaptive.candidate_geometry
@@ -343,6 +348,7 @@ class Pipeline:
             consensus = None if adaptive.validation is None else adaptive.validation.consensus
             diagnostics = {
                 "recognition policy": "compact boundary-first",
+                "inference policy": adaptive.inference_policy,
                 "status": adaptive.status,
                 "reasons": adaptive.reasons,
                 "search termination": adaptive.search.termination,
@@ -352,8 +358,11 @@ class Pipeline:
                 "lattice (screenshot px)": adaptive.final_lattice,
                 "physical box (screenshot px)": adaptive.physical_box,
                 "candidate dimensions (rows, columns)": None if candidate is None else (candidate.rows, candidate.columns),
-                "initial tiles": None if adaptive.plan is None else len(adaptive.plan.prepared.tiles),
-                "final observations": None if search is None else len(search.observations),
+                "preliminary inputs": len(adaptive.search.trials),
+                "initial tiles": 0 if adaptive.plan is None else len(adaptive.plan.prepared.tiles),
+                "final observations": 0 if search is None else len(search.observations),
+                "retry observations": 0 if search is None else len(search.observations) - len(set(search.initial_indices)),
+                "reused predictions": adaptive.reused_predictions,
                 "inference inputs": predictor.calls,
                 "forward passes": predictor.forward_passes,
                 "prediction payload bytes": predictor.prediction_payload_bytes,

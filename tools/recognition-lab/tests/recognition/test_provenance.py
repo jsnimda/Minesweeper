@@ -35,6 +35,8 @@ def test_provenance_is_immutable():
     (Settings(batch_size=1), 'geometry', True), (Settings(batch_size=128), 'geometry', True),
     (Settings(batch_size=True), 'geometry', False), (Settings(batch_size=0, padding=-1), 'detection', True),
     (Settings(imgsz=0), 'geometry', True), (Settings(imgsz=0), 'all', False),
+    (Settings(inference_policy='bad'), 'geometry', False), (Settings(inference_policy='bad'), 'all', False),
+    (Settings(inference_policy='bad'), 'detection', True), (Settings(inference_policy='sparse_tiles'), 'geometry', True),
 ])
 def test_stage_validation(settings, stage, valid):
     assert (not validation_errors(settings, stage)) is valid
@@ -52,6 +54,10 @@ def test_device_availability_and_mismatch_policy():
     assert 'loaded checkpoint' in stage_mismatches(Settings(), det, None, None, det.checkpoint_path)
     assert stage_mismatches(Settings(), None, None, None, '') is None
     geo = geometry_provenance()
+    sparse = Settings(inference_policy='sparse_tiles')
+    assert stage_mismatches(sparse, *args) == ()
+    assert stage_mismatches(sparse, geo, geo.checkpoint_path, 2, geo.checkpoint_path) == ('geometry inference method',)
+    assert 'Full tiles' in stage_summary('Geometry', sparse, geo, geo.checkpoint_path, 2, geo.checkpoint_path)
     assert stage_mismatches(Settings(), geo, geo.checkpoint_path, 2, geo.checkpoint_path) == ()
     assert 'inference batch size' in stage_mismatches(Settings(batch_size=16), geo, geo.checkpoint_path, 2, geo.checkpoint_path)
     assert 'initial search padding' in stage_mismatches(Settings(padding=1), geo, geo.checkpoint_path, 2, geo.checkpoint_path)

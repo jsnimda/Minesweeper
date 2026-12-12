@@ -25,10 +25,13 @@ class Model(torch.nn.Module):
         return tensor.new_zeros((1, 9, 384, 384))
 
 
-def test_pipeline_calls_shared_recognizer_for_grid_detections(monkeypatch):
+@pytest.mark.parametrize("policy", ["full_tiles", "sparse_tiles"])
+@pytest.mark.parametrize("run_all", [False, True])
+def test_pipeline_calls_shared_recognizer_for_grid_detections(monkeypatch, policy, run_all):
     calls = []
 
-    def recognize(image, box, padding, predict):
+    def recognize(image, box, padding, predict, *, inference_policy):
+        assert inference_policy == policy
         assert isinstance(predict, ModelPredictor)
         assert predict.batch_size == 4
         assert padding == 0
@@ -44,6 +47,7 @@ def test_pipeline_calls_shared_recognizer_for_grid_detections(monkeypatch):
             status="search_unresolved",
             search=SearchResult((0, 0, 100, 100), (), "trial_limit"),
             reasons=("trial_limit",),
+            inference_policy=inference_policy,
         )
         calls.append((box, result))
         return result
@@ -58,12 +62,20 @@ def test_pipeline_calls_shared_recognizer_for_grid_detections(monkeypatch):
         Detection("grid", .8, (4., 5., 95., 95.)),
     ]
     previous = RecognitionResult(detections)
-    result = pipeline.geometry(image, previous, Settings(device="cpu", batch_size=4))
+    settings = Settings(device="cpu", batch_size=4, inference_policy=policy)
+    if run_all:
+        pipeline.phase_id = 2
+        pipeline.detect = lambda source, options: previous
+        result = pipeline.run_all(image, settings, pipeline.model_ids()).result
+    else:
+        result = pipeline.geometry(image, previous, settings)
     assert not previous.grids
     assert [grid.detection_index for grid in result.grids] == [0, 2]
     assert [box for box, _ in calls] == [detections[0].box, detections[2].box]
     assert result.geometry_provenance.batch_size == 4
+    assert result.geometry_provenance.inference_policy == policy
     for grid, (_, compact) in zip(result.grids, calls):
+        assert grid.diagnostics["inference policy"] == policy
         assert grid.compact_result is compact
         assert grid.accepted_geometry is None
         assert grid.candidate_edges is None

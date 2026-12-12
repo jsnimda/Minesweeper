@@ -2,6 +2,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QLineEdit,
                                QMenu, QSpinBox, QToolButton, QWidget)
 
+from grid_geometry.recognition.inference_policy import INFERENCE_POLICIES
+
 from .configuration import MODEL_KEYS
 
 
@@ -47,7 +49,15 @@ class ModelControls:
         self.batch_size = self.spin(8, 1, 128); form.addRow('Geometry inference batch size', self.batch_size)
         form.addRow(actions['load_all_models'].text(), self.action_button(actions['load_all_models']))
         form.addRow(actions['unload_all_models'].text(), self.action_button(actions['unload_all_models']))
-        form.addRow('Recognition method', QLabel('Compact boundary-first'))
+        self.inference_policy = QComboBox()
+        for policy, label in INFERENCE_POLICIES.items():
+            self.inference_policy.addItem(label, policy)
+        self.inference_policy.setToolTip(
+            'Both methods use the compact boundary-first geometry recognizer.\n'
+            'Full tiles covers the complete expanded detection region.\n'
+            'Sparse tiles uses at most five initial observations, with additional '
+            'directional retries when required.')
+        form.addRow('Geometry inference method', self.inference_policy)
         self.settings_status = QLabel(); self.settings_status.setWordWrap(True)
         self.settings_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         form.addRow('Completed runs', self.settings_status)
@@ -61,7 +71,7 @@ class ModelControls:
 
     def set_enabled(self, enabled):
         for widget in (*(self.checkpoint_field(key) for key in MODEL_KEYS),
-                       self.device, self.imgsz, self.conf, self.padding, self.batch_size,
+                       self.device, self.imgsz, self.conf, self.padding, self.batch_size, self.inference_policy,
                        *self.model_browse_buttons):
             widget.setEnabled(enabled)
 

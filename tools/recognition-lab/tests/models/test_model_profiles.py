@@ -45,6 +45,50 @@ def select(controller, ident):
     selector.setCurrentIndex(selector.findData(ident))
 
 
+@pytest.mark.parametrize('stored', [None, 'unsupported', 'Sparse tiles (5-point)'])
+def test_missing_or_invalid_policy_restores_full_without_startup_writes(make_profile_controller, monkeypatch, stored):
+    controller = make_profile_controller()
+    ident = create(controller, monkeypatch, 'Legacy')
+    settings = controller.settings
+    keys = ['models/inference_policy', f'model_profiles/items/{ident}/config/inference_policy']
+    for key in keys:
+        if stored is None:
+            settings.remove(key)
+        else:
+            settings.setValue(key, stored)
+    settings.sync()
+    restored = make_profile_controller()
+    assert restored.profiles.selected == ident
+    assert restored.controls.inference_policy.currentData() == 'full_tiles'
+    assert restored.profiles.profiles[ident]['config']['inference_policy'] == 'full_tiles'
+    assert not restored.profile_is_modified()
+    assert all(restored.settings.value(key) == stored for key in keys)
+
+
+def test_policy_profile_switch_revert_save_and_restart(make_profile_controller, monkeypatch):
+    controller = make_profile_controller()
+    full = create(controller, monkeypatch, 'Full')
+    selector = controller.controls.inference_policy
+    selector.setCurrentIndex(selector.findData('sparse_tiles'))
+    assert controller.profile_is_modified() and controller.actions['profile_save'].isEnabled()
+    sparse = create(controller, monkeypatch, 'Sparse')
+    select(controller, full)
+    assert selector.currentData() == 'full_tiles'
+    select(controller, sparse)
+    assert selector.currentData() == 'sparse_tiles'
+    selector.setCurrentIndex(selector.findData('full_tiles'))
+    monkeypatch.setattr(QMessageBox, 'question', lambda *args: QMessageBox.StandardButton.Yes)
+    controller.revert_profile()
+    assert selector.currentData() == 'sparse_tiles' and not controller.profile_is_modified()
+    restored = make_profile_controller()
+    assert restored.profiles.selected == sparse and not restored.profile_is_modified()
+    assert restored.settings.value('models/inference_policy') == 'sparse_tiles'
+    assert restored.controls.inference_policy.currentData() == 'sparse_tiles'
+    restored.controls.inference_policy.setCurrentIndex(0)
+    restored.save_profile()
+    assert make_profile_controller().profiles.profiles[sparse]['config']['inference_policy'] == 'full_tiles'
+
+
 def test_profiles_round_trip_independent_snapshots_and_unicode(make_profile_controller, monkeypatch, tmp_path):
     controller = make_profile_controller()
     external = tmp_path / 'outside.pt'

@@ -36,12 +36,18 @@ def test_model_controls_form_and_actions(tmp_path):
         assert labels == ['Profile', 'YOLO model', 'PhaseGridUNet model', 'Cell model', 'Numeric model',
                           'Loaded', 'Device', 'YOLO image size', 'Confidence', 'Initial search padding (px)',
                           'Geometry inference batch size', 'load_all_models', 'unload_all_models',
-                          'Recognition method', 'Completed runs', 'Cell recognition']
+                          'Geometry inference method', 'Completed runs', 'Cell recognition']
+        selector = controls.inference_policy
+        assert selector.currentData() == 'full_tiles'
+        assert [(selector.itemText(i), selector.itemData(i)) for i in range(selector.count())] == [
+            ('Full tiles', 'full_tiles'), ('Sparse tiles (5-point)', 'sparse_tiles')]
+        assert 'directional retries' in selector.toolTip()
         assert controls.loaded.text() == 'No models loaded'
         assert controls.cell_status.text() == 'No cell recognition result.'
         controls.loaded.setText('Loaded'); controls.settings_status.setText('Pending'); controls.cell_status.setText('Cells')
         assert (controls.loaded.text(), controls.settings_status.text(), controls.cell_status.text()) == ('Loaded', 'Pending', 'Cells')
         controls.set_enabled(False)
+        assert not selector.isEnabled()
         assert all(not controls.checkpoint_field(key).isEnabled() for key in keys)
         assert not controls.device.isEnabled() and all(not button.isEnabled() for button in controls.model_browse_buttons)
         controls.set_enabled(True)

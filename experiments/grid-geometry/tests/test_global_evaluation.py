@@ -345,7 +345,8 @@ def test_global_run_uses_only_perturbed_box_and_can_reuse_saved_report(saved_run
     calls = []
     expected, _ = evaluator.perturb_detection_box(entries[0]["geometry"]["visible_box"], seed=42, sample_id="000000")
 
-    def recognize(image, box, padding, predict, *, search_settings, acceptance_settings):
+    def recognize(image, box, padding, predict, *, search_settings, acceptance_settings, inference_policy):
+        assert inference_policy == "full_tiles"
         assert image.mode == "RGB" and image.size == (160, 144)
         assert box == expected and padding == 0
         assert acceptance_settings.max_total_disagreement == 0
@@ -360,6 +361,7 @@ def test_global_run_uses_only_perturbed_box_and_can_reuse_saved_report(saved_run
     assert len(calls) == 1
     assert report["summary"]["all"]["correct_accepted"] == 1
     assert report["settings"]["acceptance_policy"] == "lattice_and_boundary"
+    assert report["settings"]["inference_policy"] == report["records"][0]["inference_policy"] == "full_tiles"
     assert report["settings"]["lattice_alignment"] == evaluator.LATTICE_ALIGNMENT
     assert report["settings"]["acceptance_settings"] == {"max_total_disagreement": 0}
     assert report["records"][0]["occupancy"] is None
@@ -380,6 +382,8 @@ def test_global_run_uses_only_perturbed_box_and_can_reuse_saved_report(saved_run
     # Reports predating the corrected alignment metric remain readable as saved.
     historical = json.loads(json.dumps(report))
     historical["settings"].pop("lattice_alignment")
+    historical["settings"].pop("inference_policy")
+    historical["records"][0].pop("inference_policy")
     path = root / "global" / "report.json"
     path.write_text(json.dumps(historical))
     (root / "global" / "metadata.json").write_text(json.dumps({
@@ -392,6 +396,22 @@ def test_global_run_uses_only_perturbed_box_and_can_reuse_saved_report(saved_run
     Image.new("RGB", (160, 144), "red").save(image)
     with pytest.raises(ValueError, match="incompatible"):
         evaluator.load_saved_global_evaluation(root)
+
+
+def test_sparse_global_evaluation_has_distinct_identity(saved_run, monkeypatch):
+    from dataclasses import replace
+    run, _ = saved_run
+
+    def recognize(*args, inference_policy, **kwargs):
+        assert inference_policy == "sparse_tiles"
+        return replace(_result(), inference_policy=inference_policy)
+
+    monkeypatch.setattr(evaluator, "recognize_boundary_adaptive", recognize)
+    report = evaluator.evaluate_global_run(run, device="cpu", inference_policy="sparse_tiles", progress=False)
+    assert report["settings"]["inference_policy"] == report["records"][0]["inference_policy"] == "sparse_tiles"
+    assert evaluator.load_saved_global_evaluation(run.directory / "evaluation") == report
+    with pytest.raises(ValueError, match="incompatible"):
+        evaluator.evaluate_global_run(run, device="cpu", progress=False)
 
 
 def test_failed_global_evaluation_is_not_reused(saved_run, monkeypatch):

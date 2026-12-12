@@ -27,6 +27,7 @@ from .boundary_validation import (
     validate_boundary_geometry,
 )
 from .geometry_result import GlobalGeometry
+from .inference_policy import FULL_TILES, validate_inference_policy
 from .phase_evidence import CompactPrediction
 
 
@@ -47,6 +48,7 @@ class BoundaryAdaptiveResult:
     final_observation_ms: float = 0.0
     global_ms: float = 0.0
     decoding_timings_ms: dict | None = None
+    inference_policy: str = FULL_TILES
 
     @property
     def accepted(self):
@@ -97,6 +99,7 @@ def recognize_boundary_adaptive(
     search_settings=SearchSettings(),
     acceptance_settings=BoundaryGeometrySettings(),
     reuse_preliminary=True,
+    inference_policy=FULL_TILES,
 ) -> BoundaryAdaptiveResult:
     """Run the complete boundary-first geometry pipeline on one screenshot.
 
@@ -113,6 +116,7 @@ def recognize_boundary_adaptive(
     spatial coverage. No dense occupancy fusion or coverage repair is run.
     No recursive search, alternative rectangles, or preliminary lattice fallback.
     """
+    validate_inference_policy(inference_policy)
     if (not isinstance(search_settings, SearchSettings)
             or not isinstance(acceptance_settings, BoundaryGeometrySettings)
             or type(reuse_preliminary) is not bool):
@@ -129,6 +133,7 @@ def recognize_boundary_adaptive(
     if search.termination != "accepted" or search.lattice is None or search.selected_scale is None:
         return BoundaryAdaptiveResult(
             status="search_unresolved",
+            inference_policy=inference_policy,
             search=search,
             reasons=(search.termination,),
             search_ms=search_ms,
@@ -140,6 +145,7 @@ def recognize_boundary_adaptive(
         detection_box,
         scale=search.selected_scale,
         tile_size=search_settings.input_size,
+        inference_policy=inference_policy,
     )
     preparation_ms = (perf_counter() - start) * 1000
     preliminary = search.selected_trial
@@ -205,6 +211,7 @@ def recognize_boundary_adaptive(
         status = "rejected"
     return BoundaryAdaptiveResult(
         status=status,
+        inference_policy=inference_policy,
         search=search,
         plan=plan,
         boundary_search=observations,

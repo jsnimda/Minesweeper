@@ -726,7 +726,8 @@ class MainWindow(QMainWindow):
     def settings(self) -> Settings:
         controls = self.model_controls
         return Settings(controls.device.currentText(), controls.imgsz.value(), controls.conf.value(),
-                        controls.padding.value(), controls.batch_size.value())
+                        controls.padding.value(), controls.batch_size.value(),
+                        inference_policy=controls.inference_policy.currentData())
 
     @Slot(object)
     def operation_started(self, operation):

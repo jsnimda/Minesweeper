@@ -20,6 +20,7 @@ from ..recognition.adaptive_search import SearchSettings
 from ..recognition.boundary_recognition import recognize_boundary_adaptive
 from ..recognition.boundary_snap import snap_boundary
 from ..recognition.boundary_validation import BoundaryGeometrySettings
+from ..recognition.inference_policy import FULL_TILES, validate_inference_policy
 from ..recognition.observation_planning import known_rectangle
 from ..recognition.predictor import DEFAULT_INFERENCE_BATCH_SIZE, ModelPredictor
 from ..training.device import select_device
@@ -171,6 +172,7 @@ def recognition_record(result, metadata):
             "checks": [[None if check is None else asdict(check) for check in pair] for pair in phase.checks],
         }} if phase is not None else {}),
         "status": result.status,
+        "inference_policy": result.inference_policy,
         "accepted": result.accepted,
         "reasons": list(result.reasons),
         "candidate": candidate,
@@ -364,8 +366,10 @@ def summarize_global(records):
 
 
 def evaluate_screenshots(root, entries, predict, *, seed=42, search_settings=SearchSettings(),
-                         acceptance_settings=BoundaryGeometrySettings(), progress=True):
+                         acceptance_settings=BoundaryGeometrySettings(), progress=True,
+                         inference_policy=FULL_TILES):
     """Evaluate all manifest entries once; predictor and settings are annotation-free."""
+    validate_inference_policy(inference_policy)
     records = []
     if progress:
         from tqdm.auto import tqdm
@@ -385,6 +389,7 @@ def evaluate_screenshots(root, entries, predict, *, seed=42, search_settings=Sea
             image, box, INITIAL_PADDING, predict,
             search_settings=search_settings,
             acceptance_settings=acceptance_settings,
+            inference_policy=inference_policy,
         )
         recognition_ms = (perf_counter() - start) * 1000
         if predict.calls - calls_before != result.total_model_calls:
@@ -451,7 +456,8 @@ def _validate_report(report, settings, entries, summary):
         box, fractions = perturb_detection_box(
             entry["geometry"]["visible_box"], seed=settings["seed"], sample_id=entry["sample_id"],
         )
-        if (any(record[key] != entry[key] for key in ("sample_id", "category", "scene_mode", "image", "image_size"))
+        if (record.get("inference_policy", FULL_TILES) != settings.get("inference_policy", FULL_TILES)
+                or any(record[key] != entry[key] for key in ("sample_id", "category", "scene_mode", "image", "image_size"))
                 or record["target_geometry"] != entry["geometry"]
                 or record["target_dimensions"] != entry["board_dimensions"]
                 or record["detection_box"] != list(box) or record["perturbation_fractions"] != list(fractions)
@@ -473,12 +479,13 @@ def _load_report(destination, settings, entries, summary):
 
 def evaluate_global_run(run, *, device, evaluation_root=None, seed=42, fresh=False,
                         search_settings=SearchSettings(), acceptance_settings=BoundaryGeometrySettings(),
-                        progress=True, batch_size=DEFAULT_INFERENCE_BATCH_SIZE):
+                        progress=True, batch_size=DEFAULT_INFERENCE_BATCH_SIZE, inference_policy=FULL_TILES):
     """Evaluate or reuse the global child of an evaluation root.
 
     Independent of val/test reports. Reserve the global directory before
     inference, and write its completion metadata last. Never overwrite.
     """
+    validate_inference_policy(inference_policy)
     if type(seed) is not int or seed < 0:
         raise ValueError("seed must be a nonnegative integer")
     if not isinstance(search_settings, SearchSettings) or not isinstance(acceptance_settings, BoundaryGeometrySettings):
@@ -519,6 +526,7 @@ def evaluate_global_run(run, *, device, evaluation_root=None, seed=42, fresh=Fal
         "evaluator_sha256": file_hash(Path(__file__)),
         "device": str(target_device),
         "inference_batch_size": batch_size,
+        "inference_policy": inference_policy,
     })
     if destination.exists() or destination.is_symlink():
         return _load_report(destination, settings, entries, summary)
@@ -533,6 +541,7 @@ def evaluate_global_run(run, *, device, evaluation_root=None, seed=42, fresh=Fal
     records = _json_value(evaluate_screenshots(
         root / "global", entries, predictor, seed=seed,
         search_settings=search_settings, acceptance_settings=acceptance_settings, progress=progress,
+        inference_policy=inference_policy,
     ))
     report = {
         "report_version": REPORT_VERSION,
@@ -571,6 +580,7 @@ def load_saved_global_evaluation(evaluation_root):
     destination = Path(evaluation_root) / "global"
     try:
         settings = json.loads((destination / "metadata.json").read_text(encoding="utf-8"))["settings"]
+        validate_inference_policy(settings.get("inference_policy", FULL_TILES))
         if (settings["schema"] != REPORT_VERSION or settings["perturbation"] != PERTURBATION
                 or settings["lattice_tolerance"] != LATTICE_TOLERANCE or settings["initial_padding"] != INITIAL_PADDING
                 or settings.get("lattice_alignment", LATTICE_ALIGNMENT) != LATTICE_ALIGNMENT):

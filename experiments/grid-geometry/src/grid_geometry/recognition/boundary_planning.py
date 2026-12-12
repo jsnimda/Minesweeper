@@ -10,6 +10,7 @@ from numbers import Real
 from ..geometry import coordinate_array, validate_size
 from ..preprocessing import DEFAULT_CANVAS_SIZE
 from .adaptive_search import SearchSettings, search_lattice
+from .inference_policy import FULL_TILES
 from .observation_planning import PreparedObservations, prepare_observations
 
 
@@ -67,6 +68,7 @@ def prepare_boundary_observations(
     *,
     scale=1.0,
     tile_size=DEFAULT_CANVAS_SIZE,
+    inference_policy=FULL_TILES,
 ) -> BoundaryTilePlan:
     """Expand an approximate box and assign expected sides to perimeter tiles.
 
@@ -96,19 +98,25 @@ def prepare_boundary_observations(
         scale=scale,
         tile_size=(tw, th),
         overlap=MINIMUM_OVERLAP,
+        inference_policy=inference_policy,
     )
-    nx, ny = prepared.layout
+    # Assign all coincident sides, including both ends of a one-tile axis.
+    width, height = prepared.transform.resized_size
     sides = []
-    for row in range(ny):
-        for column in range(nx):
-            expected = []
-            if column == 0:
-                expected.append("left")
-            if column == nx - 1:
-                expected.append("right")
-            if row == 0:
-                expected.append("top")
-            if row == ny - 1:
-                expected.append("bottom")
-            sides.append(tuple(expected))
+    for tile in prepared.tiles:
+        x0, y0, x1, y1 = tile.box
+        expected = []
+        if x0 == 0:
+            expected.append("left")
+        if x1 == width:
+            expected.append("right")
+        if y0 == 0:
+            expected.append("top")
+        if y1 == height:
+            expected.append("bottom")
+        # Sparse votes come only from corners and tiles spanning an axis.
+        # A center can touch one edge when rounding one pixel of travel.
+        if prepared.layout is None and len(expected) == 1:
+            expected.clear()
+        sides.append(tuple(expected))
     return BoundaryTilePlan(prepared, tuple(sides))

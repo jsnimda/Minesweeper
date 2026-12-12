@@ -1,4 +1,6 @@
 """Offscreen interaction with real tree, inspector, canvas, and worker delivery."""
+from types import SimpleNamespace
+
 import pytest
 import skia
 from PIL import Image
@@ -7,6 +9,7 @@ from PySide6.QtTest import QTest
 
 from recognition_lab.app.main_window import MainWindow
 from recognition_lab.capture.frame import Frame
+from recognition_lab.models.preparation import preparation_key, preparation_request_key
 from recognition_lab.viewer.viewport import ViewportTransform
 from tests.support.cells import board, grids_result, publish, recognition
 from tests.support.operations import deliver
@@ -45,6 +48,35 @@ def render(window):
     canvas.clear(0xffffffff)
     window.canvas.visualization(canvas, 1, 1)
     return surface.makeImageSnapshot().toarray(colorType=skia.ColorType.kRGBA_8888_ColorType)
+
+
+def test_pending_policy_keeps_geometry_models_and_both_cell_results(window):
+    window.pipeline.cell = SimpleNamespace(
+        spec=SimpleNamespace(architecture='test'), metadata={},
+        model=SimpleNamespace(parameters=lambda: iter([SimpleNamespace(device='cpu')])),
+    )
+    boards = board(), board(offset=12)
+    result = grids_result(*boards)
+    window.recognition_controller.accept_result(result)
+    state = window.session.selection
+    for grid, prediction in zip(result.grids, boards):
+        publish(state, recognition(window.session.frame.image, result, grid, prediction))
+    retained = state.cell_results()
+    assert len(retained) == 2
+    pipeline = window.pipeline
+
+    def signatures():
+        return [key(pipeline, name, window.settings()) for name in ('yolo', 'phase', 'cell', 'numeric')
+                for key in (preparation_key, preparation_request_key)]
+
+    before = signatures()
+    selector = window.model_controls.inference_policy
+    selector.setCurrentIndex(selector.findData('sparse_tiles'))
+    assert window.settings().inference_policy == 'sparse_tiles'
+    assert window.session.result is result and pipeline.geometry_is_current(result)
+    assert state.cell_results() == retained and signatures() == before
+    assert result.geometry_provenance.inference_policy == 'full_tiles'
+    assert 'geometry inference method' in window.model_controls.settings_status.text()
 
 
 def test_two_grid_interaction_and_worker_delivery(app, window):
