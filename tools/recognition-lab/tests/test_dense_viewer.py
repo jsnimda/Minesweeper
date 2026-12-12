@@ -80,10 +80,11 @@ def test_dense_worker_publication_is_explicit_and_guarded(obsolete):
     from recognition_lab.app.main_window import MainWindow
     state, pipeline, groups, _, _ = fixture()
     pending = []; logs = []
-    window = SimpleNamespace(recognition=state, pipeline=pipeline, worker=None, capture_in_progress=False,
-                             next_job=1, content_mode=Choice('Source image'), show_diagnostics=lambda: None,
+    window = SimpleNamespace(recognition=state, pipeline=pipeline, capture_in_progress=False,
+                             content_mode=Choice('Source image'), show_diagnostics=lambda: None,
                              redraw=lambda: None, log_event=lambda *args: logs.append(args),
-                             start_worker=lambda fn, done, **kwargs: pending.append((fn, done, kwargs)))
+                             operations=SimpleNamespace(active=False, current_job=1,
+                                 start_worker=lambda fn, done, **kwargs: pending.append((fn, done, kwargs))))
     MainWindow.run_dense_inspection(window)
     assert len(pending) == 1 and not pipeline.phase.inputs and state.dense_prediction is None
     fn, done, options = pending[0]

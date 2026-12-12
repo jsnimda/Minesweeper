@@ -1,11 +1,10 @@
 import sys
-import traceback
 from pathlib import Path
 from time import perf_counter
 from PIL import Image
-from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QThread, Signal, QTimer, Slot
+from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QTimer, Slot
 from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPalette
-from PySide6.QtWidgets import (QApplication, QDialog, QPushButton, QStackedWidget, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QDockWidget, QTabWidget, QToolButton, QFileDialog, QComboBox, QLabel, QSpinBox, QDoubleSpinBox, QCheckBox, QListWidget, QTreeWidget, QTreeWidgetItem, QHeaderView, QMessageBox, QInputDialog, QScrollArea, QToolBar, QSizePolicy, QMenu)
+from PySide6.QtWidgets import (QApplication, QPushButton, QStackedWidget, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QFormLayout, QDockWidget, QTabWidget, QToolButton, QFileDialog, QComboBox, QLabel, QSpinBox, QDoubleSpinBox, QCheckBox, QListWidget, QTreeWidget, QTreeWidgetItem, QHeaderView, QMessageBox, QInputDialog, QScrollArea, QToolBar, QSizePolicy, QMenu)
 from ..capture.screen import Frame, capture_frame, monitors
 from ..recognition.pipeline import Pipeline, Settings
 from ..devices import device_for
@@ -26,12 +25,13 @@ from ..inspection.numeric_inspection import NumericPreviews, numeric_section, nu
 from ..diagnostics.numeric_diagnostics import NumericDiagnostics
 from ..viewer.rendering import draw, draw_selection, draw_boundary_diagnostics, RecognitionStyle, current_numeric_labels
 from ..viewer.image_viewer import ImageViewer
-from .preferences import DEFAULTS, PreferencesDialog
+from .operations import OperationController
+from .preferences_controller import PreferencesController
+from .workspace_controller import WorkspaceController
 from ..models.controls import ModelControls
 from ..models.configuration import MODEL_KEYS
 from ..models.lifecycle_controller import ModelLifecycleController
 from ..models.configuration_controller import ModelConfigurationController
-from .appearance import apply_appearance
 from .icons import icon
 from ..viewer.zoom_text import format_percent
 from ..viewer.zoom_selector import ZoomSelector
@@ -41,18 +41,6 @@ from ..viewer.viewport import reanchor_viewport
 from ..viewer.cell_visualization import (CellVisualizationCache, draw_cells, draw_cell_outline, overlay_available, STATE_LEGEND, CONFIDENCE_LEGEND)
 from ..inspection.cell_inspection import hit_cell, selected_bounds
 from ..inspection.cell_inspector import CellInspector
-
-
-class Worker(QThread):
-    succeeded = Signal(object, int, int)
-    failed = Signal(str, str, int, int)
-    progress = Signal(str, str)
-    def __init__(self, fn, generation, job):
-        super().__init__(); self.fn = fn; self.generation = generation; self.job = job
-    def run(self):
-        try: self.succeeded.emit(self.fn(), self.generation, self.job)
-        except Exception as exc:
-            self.failed.emit(f'{type(exc).__name__}: {exc}', traceback.format_exc()[-12000:], self.generation, self.job)
 
 
 class MainWindow(QMainWindow):
@@ -70,9 +58,16 @@ class MainWindow(QMainWindow):
         self._build_explorer_dock()
         self._build_inspector_dock()
         self._build_diagnostics_dock()
-        self._initialize_dock_layout()
+        docks = self.explorer_dock, self.inspector_dock, self.diagnostics_dock
+        WorkspaceController.initialize_docks(self, *docks)
         self._build_menus()
         self._build_main_toolbar()
+        self.workspace_controller = WorkspaceController(
+            self, *docks, self.bar, self.actions['focus'], self.app_settings,
+            self.preferences_controller.restore_workspace_enabled, self.update_action_states)
+        self.actions['reset_layout'].triggered.connect(self.workspace_controller.reset_layout)
+        self.actions['focus'].triggered.connect(self.workspace_controller.toggle_focus)
+        self.actions['exit_focus'].triggered.connect(self.workspace_controller.exit_focus)
         self._build_status_bar()
         self._restore_session()
         self._connect_configuration_signals()
@@ -80,16 +75,25 @@ class MainWindow(QMainWindow):
 
     def _initialize_state(self):
         self.pipeline = Pipeline(); self.frame = None; self.recognition = RecognitionSelection()
-        self.generation = 0; self.worker = None; self.folder_files = []; self.capture_in_progress = False
-        self.next_job = 0; self.operation = None; self.session_log = SessionLog()
+        self.generation = 0; self.folder_files = []; self.capture_in_progress = False
+        self.session_log = SessionLog()
+        self.operations = OperationController(lambda: self.generation, self.log_event, self)
+        self.operations.started.connect(self.operation_started)
+        self.operations.progress.connect(self.model_load_progress)
+        self.operations.succeeded.connect(self.operation_succeeded)
+        self.operations.failed.connect(self.operation_failed)
+        self.operations.finished.connect(self.operation_finished)
         self._dense_request = None
 
     def _initialize_settings(self):
         settings_dir = PROJECT_ROOT / '.local'
         settings_dir.mkdir(parents=True, exist_ok=True)
         self.app_settings = QSettings(str(settings_dir / 'settings.ini'), QSettings.Format.IniFormat)
-        self.preferences = self.read_preferences()
-        self._startup_load_enabled = self.preferences['auto_load_models']
+        # The toolbar exists by the time preferences are applied in _restore_session.
+        self.preferences_controller = PreferencesController(
+            self.app_settings, self, QApplication.style().objectName(),
+            lambda style: self.bar.setToolButtonStyle(style), self.update_action_icons)
+        self._startup_load_enabled = self.preferences_controller.auto_load_models()
         self._startup_load_scheduled = False
         self._closing = False
         self._startup_load_timer = QTimer(self)
@@ -97,8 +101,6 @@ class MainWindow(QMainWindow):
         self._startup_load_timer.timeout.connect(self.startup_load_models)
 
     def _build_workspace(self):
-        self.system_style = QApplication.style().objectName()
-        self.focus_state = None
         self.folder_open = False
         self.overlay = Overlay(self)
         self._cell_cache = CellVisualizationCache()
@@ -157,17 +159,18 @@ class MainWindow(QMainWindow):
             ('profile_rename', 'Rename Profile…', lambda: self.configuration_controller.rename_profile()),
             ('profile_revert', 'Revert to Saved Profile', lambda: self.configuration_controller.revert_profile()),
             ('profile_delete', 'Delete Profile…', lambda: self.configuration_controller.delete_profile()),
-            ('preferences', 'Preferences…', self.edit_preferences),
+            ('preferences', 'Preferences…', self.preferences_controller.edit_preferences),
             ('quit', 'Quit', self.close),
-            ('reset_layout', 'Reset layout', self.reset_layout),
-            ('focus', 'Focus mode', self.toggle_focus),
+            ('reset_layout', 'Reset layout', None),
+            ('focus', 'Focus mode', None),
             ('grid', 'Show grid boundaries', self.toggle_grid),
-            ('exit_focus', 'Exit focus mode', self.exit_focus),
+            ('exit_focus', 'Exit focus mode', None),
         ]:
             action = QAction(title, self)
             if sys.platform == 'darwin':
                 action.setIconVisibleInMenu(False)
-            action.triggered.connect(fn)
+            if fn is not None:  # Layout actions are connected once the toolbar exists.
+                action.triggered.connect(fn)
             self.actions[key] = action
         self.actions['focus'].setCheckable(True)
         self.actions['grid'].setCheckable(True)
@@ -326,11 +329,6 @@ class MainWindow(QMainWindow):
         self.diagnostics_panel.overlay_changed.connect(self.redraw)
         self.diagnostics_dock = self.make_dock('Diagnostics', self.diagnostics_panel, Qt.DockWidgetArea.BottomDockWidgetArea)
 
-    def _initialize_dock_layout(self):
-        self.setCorner(Qt.Corner.BottomLeftCorner, Qt.DockWidgetArea.LeftDockWidgetArea)
-        self.setCorner(Qt.Corner.BottomRightCorner, Qt.DockWidgetArea.RightDockWidgetArea)
-        self.set_default_dock_sizes()
-
     def _build_menus(self):
         menu_bar = self.menuBar()
         file_menu = menu_bar.addMenu('File')
@@ -374,20 +372,19 @@ class MainWindow(QMainWindow):
     def _restore_session(self):
         self.configuration_controller = ModelConfigurationController(
             self.model_controls, self.app_settings, PROJECT_ROOT, self.actions, self,
-            lambda: self.worker is None and not self.capture_in_progress,
+            lambda: not self.operations.active and not self.capture_in_progress,
             lambda key: self.lifecycle_controller.checkpoint_changed(key),
             lambda *args: self.lifecycle_controller.device_changed(*args),
             lambda device: self.device_status.setText(f'Device setting: {device}'),
             self.pending_settings_changed, self.statusBar().showMessage)
         self.lifecycle_controller = ModelLifecycleController(
             self.model_controls, self.configuration_controller, self.pipeline, PROJECT_ROOT, self.actions,
-            self.settings, lambda: self.preferences['warm_up_models'], lambda: self.worker is None,
-            lambda: self.worker is None and not self.capture_in_progress, self._start_model_operation,
-            lambda: self.next_job, self.apply_model_change, self._model_unloaded, self._models_unloaded,
+            self.settings, self.preferences_controller.warm_up_models, self.operations,
+            lambda: self.capture_in_progress, self.apply_model_change, self._model_unloaded, self._models_unloaded,
             self.log_event, self.update_action_states)
         self.refresh_monitors()
-        self.apply_preferences()
-        self.restore_workspace()
+        self.preferences_controller.apply_preferences()
+        self.workspace_controller.restore_workspace()
         self.configuration_controller.restore()
 
     def _connect_configuration_signals(self):
@@ -536,40 +533,6 @@ class MainWindow(QMainWindow):
             action.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
             self.canvas.addAction(action)
 
-    def read_preferences(self):
-        values = {}
-        for key, default in DEFAULTS.items():
-            try:
-                value = self.app_settings.value('preferences/' + key, default, type=type(default))
-            except (TypeError, ValueError):
-                value = default
-            if key == 'appearance' and value not in ('system', 'light', 'dark'): value = default
-            if key == 'toolbar' and value not in ('both', 'icons', 'text'): value = default
-            values[key] = value
-        return values
-
-    def edit_preferences(self):
-        dialog = PreferencesDialog(self.preferences, self)
-        original_appearance = self.preferences['appearance']
-        def preview_appearance():
-            apply_appearance(dialog.appearance.currentData(), self.system_style)
-            self.update_action_icons()
-        dialog.appearance.currentIndexChanged.connect(preview_appearance)
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.preferences = dialog.values()
-            for key, value in self.preferences.items(): self.app_settings.setValue('preferences/' + key, value)
-            self.apply_preferences()
-        else:
-            apply_appearance(original_appearance, self.system_style)
-            self.update_action_icons()
-
-    def apply_preferences(self):
-        apply_appearance(self.preferences['appearance'], self.system_style)
-        styles = {'both': Qt.ToolButtonStyle.ToolButtonTextBesideIcon,
-                  'icons': Qt.ToolButtonStyle.ToolButtonIconOnly, 'text': Qt.ToolButtonStyle.ToolButtonTextOnly}
-        self.bar.setToolButtonStyle(styles[self.preferences['toolbar']])
-        self.update_action_icons()
-
     def update_action_icons(self, *args):
         names = {'open_image': 'folder-open', 'open_folder': 'folder', 'capture_screen': 'monitor',
                  'capture_region': 'scan-line', 'yolo': 'scan', 'geometry': 'grid-3x3',
@@ -604,68 +567,10 @@ class MainWindow(QMainWindow):
             action.setStatusTip(tip)
 
     def eventFilter(self, watched, event):
-        if (event.type() == QEvent.Type.ToolTip and not self.preferences['tooltips']
+        if (event.type() == QEvent.Type.ToolTip and not self.preferences_controller.tooltips_enabled()
                 and isinstance(watched, (QToolButton, QPushButton)) and self.isAncestorOf(watched)):
             return True
         return super().eventFilter(watched, event)
-
-    def restore_workspace(self):
-        if not self.preferences['restore_workspace']: return
-        geometry = self.app_settings.value('workspace/geometry')
-        state = self.app_settings.value('workspace/state')
-        if geometry is not None:
-            try: self.restoreGeometry(geometry)
-            except (TypeError, ValueError): pass
-        if state is not None:
-            try:
-                if not self.restoreState(state, 1): self.reset_layout()
-            except (TypeError, ValueError): self.reset_layout()
-
-    def save_workspace(self):
-        # Focus mode hides docks temporarily; save its captured normal state instead.
-        self.app_settings.setValue('workspace/geometry', self.saveGeometry())
-        self.app_settings.setValue('workspace/state', self.focus_state if self.focus_state is not None else self.saveState(1))
-        self.app_settings.sync()
-
-    def reset_layout(self):
-        if self.focus_state is not None: self.exit_focus()
-        for dock, area in ((self.explorer_dock, Qt.DockWidgetArea.LeftDockWidgetArea),
-                           (self.inspector_dock, Qt.DockWidgetArea.RightDockWidgetArea),
-                           (self.diagnostics_dock, Qt.DockWidgetArea.BottomDockWidgetArea)):
-            dock.setFloating(False); self.removeDockWidget(dock); self.addDockWidget(area, dock); dock.show()
-        self.setCorner(Qt.Corner.BottomLeftCorner, Qt.DockWidgetArea.LeftDockWidgetArea)
-        self.setCorner(Qt.Corner.BottomRightCorner, Qt.DockWidgetArea.RightDockWidgetArea)
-        self.removeToolBar(self.bar); self.addToolBar(Qt.ToolBarArea.TopToolBarArea, self.bar); self.bar.show()
-        self.set_default_dock_sizes()
-
-    def set_default_dock_sizes(self):
-        self.resizeDocks([self.explorer_dock, self.inspector_dock], [250, 320], Qt.Orientation.Horizontal)
-        self.resizeDocks([self.diagnostics_dock], [125], Qt.Orientation.Vertical)
-
-    def toggle_focus(self, checked):
-        if checked:
-            self.focus_state = self.saveState(1)
-            self.bar.show()
-            docks = (self.explorer_dock, self.inspector_dock, self.diagnostics_dock)
-            self.focus_dock_actions_enabled = [dock.toggleViewAction().isEnabled() for dock in docks]
-            for dock in docks:
-                dock.hide()
-                dock.toggleViewAction().setEnabled(False)
-        else:
-            self.exit_focus()
-        self.update_action_states()
-
-    def exit_focus(self):
-        if self.focus_state is None: return
-        state, self.focus_state = self.focus_state, None
-        restored = self.restoreState(state, 1)
-        for dock, enabled in zip((self.explorer_dock, self.inspector_dock, self.diagnostics_dock),
-                                 self.focus_dock_actions_enabled):
-            dock.toggleViewAction().setEnabled(enabled)
-        if not restored:
-            self.reset_layout()
-        self.actions['focus'].setChecked(False)
-        self.update_action_states()
 
     def toggle_grid(self, checked):
         self.layer_widgets['boundaries'].setChecked(checked)
@@ -682,7 +587,7 @@ class MainWindow(QMainWindow):
                                         0 if self.folder_files or self.result_tree.topLevelItemCount() else 1)
 
     def update_action_states(self):
-        busy = self.worker is not None
+        busy = self.operations.active
         capturing = self.capture_in_progress
         image = self.frame is not None
         result = self.result is not None
@@ -727,7 +632,7 @@ class MainWindow(QMainWindow):
         for widget in (self.zoom_out, self.zoom_in, self.zoom_selector): widget.setEnabled(image)
         self.sampling_action.setEnabled(image); self.toolbar_pixel_grid.setEnabled(image)
         self.lifecycle_controller.update_action_availability(idle)
-        self.actions['exit_focus'].setEnabled(self.focus_state is not None)
+        self.actions['exit_focus'].setEnabled(self.workspace_controller.focus_active)
         if hasattr(self, 'configuration_controller') and hasattr(self.configuration_controller, 'profiles'): self.configuration_controller.update_profile_actions()
 
     def pending_settings_changed(self, *args):
@@ -1011,28 +916,18 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(250, finish)
     def settings(self):
         return Settings(self.model_controls.device.currentText(), self.model_controls.imgsz.value(), self.model_controls.conf.value(), self.model_controls.padding.value(), self.model_controls.batch_size.value())
-    def start_worker(self, fn, done, guard_generation=True, operation='recognition'):
-        if self.worker is not None: return
+
+    @Slot(object)
+    def operation_started(self, operation):
         self.lifecycle_controller.consume_preparation_summary()
-        self.next_job += 1
-        self.operation = (self.next_job, operation, guard_generation, done)
-        self.statusBar().showMessage('Processing…'); self.worker = Worker(fn, self.generation, self.next_job)
-        self.log_event('info', operation, 'Started', self.next_job)
+        self.statusBar().showMessage('Processing…')
+        self.log_event('info', operation.label, 'Started', operation.job)
         self.model_controls.set_enabled(False)
         self.update_action_states()
-        self.worker.succeeded.connect(self.worker_succeeded)
-        self.worker.failed.connect(self.worker_failed)
-        self.worker.progress.connect(self.model_load_progress)
-        self.worker.finished.connect(self.worker_finished); self.worker.start()
-    @Slot(object, int, int)
-    def worker_succeeded(self, result, generation, job):
-        operation = self.operation
-        if operation is None or operation[0] != job:
-            self.log_event('info', 'operation', 'Obsolete completion ignored', job); return
-        _, label, guard, done = operation
-        if guard and generation != self.generation:
-            self.log_event('info', label, 'Obsolete completion ignored', job); return
-        done(result)
+
+    @Slot(object, object)
+    def operation_succeeded(self, operation, result):
+        label, job = operation.label, operation.job
         failures = []
         if isinstance(result, CompleteRecognition):
             if result.geometry_error: failures.append('geometry failed')
@@ -1041,19 +936,15 @@ class MainWindow(QMainWindow):
         self.log_event('warning' if failures else 'info', label,
                        'Completed with ' + '; '.join(failures) if failures else 'Completed', job)
         upstream = result.result if isinstance(result, CompleteRecognition) else result
-        if guard and isinstance(upstream, RecognitionResult):
+        if operation.guard_generation and isinstance(upstream, RecognitionResult):
             for index, grid in enumerate(upstream.grids, 1):
                 validation = grid.compact_result
                 if validation is not None:
                     self.log_event('info', label, f'Grid {index}: global {getattr(validation, "status", "unavailable")}; accepted={getattr(validation, "accepted", "unavailable")}; reasons={getattr(validation, "reasons", "unavailable")}', job)
-    @Slot(str, str, int, int)
-    def worker_failed(self, error, details, generation, job):
-        operation = self.operation
-        if operation is None or operation[0] != job:
-            self.log_event('warning', 'operation', f'Obsolete failure ignored: {details}', job); return
-        _, label, guard, _ = operation
-        if guard and generation != self.generation:
-            self.log_event('warning', label, f'Obsolete failure ignored: {details}', job); return
+
+    @Slot(object, str, str)
+    def operation_failed(self, operation, error, details):
+        label, job = operation.label, operation.job
         if label == 'dense inspection' and not self._dense_request.is_current(self.recognition, self.pipeline):
             self.log_event('warning', label, f'Obsolete observation failure ignored: {details}', job); return
         self.log_event('error', label, details, job)
@@ -1067,17 +958,16 @@ class MainWindow(QMainWindow):
         if ' model ' in label:
             self.lifecycle_controller.record_failure(label.split()[0], error)
         QMessageBox.warning(self, f'{label} failed', error)
+
     @Slot()
-    def worker_finished(self):
-        if self.sender() is not self.worker: return
-        self.worker = None
-        self.operation = None
+    def operation_finished(self):
         self._dense_request = None
         self._numeric_failure_handler = None
         self.model_controls.set_enabled(True)
         self.update_action_states()
         preparation_summary = self.lifecycle_controller.consume_preparation_summary()
         self.statusBar().showMessage(preparation_summary or 'Ready')
+
     def apply_model_change(self, outcome):
         if not outcome.changed: return
         key = outcome.key
@@ -1097,16 +987,13 @@ class MainWindow(QMainWindow):
         self.rebuild_result_tree(); self.show_diagnostics(); self.redraw()
         self.update_empty_states(); self.update_action_states()
 
-    @Slot(str, str)
-    def model_load_progress(self, key, message):
+    @Slot(str, str, int)
+    def model_load_progress(self, key, message, job):
         self.statusBar().showMessage(f'{key}: {message}')
-        self.log_event('info', 'load all models', f'{key}: {message}', self.next_job)
-
-    def _start_model_operation(self, fn, done, **kwargs):
-        self.start_worker(lambda: fn(self.worker.progress.emit), done, **kwargs)
+        self.log_event('info', 'load all models', f'{key}: {message}', job)
 
     def run(self, mode):
-        if self.worker is not None: return
+        if self.operations.active: return
         if self.frame is None: QMessageBox.warning(self,'Recognition','Open or capture an image first'); return
         image = self.frame.image; settings = self.settings(); previous = self.result
         if mode == 'geometry' and (previous is None or not any(d.name == 'grid' for d in previous.detections)):
@@ -1127,9 +1014,10 @@ class MainWindow(QMainWindow):
             pipeline = self.pipeline
             model_ids = pipeline.model_ids()
             numeric_id = pipeline.numeric_id
-            self.start_worker(lambda: pipeline.run_all(image, settings, model_ids, numeric_id),
-                              lambda outcome: self.publish_complete(outcome, image, model_ids, numeric_id),
-                              operation='all recognition')
+            self.operations.start_worker(
+                lambda: pipeline.run_all(image, settings, model_ids, numeric_id),
+                lambda outcome: self.publish_complete(outcome, image, model_ids, numeric_id),
+                operation='all recognition')
             return
         def action():
             start = perf_counter()
@@ -1138,9 +1026,12 @@ class MainWindow(QMainWindow):
             result.timings['job wall ms'] = (perf_counter()-start)*1000
             result.job_scope = mode
             return result
-        self.start_worker(action, lambda result: self.accept_result(result, geometry_update=mode == 'geometry'), operation=f'{mode} recognition')
+        self.operations.start_worker(
+            action, lambda result: self.accept_result(result, geometry_update=mode == 'geometry'),
+            operation=f'{mode} recognition')
+
     def run_dense_inspection(self):
-        if self.worker is not None or self.capture_in_progress:
+        if self.operations.active or self.capture_in_progress:
             return
         reason = unavailable_reason(self.recognition, self.pipeline)
         if reason:
@@ -1155,7 +1046,7 @@ class MainWindow(QMainWindow):
 
         def completed(value):
             if value.request is not request or not request.is_current(self.recognition, self.pipeline):
-                self.log_event('info', 'dense inspection', 'Obsolete observation or model; completion ignored', self.next_job)
+                self.log_event('info', 'dense inspection', 'Obsolete observation or model; completion ignored', self.operations.current_job)
                 return
             self.recognition.dense_prediction = value
             self.content_mode.setCurrentText(OVERVIEW_MODE)
@@ -1163,12 +1054,12 @@ class MainWindow(QMainWindow):
             self.log_event('info', 'dense inspection',
                            f'Diagnostic re-inference: {value.duration_ms:.1f} ms; {value.payload_bytes} host bytes; '
                            f'load ID {request.provenance.model_id}; SHA-256 '
-                           f'{request.provenance.checkpoint_sha256 or request.provenance.fingerprint_status}', self.next_job)
+                           f'{request.provenance.checkpoint_sha256 or request.provenance.fingerprint_status}', self.operations.current_job)
 
-        self.start_worker(lambda: predict_dense(pipeline, request), completed, operation='dense inspection')
+        self.operations.start_worker(lambda: predict_dense(pipeline, request), completed, operation='dense inspection')
 
     def run_cells(self):
-        if self.worker is not None: return
+        if self.operations.active: return
         errors = self.cell_prerequisites()
         if errors:
             self.recognition.clear_cells('Cell recognition unavailable: ' + ', '.join(errors))
@@ -1188,11 +1079,11 @@ class MainWindow(QMainWindow):
                     or self.cell_prerequisites()):
                 return
             MainWindow.publish_cell_result(self, value)
-        self.start_worker(lambda: self.pipeline.recognize_cells(image, result, grid), completed,
-                          operation='cell recognition')
+        self.operations.start_worker(lambda: self.pipeline.recognize_cells(image, result, grid), completed,
+                                     operation='cell recognition')
 
     def run_numeric(self):
-        if self.worker is not None or self.capture_in_progress:
+        if self.operations.active or self.capture_in_progress:
             return
         errors = self.numeric_prerequisites()
         if errors:
@@ -1225,13 +1116,14 @@ class MainWindow(QMainWindow):
                     or value.source_image is not image or value.source_result is not result
                     or value.detection_index != index or value.detection is not detection
                     or value.model_id != model_id):
-                self.log_event('info', 'numeric recognition', 'Obsolete completion ignored', self.next_job)
+                self.log_event('info', 'numeric recognition', 'Obsolete completion ignored', self.operations.current_job)
                 return
             self.recognition.numeric_results[index] = value
             self.recognition.numeric_status = 'completed'
             self.show_diagnostics(); self.redraw()
-        self.start_worker(lambda: self.pipeline.recognize_numeric(image, result, index), completed,
-                          operation='numeric recognition')
+        self.operations.start_worker(lambda: self.pipeline.recognize_numeric(image, result, index), completed,
+                                     operation='numeric recognition')
+
     def publish_cell_result(self, value):
         self.recognition.cell_result = value
         board = value.board
@@ -1248,29 +1140,29 @@ class MainWindow(QMainWindow):
                 or (outcome.result.detection_provenance is not None
                     and outcome.result.detection_provenance.model_id != model_ids[0])
                 or (outcome.result.geometry_provenance is not None and not self.pipeline.geometry_is_current(outcome.result))):
-            self.log_event('warning', 'all recognition', 'Obsolete model or frame identity; completion ignored', self.next_job)
+            self.log_event('warning', 'all recognition', 'Obsolete model or frame identity; completion ignored', self.operations.current_job)
             return
         cell = outcome.cell
         if cell is not None and (cell.source_image is not image or cell.source_result is not outcome.result
                                  or cell.model_id != model_ids[2]
                                  or not any(grid is cell.grid for grid in outcome.result.grids)):
-            self.log_event('error', 'all recognition', 'Cell result identity mismatch; completion ignored', self.next_job)
+            self.log_event('error', 'all recognition', 'Cell result identity mismatch; completion ignored', self.operations.current_job)
             return
         for index, value in outcome.numeric_results.items():
             if (type(index) is not int or not 0 <= index < len(outcome.result.detections)
                     or value.source_image is not image or value.source_result is not outcome.result
                     or value.detection_index != index or value.detection is not outcome.result.detections[index]
                     or value.model_id != numeric_id):
-                self.log_event('error', 'all recognition', 'Numeric result identity mismatch; completion ignored', self.next_job)
+                self.log_event('error', 'all recognition', 'Numeric result identity mismatch; completion ignored', self.operations.current_job)
                 return
         self.accept_result(outcome.result, selected_grid=cell.grid if cell is not None else None)
         self.recognition.numeric_results.update(outcome.numeric_results)
         self.recognition.numeric_status = outcome.numeric_status
         for index, (error, details) in outcome.numeric_errors.items():
             self.recognition.numeric_results[index] = NumericFailure(outcome.result.detections[index], error, details)
-            self.log_event('error', 'numeric recognition', f'Detection {index}: {error}\n{details}', self.next_job)
+            self.log_event('error', 'numeric recognition', f'Detection {index}: {error}\n{details}', self.operations.current_job)
         if outcome.geometry_error:
-            self.log_event('error', 'geometry recognition', outcome.geometry_error_details or outcome.geometry_error, self.next_job)
+            self.log_event('error', 'geometry recognition', outcome.geometry_error_details or outcome.geometry_error, self.operations.current_job)
         failures = []
         if outcome.geometry_error: failures.append('geometry failed')
         if outcome.numeric_errors: failures.append(f'{len(outcome.numeric_errors)} numeric recognition failure(s)')
@@ -1282,7 +1174,7 @@ class MainWindow(QMainWindow):
                     self.show_diagnostics()
             else:
                 self.recognition.cell_status = 'Cell recognition failed: selected grid is unavailable.'
-                self.log_event('error', 'cell recognition', 'Recognized grid could not be selected', self.next_job)
+                self.log_event('error', 'cell recognition', 'Recognized grid could not be selected', self.operations.current_job)
                 self.show_diagnostics(); self.redraw()
             return
         messages = {'no_model': 'Cell recognition skipped: no cell model loaded.',
@@ -1292,7 +1184,7 @@ class MainWindow(QMainWindow):
         if failures:
             self.recognition.cell_status += ' · Run All: ' + '; '.join(failures)
         self.log_event('error' if outcome.cell_status == 'failed' else 'info', 'cell recognition',
-                       outcome.error_details or self.recognition.cell_status, self.next_job)
+                       outcome.error_details or self.recognition.cell_status, self.operations.current_job)
         self.show_diagnostics(); self.redraw()
 
     def accept_result(self, result, geometry_update=False, selected_grid=None):
@@ -1489,7 +1381,7 @@ class MainWindow(QMainWindow):
                 self._startup_load_timer.start(0)
 
     def startup_load_models(self):
-        if self._closing or not self.isVisible() or self.worker is not None or self.capture_in_progress:
+        if self._closing or not self.isVisible() or self.operations.active or self.capture_in_progress:
             return
         if any(self.configuration_controller.configured_path(key) is not None for key in MODEL_KEYS):
             self.lifecycle_controller.load_all_models()
@@ -1499,8 +1391,8 @@ class MainWindow(QMainWindow):
         if hasattr(self, '_startup_load_timer'): self._startup_load_timer.stop()
         if self.capture_in_progress:
             QMessageBox.information(self, 'Capture', 'Wait for the current capture to finish before closing.'); event.ignore(); return
-        if self.worker is not None:
+        if self.operations.active:
             QMessageBox.information(self, 'Processing', 'Wait for the current job to finish before closing.'); event.ignore(); return
-        self.save_workspace()
+        self.workspace_controller.save_workspace()
         QApplication.instance().removeEventFilter(self)
         self.overlay.close(); event.accept()

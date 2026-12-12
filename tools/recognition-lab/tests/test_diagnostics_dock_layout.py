@@ -49,7 +49,7 @@ def test_diagnostics_dock_shrinks_and_pages_remain_accessible(monkeypatch, tmp_p
                 assert position.y() < page.viewport().height()
                 assert position.y() + target.height() > 0
 
-        window.save_workspace()
+        window.workspace_controller.save_workspace()
         state = window.app_settings.value('workspace/state')
         dock.setFloating(True)
         app.processEvents()
@@ -57,7 +57,7 @@ def test_diagnostics_dock_shrinks_and_pages_remain_accessible(monkeypatch, tmp_p
         assert window.restoreState(state, 1)
         app.processEvents()
         assert not dock.isFloating()
-        window.reset_layout()
+        window.workspace_controller.reset_layout()
         app.processEvents()
         assert not dock.isFloating()
         assert window.dockWidgetArea(dock) == Qt.DockWidgetArea.BottomDockWidgetArea

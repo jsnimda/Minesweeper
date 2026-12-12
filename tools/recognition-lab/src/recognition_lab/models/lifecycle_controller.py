@@ -5,7 +5,7 @@ from .configuration import MODEL_KEYS, checkpoint_path, load_configured, summary
 
 class ModelLifecycleController:
     def __init__(self, controls, configuration, pipeline, project_root, actions, settings,
-                 warm_up, worker_available, bulk_available, start_operation, current_job,
+                 warm_up, operations, capture_in_progress,
                  model_changed, model_unloaded, bulk_unloaded, log_event, update_action_states):
         self.model_controls = controls
         self.configuration_controller = configuration
@@ -14,10 +14,8 @@ class ModelLifecycleController:
         self.actions = actions
         self.settings = settings
         self.warm_up = warm_up
-        self.worker_available = worker_available
-        self.bulk_available = bulk_available
-        self.start_operation = start_operation
-        self.current_job = current_job
+        self.operations = operations
+        self.capture_in_progress = capture_in_progress
         self.model_changed = model_changed
         self.model_unloaded = model_unloaded
         self.bulk_unloaded = bulk_unloaded
@@ -51,7 +49,7 @@ class ModelLifecycleController:
         self.actions['unload_all_models'].setEnabled(idle and any(getattr(self.pipeline, key) is not None for key in MODEL_KEYS))
 
     def model_action(self, key, load):
-        if not self.worker_available(): return
+        if self.operations.active: return
         if not load:
             getattr(self.pipeline, 'unload_'+key)()
             getattr(self.pipeline, '_prepared_models', {}).pop(key, None)
@@ -73,14 +71,14 @@ class ModelLifecycleController:
             if outcome.changed: self.model_changed(outcome)
             self.update_loaded()
             identity = getattr(self.pipeline, key + '_identity')
-            self.log_event('info', f'{key} model {verb}', f'Checkpoint {path}; SHA-256 {identity.sha256 or identity.fingerprint_status if identity else "unavailable"}', self.current_job())
+            self.log_event('info', f'{key} model {verb}', f'Checkpoint {path}; SHA-256 {identity.sha256 or identity.fingerprint_status if identity else "unavailable"}', self.operations.current_job)
             self.preparation_summary = summary(outcomes)
             self.log_event('warning' if outcome.preparation == 'failed' else 'info',
-                           f'{key} model {verb}', f'{key}: {outcome.load}; {outcome.detail}', self.current_job())
-        self.start_operation(action, loaded, guard_generation=False, operation=f'{key} model {verb}')
+                           f'{key} model {verb}', f'{key}: {outcome.load}; {outcome.detail}', self.operations.current_job)
+        self.operations.start_with_progress(action, loaded, guard_generation=False, operation=f'{key} model {verb}')
 
     def load_all_models(self):
-        if not self.bulk_available(): return
+        if self.operations.active or self.capture_in_progress(): return
         device = self.model_controls.device.currentText()
         configurations = [(key, self.configuration_controller.configured_path(key), device) for key in MODEL_KEYS]
         if not any(path is not None for _, path, _ in configurations): return
@@ -97,15 +95,15 @@ class ModelLifecycleController:
                     self.failures.pop(key, None)
                 if outcome.changed: self.model_changed(outcome)
                 self.log_event('error' if outcome.load == 'failed' or outcome.preparation == 'failed' else 'info',
-                               'load all models', f'{key}: {outcome.load}' + (f' — {outcome.detail}' if outcome.detail else ''), self.current_job())
+                               'load all models', f'{key}: {outcome.load}' + (f' — {outcome.detail}' if outcome.detail else ''), self.operations.current_job)
             unconfigured = sum(path is None for _, path, _ in configurations)
             self.preparation_summary = summary(outcomes, unconfigured)
-            self.log_event('info', 'load all models', self.preparation_summary, self.current_job())
+            self.log_event('info', 'load all models', self.preparation_summary, self.operations.current_job)
             self.update_loaded()
-        self.start_operation(action, completed, guard_generation=False, operation='load all models')
+        self.operations.start_with_progress(action, completed, guard_generation=False, operation='load all models')
 
     def unload_all_models(self):
-        if not self.bulk_available(): return
+        if self.operations.active or self.capture_in_progress(): return
         had_models = any(getattr(self.pipeline, key) is not None for key in MODEL_KEYS)
         for key in MODEL_KEYS:
             if getattr(self.pipeline, key) is not None:

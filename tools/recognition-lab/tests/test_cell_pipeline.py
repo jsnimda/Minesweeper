@@ -146,10 +146,10 @@ def test_async_result_ignored_if_grid_changes_and_failure_clears(monkeypatch):
     selection = RecognitionSelection(); selection.replace(result); selection.select(selection.snapshot.roots[0].id)
     selection.cell_result = object()
     pending = []
-    window = SimpleNamespace(worker=None, frame=SimpleNamespace(image=image), pipeline=pipeline,
+    window = SimpleNamespace(frame=SimpleNamespace(image=image), pipeline=pipeline,
                              recognition=selection, result=result, selected_grid=selection.grid,
                              show_diagnostics=lambda: None, redraw=lambda: None,
-                             start_worker=lambda action, done, **kwargs: pending.append((action, done)),
+                             operations=SimpleNamespace(active=False, start_worker=lambda action, done, **kwargs: pending.append((action, done))),
                              cell_prerequisites=lambda: MainWindow.cell_prerequisites(window))
     MainWindow.run_cells(window)
     assert selection.cell_result is None and 'Recognizing' in selection.cell_status
@@ -160,9 +160,10 @@ def test_async_result_ignored_if_grid_changes_and_failure_clears(monkeypatch):
     MainWindow.run_cells(window)
     warnings = []
     monkeypatch.setattr('recognition_lab.app.main_window.QMessageBox', SimpleNamespace(warning=lambda *args: warnings.append(args)))
-    window.generation = 1; window.operation = (1, 'cell recognition', True, pending[-1][1])
+    from recognition_lab.app.operations import Operation
+    operation = Operation(1, 'cell recognition', True, pending[-1][1])
     window.log_event = lambda *args: None
-    MainWindow.worker_failed(window, 'failure', 'details', 1, 1)
+    MainWindow.operation_failed(window, operation, 'failure', 'details')
     assert selection.cell_result is None and 'failed' in selection.cell_status and warnings
 
 
@@ -171,10 +172,10 @@ def test_success_status_retains_board_and_upstream_results():
     pipeline = pipeline_for(DUAL_HEAD_ARCHITECTURE)
     selection = RecognitionSelection(); selection.replace(result); selection.select(selection.snapshot.roots[0].id)
     redraws = []
-    window = SimpleNamespace(worker=None, frame=SimpleNamespace(image=image), pipeline=pipeline,
+    window = SimpleNamespace(frame=SimpleNamespace(image=image), pipeline=pipeline,
                              recognition=selection, result=result, selected_grid=selection.grid,
                              show_diagnostics=lambda: None, redraw=lambda: redraws.append(selection.cell_result),
-                             start_worker=lambda action, done, **kwargs: done(action()),
+                             operations=SimpleNamespace(active=False, start_worker=lambda action, done, **kwargs: done(action())),
                              cell_prerequisites=lambda: MainWindow.cell_prerequisites(window))
     MainWindow.run_cells(window)
     assert selection.cell_result.board.rows == 2 and selection.cell_result.board.columns == 3
@@ -190,12 +191,13 @@ def test_model_load_failure_preserves_cells_success_and_unload_clear_them():
     marker = object(); selection.cell_result = marker
     paths = SimpleNamespace(text=lambda: 'model.pt')
     def start(action, done, **kwargs):
-        action()
+        action(lambda *args: None)
         done(None)
-    window = SimpleNamespace(worker=None, pipeline=pipeline, recognition=selection,
+    window = SimpleNamespace(pipeline=pipeline, recognition=selection,
                              model_controls=SimpleNamespace(checkpoint_field=lambda key: paths,
-                                                            device=SimpleNamespace(currentText=lambda: 'cpu')), next_job=1,
-                             start_worker=start, invalidate_cells=selection.clear_cells,
+                                                            device=SimpleNamespace(currentText=lambda: 'cpu')),
+                             operations=SimpleNamespace(active=False, current_job=1, start_with_progress=start),
+                             invalidate_cells=selection.clear_cells,
                              update_loaded=lambda: None, log_event=lambda *args: None)
     previous_model = pipeline.cell
     def fail(path, device):

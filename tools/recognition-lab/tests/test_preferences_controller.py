@@ -1,0 +1,79 @@
+import pytest
+from PySide6.QtCore import QEvent, QSettings, Qt
+from PySide6.QtWidgets import QApplication, QPushButton
+
+from recognition_lab.app.main_window import MainWindow
+from recognition_lab.app.preferences import DEFAULTS, PreferencesDialog
+from recognition_lab.app.preferences_controller import PreferencesController
+
+
+def test_invalid_settings_fall_back_without_rewriting(tmp_path):
+    settings = QSettings(str(tmp_path / 'settings.ini'), QSettings.Format.IniFormat)
+    settings.setValue('preferences/appearance', 'unknown')
+    settings.setValue('preferences/toolbar', 'unsupported')
+    settings.setValue('preferences/tooltips', 'false')
+    controller = PreferencesController(settings, None, 'Fusion', lambda style: None, lambda: None)
+    assert controller.values == {**DEFAULTS, 'tooltips': False}
+    assert all(type(controller.values[key]) is type(value) for key, value in DEFAULTS.items())
+    assert settings.value('preferences/appearance') == 'unknown'
+    assert settings.value('preferences/toolbar') == 'unsupported'
+    assert not settings.contains('preferences/warm_up_models')
+
+
+@pytest.mark.parametrize(('toolbar', 'style'), [
+    ('both', Qt.ToolButtonStyle.ToolButtonTextBesideIcon),
+    ('icons', Qt.ToolButtonStyle.ToolButtonIconOnly),
+    ('text', Qt.ToolButtonStyle.ToolButtonTextOnly),
+])
+def test_accepted_preferences_and_restore_defaults(monkeypatch, toolbar, style):
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    controller = window.preferences_controller
+    calls = []
+    monkeypatch.setattr(window.lifecycle_controller, 'load_all_models', lambda: calls.append('load'))
+    try:
+        assert controller.values == DEFAULTS
+        assert controller.settings is window.app_settings
+        button = window.bar.widgetForAction(window.actions['open_image'])
+        tooltip = QEvent(QEvent.Type.ToolTip)
+        assert not window.eventFilter(button, tooltip)
+
+        def change(dialog):
+            dialog.toolbar.setCurrentIndex(dialog.toolbar.findData(toolbar))
+            dialog.tooltips.setChecked(False)
+            dialog.auto_load_models.setChecked(True)
+            dialog.warm_up_models.setChecked(False)
+            dialog.restore.setChecked(False)
+            dialog.accept()
+            return dialog.result()
+
+        monkeypatch.setattr(PreferencesDialog, 'exec', change)
+        window.actions['preferences'].trigger()
+        assert window.bar.toolButtonStyle() == style
+        assert window.eventFilter(button, tooltip)
+        assert not window.eventFilter(QPushButton(), tooltip)
+        assert not controller.restore_workspace_enabled()
+        assert not window.lifecycle_controller.warm_up()
+        assert controller.auto_load_models()
+        window.show()
+        app.processEvents()
+        assert not calls and not window._startup_load_enabled
+        for key, value in controller.values.items():
+            assert window.app_settings.value('preferences/' + key, type=type(value)) == value
+
+        def restore(dialog):
+            dialog.restore_defaults()
+            dialog.accept()
+            return dialog.result()
+
+        monkeypatch.setattr(PreferencesDialog, 'exec', restore)
+        controller.edit_preferences()
+        assert controller.values == DEFAULTS
+        assert window.bar.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        assert not window.eventFilter(button, tooltip)
+        assert window.lifecycle_controller.warm_up()
+        for key, value in DEFAULTS.items():
+            assert window.app_settings.value('preferences/' + key, type=type(value)) == value
+    finally:
+        window.close()
+        app.processEvents()

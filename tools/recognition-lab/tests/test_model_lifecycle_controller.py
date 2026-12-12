@@ -33,9 +33,9 @@ def test_worker_progress_completion_and_summary_are_delivered_on_gui_thread(monk
         monkeypatch.setattr(controller, 'update_loaded', record_update)
         loop = QEventLoop()
         timeout = QTimer(); timeout.setSingleShot(True); timeout.timeout.connect(loop.quit); timeout.start(5000)
+        window.operations.finished.connect(loop.quit)
         controller.load_all_models()
-        assert window.worker is not None
-        window.worker.finished.connect(loop.quit)
+        assert window.operations.worker is not None
         loop.exec()
         assert timeout.isActive()
         assert ('load', False) in observed and ('progress', True) in observed and ('completion', True) in observed

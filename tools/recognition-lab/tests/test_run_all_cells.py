@@ -100,7 +100,7 @@ def ui_window(image, pipeline):
     selection = RecognitionSelection()
     logs, refresh = [], []
     window = SimpleNamespace(frame=SimpleNamespace(image=image), pipeline=pipeline, recognition=selection,
-                             next_job=1, log_event=lambda *args: logs.append(args),
+                             operations=SimpleNamespace(current_job=1), log_event=lambda *args: logs.append(args),
                              show_diagnostics=lambda: refresh.append('diagnostics'), redraw=lambda: refresh.append('redraw'))
     window.selected_grid = selection.grid
     window.publish_cell_result = lambda cell: MainWindow.publish_cell_result(window, cell)
@@ -156,14 +156,20 @@ def test_skipped_or_failed_publication_preserves_upstream_and_clears_cells(statu
     assert refresh == ['diagnostics', 'redraw']
 
 
-def test_worker_generation_guard_blocks_complete_publication():
+def test_worker_generation_guard_blocks_complete_publication(monkeypatch):
     pipeline, _, _, result = setup_pipeline([True])
     image = object(); outcome = pipeline.run_all(image, Settings(), pipeline.model_ids())
     window, _, _ = ui_window(image, pipeline)
     previous = RecognitionResult(); window.recognition.replace(previous)
+    from recognition_lab.app.operations import OperationController, Worker
+    monkeypatch.setattr(Worker, 'start', lambda self: None)
+    window.generation = 1
+    window.operations = OperationController(lambda: window.generation, window.log_event)
+    window.operations.start_worker(lambda: outcome,
+                                   lambda value: MainWindow.publish_complete(window, value, image, pipeline.model_ids()),
+                                   operation='all recognition')
     window.generation = 2
-    window.operation = (1, 'all recognition', True, lambda value: MainWindow.publish_complete(window, value, image, pipeline.model_ids()))
-    MainWindow.worker_succeeded(window, outcome, 1, 1)
+    window.operations.worker.run()
     assert window.recognition.snapshot.result is previous and window.recognition.cell_result is None
 
 
@@ -188,12 +194,12 @@ def test_run_all_action_enabled_without_cell_model():
         def setEnabled(self, value): self.enabled = bool(value)
     pipeline, _, _, _ = setup_pipeline([True], cell=False)
     actions = defaultdict(Widget)
-    window = SimpleNamespace(worker=None, capture_in_progress=False, frame=SimpleNamespace(mapping=None),
+    window = SimpleNamespace(operations=SimpleNamespace(active=False), capture_in_progress=False, frame=SimpleNamespace(mapping=None),
         result=None, pipeline=pipeline, actions=actions, recognition=RecognitionSelection(), settings=lambda: Settings(device='cpu'),
         cell_prerequisites=lambda: ['a loaded cell model'], update_command_tips=lambda *args: None,
         update_settings_status=lambda *args: None, overlay=SimpleNamespace(isVisible=lambda: False),
         file_list=Widget(), zoom_out=Widget(), zoom_in=Widget(), zoom_selector=Widget(),
-        sampling_action=Widget(), toolbar_pixel_grid=Widget(), focus_state=None)
+        sampling_action=Widget(), toolbar_pixel_grid=Widget(), workspace_controller=SimpleNamespace(focus_active=False))
     window.configuration_controller = SimpleNamespace(configured_path=lambda key: None)
     from recognition_lab.models.lifecycle_controller import ModelLifecycleController
     window.lifecycle_controller = SimpleNamespace(update_action_availability=lambda idle: ModelLifecycleController.update_action_availability(SimpleNamespace(actions=actions, pipeline=pipeline, configuration_controller=window.configuration_controller), idle))
@@ -206,9 +212,9 @@ def test_run_all_uses_single_guarded_worker_and_clears_old_cells(monkeypatch):
     pipeline, calls, _, result = setup_pipeline([True], cell=False)
     image = object(); pending, invalidated = [], []
     monkeypatch.setattr('recognition_lab.app.main_window.device_for', lambda value: 'cpu')
-    window = SimpleNamespace(worker=None, frame=SimpleNamespace(image=image), pipeline=pipeline,
+    window = SimpleNamespace(frame=SimpleNamespace(image=image), pipeline=pipeline,
         result=None, settings=lambda: Settings(device='cpu'), invalidate_cells=lambda: invalidated.append(True),
-        start_worker=lambda fn, done, **kwargs: pending.append((fn, done, kwargs)),
+        operations=SimpleNamespace(active=False, start_worker=lambda fn, done, **kwargs: pending.append((fn, done, kwargs))),
         publish_complete=lambda value, source, ids, numeric_id: pending.append((value, source, ids)))
     MainWindow.run(window, 'all')
     assert invalidated == [True] and len(pending) == 1

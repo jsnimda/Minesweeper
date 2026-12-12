@@ -141,12 +141,13 @@ def test_model_control_uses_captured_device_and_preserves_result(tmp_path):
     text = lambda value: SimpleNamespace(text=lambda: value)
     def start(action, callback, **kwargs):
         assert kwargs['guard_generation'] is False
-        action()
+        action(lambda *args: None)
         callback(None)
-    window = SimpleNamespace(worker=None, pipeline=pipeline,
+    window = SimpleNamespace(pipeline=pipeline,
                              model_controls=SimpleNamespace(checkpoint_field=lambda key: text(str(path)),
                                                             device=SimpleNamespace(currentText=lambda: 'cpu')),
-                             result=result, next_job=1, start_worker=start,
+                             result=result,
+                             operations=SimpleNamespace(active=False, current_job=1, start_with_progress=start),
                              invalidate_cells=lambda: None,
                              update_loaded=lambda: events.append('updated'), log_event=lambda *args: events.append(args))
     lifecycle_for_test_window(window).model_action( 'cell', True)

@@ -1,5 +1,4 @@
 from pathlib import Path
-from types import SimpleNamespace
 
 from PySide6.QtWidgets import QApplication
 
@@ -104,12 +103,8 @@ def test_bulk_ui_preserves_configuration_and_invalidates_only_replaced_models(mo
         window.pipeline.yolo_identity = ModelIdentity(digest, status)
     monkeypatch.setattr(window.pipeline, 'load_yolo', load_yolo)
     def start(action, done, **kwargs):
-        window.worker = SimpleNamespace(progress=SimpleNamespace(emit=lambda *args: None))
-        try:
-            done(action())
-        finally:
-            window.worker = None
-    monkeypatch.setattr(window, 'start_worker', start)
+        done(action(lambda *args: None))
+    monkeypatch.setattr(window.operations, 'start_with_progress', start)
     try:
         window.recognition.numeric_results[0] = object()
         window.lifecycle_controller.load_all_models()
@@ -146,17 +141,17 @@ def test_bulk_uses_worker_and_disables_conflicting_operations(monkeypatch, tmp_p
         window.pipeline.yolo_identity = ModelIdentity(digest, status)
     monkeypatch.setattr(window.pipeline, 'load_yolo', load)
     try:
+        loop = QEventLoop()
+        window.operations.finished.connect(loop.quit)
         window.lifecycle_controller.load_all_models()
-        assert window.worker is not None
+        assert window.operations.worker is not None
         assert not window.actions['load_yolo'].isEnabled()
         assert not window.actions['load_all_models'].isEnabled()
         assert not window.model_controls.yolo_path.isEnabled()
-        loop = QEventLoop()
-        window.worker.finished.connect(loop.quit)
         QTimer.singleShot(5000, loop.quit)
         loop.exec()
         app.processEvents()
-        assert window.worker is None and window.pipeline.yolo_id == 1
+        assert window.operations.worker is None and window.pipeline.yolo_id == 1
         assert window.model_controls.yolo_path.isEnabled()
     finally:
         window.close(); app.processEvents()
@@ -175,12 +170,8 @@ def test_failure_status_tracks_configuration_and_unload(monkeypatch, tmp_path):
         window.model_controls.checkpoint_field(key).clear()
     window.model_controls.yolo_path.setText('missing.pt')
     def start(action, done, **kwargs):
-        window.worker = SimpleNamespace(progress=SimpleNamespace(emit=lambda *args: None))
-        try:
-            done(action())
-        finally:
-            window.worker = None
-    monkeypatch.setattr(window, 'start_worker', start)
+        done(action(lambda *args: None))
+    monkeypatch.setattr(window.operations, 'start_with_progress', start)
     try:
         window.lifecycle_controller.load_all_models()
         assert window.pipeline.yolo is previous

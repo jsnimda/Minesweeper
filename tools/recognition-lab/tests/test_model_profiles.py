@@ -63,7 +63,7 @@ def test_modified_rename_save_and_restart(window, monkeypatch):
     assert window.configuration_controller.profiles.profiles[ident]['config'] == original
     assert window.configuration_controller.profile_is_modified()
     settings_path = window.app_settings.fileName()
-    window.save_workspace()
+    window.workspace_controller.save_workspace()
     restored = ui.MainWindow()
     try:
         assert restored.app_settings.fileName() == settings_path
@@ -157,12 +157,18 @@ def test_revert_delete_and_worker_restrictions(window, monkeypatch):
     window.configuration_controller.revert_profile()
     assert window.model_controls.imgsz.value() == 1280 and not window.configuration_controller.profile_is_modified()
     window.model_controls.imgsz.setValue(700)
-    window.worker = object(); window.configuration_controller.update_profile_actions()
-    assert not window.model_controls.profile_selector.isEnabled()
-    assert not window.actions['profile_new'].isEnabled()
-    window.configuration_controller.delete_profile()
-    assert ident in window.configuration_controller.profiles.profiles
-    window.worker = None; window.configuration_controller.update_profile_actions()
+    from recognition_lab.app.operations import Worker
+    monkeypatch.setattr(Worker, 'start', lambda self: None)
+    window.operations.start_worker(lambda: None, lambda value: None)
+    try:
+        window.configuration_controller.update_profile_actions()
+        assert not window.model_controls.profile_selector.isEnabled()
+        assert not window.actions['profile_new'].isEnabled()
+        window.configuration_controller.delete_profile()
+        assert ident in window.configuration_controller.profiles.profiles
+    finally:
+        window.operations.worker.finished.emit()
+    window.configuration_controller.update_profile_actions()
     window.configuration_controller.delete_profile()
     assert window.configuration_controller.profiles.selected == '' and ident not in window.configuration_controller.profiles.profiles
     assert window.model_controls.imgsz.value() == 700

@@ -27,10 +27,10 @@ def test_local_settings_defaults_persistence_and_no_native_access(monkeypatch, t
         assert calls == [(str(path), QSettings.Format.IniFormat)]
         assert window.app_settings.format() == QSettings.Format.IniFormat
         assert window.app_settings.fileName() == str(path)
-        assert window.preferences == DEFAULTS
+        assert window.preferences_controller.values == DEFAULTS
         window.app_settings.setValue('preferences/toolbar', 'icons')
         window.resize(1100, 700)
-        window.save_workspace()
+        window.workspace_controller.save_workspace()
         geometry = window.app_settings.value('workspace/geometry')
         state = window.app_settings.value('workspace/state')
         assert geometry and state
@@ -55,7 +55,7 @@ def test_local_settings_defaults_persistence_and_no_native_access(monkeypatch, t
     monkeypatch.setattr(ui.MainWindow, 'restoreState', record_state)
     restored = ui.MainWindow()
     try:
-        assert restored.preferences['toolbar'] == 'icons'
+        assert restored.preferences_controller.values['toolbar'] == 'icons'
         assert restored_values == [('geometry', geometry), ('state', state)]
     finally:
         restored.close()
@@ -69,14 +69,14 @@ def test_settings_locations_are_isolated(monkeypatch, tmp_path):
     first = ui.MainWindow()
     try:
         first.app_settings.setValue('preferences/toolbar', 'text')
-        first.save_workspace()
+        first.workspace_controller.save_workspace()
     finally:
         first.close()
         app.processEvents()
     monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path / 'second')
     second = ui.MainWindow()
     try:
-        assert second.preferences == DEFAULTS
+        assert second.preferences_controller.values == DEFAULTS
         assert second.app_settings.value('workspace/geometry') is None
     finally:
         second.close()

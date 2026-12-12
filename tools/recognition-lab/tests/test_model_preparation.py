@@ -195,9 +195,8 @@ def test_bulk_availability_change_invalidation_and_status(tmp_path, monkeypatch)
         cleared = []
         monkeypatch.setattr(window.recognition, 'clear_dense', lambda: cleared.append('dense'))
         monkeypatch.setattr(window, 'invalidate_cells', lambda: cleared.append('cell'))
-        monkeypatch.setattr(window, 'start_worker', lambda action, done, **kw: (
-            setattr(window, 'worker', SimpleNamespace(progress=SimpleNamespace(emit=lambda *args: None))),
-            done(action()), setattr(window, 'worker', None)))
+        monkeypatch.setattr(window.operations, 'start_with_progress',
+                            lambda action, done, **kw: done(action(lambda *args: None)))
         def fail(pipeline, key, settings, progress):
             pipeline.unload_phase()
             raise RuntimeError('recovery failed')
@@ -210,7 +209,6 @@ def test_bulk_availability_change_invalidation_and_status(tmp_path, monkeypatch)
         assert len(window.lifecycle_controller.preparation_summary) < 100
         assert 'model unavailable' in window.session_log.text()
     finally:
-        window.worker = None
         window.close(); app.processEvents()
 
 
@@ -234,9 +232,8 @@ def test_failed_warm_preserves_unchanged_results_and_panel_status(tmp_path, monk
         window.recognition.numeric_results[0] = sentinel
         def fail(*args): raise ValueError('fixture failure')
         monkeypatch.setattr(prep, 'warm_model', fail)
-        monkeypatch.setattr(window, 'start_worker', lambda action, done, **kw: (
-            setattr(window, 'worker', SimpleNamespace(progress=SimpleNamespace(emit=lambda *args: None))),
-            done(action()), setattr(window, 'worker', None)))
+        monkeypatch.setattr(window.operations, 'start_with_progress',
+                            lambda action, done, **kw: done(action(lambda *args: None)))
         window.lifecycle_controller.load_all_models()
         assert window.recognition.numeric_results[0] is sentinel
         assert 'Preparation: Failed' in window.model_controls.loaded.text()
@@ -246,7 +243,6 @@ def test_failed_warm_preserves_unchanged_results_and_panel_status(tmp_path, monk
         assert 'yolo' not in window.pipeline._preparation_failures
         assert 'fixture failure' in window.session_log.text()
     finally:
-        window.worker = None
         window.close(); app.processEvents()
 
 
@@ -269,18 +265,16 @@ def test_individual_loading_warm_preference(tmp_path, monkeypatch):
         monkeypatch.setattr(window.pipeline, 'load_yolo', loader)
         monkeypatch.setattr(prep, 'warm_model', lambda *args: (calls.append('warm') or ('cpu', 'fixture', None, 1.0)))
         monkeypatch.setattr(prep, 'still_on_device', lambda *args: True)
-        monkeypatch.setattr(window, 'start_worker', lambda action, done, **kw: (
-            setattr(window, 'worker', SimpleNamespace(progress=SimpleNamespace(emit=lambda *args: None))),
-            done(action()), setattr(window, 'worker', None)))
-        window.preferences['warm_up_models'] = False
+        monkeypatch.setattr(window.operations, 'start_with_progress',
+                            lambda action, done, **kw: done(action(lambda *args: None)))
+        window.preferences_controller.values['warm_up_models'] = False
         window.lifecycle_controller.model_action('yolo', True)
         assert calls == [] and 'warm-up disabled' in window.lifecycle_controller.preparation_summary
-        window.preferences['warm_up_models'] = True
+        window.preferences_controller.values['warm_up_models'] = True
         window.lifecycle_controller.model_action('yolo', True)
         assert calls == ['warm'] and '1/1 model(s) prepared' in window.lifecycle_controller.preparation_summary
         assert 'Prepared for representative inputs' in window.model_controls.loaded.text()
     finally:
-        window.worker = None
         window.close(); app.processEvents()
 
 
@@ -369,20 +363,20 @@ def test_warm_preference_persistence_and_cancel(tmp_path, monkeypatch):
             dialog.warm_up_models.setChecked(False)
             dialog.accept()
             return dialog.result()
-        monkeypatch.setattr(ui.PreferencesDialog, 'exec', accept)
-        window.edit_preferences()
+        monkeypatch.setattr(PreferencesDialog, 'exec', accept)
+        window.preferences_controller.edit_preferences()
         window.app_settings.sync()
         assert window.app_settings.value('preferences/warm_up_models', type=bool) is False
         def cancel(dialog):
             dialog.warm_up_models.setChecked(True)
             dialog.reject()
             return dialog.result()
-        monkeypatch.setattr(ui.PreferencesDialog, 'exec', cancel)
-        window.edit_preferences()
-        assert window.preferences['warm_up_models'] is False
+        monkeypatch.setattr(PreferencesDialog, 'exec', cancel)
+        window.preferences_controller.edit_preferences()
+        assert window.preferences_controller.values['warm_up_models'] is False
         other = ui.MainWindow()
         try:
-            assert other.preferences['warm_up_models'] is False
+            assert other.preferences_controller.values['warm_up_models'] is False
         finally:
             other.close()
     finally:
@@ -412,9 +406,8 @@ def test_device_resolution_failure_retained_until_relevant_settings_change(tmp_p
             if device == 'cuda': raise RuntimeError('cuda unavailable')
             return device
         monkeypatch.setattr(prep, 'device_for', resolve)
-        monkeypatch.setattr(window, 'start_worker', lambda action, done, **kw: (
-            setattr(window, 'worker', SimpleNamespace(progress=SimpleNamespace(emit=lambda *args: None))),
-            done(action()), setattr(window, 'worker', None)))
+        monkeypatch.setattr(window.operations, 'start_with_progress',
+                            lambda action, done, **kw: done(action(lambda *args: None)))
         window.lifecycle_controller.load_all_models()
         failure = window.pipeline._preparation_failures['yolo']
         assert failure.signature is None and 'cuda unavailable' in failure.error
@@ -428,5 +421,4 @@ def test_device_resolution_failure_retained_until_relevant_settings_change(tmp_p
         assert 'Preparation: Loaded, not prepared' in window.model_controls.loaded.text()
         assert 'cuda unavailable' in window.session_log.text()
     finally:
-        window.worker = None
         window.close(); app.processEvents()

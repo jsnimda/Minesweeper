@@ -58,11 +58,12 @@ def make_window():
     selection = RecognitionSelection(); selection.replace(result)
     selection.select(selection.snapshot.detection_id(0))
     pending = []
-    window = SimpleNamespace(worker=None, capture_in_progress=False, frame=SimpleNamespace(image=image),
-                             result=result, pipeline=pipeline, recognition=selection, next_job=1,
+    window = SimpleNamespace(capture_in_progress=False, frame=SimpleNamespace(image=image),
+                             result=result, pipeline=pipeline, recognition=selection,
                              selected_detection=selection.detection_index, show_diagnostics=lambda: None,
                              redraw=lambda: None, log_event=lambda *args: None,
-                             start_worker=lambda fn, done, **kw: pending.append((fn, done)))
+                             operations=SimpleNamespace(active=False, current_job=1,
+                                 start_worker=lambda fn, done, **kw: pending.append((fn, done))))
     window.numeric_prerequisites = lambda: MainWindow.numeric_prerequisites(window)
     return window, pending
 
@@ -137,7 +138,7 @@ def test_model_controls_preserve_unrelated_state_and_invalidate_numeric(tmp_path
                                             device=SimpleNamespace(currentText=lambda: 'cpu'))
     window.update_loaded = lambda: None
     window.invalidate_cells = lambda: pytest.fail('numeric model operation cleared cells')
-    window.start_worker = lambda fn, done, **kwargs: (fn(), done(None))
+    window.operations.start_with_progress = lambda fn, done, **kwargs: (fn(lambda *args: None), done(None))
     lifecycle_for_test_window(window).model_action( 'numeric', True)
     assert not state.numeric_results and state.cell_result is cell and state.snapshot is snapshot
     current = window.pipeline.numeric, window.pipeline.numeric_id

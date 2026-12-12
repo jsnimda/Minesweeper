@@ -34,7 +34,7 @@ def test_preference_defaults_accept_cancel_and_restore(project, monkeypatch):
     window = ui.MainWindow()
     try:
         assert DEFAULTS['auto_load_models'] is False
-        assert window.preferences['auto_load_models'] is False
+        assert window.preferences_controller.values['auto_load_models'] is False
         calls = []
         monkeypatch.setattr(window.lifecycle_controller, 'load_all_models', lambda: calls.append(True))
         def accept(dialog):
@@ -42,9 +42,9 @@ def test_preference_defaults_accept_cancel_and_restore(project, monkeypatch):
             dialog.accept()
             return dialog.result()
         monkeypatch.setattr(PreferencesDialog, 'exec', accept)
-        window.edit_preferences()
+        window.preferences_controller.edit_preferences()
         window.app_settings.sync()
-        assert window.preferences['auto_load_models'] is True
+        assert window.preferences_controller.values['auto_load_models'] is True
         assert window.app_settings.value('preferences/auto_load_models', type=bool) is True
         assert not calls
         def cancel(dialog):
@@ -52,17 +52,17 @@ def test_preference_defaults_accept_cancel_and_restore(project, monkeypatch):
             dialog.reject()
             return dialog.result()
         monkeypatch.setattr(PreferencesDialog, 'exec', cancel)
-        window.edit_preferences()
-        assert window.preferences['auto_load_models'] is True
+        window.preferences_controller.edit_preferences()
+        assert window.preferences_controller.values['auto_load_models'] is True
         assert window.app_settings.value('preferences/auto_load_models', type=bool) is True
-        dialog = PreferencesDialog(window.preferences)
+        dialog = PreferencesDialog(window.preferences_controller.values)
         assert dialog.auto_load_models.isChecked()
         dialog.restore_defaults()
         assert dialog.values() == DEFAULTS
         assert dialog.result() == QDialog.DialogCode.Rejected
         restored = ui.MainWindow()
         try:
-            assert restored.preferences['auto_load_models'] is True
+            assert restored.preferences_controller.values['auto_load_models'] is True
         finally:
             close(restored)
     finally:
@@ -74,7 +74,7 @@ def test_disabled_never_schedules_even_if_preference_changes(project, monkeypatc
     calls = []
     monkeypatch.setattr(window.lifecycle_controller, 'load_all_models', lambda: calls.append(True))
     try:
-        window.preferences['auto_load_models'] = True
+        window.preferences_controller.values['auto_load_models'] = True
         window.show(); QApplication.processEvents()
         window.hide(); window.show(); QApplication.processEvents()
         assert calls == []
@@ -149,24 +149,30 @@ def test_pending_startup_skips_busy_or_closed_window(project, monkeypatch, block
     monkeypatch.setattr(window.lifecycle_controller, 'load_all_models', lambda: calls.append(True))
     try:
         window.show()
-        if blocked == 'worker': window.worker = object()
+        if blocked == 'worker':
+            from recognition_lab.app.operations import Worker
+            monkeypatch.setattr(Worker, 'start', lambda self: None)
+            window.operations.start_worker(lambda: None, lambda value: None)
         elif blocked == 'capture': window.capture_in_progress = True
         else: window.close()
         QApplication.processEvents()
         assert not calls
-        window.worker = None
+        if blocked == 'worker':
+            window.operations.worker.finished.emit()
         window.capture_in_progress = False
         QApplication.processEvents()
         assert not calls
     finally:
-        window.worker = None; window.capture_in_progress = False
+        if window.operations.active:
+            window.operations.worker.finished.emit()
+        window.capture_in_progress = False
         close(window)
 
 
 def test_manual_load_all_remains_available_when_disabled(project, monkeypatch):
     window = ui.MainWindow()
     calls = []
-    monkeypatch.setattr(window, 'start_worker', lambda fn, done, **kwargs: calls.append(kwargs))
+    monkeypatch.setattr(window.operations, 'start_with_progress', lambda fn, done, **kwargs: calls.append(kwargs))
     try:
         assert window.actions['load_all_models'].isEnabled()
         window.actions['load_all_models'].trigger()
@@ -192,10 +198,10 @@ def test_startup_runs_existing_worker_and_isolates_failures(project, monkeypatch
         assert not loaded
         window.show()
         QApplication.processEvents()
-        assert window.worker is not None
+        assert window.operations.worker is not None
         loop = QEventLoop()
         poll = QTimer()
-        poll.timeout.connect(lambda: loop.quit() if window.worker is None else None)
+        poll.timeout.connect(lambda: loop.quit() if window.operations.worker is None else None)
         poll.start(10)
         QTimer.singleShot(5000, loop.quit)
         loop.exec()
