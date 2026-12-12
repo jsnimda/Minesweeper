@@ -1,7 +1,7 @@
 """Explicit, per-board inference cache; no temporal state in trained models.
 
-The first implementation compares complete extracted uint8 cell inputs. It
-saves encoder work, not extraction or full-board output materialization.
+The session compares complete extracted uint8 inputs before preparing encoder
+inputs and retains CPU predictions for updates that reuse every embedding.
 One session is owned by one logical board; callers must not share it between
 unrelated boards, or mutate the model concurrently with recognition.
 """
@@ -32,6 +32,15 @@ class IncrementalWorkload:
     content_classified_slots: int
     visible_classified_slots: int
     cache_reset: bool
+    reused_cpu_predictions: bool = False
+
+    @property
+    def extracted_slots(self) -> int:
+        return self.total_slots
+
+    @property
+    def normalized_slots(self) -> int:
+        return self.encoded_slots
 
     @property
     def encoded_slots(self) -> int:
@@ -53,6 +62,25 @@ class _Cache:
     valid: Tensor
     embeddings: Tensor
     output: Tensor | DualHeadOutput
+    predictions: dict[str, np.ndarray | None] | None = None
+
+
+@dataclass(frozen=True)
+class _Refresh:
+    key: tuple
+    pixels: Tensor
+    valid: Tensor
+    previous: _Cache | None
+    changed: tuple[int, ...] | None
+    requested: tuple[int, ...]
+    encoded: tuple[int, ...]
+
+    def workload(self, *, context=0, surface=0, content=0, visible=0):
+        return IncrementalWorkload(
+            self.pixels.shape[0], self.changed, self.requested, self.encoded,
+            context, surface, content, visible, self.previous is None,
+            not self.encoded and self.previous is not None and self.previous.predictions is not None,
+        )
 
 
 def _indices(cells, rows, columns):
@@ -82,7 +110,7 @@ def _model_signature(model):
 
 
 def _replace(previous, index, updated, count):
-    if previous is None or len(index) == count:
+    if previous is None or len(updated) == count:
         return updated
     result = previous.clone()
     result[index] = updated
@@ -124,72 +152,71 @@ class IncrementalBoardSession:
             self._cache = candidate
             return result
 
-    def _forward(self, inputs, pixels, valid, key, requested, trace):
-        model = self._loaded.model
-        spec = self._loaded.spec
-        device = inputs.device
-        count = inputs.shape[0]
-        signature = _model_signature(model)
+    def _compare(self, pixels, valid, key, requested, trace):
+        count = valid.numel()
+        signature = _model_signature(self._loaded.model)
         key = (*key, signature)
         previous = self._cache if (signature is not None and self._cache is not None
                                    and self._cache.key == key) else None
-        with trace('Compare extracted cell inputs', device=pixels.device):
-            flat_valid = valid.reshape(-1).to(pixels.device)
-            pixels = pixels.reshape(count, *pixels.shape[-3:])
-            if previous is None:
-                changed = None
-                encoded = tuple(range(count))
-            else:
+        flat_valid = valid.reshape(-1)
+        pixels = pixels.reshape(count, *pixels.shape[-3:])
+        if previous is None:
+            changed = None
+            encoded = tuple(range(count))
+        else:
+            with trace('Compare extracted cell inputs', device=pixels.device, inputs=count):
                 dirty = (pixels != previous.pixels).reshape(count, -1).any(dim=1)
                 dirty = dirty | (flat_valid != previous.valid)
                 changed = tuple(np.flatnonzero(dirty.cpu().numpy()).tolist())
-                encoded = tuple(sorted(set(changed).union(requested)))
+            encoded = tuple(sorted(set(changed).union(requested)))
+        return _Refresh(key, pixels, flat_valid, previous, changed, requested, encoded)
+
+    def _forward(self, inputs, index, valid, refresh, trace):
+        model = self._loaded.model
+        spec = self._loaded.spec
+        device = inputs.device
+        count = refresh.pixels.shape[0]
+        previous = refresh.previous
+        old_embeddings = previous.embeddings if previous else None
+        old_output = previous.output if previous else None
+        with trace('Cell encoder forward (host call)', inputs=len(inputs), passes=1, device=device):
+            encode = model.encode_cells if spec.is_adaptive else model.encoder
+            selected = encode(inputs)
+        embeddings = _replace(old_embeddings, index, selected, count)
+
         context_slots = surface_slots = content_slots = visible_slots = 0
-        if not encoded:
-            embeddings, output = previous.embeddings, previous.output
+        architecture = spec.architecture
+        if spec.is_adaptive:
+            offsets = torch.tensor([0, count], dtype=torch.int64, device=device)
+            with trace('Aggregate board context', device=device):
+                context = model.aggregate_context(embeddings, offsets, valid.reshape(-1))
+            with trace('Classify board surfaces', device=device):
+                surface = model.classify_surface(embeddings, context, offsets)
+            with trace('Classify local content', device=device):
+                content = _replace(None if old_output is None else old_output.content_logits,
+                                   index, model.classify_content(selected), count)
+            output = DualHeadOutput(surface, content)
+            context_slots = surface_slots = count
+            content_slots = len(inputs)
+        elif architecture == BOARD_CONTEXT_ARCHITECTURE:
+            offsets = torch.tensor([0, count], dtype=torch.int64, device=device)
+            with trace('Classify board context', device=device):
+                output = model.classify_embeddings(embeddings, offsets, valid.reshape(-1))
+            context_slots = surface_slots = content_slots = count
+        elif architecture == DUAL_HEAD_ARCHITECTURE:
+            with trace('Classify local surfaces and content', device=device):
+                output = DualHeadOutput(
+                    _replace(None if old_output is None else old_output.surface_logits,
+                             index, model.surface_head(selected), count),
+                    _replace(None if old_output is None else old_output.content_logits,
+                             index, model.content_head(selected), count))
+            surface_slots = content_slots = len(inputs)
+        elif architecture == INDEPENDENT_ARCHITECTURE:
+            with trace('Classify local visible states', device=device):
+                output = _replace(old_output, index, model.head(selected), count)
+            visible_slots = len(inputs)
         else:
-            index = torch.as_tensor(encoded, dtype=torch.long, device=device)
-            old_embeddings = previous.embeddings if previous else None
-            old_output = previous.output if previous else None
-            with trace('Cell encoder forward (host call)', inputs=len(encoded), passes=1, device=device):
-                encode = model.encode_cells if spec.is_adaptive else model.encoder
-                selected = encode(inputs if len(encoded) == count else inputs[index])
-            embeddings = _replace(old_embeddings, index, selected, count)
-            architecture = spec.architecture
-            if spec.is_adaptive:
-                offsets = torch.tensor([0, count], dtype=torch.int64, device=device)
-                with trace('Aggregate board context', device=device):
-                    context = model.aggregate_context(embeddings, offsets, valid.reshape(-1))
-                with trace('Classify board surfaces', device=device):
-                    surface = model.classify_surface(embeddings, context, offsets)
-                with trace('Classify local content', device=device):
-                    content = _replace(None if old_output is None else old_output.content_logits,
-                                       index, model.classify_content(selected), count)
-                output = DualHeadOutput(surface, content)
-                context_slots = surface_slots = count
-                content_slots = len(encoded)
-            elif architecture == BOARD_CONTEXT_ARCHITECTURE:
-                offsets = torch.tensor([0, count], dtype=torch.int64, device=device)
-                with trace('Classify board context', device=device):
-                    output = model.classify_embeddings(embeddings, offsets, valid.reshape(-1))
-                context_slots = surface_slots = content_slots = count
-            elif architecture == DUAL_HEAD_ARCHITECTURE:
-                with trace('Classify local surfaces and content', device=device):
-                    output = DualHeadOutput(
-                        _replace(None if old_output is None else old_output.surface_logits,
-                                 index, model.surface_head(selected), count),
-                        _replace(None if old_output is None else old_output.content_logits,
-                                 index, model.content_head(selected), count))
-                surface_slots = content_slots = len(encoded)
-            elif architecture == INDEPENDENT_ARCHITECTURE:
-                with trace('Classify local visible states', device=device):
-                    output = _replace(old_output, index, model.head(selected), count)
-                visible_slots = len(encoded)
-            else:
-                raise ValueError('Unsupported incremental model architecture')
-        workload = IncrementalWorkload(count, changed, requested, encoded, context_slots,
-                                       surface_slots, content_slots, visible_slots, previous is None)
-        # Extraction owns these tensors; result materialization makes separate
-        # copies. Cached predictions are never mutated by a later update.
-        candidate = _Cache(key, pixels, flat_valid, embeddings, output)
-        return output, candidate, workload
+            raise ValueError('Unsupported incremental model architecture')
+        workload = refresh.workload(context=context_slots, surface=surface_slots,
+                                    content=content_slots, visible=visible_slots)
+        return _Cache(refresh.key, refresh.pixels, refresh.valid, embeddings, output), workload

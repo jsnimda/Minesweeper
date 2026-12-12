@@ -204,8 +204,10 @@ def performance_report(result, grid=None, cell=None, dense=None, current_model_i
             value('Inference mode', 'Incremental (complete extraction)')
             value('Cache reset', str(work.cache_reset))
             value('Total slots', work.total_slots)
+            value('Extracted slots', work.extracted_slots)
             value('Changed extracted slots', 'Unavailable (cold cache)' if work.changed_indices is None else len(work.changed_indices))
             value('Explicit refresh slots', len(work.requested_indices))
+            value('Normalized inputs', work.normalized_slots)
             value('Actual encoder inputs', work.encoded_slots)
             value('Encoder calls', work.encoder_calls)
             value('Reused embeddings', work.reused_slots)
@@ -213,10 +215,14 @@ def performance_report(result, grid=None, cell=None, dense=None, current_model_i
             value('Surface classified slots', work.surface_classified_slots)
             value('Content classified slots', work.content_classified_slots)
             value('Visible classified slots', work.visible_classified_slots)
+            value('Prediction materialization', 'Cached CPU copies' if work.reused_cpu_predictions else 'Fresh model outputs')
         board_timing = getattr(cell.board, 'timing', None)
         if board_timing is not None:
             stages = []
-            for key in ('extraction', 'input_preparation', 'forward', 'decoding', 'output_materialization'):
+            keys = ['extraction', 'input_preparation', 'forward', 'decoding', 'output_materialization']
+            if work is not None:
+                keys.insert(1, 'change_detection')
+            for key in keys:
                 seconds = _ms(getattr(board_timing, key, None))
                 stages.append(timing(key.replace('_', ' ').capitalize(), None if seconds is None else seconds * 1000, 2))
             timing('Other cell work (derived remainder)', _difference(total, stages), 2)

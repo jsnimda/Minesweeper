@@ -81,6 +81,9 @@ def test_incremental_jobs_capture_selection_reuse_session_and_report_workload():
     assert state.cell_result is first
     assert first.board.incremental_workload.encoded_slots == 6
     assert first.incremental_session is not None
+    initial = next(n for n in performance_nodes(result, (first,)) if n.key == 'cells').children[0]
+    setup_stage = next(n for n in initial.children if n.key == 'change_detection')
+    assert setup_stage.inputs == 0 and setup_stage.measurement == 'Host wall time'
     state.select_refresh_cell(0, 0)
     state.select_refresh_cell(1, 1, extend=True)
     controller.run_incremental_cells()
@@ -93,7 +96,9 @@ def test_incremental_jobs_capture_selection_reuse_session_and_report_workload():
     assert work.changed_indices == ()
     np.testing.assert_allclose(first.board.visible_probabilities, second.board.visible_probabilities, atol=1e-6)
     assert 'encoded 4/6, reused 2' in second.summary()
-    assert 'Actual encoder inputs: 4' in performance_report(result, cell=second)
+    report = performance_report(result, cell=second)
+    assert all(label in report for label in ('Actual encoder inputs: 4', 'Normalized inputs: 4', 'Extracted slots: 6',
+                                             'Change detection', 'Prediction materialization: Fresh model outputs'))
     cell = next(n for n in performance_nodes(result, (second,)) if n.key == 'cells').children[0]
     forward = next(n for n in cell.children if n.key == 'forward')
     assert (cell.inputs, cell.passes, forward.inputs, forward.passes) == (4, 1, 4, 1)
@@ -105,8 +110,18 @@ def test_incremental_jobs_capture_selection_reuse_session_and_report_workload():
     third = complete(pending)
     assert third.board.incremental_workload.encoder_calls == 0
     assert not any(s.passes for s in third.execution_trace.spans)
+    names = {s.name for s in third.execution_trace.spans}
+    assert {'Compare extracted cell inputs', 'Copy cached CPU predictions'} <= names
+    assert {'Decoding', 'Forward (synchronized)', 'Input preparation'}.isdisjoint(names)
     cell = next(n for n in performance_nodes(result, (third,)) if n.key == 'cells').children[0]
     assert (cell.inputs, cell.passes) == (0, 0)
+    stages = {node.key: node for node in cell.children}
+    assert (stages['extraction'].inputs, stages['change_detection'].inputs, stages['input_preparation'].inputs) == (6, 6, 0)
+    assert 'dirty mask read' in stages['change_detection'].measurement
+    assert sum(n.duration_ms for n in cell.children) == pytest.approx(cell.duration_ms)
+    assert {node.key for node in cell.children if node.status == 'skipped'} == {
+        'input_preparation', 'forward', 'decoding'}
+    assert 'Prediction materialization: Cached CPU copies' in performance_report(result, cell=third)
     controller.run_cells()
     normal = complete(pending)
     assert normal.incremental_session is None and normal.board.incremental_workload is None
