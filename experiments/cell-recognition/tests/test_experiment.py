@@ -971,3 +971,85 @@ def test_accuracy_selection_and_patience(experiment_config, monkeypatch, archite
     legacy = SELECTION_METRIC if architecture == "independent-cell-cnn-v1" else "validation_visible_nll"
     with pytest.raises(ValueError, match="Resume configuration differs: selection_metric"):
         run_experiment(replace(config, epochs=6, selection_metric=legacy), resume=True, progress=None)
+
+
+def test_prototype_training_entrypoint_resume_and_evaluation(experiment_config, monkeypatch):
+    from cell_recognition.models import AdaptiveSurfaceProtoNet
+    from cell_recognition.models.architecture import ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
+    from cell_recognition.data import NativeBoardDataset, make_board_loader
+    from cell_recognition.training import evaluate_epoch
+    from cell_recognition import prototype_training
+
+    root = Path(experiment_config.dataset_root)
+    config = TrainingConfig(root, root.parent / 'proto-run', architecture=ADAPTIVE_SURFACE_PROTO_ARCHITECTURE,
+                            epochs=3, cell_budget=30, device='cpu', seed=42,
+                            prototype={'max_pairs_per_board': 8, 'weights': {'content': 2.5, 'relation': 0.8}, 'curriculum': {
+                                'reference_dropout': 0., 'group_dropout': 0., 'singleton_probability': 0.,
+                                'incorrect_digit_probability': 0., 'blank_contamination_probability': 0.}})
+    training.seed_training(config.seed)
+    initial = {k: v.clone() for k, v in AdaptiveSurfaceProtoNet().state_dict().items()}
+    calls = []
+    objectives = {}
+    original = training.training_forward
+    def record(*args, **kwargs):
+        calls.append((kwargs['epoch'], kwargs['seed']))
+        result = original(*args, **kwargs)
+        objectives.setdefault(kwargs['epoch'], []).append(result.losses.loss.detach().item())
+        return result
+    monkeypatch.setattr(training, 'training_forward', record)
+    continuous = run_experiment(config, progress=None)
+    assert [row['train']['prototype']['phase'] for row in continuous.history] == [1, 2, 3]
+    assert all(row['train']['optimizer_updates'] > 1 for row in continuous.history)
+    assert all('prototype' not in row['validation'] for row in continuous.history)
+    assert len(set(calls)) == len(calls)
+    assert all(np.isfinite(row['train']['last_step_loss']) for row in continuous.history)
+    for row in continuous.history:
+        report = row['train']
+        objective = report['prototype']['optimization_objective']
+        assert objective['count'] == report['optimizer_updates'] == len(objectives[row['epoch']])
+        assert objective['sum'] == pytest.approx(sum(objectives[row['epoch']]))
+        assert report['mean_loss'] == pytest.approx(objective['sum'] / objective['count'])
+        assert report['classification_mean_loss'] == report['dual']['combined_objective']
+        assert report['mean_loss'] != pytest.approx(report['classification_mean_loss'])
+    for prefix in ('encoder.', 'content_head.', 'surface_head.', 'relation.', 'fusion.'):
+        assert any(not torch.equal(value, initial[key]) for key, value in continuous.model.state_dict().items()
+                   if key.startswith(prefix)), prefix
+    path = Path(config.run_dir)
+    state = read_checkpoint(path / 'last.pt')
+    assert state['config']['prototype'] == config.prototype
+    assert _read(path / 'resolved_config.json')['prototype'] == config.prototype
+    loaded = load_model_from_checkpoint(path / 'best.pt', device='cpu')
+    source = NativeBoardDataset(BoardDataset(root, 'val'), **config.extraction_options)
+    loader = make_board_loader(source, cell_budget=2048, shuffle=False)
+    metrics = evaluate_epoch(loaded.model, loader, device='cpu')
+    assert metrics.dual is not None and np.isfinite(metrics.visible_nll)
+    assert metrics.prototype is None
+
+    resumed_config = replace(config, run_dir=str(root.parent / 'proto-resume'))
+    postfixes = []
+    class CapturedProgress:
+        def __init__(self, **kwargs):
+            self.description = kwargs['desc']
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+        def set_postfix(self, **kwargs):
+            postfixes.append((self.description, kwargs['objective']))
+        def update(self, count):
+            pass
+    monkeypatch.setattr(training, 'tqdm', CapturedProgress)
+    def interrupt(text):
+        if text.startswith('  best epoch'):
+            raise RuntimeError('simulated interruption')
+    with pytest.raises(RuntimeError, match='simulated interruption'):
+        run_experiment(resumed_config, progress=interrupt)
+    train_postfixes = [value for description, value in postfixes if description.startswith('train')]
+    assert train_postfixes[-1] == f"{continuous.history[0]['train']['mean_loss']:.4f}"
+    resumed = run_experiment(resumed_config, resume=True, progress=None)
+    assert resumed.resumed_from_epoch == 1
+    for key, value in continuous.model.state_dict().items():
+        torch.testing.assert_close(resumed.model.state_dict()[key], value, rtol=0, atol=0)
+    assert [row['train'] for row in resumed.history] == [row['train'] for row in continuous.history]
+    with pytest.raises(ValueError, match='original epoch target'):
+        run_experiment(replace(resumed_config, epochs=4), resume=True, progress=None)

@@ -93,16 +93,31 @@ def test_full_board_inference_uses_final_logits_and_visible_decoder(tmp_path, mo
     assert result.cell_images.shape == (2, 3, 11, 11, 3)
 
 
-def test_unsupported_guards_before_run_artifacts(tmp_path):
+def test_incremental_guard(tmp_path):
     config = TrainingConfig(tmp_path / 'missing', tmp_path / 'run', architecture=ADAPTIVE_SURFACE_PROTO_ARCHITECTURE)
     path = tmp_path / 'model.pt'
     torch.save(checkpoint(config), path)
     loaded = load_model_from_checkpoint(path, device='cpu')
     with pytest.raises(NotImplementedError, match='incremental'):
         IncrementalBoardSession(loaded)
-    with pytest.raises(NotImplementedError, match='main-loop training'):
-        run_experiment(config, progress=None)
-    assert not (tmp_path / 'run').exists()
-    optimizer = torch.optim.SGD(loaded.model.parameters(), lr=.01)
-    with pytest.raises(NotImplementedError, match='main-loop training'):
-        train_epoch(loaded.model, [], optimizer, device='cpu')
+
+
+@pytest.mark.parametrize('settings', [
+    {'weights': {'content': -1}}, {'weights': {'relation': float('nan')}},
+    {'curriculum': {'group_dropout': 1.1}}, {'curriculum': {'phase1_fraction': True}},
+    {'curriculum': {'phase1_fraction': .8, 'phase2_fraction': .4}},
+    {'max_pairs_per_board': -1}, {'metric_margin': float('inf')}, {'unexpected': 1},
+])
+def test_invalid_prototype_training_settings(tmp_path, settings):
+    with pytest.raises(ValueError, match='prototype'):
+        TrainingConfig(tmp_path / 'data', tmp_path / 'run', architecture=ADAPTIVE_SURFACE_PROTO_ARCHITECTURE,
+                       prototype=settings)
+
+
+def test_historical_proto_checkpoint_without_training_settings_loads(tmp_path):
+    config = TrainingConfig(tmp_path / 'data', tmp_path / 'run', architecture=ADAPTIVE_SURFACE_PROTO_ARCHITECTURE)
+    state = checkpoint(config)
+    state['config'].pop('prototype')
+    path = tmp_path / 'legacy.pt'
+    torch.save(state, path)
+    assert isinstance(load_model_from_checkpoint(path, device='cpu').model, AdaptiveSurfaceProtoNet)

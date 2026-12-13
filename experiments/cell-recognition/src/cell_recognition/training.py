@@ -22,6 +22,8 @@ from .models.dual_head import DualHeadOutput
 from .models.board_context import BoardContextNet
 from .models.adaptive_surface_film import AdaptiveSurfaceFiLMNet
 from .models.adaptive_surface_proto import AdaptiveSurfaceProtoNet
+from .prototype_training import CurriculumConfig, training_forward
+from .prototype_losses import PrototypeLossWeights
 from .evaluation_performance import EvaluationTimings
 from .metrics import BoardMetrics, BoardResult, ClassificationMetrics, VisibleMetricsAccumulator
 
@@ -118,6 +120,7 @@ class EpochMetrics:
     board_results: tuple[BoardResult, ...]
     strata: dict[str, dict[str, BoardMetrics]]
     dual: "DualHeadMetrics | None" = None
+    prototype: dict | None = None
 
     @property
     def visible_nll(self) -> float:
@@ -125,7 +128,9 @@ class EpochMetrics:
 
     @property
     def mean_loss(self) -> float:
-        """Epoch mean over supervised cells, weighted by valid-cell count."""
+        """ProtoNet update-mean objective, otherwise the existing classification mean."""
+        if self.prototype is not None:
+            return self.prototype["optimization_objective"]["mean"]
         return self.dual.combined_objective if self.dual is not None else self.loss_sum / self.supervised_cells
 
 
@@ -206,10 +211,13 @@ def _run_epoch(
     progress_bar=None,
     detailed_callback: Callable[[PackedBoardBatch, DetailedPredictions], None] | None = None,
     timings: EvaluationTimings | None = None,
+    prototype_settings: dict | None = None,
+    prototype_total_epochs: int | None = None,
+    prototype_seed: int = DEFAULT_SEED,
 ) -> EpochMetrics:
     training = optimizer is not None
-    if training and isinstance(model, AdaptiveSurfaceProtoNet):
-        raise NotImplementedError("ProtoNet main-loop training is not supported; use the curriculum helper")
+    if training and isinstance(model, AdaptiveSurfaceProtoNet) and prototype_total_epochs is None:
+        raise ValueError("ProtoNet training requires the total curriculum epochs")
     mode = "training" if training else "evaluation"
     model.train(training)
     metrics = VisibleMetricsAccumulator(record_boards=not training)
@@ -226,6 +234,8 @@ def _run_epoch(
     last_step_loss = None
     started = perf_counter() if progress_bar is not None else 0.0
     processed_cells = 0
+    proto_report = None
+    prototype_objective_sum = 0.0
 
     if timings is not None:
         timings.start_loading()
@@ -239,7 +249,42 @@ def _run_epoch(
                 batch = prepare_native_batch(batch, device)
             if timings is not None:
                 timings.mark("preparation")
-            output = _forward_batch(model, batch, device)
+            proto = None
+            if training and isinstance(model, AdaptiveSurfaceProtoNet):
+                settings = prototype_settings or {}
+                proto = training_forward(
+                    model, batch.images.to(device), batch.board_offsets, batch.extraction_valid,
+                    batch.surface, batch.content, batch.surface_valid, epoch=epoch,
+                    total_epochs=prototype_total_epochs,
+                    seed=(prototype_seed * 1000000007 + epoch * 1000003 + count) % (2**63),
+                    config=CurriculumConfig(**settings.get("curriculum", {})),
+                    weights=PrototypeLossWeights(**settings.get("weights", {})),
+                    max_pairs_per_board=settings.get("max_pairs_per_board", 128),
+                    metric_margin=settings.get("metric_margin", 1.0))
+                output = DualHeadOutput(proto.output.surface_logits, proto.output.content_logits)
+                if proto_report is None:
+                    proto_report = {"phase": proto.phase.phase, "predicted_boards": 0, "assisted_boards": 0,
+                                    "group_removed": [0, 0, 0], "singleton": [0, 0, 0],
+                                    "dropped_count": [0, 0, 0], "incorrect_digit_added": 0,
+                                    "blank_contaminated": [0, 0], "blank_usable_boards": [0, 0],
+                                    "blank_comparison_cells": [0, 0], "digit_comparison_cells": 0,
+                                    "losses": {name: {"sum": 0.0, "count": 0} for name in
+                                               ("content", "pass1_surface", "pass2_surface", "local_surface", "relation", "metric")}}
+                report = proto_report
+                report["predicted_boards"] += int(proto.predicted_source.sum())
+                report["assisted_boards"] += int((~proto.predicted_source).sum())
+                for name in ("group_removed", "singleton", "dropped_count", "blank_contaminated"):
+                    report[name] = [a + int(b) for a, b in zip(report[name], getattr(proto.perturbations, name).sum(0))]
+                report["incorrect_digit_added"] += int(proto.perturbations.incorrect_digit_added.sum())
+                report["blank_usable_boards"] = [a + int(b) for a, b in zip(report["blank_usable_boards"], proto.output.blank_prototype_available.sum(0))]
+                report["blank_comparison_cells"] = [a + int(b) for a, b in zip(report["blank_comparison_cells"], proto.output.blank_comparison_available.sum(0))]
+                report["digit_comparison_cells"] += int(proto.output.comparison_available.sum())
+                for name, aggregate in report["losses"].items():
+                    component = getattr(proto.losses, name)
+                    aggregate["sum"] += component.sum.detach().item()
+                    aggregate["count"] += component.count
+            else:
+                output = _forward_batch(model, batch, device)
             if timings is not None:
                 timings.mark("model_forward")
             dual = isinstance(output, DualHeadOutput)
@@ -255,7 +300,9 @@ def _run_epoch(
                 values = (loss.loss, loss.surface_loss_sum, loss.content_loss_sum)
                 if not all(torch.isfinite(x.detach()).all().item() for x in values):
                     raise FloatingPointError("Nonfinite dual-head loss")
-                objective = loss.loss
+                objective = proto.losses.loss if proto is not None else loss.loss
+                if not torch.isfinite(objective.detach()).item():
+                    raise FloatingPointError("Nonfinite training objective")
                 if timings is not None:
                     timings.mark("loss_and_checks")
                 with torch.no_grad():
@@ -311,6 +358,8 @@ def _run_epoch(
                 optimizer.step()
                 updates += 1
                 last_step_loss = objective.detach().item() if dual else batch_sum / loss.supervised_cells
+                if proto is not None:
+                    prototype_objective_sum += last_step_loss
             metrics.update(batch, predictions)
             if timings is not None:
                 timings.mark("metrics")
@@ -320,6 +369,8 @@ def _run_epoch(
                 board_totals = metrics.board_metrics()
                 running_loss = ((surface_sum / surface_count if surface_count else 0.0)
                                 + content_sum / content_count if dual else loss_sum / supervised_cells)
+                if proto is not None:
+                    running_loss = prototype_objective_sum / updates
                 progress_bar.set_postfix(
                     objective=f"{running_loss:.4f}", accuracy=f"{board_totals.cell_accuracy:.2%}",
                     cells_per_s=f"{processed_cells / elapsed:.1f}" if elapsed > 0 else "n/a",
@@ -371,9 +422,14 @@ def _run_epoch(
         # A combined sum has no single denominator; component sums are in diagnostics.
         loss_sum = None
     boards = metrics.board_metrics()
+    if proto_report is not None:
+        proto_report["optimization_objective"] = {"sum": prototype_objective_sum, "count": updates,
+                                                  "mean": prototype_objective_sum / updates}
+        for aggregate in proto_report["losses"].values():
+            aggregate["mean"] = aggregate["sum"] / aggregate["count"] if aggregate["count"] else None
     return EpochMetrics(
         loss_sum, supervised_cells, boards.boards, count, updates, last_step_loss,
-        metrics.classification(), boards, metrics.board_results(), metrics.stratified(), diagnostic,
+        metrics.classification(), boards, metrics.board_results(), metrics.stratified(), diagnostic, proto_report,
     )
 
 
@@ -385,6 +441,9 @@ def train_epoch(
     device: str | torch.device,
     epoch: int = 1,
     total_epochs: int | None = None,
+    prototype_settings: dict | None = None,
+    prototype_seed: int = DEFAULT_SEED,
+    curriculum_epochs: int | None = None,
 ) -> EpochMetrics:
     """Update a model already on device, using mean valid-cell loss per batch.
 
@@ -394,8 +453,10 @@ def train_epoch(
     with torch.enable_grad():
         if total_epochs is not None:
             with tqdm(total=_batch_total(batches), desc=f"train epoch {epoch}/{total_epochs}", unit="batch") as bar:
-                return _run_epoch(model, batches, select_device(device), optimizer, epoch, progress_bar=bar)
-        return _run_epoch(model, batches, select_device(device), optimizer, epoch)
+                return _run_epoch(model, batches, select_device(device), optimizer, epoch, progress_bar=bar,
+                                  prototype_settings=prototype_settings, prototype_total_epochs=curriculum_epochs or total_epochs, prototype_seed=prototype_seed)
+        return _run_epoch(model, batches, select_device(device), optimizer, epoch,
+                          prototype_settings=prototype_settings, prototype_total_epochs=curriculum_epochs, prototype_seed=prototype_seed)
 
 
 def evaluate_epoch(
@@ -464,6 +525,8 @@ def iter_fit_epochs(
     learning_rate: float = 0.001,
     weight_decay: float = 0.0001,
     progress: Callable[[str], None] | None = print,
+    prototype_settings: dict | None = None,
+    prototype_seed: int = DEFAULT_SEED,
 ) -> Iterator[EpochRecord]:
     """Yield completed train/validation pairs with absolute epoch numbering."""
     if type(epochs) is not int or epochs <= 0:
@@ -485,8 +548,11 @@ def iter_fit_epochs(
         learning_rate_used = optimizer.param_groups[0]["lr"]
         started = perf_counter()
         bar_options = {"total_epochs": epochs} if progress is not None else {}
+        if isinstance(model, AdaptiveSurfaceProtoNet):
+            bar_options.update(curriculum_epochs=epochs, prototype_settings=prototype_settings, prototype_seed=prototype_seed)
         train = train_epoch(model, train_loader, optimizer, device=device, epoch=epoch, **bar_options)
-        validation = evaluate_epoch(model, validation_loader, device=device, epoch=epoch, **bar_options)
+        validation_options = {"total_epochs": epochs} if progress is not None else {}
+        validation = evaluate_epoch(model, validation_loader, device=device, epoch=epoch, **validation_options)
         if scheduler is not None and scheduler.last_epoch < scheduler.T_max:
             scheduler.step()
         duration = perf_counter() - started

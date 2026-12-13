@@ -24,3 +24,24 @@ train_shuffle = true
 validation_shuffle = false
 selection_metric = "validation_visible_accuracy"
 device = "auto"
+
+[prototype]
+max_pairs_per_board = 128
+metric_margin = 1.0
+
+[prototype.weights]
+content = 1.0
+pass1_surface = 1.0
+pass2_surface = 1.0
+local_surface = 0.25
+relation = 0.5
+metric = 0.25
+
+[prototype.curriculum]
+phase1_fraction = 0.2
+phase2_fraction = 0.3
+reference_dropout = 0.05
+group_dropout = 0.02
+singleton_probability = 0.05
+incorrect_digit_probability = 0.02
+blank_contamination_probability = 0.02

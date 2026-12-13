@@ -82,6 +82,9 @@ def _epoch_summary(metrics: EpochMetrics) -> dict:
     }
     if metrics.dual is not None:
         summary["dual"] = asdict(metrics.dual)
+    if metrics.prototype is not None:
+        summary["classification_mean_loss"] = metrics.dual.combined_objective
+        summary["prototype"] = metrics.prototype
     return summary
 
 
@@ -154,6 +157,8 @@ def _check_resume(state: dict, config: TrainingConfig, dataset: dict) -> None:
         raise ValueError("Invalid completed epoch in last.pt")
     if config.epochs < saved["epochs"]:
         raise ValueError("The resume epoch target must keep or increase the saved total")
+    if config.architecture == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE and config.epochs != saved["epochs"]:
+        raise ValueError("ProtoNet resume requires the original epoch target to preserve curriculum phases")
     original_dataset = state.get("dataset", {})
     if not isinstance(original_dataset, dict) or original_dataset.get("config_sha256") != dataset["config_sha256"]:
         raise ValueError("Dataset configuration fingerprint differs from last.pt")
@@ -279,8 +284,6 @@ def run_experiment(
     progress: Callable[[str], None] | None = print,
 ) -> RunResult:
     """Train up to the epoch limit; an already early-stopped run remains stopped."""
-    if config.architecture == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE:
-        raise NotImplementedError("ProtoNet main-loop training is not supported; use the curriculum helper")
     if progress is not None:
         progress(f"Initializing {'resume' if resume else 'fresh training'}: "
                  f"{config.architecture}, target {config.epochs} epochs, "
@@ -370,6 +373,8 @@ def run_experiment(
         for record in iter_fit_epochs(
             model, train, validation, device=device, optimizer=optimizer, epochs=config.epochs,
             completed_epochs=completed, scheduler=scheduler, progress=progress,
+            **({"prototype_settings": config.prototype, "prototype_seed": config.seed}
+               if config.architecture == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE else {}),
         ):
             try:
                 row = json.loads(_json_bytes({

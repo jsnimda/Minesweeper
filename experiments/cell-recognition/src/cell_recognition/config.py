@@ -9,7 +9,9 @@ import tomllib
 from .data.sampler import DEFAULT_CELL_BUDGET, DEFAULT_SEED
 from .models import ModelSpec
 from .models.adaptive_encoder import AdaptiveCellEncoder
-from .models.architecture import BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE
+from .models.architecture import BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE, ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
+from .prototype_losses import PrototypeLossWeights
+from .prototype_training import CurriculumConfig
 
 _MODEL_DEFAULTS = ModelSpec()
 ACCURACY_SELECTION_METRIC = "validation_visible_accuracy"
@@ -48,10 +50,42 @@ class TrainingConfig:
     validation_shuffle: bool = False
     selection_metric: str | None = None
     device: str | None = None
+    prototype: dict | None = None
     _resolve_paths: InitVar[bool] = True
 
     def __post_init__(self, _resolve_paths: bool) -> None:
         spec = self.model_spec
+        if self.architecture == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE:
+            defaults = {"weights": asdict(PrototypeLossWeights()), "curriculum": asdict(CurriculumConfig()),
+                        "max_pairs_per_board": 128, "metric_margin": 1.0}
+            supplied = self.prototype if self.prototype is not None else {}
+            if not isinstance(supplied, dict) or supplied.keys() - defaults.keys():
+                raise ValueError("Invalid prototype settings")
+            resolved = defaults.copy()
+            for name in ("weights", "curriculum"):
+                value = supplied.get(name, {})
+                if not isinstance(value, dict) or value.keys() - defaults[name].keys():
+                    raise ValueError(f"Invalid prototype {name} settings")
+                resolved[name] = defaults[name] | value
+            resolved.update({k: v for k, v in supplied.items() if k not in ("weights", "curriculum")})
+            for name, value in resolved["weights"].items():
+                if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                    raise ValueError(f"Invalid prototype weight {name}")
+            if any(type(value) not in (int, float) or not math.isfinite(value)
+                   for value in resolved["curriculum"].values()):
+                raise ValueError("Invalid prototype curriculum settings")
+            try:
+                CurriculumConfig(**resolved["curriculum"])
+            except (TypeError, ValueError) as exc:
+                raise ValueError("Invalid prototype curriculum settings") from exc
+            if type(resolved["max_pairs_per_board"]) is not int or resolved["max_pairs_per_board"] < 0:
+                raise ValueError("Invalid prototype max_pairs_per_board")
+            margin = resolved["metric_margin"]
+            if type(margin) not in (int, float) or not math.isfinite(margin) or margin < 0:
+                raise ValueError("Invalid prototype metric_margin")
+            object.__setattr__(self, "prototype", resolved)
+        elif self.prototype is not None:
+            raise ValueError("Prototype settings require the ProtoNet architecture")
         for name in ("input_height", "input_width", "embedding_dim"):
             object.__setattr__(self, name, getattr(spec, name))
         dual_architecture = spec.is_adaptive or self.architecture in (DUAL_HEAD_ARCHITECTURE, BOARD_CONTEXT_ARCHITECTURE)
@@ -156,7 +190,10 @@ class TrainingConfig:
 
     def to_dict(self) -> dict:
         """Return JSON-compatible settings, preserving the configured paths."""
-        return asdict(self)
+        result = asdict(self)
+        if self.prototype is None:
+            result.pop("prototype")
+        return result
 
     @classmethod
     def from_dict(cls, values: dict, *, _resolve_paths: bool = True) -> "TrainingConfig":

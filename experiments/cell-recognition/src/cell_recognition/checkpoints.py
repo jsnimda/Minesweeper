@@ -14,6 +14,7 @@ from torch import nn
 from .config import TrainingConfig
 from .dataset.schema import label_contract
 from .models import ModelSpec, create_model
+from .models.architecture import ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
 from .training import select_device
 
 CHECKPOINT_VERSION = 1
@@ -46,9 +47,14 @@ def read_checkpoint(path: str | Path) -> dict:
     legacy_fields = {"patience", "scheduler", "cosine_t_max", "cosine_eta_min"}
     if not spec.is_adaptive:
         legacy_fields.add("extraction_method")
+    if spec.architecture == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE and "prototype" not in saved:
+        legacy_fields.add("prototype")
     if saved.keys() | legacy_fields != config.to_dict().keys():
         raise ValueError("Checkpoint requires a complete resolved training configuration")
-    if spec.is_adaptive and saved != config.to_dict():
+    resolved_saved = config.to_dict()
+    if "prototype" in legacy_fields:
+        resolved_saved.pop("prototype")
+    if spec.is_adaptive and saved != resolved_saved:
         raise ValueError("Adaptive checkpoint requires fully resolved training settings")
     if config.model_spec != spec:
         raise ValueError("Checkpoint architecture differs from its resolved configuration")
