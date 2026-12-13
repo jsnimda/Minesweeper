@@ -1,11 +1,8 @@
-"""Exact local probabilities under uniform weighting of component models.
-
-These probabilities do not account for a board-wide mine count or other
-components. Cells outside the counted component remain unknown.
-"""
+"""Exact local and globally weighted mine probabilities."""
 
 from dataclasses import dataclass
 from fractions import Fraction
+from math import comb
 from typing import Iterable
 
 from .board import Coordinate
@@ -55,3 +52,100 @@ def local_probabilities(count_result: ModelCountResult,
     safe = tuple(cell for cell, probability in probabilities if probability == 0)
     mines = tuple(cell for cell, probability in probabilities if probability == 1)
     return LocalProbabilityResult(ModelCountStatus.COMPLETE, probabilities, safe, mines, unknown)
+
+
+@dataclass(frozen=True)
+class GlobalProbabilityResult:
+    """Globally weighted probabilities and the exact number of arrangements.
+
+    Probabilities and arrangement count are None if a required count is
+    incomplete or the global constraints are contradictory.
+    """
+
+    status: ModelCountStatus
+    probabilities: tuple[tuple[Coordinate, Fraction], ...] | None
+    safe: tuple[Coordinate, ...]
+    mines: tuple[Coordinate, ...]
+    arrangements: int | None
+
+
+def _convolve(left: dict[int, int], right: dict[int, int]) -> dict[int, int]:
+    result: dict[int, int] = {}
+    for a, x in left.items():
+        for b, y in right.items():
+            result[a + b] = result.get(a + b, 0) + x * y
+    return result
+
+
+def global_probabilities(component_counts: Iterable[ModelCountResult],
+                         unconstrained: Iterable[Coordinate],
+                         remaining_mines: int) -> GlobalProbabilityResult:
+    """Weight component models by the number of compatible global arrangements.
+
+    ``remaining_mines`` counts mines among the component and unconstrained
+    variables, after subtracting already confirmed and deduced mines. All
+    compatible full assignments receive equal weight. Component variables and
+    unconstrained cells must be pairwise disjoint.
+    """
+    if type(remaining_mines) is not int or remaining_mines < 0:
+        raise ValueError("remaining_mines must be a nonnegative integer")
+    results = tuple(component_counts)
+    unknown = tuple(unconstrained)
+    if len(set(unknown)) != len(unknown):
+        raise ValueError("unconstrained cells must be unique")
+    if any(r.status == ModelCountStatus.CONTRADICTORY for r in results):
+        return GlobalProbabilityResult(ModelCountStatus.CONTRADICTORY, None, (), (), None)
+    if any(r.status != ModelCountStatus.COMPLETE for r in results):
+        return GlobalProbabilityResult(ModelCountStatus.BUDGET_EXHAUSTED, None, (), (), None)
+    counts = []
+    seen = set(unknown)
+    for result in results:
+        count = result.counts
+        if count is None:
+            raise ValueError("complete model count result must contain counts")
+        if count.total < 0:
+            raise ValueError("model count cannot be negative")
+        if count.total == 0:
+            return GlobalProbabilityResult(ModelCountStatus.CONTRADICTORY, None, (), (), None)
+        cells = [cell for cell, _ in count.cell_mine_counts]
+        if len(set(cells)) != len(cells) or seen.intersection(cells):
+            raise ValueError("component and unconstrained cells must be disjoint")
+        seen.update(cells)
+        counts.append(count)
+
+    distributions = [dict(c.by_mines) for c in counts]
+    prefix = [{0: 1}]
+    for distribution in distributions:
+        prefix.append(_convolve(prefix[-1], distribution))
+    suffix = [{} for _ in range(len(counts) + 1)]
+    suffix[-1] = {0: 1}
+    for i in range(len(counts) - 1, -1, -1):
+        suffix[i] = _convolve(distributions[i], suffix[i + 1])
+
+    def choose(n: int, k: int) -> int:
+        return comb(n, k) if 0 <= k <= n else 0
+
+    arrangements = sum(n * choose(len(unknown), remaining_mines - mines)
+                       for mines, n in prefix[-1].items())
+    if not arrangements:
+        return GlobalProbabilityResult(ModelCountStatus.CONTRADICTORY, None, (), (), None)
+
+    probabilities = []
+    for i, count in enumerate(counts):
+        others = _convolve(prefix[i], suffix[i + 1])
+        outside = {
+            k: sum(n * choose(len(unknown), remaining_mines - k - other_mines)
+                   for other_mines, n in others.items())
+            for k, _ in count.by_mines
+        }
+        for cell, buckets in count.cell_mine_counts:
+            numerator = sum(occurrences * outside[k] for k, occurrences in buckets)
+            probabilities.append((cell, Fraction(numerator, arrangements)))
+    if unknown:
+        numerator = sum(n * choose(len(unknown) - 1, remaining_mines - mines - 1)
+                        for mines, n in prefix[-1].items())
+        probabilities.extend((cell, Fraction(numerator, arrangements)) for cell in unknown)
+    ordered = tuple(sorted(probabilities))
+    safe = tuple(cell for cell, chance in ordered if chance == 0)
+    mines = tuple(cell for cell, chance in ordered if chance == 1)
+    return GlobalProbabilityResult(ModelCountStatus.COMPLETE, ordered, safe, mines, arrangements)
