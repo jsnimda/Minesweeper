@@ -7,6 +7,7 @@ requires-python = "==3.13.18"
 dependencies = [
   "cell-recognition",
   "grid-geometry",
+  "minesweeper",
   "numeric-recognition",
   "numpy>=2.5.5",
   "pillow>=13.0.0",
@@ -29,6 +30,7 @@ build-backend = "uv_build"
 dev = ["pytest>=9.2.0"]
 
 [tool.uv.sources]
+minesweeper = { path = "../..", editable = true }
 cell-recognition = { path = "../../experiments/cell-recognition", editable = true }
 grid-geometry = { path = "../../experiments/grid-geometry", editable = true }
 numeric-recognition = { path = "../../experiments/numeric-recognition", editable = true }
