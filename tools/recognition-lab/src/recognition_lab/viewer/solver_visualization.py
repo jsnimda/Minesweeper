@@ -4,7 +4,7 @@ import skia
 from cell_recognition.labels import VISIBLE_CLASSES
 from minesweeper.solver.analysis import AnalysisMethod, AnalysisStatus, Consistency
 
-from ..inspection.cell_inspection import selected_bounds
+from ..inspection.cell_inspection import recognition_is_carried, selected_bounds
 from .rendering import label_typeface
 
 
@@ -35,11 +35,7 @@ def solver_overlay_description(result, *, carried_geometry=False):
         message = 'Green: solver-proven safe cells, conditional on recognition.'
     if analysis.consistency == Consistency.UNKNOWN:
         message += ' Board consistency is unknown.'
-    recognition = result.request.recognition
-    workload = getattr(recognition.board, 'incremental_workload', None)
-    if (getattr(recognition, 'carried_forward', False) or
-            (carried_geometry and workload is not None and
-             getattr(workload, 'targeted', False) and getattr(workload, 'unrequested_slots', 0))):
+    if recognition_is_carried(result.request.recognition, carried_geometry=carried_geometry):
         message += ' Recognition data carried forward from a previous frame.'
     if analysis.status == AnalysisStatus.BUDGET_EXHAUSTED:
         message += ' Analysis is incomplete; retained proofs are shown.'
@@ -87,7 +83,7 @@ def _draw_label(canvas, rect, probability, magnification, dpr):
     canvas.drawString(text, x, baseline, font, skia.Paint(Color=0xffffffff, AntiAlias=True))
 
 
-def draw_solver_safe_cells(canvas, controller, enabled, mode, *, labels=False,
+def draw_solver_overlay(canvas, controller, enabled, mode, *, labels=False,
                            magnification=1, dpr=1):
     """Draw the live selected result according to its actual solving method."""
     result = visible_solver_result(controller, enabled, mode)

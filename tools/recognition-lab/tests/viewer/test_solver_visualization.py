@@ -5,7 +5,7 @@ import numpy as np
 import skia
 
 from minesweeper.solver.analysis import AnalysisMethod, AnalysisStatus, Consistency
-from recognition_lab.viewer.solver_visualization import (SAFE_COLOR, draw_solver_safe_cells,
+from recognition_lab.viewer.solver_visualization import (SAFE_COLOR, draw_solver_overlay,
                                                          solver_overlay_description,
                                                          visible_solver_result)
 
@@ -33,11 +33,11 @@ def test_safe_cell_mapping_and_transparency_for_both_views():
     value = result()
     controller = SimpleNamespace(current_result=value)
     canvas = Canvas()
-    draw_solver_safe_cells(canvas, controller, True, 'Source image')
+    draw_solver_overlay(canvas, controller, True, 'Source image')
     assert canvas.rects == [((8.75, .5, 12., 4.25), SAFE_COLOR),
                             ((1.25, 4.25, 3.5, 11.5), SAFE_COLOR)]
     canvas = Canvas()
-    draw_solver_safe_cells(canvas, controller, True, 'Recognized board')
+    draw_solver_overlay(canvas, controller, True, 'Recognized board')
     assert canvas.rects == [((64., 0., 96., 32.), SAFE_COLOR),
                             ((0., 32., 32., 64.), SAFE_COLOR)]
     assert 0 < skia.ColorGetA(SAFE_COLOR) < 255
@@ -48,7 +48,7 @@ def test_visibility_and_contradictions():
     controller = SimpleNamespace(current_result=value)
     for enabled, mode in [(False, 'Source image'), (True, 'Model input'), (True, 'Known mask')]:
         canvas = Canvas()
-        draw_solver_safe_cells(canvas, controller, enabled, mode)
+        draw_solver_overlay(canvas, controller, enabled, mode)
         assert canvas.rects == []
     controller.current_result = result(status=AnalysisStatus.CONTRADICTORY)
     assert visible_solver_result(controller, True, 'Source image') is None
@@ -60,7 +60,7 @@ def test_budget_exhaustion_and_unknown_or_carried_recognition_are_explained():
     value = result(status=AnalysisStatus.BUDGET_EXHAUSTED, consistency=Consistency.UNKNOWN,
                    carried=True)
     canvas = Canvas()
-    draw_solver_safe_cells(canvas, SimpleNamespace(current_result=value), True, 'Source image')
+    draw_solver_overlay(canvas, SimpleNamespace(current_result=value), True, 'Source image')
     assert len(canvas.rects) == 2
     text = solver_overlay_description(value)
     assert 'consistency is unknown' in text
@@ -106,7 +106,7 @@ def test_probability_mode_uses_actual_method_and_skips_revealed_or_unknown():
                                     ((1, 0), Fraction(1, 3)), ((1, 1), Fraction(1)),
                                     ((1, 2), Fraction(1, 10**100)))
     canvas = Canvas()
-    draw_solver_safe_cells(canvas, SimpleNamespace(current_result=value), True, 'Recognized board')
+    draw_solver_overlay(canvas, SimpleNamespace(current_result=value), True, 'Recognized board')
     assert canvas.rects == [((0., 0., 32., 32.), SAFE_COLOR),
                             ((0., 32., 32., 64.), probability_color(Fraction(1, 3))),
                             ((32., 32., 64., 64.), probability_color(Fraction(1))),
@@ -116,7 +116,7 @@ def test_probability_mode_uses_actual_method_and_skips_revealed_or_unknown():
     assert 'Global mine probability' in solver_overlay_description(value)
     value.analysis.method = AnalysisMethod.DEDUCTION
     canvas = Canvas()
-    draw_solver_safe_cells(canvas, SimpleNamespace(current_result=value), True, 'Recognized board')
+    draw_solver_overlay(canvas, SimpleNamespace(current_result=value), True, 'Recognized board')
     assert canvas.rects == [((64., 0., 96., 32.), SAFE_COLOR), ((0., 32., 32., 64.), SAFE_COLOR)]
 
 
@@ -138,11 +138,11 @@ def test_percentage_labels_require_space_and_can_be_disabled():
     value.analysis.probabilities = (((0, 0), Fraction(0)), ((1, 1), Fraction(1)))
     controller = SimpleNamespace(current_result=value)
     canvas = TextCanvas()
-    draw_solver_safe_cells(canvas, controller, True, 'Recognized board', labels=True, magnification=2)
+    draw_solver_overlay(canvas, controller, True, 'Recognized board', labels=True, magnification=2)
     assert canvas.labels == ['0%', '100%']
     canvas = TextCanvas()
-    draw_solver_safe_cells(canvas, controller, True, 'Recognized board', labels=True, magnification=.5)
+    draw_solver_overlay(canvas, controller, True, 'Recognized board', labels=True, magnification=.5)
     assert not canvas.labels and len(canvas.rects) == 2
     canvas = TextCanvas()
-    draw_solver_safe_cells(canvas, controller, True, 'Recognized board', labels=False, magnification=2)
+    draw_solver_overlay(canvas, controller, True, 'Recognized board', labels=False, magnification=2)
     assert not canvas.labels and len(canvas.rects) == 2

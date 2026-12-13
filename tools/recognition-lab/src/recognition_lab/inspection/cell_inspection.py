@@ -94,3 +94,13 @@ def cell_details(board, selected):
     invalid = None if board.invalid_mass is None else float(board.invalid_mass[row, col])
     return CellDetails(row, col, rect, patch, True, VISIBLE_CLASSES[int(board.visible_predictions[row, col])],
                        float(np.max(visible)), probability_rows(VISIBLE_CLASSES, visible), surface, content, invalid)
+
+
+def recognition_is_carried(recognition, *, carried_geometry=False):
+    """Whether some or all displayed cell predictions came from an earlier frame."""
+    if recognition is None:
+        return False
+    workload = getattr(recognition.board, 'incremental_workload', None)
+    return bool(getattr(recognition, 'carried_forward', False) or
+                (carried_geometry and workload is not None and
+                 getattr(workload, 'targeted', False) and getattr(workload, 'unrequested_slots', 0)))

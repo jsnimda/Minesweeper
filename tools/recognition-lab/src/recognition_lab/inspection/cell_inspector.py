@@ -20,6 +20,12 @@ class CellInspector(QWidget):
         self.summary = QLabel(); self.summary.setWordWrap(True)
         self.summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.content.addWidget(self.summary)
+        self.solver_title = QLabel('Solver')
+        self.solver_summary = QLabel()
+        self.solver_summary.setWordWrap(True)
+        self.solver_summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.content.addWidget(self.solver_title)
+        self.content.addWidget(self.solver_summary)
         self.preview_title = QLabel()
         self.preview = QLabel(); self.preview.setFixedSize(128, 128)
         self.content.addWidget(self.preview_title)
@@ -80,6 +86,10 @@ class CellInspector(QWidget):
                 self._add_probabilities('Surface head probabilities', detail.surface)
             if detail.content is not None:
                 self._add_probabilities('Content head probabilities', detail.content)
+
+    def set_solver_details(self, details):
+        from .solver_inspection import format_solver_cell_details
+        self.solver_summary.setText(format_solver_cell_details(details))
 
     def _add_probabilities(self, title, rows):
         section = QWidget(); form = QFormLayout(section)

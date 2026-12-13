@@ -184,7 +184,7 @@ def test_default_solver_settings():
 
 
 def test_overlay_tracks_selected_grid_and_invalidations(setup):
-    from recognition_lab.viewer.solver_visualization import draw_solver_safe_cells
+    from recognition_lab.viewer.solver_visualization import draw_solver_overlay
 
     class Canvas:
         def __init__(self): self.rects = []
@@ -196,24 +196,24 @@ def test_overlay_tracks_selected_grid_and_invalidations(setup):
     result = complete(setup)
     assert result.analysis.safe
     canvas = Canvas()
-    draw_solver_safe_cells(canvas, setup.controller, True, 'Source image')
+    draw_solver_overlay(canvas, setup.controller, True, 'Source image')
     assert canvas.rects
     setup.selection.select(b)
     canvas = Canvas()
-    draw_solver_safe_cells(canvas, setup.controller, True, 'Source image')
+    draw_solver_overlay(canvas, setup.controller, True, 'Source image')
     assert canvas.rects == []
     setup.selection.select(a)
     canvas = Canvas()
-    draw_solver_safe_cells(canvas, setup.controller, True, 'Recognized board')
+    draw_solver_overlay(canvas, setup.controller, True, 'Recognized board')
     assert canvas.rects
     setup.selection.clear_cell_result(a)
     canvas = Canvas()
-    draw_solver_safe_cells(canvas, setup.controller, True, 'Recognized board')
+    draw_solver_overlay(canvas, setup.controller, True, 'Recognized board')
     assert canvas.rects == []
 
 
 def test_probability_overlay_tracks_settings_and_recognition_invalidation(setup):
-    from recognition_lab.viewer.solver_visualization import draw_solver_safe_cells
+    from recognition_lab.viewer.solver_visualization import draw_solver_overlay
 
     class Canvas:
         def __init__(self): self.rects = []
@@ -223,14 +223,45 @@ def test_probability_overlay_tracks_settings_and_recognition_invalidation(setup)
     setup.controller.run(); value = complete(setup)
     assert value.analysis.method == 'local_probability'
     canvas = Canvas()
-    draw_solver_safe_cells(canvas, setup.controller, True, 'Recognized board')
+    draw_solver_overlay(canvas, setup.controller, True, 'Recognized board')
     assert canvas.rects
     setup.controller.settings_changed()
     canvas = Canvas()
-    draw_solver_safe_cells(canvas, setup.controller, True, 'Recognized board')
+    draw_solver_overlay(canvas, setup.controller, True, 'Recognized board')
     assert not canvas.rects
     setup.controller.run(); complete(setup)
     setup.selection.clear_cell_result(setup.selection.geometry_id())
     canvas = Canvas()
-    draw_solver_safe_cells(canvas, setup.controller, True, 'Source image')
+    draw_solver_overlay(canvas, setup.controller, True, 'Source image')
     assert not canvas.rects
+
+
+def test_inspector_refresh_tracks_cells_grids_and_invalidation(setup):
+    from recognition_lab.inspection.inspector_controller import InspectorController
+
+    recorded = []
+    inspector = SimpleNamespace(set_selection=lambda recognition, cell: None,
+                                set_solver_details=lambda detail: recorded.append(detail))
+    controller = SimpleNamespace(refresh_properties=lambda: None, session=setup.session,
+                                 solver_controller=setup.controller, cell_inspector=inspector)
+    state = setup.selection
+    a, b = (state.snapshot.geometry_id(i) for i in range(2))
+    setup.values[0].board.visible_predictions[0, 0] = VISIBLE_CLASSES.index('revealed_empty')
+    state.select_cell(0, 1)
+    InspectorController.refresh(controller)
+    assert recorded[-1].state == 'unavailable'
+    setup.controller.run(); complete(setup)
+    InspectorController.refresh(controller)
+    assert recorded[-1].state == 'proven safe'
+    state.select_cell(0, 0)
+    InspectorController.refresh(controller)
+    assert recorded[-1].state == 'revealed'
+    state.select(b); state.select_cell(0, 1)
+    InspectorController.refresh(controller)
+    assert recorded[-1].state == 'unavailable'
+    state.select(a); state.select_cell(0, 1)
+    InspectorController.refresh(controller)
+    assert recorded[-1].state == 'proven safe'
+    setup.controller.settings_changed()
+    InspectorController.refresh(controller)
+    assert recorded[-1].state == 'unavailable'

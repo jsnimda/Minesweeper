@@ -10,6 +10,7 @@ from ..recognition.session import RecognitionSession
 from .cell_inspector import CellInspector
 from .inspector import inspector_sections, property_report
 from .numeric_inspection import NumericPreviews, numeric_section, numeric_status_section
+from .solver_inspection import solver_cell_details
 
 
 def selected_numeric_result(session: RecognitionSession, pipeline: Pipeline):
@@ -36,9 +37,10 @@ def inspection_content(session: RecognitionSession, pipeline: Pipeline):
 
 
 class InspectorController:
-    def __init__(self, tabs: QTabWidget, session: RecognitionSession, pipeline: Pipeline):
+    def __init__(self, tabs: QTabWidget, session: RecognitionSession, pipeline: Pipeline, solver_controller=None):
         self.session = session
         self.pipeline = pipeline
+        self.solver_controller = solver_controller
         inspect_panel = QWidget()
         inspect_layout = QVBoxLayout(inspect_panel)
         self.inspect_empty = QLabel('Select a recognition result to inspect it.')
@@ -75,6 +77,10 @@ class InspectorController:
         self.refresh_properties()
         selection = self.session.selection
         self.cell_inspector.set_selection(selection.cell_result, selection.selected_cell)
+        solver = self.solver_controller.current_result if self.solver_controller is not None else None
+        carried = bool(selection.snapshot and selection.snapshot.result.carried_geometry)
+        self.cell_inspector.set_solver_details(solver_cell_details(
+            selection.cell_result, selection.selected_cell, solver, carried_geometry=carried))
 
     def refresh_properties(self):
         sections, numeric = inspection_content(self.session, self.pipeline)

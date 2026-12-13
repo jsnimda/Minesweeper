@@ -40,7 +40,7 @@ from ..viewer.rendering import (RecognitionStyle, current_numeric_labels, draw,
                                 draw_boundary_diagnostics, draw_selection)
 from ..viewer.selection import hit_detection, image_point, selection_region
 from ..viewer.viewport import WHEEL_STEP_FACTOR
-from ..viewer.solver_visualization import (draw_solver_safe_cells, solver_overlay_description,
+from ..viewer.solver_visualization import (draw_solver_overlay, solver_overlay_description,
                                             visible_solver_result)
 from ..viewer.zoom_selector import ZoomSelector
 from ..viewer.zoom_text import format_percent
@@ -260,7 +260,7 @@ class MainWindow(QMainWindow):
 
     def _build_inspector_dock(self):
         tabs = QTabWidget(); self.inspector_tabs = tabs
-        self.inspector_controller = InspectorController(tabs, self.session, self.pipeline)
+        self.inspector_controller = InspectorController(tabs, self.session, self.pipeline, self.solver_controller)
         tabs.addTab(self.performance_panel.inspector, 'Performance')
         self.performance_panel.bind_tabs(self.explorer_tabs, tabs)
         self._build_layers_tab(tabs)
@@ -713,7 +713,7 @@ class MainWindow(QMainWindow):
                         draw_cells(canvas, recognition.board, cell_mode, cell_opacity, magnification, viewport)
                 draw(canvas, result, layers, style, magnification, dpr, numeric_labels, image_size)
                 draw_boundary_diagnostics(canvas, boundary_overlay, style, magnification, dpr)
-                draw_solver_safe_cells(canvas, self.solver_controller, self.solver_overlay.isChecked(), 'Source image',
+                draw_solver_overlay(canvas, self.solver_controller, self.solver_overlay.isChecked(), 'Source image',
                                        labels=self.solver_probability_labels.isChecked(), magnification=magnification, dpr=dpr)
                 draw_selection(canvas, bounds, magnification, dpr, style.opacity)
                 draw_refresh_cells(canvas, cell_result.board if cell_result else None, refresh_cells,
@@ -722,7 +722,7 @@ class MainWindow(QMainWindow):
             self.canvas.set_visualization(visualize)
         elif self.viewer_content.kind == 'board':
             def visualize(canvas, magnification, dpr):
-                draw_solver_safe_cells(canvas, self.solver_controller, self.solver_overlay.isChecked(), 'Recognized board',
+                draw_solver_overlay(canvas, self.solver_controller, self.solver_overlay.isChecked(), 'Recognized board',
                                        labels=self.solver_probability_labels.isChecked(), magnification=magnification, dpr=dpr)
                 draw_refresh_cells(canvas, cell_result.board if cell_result else None, refresh_cells,
                                    'Recognized board', magnification, dpr)
