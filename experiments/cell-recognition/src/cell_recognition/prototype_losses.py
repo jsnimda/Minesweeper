@@ -242,7 +242,8 @@ def direct_prototype_loss(
     model: AdaptiveSurfaceProtoNet, output: PrototypeOutput, surface_features: Tensor,
     surface: Tensor, content: Tensor, surface_valid: Tensor, extraction_valid: Tensor,
     board_offsets: Tensor, *, weights: PrototypeLossWeights = PrototypeLossWeights(),
-    supervise_pass2: bool = True, seed: int = 0,
+    supervise_pass2: bool = True, seed: int = 0, reference_limit: int = 32,
+    consistency_weight: float = 1.0,
 ) -> DirectPrototypeLoss:
     """Supervise every valid cell against up to three pure board prototypes.
 
@@ -252,6 +253,10 @@ def direct_prototype_loss(
     """
     if surface_features.ndim != 2 or surface_features.shape[1] != 64 or not surface_features.is_floating_point():
         raise ValueError("Expected floating-point surface features with shape (N, 64)")
+    if type(reference_limit) is not int or not 1 <= reference_limit <= 32:
+        raise ValueError("reference_limit must be an integer from 1 to 32")
+    if type(consistency_weight) not in (int, float) or not 0 <= consistency_weight < float("inf"):
+        raise ValueError("consistency_weight must be finite and nonnegative")
     n = surface_features.shape[0]
     offsets = _validate_offsets(board_offsets, n)
     for name, value, dtype in (("surface", surface, torch.int64), ("content", content, torch.int64),
@@ -300,7 +305,7 @@ def direct_prototype_loss(
     positions = torch.arange(keys.numel(), device=device)
     starts = torch.where(torch.cat((torch.ones(1, dtype=torch.bool, device=device), keys[1:] != keys[:-1]))[:keys.numel()], positions, 0)
     ranks = positions - torch.cummax(starts, dim=0).values
-    chosen = candidates[ranks < 32]
+    chosen = candidates[ranks < reference_limit]
     refs = torch.zeros((n, 3), dtype=torch.bool, device=device)
     refs[chosen[:, 0], chosen[:, 1]] = True
     flat_keys = board[chosen[:, 0]] * 3 + chosen[:, 1]
@@ -345,7 +350,7 @@ def direct_prototype_loss(
     relation_count = cell_count + consistency_count
     relation_sum = cell_relation.sum + consistency.sum
     relation_mean = ((cell_relation.mean if cell_relation.mean is not None else cell_relation.sum)
-                     + (consistency.mean if consistency.mean is not None else consistency.sum)) if relation_count else None
+                     + consistency_weight * (consistency.mean if consistency.mean is not None else consistency.sum)) if relation_count else None
     relation = LossComponent(relation_mean, relation_sum, relation_count)
     metric = LossComponent(None, z.sum() * 0, 0)
     components = (content_loss, pass1_loss, pass2_loss, local_loss, relation, metric)

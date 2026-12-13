@@ -973,7 +973,8 @@ def test_accuracy_selection_and_patience(experiment_config, monkeypatch, archite
         run_experiment(replace(config, epochs=6, selection_metric=legacy), resume=True, progress=None)
 
 
-def test_prototype_training_entrypoint_resume_and_evaluation(experiment_config, monkeypatch):
+@pytest.mark.parametrize("strategy", ["sampled_pairs", "direct_prototypes"])
+def test_prototype_training_entrypoint_resume_and_evaluation(experiment_config, monkeypatch, strategy):
     from cell_recognition.models import AdaptiveSurfaceProtoNet
     from cell_recognition.models.architecture import ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
     from cell_recognition.data import NativeBoardDataset, make_board_loader
@@ -983,18 +984,25 @@ def test_prototype_training_entrypoint_resume_and_evaluation(experiment_config, 
     root = Path(experiment_config.dataset_root)
     config = TrainingConfig(root, root.parent / 'proto-run', architecture=ADAPTIVE_SURFACE_PROTO_ARCHITECTURE,
                             epochs=3, cell_budget=30, device='cpu', seed=42,
-                            prototype={'max_pairs_per_board': 8, 'weights': {'content': 2.5, 'relation': 0.8}, 'curriculum': {
+                            prototype={'supervision_strategy': strategy, 'max_pairs_per_board': 0 if strategy == 'direct_prototypes' else 8,
+                                       'reference_limit': 5 if strategy == 'direct_prototypes' else 32,
+                                       'consistency_weight': 0.3 if strategy == 'direct_prototypes' else 1.,
+                                       'weights': {'content': 2.5, 'relation': 0.8, 'metric': 0. if strategy == 'direct_prototypes' else 0.25}, 'curriculum': {
                                 'reference_dropout': 0., 'group_dropout': 0., 'singleton_probability': 0.,
                                 'incorrect_digit_probability': 0., 'blank_contamination_probability': 0.}})
     training.seed_training(config.seed)
     initial = {k: v.clone() for k, v in AdaptiveSurfaceProtoNet().state_dict().items()}
     calls = []
     objectives = {}
+    relation_means = {}
     original = training.training_forward
     def record(*args, **kwargs):
         calls.append((kwargs['epoch'], kwargs['seed']))
         result = original(*args, **kwargs)
         objectives.setdefault(kwargs['epoch'], []).append(result.losses.loss.detach().item())
+        relation_means.setdefault(kwargs['epoch'], []).append({name: (getattr(result.losses, name).mean.detach().item()
+            if getattr(result.losses, name).mean is not None else 0.) for name in
+            (('relation', 'cell_relation', 'consistency') if strategy == 'direct_prototypes' else ('relation',))})
         return result
     monkeypatch.setattr(training, 'training_forward', record)
     continuous = run_experiment(config, progress=None)
@@ -1011,12 +1019,26 @@ def test_prototype_training_entrypoint_resume_and_evaluation(experiment_config, 
         assert report['mean_loss'] == pytest.approx(objective['sum'] / objective['count'])
         assert report['classification_mean_loss'] == report['dual']['combined_objective']
         assert report['mean_loss'] != pytest.approx(report['classification_mean_loss'])
+        saved_losses = report['prototype']['losses']
+        for name in relation_means[row['epoch']][0]:
+            item = saved_losses[name]
+            assert item['count'] == item['positive_count'] + item['negative_count']
+            if item['count']:
+                assert item['mean'] == pytest.approx(sum(x[name] for x in relation_means[row['epoch']]) / objective['count'])
+        if strategy == 'direct_prototypes':
+            assert saved_losses['relation']['mean'] == pytest.approx(saved_losses['cell_relation']['mean'] + .3 * saved_losses['consistency']['mean'])
     for prefix in ('encoder.', 'content_head.', 'surface_head.', 'relation.', 'fusion.'):
         assert any(not torch.equal(value, initial[key]) for key, value in continuous.model.state_dict().items()
                    if key.startswith(prefix)), prefix
     path = Path(config.run_dir)
     state = read_checkpoint(path / 'last.pt')
     assert state['config']['prototype'] == config.prototype
+    if strategy == 'sampled_pairs':
+        from copy import deepcopy
+        historical = deepcopy(state)
+        for name in ('supervision_strategy', 'reference_limit', 'consistency_weight'):
+            historical['config']['prototype'].pop(name)
+        _check_resume(historical, config, state['dataset'])
     assert _read(path / 'resolved_config.json')['prototype'] == config.prototype
     loaded = load_model_from_checkpoint(path / 'best.pt', device='cpu')
     source = NativeBoardDataset(BoardDataset(root, 'val'), **config.extraction_options)
@@ -1046,6 +1068,14 @@ def test_prototype_training_entrypoint_resume_and_evaluation(experiment_config, 
         run_experiment(resumed_config, progress=interrupt)
     train_postfixes = [value for description, value in postfixes if description.startswith('train')]
     assert train_postfixes[-1] == f"{continuous.history[0]['train']['mean_loss']:.4f}"
+    incompatible = dict(resumed_config.prototype)
+    if strategy == 'direct_prototypes':
+        incompatible['reference_limit'] = 6
+    else:
+        incompatible.update(supervision_strategy='direct_prototypes', max_pairs_per_board=0,
+                            weights=incompatible['weights'] | {'metric': 0.0})
+    with pytest.raises(ValueError, match='Resume configuration differs: prototype'):
+        run_experiment(replace(resumed_config, prototype=incompatible), resume=True, progress=None)
     resumed = run_experiment(resumed_config, resume=True, progress=None)
     assert resumed.resumed_from_epoch == 1
     for key, value in continuous.model.state_dict().items():

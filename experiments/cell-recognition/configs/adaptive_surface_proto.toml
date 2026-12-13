@@ -26,7 +26,10 @@ selection_metric = "validation_visible_accuracy"
 device = "auto"
 
 [prototype]
-max_pairs_per_board = 128
+supervision_strategy = "direct_prototypes"
+reference_limit = 32
+consistency_weight = 1.0
+max_pairs_per_board = 0
 metric_margin = 1.0
 
 [prototype.weights]
@@ -35,7 +38,7 @@ pass1_surface = 1.0
 pass2_surface = 1.0
 local_surface = 0.25
 relation = 0.5
-metric = 0.25
+metric = 0.0
 
 [prototype.curriculum]
 phase1_fraction = 0.2

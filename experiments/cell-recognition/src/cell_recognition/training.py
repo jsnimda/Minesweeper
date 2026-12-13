@@ -260,10 +260,14 @@ def _run_epoch(
                     config=CurriculumConfig(**settings.get("curriculum", {})),
                     weights=PrototypeLossWeights(**settings.get("weights", {})),
                     max_pairs_per_board=settings.get("max_pairs_per_board", 128),
-                    metric_margin=settings.get("metric_margin", 1.0))
+                    metric_margin=settings.get("metric_margin", 1.0),
+                    supervision_strategy=settings.get("supervision_strategy", "sampled_pairs"),
+                    reference_limit=settings.get("reference_limit", 32),
+                    consistency_weight=settings.get("consistency_weight", 1.0))
                 output = DualHeadOutput(proto.output.surface_logits, proto.output.content_logits)
                 if proto_report is None:
-                    proto_report = {"phase": proto.phase.phase, "predicted_boards": 0, "assisted_boards": 0,
+                    proto_report = {"supervision_strategy": settings.get("supervision_strategy", "sampled_pairs"),
+                                    "phase": proto.phase.phase, "predicted_boards": 0, "assisted_boards": 0,
                                     "group_removed": [0, 0, 0], "singleton": [0, 0, 0],
                                     "dropped_count": [0, 0, 0], "incorrect_digit_added": 0,
                                     "blank_contaminated": [0, 0], "blank_usable_boards": [0, 0],
@@ -271,6 +275,11 @@ def _run_epoch(
                                     "all_blank_eligible_boards": 0, "all_blank_affected_cells": 0,
                                     "losses": {name: {"sum": 0.0, "count": 0} for name in
                                                ("content", "pass1_surface", "pass2_surface", "local_surface", "relation", "metric")}}
+                    if proto_report["supervision_strategy"] == "direct_prototypes":
+                        for name in ("cell_relation", "consistency"):
+                            proto_report["losses"][name] = {"sum": 0.0, "count": 0}
+                    for name in (("cell_relation", "consistency", "relation") if proto_report["supervision_strategy"] == "direct_prototypes" else ("relation",)):
+                        proto_report["losses"][name].update(mean_sum=0.0, positive_count=0, negative_count=0)
                 report = proto_report
                 report["predicted_boards"] += int(proto.predicted_source.sum())
                 report["assisted_boards"] += int((~proto.predicted_source).sum())
@@ -287,6 +296,20 @@ def _run_epoch(
                     component = getattr(proto.losses, name)
                     aggregate["sum"] += component.sum.detach().item()
                     aggregate["count"] += component.count
+                    if "mean_sum" in aggregate:
+                        aggregate["mean_sum"] += component.mean.detach().item() if component.mean is not None else 0.0
+                if report["supervision_strategy"] == "direct_prototypes":
+                    for name, targets, mask in (("cell_relation", proto.losses.cell_targets, proto.losses.cell_valid),
+                                                ("consistency", proto.losses.consistency_targets, proto.losses.consistency_valid)):
+                        positives = int((targets & mask).sum().item())
+                        report["losses"][name]["positive_count"] += positives
+                        report["losses"][name]["negative_count"] += int(mask.sum().item()) - positives
+                    for field in ("positive_count", "negative_count"):
+                        report["losses"]["relation"][field] = sum(report["losses"][name][field] for name in ("cell_relation", "consistency"))
+                else:
+                    positives = int(proto.losses.relation_targets.sum().item())
+                    report["losses"]["relation"]["positive_count"] += positives
+                    report["losses"]["relation"]["negative_count"] += proto.losses.relation.count - positives
             else:
                 output = _forward_batch(model, batch, device)
             if timings is not None:
@@ -431,7 +454,13 @@ def _run_epoch(
         proto_report["optimization_objective"] = {"sum": prototype_objective_sum, "count": updates,
                                                   "mean": prototype_objective_sum / updates}
         for aggregate in proto_report["losses"].values():
-            aggregate["mean"] = aggregate["sum"] / aggregate["count"] if aggregate["count"] else None
+            if "mean_sum" in aggregate:
+                # Relation components are balanced per update; their raw sums
+                # and counts do not define the optimized mean.
+                aggregate["mean"] = aggregate["mean_sum"] / updates if aggregate["count"] else None
+                aggregate["mean_denominator"] = updates
+            else:
+                aggregate["mean"] = aggregate["sum"] / aggregate["count"] if aggregate["count"] else None
     return EpochMetrics(
         loss_sum, supervised_cells, boards.boards, count, updates, last_step_loss,
         metrics.classification(), boards, metrics.board_results(), metrics.stratified(), diagnostic, proto_report,

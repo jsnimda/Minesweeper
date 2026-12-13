@@ -107,6 +107,12 @@ def test_incremental_guard(tmp_path):
     {'curriculum': {'group_dropout': 1.1}}, {'curriculum': {'phase1_fraction': True}},
     {'curriculum': {'phase1_fraction': .8, 'phase2_fraction': .4}},
     {'max_pairs_per_board': -1}, {'metric_margin': float('inf')}, {'unexpected': 1},
+    {'supervision_strategy': 'unknown'}, {'reference_limit': 0}, {'reference_limit': 33},
+    {'reference_limit': 3}, {'consistency_weight': .5},
+    {'supervision_strategy': 'direct_prototypes'},
+    {'supervision_strategy': 'direct_prototypes', 'max_pairs_per_board': 0, 'weights': {'metric': .25}},
+    {'supervision_strategy': 'direct_prototypes', 'max_pairs_per_board': 1, 'weights': {'metric': 0}},
+    {'supervision_strategy': 'direct_prototypes', 'max_pairs_per_board': 0, 'weights': {'metric': 0}, 'consistency_weight': float('nan')},
 ])
 def test_invalid_prototype_training_settings(tmp_path, settings):
     with pytest.raises(ValueError, match='prototype'):
@@ -144,3 +150,14 @@ def test_prior_bias_checkpoint_round_trip(tmp_path):
     path = tmp_path / 'model.pt'
     torch.save(state, path)
     assert load_model_from_checkpoint(path, device='cpu').model.all_blank_bias.item() == 1.25
+
+
+def test_historical_proto_checkpoint_with_old_settings_loads(tmp_path):
+    config = TrainingConfig(tmp_path / 'data', tmp_path / 'run', architecture=ADAPTIVE_SURFACE_PROTO_ARCHITECTURE)
+    state = checkpoint(config)
+    for name in ('supervision_strategy', 'reference_limit', 'consistency_weight'):
+        state['config']['prototype'].pop(name)
+    path = tmp_path / 'legacy-settings.pt'
+    torch.save(state, path)
+    assert TrainingConfig.from_checkpoint(state['config']).prototype['supervision_strategy'] == 'sampled_pairs'
+    assert isinstance(load_model_from_checkpoint(path, device='cpu').model, AdaptiveSurfaceProtoNet)

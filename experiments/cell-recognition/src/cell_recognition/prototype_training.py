@@ -12,7 +12,7 @@ from torch import Tensor
 
 from .models.adaptive_surface_proto import AdaptiveSurfaceProtoNet, PrototypeOutput
 from .models.board_context import _validate_offsets
-from .prototype_losses import PrototypeLoss, PrototypeLossWeights, prototype_loss
+from .prototype_losses import DirectPrototypeLoss, PrototypeLoss, PrototypeLossWeights, direct_prototype_loss, prototype_loss
 
 
 @dataclass(frozen=True)
@@ -80,7 +80,7 @@ class PerturbationDiagnostics:
 @dataclass(frozen=True)
 class PrototypeTrainingResult:
     output: PrototypeOutput
-    losses: PrototypeLoss
+    losses: PrototypeLoss | DirectPrototypeLoss
     phase: CurriculumPhase
     # One boolean per board: True means predicted rather than assisted membership.
     predicted_source: Tensor
@@ -99,7 +99,8 @@ def training_forward(
     *, epoch: int, total_epochs: int, seed: int,
     config: CurriculumConfig = CurriculumConfig(),
     weights: PrototypeLossWeights = PrototypeLossWeights(), max_pairs_per_board: int = 128,
-    metric_margin: float = 1.0,
+    metric_margin: float = 1.0, supervision_strategy: str = "sampled_pairs",
+    reference_limit: int = 32, consistency_weight: float = 1.0,
 ) -> PrototypeTrainingResult:
     """Execute one training forward and loss with no global RNG changes.
 
@@ -112,6 +113,12 @@ def training_forward(
         raise ValueError("training_forward requires model.train(); use model directly for evaluation")
     if type(seed) is not int or not 0 <= seed < 2**63:
         raise ValueError("seed must be an integer in [0, 2**63)")
+    if supervision_strategy not in ("sampled_pairs", "direct_prototypes"):
+        raise ValueError("Invalid prototype supervision strategy")
+    if supervision_strategy == "direct_prototypes" and (weights.metric != 0 or max_pairs_per_board != 0 or metric_margin != 1.0):
+        raise ValueError("Direct prototype supervision requires zero metric weight and max_pairs_per_board, and the default metric_margin")
+    if supervision_strategy == "sampled_pairs" and (reference_limit != 32 or consistency_weight != 1.0):
+        raise ValueError("Direct prototype settings require direct_prototypes supervision")
     phase = resolve_phase(epoch, total_epochs, config)
     n = images.shape[0]
     offsets = _validate_offsets(board_offsets, n)
@@ -218,8 +225,14 @@ def training_forward(
         output = PrototypeOutput(final, content_logits, local, matching, membership, available, pass1,
                                  blanks.reference_mask, blanks.prototype_available, blanks.comparison_available,
                                  blank_logits, blanks.consistency_logits, blanks.consistency_available, blanks.rejected, eligible)
-    losses = prototype_loss(model, output, features, surface, content, surface_valid, extraction_valid,
-                            board_offsets, weights=weights, supervise_pass2=phase.phase != 1,
-                            max_pairs_per_board=max_pairs_per_board, metric_margin=metric_margin, seed=seed)
+    common = dict(weights=weights, supervise_pass2=phase.phase != 1, seed=seed)
+    if supervision_strategy == "direct_prototypes":
+        losses = direct_prototype_loss(model, output, features, surface, content, surface_valid, extraction_valid,
+                                       board_offsets, reference_limit=reference_limit,
+                                       consistency_weight=consistency_weight, **common)
+    else:
+        losses = prototype_loss(model, output, features, surface, content, surface_valid, extraction_valid,
+                                board_offsets, max_pairs_per_board=max_pairs_per_board,
+                                metric_margin=metric_margin, **common)
     diagnostics = PerturbationDiagnostics(removed, singleton, dropped, incorrect, contaminated)
     return PrototypeTrainingResult(output, losses, phase, source, diagnostics, features)

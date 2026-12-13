@@ -57,7 +57,9 @@ class TrainingConfig:
         spec = self.model_spec
         if self.architecture == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE:
             defaults = {"weights": asdict(PrototypeLossWeights()), "curriculum": asdict(CurriculumConfig()),
-                        "max_pairs_per_board": 128, "metric_margin": 1.0}
+                        "max_pairs_per_board": 128, "metric_margin": 1.0,
+                        "supervision_strategy": "sampled_pairs", "reference_limit": 32,
+                        "consistency_weight": 1.0}
             supplied = self.prototype if self.prototype is not None else {}
             if not isinstance(supplied, dict) or supplied.keys() - defaults.keys():
                 raise ValueError("Invalid prototype settings")
@@ -83,6 +85,18 @@ class TrainingConfig:
             margin = resolved["metric_margin"]
             if type(margin) not in (int, float) or not math.isfinite(margin) or margin < 0:
                 raise ValueError("Invalid prototype metric_margin")
+            strategy = resolved["supervision_strategy"]
+            if strategy not in ("sampled_pairs", "direct_prototypes"):
+                raise ValueError("Invalid prototype supervision_strategy")
+            if type(resolved["reference_limit"]) is not int or not 1 <= resolved["reference_limit"] <= 32:
+                raise ValueError("Invalid prototype reference_limit")
+            consistency = resolved["consistency_weight"]
+            if type(consistency) not in (int, float) or not math.isfinite(consistency) or consistency < 0:
+                raise ValueError("Invalid prototype consistency_weight")
+            if strategy == "direct_prototypes" and (resolved["weights"]["metric"] != 0 or resolved["max_pairs_per_board"] != 0 or margin != 1.0):
+                raise ValueError("Direct prototype supervision requires zero metric weight and max_pairs_per_board, and the default metric_margin")
+            if strategy == "sampled_pairs" and (resolved["reference_limit"] != 32 or consistency != 1.0):
+                raise ValueError("Direct prototype settings require direct_prototypes supervision")
             object.__setattr__(self, "prototype", resolved)
         elif self.prototype is not None:
             raise ValueError("Prototype settings require the ProtoNet architecture")

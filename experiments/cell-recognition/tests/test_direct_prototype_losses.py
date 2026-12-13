@@ -129,3 +129,12 @@ def test_float32_loss_with_low_precision_features():
         assert result.loss.dtype == torch.float32 and torch.isfinite(result.loss)
         result.loss.backward()
         assert torch.isfinite(data[-1].grad).all()
+
+
+def test_reference_limit_and_consistency_weight():
+    data = fixture(36)
+    model, output, features, surface, content, valid, offsets, _ = data
+    result = direct_prototype_loss(model, output, features, surface, content, valid, valid, offsets,
+                                   reference_limit=2, consistency_weight=.3)
+    assert (result.reference_mask.sum(0) <= 2).all()
+    torch.testing.assert_close(result.relation.mean, result.cell_relation.mean + .3 * result.consistency.mean)

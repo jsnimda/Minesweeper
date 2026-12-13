@@ -25,6 +25,7 @@ def prototype_history_rows(history):
             continue
         losses = p.get('losses', {})
         result = {'epoch': row.get('epoch'), 'phase': p.get('phase'),
+                  'supervision_strategy': p.get('supervision_strategy', 'sampled_pairs'),
                   'weighted_objective': p.get('optimization_objective', {}).get('mean'),
                   'classification_loss': train.get('classification_mean_loss'),
                   'validation_loss': row.get('validation', {}).get('mean_loss'),
@@ -37,8 +38,11 @@ def prototype_history_rows(history):
                   'valid_cells': train.get('supervised_cells'),
                   'all_blank_eligible_boards': p.get('all_blank_eligible_boards'),
                   'all_blank_affected_cells': p.get('all_blank_affected_cells'), 'all_blank_bias': p.get('all_blank_bias')}
-        for name in ('content', 'pass1_surface', 'pass2_surface', 'local_surface', 'relation', 'metric'):
+        for name in ('content', 'pass1_surface', 'pass2_surface', 'local_surface', 'relation', 'metric', 'cell_relation', 'consistency'):
             result[name] = losses.get(name, {}).get('mean')
+        for name in ('relation', 'cell_relation', 'consistency'):
+            for field in ('count', 'positive_count', 'negative_count'):
+                result[f'{name}_{field}'] = losses.get(name, {}).get(field)
         rows.append(result)
     return rows
 
