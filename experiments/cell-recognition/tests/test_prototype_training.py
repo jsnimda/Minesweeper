@@ -231,3 +231,29 @@ def test_bypass_is_board_scoped_and_preserves_rejection_diagnostics():
     model.eval()
     with pytest.raises(ValueError, match='training mode'):
         model.construct_blank_prototypes(*args, bypass_consistency=torch.tensor([True, False]))
+
+
+def test_prior_training_phase_gating_and_inference_equivalence():
+    model = AdaptiveSurfaceProtoNet()
+    data = batch()
+    with torch.no_grad():
+        model.content_head.weight.zero_()
+        model.content_head.bias.fill_(-10)
+        model.content_head.bias[0] = 10
+        model.all_blank_bias.fill_(2.)
+    config = CurriculumConfig(reference_dropout=0, group_dropout=0, singleton_probability=0,
+                              incorrect_digit_probability=0, blank_contamination_probability=0)
+    phase1 = forward(model, data, 1, config=config)
+    assert not phase1.output.all_blank_eligible.any()
+    phase2 = forward(model, data, 3, seed=0, config=config)
+    assert (~phase2.predicted_source).any()
+    assert torch.equal(phase2.output.all_blank_eligible.cpu(), phase2.predicted_source)
+    phase3 = forward(model, data, 10, config=config)
+    assert phase3.output.all_blank_eligible.all()
+    ordinary = model(data[0], data[1], data[2])
+    for actual, expected in zip(phase3.output, ordinary):
+        torch.testing.assert_close(actual, expected, rtol=0, atol=0)
+    assert phase3.losses.pass2_surface.count > 0
+    phase3.losses.loss.backward()
+    assert model.all_blank_bias.grad is not None and torch.isfinite(model.all_blank_bias.grad)
+    assert model.all_blank_bias.grad.abs() > 0

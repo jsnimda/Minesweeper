@@ -339,6 +339,8 @@ def run_experiment(
         best_weights, best_config, best_device = None, None, None
         run_id = uuid4().hex
         if state is not None:
+            if config.architecture == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE and "all_blank_bias" not in state["model_state"]:
+                raise ValueError("Cannot resume legacy ProtoNet optimizer state without the all-blank bias parameter")
             model.load_state_dict(state["model_state"], strict=True)
             optimizer.load_state_dict(state["optimizer_state"])
             if scheduler is not None:

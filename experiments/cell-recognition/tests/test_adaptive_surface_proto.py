@@ -91,7 +91,7 @@ def test_independent_content_and_finite_gradients():
     surface, _, _ = model.classify_surface(features, proto, available)
     (surface.square().sum() + content.square().sum()).backward()
     assert torch.isfinite(embeddings.grad).all()
-    assert all(p.grad is not None and torch.isfinite(p.grad).all() for name, p in model.named_parameters() if not name.startswith(('encoder.', 'fusion.')))
+    assert all(p.grad is not None and torch.isfinite(p.grad).all() for name, p in model.named_parameters() if not name.startswith(('encoder.', 'fusion.', 'all_blank_bias')))
 
 
 def test_reference_gradient_reaches_other_selected_embedding():
@@ -295,3 +295,47 @@ def test_pass2_zero_and_near_zero_features(dtype):
     assert torch.isfinite(surface).all() and torch.isfinite(matching).all()
     (surface.float().mean() + matching.float().mean() + blanks.target_means.float().mean()).backward()
     assert torch.isfinite(args[0].grad).all()
+
+
+def test_all_blank_prior_eligibility_is_board_local_and_uses_predictions():
+    model = AdaptiveSurfaceProtoNet()
+    # Five two-cell boards: blanks, digit, flag, uncertain, incomplete.
+    content = logits([0, 0, 0, 1, 0, 9, 0, 0, 0, 0])
+    content[7] = 0
+    valid = torch.tensor([True] * 9 + [False])
+    offsets = torch.arange(0, 11, 2)
+    local = torch.tensor([[1., 3.]] * 10)
+    initial, eligible = model.apply_all_blank_prior(local, content, offsets, valid)
+    assert eligible.tolist() == [True, False, False, False, False]
+    assert torch.equal(initial, local)
+    with torch.no_grad():
+        model.all_blank_bias.fill_(1.)
+    changed, eligible = model.apply_all_blank_prior(local, content, offsets, valid)
+    torch.testing.assert_close(changed[:2, 0], torch.full((2,), 2.))
+    assert torch.equal(changed[2:], local[2:])
+    # Local evidence can still favor revealed despite a positive bias.
+    assert (changed[:2, 1] > changed[:2, 0]).all()
+    assert torch.equal(changed[:, 1], local[:, 1])
+
+
+def test_all_blank_prior_gradients_and_unchanged_pass1():
+    model = AdaptiveSurfaceProtoNet()
+    features = torch.rand(3, 64)
+    content = logits([0, 0, 0])
+    offsets = torch.tensor([0, 3])
+    valid = torch.ones(3, dtype=torch.bool)
+    optimizer = torch.optim.SGD(model.parameters(), lr=.5)
+    output = model.classify_features(features, content, offsets, valid)
+    assert output.all_blank_eligible.tolist() == [True]
+    assert torch.equal(output.surface_logits, output.pass1_surface_logits)
+    F.cross_entropy(output.surface_logits, torch.zeros(3, dtype=torch.long)).backward()
+    assert model.all_blank_bias.grad is not None and torch.isfinite(model.all_blank_bias.grad)
+    assert model.all_blank_bias.grad < 0
+    optimizer.step()
+    assert model.all_blank_bias > 0
+    after = model.classify_features(features, content, offsets, valid)
+    # Only the bias was updated for this assertion; optimizer also updates heads,
+    # so compare the prior to the current pass 1 directly.
+    assert torch.equal(after.local_surface_logits, after.pass1_surface_logits)
+    torch.testing.assert_close(after.surface_logits[:, 0], after.pass1_surface_logits[:, 0] + model.all_blank_bias)
+    torch.testing.assert_close(after.surface_logits[:, 1], after.pass1_surface_logits[:, 1])

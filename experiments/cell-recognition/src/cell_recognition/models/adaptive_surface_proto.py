@@ -37,6 +37,7 @@ class PrototypeOutput(NamedTuple):
     consistency_logits: Tensor
     consistency_available: Tensor
     blank_rejected: Tensor
+    all_blank_eligible: Tensor
 
 
 class BlankPrototypes(NamedTuple):
@@ -71,6 +72,7 @@ class AdaptiveSurfaceProtoNet(nn.Module):
         self.surface_head = nn.Linear(64, len(SURFACE_CLASSES))
         self.relation = nn.Sequential(nn.Linear(64, 32), nn.ReLU(), nn.Linear(32, 1))
         self.fusion = nn.Sequential(nn.Linear(7, 16), nn.ReLU(), nn.Linear(16, 1))
+        self.all_blank_bias = nn.Parameter(torch.zeros(()))
         nn.init.zeros_(self.fusion[-1].weight)
         nn.init.zeros_(self.fusion[-1].bias)
 
@@ -263,6 +265,28 @@ class AdaptiveSurfaceProtoNet(nn.Module):
         revealed = torch.where(use, pass1_surface_logits[:, 1] + correction, pass1_surface_logits[:, 1])
         return torch.stack((pass1_surface_logits[:, 0], revealed), dim=1), blank_logits
 
+    def apply_all_blank_prior(self, surface_logits: Tensor, content_logits: Tensor,
+                              board_offsets: Tensor, extraction_valid: Tensor, *,
+                              enabled_boards: Tensor | None = None) -> tuple[Tensor, Tensor]:
+        """Apply the unrevealed margin bias to completely observed predicted blank boards."""
+        offsets = _validate_grouping(content_logits, board_offsets, extraction_valid)
+        n = content_logits.shape[0]
+        if content_logits.shape != (n, len(CONTENT_CLASSES)) or surface_logits.shape != (n, 2):
+            raise ValueError("Expected aligned content and surface logits")
+        if enabled_boards is not None and (enabled_boards.shape != (len(offsets) - 1,) or enabled_boards.dtype != torch.bool):
+            raise ValueError("Expected boolean enabled boards mask")
+        probabilities = content_logits.softmax(dim=1)
+        valid = extraction_valid.to(content_logits.device)
+        enabled = (torch.ones(len(offsets) - 1, dtype=torch.bool, device=content_logits.device)
+                   if enabled_boards is None else enabled_boards.to(content_logits.device))
+        eligible = torch.stack([valid[start:end].all() &
+                                (probabilities[start:end, 0] >= self.reference_threshold).all() &
+                                ~(probabilities[start:end, 1:9].sum(dim=1) >= self.reference_threshold).any() & enabled[i]
+                                for i, (start, end) in enumerate(zip(offsets, offsets[1:]))])
+        mask = torch.cat([eligible[i].expand(end - start) for i, (start, end) in enumerate(zip(offsets, offsets[1:]))])
+        unrevealed = torch.where(mask, surface_logits[:, 0] + self.all_blank_bias.to(surface_logits.dtype), surface_logits[:, 0])
+        return torch.stack((unrevealed, surface_logits[:, 1]), dim=1), eligible
+
     def classify_embeddings(self, embeddings: Tensor, board_offsets: Tensor,
                             extraction_valid: Tensor) -> PrototypeOutput:
         """Run both passes on cached encoder embeddings."""
@@ -278,10 +302,11 @@ class AdaptiveSurfaceProtoNet(nn.Module):
         blanks = self.construct_blank_prototypes(features, content, matching, available, membership,
                                                   board_offsets, extraction_valid)
         surface, blank_logits = self.classify_pass2(features, pass1, local, matching, available, blanks)
+        surface, eligible = self.apply_all_blank_prior(surface, content, board_offsets, extraction_valid)
         return PrototypeOutput(surface, content, local, matching, membership, available, pass1,
                                blanks.reference_mask, blanks.prototype_available,
                                blanks.comparison_available, blank_logits, blanks.consistency_logits,
-                               blanks.consistency_available, blanks.rejected)
+                               blanks.consistency_available, blanks.rejected, eligible)
 
     def forward(self, images: Tensor, board_offsets: Tensor, extraction_valid: Tensor) -> PrototypeOutput:
         embeddings = self.encode_cells(images)

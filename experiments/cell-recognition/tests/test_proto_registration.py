@@ -63,7 +63,7 @@ def test_strict_checkpoint_reconstruction_and_compatibility(tmp_path, architectu
     for name, tensor in loaded.model.state_dict().items():
         torch.testing.assert_close(tensor, state['model_state'][name], rtol=0, atol=0)
     if architecture == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE:
-        state['model_state'].pop(next(iter(state['model_state'])))
+        state['model_state'].pop('encoder.block1.0.weight')
         torch.save(state, path)
         with pytest.raises(RuntimeError, match='Missing key'):
             load_model_from_checkpoint(path, device='cpu')
@@ -121,3 +121,26 @@ def test_historical_proto_checkpoint_without_training_settings_loads(tmp_path):
     path = tmp_path / 'legacy.pt'
     torch.save(state, path)
     assert isinstance(load_model_from_checkpoint(path, device='cpu').model, AdaptiveSurfaceProtoNet)
+
+
+def test_legacy_prototype_bias_migration_is_strict(tmp_path):
+    config = TrainingConfig(tmp_path / 'data', tmp_path / 'run', architecture=ADAPTIVE_SURFACE_PROTO_ARCHITECTURE)
+    state = checkpoint(config)
+    path = tmp_path / 'model.pt'
+    state['model_state'].pop('all_blank_bias')
+    torch.save(state, path)
+    loaded = load_model_from_checkpoint(path, device='cpu')
+    assert loaded.model.all_blank_bias.item() == 0
+    state['model_state'].pop('encoder.block1.0.weight')
+    torch.save(state, path)
+    with pytest.raises(RuntimeError, match='Missing key'):
+        load_model_from_checkpoint(path, device='cpu')
+
+
+def test_prior_bias_checkpoint_round_trip(tmp_path):
+    config = TrainingConfig(tmp_path / 'data', tmp_path / 'run', architecture=ADAPTIVE_SURFACE_PROTO_ARCHITECTURE)
+    state = checkpoint(config)
+    state['model_state']['all_blank_bias'] = torch.tensor(1.25)
+    path = tmp_path / 'model.pt'
+    torch.save(state, path)
+    assert load_model_from_checkpoint(path, device='cpu').model.all_blank_bias.item() == 1.25

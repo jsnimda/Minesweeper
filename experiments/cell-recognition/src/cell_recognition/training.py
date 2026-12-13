@@ -268,6 +268,7 @@ def _run_epoch(
                                     "dropped_count": [0, 0, 0], "incorrect_digit_added": 0,
                                     "blank_contaminated": [0, 0], "blank_usable_boards": [0, 0],
                                     "blank_comparison_cells": [0, 0], "digit_comparison_cells": 0,
+                                    "all_blank_eligible_boards": 0, "all_blank_affected_cells": 0,
                                     "losses": {name: {"sum": 0.0, "count": 0} for name in
                                                ("content", "pass1_surface", "pass2_surface", "local_surface", "relation", "metric")}}
                 report = proto_report
@@ -279,6 +280,9 @@ def _run_epoch(
                 report["blank_usable_boards"] = [a + int(b) for a, b in zip(report["blank_usable_boards"], proto.output.blank_prototype_available.sum(0))]
                 report["blank_comparison_cells"] = [a + int(b) for a, b in zip(report["blank_comparison_cells"], proto.output.blank_comparison_available.sum(0))]
                 report["digit_comparison_cells"] += int(proto.output.comparison_available.sum())
+                report["all_blank_eligible_boards"] += int(proto.output.all_blank_eligible.sum())
+                sizes = batch.board_offsets[1:] - batch.board_offsets[:-1]
+                report["all_blank_affected_cells"] += int(sizes.to(proto.output.all_blank_eligible.device)[proto.output.all_blank_eligible].sum())
                 for name, aggregate in report["losses"].items():
                     component = getattr(proto.losses, name)
                     aggregate["sum"] += component.sum.detach().item()
@@ -423,6 +427,7 @@ def _run_epoch(
         loss_sum = None
     boards = metrics.board_metrics()
     if proto_report is not None:
+        proto_report["all_blank_bias"] = model.all_blank_bias.detach().item()
         proto_report["optimization_objective"] = {"sum": prototype_objective_sum, "count": updates,
                                                   "mean": prototype_objective_sum / updates}
         for aggregate in proto_report["losses"].values():

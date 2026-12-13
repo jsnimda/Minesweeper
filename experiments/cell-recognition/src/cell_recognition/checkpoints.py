@@ -98,7 +98,10 @@ def load_model_from_checkpoint(
         raise ValueError("Checkpoint architecture differs from the requested model")
     device = select_device(device)
     model = create_model(spec)
-    model.load_state_dict(checkpoint["model_state"], strict=True)
+    state = checkpoint["model_state"]
+    if spec.architecture == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE and "all_blank_bias" not in state:
+        state = dict(state, all_blank_bias=torch.zeros_like(model.all_blank_bias))
+    model.load_state_dict(state, strict=True)
     model.to(device).eval()
     metadata = {key: checkpoint[key] for key in (
         "checkpoint_version", "kind", "run_id", "architecture", "epoch", "optimizer_updates",

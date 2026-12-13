@@ -199,7 +199,8 @@ def training_forward(
         check_mask = torch.zeros(boards, 3, dtype=torch.bool, device=device)
         output = PrototypeOutput(pass1, content_logits, local, matching, membership, available, pass1,
                                  blank_mask, board_mask, blank_mask, features.new_zeros(n, 2),
-                                 features.new_zeros(boards, 3), check_mask, board_mask)
+                                 features.new_zeros(boards, 3), check_mask, board_mask,
+                                 torch.zeros(boards, dtype=torch.bool, device=device))
     else:
         predicted_blanks = model.construct_blank_prototypes(features, content_logits, matching, available,
                                                               membership, board_offsets, extraction_valid)
@@ -212,9 +213,11 @@ def training_forward(
                                                    reference_override=blank.to(device),
                                                    bypass_consistency=(~source).to(device) if phase.phase == 2 else None)
         final, blank_logits = model.classify_pass2(features, pass1, local, matching, available, blanks)
+        final, eligible = model.apply_all_blank_prior(final, content_logits, board_offsets, extraction_valid,
+                                                      enabled_boards=source if phase.phase == 2 else None)
         output = PrototypeOutput(final, content_logits, local, matching, membership, available, pass1,
                                  blanks.reference_mask, blanks.prototype_available, blanks.comparison_available,
-                                 blank_logits, blanks.consistency_logits, blanks.consistency_available, blanks.rejected)
+                                 blank_logits, blanks.consistency_logits, blanks.consistency_available, blanks.rejected, eligible)
     losses = prototype_loss(model, output, features, surface, content, surface_valid, extraction_valid,
                             board_offsets, weights=weights, supervise_pass2=phase.phase != 1,
                             max_pairs_per_board=max_pairs_per_board, metric_margin=metric_margin, seed=seed)
