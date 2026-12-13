@@ -1,8 +1,10 @@
 """Board-level deduction and exact local or global probability analysis."""
 
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass
 from enum import Enum
 from fractions import Fraction
+from typing import Callable, ContextManager
 
 from .board import Board, Coordinate
 from .components import Component, build_components
@@ -71,14 +73,23 @@ class BoardAnalysis:
 
 
 def analyze_board(board: Board, node_budget: int | None = None,
-                  mode: AnalysisMode | str = AnalysisMode.DEDUCTION) -> BoardAnalysis:
-    """Analyze one board, using independent node budgets for each component/stage.
+                  mode: AnalysisMode | str = AnalysisMode.DEDUCTION, *,
+                  scope: Callable[[str], ContextManager] | None = None) -> BoardAnalysis:
+    """Analyze a board with independent node budgets for each component/stage.
 
-    Probabilities list all originally unresolved cells, with None for unavailable
-    values. Exact local probabilities assume uniformly weighted local models;
-    global probabilities use the total mine count. Completion is distinct from
-    board-wide consistency. Deductions depend on correct input.
+    ``scope`` optionally accepts a name and returns a context manager, such as
+    Recognition Lab's ``trace_scope``. Its nested scopes cover only work that
+    runs; no scopes are opened for individual search nodes. Probabilities list
+    originally unresolved cells, with None for unavailable values. Local models
+    are uniformly weighted; global probabilities use the total mine count.
+    Completion is distinct from consistency. Results depend on correct input.
     """
+    trace = scope if scope is not None else lambda _: nullcontext()
+    with trace('Board analysis'):
+        return _analyze_board(board, node_budget, mode, trace)
+
+
+def _analyze_board(board, node_budget, mode, trace):
     if node_budget is not None and (type(node_budget) is not int or node_budget < 0):
         raise ValueError("node_budget must be a nonnegative integer or None")
     try:
@@ -88,7 +99,7 @@ def analyze_board(board: Board, node_budget: int | None = None,
     method = AnalysisMethod.BASIC
     original_unknown = tuple((r, c) for r, row in enumerate(board.cells)
                              for c, value in enumerate(row) if value == -1)
-    partition = build_components(board)
+    partition = build_components(board, scope=trace)
     stats: list[ComponentStatistics] = []
     counting: list[CountingStatistics] = []
 
@@ -122,15 +133,18 @@ def analyze_board(board: Board, node_budget: int | None = None,
     exhausted = False
     if mode in (AnalysisMode.DEDUCTION, AnalysisMode.AUTO):
         method = AnalysisMethod.DEDUCTION
-        for component in partition.components:
-            result = deduce_component(component, node_budget)
-            stats.append(ComponentStatistics(component.variables, result.status,
-                                             result.nodes, result.search_calls))
-            if result.status == DeductionStatus.CONTRADICTORY:
-                return contradiction((f"contradictory component at {component.variables[0]}",))
-            safe.update(result.safe)
-            mines.update(result.mines)
-        merged = _deduce_with_known(board, safe, mines)
+        with trace('CSP deduction') if partition.components else nullcontext():
+            for index, component in enumerate(partition.components, 1):
+                with trace(f'CSP component {index}'):
+                    result = deduce_component(component, node_budget)
+                stats.append(ComponentStatistics(component.variables, result.status,
+                                                 result.nodes, result.search_calls))
+                if result.status == DeductionStatus.CONTRADICTORY:
+                    return contradiction((f"contradictory component at {component.variables[0]}",))
+                safe.update(result.safe)
+                mines.update(result.mines)
+        with trace('Final propagation'):
+            merged = _deduce_with_known(board, safe, mines)
         if merged.contradictions:
             return contradiction(merged.contradictions)
         safe, mines = set(merged.safe), set(merged.mines)
@@ -145,19 +159,23 @@ def analyze_board(board: Board, node_budget: int | None = None,
     method = (AnalysisMethod.GLOBAL_PROBABILITY if board.total_mines is not None
               else AnalysisMethod.LOCAL_PROBABILITY)
     counts = []
-    for component in partition.components:
-        # Substitute deductions without regrouping or re-running CSP deduction.
-        known = safe | mines
-        remaining = tuple(v for v in component.variables if v not in known)
-        reduced = tuple(Constraint(c.clue, c.cells - known, c.mines - len(c.cells & mines))
-                        for c in component.constraints if c.cells - known)
-        if not remaining:
-            continue
-        result = count_models(Component(remaining, reduced), node_budget)
-        counts.append(result)
-        counting.append(CountingStatistics(remaining, result.status, result.nodes))
-        if result.status == ModelCountStatus.CONTRADICTORY:
-            return contradiction((f"contradictory component at {remaining[0]}",))
+    with ExitStack() as count_scope:
+        for index, component in enumerate(partition.components, 1):
+            # Substitute deductions without regrouping or re-running CSP deduction.
+            known = safe | mines
+            remaining = tuple(v for v in component.variables if v not in known)
+            reduced = tuple(Constraint(c.clue, c.cells - known, c.mines - len(c.cells & mines))
+                            for c in component.constraints if c.cells - known)
+            if not remaining:
+                continue
+            if not counts:
+                count_scope.enter_context(trace('Model counting'))
+            with trace(f'Model counting component {index}'):
+                result = count_models(Component(remaining, reduced), node_budget)
+            counts.append(result)
+            counting.append(CountingStatistics(remaining, result.status, result.nodes))
+            if result.status == ModelCountStatus.CONTRADICTORY:
+                return contradiction((f"contradictory component at {remaining[0]}",))
 
     probabilities: dict[Coordinate, Fraction | None] = {v: None for v in original_unknown}
     probabilities.update((v, Fraction(0)) for v in safe)
@@ -166,8 +184,9 @@ def analyze_board(board: Board, node_budget: int | None = None,
     if board.total_mines is not None:
         confirmed = sum(value == -2 for row in board.cells for value in row)
         remaining_mines = board.total_mines - confirmed - len(mines)
-        result = global_probabilities(counts, (v for v in partition.unconstrained
-                                               if v not in safe and v not in mines), remaining_mines)
+        with trace('Global probability calculation'):
+            result = global_probabilities(counts, (v for v in partition.unconstrained
+                                                   if v not in safe and v not in mines), remaining_mines)
         if result.status == ModelCountStatus.CONTRADICTORY:
             return contradiction(("no globally compatible mine arrangement",))
         if result.probabilities is not None:
@@ -176,12 +195,13 @@ def analyze_board(board: Board, node_budget: int | None = None,
             mines.update(result.mines)
         consistency = Consistency.UNKNOWN if incomplete else Consistency.CONSISTENT
     else:
-        for count in counts:
-            result = local_probabilities(count)
-            if result.probabilities is not None:
-                probabilities.update(result.probabilities)
-                safe.update(result.safe)
-                mines.update(result.mines)
+        with trace('Local probability calculation') if counts else nullcontext():
+            for count in counts:
+                result = local_probabilities(count)
+                if result.probabilities is not None:
+                    probabilities.update(result.probabilities)
+                    safe.update(result.safe)
+                    mines.update(result.mines)
         consistency = Consistency.UNKNOWN if incomplete else Consistency.CONSISTENT
     status = AnalysisStatus.BUDGET_EXHAUSTED if incomplete else AnalysisStatus.COMPLETE
     return finish(safe, mines, status, consistency, probabilities=tuple(sorted(probabilities.items())))

@@ -1,6 +1,8 @@
 """Connected components of local constraints after basic propagation."""
 
+from contextlib import nullcontext
 from dataclasses import dataclass
+from typing import Callable, ContextManager
 
 from .board import Board, Coordinate
 from .constraints import Constraint, build_constraints
@@ -24,17 +26,23 @@ class ComponentResult:
     propagation: DeductionResult
 
 
-def build_components(board: Board) -> ComponentResult:
+def build_components(board: Board, *, scope: Callable[[str], ContextManager] | None = None) -> ComponentResult:
     """Propagate, then partition remaining variables by local constraint connectivity.
 
     The global mine count participates in propagation but is not a graph edge;
     components may therefore still be coupled by that count. On contradiction,
     both partition fields are empty and details are in propagation.contradictions.
     """
-    result = deduce(board)
+    trace = scope if scope is not None else lambda _: nullcontext()
+    with trace('Basic constraint propagation'):
+        result = deduce(board)
     if result.contradictions:
         return ComponentResult((), (), result)
+    with trace('Component decomposition'):
+        return _partition_constraints(board, result)
 
+
+def _partition_constraints(board: Board, result: DeductionResult) -> ComponentResult:
     safe, mines = set(result.safe), set(result.mines)
     reduced = []
     for constraint in build_constraints(board):
