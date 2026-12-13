@@ -40,6 +40,8 @@ from ..viewer.rendering import (RecognitionStyle, current_numeric_labels, draw,
                                 draw_boundary_diagnostics, draw_selection)
 from ..viewer.selection import hit_detection, image_point, selection_region
 from ..viewer.viewport import WHEEL_STEP_FACTOR
+from ..viewer.solver_visualization import (draw_solver_safe_cells, solver_overlay_description,
+                                            visible_solver_result)
 from ..viewer.zoom_selector import ZoomSelector
 from ..viewer.zoom_text import format_percent
 from .icons import icon
@@ -299,6 +301,12 @@ class MainWindow(QMainWindow):
         layers_form.addRow('Cell visualization opacity', self.cell_opacity)
         self.cell_legend = QLabel('Cell visualization off'); self.cell_legend.setWordWrap(True)
         layers_form.addRow('Cell visualization legend', self.cell_legend)
+        self.solver_overlay = QCheckBox('Show solver safe cells')
+        self.solver_overlay.setChecked(True)
+        self.solver_overlay.toggled.connect(self.redraw)
+        layers_form.addRow(self.solver_overlay)
+        self.solver_overlay_legend = QLabel(); self.solver_overlay_legend.setWordWrap(True)
+        layers_form.addRow('Solver overlay', self.solver_overlay_legend)
         self.stroke_mode.currentIndexChanged.connect(self.stroke_mode_changed)
         self.stroke_width.valueChanged.connect(self.redraw)
         self.vector_opacity.valueChanged.connect(self.redraw)
@@ -682,6 +690,13 @@ class MainWindow(QMainWindow):
                                   STATE_LEGEND if cell_mode == 'Predicted states' else
                                   CONFIDENCE_LEGEND if cell_mode == 'Confidence' else 'Cell visualization off'))
         cell_opacity = self.cell_opacity.value() / 100
+        solver_mode = self.content_mode.currentText()
+        solver_result = visible_solver_result(self.solver_controller, self.solver_overlay.isChecked(), solver_mode)
+        carried_geometry = bool(selection.snapshot and selection.snapshot.result.carried_geometry)
+        solver_note = solver_overlay_description(solver_result, carried_geometry=carried_geometry)
+        self.solver_overlay_legend.setText(solver_note)
+        if solver_result is not None:
+            self.content_label.setText(self.content_label.text() + ' · ' + solver_note)
         if self.viewer_content.kind == 'source':
             image = self.session.frame.image if self.session.frame is not None else None
             numeric_labels = current_numeric_labels(selection, image, self.pipeline)
@@ -695,6 +710,7 @@ class MainWindow(QMainWindow):
                         draw_cells(canvas, recognition.board, cell_mode, cell_opacity, magnification, viewport)
                 draw(canvas, result, layers, style, magnification, dpr, numeric_labels, image_size)
                 draw_boundary_diagnostics(canvas, boundary_overlay, style, magnification, dpr)
+                draw_solver_safe_cells(canvas, self.solver_controller, self.solver_overlay.isChecked(), 'Source image')
                 draw_selection(canvas, bounds, magnification, dpr, style.opacity)
                 draw_refresh_cells(canvas, cell_result.board if cell_result else None, refresh_cells,
                                    'Source image', magnification, dpr)
@@ -702,6 +718,7 @@ class MainWindow(QMainWindow):
             self.canvas.set_visualization(visualize)
         elif self.viewer_content.kind == 'board':
             def visualize(canvas, magnification, dpr):
+                draw_solver_safe_cells(canvas, self.solver_controller, self.solver_overlay.isChecked(), 'Recognized board')
                 draw_refresh_cells(canvas, cell_result.board if cell_result else None, refresh_cells,
                                    'Recognized board', magnification, dpr)
                 draw_cell_outline(canvas, selected_bounds(cell_result.board if cell_result else None, cell_selection, 'Recognized board'), magnification, dpr)

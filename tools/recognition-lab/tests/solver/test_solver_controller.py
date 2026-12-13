@@ -181,3 +181,32 @@ def test_recognition_change_invalidates_only_affected_grid(setup):
 
 def test_default_solver_settings():
     assert SolverSettings() == SolverSettings(mode='auto', total_mines=None, node_budget=10_000)
+
+
+def test_overlay_tracks_selected_grid_and_invalidations(setup):
+    from recognition_lab.viewer.solver_visualization import draw_solver_safe_cells
+
+    class Canvas:
+        def __init__(self): self.rects = []
+        def drawRect(self, rect, paint): self.rects.append((rect.left(), rect.top(), rect.right(), rect.bottom()))
+
+    a, b = (setup.selection.snapshot.geometry_id(i) for i in range(2))
+    setup.values[0].board.visible_predictions[0, 0] = VISIBLE_CLASSES.index('revealed_empty')
+    setup.controller.run()
+    result = complete(setup)
+    assert result.analysis.safe
+    canvas = Canvas()
+    draw_solver_safe_cells(canvas, setup.controller, True, 'Source image')
+    assert canvas.rects
+    setup.selection.select(b)
+    canvas = Canvas()
+    draw_solver_safe_cells(canvas, setup.controller, True, 'Source image')
+    assert canvas.rects == []
+    setup.selection.select(a)
+    canvas = Canvas()
+    draw_solver_safe_cells(canvas, setup.controller, True, 'Recognized board')
+    assert canvas.rects
+    setup.selection.clear_cell_result(a)
+    canvas = Canvas()
+    draw_solver_safe_cells(canvas, setup.controller, True, 'Recognized board')
+    assert canvas.rects == []
