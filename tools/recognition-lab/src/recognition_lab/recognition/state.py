@@ -170,6 +170,7 @@ class RecognitionSelection:
         self.selected = None
         # Each grid is either pending, successful, failed (message), or absent.
         self._cells: dict[ResultId, CellRecognition | CellRequest | str] = {}
+        self._cell_versions: dict[ResultId, int] = {}
         self._current_image = None
         self._pipeline = None
         self.cell_notice = None
@@ -372,16 +373,23 @@ class RecognitionSelection:
         self._refresh_owner = self._refresh_anchor = None
         self._refresh_cells.clear()
 
+    def cell_version(self, identity):
+        """Revision of one grid's recognition, including cleared and replaced results."""
+        return self._cell_versions.get(identity, 0)
+
     def clear_cell_result(self, identity):
         if self.snapshot is None or self.snapshot.node(identity) is None or identity.kind != 'geometry':
             return
         self._cells.pop(identity, None)
+        self._cell_versions[identity] = self.cell_version(identity) + 1
         if identity == self.geometry_id():
             self.clear_selected_cell()
             self.clear_refresh_cells()
         self.cell_notice = None
 
     def clear_cells(self):
+        for identity in self._cells:
+            self._cell_versions[identity] = self.cell_version(identity) + 1
         self._cells.clear()
         self.clear_selected_cell()
         self.clear_refresh_cells()
@@ -407,6 +415,7 @@ class RecognitionSelection:
 
     def replace(self, result, *, geometry_update=False, fallback_to_first_grid=False):
         self.clear_cells()
+        self._cell_versions.clear()
         self.clear_dense()
         old = self.snapshot
         if not (geometry_update and old is not None and result is not None

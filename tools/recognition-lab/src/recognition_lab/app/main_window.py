@@ -30,6 +30,7 @@ from ..recognition.pipeline import Pipeline, Settings
 from ..recognition.provenance import stage_summary
 from ..recognition.reporting import completion_summary, grid_validation_messages
 from ..recognition.session import RecognitionSession
+from ..solver_controller import SolverController, SolverSettings
 from ..viewer.cell_visualization import (CONFIDENCE_LEGEND, STATE_LEGEND, draw_cell_outline,
                                          draw_cells, draw_refresh_cells, overlay_available)
 from ..viewer.content import ViewerContent
@@ -98,6 +99,13 @@ class MainWindow(QMainWindow):
             before_replace=lambda: self.canvas.cancel_pointer(),
             snapshot_changed=self.refresh_snapshot, status_changed=self.show_diagnostics)
 
+        self.solver_controller = SolverController(
+            self.session, self.operations, settings=self.solver_settings,
+            capture_in_progress=lambda: self.capture_in_progress,
+            changed=self.refresh_selection,
+            warn=lambda title, message: QMessageBox.warning(self, title, message),
+            log_event=self.log_event)
+
     def _initialize_settings(self):
         settings_dir = PROJECT_ROOT / '.local'
         settings_dir.mkdir(parents=True, exist_ok=True)
@@ -154,6 +162,7 @@ class MainWindow(QMainWindow):
             ('select_cells', 'Select cells', None),
             ('clear_refresh_cells', 'Clear cell selection', self.clear_refresh_selection),
             ('numeric', 'Recognize numeric display', self.recognition_controller.run_numeric),
+            ('analyze_board', 'Analyze board', self.solver_controller.run),
             ('dense', 'Inspect prediction', self.recognition_controller.run_dense_inspection),
             ('overlay', 'Toggle desktop overlay', self.toggle_overlay),
             ('fit', 'Fit to window', self.canvas.fit),
@@ -254,6 +263,7 @@ class MainWindow(QMainWindow):
         self.performance_panel.bind_tabs(self.explorer_tabs, tabs)
         self._build_layers_tab(tabs)
         self._build_settings_tab(tabs)
+        self._build_solver_tab(tabs)
         self.inspector_dock = self.make_dock('Inspector', tabs, Qt.DockWidgetArea.RightDockWidgetArea)
 
     def _build_layers_tab(self, tabs):
@@ -324,6 +334,40 @@ class MainWindow(QMainWindow):
         form.addRow(self.highres); form.addRow(self.hide_panel)
         tabs.addTab(self.scroll_panel(panel), 'Settings')
 
+    def _build_solver_tab(self, tabs):
+        panel = QWidget(); form = QFormLayout(panel)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.solver_mode = QComboBox()
+        for label, value in [('Deduction', 'deduction'), ('Probability', 'probability'), ('Auto', 'auto')]:
+            self.solver_mode.addItem(label, value)
+        self.solver_mode.setCurrentIndex(self.solver_mode.findData('auto'))
+        form.addRow('Mode', self.solver_mode)
+        self.solver_manual_mines = QCheckBox('Manual total mine count')
+        self.solver_mines = QSpinBox(); self.solver_mines.setRange(0, 1_000_000)
+        self.solver_mines.setEnabled(False)
+        form.addRow(self.solver_manual_mines); form.addRow('Total mines', self.solver_mines)
+        self.solver_budget = QSpinBox(); self.solver_budget.setRange(0, 1_000_000_000)
+        self.solver_budget.setValue(10_000)
+        self.solver_budget.setToolTip('Maximum search nodes for each component and solver stage.')
+        form.addRow('Nodes per component', self.solver_budget)
+        button = QToolButton(); button.setDefaultAction(self.actions['analyze_board'])
+        form.addRow(button)
+        self.solver_status = QLabel('No current solver analysis for the selected grid.')
+        self.solver_status.setWordWrap(True)
+        self.solver_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        form.addRow('Analysis', self.solver_status)
+        self.solver_manual_mines.toggled.connect(self.solver_mines.setEnabled)
+        self.solver_manual_mines.toggled.connect(self.solver_controller.settings_changed)
+        self.solver_mines.valueChanged.connect(self.solver_controller.settings_changed)
+        self.solver_mode.currentIndexChanged.connect(self.solver_controller.settings_changed)
+        self.solver_budget.valueChanged.connect(self.solver_controller.settings_changed)
+        tabs.addTab(self.scroll_panel(panel), 'Solver')
+
+    def solver_settings(self):
+        return SolverSettings(self.solver_mode.currentData(),
+                              self.solver_mines.value() if self.solver_manual_mines.isChecked() else None,
+                              self.solver_budget.value())
+
     def _build_diagnostics_dock(self):
         self.diagnostics_panel = DiagnosticsPanel(self.session_log)
         self.performance_panel.bind_timeline(self.diagnostics_panel.timeline)
@@ -340,7 +384,7 @@ class MainWindow(QMainWindow):
         view_menu.addSeparator()
         for dock in (self.explorer_dock, self.inspector_dock, self.diagnostics_dock): view_menu.addAction(dock.toggleViewAction())
         recognition_menu = menu_bar.addMenu('Recognition')
-        for key in ('yolo', 'geometry', 'all', 'cells', 'incremental_cells', 'numeric'):
+        for key in ('yolo', 'geometry', 'all', 'cells', 'incremental_cells', 'numeric', 'analyze_board'):
             recognition_menu.addAction(self.actions[key])
         recognition_menu.addSeparator()
         for key in ('select_cells', 'clear_refresh_cells'):
@@ -527,6 +571,7 @@ class MainWindow(QMainWindow):
                         'select_cells': 'Click a cell to toggle selection or Shift-click to add a rectangle',
                         'clear_refresh_cells': 'Clear the current grid’s cell selection',
                         'numeric': 'Recognize the selected numeric display',
+                        'analyze_board': 'Analyze the selected grid using its cell predictions',
                         'dense': 'Re-infer nine dense channels for the selected observation',
                         'fit': 'Fit the image to the workspace',
                         'actual': 'View the image at actual size', 'focus': 'Show or hide the workspace panels',
@@ -574,6 +619,8 @@ class MainWindow(QMainWindow):
         for key, missing in prerequisites.items():
             self.actions[key].setEnabled(not missing and (key != 'dense' or image))
         selection = self.session.selection
+        prerequisites['analyze_board'] = self.solver_controller.prerequisites()
+        self.actions['analyze_board'].setEnabled(not prerequisites['analyze_board'])
         self.actions['select_cells'].setEnabled(idle and selection.cell_result is not None)
         self.actions['clear_refresh_cells'].setEnabled(idle and bool(selection.refresh_cells))
         self.update_command_tips(prerequisites)
@@ -817,6 +864,8 @@ class MainWindow(QMainWindow):
 
     @Slot(object, str, str)
     def operation_failed(self, operation, error, details):
+        if getattr(self, 'solver_controller', None) is not None and self.solver_controller.handle_failure(operation, error, details):
+            return
         if self.recognition_controller.handle_failure(operation, error, details):
             return
         label = operation.label
@@ -828,6 +877,7 @@ class MainWindow(QMainWindow):
     @Slot()
     def operation_finished(self):
         self.recognition_controller.operation_finished()
+        self.solver_controller.operation_finished()
         self.model_controls.set_enabled(True)
         self.update_action_states()
         preparation_summary = self.lifecycle_controller.consume_preparation_summary()
@@ -887,6 +937,7 @@ class MainWindow(QMainWindow):
         self.diagnostics_panel.set_context(selection.snapshot, selection.selected)
         self.inspector_controller.refresh()
         self.model_controls.cell_status.setText(selection.cell_status)
+        self.solver_status.setText(self.solver_controller.status)
         frame, result = self.session.frame, self.session.result
         model_ids = (*self.pipeline.model_ids(), self.pipeline.numeric_id)
         cells = tuple(value for _, value in selection.cell_results())

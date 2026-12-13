@@ -1,0 +1,146 @@
+"""Per-grid solver analysis lifecycle, independent of widgets and threads."""
+from dataclasses import dataclass
+from time import perf_counter
+
+from minesweeper.solver.analysis import AnalysisMode, BoardAnalysis, analyze_board
+
+from .solver_adapter import board_from_recognition
+
+
+@dataclass(frozen=True)
+class SolverSettings:
+    mode: AnalysisMode = AnalysisMode.AUTO
+    total_mines: int | None = None
+    node_budget: int | None = 10_000
+
+
+@dataclass(frozen=True, eq=False)
+class SolverRequest:
+    identity: object
+    recognition: object
+    generation: int
+    revision: int
+    cell_version: int
+    settings: SolverSettings
+
+
+@dataclass(frozen=True)
+class SolverResult:
+    request: SolverRequest
+    analysis: BoardAnalysis
+    duration_ms: float
+
+
+def describe_analysis(result: SolverResult) -> str:
+    analysis = result.analysis
+    consistency = {'consistent': 'proven consistent', 'unknown': 'consistency unknown',
+                   'contradictory': 'contradiction proven'}[analysis.consistency.value]
+    completion = {'complete': 'complete', 'budget_exhausted': 'budget exhausted',
+                  'contradictory': 'contradictory'}[analysis.status.value]
+    return (f'{len(analysis.safe)} safe · {len(analysis.mines)} mines · '
+            f'{len(analysis.unresolved)} unresolved\n'
+            f'Method: {analysis.method.value.replace("_", " ")} · {completion} · {consistency}\n'
+            f'{result.duration_ms:.1f} ms · {analysis.nodes} nodes · {analysis.search_calls} searches')
+
+
+class SolverController:
+    """Dispatch analysis through the shared worker and guard every publication."""
+    def __init__(self, session, operations, *, settings, capture_in_progress, changed, warn, log_event):
+        self.session = session
+        self.operations = operations
+        self.settings = settings
+        self.capture_in_progress = capture_in_progress
+        self.changed = changed
+        self.warn = warn
+        self.log_event = log_event
+        self.revision = 0
+        self._results = {}
+        self._request = None
+
+    def settings_changed(self):
+        self.revision += 1
+        self._results.clear()
+        self.changed()
+
+    def _current(self, request):
+        return (request is not None and self.session.generation == request.generation
+                and self.revision == request.revision and self.settings() == request.settings
+                and self.session.selection.cell_version(request.identity) == request.cell_version
+                and self.session.selection.cell_result_for(request.identity) is request.recognition)
+
+    def result_for(self, identity):
+        value = self._results.get(identity)
+        if value is not None and self._current(value.request):
+            return value
+        self._results.pop(identity, None)
+        return None
+
+    @property
+    def current_result(self):
+        return self.result_for(self.session.selection.geometry_id())
+
+    @property
+    def status(self):
+        for identity in tuple(self._results):
+            self.result_for(identity)
+        value = self.current_result
+        if value is not None:
+            return describe_analysis(value)
+        if self._request is not None and self._current(self._request) and (
+                self.session.selection.geometry_id() == self._request.identity):
+            return 'Analyzing board…'
+        return 'No current solver analysis for the selected grid.'
+
+    def prerequisites(self):
+        if self.operations.active or self.capture_in_progress():
+            return ['the current operation to finish']
+        recognition = self.session.selection.cell_result
+        if recognition is None:
+            return ['a selected grid with current cell recognition']
+        valid = recognition.board.extraction_valid
+        if not valid.size or not valid.all():
+            return ['valid extraction for every cell']
+        return []
+
+    def run(self):
+        errors = self.prerequisites()
+        if errors:
+            self.warn('Analyze board', 'Requires: ' + ', '.join(errors))
+            return
+        selection = self.session.selection
+        request = SolverRequest(selection.geometry_id(), selection.cell_result,
+                                self.session.generation, self.revision,
+                                selection.cell_version(selection.geometry_id()), self.settings())
+        self._request = request
+        self._results.pop(request.identity, None)
+        self.changed()
+
+        def action():
+            start = perf_counter()
+            board = board_from_recognition(request.recognition.board, request.settings.total_mines)
+            analysis = analyze_board(board, node_budget=request.settings.node_budget, mode=request.settings.mode)
+            return SolverResult(request, analysis, (perf_counter() - start) * 1000)
+
+        def completed(value):
+            if value.request is not request or not self._current(request):
+                self.log_event('info', 'solver analysis', 'Obsolete completion ignored', self.operations.current_job)
+                return
+            self._results[request.identity] = value
+            self.changed()
+
+        self.operations.start_worker(action, completed, operation='solver analysis')
+
+    def handle_failure(self, operation, error, details):
+        if operation.label != 'solver analysis':
+            return False
+        if not self._current(self._request):
+            self.log_event('warning', operation.label, f'Obsolete failure ignored: {details}', operation.job)
+            return True
+        self._request = None
+        self.changed()
+        self.log_event('error', operation.label, details, operation.job)
+        self.warn('Solver analysis failed', error)
+        return True
+
+    def operation_finished(self):
+        self._request = None

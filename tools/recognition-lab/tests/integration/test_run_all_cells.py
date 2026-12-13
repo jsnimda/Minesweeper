@@ -211,6 +211,7 @@ def test_run_all_action_enabled_without_cell_model():
     from recognition_lab.models.lifecycle_controller import ModelLifecycleController
     window.lifecycle_controller = SimpleNamespace(update_action_availability=lambda idle: ModelLifecycleController.update_action_availability(SimpleNamespace(actions=actions, pipeline=pipeline, configuration_controller=window.configuration_controller), idle))
     window.recognition_controller = recognition_controller(window.session, pipeline, window.operations)
+    window.solver_controller = SimpleNamespace(prerequisites=lambda: ['current cell recognition'])
     MainWindow.update_action_states(window)
     assert actions['all'].enabled and not actions['cells'].enabled
     assert not actions['dense'].enabled
