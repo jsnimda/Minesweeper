@@ -23,7 +23,8 @@ from .decoding import decode_visible
 from .extraction import _Selection, _edges, extract_cells
 from .labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES
 from .models.architecture import (BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
-                                  INDEPENDENT_ARCHITECTURE)
+                                  INDEPENDENT_ARCHITECTURE, ADAPTIVE_SURFACE_PROTO_ARCHITECTURE)
+from .models.dual_head import DualHeadOutput
 from .torch_extraction import extract_cells_torch
 from .rejection import RecognitionDecision, RejectionPolicy, decide_recognition
 from .encoder_batch import resolve_batch_policy
@@ -113,6 +114,8 @@ def _decode_predictions(output, architecture):
         return dict(visible_predictions=probabilities.argmax(dim=-1), visible_probabilities=probabilities,
                     visible_logits=output, surface_probabilities=None, content_probabilities=None,
                     invalid_mass=None)
+    if architecture == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE:
+        output = DualHeadOutput(output.surface_logits, output.content_logits)
     surface, content = output
     decoded = decode_visible(output)
     return dict(visible_predictions=decoded.visible_predictions,

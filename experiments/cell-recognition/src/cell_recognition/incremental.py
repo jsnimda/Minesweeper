@@ -9,7 +9,8 @@ from torch import Tensor
 from .checkpoints import LoadedModel
 from .encoder_batch import EncoderBatchPolicy, encode_batch
 from .models.architecture import (BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
-                                  INDEPENDENT_ARCHITECTURE)
+                                  INDEPENDENT_ARCHITECTURE, ADAPTIVE_SURFACE_FILM_ARCHITECTURE,
+                                  ADAPTIVE_SURFACE_PROTO_ARCHITECTURE)
 from .models.dual_head import DualHeadOutput
 
 
@@ -134,6 +135,8 @@ class IncrementalBoardSession:
     """
 
     def __init__(self, loaded: LoadedModel):
+        if loaded.spec.architecture == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE:
+            raise NotImplementedError("ProtoNet incremental inference is not supported")
         self._loaded = loaded
         self._cache: _Cache | None = None
         self._lock = Lock()
@@ -198,7 +201,7 @@ class IncrementalBoardSession:
         content = None
         context_slots = surface_slots = content_slots = visible_slots = 0
         architecture = spec.architecture
-        if spec.is_adaptive:
+        if architecture == ADAPTIVE_SURFACE_FILM_ARCHITECTURE:
             offsets = torch.tensor([0, count], dtype=torch.int64, device=device)
             with trace('Aggregate board context', device=device):
                 context = model.aggregate_context(embeddings, offsets, valid.reshape(-1))

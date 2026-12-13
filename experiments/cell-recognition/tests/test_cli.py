@@ -26,7 +26,7 @@ def test_training_defaults(preset, epochs, patience, model):
     assert (config.epochs, config.cosine_t_max, config.patience, config.cell_budget) == (epochs, epochs, patience, 2048)
     assert config.selection_metric == 'validation_visible_accuracy'
     assert config.scheduler == 'cosine' and config.device == 'auto'
-    assert config.extraction_method == ('hybrid' if model == cli.DEFAULT_MODEL else 'fractional')
+    assert config.extraction_method == ('hybrid' if config.model_spec.is_adaptive else 'fractional')
     assert Path(config.run_dir) == cli.RUNS_DIR / f'{preset}_{model}_cosine'
     assert Path(config.dataset_root) == cli.DATASETS_DIR / preset
 

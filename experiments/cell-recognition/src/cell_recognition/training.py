@@ -21,6 +21,7 @@ from .losses import dual_head_cross_entropy
 from .models.dual_head import DualHeadOutput
 from .models.board_context import BoardContextNet
 from .models.adaptive_surface_film import AdaptiveSurfaceFiLMNet
+from .models.adaptive_surface_proto import AdaptiveSurfaceProtoNet
 from .evaluation_performance import EvaluationTimings
 from .metrics import BoardMetrics, BoardResult, ClassificationMetrics, VisibleMetricsAccumulator
 
@@ -159,6 +160,9 @@ class DetailedPredictions:
 def _forward_batch(model: nn.Module, batch: PackedBoardBatch, device: torch.device) -> Tensor | DualHeadOutput:
     """Use complete packed boards for context models; pass no supervision to the model."""
     images = batch.images.to(device)
+    if isinstance(model, AdaptiveSurfaceProtoNet):
+        output = model(images, batch.board_offsets, batch.extraction_valid)
+        return DualHeadOutput(output.surface_logits, output.content_logits)
     if isinstance(model, (BoardContextNet, AdaptiveSurfaceFiLMNet)):
         return model(images, batch.board_offsets, batch.extraction_valid)
     return model(images)
@@ -204,6 +208,8 @@ def _run_epoch(
     timings: EvaluationTimings | None = None,
 ) -> EpochMetrics:
     training = optimizer is not None
+    if training and isinstance(model, AdaptiveSurfaceProtoNet):
+        raise NotImplementedError("ProtoNet main-loop training is not supported; use the curriculum helper")
     mode = "training" if training else "evaluation"
     model.train(training)
     metrics = VisibleMetricsAccumulator(record_boards=not training)

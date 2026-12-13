@@ -26,6 +26,7 @@ from .dataset import BoardDataset
 from .dataset.schema import label_contract
 from .metrics import BoardMetrics
 from .models import create_model
+from .models.architecture import ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
 from .training import EpochMetrics, iter_fit_epochs, make_optimizer, seed_training, select_device
 
 
@@ -278,6 +279,8 @@ def run_experiment(
     progress: Callable[[str], None] | None = print,
 ) -> RunResult:
     """Train up to the epoch limit; an already early-stopped run remains stopped."""
+    if config.architecture == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE:
+        raise NotImplementedError("ProtoNet main-loop training is not supported; use the curriculum helper")
     if progress is not None:
         progress(f"Initializing {'resume' if resume else 'fresh training'}: "
                  f"{config.architecture}, target {config.epochs} epochs, "

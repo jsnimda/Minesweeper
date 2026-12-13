@@ -6,12 +6,14 @@ from .independent import IndependentCellCNN
 from .dual_head import DualHeadCellCNN
 from .board_context import BoardContextNet
 from .adaptive_surface_film import AdaptiveSurfaceFiLMNet
+from .adaptive_surface_proto import AdaptiveSurfaceProtoNet
 from .adaptive_encoder import AdaptiveCellEncoder
 
 INDEPENDENT_ARCHITECTURE = "independent-cell-cnn-v1"
 DUAL_HEAD_ARCHITECTURE = "dual-head-cell-cnn-v1"
 BOARD_CONTEXT_ARCHITECTURE = "board-context-net-v1"
 ADAPTIVE_SURFACE_FILM_ARCHITECTURE = "adaptive-surface-film-net-v1"
+ADAPTIVE_SURFACE_PROTO_ARCHITECTURE = "adaptive-surface-proto-net-v1"
 VISIBLE_TAXONOMY = "canonical-visible-v2"
 
 
@@ -26,7 +28,8 @@ class ModelSpec:
 
     def __post_init__(self) -> None:
         if self.architecture not in (INDEPENDENT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
-                                     BOARD_CONTEXT_ARCHITECTURE, ADAPTIVE_SURFACE_FILM_ARCHITECTURE):
+                                     BOARD_CONTEXT_ARCHITECTURE, ADAPTIVE_SURFACE_FILM_ARCHITECTURE,
+                                     ADAPTIVE_SURFACE_PROTO_ARCHITECTURE):
             raise ValueError(f"Unknown cell-recognition architecture: {self.architecture!r}")
         adaptive = self.is_adaptive
         defaults = (None, None, AdaptiveCellEncoder.embedding_dim) if adaptive else (32, 32, 64)
@@ -46,14 +49,16 @@ class ModelSpec:
 
     @property
     def is_adaptive(self) -> bool:
-        return self.architecture == ADAPTIVE_SURFACE_FILM_ARCHITECTURE
+        return self.architecture in (ADAPTIVE_SURFACE_FILM_ARCHITECTURE, ADAPTIVE_SURFACE_PROTO_ARCHITECTURE)
 
 
-def create_model(spec: ModelSpec) -> IndependentCellCNN | DualHeadCellCNN | BoardContextNet | AdaptiveSurfaceFiLMNet:
+def create_model(spec: ModelSpec) -> IndependentCellCNN | DualHeadCellCNN | BoardContextNet | AdaptiveSurfaceFiLMNet | AdaptiveSurfaceProtoNet:
     """Construct the registered architecture from validated settings."""
     if not isinstance(spec, ModelSpec):
         raise TypeError("Expected a validated ModelSpec")
-    if spec.is_adaptive:
+    if spec.architecture == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE:
+        return AdaptiveSurfaceProtoNet()
+    if spec.architecture == ADAPTIVE_SURFACE_FILM_ARCHITECTURE:
         return AdaptiveSurfaceFiLMNet()
     if spec.architecture == BOARD_CONTEXT_ARCHITECTURE:
         return BoardContextNet()

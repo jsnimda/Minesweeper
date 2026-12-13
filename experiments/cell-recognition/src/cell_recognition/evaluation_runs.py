@@ -22,7 +22,7 @@ from .dataset import BoardDataset, validate_dataset
 from .evaluation_performance import EvaluationTimings
 from .evaluation_predictions import PredictionCollector, load_predictions, validate_predictions, order_predictions
 from .experiment import _epoch_summary
-from .models.architecture import (ADAPTIVE_SURFACE_FILM_ARCHITECTURE, BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
+from .models.architecture import (ADAPTIVE_SURFACE_FILM_ARCHITECTURE, ADAPTIVE_SURFACE_PROTO_ARCHITECTURE, BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
                                   INDEPENDENT_ARCHITECTURE)
 from .training import evaluate_epoch, select_device
 
@@ -32,6 +32,7 @@ ARCHITECTURES = {
     "dual_head": DUAL_HEAD_ARCHITECTURE,
     "board_context": BOARD_CONTEXT_ARCHITECTURE,
     "adaptive_surface_film": ADAPTIVE_SURFACE_FILM_ARCHITECTURE,
+    "adaptive_surface_proto": ADAPTIVE_SURFACE_PROTO_ARCHITECTURE,
 }
 
 
@@ -87,7 +88,7 @@ def _implementation():
              "data/board.py", "dataset/loader.py", "dataset/validation.py", "dataset/schema.py",
              "models/architecture.py", "models/encoder.py", "models/independent.py",
              "models/dual_head.py", "models/board_context.py", "models/adaptive_encoder.py",
-             "models/adaptive_surface_film.py")
+             "models/adaptive_surface_film.py", "models/adaptive_surface_proto.py")
     return {name: _hash(root / name) for name in files}
 
 
@@ -184,7 +185,7 @@ def evaluate_run(run_dir, dataset_root, evaluations_dir, evaluation_name, *, mod
                  limit=None, seed=42, cell_budget=None, workers=None):
     """Evaluate or load a named evaluation without accessing the training dataset.
 
-    ``model`` is independent, dual_head, board_context, or adaptive_surface_film; ``checkpoint`` is
+    ``model`` is independent, dual_head, board_context, adaptive_surface_film, or adaptive_surface_proto; ``checkpoint`` is
     best or last. Limits count whole boards per split. Existing destinations
     are reused only if every identity, artifact and completion marker matches.
     """
