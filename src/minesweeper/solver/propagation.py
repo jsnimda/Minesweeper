@@ -25,12 +25,18 @@ def deduce(board: Board) -> DeductionResult:
     On contradiction, no actionable deductions are returned and unresolved
     contains every originally unresolved cell. This is not a satisfiability test.
     """
+    return _deduce_with_known(board, set(), set())
+
+
+def _deduce_with_known(board: Board, known_safe: set[Coordinate],
+                       known_mines: set[Coordinate]) -> DeductionResult:
+    """Propagate with previously proven values for originally unresolved cells."""
     constraints = build_constraints(board)
     unknown = {(r, c) for r, row in enumerate(board.cells)
                for c, value in enumerate(row) if value == -1}
     confirmed = sum(value == -2 for row in board.cells for value in row)
-    safe: set[Coordinate] = set()
-    mines: set[Coordinate] = set()
+    safe = set(known_safe)
+    mines = set(known_mines)
     while True:
         next_safe: set[Coordinate] = set()
         next_mines: set[Coordinate] = set()
