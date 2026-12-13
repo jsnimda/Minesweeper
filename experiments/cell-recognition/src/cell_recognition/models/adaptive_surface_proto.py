@@ -90,7 +90,8 @@ class AdaptiveSurfaceProtoNet(nn.Module):
         return self.surface_projection(embeddings)
 
     def construct_prototypes(self, surface_features: Tensor, content_logits: Tensor,
-                             board_offsets: Tensor, extraction_valid: Tensor) -> tuple[Tensor, Tensor, Tensor]:
+                             board_offsets: Tensor, extraction_valid: Tensor, *,
+                             reference_override: Tensor | None = None) -> tuple[Tensor, Tensor, Tensor]:
         """Return per-target leave-one-out means, reference membership and availability."""
         if surface_features.ndim != 2 or surface_features.shape[1] != 64 or not surface_features.is_floating_point():
             raise ValueError("Expected floating-point surface features with shape (N, 64)")
@@ -101,12 +102,23 @@ class AdaptiveSurfaceProtoNet(nn.Module):
         normalized = _normalize_surface(surface_features)
         confidence = content_logits.softmax(dim=1)[:, 1:9].sum(dim=1).to(surface_features.device)
         valid = extraction_valid.to(surface_features.device)
+        if reference_override is not None:
+            if not self.training:
+                raise ValueError("Reference overrides are only available in training mode")
+            if reference_override.shape != (n,) or reference_override.dtype != torch.bool:
+                raise ValueError("Expected boolean digit reference override with shape (N,)")
+            reference_override = reference_override.to(surface_features.device)
+            if (reference_override & ~valid).any().item():
+                raise ValueError("Reference overrides must be extraction-valid")
         prototypes, memberships, availability = [], [], []
         for start, end in zip(offsets, offsets[1:]):
             scores = confidence[start:end]
-            eligible = valid[start:end] & (scores >= self.reference_threshold)
+            eligible = (valid[start:end] & (scores >= self.reference_threshold)
+                        if reference_override is None else reference_override[start:end])
             indices = eligible.nonzero(as_tuple=True)[0]
             if indices.numel() > self.max_references:
+                if reference_override is not None:
+                    raise ValueError("Digit reference override exceeds per-board cap")
                 indices = indices[scores[indices].topk(self.max_references).indices]
             member = torch.zeros(end - start, dtype=torch.bool, device=surface_features.device)
             member[indices] = True
@@ -135,14 +147,24 @@ class AdaptiveSurfaceProtoNet(nn.Module):
     def construct_blank_prototypes(self, surface_features: Tensor, content_logits: Tensor,
                                    digit_matching_logits: Tensor, digit_available: Tensor,
                                    digit_reference_mask: Tensor, board_offsets: Tensor,
-                                   extraction_valid: Tensor) -> BlankPrototypes:
+                                   extraction_valid: Tensor, *,
+                                   reference_override: Tensor | None = None,
+                                   bypass_consistency: Tensor | None = None) -> BlankPrototypes:
         """Select blank references and check full-board means before leave-one-out.
 
         Selection ranks the joint confidence of none content and the respective
         same/different digit match. Membership records selected candidates even
         when consistency subsequently rejects their board's prototype.
+        A training-only per-board bypass retains rejection diagnostics while
+        allowing rejected, nonempty groups to participate in comparisons.
         """
         offsets = _validate_grouping(surface_features, board_offsets, extraction_valid)
+        if bypass_consistency is not None:
+            if not self.training:
+                raise ValueError("Consistency bypass is only available in training mode")
+            if bypass_consistency.shape != (len(offsets) - 1,) or bypass_consistency.dtype != torch.bool:
+                raise ValueError("Expected boolean consistency bypass with shape (number of boards,)")
+            bypass_consistency = bypass_consistency.to(surface_features.device)
         n = surface_features.shape[0]
         if (surface_features.shape != (n, 64) or content_logits.shape != (n, 15)
                 or digit_matching_logits.shape != (n,) or digit_available.shape != (n,)
@@ -153,19 +175,31 @@ class AdaptiveSurfaceProtoNet(nn.Module):
         none = content_logits.softmax(dim=1)[:, 0].to(surface_features.device)
         probability = digit_matching_logits.sigmoid().to(surface_features.device)
         valid = extraction_valid.to(surface_features.device) & digit_available.to(surface_features.device)
+        if reference_override is not None:
+            if not self.training:
+                raise ValueError("Reference overrides are only available in training mode")
+            if reference_override.shape != (n, 2) or reference_override.dtype != torch.bool:
+                raise ValueError("Expected boolean blank reference override with shape (N, 2)")
+            reference_override = reference_override.to(surface_features.device)
+            if (reference_override & ~extraction_valid.to(surface_features.device)[:, None]).any().item():
+                raise ValueError("Reference overrides must be extraction-valid")
         digit_reference_mask = digit_reference_mask.to(surface_features.device)
         means, members, usable, available, checks, checked, rejected = [], [], [], [], [], [], []
-        for start, end in zip(offsets, offsets[1:]):
+        for board_index, (start, end) in enumerate(zip(offsets, offsets[1:])):
             board = normalized[start:end]
             p = probability[start:end]
             base = valid[start:end] & (none[start:end] >= self.reference_threshold)
             eligible = (base & (p <= 1 - self.reference_threshold),
                         base & (p >= self.reference_threshold))
+            if reference_override is not None:
+                eligible = (reference_override[start:end, 0], reference_override[start:end, 1])
             scores = (none[start:end] * (1 - p), none[start:end] * p)
             board_members, totals, counts, full_means = [], [], [], []
             for mask, score in zip(eligible, scores):
                 indices = mask.nonzero(as_tuple=True)[0]
                 if indices.numel() > self.max_references:
+                    if reference_override is not None:
+                        raise ValueError("Blank reference override exceeds per-board cap")
                     indices = indices[score[indices].topk(self.max_references).indices]
                 member = torch.zeros(end - start, dtype=torch.bool, device=board.device)
                 member[indices] = True
@@ -192,6 +226,8 @@ class AdaptiveSurfaceProtoNet(nn.Module):
                                                       check_prob[2] > 1 - self.reference_threshold))
             board_rejected = torch.stack((failures[0] | failures[2], failures[1] | failures[2]))
             board_usable = torch.tensor([count > 0 for count in counts], device=board.device) & ~board_rejected
+            if bypass_consistency is not None:
+                board_usable = torch.tensor([count > 0 for count in counts], device=board.device) & (bypass_consistency[board_index] | ~board_rejected)
             board_means, board_available = [], []
             for group in range(2):
                 member = board_members[group]
