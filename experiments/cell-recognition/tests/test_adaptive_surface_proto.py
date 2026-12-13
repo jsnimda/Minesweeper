@@ -91,7 +91,7 @@ def test_independent_content_and_finite_gradients():
     surface, _, _ = model.classify_surface(features, proto, available)
     (surface.square().sum() + content.square().sum()).backward()
     assert torch.isfinite(embeddings.grad).all()
-    assert all(p.grad is not None and torch.isfinite(p.grad).all() for name, p in model.named_parameters() if not name.startswith('encoder.'))
+    assert all(p.grad is not None and torch.isfinite(p.grad).all() for name, p in model.named_parameters() if not name.startswith(('encoder.', 'fusion.')))
 
 
 def test_reference_gradient_reaches_other_selected_embedding():
@@ -138,3 +138,160 @@ def test_surface_normalization_preserves_ordinary_float32_behavior():
     expected_grad, = torch.autograd.grad(expected.sum(), features, retain_graph=True)
     actual_grad, = torch.autograd.grad(actual.sum(), features)
     torch.testing.assert_close(actual_grad, expected_grad, rtol=0, atol=0)
+
+
+def controlled_proto(dtype=torch.float32):
+    model = AdaptiveSurfaceProtoNet().to(dtype=dtype)
+    with torch.no_grad():
+        for p in model.relation.parameters():
+            p.zero_()
+        model.relation[0].weight[0, 0] = 1
+        model.relation[2].weight[0, 0] = -16
+        model.relation[2].bias.fill_(8)
+    return model
+
+
+def blank_inputs(dtype=torch.float32):
+    # Digit, two revealed blanks, two unrevealed blanks, ambiguous blank,
+    # invalid blank, symbol, and a blank without a digit comparison.
+    features = torch.zeros(9, 64, dtype=dtype)
+    features[:, 0] = 1
+    features[3:5, 0] = 0
+    features[3:5, 1] = 1
+    content = logits([1, 0, 0, 0, 0, 0, 0, 9, 0]).to(dtype)
+    matching = torch.tensor([8, 8, 8, -8, -8, 0, 8, 8, 8], dtype=dtype)
+    comparison = torch.tensor([False, True, True, True, True, True, True, True, False])
+    digit_member = torch.tensor([True] + [False] * 8)
+    valid = torch.tensor([True, True, True, True, True, True, False, True, True])
+    return features, content, matching, comparison, digit_member, torch.tensor([0, 9]), valid
+
+
+def test_blank_selection_consistency_and_leave_one_out():
+    model = controlled_proto()
+    args = blank_inputs()
+    blanks = model.construct_blank_prototypes(*args)
+    assert blanks.reference_mask.tolist() == [[False, False], [False, True], [False, True],
+                                               [True, False], [True, False], [False, False],
+                                               [False, False], [False, False], [False, False]]
+    assert blanks.prototype_available.tolist() == [[True, True]]
+    assert blanks.consistency_available.tolist() == [[True, True, True]]
+    assert blanks.rejected.tolist() == [[False, False]]
+    torch.testing.assert_close(blanks.target_means[1, 1], args[0][2])
+    torch.testing.assert_close(blanks.target_means[3, 0], args[0][4])
+    assert blanks.comparison_available.all()
+
+
+def test_consistency_rejects_individual_and_mutual_failures():
+    model = controlled_proto()
+    args = list(blank_inputs())
+    # Make the revealed mean disagree with the digit, while it agrees with the
+    # unrevealed mean: its individual failure and mutual failure reject both.
+    args[0][1:3] = args[0][3]
+    blanks = model.construct_blank_prototypes(*args)
+    assert blanks.rejected.tolist() == [[True, True]]
+    assert not blanks.prototype_available.any()
+    assert not blanks.comparison_available.any()
+    # With no unrevealed group, only the revealed prototype is rejected.
+    args[3][3:5] = False
+    blanks = model.construct_blank_prototypes(*args)
+    assert blanks.rejected.tolist() == [[False, True]]
+    assert blanks.consistency_available.tolist() == [[False, True, False]]
+
+
+def test_blank_cap_and_singleton_exact_fallback():
+    model = controlled_proto()
+    n = 36
+    features = torch.zeros(n, 64)
+    features[:, 0] = 1
+    content = logits([1] + [0] * (n - 1))
+    matching = torch.linspace(4, 9, n)
+    comparison = torch.ones(n, dtype=torch.bool)
+    digit = torch.zeros(n, dtype=torch.bool)
+    digit[0] = True
+    blanks = model.construct_blank_prototypes(features, content, matching, comparison, digit,
+                                               torch.tensor([0, n]), torch.ones(n, dtype=torch.bool))
+    assert blanks.reference_mask[:, 1].sum() == 32
+    assert blanks.reference_mask[matching.topk(32).indices].sum() == 32
+    # Singleton cannot compare to itself; force a nonzero correction to verify
+    # fallback is exact even after fusion learns.
+    args = list(blank_inputs())
+    args[3][2:5] = False
+    blanks = model.construct_blank_prototypes(*args)
+    with torch.no_grad():
+        model.fusion[-1].bias.fill_(5)
+    pass1 = torch.randn(9, 2)
+    result, blank_logits = model.classify_pass2(args[0], pass1, pass1, args[2], args[3], blanks)
+    assert not blanks.comparison_available[1].any()
+    assert torch.equal(result[1], pass1[1])
+    assert torch.equal(blank_logits[1], torch.zeros(2))
+    assert result[0, 1] == pass1[0, 1] + 5
+
+
+def test_pass2_board_isolation_and_content_independence():
+    model = controlled_proto()
+    args = blank_inputs()
+    features = torch.cat((args[0], args[0]))
+    content = torch.cat((args[1], args[1]))
+    valid = torch.cat((args[-1], args[-1]))
+    offsets = torch.tensor([0, 9, 18])
+    with torch.no_grad():
+        model.fusion[-1].bias.fill_(2)
+    first = model.classify_features(features, content, offsets, valid)
+    changed = features.clone()
+    changed[9:] = 0
+    second = model.classify_features(changed, content, offsets, valid)
+    torch.testing.assert_close(first.surface_logits[:9], second.surface_logits[:9])
+    torch.testing.assert_close(first.content_logits, second.content_logits)
+    torch.testing.assert_close(first.pass1_surface_logits[:9], second.pass1_surface_logits[:9])
+
+
+@pytest.mark.parametrize('dtype', [torch.float32, torch.float16, torch.bfloat16])
+def test_pass2_finite_gradients_for_small_features(dtype):
+    model = controlled_proto(dtype)
+    args = list(blank_inputs(dtype))
+    args[0] = args[0].clone().requires_grad_()
+    # Use nonzero fusion weights so surface loss reaches blank comparisons.
+    with torch.no_grad():
+        model.fusion[0].weight.fill_(0.01)
+        model.fusion[0].bias.fill_(0.1)
+        model.fusion[2].weight.fill_(0.01)
+    blanks = model.construct_blank_prototypes(*args)
+    pass1 = torch.zeros(9, 2, dtype=dtype)
+    surface, matching = model.classify_pass2(args[0], pass1, pass1, args[2], args[3], blanks)
+    (surface.float().mean() + matching.float().mean() + blanks.target_means.float().mean()).backward()
+    assert torch.isfinite(args[0].grad).all()
+    assert args[0].grad[1:5].abs().sum() > 0
+    assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in model.relation.parameters())
+    assert all(p.grad is not None and torch.isfinite(p.grad).all() for p in model.fusion.parameters())
+
+
+def test_fusion_can_flip_pass1_prediction_and_starts_as_identity():
+    model = controlled_proto()
+    args = blank_inputs()
+    blanks = model.construct_blank_prototypes(*args)
+    pass1 = torch.tensor([[0., -1.]]).expand(9, -1).clone()
+    initial, _ = model.classify_pass2(args[0], pass1, pass1, args[2], args[3], blanks)
+    assert torch.equal(initial, pass1)
+    with torch.no_grad():
+        model.fusion[-1].bias.fill_(2)
+    updated, _ = model.classify_pass2(args[0], pass1, pass1, args[2], args[3], blanks)
+    assert (updated[:, 1] > updated[:, 0]).all()
+
+
+@pytest.mark.parametrize('dtype', [torch.float16, torch.bfloat16])
+def test_pass2_zero_and_near_zero_features(dtype):
+    model = controlled_proto(dtype)
+    args = list(blank_inputs(dtype))
+    args[0] = torch.zeros_like(args[0])
+    args[0][1, 0] = 1e-7
+    args[0][2, 1] = 1e-5
+    args[0].requires_grad_()
+    # Keep only revealed candidates, for which zero-valued means agree.
+    args[3][3:5] = False
+    blanks = model.construct_blank_prototypes(*args)
+    surface, matching = model.classify_pass2(args[0], torch.zeros(9, 2, dtype=dtype),
+                                             torch.zeros(9, 2, dtype=dtype), args[2], args[3], blanks)
+    assert torch.isfinite(blanks.target_means).all()
+    assert torch.isfinite(surface).all() and torch.isfinite(matching).all()
+    (surface.float().mean() + matching.float().mean() + blanks.target_means.float().mean()).backward()
+    assert torch.isfinite(args[0].grad).all()
