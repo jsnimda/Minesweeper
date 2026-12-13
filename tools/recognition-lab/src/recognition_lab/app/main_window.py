@@ -966,7 +966,8 @@ class MainWindow(QMainWindow):
         numerics = tuple(value for index in range(len(result.detections) if result is not None else 0)
                          if (value := selection.current_numeric_result(
                              index, frame.image if frame is not None else None, self.pipeline)) is not None)
-        self.performance_panel.set_context(result, cells, numerics, selection.dense_prediction, model_ids)
+        self.performance_panel.set_context(result, cells, numerics, selection.dense_prediction, model_ids,
+                                           solvers=(value for _, value in self.solver_controller.results()))
         if frame is None:
             return
         self.diagnostics_panel.update_reports(

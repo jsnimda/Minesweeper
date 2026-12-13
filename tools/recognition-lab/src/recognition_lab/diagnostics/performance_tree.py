@@ -416,7 +416,42 @@ def trace_nodes(traces):
                  measurement='Grouping only', children=nodes)
 
 
-def performance_nodes(result, cells=(), numerics=(), dense=None, current_model_ids=None):
+def _solver_node(index, solver):
+    analysis = solver.analysis
+    request = solver.request
+    board = request.recognition.board
+    mode = getattr(request.settings.mode, 'value', request.settings.mode)
+    components = [
+        _node(f'deduction:{i}', f'CSP component {i + 1}',
+              'Independent component deduction; node budget applies to this component.',
+              status=work.status.value, measurement='Workload only',
+              details=_details(Variables=len(work.variables), Coordinates=work.variables, Nodes=work.nodes, Search_calls=work.search_calls))
+        for i, work in enumerate(analysis.components)
+    ]
+    components += [
+        _node(f'counting:{i}', f'Model counting component {i + 1}',
+              'Independent component model enumeration; incomplete counts are not exact.',
+              status=work.status.value, measurement='Workload only',
+              details=_details(Variables=len(work.variables), Coordinates=work.variables, Nodes=work.nodes, Search_calls=1))
+        for i, work in enumerate(analysis.counting)
+    ]
+    return _node(f'solver:{id(solver)}', f'Grid {index + 1} solver analysis',
+                 'One retained solver job. Execution completed independently of the analysis outcome; '
+                 'this duration is not added to recognition or other solver jobs.',
+                 solver.duration_ms, status=analysis.status.value,
+                 details=_details(Requested_mode=mode, Actual_method=analysis.method.value,
+                                  Completion=analysis.status.value, Consistency=analysis.consistency.value,
+                                  Rows=board.rows, Columns=board.columns, Cell_slots=board.rows * board.columns,
+                                  Revealed_cells=board.rows * board.columns - len(analysis.safe) - len(analysis.mines) - len(analysis.unresolved),
+                                  Safe_cells=len(analysis.safe), Mine_cells=len(analysis.mines),
+                                  Unresolved_cells=len(analysis.unresolved), Search_nodes=analysis.nodes,
+                                  Search_calls=analysis.search_calls, Node_budget_per_component=request.settings.node_budget,
+                                  Total_mines=request.settings.total_mines,
+                                  CSP_components=len(analysis.components), Counted_components=len(analysis.counting)),
+                 children=components)
+
+
+def performance_nodes(result, cells=(), numerics=(), dense=None, current_model_ids=None, solvers=()):
     """Build independent measurement scopes from retained, eligible recognition data.
 
     `cells` and `numerics` contain eligible results supplied by RecognitionSelection;
@@ -424,7 +459,7 @@ def performance_nodes(result, cells=(), numerics=(), dense=None, current_model_i
     """
     if result is None:
         return ()
-    cells, numerics = tuple(cells), tuple(numerics)
+    cells, numerics, solvers = tuple(cells), tuple(numerics), tuple(solvers)
     roots = []
     works = tuple(grid_workload(grid) for grid in result.grids)
     combined = combined_workload(works)
@@ -456,7 +491,12 @@ def performance_nodes(result, cells=(), numerics=(), dense=None, current_model_i
     if dense is not None:
         roots.append(_node(f'dense:{id(dense)}', 'Dense diagnostic re-inference', 'Separate diagnostic inference, not the original compact prediction.',
                            dense.duration_ms, inputs=1, passes=1, details=_details(Dense_host_output=_bytes(dense.payload_bytes))))
-    traces = trace_nodes(retained_traces(result, cells, numerics, dense))
+    solver_nodes = [_solver_node(i, solver) for i, grid in enumerate(result.grids) for solver in solvers
+                    if solver.request.recognition.source_result is result and solver.request.recognition.grid is grid]
+    if solver_nodes:
+        roots.append(_node('solvers', 'Retained solver results', 'Eligible per-grid solver jobs; no combined duration is implied.',
+                           measurement='Grouping only', children=solver_nodes))
+    traces = trace_nodes(retained_traces(result, cells, numerics, dense, solvers))
     if traces is not None:
         roots.append(traces)
     return tuple(roots)

@@ -138,7 +138,7 @@ def traced_job(name, attach):
     return decorate
 
 
-def retained_traces(result, cells=(), numerics=(), dense=None):
+def retained_traces(result, cells=(), numerics=(), dense=None, solvers=()):
     """Separate retained jobs, never concatenate unrelated time origins.
 
     Run All owns its nested spans, not each of its returned values. Standalone
@@ -149,7 +149,7 @@ def retained_traces(result, cells=(), numerics=(), dense=None):
         return ()
     traces = {}
     for trace in (getattr(result, 'detection_trace', None), getattr(result, 'execution_trace', None),
-                  *(getattr(value, 'execution_trace', None) for value in (*cells, *numerics, dense))):
+                  *(getattr(value, 'execution_trace', None) for value in (*cells, *numerics, dense, *solvers))):
         if trace is not None:
             traces[trace.id] = trace
     return tuple(sorted(traces.values(), key=lambda trace: trace.root.start_ns))

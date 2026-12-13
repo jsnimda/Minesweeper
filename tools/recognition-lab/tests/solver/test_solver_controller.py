@@ -265,3 +265,121 @@ def test_inspector_refresh_tracks_cells_grids_and_invalidation(setup):
     setup.controller.settings_changed()
     InspectorController.refresh(controller)
     assert recorded[-1].state == 'unavailable'
+
+
+def test_solver_job_trace_hierarchy_and_auto_early_return(setup):
+    from dataclasses import FrozenInstanceError
+
+    setup.values[0].board.visible_predictions[0, 0] = VISIBLE_CLASSES.index('revealed_empty')
+    setup.settings[0] = SolverSettings(mode='auto', node_budget=100)
+    setup.controller.run(); value = complete(setup)
+    trace = value.execution_trace
+    assert trace.root.name == 'Solver analysis' and trace.root.status == 'completed'
+    assert [span.name for span in trace.spans] == [
+        'Solver analysis', 'Logical board conversion', 'Board analysis',
+        'Basic constraint propagation', 'Component decomposition']
+    assert trace.spans[1].parent_id == trace.root.id
+    assert trace.spans[2].parent_id == trace.root.id
+    assert trace.spans[3].parent_id == trace.spans[2].id
+    assert trace.spans[4].parent_id == trace.spans[2].id
+    with pytest.raises(FrozenInstanceError):
+        trace.spans[0].name = 'changed'
+
+
+def test_solver_performance_tree_timeline_and_multiple_grid_invalidation(setup):
+    from recognition_lab.diagnostics.performance_panel import PerformancePanel
+    from recognition_lab.diagnostics.timeline_layout import layout_trace
+    from recognition_lab.recognition.trace import retained_traces
+
+    state = setup.selection
+    a, b = (state.snapshot.geometry_id(i) for i in range(2))
+    setup.settings[0] = SolverSettings(mode='probability', total_mines=None, node_budget=0)
+    setup.controller.run(); first = complete(setup)
+    state.select(b)
+    setup.controller.run(); second = complete(setup)
+    assert setup.controller.results() == ((a, first), (b, second))
+    assert first.execution_trace.id != second.execution_trace.id
+    assert first.execution_trace.root.status == second.execution_trace.root.status == 'completed'
+    assert first.analysis.status == 'budget_exhausted'
+    assert [span.name for span in first.execution_trace.spans] == [
+        'Solver analysis', 'Logical board conversion', 'Board analysis', 'Basic constraint propagation',
+        'Component decomposition', 'Model counting', 'Model counting component 1', 'Local probability calculation']
+
+    updates = []
+    timeline = SimpleNamespace(set_traces=lambda traces: updates.append(traces))
+    fake = SimpleNamespace(_timeline=timeline, _roots=(), _rebuild=lambda roots: setattr(fake, '_roots', roots))
+    values = tuple(value for _, value in setup.controller.results())
+    PerformancePanel.set_context(fake, setup.result, solvers=values)
+    assert updates[-1] == retained_traces(setup.result, solvers=values)
+    group = next(n for n in fake._roots if n.key == 'solvers')
+    assert group.duration_ms is None and len(group.children) == 2
+    one, two = group.children
+    assert one.duration_ms == first.duration_ms and two.duration_ms == second.duration_ms
+    assert one.status == 'budget_exhausted'
+    assert dict(one.details)['Requested mode'] == 'probability'
+    assert dict(one.details)['Actual method'] == 'local_probability'
+    assert dict(one.details)['Node budget per component'] == '0'
+    assert dict(one.details)['Search nodes'] == '0'
+    assert dict(one.details)['Search calls'] == '1'
+    assert one.children[0].status == 'budget_exhausted'
+    assert dict(one.children[0].details)['Variables'] == '3'
+    traces = next(n for n in fake._roots if n.key == 'traces')
+    assert {n.trace_id for n in traces.children} == {first.execution_trace.id, second.execution_trace.id}
+    for trace_node, trace in zip(traces.children, updates[-1]):
+        assert trace_node.trace_id == trace.id and trace_node.span_id == trace.root.id
+        events = [event for lane in layout_trace(trace) for event in lane.events]
+        assert {event.span.id for event in events} == {span.id for span in trace.spans}
+        assert trace_node.children[0].span_id == trace.spans[1].id
+
+    state.clear_cell_result(a)
+    values = tuple(value for _, value in setup.controller.results())
+    PerformancePanel.set_context(fake, setup.result, solvers=values)
+    assert values == (second,) and updates[-1] == (second.execution_trace,)
+    assert len(next(n for n in fake._roots if n.key == 'solvers').children) == 1
+    setup.controller.settings_changed()
+    PerformancePanel.set_context(fake, setup.result, solvers=(v for _, v in setup.controller.results()))
+    assert not updates[-1] and not any(n.key in ('solvers', 'traces') for n in fake._roots)
+
+
+def test_solver_contradiction_is_analysis_outcome_not_worker_failure(setup):
+    from recognition_lab.diagnostics.performance_tree import performance_nodes
+
+    setup.settings[0] = SolverSettings(mode='deduction', total_mines=0)
+    setup.controller.run(); value = complete(setup)
+    assert value.analysis.status == 'contradictory'
+    assert value.execution_trace.root.status == 'completed'
+    roots = performance_nodes(setup.result, solvers=(value,))
+    node = next(node for node in roots if node.key == 'solvers').children[0]
+    assert node.status == 'contradictory'
+    assert dict(node.details)['Consistency'] == 'contradictory'
+    assert [span.name for span in value.execution_trace.spans] == [
+        'Solver analysis', 'Logical board conversion', 'Board analysis', 'Basic constraint propagation']
+
+
+def test_solver_trace_tree_and_timeline_selection_sync_without_showing_widgets(setup, app):
+    from recognition_lab.diagnostics.performance_panel import PerformancePanel
+    from recognition_lab.diagnostics.timeline_panel import TimelinePanel
+    from tests.support.qt import delete_widget
+
+    setup.settings[0] = SolverSettings(mode='probability', node_budget=100)
+    setup.controller.run(); result = complete(setup)
+    trace = result.execution_trace
+    panel, timeline = PerformancePanel(), TimelinePanel()
+    try:
+        panel.bind_timeline(timeline)
+        panel.set_context(setup.result, solvers=(result,))
+        target = next(span for span in trace.spans if span.name == 'Model counting component 1')
+        panel.select_trace_span(trace.id, target.id)
+        assert timeline.selected_identity == (trace.id, target.id)
+        assert panel.inspector.title.text() == target.name
+        root = trace.root
+        timeline.span_selected.emit(trace.id, root.id)
+        assert panel.inspector.title.text() == root.name
+        assert panel.tree.currentItem().text(0).startswith(root.name)
+        setup.controller.settings_changed()
+        panel.set_context(setup.result, solvers=(v for _, v in setup.controller.results()))
+        assert timeline.active_trace_id is None and timeline.selected_identity is None
+    finally:
+        delete_widget(timeline)
+        delete_widget(panel.explorer)
+        delete_widget(panel.inspector)

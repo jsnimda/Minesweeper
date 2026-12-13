@@ -1,9 +1,10 @@
 """Per-grid solver analysis lifecycle, independent of widgets and threads."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from time import perf_counter
 
 from minesweeper.solver.analysis import AnalysisMode, BoardAnalysis, analyze_board
 
+from .recognition.trace import ExecutionTrace, trace_scope, traced_job
 from .solver_adapter import board_from_recognition
 
 
@@ -29,6 +30,17 @@ class SolverResult:
     request: SolverRequest
     analysis: BoardAnalysis
     duration_ms: float
+    execution_trace: ExecutionTrace | None = None
+
+
+@traced_job('Solver analysis', lambda result, trace: replace(result, execution_trace=trace))
+def _analyze_request(request: SolverRequest) -> SolverResult:
+    start = perf_counter()
+    with trace_scope('Logical board conversion'):
+        board = board_from_recognition(request.recognition.board, request.settings.total_mines)
+    analysis = analyze_board(board, node_budget=request.settings.node_budget,
+                             mode=request.settings.mode, scope=trace_scope)
+    return SolverResult(request, analysis, (perf_counter() - start) * 1000)
 
 
 def describe_analysis(result: SolverResult) -> str:
@@ -75,6 +87,11 @@ class SolverController:
         self._results.pop(identity, None)
         return None
 
+    def results(self):
+        """Currently eligible results in grid order, independent of selection."""
+        return tuple((identity, value) for identity in sorted(self._results, key=lambda key: key.index)
+                     if (value := self.result_for(identity)) is not None)
+
     @property
     def current_result(self):
         return self.result_for(self.session.selection.geometry_id())
@@ -116,10 +133,7 @@ class SolverController:
         self.changed()
 
         def action():
-            start = perf_counter()
-            board = board_from_recognition(request.recognition.board, request.settings.total_mines)
-            analysis = analyze_board(board, node_budget=request.settings.node_budget, mode=request.settings.mode)
-            return SolverResult(request, analysis, (perf_counter() - start) * 1000)
+            return _analyze_request(request)
 
         def completed(value):
             if value.request is not request or not self._current(request):

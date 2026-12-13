@@ -174,15 +174,15 @@ class PerformancePanel:
             else:
                 self._timeline.select_span()
 
-    def set_context(self, result, cells=(), numerics=(), dense=None, model_ids=None):
-        cells, numerics = tuple(cells), tuple(numerics)
-        roots = performance_nodes(result, cells, numerics, dense, model_ids)
-        self._traces = retained_traces(result, cells, numerics, dense)
+    def set_context(self, result, cells=(), numerics=(), dense=None, model_ids=None, solvers=()):
+        cells, numerics, solvers = tuple(cells), tuple(numerics), tuple(solvers)
+        roots = performance_nodes(result, cells, numerics, dense, model_ids, solvers)
+        self._traces = retained_traces(result, cells, numerics, dense, solvers)
         if self._timeline is not None:
             self._timeline.set_traces(self._traces)
         if roots != self._roots:
             self._rebuild(roots)
-        self._context = (result, cells, numerics, dense)
+        self._context = (result, cells, numerics, dense, solvers)
 
     def _rebuild(self, roots):
         selected = self.selected_key
