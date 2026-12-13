@@ -1,9 +1,11 @@
-"""Selected-grid visualization of proven safe solver cells."""
+"""Selected-grid visualization of solver deductions and mine probabilities."""
 import skia
 
-from minesweeper.solver.analysis import AnalysisStatus, Consistency
+from cell_recognition.labels import VISIBLE_CLASSES
+from minesweeper.solver.analysis import AnalysisMethod, AnalysisStatus, Consistency
 
 from ..inspection.cell_inspection import selected_bounds
+from .rendering import label_typeface
 
 
 SAFE_COLOR = 0x6622c55e  # Translucent green; independent of recognition overlay opacity.
@@ -23,9 +25,14 @@ def visible_solver_result(controller, enabled, mode):
 def solver_overlay_description(result, *, carried_geometry=False):
     """Describe uncertainty and any predictions carried from an earlier frame."""
     if result is None:
-        return 'Solver safe-cell overlay unavailable or off.'
+        return 'Solver overlay unavailable or off.'
     analysis = result.analysis
-    message = 'Green: solver-proven safe cells, conditional on recognition.'
+    if analysis.method in (AnalysisMethod.LOCAL_PROBABILITY, AnalysisMethod.GLOBAL_PROBABILITY):
+        scope = 'Local' if analysis.method == AnalysisMethod.LOCAL_PROBABILITY else 'Global'
+        message = (f'{scope} mine probability: green safe; yellow to orange to red indicates increasing risk. '
+                   'Unknown cells are uncolored; conditional on recognition.')
+    else:
+        message = 'Green: solver-proven safe cells, conditional on recognition.'
     if analysis.consistency == Consistency.UNKNOWN:
         message += ' Board consistency is unknown.'
     recognition = result.request.recognition
@@ -39,14 +46,78 @@ def solver_overlay_description(result, *, carried_geometry=False):
     return message
 
 
-def draw_solver_safe_cells(canvas, controller, enabled, mode):
-    """Draw only live selected-grid safe cells in the requested viewer space."""
+def probability_color(probability):
+    """Green for exact zero; otherwise a yellow–orange–red risk gradient."""
+    if probability == 0:
+        return SAFE_COLOR
+    if not 0 < probability <= 1:
+        raise ValueError('probability must be between zero and one')
+    p = float(probability)
+    # Yellow (255, 235, 59), orange (255, 152, 0), red (220, 38, 38).
+    start, end, t = ((255, 235, 59), (255, 152, 0), 2 * p) if p <= .5 else (
+        (255, 152, 0), (220, 38, 38), 2 * p - 1)
+    r, g, b = (round(a + (b - a) * t) for a, b in zip(start, end))
+    return 0x66000000 | (r << 16) | (g << 8) | b
+
+
+def probability_label(probability):
+    """Avoid labeling a non-guaranteed cell as exactly zero or one."""
+    if probability == 0:
+        return '0%'
+    if probability == 1:
+        return '100%'
+    rounded = round(probability * 100)
+    return '<1%' if rounded == 0 else '>99%' if rounded == 100 else f'{rounded}%'
+
+
+def _draw_label(canvas, rect, probability, magnification, dpr):
+    if magnification <= 0 or min(rect.width(), rect.height()) * magnification < 30 * dpr:
+        return
+    text = probability_label(probability)
+    size = min(13 * dpr / magnification, rect.height() * .55)
+    font = skia.Font(label_typeface(), size)
+    width = font.measureText(text)
+    if width + 4 * dpr / magnification > rect.width():
+        return
+    x = (rect.left() + rect.right() - width) / 2
+    baseline = (rect.top() + rect.bottom()) / 2 + size * .35
+    pad = 2 * dpr / magnification
+    background = skia.Rect.MakeLTRB(x - pad, baseline - size, x + width + pad, baseline + size * .25)
+    canvas.drawRect(background, skia.Paint(Color=0xb8000000, AntiAlias=True))
+    canvas.drawString(text, x, baseline, font, skia.Paint(Color=0xffffffff, AntiAlias=True))
+
+
+def draw_solver_safe_cells(canvas, controller, enabled, mode, *, labels=False,
+                           magnification=1, dpr=1):
+    """Draw the live selected result according to its actual solving method."""
     result = visible_solver_result(controller, enabled, mode)
     if result is None:
         return
     board = result.request.recognition.board
-    paint = skia.Paint(Color=SAFE_COLOR, AntiAlias=True)
-    for cell in result.analysis.safe:
+    analysis = result.analysis
+    probability_mode = analysis.method in (AnalysisMethod.LOCAL_PROBABILITY, AnalysisMethod.GLOBAL_PROBABILITY)
+    if probability_mode:
+        cells = analysis.probabilities or ()
+    else:
+        cells = ((cell, None) for cell in analysis.safe)
+    for cell, probability in cells:
+        if probability_mode:
+            if probability is None:
+                continue
+            row, column = cell
+            if not (0 <= row < board.rows and 0 <= column < board.columns):
+                continue
+            if not board.extraction_valid[row, column]:
+                continue
+            class_id = int(board.visible_predictions[row, column])
+            if not 0 <= class_id < len(VISIBLE_CLASSES) or VISIBLE_CLASSES[class_id] not in (
+                    'hidden', 'flag', 'question_mark'):
+                continue
         bounds = selected_bounds(board, cell, mode)
-        if bounds is not None:
-            canvas.drawRect(skia.Rect.MakeLTRB(*bounds), paint)
+        if bounds is None:
+            continue
+        rect = skia.Rect.MakeLTRB(*bounds)
+        color = probability_color(probability) if probability_mode else SAFE_COLOR
+        canvas.drawRect(rect, skia.Paint(Color=color, AntiAlias=True))
+        if probability_mode and labels:
+            _draw_label(canvas, rect, probability, magnification, dpr)

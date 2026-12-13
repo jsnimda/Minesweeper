@@ -301,10 +301,13 @@ class MainWindow(QMainWindow):
         layers_form.addRow('Cell visualization opacity', self.cell_opacity)
         self.cell_legend = QLabel('Cell visualization off'); self.cell_legend.setWordWrap(True)
         layers_form.addRow('Cell visualization legend', self.cell_legend)
-        self.solver_overlay = QCheckBox('Show solver safe cells')
+        self.solver_overlay = QCheckBox('Show solver visualization')
         self.solver_overlay.setChecked(True)
         self.solver_overlay.toggled.connect(self.redraw)
         layers_form.addRow(self.solver_overlay)
+        self.solver_probability_labels = QCheckBox('Show mine probability percentages')
+        self.solver_probability_labels.toggled.connect(self.redraw)
+        layers_form.addRow(self.solver_probability_labels)
         self.solver_overlay_legend = QLabel(); self.solver_overlay_legend.setWordWrap(True)
         layers_form.addRow('Solver overlay', self.solver_overlay_legend)
         self.stroke_mode.currentIndexChanged.connect(self.stroke_mode_changed)
@@ -710,7 +713,8 @@ class MainWindow(QMainWindow):
                         draw_cells(canvas, recognition.board, cell_mode, cell_opacity, magnification, viewport)
                 draw(canvas, result, layers, style, magnification, dpr, numeric_labels, image_size)
                 draw_boundary_diagnostics(canvas, boundary_overlay, style, magnification, dpr)
-                draw_solver_safe_cells(canvas, self.solver_controller, self.solver_overlay.isChecked(), 'Source image')
+                draw_solver_safe_cells(canvas, self.solver_controller, self.solver_overlay.isChecked(), 'Source image',
+                                       labels=self.solver_probability_labels.isChecked(), magnification=magnification, dpr=dpr)
                 draw_selection(canvas, bounds, magnification, dpr, style.opacity)
                 draw_refresh_cells(canvas, cell_result.board if cell_result else None, refresh_cells,
                                    'Source image', magnification, dpr)
@@ -718,7 +722,8 @@ class MainWindow(QMainWindow):
             self.canvas.set_visualization(visualize)
         elif self.viewer_content.kind == 'board':
             def visualize(canvas, magnification, dpr):
-                draw_solver_safe_cells(canvas, self.solver_controller, self.solver_overlay.isChecked(), 'Recognized board')
+                draw_solver_safe_cells(canvas, self.solver_controller, self.solver_overlay.isChecked(), 'Recognized board',
+                                       labels=self.solver_probability_labels.isChecked(), magnification=magnification, dpr=dpr)
                 draw_refresh_cells(canvas, cell_result.board if cell_result else None, refresh_cells,
                                    'Recognized board', magnification, dpr)
                 draw_cell_outline(canvas, selected_bounds(cell_result.board if cell_result else None, cell_selection, 'Recognized board'), magnification, dpr)

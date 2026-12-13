@@ -210,3 +210,27 @@ def test_overlay_tracks_selected_grid_and_invalidations(setup):
     canvas = Canvas()
     draw_solver_safe_cells(canvas, setup.controller, True, 'Recognized board')
     assert canvas.rects == []
+
+
+def test_probability_overlay_tracks_settings_and_recognition_invalidation(setup):
+    from recognition_lab.viewer.solver_visualization import draw_solver_safe_cells
+
+    class Canvas:
+        def __init__(self): self.rects = []
+        def drawRect(self, rect, paint): self.rects.append(rect)
+
+    setup.settings[0] = SolverSettings(mode='probability', node_budget=100)
+    setup.controller.run(); value = complete(setup)
+    assert value.analysis.method == 'local_probability'
+    canvas = Canvas()
+    draw_solver_safe_cells(canvas, setup.controller, True, 'Recognized board')
+    assert canvas.rects
+    setup.controller.settings_changed()
+    canvas = Canvas()
+    draw_solver_safe_cells(canvas, setup.controller, True, 'Recognized board')
+    assert not canvas.rects
+    setup.controller.run(); complete(setup)
+    setup.selection.clear_cell_result(setup.selection.geometry_id())
+    canvas = Canvas()
+    draw_solver_safe_cells(canvas, setup.controller, True, 'Source image')
+    assert not canvas.rects
