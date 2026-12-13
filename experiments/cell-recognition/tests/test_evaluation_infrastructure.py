@@ -359,3 +359,61 @@ def test_adaptive_saved_evaluation_and_gallery(experiment_config, tmp_path, monk
     assert reused.reused and reused.reports == result.reports
     for name, value in predictions.arrays.items():
         np.testing.assert_array_equal(reused.predictions['val'].arrays[name], value)
+
+
+def test_proto_saved_diagnostics_single_forward_and_reuse(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from cell_recognition import evaluation_runs as runs
+    from cell_recognition.config import TrainingConfig
+    from cell_recognition.models import AdaptiveSurfaceProtoNet
+
+    run = tmp_path / 'run'
+    run.mkdir()
+    (run / 'best.pt').write_bytes(b'checkpoint')
+    root = tmp_path / 'data'
+    (root / 'test' / 'a').mkdir(parents=True)
+    (root / 'dataset.json').write_text('{}')
+    for name in ('annotation.json', 'image.png'):
+        (root / 'test' / 'a' / name).write_bytes(name.encode())
+    config = TrainingConfig(tmp_path / 'training-data', run, architecture=runs.ARCHITECTURES['adaptive_surface_proto'])
+    state = {'kind': 'best', 'architecture': config.architecture, 'config': config.to_dict(), 'epoch': 1,
+             'run_id': 'test', 'model_config': {}, 'labels': {}, 'preprocessing': config.preprocessing, 'dataset': {}}
+    batch = collate_boards([_board('a', [[HIDDEN, EMPTY]], split='test')])
+    batch = replace(batch, images=batch.images.expand(-1, -1, 8, 8).contiguous())
+    class Source:
+        def __init__(self, root, split):
+            self.split = split
+            self.manifest = {'dataset_name': 'selected', 'schema_version': 5, 'config_sha256': 'test'}
+            self.sample_ids = ('a',) if split == 'test' else ()
+        def __len__(self):
+            return len(self.sample_ids)
+        def load_metadata(self, index):
+            return batch.metadata[index]
+    monkeypatch.setattr(runs, 'read_checkpoint', lambda path: state)
+    monkeypatch.setattr(runs, 'validate_dataset', lambda root, level: {'valid': True})
+    monkeypatch.setattr(runs, 'BoardDataset', Source)
+    monkeypatch.setattr(runs, 'NativeBoardDataset', lambda *args, **kwargs: None)
+    monkeypatch.setattr(runs, 'make_board_loader', lambda *args, **kwargs: [batch])
+    model = AdaptiveSurfaceProtoNet()
+    calls = []
+    hook = model.encoder.register_forward_hook(lambda *args: calls.append(1))
+    monkeypatch.setattr(runs, 'load_model_from_checkpoint', lambda *args, **kwargs: SimpleNamespace(model=model))
+    result = runs.evaluate_run(run, root, tmp_path / 'evaluations', 'proto', model='adaptive_surface_proto', device='cpu')
+    hook.remove()
+    assert len(calls) == 1
+    report = result.reports['test']['prototype_diagnostics']
+    assert set(report['stages']) == {'local', 'pass1', 'final'}
+    assert report['stages']['final']['visible']['count'] == 2
+    assert 'blank_unrevealed_comparison' in result.prototype_predictions['test']
+    assert 'blank_revealed_comparison' in result.prototype_predictions['test']
+    assert (tmp_path / 'evaluations' / 'proto' / 'test' / 'prototype_predictions.npz').is_file()
+    monkeypatch.setattr(runs, 'load_model_from_checkpoint', lambda *args, **kwargs: pytest.fail('unexpected reload'))
+    reused = runs.evaluate_run(run, root, tmp_path / 'evaluations', 'proto', model='adaptive_surface_proto', device='cpu')
+    assert reused.reused and reused.reports == result.reports
+    for key, value in result.prototype_predictions['test'].items():
+        np.testing.assert_array_equal(reused.prototype_predictions['test'][key], value)
+    sidecar = tmp_path / 'evaluations' / 'proto' / 'test' / 'prototype_predictions.npz'
+    sidecar.write_bytes(b'corrupted')
+    with pytest.raises(ValueError, match='preserve'):
+        runs.evaluate_run(run, root, tmp_path / 'evaluations', 'proto', model='adaptive_surface_proto', device='cpu')
