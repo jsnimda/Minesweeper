@@ -82,6 +82,18 @@ def _traverse(component: Component, initial: dict[Coordinate, int],
     return nodes, False, False
 
 
+def _validate_search_input(component: Component, node_budget: int | None) -> set[Coordinate]:
+    """Validate component structure and the shared traversal budget."""
+    variables = set(component.variables)
+    if len(variables) != len(component.variables):
+        raise ValueError("component variables must be unique")
+    if any(not constraint.cells <= variables for constraint in component.constraints):
+        raise ValueError("constraint contains a variable outside the component")
+    if node_budget is not None and (type(node_budget) is not int or node_budget < 0):
+        raise ValueError("node_budget must be a nonnegative integer or None")
+    return variables
+
+
 def search(component: Component, initial_assignments: Mapping[Coordinate, int] | None = None,
            node_budget: int | None = None) -> SearchResult:
     """Find the first model, prove no model exists, or report budget exhaustion.
@@ -91,13 +103,7 @@ def search(component: Component, initial_assignments: Mapping[Coordinate, int] |
     variables and be integers 0 or 1. A contradictory assumption is a valid
     search input and yields unsatisfiable if the search completes.
     """
-    variables = set(component.variables)
-    if len(variables) != len(component.variables):
-        raise ValueError("component variables must be unique")
-    if any(not constraint.cells <= variables for constraint in component.constraints):
-        raise ValueError("constraint contains a variable outside the component")
-    if node_budget is not None and (type(node_budget) is not int or node_budget < 0):
-        raise ValueError("node_budget must be a nonnegative integer or None")
+    variables = _validate_search_input(component, node_budget)
     initial = dict(initial_assignments) if initial_assignments is not None else {}
     if any(cell not in variables or type(value) is not int or value not in (0, 1)
            for cell, value in initial.items()):
