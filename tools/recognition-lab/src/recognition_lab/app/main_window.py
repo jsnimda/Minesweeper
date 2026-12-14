@@ -571,6 +571,8 @@ class MainWindow(QMainWindow):
         self.update_action_states()
 
     def update_command_tips(self, prerequisites=None):
+        from cell_recognition.models.architecture import ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
+        proto = getattr(getattr(self.pipeline.cell, 'spec', None), 'architecture', None) == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
         descriptions = {'open_image': 'Open an image file', 'open_folder': 'Browse images in a folder',
                         'capture_screen': 'Capture a new screen and clear recognition', 'capture_region': 'Capture a new region and clear recognition',
                         'capture_continue': 'Capture the selected screen and continue the selected grid; board position and geometry must be unchanged',
@@ -587,6 +589,10 @@ class MainWindow(QMainWindow):
                         'fit': 'Fit the image to the workspace',
                         'actual': 'View the image at actual size', 'focus': 'Show or hide the workspace panels',
                         'preferences': 'Change application preferences', 'save': 'Save the original image'}
+        if proto:
+            descriptions['cells'] = 'Recognize the entire grid; incremental recognition is unsupported for ProtoNet'
+            for key in ('capture_continue', 'capture_region_continue'):
+                descriptions[key] = 'Incremental recognition is unsupported for ProtoNet'
         for key, description in descriptions.items():
             missing = prerequisites.get(key, []) if prerequisites else []
             tip = description + ('. Requires: ' + ', '.join(missing) if missing else '')

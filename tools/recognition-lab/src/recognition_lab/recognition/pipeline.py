@@ -283,7 +283,10 @@ class Pipeline:
         edges = grid.accepted_geometry
         if edges is None:
             raise ValueError('Selected grid has no accepted geometry')
-        from cell_recognition.incremental import IncrementalBoardSession
+        from cell_recognition.models.architecture import ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
+        proto = self.cell.spec.architecture == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
+        if proto and (cells is not None or session is not None):
+            raise ValueError('Incremental recognition is unsupported for ProtoNet.')
         if cells is not None:
             if session is None or session.loaded_model is not self.cell:
                 raise ValueError('Run Recognize cells first with the current model.')
@@ -294,7 +297,11 @@ class Pipeline:
         start = perf_counter()
         rgb = _native_rgb_array(image)
         execution_device = str(next(self.cell.model.parameters()).device)
-        if cells is None:
+        if proto:
+            from cell_recognition.inference import recognize_board
+            board = recognize_board(self.cell, rgb, *edges, trace=trace_scope)
+        elif cells is None:
+            from cell_recognition.incremental import IncrementalBoardSession
             session = IncrementalBoardSession(self.cell)
             board = session.recognize_full(rgb, *edges, trace=trace_scope)
         else:

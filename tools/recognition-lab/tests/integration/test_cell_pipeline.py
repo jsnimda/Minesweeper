@@ -8,7 +8,7 @@ import pytest
 
 from cell_recognition.checkpoints import LoadedModel, TORCH_EXTRACTOR
 from cell_recognition.models import ModelSpec, create_model
-from cell_recognition.models.architecture import (ADAPTIVE_SURFACE_FILM_ARCHITECTURE, BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
+from cell_recognition.models.architecture import (ADAPTIVE_SURFACE_FILM_ARCHITECTURE, ADAPTIVE_SURFACE_PROTO_ARCHITECTURE, BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
                                                   INDEPENDENT_ARCHITECTURE)
 from recognition_lab.recognition.pipeline import Pipeline, Settings
 from recognition_lab.recognition.provenance import DetectionProvenance, GeometryProvenance
@@ -82,6 +82,19 @@ def test_pipeline_passes_full_rgb_image_and_global_edges(monkeypatch):
     assert output.board is board and observed[0][0] is pipeline.cell
     assert observed[0][1] is image
     assert observed[0][2] is grid.candidate_edges[0] and observed[0][3] is grid.candidate_edges[1]
+
+
+def test_protonet_full_board_and_targeted_guard():
+    image, result, grid = fixture()
+    pipeline = pipeline_for(ADAPTIVE_SURFACE_PROTO_ARCHITECTURE)
+    output = pipeline.recognize_cells(image, result, grid)
+    assert output.incremental_session is None
+    assert output.source_image is image and output.source_result is result and output.grid is grid
+    assert output.board.visible_predictions.shape == (2, 3)
+    np.testing.assert_array_equal(output.board.x_edges, grid.candidate_edges[0])
+    assert output.execution_trace.spans and output.duration_ms >= 0
+    with pytest.raises(ValueError, match='Incremental recognition is unsupported'):
+        pipeline.recognize_cells(image, result, grid, cells=[(0, 0)])
 
 
 def test_prerequisites_and_rejected_or_foreign_geometry():

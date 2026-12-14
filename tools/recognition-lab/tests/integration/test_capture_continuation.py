@@ -81,6 +81,25 @@ def test_capture_new_invalidates(window, monkeypatch):
     assert not window.actions['capture_continue'].isEnabled()
 
 
+def test_protonet_actions_explain_incremental_unavailability(window):
+    from cell_recognition.models.architecture import ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
+    from tests.integration.test_cell_pipeline import pipeline_for
+
+    window.pipeline.cell = pipeline_for(ADAPTIVE_SURFACE_PROTO_ARCHITECTURE).cell
+    prediction = board()
+    result = grids_result(prediction)
+    window.recognition_controller.accept_result(result)
+    state = window.session.selection
+    state.select(state.snapshot.geometry_id(0))
+    publish(state, recognition(window.session.frame.image, result, result.grids[0], prediction))
+    state.select_refresh_cell(0, 1)
+    window.refresh_selection()
+    assert window.actions['cells'].isEnabled() and window.actions['all'].isEnabled()
+    for key in ('incremental_cells', 'capture_continue', 'capture_region_continue'):
+        assert not window.actions[key].isEnabled()
+        assert 'incremental recognition is unsupported for protonet' in window.actions[key].toolTip().lower()
+
+
 @pytest.mark.parametrize('failure', ['missing', 'dimensions', 'capture'])
 def test_failed_capture_preserves_state(window, monkeypatch, failure):
     if failure != 'missing':

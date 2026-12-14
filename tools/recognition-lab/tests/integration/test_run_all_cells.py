@@ -138,6 +138,24 @@ def test_publish_selected_recognized_grid_and_exact_result_identity():
     assert refresh == ['diagnostics', 'redraw']
 
 
+def test_protonet_run_all_publishes_full_board():
+    from cell_recognition.models.architecture import ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
+    from tests.integration.test_cell_pipeline import pipeline_for
+
+    pipeline, _, _, result = setup_pipeline([True])
+    proto = pipeline_for(ADAPTIVE_SURFACE_PROTO_ARCHITECTURE)
+    pipeline.cell = proto.cell
+    pipeline.recognize_cells = Pipeline.recognize_cells.__get__(pipeline)
+    image = np.zeros((20, 32, 3), dtype=np.uint8)
+    outcome = pipeline.run_all(image, Settings(), pipeline.model_ids())
+    assert outcome.cell_status == 'completed' and outcome.cell.incremental_session is None
+    assert result.run_performance.cell.status == 'completed'
+    controller, _, _ = publication_controller(image, pipeline)
+    controller.publish_complete(outcome, image, pipeline.model_ids())
+    assert controller.session.selection.cell_result is outcome.cell
+    assert not controller.session.can_continue_frame()
+
+
 def test_accept_result_selects_exact_geometry_node():
     _, _, _, result = setup_pipeline([False, True])
     session = recognition_session(np.zeros((20, 32, 3), dtype=np.uint8))
