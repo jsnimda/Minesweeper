@@ -11,3 +11,9 @@ def validate_normal_options(probability, density, standard_counts):
     if type(standard_counts) is not bool:
         raise ValueError("Invalid normal_use_standard_mine_counts")
     return tuple(density)
+
+
+def validate_random_probability(normal_probability, random_probability):
+    if (type(random_probability) not in (int, float) or not 0 <= random_probability <= 1
+            or normal_probability + random_probability > 1):
+        raise ValueError("Invalid random_probability")

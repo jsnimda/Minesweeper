@@ -179,14 +179,19 @@ def _strata(metadata: BoardMetadata) -> dict[str, str]:
         "appearance_mode": appearance,
         "actual_pitch_range_px": next(name for upper, name in _ACTUAL_PITCH_RANGES if actual < upper),
     }
-    return {
+    strata = {
         "style": metadata.rendering["style"],
         **appearance_and_pitch,
-        "status": metadata.annotation["source"]["status"],
         "generation_mode": metadata.provenance.get("generation_mode", "unavailable"),
         "numbered_proportion": _progress_bin(numbered / metadata.visible.size),
         "numbered_presence": "has_numbered_cells" if numbered else "no_numbered_cells",
     }
+    status = metadata.annotation["source"]["status"]
+    if status is not None:
+        strata["status"] = status
+    if any(not isinstance(value, str) for value in strata.values()):
+        raise ValueError("Metric strata must have string values")
+    return strata
 
 
 class VisibleMetricsAccumulator:

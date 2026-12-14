@@ -35,7 +35,7 @@ from ..labels import (
     encode_cell_targets,
 )
 from .constants import SPLITS, STATUSES, THEMES
-from .gameplay_mix import validate_normal_options
+from .gameplay_mix import validate_normal_options, validate_random_probability
 from .pitch import padded_size, lattice_edges, capture_factor, validate_pitch_policy, extraction_size
 
 
@@ -161,7 +161,7 @@ def _source(source):
             "cell_states opened_surfaces rendering", "source")
     _identity(source["board_id"], "board-[0-9a-f]{64}", "board_id")
     _identity(source["game_state_id"], "state-[0-9a-f]{64}", "game_state_id")
-    if source["status"] not in STATUSES:
+    if source["status"] is not None and source["status"] not in STATUSES:
         raise ValueError("unsupported game status")
     rows, columns = source["rows"], source["columns"]
     _integer(rows, "rows", 1)
@@ -340,11 +340,12 @@ class SavedGenerationConfig:
         _fields(data, 'train val test seed workers png_compression max_attempts progress '
                 'standalone_source_budget sampling native_probability pitch_distribution '
                 'normal_probability normal_gameplay normal_mine_density_range normal_use_standard_mine_counts', 'generation_config',
-                optional=('enforce_symbol_legibility',))
+                optional=('enforce_symbol_legibility', 'random_probability'))
         if type(data.get('enforce_symbol_legibility', False)) is not bool:
             raise ValueError('enforce_symbol_legibility must be boolean')
         validate_normal_options(data['normal_probability'], data['normal_mine_density_range'],
                                 data['normal_use_standard_mine_counts'])
+        validate_random_probability(data['normal_probability'], data.get('random_probability', 0))
         validate_pitch_policy(data["native_probability"], data["pitch_distribution"])
         self._data = deepcopy(data)
         for name in ('train', 'val', 'test', 'seed'):
@@ -463,7 +464,7 @@ def build_annotation(image, annotations, provenance, *, split, sample_id, config
                        'pitch_sampling': deepcopy(provenance['pitch_sampling']),
                        'requested_progress': provenance['requested_progress'],
                        'realized_progress': provenance['realized_progress'],
-                       'mine_count': mines, 'mine_density': mines / (rows * columns),
+                       'mine_count': mines, 'mine_density': None if mines is None else mines / (rows * columns),
                        'generation_mode': board['generation_mode'], 'elapsed_seconds': game['elapsed_seconds'],
                        'revealed_count': int(np.count_nonzero(visible <= 8)),
                        'flag_count': int(np.count_nonzero(np.isin(visible, (10, 13, 15)))),
@@ -508,8 +509,12 @@ def _validate_provenance(annotation, states, final_pitch, config):
             'final_pitch pitch_sampling requested_progress realized_progress mine_count mine_density generation_mode '
             'elapsed_seconds revealed_count flag_count visible_question_marks', 'schema 5 provenance')
     _integer(p['attempt'], 'attempt')
-    for name in ('mine_count', 'elapsed_seconds', 'revealed_count', 'flag_count', 'visible_question_marks'):
+    random_mode = p['generation_mode'] == 'random'
+    for name in ('revealed_count', 'flag_count', 'visible_question_marks'):
         _integer(p[name], name)
+    if not random_mode:
+        for name in ('mine_count', 'elapsed_seconds'):
+            _integer(p[name], name)
     if source['opened_surfaces'] is None or source['rendering']['mode'] != 'grid':
         raise ValueError('schema 5 requires grid mode and opened surfaces')
     width, height = source['image_size']
@@ -572,7 +577,8 @@ def _validate_provenance(annotation, states, final_pitch, config):
         raise ValueError('unrequested symbol legibility')
     if comparable != fitted or game['appearance']['cell_size'] > before['appearance']['cell_size']:
         raise ValueError('fitting may only reduce cell size and set legibility capture scale')
-    if ((game['status'], source['status']) not in {(s, s) for s in ('new', 'active', 'won', 'lost')} | {('active', 'won')}
+    if ((game['status'] is None and not random_mode)
+            or (game['status'], source['status']) not in {(s, s) for s in ('new', 'active', 'won', 'lost', None)} | {('active', 'won')}
             or (game['rows'], game['columns'], game['mine_count'], game['generation_mode'], game['elapsed_seconds']) != (
                 source['rows'], source['columns'], p['mine_count'], p['generation_mode'], p['elapsed_seconds'])):
         raise ValueError('game request disagrees with board provenance')
@@ -582,39 +588,59 @@ def _validate_provenance(annotation, states, final_pitch, config):
             or appearance['cell_size'] != rendering['style_parameters']['base_cell_size']
             or not _close(appearance['zoom'], rendering['style_parameters']['zoom'])):
         raise ValueError('fitted appearance disagrees with renderer')
-    if not _close(game['progress'], p['requested_progress']):
-        raise ValueError('requested progress disagrees with game')
-    area, mines = states.size, p['mine_count']
-    if not 0 < mines < area or not _close(p['mine_density'], mines / area):
-        raise ValueError('invalid mine count or density')
-    revealed = int(np.count_nonzero(states <= 8))
-    flags = int(np.count_nonzero(np.isin(states, (10, 13, 15))))
-    marks = int(np.count_nonzero(states == 14))
-    safe = area - mines
-    if ((revealed, flags, marks) != (p['revealed_count'], p['flag_count'], p['visible_question_marks'])
-            or revealed > safe or not _close(p['realized_progress'], revealed / safe)):
-        raise ValueError('visible counts or realized progress disagree with cells')
-    status = source['status']
-    if np.any(states == 15) and not (status == 'lost' and source['rendering']['style'] == 'windows7'):
-        raise ValueError('flag_on_mine requires a Windows 7 lost-game appearance')
-    if status == 'lost' and source['rendering']['style'] == 'windows7' and np.any(states == 10):
-        raise ValueError('Windows 7 lost-game flags must be annotated flag_on_mine')
-    if ((status == 'new' and (revealed != 0 or np.any(states != 9) or p['elapsed_seconds'] != 0))
-            or (status == 'active' and not 0 < revealed < safe)
-            or (status == 'won' and revealed != safe)
-            or (status == 'lost' and np.count_nonzero(states == 12) != 1)):
-        raise ValueError('visible cells disagree with game status')
-    if p['generation_mode'] not in ('normal', 'balanced'):
-        raise ValueError('Invalid generation mode')
-    if status == 'active' and np.any(np.isin(states, (11, 12, 13))):
-        raise ValueError('active game displays a lost-game cell')
-    if status == 'won' and np.count_nonzero(states == 10) != mines:
-        raise ValueError('won game must display flags on all mines')
-    if p['generation_mode'] == 'normal':
-        limit = game.get('question_mark_limit', 0)
-        _integer(limit, 'question_mark_limit')
-        if marks > limit or (limit and game['status'] not in ('active', 'lost')):
-            raise ValueError('normal game question marks disagree with request')
+    if random_mode:
+        if any(value is not None for value in (source['status'], game['status'], game['mine_count'],
+                game['progress'], game['elapsed_seconds'], p['mine_count'], p['mine_density'],
+                p['requested_progress'], p['realized_progress'], p['elapsed_seconds'])):
+            raise ValueError('Random visual boards cannot have gameplay values')
+        if p['sampling']['games'][0]['gameplay_category'] is not None:
+            raise ValueError('Random visual boards cannot have a gameplay category')
+        if source['rendering']['style'] != 'windows7' and np.any(states == 15):
+            raise ValueError('flag_on_mine requires Windows 7')
+        opened = _matrix(source['opened_surfaces'], bool, 'opened_surfaces')
+        if not np.array_equal(opened, ~np.isin(states, (9, 10, 14))):
+            raise ValueError('visual opened surfaces disagree with cell states')
+        digest = sha256(json.dumps(list(states.shape)).encode('ascii') + states.astype(np.int8).tobytes()).hexdigest()
+        if source['board_id'] != 'board-' + digest or source['game_state_id'] != 'state-' + digest:
+            raise ValueError('visual board identity disagrees with cells')
+        if ((p['revealed_count'], p['flag_count'], p['visible_question_marks']) !=
+                (int(np.count_nonzero(states <= 8)), int(np.count_nonzero(np.isin(states, (10, 13, 15)))),
+                 int(np.count_nonzero(states == 14)))):
+            raise ValueError('visible counts disagree with cells')
+    else:
+        if not _close(game['progress'], p['requested_progress']):
+            raise ValueError('requested progress disagrees with game')
+        area, mines = states.size, p['mine_count']
+        if not 0 < mines < area or not _close(p['mine_density'], mines / area):
+            raise ValueError('invalid mine count or density')
+        revealed = int(np.count_nonzero(states <= 8))
+        flags = int(np.count_nonzero(np.isin(states, (10, 13, 15))))
+        marks = int(np.count_nonzero(states == 14))
+        safe = area - mines
+        if ((revealed, flags, marks) != (p['revealed_count'], p['flag_count'], p['visible_question_marks'])
+                or revealed > safe or not _close(p['realized_progress'], revealed / safe)):
+            raise ValueError('visible counts or realized progress disagree with cells')
+        status = source['status']
+        if np.any(states == 15) and not (status == 'lost' and source['rendering']['style'] == 'windows7'):
+            raise ValueError('flag_on_mine requires a Windows 7 lost-game appearance')
+        if status == 'lost' and source['rendering']['style'] == 'windows7' and np.any(states == 10):
+            raise ValueError('Windows 7 lost-game flags must be annotated flag_on_mine')
+        if ((status == 'new' and (revealed != 0 or np.any(states != 9) or p['elapsed_seconds'] != 0))
+                or (status == 'active' and not 0 < revealed < safe)
+                or (status == 'won' and revealed != safe)
+                or (status == 'lost' and np.count_nonzero(states == 12) != 1)):
+            raise ValueError('visible cells disagree with game status')
+        if p['generation_mode'] not in ('normal', 'balanced'):
+            raise ValueError('Invalid generation mode')
+        if status == 'active' and np.any(np.isin(states, (11, 12, 13))):
+            raise ValueError('active game displays a lost-game cell')
+        if status == 'won' and np.count_nonzero(states == 10) != mines:
+            raise ValueError('won game must display flags on all mines')
+        if p['generation_mode'] == 'normal':
+            limit = game.get('question_mark_limit', 0)
+            _integer(limit, 'question_mark_limit')
+            if marks > limit or (limit and game['status'] not in ('active', 'lost')):
+                raise ValueError('normal game question marks disagree with request')
     if config is None:
         return
     data = config.to_dict()
@@ -635,11 +661,14 @@ def _validate_provenance(annotation, states, final_pitch, config):
     mode = p['generation_mode']
     probability = data['normal_probability']
     policy = data['sampling']
-    if mode == 'normal' and probability > 0:
+    if mode == 'random':
+        if data.get('random_probability', 0) <= 0:
+            raise ValueError('Generation mode disabled by saved policy')
+    elif mode == 'normal' and probability > 0:
         policy = {**policy, 'gameplay': data['normal_gameplay'], 'board': {
             **policy['board'], 'mine_density_range': data['normal_mine_density_range'],
             'use_standard_mine_counts': data['normal_use_standard_mine_counts']}}
-    elif mode != 'balanced' or probability == 1:
+    elif mode != 'balanced' or probability + data.get('random_probability', 0) >= 1:
         raise ValueError('Generation mode disabled by saved policy')
     _matches_policy(p, source, policy, game, before)
 
@@ -707,7 +736,9 @@ def _matches_policy(p, source, policy, game, before):
     elif ratio is not None:
         raise ValueError('standard board cannot have an aspect ratio draw')
     area, mines = rows * columns, p['mine_count']
-    if branch in dimensions and board_policy['use_standard_mine_counts']:
+    if p['generation_mode'] == 'random':
+        pass
+    elif branch in dimensions and board_policy['use_standard_mine_counts']:
         if mines != counts[branch]:
             raise ValueError('standard board mine count disagrees with policy')
     else:
@@ -725,33 +756,36 @@ def _matches_policy(p, source, policy, game, before):
     minimum = min(entry['range'][0] for entry in board_policy['cell_size_distribution'].values())
     if not min(minimum, board['cell_size']) <= game['appearance']['cell_size'] <= board['cell_size']:
         raise ValueError('fitted cell size is outside shared fitting limits')
-    gameplay = policy['gameplay']
-    category = sampled['gameplay_category']
-    _enabled(gameplay['progress_category_weights'], category, 'gameplay category')
-    status = game['status']
-    if category == 'hidden':
-        if status != 'new' or p['requested_progress'] != 0:
-            raise ValueError('hidden category requires a new game')
-    elif category == 'finished':
-        if status not in ('won', 'lost'):
-            raise ValueError('finished category requires won or lost')
-        _enabled(gameplay['finished_status_weights'], status, 'finished status')
-        if status == 'won' and p['requested_progress'] != 1:
-            raise ValueError('won game requires complete requested progress')
-        if status == 'lost':
-            _range(p['requested_progress'], gameplay['lost_progress_range'], 'lost progress')
-    else:
-        if status != 'active':
-            raise ValueError('progress category requires an active game')
-        _range(p['requested_progress'], gameplay['progress_ranges'][category], 'active progress')
-    if p['generation_mode'] != gameplay['generation_mode'] or sampled['generation_mode'] != p['generation_mode']:
+    if p['generation_mode'] != 'random':
+        gameplay = policy['gameplay']
+        category = sampled['gameplay_category']
+        _enabled(gameplay['progress_category_weights'], category, 'gameplay category')
+        status = game['status']
+        if category == 'hidden':
+            if status != 'new' or p['requested_progress'] != 0:
+                raise ValueError('hidden category requires a new game')
+        elif category == 'finished':
+            if status not in ('won', 'lost'):
+                raise ValueError('finished category requires won or lost')
+            _enabled(gameplay['finished_status_weights'], status, 'finished status')
+            if status == 'won' and p['requested_progress'] != 1:
+                raise ValueError('won game requires complete requested progress')
+            if status == 'lost':
+                _range(p['requested_progress'], gameplay['lost_progress_range'], 'lost progress')
+        else:
+            if status != 'active':
+                raise ValueError('progress category requires an active game')
+            _range(p['requested_progress'], gameplay['progress_ranges'][category], 'active progress')
+        if p['generation_mode'] != gameplay['generation_mode'] or sampled['generation_mode'] != p['generation_mode']:
+            raise ValueError('generation mode disagrees with policy')
+        if status != 'new':
+            _range(p['elapsed_seconds'], gameplay['elapsed_seconds_range'], 'elapsed seconds')
+        if gameplay['generation_mode'] == 'normal' and game.get('question_mark_limit', 0):
+            if gameplay['question_mark_probability'] == 0:
+                raise ValueError('question mark requests disabled by saved policy')
+            _range(game['question_mark_limit'], gameplay['question_mark_count_range'], 'question_mark_limit')
+    elif sampled['generation_mode'] != 'random':
         raise ValueError('generation mode disagrees with policy')
-    if status != 'new':
-        _range(p['elapsed_seconds'], gameplay['elapsed_seconds_range'], 'elapsed seconds')
-    if gameplay['generation_mode'] == 'normal' and game.get('question_mark_limit', 0):
-        if gameplay['question_mark_probability'] == 0:
-            raise ValueError('question mark requests disabled by saved policy')
-        _range(game['question_mark_limit'], gameplay['question_mark_count_range'], 'question_mark_limit')
     style_policy = policy['appearance']['style']
     _enabled(style_policy['board_style_weights'], source['rendering']['style'], 'board style')
     _enabled(style_policy['appearance_mode_weights'], sampled['appearance']['appearance_mode'], 'appearance mode')

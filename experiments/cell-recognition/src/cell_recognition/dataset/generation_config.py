@@ -13,7 +13,7 @@ from synthetic_scenes.sampling.policies.gameplay import GameplayPolicy
 from synthetic_scenes.sampling.policies.game_ui import GameUIPolicy
 from synthetic_scenes.sampling.policies.capture import CapturePolicy
 from .pitch import PITCH_BANDS, validate_pitch_policy
-from .gameplay_mix import validate_normal_options
+from .gameplay_mix import validate_normal_options, validate_random_probability
 
 from .constants import PRESETS, PRESET_SEEDS, SPLITS, SYMBOL_LEGIBILITY_PROBABILITY
 
@@ -54,6 +54,7 @@ class GenerationConfig:
     # The shared sampling policy supplies the balanced branch and common domains.
     sampling: SamplingPolicy = field(default_factory=default_sampling_policy)
     normal_probability: float = .6
+    random_probability: float = 0.
     normal_gameplay: GameplayPolicy = field(default_factory=GameplayPolicy)
     normal_mine_density_range: tuple = field(default_factory=lambda: BoardPolicy().mine_density_range)
     normal_use_standard_mine_counts: bool = True
@@ -77,6 +78,7 @@ class GenerationConfig:
             raise ValueError("sampling.gameplay must describe the balanced branch")
         object.__setattr__(self, "normal_mine_density_range", validate_normal_options(
             self.normal_probability, self.normal_mine_density_range, self.normal_use_standard_mine_counts))
+        validate_random_probability(self.normal_probability, self.random_probability)
         object.__setattr__(self, "normal_gameplay", deepcopy(self.normal_gameplay))
         object.__setattr__(self, "standalone_source_budget", deepcopy(budget))
         object.__setattr__(self, "sampling", deepcopy(self.sampling))
@@ -92,13 +94,16 @@ class GenerationConfig:
         values["normal_gameplay"] = GameplayPolicy.from_dict(values["normal_gameplay"])
         return cls(**values)
 
+    def normal_policy(self) -> SamplingPolicy:
+        return replace(self.sampling, gameplay=self.normal_gameplay, board=replace(
+            self.sampling.board, mine_density_range=self.normal_mine_density_range,
+            use_standard_mine_counts=self.normal_use_standard_mine_counts))
+
     def sample_policy(self, rng) -> SamplingPolicy:
         """Select one gameplay branch before sampling a complete scene."""
         if self.normal_probability == 0 or (self.normal_probability < 1 and rng.random() >= self.normal_probability):
             return self.sampling
-        return replace(self.sampling, gameplay=self.normal_gameplay, board=replace(
-            self.sampling.board, mine_density_range=self.normal_mine_density_range,
-            use_standard_mine_counts=self.normal_use_standard_mine_counts))
+        return self.normal_policy()
 
 
 def preset(name: str, **overrides) -> GenerationConfig:

@@ -76,9 +76,6 @@ def _accepted_fields(metadata):
     fields = {
         'rows': str(metadata.rows), 'columns': str(metadata.columns),
         'board_branch': board['branch'], 'board_area': str(metadata.rows * metadata.columns),
-        'mine_count': str(provenance['mine_count']), 'mine_density': f"{provenance['mine_density']:.6f}",
-        'status': status, 'requested_progress': _progress_bin(provenance['requested_progress']),
-        'realized_progress': _progress_bin(provenance['realized_progress']),
         'logical_cell_size': str(request['appearance']['cell_size']),
         'fitted_cell_size': str(fitted['appearance']['cell_size']),
         'native_size': 'x'.join(map(str, rendering['native_size'])),
@@ -90,6 +87,11 @@ def _accepted_fields(metadata):
         'capture_resize_factor': f"{capture['resize_factor']:.6f}",
         'jpeg_quality': str(capture['jpeg_quality']),
     }
+    if status is not None:
+        fields.update(mine_count=str(provenance['mine_count']),
+                      mine_density=f"{provenance['mine_density']:.6f}", status=status,
+                      requested_progress=_progress_bin(provenance['requested_progress']),
+                      realized_progress=_progress_bin(provenance['realized_progress']))
     if 'symbol_legibility_enabled' in sampling:
         fields['symbol_legibility_enabled'] = 'yes' if sampling['symbol_legibility_enabled'] else 'no'
         fields['symbol_legibility_enlarged'] = 'yes' if any(
@@ -129,14 +131,13 @@ def _coverage_fields(metadata, pitch_x, pitch_y, all_hidden):
     covered, revealed = palette.get("covered"), palette.get("revealed")
     relationship = ("same" if isinstance(covered, str) and covered == revealed
                     else {"light": "revealed_lighter", "dark": "covered_lighter"}.get(color_mode, fallback))
-    return {
+    result = {
         "pitch_path": pitch["path"],
         "requested_pitch_bin": pitch_bin(pitch["requested_pitch"]),
         "fitted_pitch_bin": pitch_bin(native_pitch),
         "pitch_bin": pitch_bin((pitch_x + pitch_y) / 2),
         "extraction_size": str(source_input_size(source)[0]),
         "generation_mode": provenance["generation_mode"],
-        "gameplay_state": sampling["gameplay_category"] if status == "active" else status,
         "capture_resampling": (provenance["capture_transform"]["resampling"]
                                if tuple(provenance["capture_transform"]["actual_scale"]) != (1., 1.) else "not applied"),
         "color_mode": color_mode,
@@ -144,6 +145,9 @@ def _coverage_fields(metadata, pitch_x, pitch_y, all_hidden):
         "palette_relationship": relationship,
         "all_hidden": "yes" if all_hidden else "no",
     }
+    if status is not None:
+        result["gameplay_state"] = sampling["gameplay_category"] if status == "active" else status
+    return result
 
 
 class DatasetStatistics:
@@ -200,9 +204,10 @@ class DatasetStatistics:
             self.extra_accepted[name][value] += 1
         for name, value in (fields | extra).items():
             self.cell_distributions[name][value] += cell_count
-        strata = [("style", fields["style"]), ("status", fields["status"]),
-                  ("appearance_policy", fields["appearance_mode"]),
-                  *((name, extra[name]) for name in ("pitch_bin", "palette_relationship", *_EXTRA_STRATA))]
+        strata = [("style", fields["style"]), ("appearance_policy", fields["appearance_mode"]),
+                  *((name, extra[name]) for name in ("pitch_bin", "palette_relationship", *_EXTRA_STRATA) if name in extra)]
+        if "status" in fields:
+            strata.append(("status", fields["status"]))
         for name, value in strata:
             self.strata[name][value].observe(visible, cell_count)
 

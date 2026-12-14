@@ -48,6 +48,8 @@ def build_parser():
     for split in SPLITS:
         generate.add_argument(f"--{split}", type=nonnegative)
     generate.add_argument("--seed", type=nonnegative)
+    generate.add_argument("--normal-probability", type=float)
+    generate.add_argument("--random-probability", type=float)
     generate.add_argument("--workers", type=positive, default=os.process_cpu_count() or 1)
     generate.add_argument("--png-compression", type=nonnegative, choices=range(10), default=1, metavar="0-9")
     generate.add_argument("--max-attempts", type=positive, default=30)
@@ -106,7 +108,7 @@ def run_generate(args):
     destination = DATASETS_DIR / (args.dataset_name or args.preset)
     if destination.exists() or destination.is_symlink():
         raise FileExistsError(f"Destination already exists: {destination}")
-    config = preset(args.preset, **_overrides(args, (*SPLITS, "seed")), workers=args.workers,
+    config = preset(args.preset, **_overrides(args, (*SPLITS, "seed", "normal_probability", "random_probability")), workers=args.workers,
                     png_compression=args.png_compression, max_attempts=args.max_attempts, progress=args.progress)
     print(f"Generating {destination}: train={config.train}, val={config.val}, test={config.test}; "
           f"seed={config.seed}; workers={config.workers}", flush=True)
