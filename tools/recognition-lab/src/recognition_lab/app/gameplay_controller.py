@@ -10,6 +10,7 @@ from ..gameplay_execution import GameplayExecutor
 from ..gameplay_readiness import gameplay_readiness
 from ..solver_controller import SolverRequest, _analyze_request
 from ..solver_adapter import board_from_recognition
+from ..recognition.results import validate_region
 
 
 _TIMING_LABELS = (
@@ -100,6 +101,36 @@ class GameplayController:
         self._invalidated = False
         self.mouse = None  # Optional injectable backend; production executor imports lazily.
 
+    def refresh_prerequisites(self):
+        w = self.window
+        errors = []
+        if self.active or w.operations.active or w.capture_in_progress:
+            errors.append('the current operation or capture to finish')
+        if w.pipeline.cell is None:
+            errors.append('a loaded cell model')
+        frame = w.session.frame
+        if frame is None or frame.capture is None:
+            errors.append('capture provenance')
+            return errors
+        try:
+            w.session.validate_refresh_frame(frame)
+            capture = frame.capture
+            if capture.backend == 'MSS':
+                monitor = capture.monitor
+                x, y, width, height = (monitor[key] for key in ('left', 'top', 'width', 'height'))
+            elif capture.backend == 'Qt':
+                geometry = capture.monitor.geometry()
+                x, y, width, height = geometry.x(), geometry.y(), geometry.width(), geometry.height()
+            else:
+                raise ValueError('Unsupported capture backend')
+            rx, ry, rw, rh = validate_region(capture.region, width, height)
+            mapping = frame.mapping
+            if (mapping.origin_x, mapping.origin_y, mapping.logical_width, mapping.logical_height) != (x + rx, y + ry, rw, rh):
+                raise ValueError('Capture mapping does not match provenance')
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            errors.append(str(exc) or 'valid capture provenance and compatible geometry')
+        return errors
+
     def start(self):
         w = self.window
         if self.active:
@@ -111,8 +142,7 @@ class GameplayController:
             if errors:
                 raise ValueError(', '.join(errors))
             frame = w.session.frame
-            solver_result = w.solver_controller.current_result
-            recognition = solver_result.request.recognition
+            recognition = w.solver_controller.current_result.request.recognition
             executor = GameplayExecutor(plan, recognition.board, frame.mapping, primary, mouse=self.mouse)
             mouse = self.mouse
             if mouse is None:
@@ -122,8 +152,31 @@ class GameplayController:
         except Exception as exc:
             QMessageBox.warning(w, 'Play next step', str(exc))
             return
+        self._begin(frame, executor, mouse, cursor_position)
+        self._schedule(self._execute_batch)
+
+    def start_refresh(self):
+        errors = self.refresh_prerequisites()
+        if errors:
+            QMessageBox.warning(self.window, 'Recapture and analyze', 'Requires: ' + ', '.join(errors))
+            return
+        mouse = self.mouse
+        cursor_position = None
+        try:
+            if mouse is None:
+                import pyautogui
+                mouse = pyautogui
+            cursor_position = tuple(mouse.position())
+        except Exception:
+            mouse = None
+        self._begin(self.window.session.frame, None, mouse, cursor_position)
+        self._schedule(self._refresh, self.capture_delay)
+
+    def _begin(self, frame, executor, mouse, cursor_position):
+        w = self.window
         self.timings = GameplayTimings()
-        executor.mouse = _TimedMouse(executor.mouse, self.timings)
+        if executor is not None:
+            executor.mouse = _TimedMouse(executor.mouse, self.timings)
         self._serial += 1
         self.active = True
         self._stage = None
@@ -132,9 +185,10 @@ class GameplayController:
         self.executor = executor
         self._cursor_mouse = mouse
         self._cursor_position = cursor_position
+        self.capture_delay = w.solver_dashboard.capture_delay.value()
         self.frame = frame
-        self.result = recognition.source_result
-        self.grid = recognition.grid
+        self.result = w.session.result
+        self.grid = w.session.selection.grid()
         self.generation = w.session.generation
         self.identity = w.session.selection.geometry_id()
         self.selection_revision = w.session.selection.selection_revision
@@ -154,7 +208,6 @@ class GameplayController:
         w.hide()
         w.setEnabled(False)
         w.update_action_states()
-        self._schedule(self._execute_batch)
 
     def _current(self):
         w = self.window
@@ -229,7 +282,7 @@ class GameplayController:
             if value.error or value.cancelled:
                 self._finish(value.error or 'Gameplay cancelled', cancelled=value.cancelled)
             else:
-                self._schedule(self._refresh, 100)
+                self._schedule(self._refresh, self.capture_delay)
         elif stage == 'recognition':
             self._schedule(lambda: self._accept_recognition(value))
         elif stage == 'analysis':
@@ -244,6 +297,7 @@ class GameplayController:
             self.window.refresh_selection()
 
     def _refresh(self):
+        self._invalidate()
         with self.timings.measure('final_capture'):
             frame = self._capture()
         if frame.size != self.frame.size or frame.mapping != self.frame.mapping:
@@ -290,7 +344,8 @@ class GameplayController:
 
     def cancel(self):
         if self.active:
-            self.executor.cancel()
+            if self.executor is not None:
+                self.executor.cancel()
             if self._stage != 'batch' or not self.window.operations.active:
                 self._finish('Gameplay cancelled', cancelled=True)
 
@@ -301,13 +356,14 @@ class GameplayController:
         self.active = False
         self._serial += 1
         counts, durations, total = self.timings.snapshot()
-        report = self.executor.report
-        outcome = 'completed' if error is None else ('cancelled' if cancelled or report.cancelled else f'failed: {error}')
+        report = self.executor.report if self.executor is not None else None
+        outcome = 'completed' if error is None else ('cancelled' if cancelled or (report is not None and report.cancelled) else f'failed: {error}')
         summary = '; '.join(f'{label}: {counts[key]} / {durations[key] * 1000:.1f} ms'
                             for key, label in _TIMING_LABELS)
+        actions = (f'actions: {len(report.completed)} completed, {len(report.skipped)} skipped, '
+                   f'{len(self.executor.actions)} planned; ' if report is not None else '')
         w.log_event('info' if error is None else 'warning', 'gameplay',
-                    f'{outcome}; actions: {len(report.completed)} completed, {len(report.skipped)} skipped, '
-                    f'{len(self.executor.actions)} planned; {summary}; total: 1 / {total * 1000:.1f} ms; '
+                    f'{outcome}; {actions}{summary}; total: 1 / {total * 1000:.1f} ms; '
                     'stage durations may overlap; screen capture includes final recapture')
         if error and self.window.session.frame is self.frame and self.window.session.selection.geometry_id() == self.identity:
             self._invalidate()
@@ -320,10 +376,11 @@ class GameplayController:
         if self.panel_visible:
             w.raise_()
             w.activateWindow()
-        try:
-            self._cursor_mouse.moveTo(*self._cursor_position, duration=0, _pause=False)
-        except Exception as exc:
-            w.log_event('warning', 'gameplay', f'Cursor restoration failed: {type(exc).__name__}: {exc}')
+        if self._cursor_mouse is not None:
+            try:
+                self._cursor_mouse.moveTo(*self._cursor_position, duration=0, _pause=False)
+            except Exception as exc:
+                w.log_event('warning', 'gameplay', f'Cursor restoration failed: {type(exc).__name__}: {exc}')
         if self.overlay_visible:
             w.overlay.show()
         w.refresh_selection()

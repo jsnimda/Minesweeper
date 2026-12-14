@@ -419,3 +419,74 @@ def test_cursor_restore_failure_does_not_invalidate_success(app, game, monkeypat
     assert window.session.selection.cell_result is not None and not game.warnings
     assert 'Cursor restoration failed: RuntimeError: fake fail-safe' in window.session_log.text()
     assert 'gameplay | completed;' in window.session_log.text()
+
+
+def test_capture_delay_is_configurable_without_invalidating_analysis(app, game, monkeypatch):
+    window = game.window
+    delay = window.solver_dashboard.capture_delay
+    assert (delay.minimum(), delay.maximum(), delay.value()) == (0, 10000, 100)
+    current = window.solver_controller.current_result
+    revision = window.solver_controller.revision
+    delay.setValue(735)
+    assert window.solver_controller.current_result is current and window.solver_controller.revision == revision
+    delays = []
+    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda ms, callback: (delays.append(ms), callback()))
+    window.actions['play_next_step'].trigger()
+    drain(app, window)
+    assert delays.count(735) == 1 and len(game.capture) == 1
+
+
+def test_manual_refresh_without_solver_result_or_cell_recognition(app, game, monkeypatch):
+    from recognition_lab.app import gameplay_controller as gameplay
+    window = game.window
+    window.show()
+    window.canvas.set_transform(ViewportTransform(2, 8, -3))
+    window.layer_widgets['centers'].setChecked(False)
+    selection = window.session.selection
+    selection.clear_cell_result(selection.geometry_id())
+    window.solver_controller._results.clear()
+    window.refresh_selection()
+    assert not window.actions['play_next_step'].isEnabled()
+    assert window.actions['recapture_analyze'].isEnabled()
+    assert selection.cell_result is None
+    calls, delays = [], []
+    recognize, analyze = window.pipeline.recognize_cells, gameplay._analyze_request
+    def record_recognition(*args, **kwargs):
+        calls.append('recognition')
+        return recognize(*args, **kwargs)
+    def record_analysis(request):
+        calls.append('analysis')
+        return analyze(request)
+    monkeypatch.setattr(window.pipeline, 'recognize_cells', record_recognition)
+    monkeypatch.setattr(gameplay, '_analyze_request', record_analysis)
+    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda ms, callback: (delays.append(ms), callback()))
+    window.solver_dashboard.capture_delay.setValue(0)
+    window.actions['recapture_analyze'].trigger()
+    drain(app, window)
+    assert not game.mouse.clicks and len(game.capture) == 1
+    assert calls == ['recognition', 'analysis'] and 0 in delays
+    assert selection.cell_result is not None and window.solver_controller.current_result is not None
+    assert window.session.result.carried_geometry and window.isVisible()
+    assert window.canvas.transform == ViewportTransform(2, 8, -3)
+    assert not window.layer_widgets['centers'].isChecked()
+    assert game.mouse.moves == [((5, 6), {'duration': 0, '_pause': False})]
+
+
+def test_manual_refresh_prerequisites_and_cancellation(app, game, monkeypatch):
+    window = game.window
+    window.pipeline.cell = None
+    window.update_action_states()
+    assert not window.actions['recapture_analyze'].isEnabled()
+    window.pipeline.cell = object()
+    window.update_action_states()
+    assert window.actions['recapture_analyze'].isEnabled()
+    pending = []
+    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, fn: pending.append((delay, fn)))
+    window.solver_dashboard.capture_delay.setValue(10000)
+    window.actions['recapture_analyze'].trigger()
+    assert pending[0][0] == 10000 and window.gameplay_controller.active
+    assert not window.actions['recapture_analyze'].isEnabled()
+    window.gameplay_controller.cancel()
+    pending[0][1]()
+    assert not game.capture and not game.mouse.clicks and not window.gameplay_controller.active
+    assert game.mouse.moves == [((5, 6), {'duration': 0, '_pause': False})]

@@ -52,6 +52,26 @@ class RecognitionSession:
         Matching capture metadata cannot establish that the board has not moved.
         Callers must establish that separately before using this path for gameplay.
         """
+        self.validate_refresh_frame(frame)
+        selection = self.selection
+        grid = selection.grid()
+        old_result = selection.snapshot.result
+        selected_cell = selection.selected_cell
+        carried_grid = replace(grid, detection_index=0, timings={}, diagnostics={})
+        result = RecognitionResult(
+            detections=[old_result.detections[grid.detection_index]], grids=[carried_grid],
+            detection_provenance=old_result.detection_provenance,
+            geometry_provenance=old_result.geometry_provenance, carried_geometry=True)
+        self._generation += 1
+        if before_replace is not None:
+            before_replace()
+        self._frame = frame
+        selection.replace(result)
+        selection.select(selection.snapshot.geometry_id(0))
+        selection._pending_inspected_cell = selected_cell
+
+    def validate_refresh_frame(self, frame: Frame):
+        """Check whether a frame can reuse the selected geometry without changing state."""
         old = self._frame
         selection = self.selection
         grid = selection.grid()
@@ -79,19 +99,6 @@ class RecognitionSession:
         old_result = selection.snapshot.result
         if not 0 <= grid.detection_index < len(old_result.detections):
             raise ValueError('Selected geometry has no matching detection')
-        selected_cell = selection.selected_cell
-        carried_grid = replace(grid, detection_index=0, timings={}, diagnostics={})
-        result = RecognitionResult(
-            detections=[old_result.detections[grid.detection_index]], grids=[carried_grid],
-            detection_provenance=old_result.detection_provenance,
-            geometry_provenance=old_result.geometry_provenance, carried_geometry=True)
-        self._generation += 1
-        if before_replace is not None:
-            before_replace()
-        self._frame = frame
-        selection.replace(result)
-        selection.select(selection.snapshot.geometry_id(0))
-        selection._pending_inspected_cell = selected_cell
 
     def continue_frame(self, frame: Frame, *, before_replace: Callable[[], None] | None = None):
         """Continue the selected board when the caller guarantees visual compatibility.

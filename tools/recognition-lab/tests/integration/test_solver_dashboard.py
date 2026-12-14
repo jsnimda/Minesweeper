@@ -17,7 +17,7 @@ from tests.integration.test_capture_continuation import window
 
 
 def test_dashboard_presents_deduction_guess_and_unavailable(app):
-    actions = {key: QAction(key) for key in ('analyze_board', 'play_next_step')}
+    actions = {key: QAction(key) for key in ('analyze_board', 'play_next_step', 'recapture_analyze')}
     panel = SolverDashboard(actions, SimpleNamespace(settings_changed=lambda *args: None))
     try:
         fields = panel.fields

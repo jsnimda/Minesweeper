@@ -30,7 +30,7 @@ class SolverDashboard(QWidget):
         self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         layout.addWidget(self.status)
         layout.addLayout(summary)
-        for key in ('analyze_board', 'play_next_step'):
+        for key in ('analyze_board', 'play_next_step', 'recapture_analyze'):
             button = QToolButton()
             button.setDefaultAction(actions[key])
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
@@ -56,6 +56,9 @@ class SolverDashboard(QWidget):
         self.budget = QSpinBox(); self.budget.setRange(0, 1_000_000_000); self.budget.setValue(10_000)
         self.budget.setToolTip('Maximum search nodes for each component and solver stage.')
         form.addRow('Nodes per component', self.budget)
+        self.capture_delay = QSpinBox(); self.capture_delay.setRange(0, 10_000)
+        self.capture_delay.setValue(100); self.capture_delay.setSuffix(' ms')
+        form.addRow('Capture delay', self.capture_delay)
         self.manual_mines.toggled.connect(self.mines.setEnabled)
         self.manual_mines.toggled.connect(solver.settings_changed)
         self.mines.valueChanged.connect(solver.settings_changed)

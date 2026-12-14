@@ -185,6 +185,7 @@ class MainWindow(QMainWindow):
             ('numeric', 'Recognize numeric display', self.recognition_controller.run_numeric),
             ('analyze_board', 'Analyze board', self.solver_controller.run),
             ('play_next_step', 'Play next step', self.gameplay_controller.start),
+            ('recapture_analyze', 'Recapture and analyze', self.gameplay_controller.start_refresh),
             ('dense', 'Inspect prediction', self.recognition_controller.run_dense_inspection),
             ('overlay', 'Toggle desktop overlay', self.toggle_overlay),
             ('fit', 'Fit to window', self.canvas.fit),
@@ -695,6 +696,9 @@ class MainWindow(QMainWindow):
                 errors.append(str(exc))
         self.solver_dashboard.update_summary(self.session.selection.grid(), self.solver_controller.current_result,
                                              self.solver_controller.status, errors, plan)
+        refresh_errors = self.gameplay_controller.refresh_prerequisites()
+        self.actions['recapture_analyze'].setEnabled(not refresh_errors)
+        self.actions['recapture_analyze'].setToolTip('Requires: ' + ', '.join(refresh_errors) if refresh_errors else 'Recapture and analyze the selected grid')
         self.actions['play_next_step'].setEnabled(not errors)
         self.actions['play_next_step'].setToolTip(plan_description(plan) +
                                                    ('. Requires: ' + ', '.join(errors) if errors else ''))
