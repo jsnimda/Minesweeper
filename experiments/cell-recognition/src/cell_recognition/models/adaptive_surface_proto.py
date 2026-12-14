@@ -61,6 +61,8 @@ class AdaptiveSurfaceProtoNet(nn.Module):
     """
 
     reference_threshold = 0.95
+    # Assisted curriculum sampling retains its historical cap. Predicted and
+    # override masks accepted by the model are uncapped.
     max_references = 32
 
     def __init__(self) -> None:
@@ -112,27 +114,29 @@ class AdaptiveSurfaceProtoNet(nn.Module):
             reference_override = reference_override.to(surface_features.device)
             if (reference_override & ~valid).any().item():
                 raise ValueError("Reference overrides must be extraction-valid")
-        prototypes, memberships, availability = [], [], []
-        for start, end in zip(offsets, offsets[1:]):
-            scores = confidence[start:end]
-            eligible = (valid[start:end] & (scores >= self.reference_threshold)
-                        if reference_override is None else reference_override[start:end])
-            indices = eligible.nonzero(as_tuple=True)[0]
-            if indices.numel() > self.max_references:
-                if reference_override is not None:
-                    raise ValueError("Digit reference override exceeds per-board cap")
-                indices = indices[scores[indices].topk(self.max_references).indices]
-            member = torch.zeros(end - start, dtype=torch.bool, device=surface_features.device)
-            member[indices] = True
-            count = indices.numel() - member.to(torch.long)
-            available = count > 0
-            board = normalized[start:end]
-            total = board[indices].sum(dim=0)
-            prototype = (total.unsqueeze(0) - board * member.unsqueeze(1)) / count.clamp_min(1).unsqueeze(1)
-            prototypes.append(prototype)
-            memberships.append(member)
-            availability.append(available)
-        return torch.cat(prototypes), torch.cat(memberships), torch.cat(availability)
+        member = ((valid & (confidence >= self.reference_threshold))
+                  if reference_override is None else reference_override)
+        board = self._packed_board_indices(offsets, surface_features.device)
+        totals, counts = self._reference_statistics(normalized, member[:, None], board, len(offsets) - 1)
+        remaining = counts[board, 0] - member.long()
+        prototypes = (totals[board, 0] - normalized * member[:, None]) / remaining.clamp_min(1)[:, None]
+        return prototypes, member, remaining > 0
+
+    @staticmethod
+    def _packed_board_indices(offsets: list[int], device: torch.device) -> Tensor:
+        lengths = torch.tensor([end - start for start, end in zip(offsets, offsets[1:])], device=device)
+        return torch.repeat_interleave(torch.arange(len(offsets) - 1, device=device), lengths)
+
+    @staticmethod
+    def _reference_statistics(features: Tensor, membership: Tensor, board: Tensor,
+                              board_count: int) -> tuple[Tensor, Tensor]:
+        """Aggregate each Boolean reference group without cell-pair matrices."""
+        groups = membership.shape[1]
+        sums = features.new_zeros((board_count, groups, features.shape[1]))
+        sums = sums.index_add(0, board, features[:, None, :] * membership[:, :, None])
+        counts = torch.zeros((board_count, groups), dtype=torch.long, device=features.device)
+        counts = counts.index_add(0, board, membership.long())
+        return sums, counts
 
     def classify_surface(self, surface_features: Tensor, prototypes: Tensor,
                          comparison_available: Tensor) -> tuple[Tensor, Tensor, Tensor]:
@@ -154,8 +158,8 @@ class AdaptiveSurfaceProtoNet(nn.Module):
                                    bypass_consistency: Tensor | None = None) -> BlankPrototypes:
         """Select blank references and check full-board means before leave-one-out.
 
-        Selection ranks the joint confidence of none content and the respective
-        same/different digit match. Membership records selected candidates even
+        Selection uses none-content and same/different digit thresholds.
+        Membership records selected candidates even
         when consistency subsequently rejects their board's prototype.
         A training-only per-board bypass retains rejection diagnostics while
         allowing rejected, nonempty groups to participate in comparisons.
@@ -186,67 +190,33 @@ class AdaptiveSurfaceProtoNet(nn.Module):
             if (reference_override & ~extraction_valid.to(surface_features.device)[:, None]).any().item():
                 raise ValueError("Reference overrides must be extraction-valid")
         digit_reference_mask = digit_reference_mask.to(surface_features.device)
-        means, members, usable, available, checks, checked, rejected = [], [], [], [], [], [], []
-        for board_index, (start, end) in enumerate(zip(offsets, offsets[1:])):
-            board = normalized[start:end]
-            p = probability[start:end]
-            base = valid[start:end] & (none[start:end] >= self.reference_threshold)
-            eligible = (base & (p <= 1 - self.reference_threshold),
-                        base & (p >= self.reference_threshold))
-            if reference_override is not None:
-                eligible = (reference_override[start:end, 0], reference_override[start:end, 1])
-            scores = (none[start:end] * (1 - p), none[start:end] * p)
-            board_members, totals, counts, full_means = [], [], [], []
-            for mask, score in zip(eligible, scores):
-                indices = mask.nonzero(as_tuple=True)[0]
-                if indices.numel() > self.max_references:
-                    if reference_override is not None:
-                        raise ValueError("Blank reference override exceeds per-board cap")
-                    indices = indices[score[indices].topk(self.max_references).indices]
-                member = torch.zeros(end - start, dtype=torch.bool, device=board.device)
-                member[indices] = True
-                total = board[indices].sum(dim=0)
-                count = indices.numel()
-                board_members.append(member)
-                totals.append(total)
-                counts.append(count)
-                full_means.append(total / max(count, 1))
-            digit_mask = digit_reference_mask[start:end]
-            digit_count = digit_mask.sum().clamp_min(1)
-            digit_mean = board[digit_mask].sum(dim=0) / digit_count
-            pair_available = torch.stack((digit_mask.any() & (counts[0] > 0),
-                                          digit_mask.any() & (counts[1] > 0),
-                                          torch.tensor(counts[0] > 0 and counts[1] > 0, device=board.device)))
-            differences = torch.stack(((digit_mean - full_means[0]).abs(),
-                                       (digit_mean - full_means[1]).abs(),
-                                       (full_means[0] - full_means[1]).abs()))
-            raw_checks = self.relation(differences).squeeze(1)
-            check_logits = torch.where(pair_available, raw_checks, torch.zeros_like(raw_checks))
-            check_prob = check_logits.sigmoid()
-            failures = pair_available & torch.stack((check_prob[0] > 1 - self.reference_threshold,
-                                                      check_prob[1] < self.reference_threshold,
-                                                      check_prob[2] > 1 - self.reference_threshold))
-            board_rejected = torch.stack((failures[0] | failures[2], failures[1] | failures[2]))
-            board_usable = torch.tensor([count > 0 for count in counts], device=board.device) & ~board_rejected
-            if bypass_consistency is not None:
-                board_usable = torch.tensor([count > 0 for count in counts], device=board.device) & (bypass_consistency[board_index] | ~board_rejected)
-            board_means, board_available = [], []
-            for group in range(2):
-                member = board_members[group]
-                remaining = counts[group] - member.long()
-                board_means.append((totals[group].unsqueeze(0) - board * member.unsqueeze(1))
-                                   / remaining.clamp_min(1).unsqueeze(1))
-                board_available.append((remaining > 0) & board_usable[group])
-            means.append(torch.stack(board_means, dim=1))
-            members.append(torch.stack(board_members, dim=1))
-            usable.append(board_usable)
-            available.append(torch.stack(board_available, dim=1))
-            checks.append(check_logits)
-            checked.append(pair_available)
-            rejected.append(board_rejected)
-        return BlankPrototypes(torch.cat(means), torch.cat(members), torch.stack(usable),
-                               torch.cat(available), torch.stack(checks), torch.stack(checked),
-                               torch.stack(rejected))
+        base = valid & (none >= self.reference_threshold)
+        members = (torch.stack((base & (probability <= 1 - self.reference_threshold),
+                                base & (probability >= self.reference_threshold)), dim=1)
+                   if reference_override is None else reference_override)
+        board = self._packed_board_indices(offsets, surface_features.device)
+        board_count = len(offsets) - 1
+        all_members = torch.cat((digit_reference_mask[:, None], members), dim=1)
+        totals, counts = self._reference_statistics(normalized, all_members, board, board_count)
+        full_means = totals / counts.clamp_min(1).unsqueeze(-1)
+        pairs = torch.tensor(((0, 1), (0, 2), (1, 2)), device=surface_features.device)
+        pair_available = (counts[:, pairs[:, 0]] > 0) & (counts[:, pairs[:, 1]] > 0)
+        differences = (full_means[:, pairs[:, 0]] - full_means[:, pairs[:, 1]]).abs()
+        raw_checks = self.relation(differences).squeeze(-1)
+        check_logits = torch.where(pair_available, raw_checks, torch.zeros_like(raw_checks))
+        check_prob = check_logits.sigmoid()
+        failures = pair_available & torch.stack((check_prob[:, 0] > 1 - self.reference_threshold,
+                                                  check_prob[:, 1] < self.reference_threshold,
+                                                  check_prob[:, 2] > 1 - self.reference_threshold), dim=1)
+        rejected = torch.stack((failures[:, 0] | failures[:, 2],
+                                failures[:, 1] | failures[:, 2]), dim=1)
+        usable = (counts[:, 1:] > 0) & ~rejected
+        if bypass_consistency is not None:
+            usable = (counts[:, 1:] > 0) & (bypass_consistency[:, None] | ~rejected)
+        remaining = counts[board, 1:] - members.long()
+        means = (totals[board, 1:] - normalized[:, None, :] * members[:, :, None]) / remaining.clamp_min(1).unsqueeze(-1)
+        available = (remaining > 0) & usable[board]
+        return BlankPrototypes(means, members, usable, available, check_logits, pair_available, rejected)
 
     def classify_pass2(self, surface_features: Tensor, pass1_surface_logits: Tensor,
                        local_surface_logits: Tensor, digit_matching_logits: Tensor,

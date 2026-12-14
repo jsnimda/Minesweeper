@@ -48,18 +48,17 @@ def test_selection_masks_isolation_and_leave_one_out():
     torch.testing.assert_close(other[:4], proto[:4])
 
 
-def test_digit_probability_sum_threshold_and_cap():
+def test_digit_probability_sum_threshold_without_cap():
     model = AdaptiveSurfaceProtoNet()
     features = torch.rand(36, 64)
     probabilities = torch.full((36, 15), 0.001)
-    probabilities[:, 0] = torch.linspace(0.049, 0.001, 36)
+    probabilities[:, 0] = torch.linspace(0.047, 0.001, 36)
     probabilities[:, 1:9] = (1 - probabilities[:, :1] - 6 * 0.001) / 8
     _, member, available = model.construct_prototypes(features, probabilities.log(), torch.tensor([0, 36]), torch.ones(36, dtype=torch.bool))
     eligible = probabilities[:, 1:9].sum(1) >= 0.95
-    expected = probabilities[:, 1:9].sum(1).topk(32).indices
     assert eligible.sum() >= 32
-    assert member.sum() == 32
-    assert member[expected].all()
+    assert torch.equal(member, eligible)
+    assert member.sum() > 32
     assert available.all()
     low = logits([0, 1])
     low[0] = 0
@@ -198,7 +197,7 @@ def test_consistency_rejects_individual_and_mutual_failures():
     assert blanks.consistency_available.tolist() == [[False, True, False]]
 
 
-def test_blank_cap_and_singleton_exact_fallback():
+def test_uncapped_blank_and_singleton_exact_fallback():
     model = controlled_proto()
     n = 36
     features = torch.zeros(n, 64)
@@ -210,8 +209,7 @@ def test_blank_cap_and_singleton_exact_fallback():
     digit[0] = True
     blanks = model.construct_blank_prototypes(features, content, matching, comparison, digit,
                                                torch.tensor([0, n]), torch.ones(n, dtype=torch.bool))
-    assert blanks.reference_mask[:, 1].sum() == 32
-    assert blanks.reference_mask[matching.topk(32).indices].sum() == 32
+    assert blanks.reference_mask[:, 1].sum() == n - 1
     # Singleton cannot compare to itself; force a nonzero correction to verify
     # fallback is exact even after fusion learns.
     args = list(blank_inputs())

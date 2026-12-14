@@ -73,7 +73,7 @@ def test_rejects_misaligned_and_corrupt_diagnostics():
         summarize_prototype(predictions, arrays, 0.)
 
 
-def test_capped_candidates_singleton_and_rejected_comparison_coverage():
+def test_uncapped_candidates_singleton_and_rejected_comparison_coverage():
     import torch
     from cell_recognition.models import AdaptiveSurfaceProtoNet
     from cell_recognition.prototype_evaluation import PrototypeCollector
@@ -102,7 +102,7 @@ def test_capped_candidates_singleton_and_rejected_comparison_coverage():
     collector(batch, None)
     arrays = collector.arrays(['a', 'b'])
     assert arrays['blank_revealed_candidate'].sum() == 41
-    assert arrays['blank_revealed_reference'].sum() == 33
+    assert arrays['blank_revealed_reference'].sum() == 41
     assert not arrays['blank_revealed_comparison'][42]  # Singleton excludes itself.
     assert arrays['blank_revealed_comparison'][41]
     decoded = decode_visible(DualHeadOutput(output.surface_logits, output.content_logits))
@@ -115,8 +115,8 @@ def test_capped_candidates_singleton_and_rejected_comparison_coverage():
     })
     report = summarize_prototype(predictions, arrays, 0.)
     group = report['blank_candidates']['revealed']
-    assert (group['confident_candidates'], group['selected_references'], group['excluded_by_cap']) == (41, 33, 8)
-    assert group['cap_exclusion_rate'] == pytest.approx(8 / 41)
+    assert (group['confident_candidates'], group['selected_references'], group['excluded_by_cap']) == (41, 41, 0)
+    assert group['cap_exclusion_rate'] == pytest.approx(0)
     assert report['blank_comparison_coverage']['revealed_count'] == 42
     assert report['groups']['extraction_resolution']['8']['blank_comparison_coverage']['revealed_count'] == 42
     # A consistency failure removes per-target availability even for a populated group.
