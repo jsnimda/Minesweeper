@@ -234,3 +234,20 @@ def test_cancellation_invalidates_scheduled_capture(game, monkeypatch):
     pending.pop(0)()
     assert not game.capture and not game.mouse.clicks and game.warnings
     assert not game.window.gameplay_controller.active
+
+
+def test_configuration_hidden_and_disabled_during_gameplay(app, game, monkeypatch):
+    window = game.window
+    window.show()
+    window.actions['configuration'].trigger()
+    monkeypatch.setattr(window.gameplay_controller, '_schedule', lambda *args: None)
+    window.gameplay_controller.start()
+    try:
+        assert window.gameplay_controller.active
+        assert not window.isVisible() and not window.configuration_dialog.isVisible()
+        assert not window.configuration_dialog.isEnabled()
+        assert not window.actions['configuration'].isEnabled()
+    finally:
+        window.gameplay_controller._finish(None)
+    assert window.isVisible() and window.configuration_dialog.isVisible()
+    assert window.configuration_dialog.isEnabled() and window.actions['configuration'].isEnabled()

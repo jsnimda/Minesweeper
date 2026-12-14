@@ -62,8 +62,10 @@ class GameplayController:
         self.solver_revision = w.solver_controller.revision
         self.selected_cell = w.session.selection.selected_cell
         self.panel_visible, self.overlay_visible = w.isVisible(), w.overlay.isVisible()
+        self.configuration_visible = w.configuration_dialog.isVisible()
         w.capture_in_progress = True
         w.overlay.hide()
+        w.configuration_dialog.hide()
         w.hide()
         w.setEnabled(False)
         w.update_action_states()
@@ -230,6 +232,8 @@ class GameplayController:
         w.setEnabled(True)
         if self.panel_visible:
             w.show()
+        if self.configuration_visible:
+            w.configuration_dialog.show()
         if self.overlay_visible:
             w.overlay.show()
         w.refresh_selection()

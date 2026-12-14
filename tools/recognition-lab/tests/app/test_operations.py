@@ -80,11 +80,15 @@ def test_window_rejects_close_and_drops_replaced_frame_completion(monkeypatch):
     monkeypatch.setattr(QMessageBox, 'information', lambda parent, *args: notices.append(args))
     try:
         window.show()
+        window.actions['configuration'].trigger()
+        assert window.configuration_dialog.isVisible()
         window.lifecycle_controller.preparation_summary = 'stale'
         window.operations.start_worker(lambda: 'old result', results.append)
         assert window.lifecycle_controller.preparation_summary is None
         assert window.statusBar().currentMessage() == 'Processing…'
         assert not window.model_controls.device.isEnabled()
+        assert not window.configuration_dialog.isEnabled()
+        assert not window.actions['configuration'].isEnabled()
         assert not window.close()
         assert notices == [('Processing', 'Wait for the current job to finish before closing.')]
         window.set_frame(Frame(np.array(Image.new('RGB', (32, 32))), None, 'replacement'))
@@ -92,6 +96,8 @@ def test_window_rejects_close_and_drops_replaced_frame_completion(monkeypatch):
         assert not results
         assert 'recognition #1 | Obsolete completion ignored' in window.session_log.text()
         assert window.model_controls.device.isEnabled()
+        assert window.configuration_dialog.isEnabled()
+        assert window.actions['configuration'].isEnabled()
         assert window.statusBar().currentMessage() == 'Ready'
         window.capture_in_progress = True
         assert not window.close()

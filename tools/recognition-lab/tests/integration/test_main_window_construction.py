@@ -19,7 +19,7 @@ def test_initial_window_structure_and_shared_actions(monkeypatch):
         assert window.workspace.currentWidget() is not window.viewer_container
         assert window.canvas.parent() is window.viewer_container
         assert [window.inspector_selector.itemText(i) for i in range(window.inspector_selector.count())] == [
-            'Inspect', 'Numeric CTC', 'Cell Inspector', 'Performance', 'Settings']
+            'Inspect', 'Numeric CTC', 'Cell Inspector', 'Performance']
         for dock, name, area in (
             (window.explorer_dock, 'explorerDock', Qt.DockWidgetArea.LeftDockWidgetArea),
             (window.inspector_dock, 'inspectorDock', Qt.DockWidgetArea.RightDockWidgetArea),
@@ -94,7 +94,7 @@ def test_inspector_dropdown_and_pages_stay_synchronized(app):
     window = MainWindow()
     try:
         selector, pages = window.inspector_selector, window.inspector_pages
-        assert selector.count() == pages.count() == 5
+        assert selector.count() == pages.count() == 4
         assert selector.currentIndex() == pages.currentIndex() == 0
         for index in range(selector.count()):
             selector.setCurrentIndex(index)
@@ -104,6 +104,35 @@ def test_inspector_dropdown_and_pages_stay_synchronized(app):
             pages.setCurrentWidget(pages.widget(index))
             assert selector.currentIndex() == index
             assert selector.currentText() == selector.itemText(index)
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_configuration_dialog_reuses_controls_and_shared_action(app):
+    window = MainWindow()
+    try:
+        window.show()
+        action = window.actions['configuration']
+        models_menu = next(action.menu() for action in window.menuBar().actions() if action.text() == 'Models')
+        assert action in models_menu.actions() and action in window.bar.actions()
+        assert window.actions['preferences'] is not action
+        dialog, controls = window.configuration_dialog, window.model_controls
+        assert dialog.parent() is window and dialog.windowTitle() == 'Configuration'
+        assert not dialog.isModal()
+        assert [window.configuration_tabs.tabText(i) for i in range(window.configuration_tabs.count())] == ['Models', 'Capture']
+        action.trigger()
+        assert dialog.isVisible()
+        controls.imgsz.setValue(640)
+        window.backend.setCurrentText('Qt')
+        dialog.close()
+        assert not dialog.isVisible()
+        action.trigger()
+        assert window.configuration_dialog is dialog and window.model_controls is controls
+        assert controls.imgsz.value() == 640 and window.backend.currentText() == 'Qt'
+        assert dialog.isVisible()
+        window.close()
+        assert not dialog.isVisible()
     finally:
         window.close()
         app.processEvents()

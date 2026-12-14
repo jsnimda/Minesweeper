@@ -197,3 +197,24 @@ def test_delayed_capture_rejects_obsolete_request(app, window, monkeypatch, chan
     assert not window.capture_in_progress and not captures
     assert warnings and 'obsolete' in warnings[0][2]
     assert (window.session.frame, window.session.generation, state.snapshot, state.cell_result, state.selected) == before
+
+
+def test_configuration_hidden_during_hidden_window_capture(app, window, monkeypatch):
+    window.show()
+    window.actions['configuration'].trigger()
+    window.hide_panel.setChecked(True)
+    pending, observed = [], []
+    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, fn: pending.append(fn))
+    def capture(*args):
+        observed.append((window.isVisible(), window.configuration_dialog.isVisible()))
+        return Frame(np.array(Image.new('RGB', (32, 20))), None, 'mock')
+    monkeypatch.setattr(ui, 'capture_frame', capture)
+    window.capture(False)
+    try:
+        assert not window.isVisible() and not window.configuration_dialog.isVisible()
+        assert not window.actions['configuration'].isEnabled()
+    finally:
+        pending.pop()()
+    assert observed == [(False, False)]
+    assert window.isVisible() and window.configuration_dialog.isVisible()
+    assert window.actions['configuration'].isEnabled()

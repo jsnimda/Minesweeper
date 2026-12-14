@@ -5,7 +5,7 @@ import numpy as np
 from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QTimer, Slot
 from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPalette
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDockWidget, QDoubleSpinBox, QFileDialog, QFormLayout,
+    QApplication, QCheckBox, QComboBox, QDialog, QDockWidget, QDoubleSpinBox, QFileDialog, QFormLayout,
     QHBoxLayout, QHeaderView, QInputDialog, QLabel, QListWidget, QMainWindow, QMenu, QMessageBox,
     QPushButton, QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QTabWidget, QToolBar,
     QToolButton, QTreeWidget, QVBoxLayout, QWidget,
@@ -67,6 +67,7 @@ class MainWindow(QMainWindow):
         self._build_welcome_page()
         self._build_explorer_dock()
         self._build_inspector_dock()
+        self._build_configuration_dialog()
         self._build_layers_dock()
         self._build_solver_dock()
         self._build_diagnostics_dock()
@@ -205,6 +206,7 @@ class MainWindow(QMainWindow):
             ('profile_revert', 'Revert to Saved Profile', lambda: self.configuration_controller.revert_profile()),
             ('profile_delete', 'Delete Profile…', lambda: self.configuration_controller.delete_profile()),
             ('preferences', 'Preferences…', self.preferences_controller.edit_preferences),
+            ('configuration', 'Configuration…', self.show_configuration),
             ('quit', 'Quit', self.close),
             ('reset_layout', 'Reset layout', None),
             ('focus', 'Focus mode', None),
@@ -294,7 +296,6 @@ class MainWindow(QMainWindow):
         self.inspector_controller = InspectorController(add_page, self.session, self.pipeline, self.solver_controller)
         add_page(self.performance_panel.inspector, 'Performance')
         self.performance_panel.bind_navigation(self.explorer_tabs, self.inspector_pages)
-        self._build_settings_page(add_page)
         self.inspector_dock = self.make_dock('Inspector', panel, Qt.DockWidgetArea.RightDockWidgetArea)
 
     def _build_layers_dock(self):
@@ -363,16 +364,33 @@ class MainWindow(QMainWindow):
         layers_form.addRow('Overlay opacity', self.opacity)
         self.layers_dock = self.make_dock('Layers', self.scroll_panel(layers_panel), Qt.DockWidgetArea.RightDockWidgetArea)
 
-    def _build_settings_page(self, add_page):
-        panel = QWidget(); form = QFormLayout(panel)
+    def _build_configuration_dialog(self):
+        self.configuration_dialog = QDialog(self)
+        self.configuration_dialog.setWindowTitle('Configuration')
+        layout = QVBoxLayout(self.configuration_dialog)
+        self.configuration_tabs = QTabWidget()
+        layout.addWidget(self.configuration_tabs)
+
+        models_panel = QWidget(); models_form = QFormLayout(models_panel)
+        models_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.model_controls = ModelControls(models_form, self.actions, PROJECT_ROOT, self.choose_path)
+        self.configuration_tabs.addTab(self.scroll_panel(models_panel), 'Models')
+
+        capture_panel = QWidget(); form = QFormLayout(capture_panel)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        self.model_controls = ModelControls(form, self.actions, PROJECT_ROOT, self.choose_path)
         self.backend = QComboBox(); self.backend.addItems(['MSS', 'Qt']); self.backend.currentTextChanged.connect(self.refresh_monitors)
         self.monitor = QComboBox(); self.highres = QCheckBox('MSS high resolution on macOS'); self.highres.setChecked(True)
         self.hide_panel = QCheckBox('Hide lab during capture'); self.hide_panel.setChecked(True)
         form.addRow('Capture backend', self.backend); form.addRow('Monitor', self.monitor)
         form.addRow(self.highres); form.addRow(self.hide_panel)
-        add_page(self.scroll_panel(panel), 'Settings')
+        self.configuration_tabs.addTab(self.scroll_panel(capture_panel), 'Capture')
+
+    def show_configuration(self):
+        if self.operations.active or self.capture_in_progress:
+            return
+        self.configuration_dialog.show()
+        self.configuration_dialog.raise_()
+        self.configuration_dialog.activateWindow()
 
     def _build_solver_dock(self):
         panel = QWidget(); form = QFormLayout(panel)
@@ -432,6 +450,7 @@ class MainWindow(QMainWindow):
         for key in ('select_cells', 'clear_refresh_cells'):
             recognition_menu.addAction(self.actions[key])
         models_menu = menu_bar.addMenu('Models')
+        models_menu.addAction(self.actions['configuration']); models_menu.addSeparator()
         models_menu.addAction(self.actions['load_all_models']); models_menu.addAction(self.actions['unload_all_models']); models_menu.addSeparator()
         for key in ('load_yolo', 'unload_yolo', 'load_phase', 'unload_phase', 'load_cell', 'unload_cell', 'load_numeric', 'unload_numeric'): models_menu.addAction(self.actions[key])
         tools_menu = menu_bar.addMenu('Tools'); tools_menu.addAction(self.actions['mouse'])
@@ -443,10 +462,10 @@ class MainWindow(QMainWindow):
                            ('capture_screen', 'Capture new'), ('capture_continue', 'Capture and continue'), ('capture_region', 'Capture region'),
                            ('yolo', 'Detect'), ('geometry', 'Geometry'), ('all', 'Run all'),
                            ('fit', 'Fit'), ('actual', 'Actual size'), ('focus', 'Focus'),
-                           ('preferences', 'Preferences')]:
+                           ('configuration', 'Configuration'), ('preferences', 'Preferences')]:
             self.actions[key].setIconText(label)
         for group in (('open_image', 'open_folder', 'capture_screen', 'capture_continue', 'capture_region'),
-                      ('yolo', 'geometry', 'all', 'numeric'), ('preferences',)):
+                      ('yolo', 'geometry', 'all', 'numeric'), ('configuration', 'preferences')):
             if self.bar.actions(): self.bar.addSeparator()
             for key in group: self.bar.addAction(self.actions[key])
 
@@ -598,7 +617,7 @@ class MainWindow(QMainWindow):
         names = {'open_image': 'folder-open', 'open_folder': 'folder', 'capture_screen': 'monitor',
                  'capture_region': 'scan-line', 'capture_continue': 'monitor', 'yolo': 'scan', 'geometry': 'grid-3x3',
                  'all': 'play', 'fit': 'maximize', 'actual': 'scaling',
-                 'focus': 'panels-top-left', 'preferences': 'settings', 'save': 'save'}
+                 'focus': 'panels-top-left', 'configuration': 'settings-2', 'preferences': 'settings', 'save': 'save'}
         palette = QApplication.palette()
         self.minimap_toggle.setIcon(icon('map', palette))
         self.zoom_out.setIcon(icon('zoom-out', palette))
@@ -679,6 +698,8 @@ class MainWindow(QMainWindow):
             self.actions[key].setEnabled(not capturing and not busy and self.session.can_continue_frame())
         self.actions['save'].setEnabled(image and not capturing)
         idle = not busy and not capturing
+        self.configuration_dialog.setEnabled(idle)
+        self.actions['configuration'].setEnabled(idle)
         settings = self.settings()
         prerequisites = self.recognition_controller.action_prerequisites(settings, idle)
         for key, missing in prerequisites.items():
@@ -906,8 +927,12 @@ class MainWindow(QMainWindow):
         self.capture_in_progress = True
         self.update_action_states()
         overlay_visible = self.overlay.isVisible(); panel_visible = self.isVisible()
+        configuration_visible = self.configuration_dialog.isVisible()
+        hide_panel = self.hide_panel.isChecked()
         self.overlay.hide()
-        if self.hide_panel.isChecked(): self.hide()
+        if hide_panel:
+            self.configuration_dialog.hide()
+            self.hide()
         backend = self.backend.currentText(); highres = self.highres.isChecked()
         def finish():
             try:
@@ -926,6 +951,7 @@ class MainWindow(QMainWindow):
             finally:
                 self.capture_in_progress = False
                 if panel_visible: self.show()
+                if hide_panel and configuration_visible: self.configuration_dialog.show()
                 self.update_action_states()
         QTimer.singleShot(250, finish)
 
@@ -960,8 +986,11 @@ class MainWindow(QMainWindow):
         self.update_action_states()
         overlay_visible = self.overlay.isVisible()
         panel_visible = self.isVisible()
+        configuration_visible = self.configuration_dialog.isVisible()
+        hide_panel = self.hide_panel.isChecked()
         self.overlay.hide()
-        if self.hide_panel.isChecked():
+        if hide_panel:
+            self.configuration_dialog.hide()
             self.hide()
 
         def finish():
@@ -986,6 +1015,8 @@ class MainWindow(QMainWindow):
                 self.capture_in_progress = False
                 if panel_visible:
                     self.show()
+                if hide_panel and configuration_visible:
+                    self.configuration_dialog.show()
                 self.update_action_states()
         QTimer.singleShot(250, finish)
 
@@ -1210,4 +1241,5 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, 'Processing', 'Wait for the current job to finish before closing.'); event.ignore(); return
         self.workspace_controller.save_workspace()
         QApplication.instance().removeEventFilter(self)
+        self.configuration_dialog.close()
         self.overlay.close(); event.accept()
