@@ -3,6 +3,7 @@
 from contextlib import contextmanager, nullcontext
 
 import skia
+import numpy as np
 
 from ..image_conversion import image_to_pillow
 from .board import CellState, get_visible_cells
@@ -73,7 +74,7 @@ def _draw_content(canvas, x, y, size, state, font, palette, mine_under_flag,
     elif state == CellState.QUESTION_MARK:
         font_text(canvas, "?", x + size/2, y + size/2, font, symbols.get("question_mark", palette[6]),
                   size, font_sx, font_sy, font_dx, font_dy)
-    elif state == CellState.FLAG:
+    elif state in (CellState.FLAG, CellState.FLAG_ON_MINE):
         if mine_under_flag:
             _draw_resolved_mine(canvas, x, y, size, **resolved["mine"])
         _draw_resolved_flag(canvas, x, y, size, **resolved["flag"])
@@ -248,9 +249,18 @@ def render_board(
                     windows7.highlight_multiplier(primary_override.revealed),
                 )
 
-    # Resolve the board's visible state and geometry before drawing.
-    cells = get_visible_cells(game) if visible_cells is None else visible_cells
-    opened = _opened_surfaces(game, cells, style)
+    # Visual-only grids have no gameplay state or hidden minefield.
+    if game is None:
+        cells = np.asarray(visible_cells)
+        if (cells.ndim != 2 or not all(cells.shape) or cells.dtype.kind not in "iu"
+                or np.any(cells < 0) or np.any(cells > int(CellState.FLAG_ON_MINE))
+                or (style != "windows7" and np.any(cells == CellState.FLAG_ON_MINE))):
+            raise ValueError("Invalid visual cell states for board style")
+        opened = ((cells != CellState.HIDDEN) & (cells != CellState.FLAG)
+                  & (cells != CellState.QUESTION_MARK))
+    else:
+        cells = get_visible_cells(game) if visible_cells is None else visible_cells
+        opened = _opened_surfaces(game, cells, style)
     rows, columns = cells.shape
     gap = cell_gap(style, size, microsoft_gap_ratio=microsoft_gap_ratio,
                    rounded_gap_ratio=rounded_gap_ratio)
@@ -331,10 +341,9 @@ def render_board(
         mine_transformed |= legibility['mine']['multiplier'] > 1
 
     # Share the overlay predicate between drawing and visual annotations.
-    mine_under_flags = (
+    mine_under_flags = ((cells == CellState.FLAG_ON_MINE) if game is None else
         (cells == CellState.FLAG) & (game["board"] == -1)
-        & (style == "windows7" and game["status"] == "lost")
-    )
+        & (style == "windows7" and game["status"] == "lost"))
 
     def draw_content(row, col, state):
         mine_under_flag = bool(mine_under_flags[row, col])
@@ -347,7 +356,7 @@ def render_board(
     # Default symbol transforms can also carry ink into a neighboring cell.
     two_pass_drawing = (
         mine_design is not None or flag_design is not None or mine_transformed or flag_transformed
-        or (style == "windows7" and (cells == CellState.FLAG).any())
+        or (style == "windows7" and np.isin(cells, (CellState.FLAG, CellState.FLAG_ON_MINE)).any())
     )
     elevate = style == 'microsoft' and microsoft_elevation
     surface_options = {"palette": surface_palette}
@@ -461,12 +470,11 @@ def render_board(
         'source': 'synthetic',
         'theme': theme,
         'style_parameters': parameters,
-        'generation_mode': game.get('generation_mode', 'normal'),
-        'target_number': game.get('target_number'),
-        'target_position': game.get('target_position'),
-        'board_seed': game.get('seed'),
-        'status': game['status'],
     }
+    if game is not None:
+        metadata.update(generation_mode=game.get('generation_mode', 'normal'),
+                        target_number=game.get('target_number'), target_position=game.get('target_position'),
+                        board_seed=game.get('seed'), status=game['status'])
     if cell_details:
         appearances = cells.copy()
         appearances[mine_under_flags] = CellState.FLAG_ON_MINE
@@ -476,6 +484,11 @@ def render_board(
                         cell_states=appearances.tolist(), opened_surfaces=opened.tolist())
     image = surface.makeImageSnapshot()
     return (image if native else image_to_pillow(image)), metadata
+
+
+def render_visual_board(cells, **board_options):
+    """Render a canonical visual-state grid without generating gameplay."""
+    return render_board(None, visible_cells=cells, **board_options)
 
 
 def render_game_region(game, **board_options):
