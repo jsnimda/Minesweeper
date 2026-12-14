@@ -233,6 +233,7 @@ def test_run_all_action_enabled_without_cell_model():
     from collections import defaultdict
     class Widget:
         def setEnabled(self, value): self.enabled = bool(value)
+        def setToolTip(self, value): self.tooltip = value
     pipeline, _, _, _ = setup_pipeline([True], cell=False)
     actions = defaultdict(Widget)
     window = SimpleNamespace(operations=SimpleNamespace(active=False), capture_in_progress=False,
@@ -247,7 +248,7 @@ def test_run_all_action_enabled_without_cell_model():
     from recognition_lab.models.lifecycle_controller import ModelLifecycleController
     window.lifecycle_controller = SimpleNamespace(update_action_availability=lambda idle: ModelLifecycleController.update_action_availability(SimpleNamespace(actions=actions, pipeline=pipeline, configuration_controller=window.configuration_controller), idle))
     window.recognition_controller = recognition_controller(window.session, pipeline, window.operations)
-    window.solver_controller = SimpleNamespace(prerequisites=lambda: ['current cell recognition'])
+    window.solver_controller = SimpleNamespace(prerequisites=lambda: ['current cell recognition'], current_result=None)
     MainWindow.update_action_states(window)
     assert actions['all'].enabled and not actions['cells'].enabled
     assert not actions['dense'].enabled

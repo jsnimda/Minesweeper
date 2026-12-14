@@ -16,6 +16,7 @@ from ..capture.screen import capture_frame, monitors
 from ..diagnostics.panel import DiagnosticsPanel
 from ..diagnostics.performance_panel import PerformancePanel
 from ..diagnostics.session_log import SessionLog
+from ..gameplay_readiness import gameplay_readiness, plan_description
 from ..inspection.cell_inspection import hit_recognition, selected_bounds
 from ..inspection.dense_inspection import OVERVIEW_MODE, PREDICTION_MODES
 from ..inspection.inspector_controller import InspectorController
@@ -165,6 +166,7 @@ class MainWindow(QMainWindow):
             ('clear_refresh_cells', 'Clear cell selection', self.clear_refresh_selection),
             ('numeric', 'Recognize numeric display', self.recognition_controller.run_numeric),
             ('analyze_board', 'Analyze board', self.solver_controller.run),
+            ('play_next_step', 'Play next step', None),
             ('dense', 'Inspect prediction', self.recognition_controller.run_dense_inspection),
             ('overlay', 'Toggle desktop overlay', self.toggle_overlay),
             ('fit', 'Fit to window', self.canvas.fit),
@@ -363,6 +365,8 @@ class MainWindow(QMainWindow):
         form.addRow('Nodes per component', self.solver_budget)
         button = QToolButton(); button.setDefaultAction(self.actions['analyze_board'])
         form.addRow(button)
+        play_button = QToolButton(); play_button.setDefaultAction(self.actions['play_next_step'])
+        form.addRow(play_button)
         self.solver_status = QLabel('No current solver analysis for the selected grid.')
         self.solver_status.setWordWrap(True)
         self.solver_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -658,6 +662,10 @@ class MainWindow(QMainWindow):
         self.actions['select_cells'].setEnabled(idle and selection.cell_result is not None)
         self.actions['clear_refresh_cells'].setEnabled(idle and bool(selection.refresh_cells))
         self.update_command_tips(prerequisites)
+        errors, plan = gameplay_readiness(self.session, self.solver_controller, self.pipeline, busy=not idle)
+        errors.append('live verification and desktop coordinate verification integration')
+        self.actions['play_next_step'].setEnabled(False)
+        self.actions['play_next_step'].setToolTip(plan_description(plan) + '. Requires: ' + ', '.join(errors))
         self.update_settings_status(settings)
         self.actions['overlay'].setEnabled(not capturing and ((result and mapped) or self.overlay.isVisible()))
         self.file_list.setEnabled(not capturing)

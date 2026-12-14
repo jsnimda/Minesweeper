@@ -20,14 +20,9 @@ class FakeDesktop:
     def __init__(self, states):
         self.states = dict(enumerate(states))
         self.clicks = []
-        self.verify_calls = 0
         self.matches = True
         self.after = None
         self.fail_click = False
-
-    def verify_board(self):
-        self.verify_calls += 1
-        return self.matches
 
     def cell_state(self, cell):
         return self.states[cell[1]]
@@ -45,12 +40,18 @@ class FakeDesktop:
 
 def executor(plan, desktop, *, board=None, mapping=None, primary=None):
     return GameplayExecutor(plan, board or FakeBoard(), mapping or DesktopMapping(10, 20, 40, 10, 80, 20),
-                            primary or VerifiedPrimaryMapping(100, 100, True), desktop, mouse=desktop)
+                            primary or VerifiedPrimaryMapping(100, 100, True), mouse=desktop)
 
 
 def run_all(value):
     while not value.report.finished:
-        value.step()
+        request = value.observation_request
+        try:
+            state = value.mouse.cell_state(request.action.cell)
+        except Exception as exc:
+            value.observe(request, compatible=False, error=str(exc))
+        else:
+            value.observe(request, state, compatible=value.mouse.matches)
     return value.report
 
 
@@ -62,7 +63,6 @@ def test_order_state_transitions_and_retina_coordinates():
                               (35, 25, 'left'), (45, 25, 'left')]
     assert [a.kind for a in report.completed] == ['unflag', 'unflag', 'flag', 'reveal', 'reveal']
     assert not report.skipped and not report.error and report.may_have_changed
-    assert desktop.verify_calls == 1
 
 
 def test_flood_revealed_cells_are_skipped():
@@ -122,9 +122,13 @@ def test_board_mismatch_and_backend_failure_stop_execution():
 def test_cancellation_between_steps():
     desktop = FakeDesktop(['hidden'] * 4)
     value = executor(GameplayPlan((), (), ((0, 0), (0, 1))), desktop)
-    assert not value.step().finished
+    request = value.observation_request
+    assert not value.observe(request, 'hidden', compatible=True).finished
+    after = value.observation_request
     assert value.cancel().cancelled
-    assert value.step().finished and len(desktop.clicks) == 1
+    with pytest.raises(ValueError, match='Obsolete'):
+        value.observe(after, 'revealed', compatible=True)
+    assert len(desktop.clicks) == 1
 
 
 @pytest.mark.parametrize('primary,mapping', [
@@ -152,7 +156,43 @@ def test_invalid_geometry_and_extraction_are_rejected():
         executor(GameplayPlan((), (), ((0, 0),)), desktop, board=b)
 
 
-def test_verifier_is_required():
-    with pytest.raises(ValueError, match='verifier'):
-        GameplayExecutor(GameplayPlan((), (), ((0, 0),)), FakeBoard(),
-                         DesktopMapping(10, 20, 40, 10, 80, 20), VerifiedPrimaryMapping(100, 100, True), None)
+
+def test_observations_are_single_use_and_bound_to_phase_and_executor():
+    desktop = FakeDesktop(['hidden'] * 4)
+    value = executor(GameplayPlan((), (), ((0, 0), (0, 1))), desktop)
+    other = executor(GameplayPlan((), (), ((0, 0),)), desktop)
+    before = value.observation_request
+    assert before.phase == 'before'
+    with pytest.raises(ValueError, match='Obsolete'):
+        value.observe(other.observation_request, 'hidden', compatible=True)
+    value.observe(before, 'hidden', compatible=True)
+    after = value.observation_request
+    assert after.phase == 'after' and after.action == before.action
+    with pytest.raises(ValueError, match='Obsolete'):
+        value.observe(before, 'hidden', compatible=True)
+    assert len(desktop.clicks) == 1 and not value.report.completed
+    value.observe(after, 'revealed', compatible=True)
+    assert value.report.completed == (Action('reveal', (0, 0)),)
+    with pytest.raises(ValueError, match='Obsolete'):
+        value.observe(after, 'revealed', compatible=True)
+    assert value.observation_request.action == Action('reveal', (0, 1))
+
+
+def test_rejects_failed_or_incompatible_after_observation_without_more_clicks():
+    for kwargs in ({'compatible': False}, {'compatible': False, 'error': 'capture failed'}):
+        desktop = FakeDesktop(['hidden'] * 4)
+        value = executor(GameplayPlan((), (), ((0, 0), (0, 1))), desktop)
+        value.observe(value.observation_request, 'hidden', compatible=True)
+        report = value.observe(value.observation_request, **kwargs)
+        assert report.finished and report.failed == Action('reveal', (0, 0))
+        assert report.may_have_changed and not report.completed and len(desktop.clicks) == 1
+
+
+def test_cancellation_before_first_observation_rejects_completion():
+    desktop = FakeDesktop(['hidden'] * 4)
+    value = executor(GameplayPlan((), (), ((0, 0),)), desktop)
+    request = value.observation_request
+    value.cancel()
+    with pytest.raises(ValueError, match='Obsolete'):
+        value.observe(request, 'hidden', compatible=True)
+    assert not desktop.clicks and not value.report.may_have_changed

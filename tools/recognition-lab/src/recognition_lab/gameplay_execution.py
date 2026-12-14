@@ -67,22 +67,27 @@ def _coordinates(board, mapping, primary, cell):
     return x, y
 
 
-class GameplayExecutor:
-    """One-click-at-a-time executor, independent of Qt and the solver.
+@dataclass(frozen=True, eq=False)
+class ObservationRequest:
+    """A single-use token identifying the action and observation phase."""
+    action: Action
+    phase: str
 
-    ``verifier.verify_board()`` must conservatively compare a fresh live capture
-    against the analyzed board before execution. ``verifier.cell_state(cell)``
-    must observe the current cell after any necessary settling and return 'hidden',
-    'flag', 'revealed', or an unrecognized value. The verifier must distinguish
-    ordinary two-state flags from question marks and other unsupported states.
-    Both methods must use fresh observations. Throughout execution the verifier
-    must detect scene incompatibility and terminal-game conditions and raise on
-    either, as well as on capture failure.
-    The caller is responsible for hiding overlays and scheduling calls to ``step``.
+
+class GameplayExecutor:
+    """Execute using fresh, caller-supplied observations, one phase at a time.
+
+    Observe ``observation_request`` only after it is issued, then pass that exact
+    token to ``observe``. The caller must check the initial live board against
+    the analyzed capture, and detect scene incompatibility, terminal-game states,
+    invalid extraction and capture failures on every observation. It must identify
+    ordinary two-state flags, use fresh captures after any necessary settling, and
+    report failures instead of guessing. No observations are captured here.
+
+    The caller must hide overlays, schedule observation and click phases, and
+    invalidate old results once ``report.may_have_changed`` is true.
     """
-    def __init__(self, plan, board, mapping, primary, verifier, *, mouse=None):
-        if verifier is None or not callable(getattr(verifier, 'verify_board', None)) or not callable(getattr(verifier, 'cell_state', None)):
-            raise ValueError('A live-board verifier is required')
+    def __init__(self, plan, board, mapping, primary, *, mouse=None):
         self.actions = tuple(Action(kind, cell) for kind, cells in
                              (('unflag', plan.unflag), ('flag', plan.flag), ('reveal', plan.reveal))
                              for cell in cells)
@@ -91,13 +96,10 @@ class GameplayExecutor:
         if set(plan.unflag) & set(plan.flag) or set(plan.flag) & set(plan.reveal):
             raise ValueError('Conflicting actions are unsupported')
         self.coordinates = {action: _coordinates(board, mapping, primary, action.cell) for action in self.actions}
-        # Validate the mapping even when there are no actions.
         if not self.actions:
             raise ValueError('No gameplay actions')
-        self.verifier = verifier
         self.mouse = mouse
         self._index = 0
-        self._verified = False
         self._completed = []
         self._skipped = []
         self._failed = None
@@ -105,6 +107,7 @@ class GameplayExecutor:
         self._cancelled = False
         self._may_have_changed = False
         self._revealed = False
+        self._request = ObservationRequest(self.actions[0], 'before')
 
     @property
     def report(self):
@@ -112,43 +115,61 @@ class GameplayExecutor:
                                self._cancelled, self._cancelled or self._error is not None or
                                self._index == len(self.actions), self._may_have_changed)
 
+    @property
+    def observation_request(self):
+        return None if self.report.finished else self._request
+
     def cancel(self):
         if not self.report.finished:
             self._cancelled = True
+            self._request = None
         return self.report
 
-    def step(self):
-        """Verify and execute at most one action; report any backend failure."""
-        if self.report.finished:
-            return self.report
-        action = self.actions[self._index]
+    def _advance(self):
+        self._index += 1
+        self._request = (ObservationRequest(self.actions[self._index], 'before')
+                         if self._index < len(self.actions) else None)
+
+    def observe(self, request, state=None, *, compatible, error=None):
+        """Submit one fresh observation, potentially clicking once on a before phase.
+
+        ``compatible`` must be True only after the caller has validated the scene;
+        for the first observation this includes matching the analyzed capture.
+        A false value or an observation error terminates execution. An obsolete,
+        duplicated, or foreign request raises ValueError without changing state.
+        """
+        if request is None or request is not self.observation_request:
+            raise ValueError('Obsolete observation request')
+        action = request.action
         try:
-            if not self._verified:
-                if self.verifier.verify_board() is not True:
-                    raise ValueError('Live board does not match the analyzed capture')
-                self._verified = True
-            state = self.verifier.cell_state(action.cell)
-            expected = 'flag' if action.kind == 'unflag' else 'hidden'
-            if action.kind == 'reveal' and self._revealed and state == 'revealed':
-                self._skipped.append(action)
-                self._index += 1
-                return self.report
-            if state != expected:
-                raise ValueError(f'Unexpected {state!r} state before {action.kind} at {action.cell}')
-            if self.mouse is None:
-                import pyautogui
-                self.mouse = pyautogui
-            x, y = self.coordinates[action]
-            self._may_have_changed = True
-            self.mouse.click(x=x, y=y, button='left' if action.kind == 'reveal' else 'right')
-            after = self.verifier.cell_state(action.cell)
-            wanted = {'unflag': 'hidden', 'flag': 'flag', 'reveal': 'revealed'}[action.kind]
-            if after != wanted:
-                raise ValueError(f'Unexpected {after!r} state after {action.kind} at {action.cell}; expected {wanted!r}')
-            self._completed.append(action)
-            self._revealed |= action.kind == 'reveal'
-            self._index += 1
+            if error is not None:
+                raise RuntimeError(f'Observation failed: {error}')
+            if compatible is not True:
+                raise ValueError('Live board does not match or is incompatible with the analyzed capture')
+            if request.phase == 'before':
+                expected = 'flag' if action.kind == 'unflag' else 'hidden'
+                if action.kind == 'reveal' and self._revealed and state == 'revealed':
+                    self._skipped.append(action)
+                    self._advance()
+                    return self.report
+                if state != expected:
+                    raise ValueError(f'Unexpected {state!r} state before {action.kind} at {action.cell}')
+                if self.mouse is None:
+                    import pyautogui
+                    self.mouse = pyautogui
+                x, y = self.coordinates[action]
+                self._may_have_changed = True
+                self.mouse.click(x=x, y=y, button='left' if action.kind == 'reveal' else 'right')
+                self._request = ObservationRequest(action, 'after')
+            else:
+                wanted = {'unflag': 'hidden', 'flag': 'flag', 'reveal': 'revealed'}[action.kind]
+                if state != wanted:
+                    raise ValueError(f'Unexpected {state!r} state after {action.kind} at {action.cell}; expected {wanted!r}')
+                self._completed.append(action)
+                self._revealed |= action.kind == 'reveal'
+                self._advance()
         except Exception as exc:
             self._failed = action
             self._error = f'{type(exc).__name__}: {exc}'
+            self._request = None
         return self.report
