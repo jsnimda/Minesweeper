@@ -23,11 +23,11 @@ from synthetic_scenes.sampling.policies.appearance.color import ColorPolicy
 def test_complete_palette_constraints_and_scopes(mode, colorfulness):
     result = color.sample_color_palette(policy=ColorPolicy(),
         rng=Random(42),
-        style="classic",
+        style="windows7",
         mode=mode,
         colorfulness=colorfulness,
     )
-    assert result.style == "classic"
+    assert result.style == "windows7"
     assert result.mode == mode
     assert result.colorfulness == colorfulness
     assert set(result.colors) == {
@@ -179,7 +179,7 @@ def test_style_validation_and_default_parameters(style, monkeypatch):
 
     def fake_generate(**kwargs):
         calls.append(kwargs)
-        return SimpleNamespace(colors={}, measurements=(), diagnostics=Diagnostics(1, 0, 0, 0, 0, 0))
+        return SimpleNamespace(colors={"covered": ((0, 0, 0),)}, measurements=(), diagnostics=Diagnostics(1, 0, 0, 0, 0, 0))
 
     monkeypatch.setattr(color, "generate_palette", fake_generate)
     result = color.sample_color_palette(policy=ColorPolicy(),
@@ -194,10 +194,15 @@ def test_style_validation_and_default_parameters(style, monkeypatch):
     assert calls[0]["scopes"]["surface"].gamut_aware
     assert calls[0]["scopes"]["foreground"].gamut_aware
     assert calls[0]["scopes"]["foreground"].chroma == defaults.FOREGROUND_CHROMA_RANGE
-    assert len(calls[0]["constraints"]) == 11
-    assert calls[0]["constraints"][0].min_ratio == defaults.MIN_BACKGROUND_SURFACE_CONTRAST
-    assert calls[0]["constraints"][1].min_ratio == defaults.MIN_SURFACE_CONTRAST
-    assert calls[0]["constraints"][2].min_ratio == defaults.MIN_FOREGROUND_CONTRAST
+    if style == "classic":
+        assert set(calls[0]["roles"]) & {"background", "covered", "revealed"} == {"covered"}
+        assert len(calls[0]["constraints"]) == 8
+        assert all(c.min_ratio == defaults.MIN_FOREGROUND_CONTRAST for c in calls[0]["constraints"])
+    else:
+        assert len(calls[0]["constraints"]) == 11
+        assert calls[0]["constraints"][0].min_ratio == defaults.MIN_BACKGROUND_SURFACE_CONTRAST
+        assert calls[0]["constraints"][1].min_ratio == defaults.MIN_SURFACE_CONTRAST
+        assert calls[0]["constraints"][2].min_ratio == defaults.MIN_FOREGROUND_CONTRAST
     assert not any(isinstance(c, ColorDistance) for c in calls[0]["constraints"])
 
 
@@ -236,7 +241,7 @@ def test_mixed_default_search_budget(monkeypatch):
 
     def fake_generate(**kwargs):
         calls.append(kwargs)
-        return SimpleNamespace(colors={}, measurements=(), diagnostics=Diagnostics(1, 0, 0, 0, 0, 0))
+        return SimpleNamespace(colors={"covered": ((0, 0, 0),)}, measurements=(), diagnostics=Diagnostics(1, 0, 0, 0, 0, 0))
 
     monkeypatch.setattr(color, "generate_palette", fake_generate)
     color.sample_color_palette(policy=ColorPolicy(), rng=Random(0), style="classic", mode="light", colorfulness="neutral")
@@ -247,3 +252,24 @@ def test_mixed_default_search_budget(monkeypatch):
         search_steps=500,
         pool_retries=3,
     )
+
+
+@pytest.mark.parametrize('mode', ['light', 'dark'])
+@pytest.mark.parametrize('colorfulness', ['neutral', 'subtle', 'colorful', 'vibrant'])
+def test_classic_shared_surface_and_foreground_constraints(mode, colorfulness):
+    policy = ColorPolicy()
+    def sample():
+        return color.sample_color_palette(rng=Random(42), style='classic', mode=mode,
+                                          colorfulness=colorfulness, policy=policy)
+    result = sample()
+    assert result == sample()
+    assert result.colors['background'] == result.colors['covered'] == result.colors['revealed']
+    assert len(result.measurements) == 15
+    assert all(m.passed for m in result.measurements)
+    for measurement in result.measurements:
+        a = result.colors[measurement.first[0]][measurement.first[1]]
+        b = result.colors[measurement.second[0]][measurement.second[1]]
+        assert measurement.value == pytest.approx(contrast_ratio(tuple(v / 255 for v in a), tuple(v / 255 for v in b)))
+        assert measurement.value >= policy.min_foreground_contrast
+    scopes = color.build_color_scopes(mode=mode, colorfulness=colorfulness, policy=policy)
+    assert scope_contains(scopes['surface'], result.colors['covered'][0])

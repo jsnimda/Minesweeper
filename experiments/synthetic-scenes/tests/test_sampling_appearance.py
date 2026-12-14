@@ -121,3 +121,22 @@ def test_real_palette_integration():
     assert result["metadata"]["color_mode"] in ("light", "dark")
     assert result["metadata"]["colorfulness"] in policy.color.surface_colorfulness_distribution
     json.dumps(result)
+
+
+@pytest.mark.usefixtures('prepared_fonts')
+@pytest.mark.parametrize('color_mode', ['light', 'dark'])
+def test_classic_mixed_shared_surface_reaches_renderer(color_mode):
+    from synthetic_scenes.minesweeper.board import generate_game
+    from synthetic_scenes.minesweeper.renderer import render_board
+
+    policy = policy_for('classic', 'mixed', font={'font_category_weights': {'sans_serif': 1}},
+                        color={'color_mode_weights': {color_mode: 1}})
+    result = sampler.sample_appearance(Random(12), split='train', faces=faces_for('training'), policy=policy)
+    appearance = result['appearance']
+    shared = appearance['region_background']
+    assert appearance['palette_override']['covered'] == appearance['palette_override']['revealed'] == shared
+    _, annotation = render_board(generate_game(), **appearance)
+    surfaces = annotation['style_parameters']['effective_palette']['surfaces']
+    assert surfaces['covered_face'] == surfaces['revealed_face'] == shared
+    assert surfaces['covered_highlight'] != surfaces['covered_edge']
+    assert surfaces['revealed_edge'] != shared

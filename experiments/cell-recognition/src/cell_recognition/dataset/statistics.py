@@ -123,8 +123,12 @@ def _coverage_fields(metadata, pitch_x, pitch_y, all_hidden):
         return value if isinstance(value, str) and value else fallback
 
     color_mode = recorded_category("color_mode")
-    # This is the sampled primary-palette relationship, not measured pixel luminance.
-    relationship = {"light": "revealed_lighter", "dark": "covered_lighter"}.get(color_mode, fallback)
+    # Use saved primary colors to identify shared surfaces while preserving old records.
+    fitted = provenance["fitted_scene"]["windows"][0]["content"]["appearance"]
+    palette = fitted.get("palette_override") or {}
+    covered, revealed = palette.get("covered"), palette.get("revealed")
+    relationship = ("same" if isinstance(covered, str) and covered == revealed
+                    else {"light": "revealed_lighter", "dark": "covered_lighter"}.get(color_mode, fallback))
     return {
         "pitch_path": pitch["path"],
         "requested_pitch_bin": pitch_bin(pitch["requested_pitch"]),

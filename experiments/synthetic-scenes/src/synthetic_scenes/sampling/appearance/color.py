@@ -1,8 +1,9 @@
 """Generate complete constrained palettes for future Mixed appearances."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from random import Random
 from typing import Mapping
+from types import MappingProxyType
 
 from synthetic_scenes.color.palette import (
     ColorDistance,
@@ -55,7 +56,7 @@ def build_color_scopes(*, mode, colorfulness, policy: ColorPolicy):
     }
 
 
-def build_color_constraints(*, mode, policy: ColorPolicy):
+def build_color_constraints(*, mode, policy: ColorPolicy, style=None):
     """Construct semantic constraints, including enabled optional constraints."""
     if mode not in ("light", "dark"):
         raise ValueError(f"Unknown color mode: {mode}")
@@ -75,7 +76,9 @@ def build_color_constraints(*, mode, policy: ColorPolicy):
         Contrast("wrong_flag_cross", "revealed", min_ratio=policy.min_foreground_contrast),
         Contrast("wrong_flag_cross", "mine_body", min_ratio=policy.min_foreground_contrast),
     ]
-    if policy.min_background_revealed_contrast is not None:
+    if style == "classic":
+        constraints = constraints[2:]
+    if style != "classic" and policy.min_background_revealed_contrast is not None:
         constraints.append(
             Contrast("background", "revealed", min_ratio=policy.min_background_revealed_contrast),
         )
@@ -119,20 +122,40 @@ def sample_color_palette(*, rng: Random, style, mode, policy: ColorPolicy, color
         "exploded_fill": ColorRole("foreground"),
         "wrong_flag_cross": ColorRole("foreground"),
     }
-    constraints = build_color_constraints(mode=mode, policy=policy)
+    constraints = build_color_constraints(mode=mode, policy=policy, style=style)
+    if style == "classic":
+        # One solver variable supplies all three surface roles.
+        del roles["background"]
+        del roles["revealed"]
+        solver_constraints = tuple(
+            replace(c, first="covered" if c.first == "revealed" else c.first,
+                    second="covered" if c.second == "revealed" else c.second)
+            if isinstance(c, Contrast) else c for c in constraints
+        )
+    else:
+        solver_constraints = constraints
     result = generate_palette(
         seed=rng.getrandbits(64),
         scopes=scopes,
         roles=roles,
-        constraints=constraints,
+        constraints=solver_constraints,
         budget=policy.budget,
         instrumentation=instrumentation,
     )
+    colors, measurements = result.colors, result.measurements
+    if style == "classic":
+        colors = MappingProxyType({**colors, "background": colors["covered"], "revealed": colors["covered"]})
+        measurements = tuple(
+            replace(m, first=(constraints[m.constraint_index].first, m.first[1]),
+                    second=(constraints[m.constraint_index].second, m.second[1]))
+            if isinstance(constraints[m.constraint_index], Contrast) else m
+            for m in measurements
+        )
     return MixedColorPalette(
         style=style,
         mode=mode,
         colorfulness=colorfulness,
-        colors=result.colors,
-        measurements=result.measurements,
+        colors=colors,
+        measurements=measurements,
         diagnostics=result.diagnostics,
     )

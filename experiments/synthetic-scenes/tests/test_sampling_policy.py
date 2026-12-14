@@ -74,7 +74,7 @@ def test_json_round_trip_preserves_draws(monkeypatch):
     restored = AppearancePolicy(**json.loads(json.dumps(asdict(original), sort_keys=True)))
     assert asdict(original) == asdict(restored)
     def generate(**kwargs):
-        return SimpleNamespace(colors={}, measurements=(), diagnostics=Diagnostics(1, 0, 0, 0, 0, 0))
+        return SimpleNamespace(colors={"covered": ((0, 0, 0),)}, measurements=(), diagnostics=Diagnostics(1, 0, 0, 0, 0, 0))
     monkeypatch.setattr(color, "generate_palette", generate)
     def draw(policy):
         rng = Random(14)

@@ -98,3 +98,18 @@ def test_scaled_noop_preserves_old_report_projection(records):
     legacy = stats.summary(extraction_requested=False, legacy_capture=True)
     assert legacy['board_distributions']['capture_resampling'] == {'LANCZOS': 1}
     assert legacy['cell_distributions']['capture_resampling'] == {'LANCZOS': 81}
+
+
+def test_shared_classic_surface_statistics_and_historical_colors(records):
+    _, annotation = records
+    appearance = annotation['provenance']['sampling']['games'][0]['appearance']
+    appearance.update(appearance_mode='mixed', color_mode='light')
+    fitted = annotation['provenance']['fitted_scene']['windows'][0]['content']['appearance']
+    for colors, expected in [({'covered': '#778899', 'revealed': '#778899'}, 'same'),
+                             ({'covered': '#778899', 'revealed': '#eeeeee'}, 'revealed_lighter')]:
+        fitted['palette_override'] = colors
+        stats = DatasetStatistics()
+        stats.observe(_metadata(annotation))
+        result = stats.summary(extraction_requested=False)
+        assert result['board_distributions']['palette_relationship'] == {expected: 1}
+        assert result['cell_distributions']['palette_relationship'] == {expected: 81}
