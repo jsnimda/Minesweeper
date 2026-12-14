@@ -30,9 +30,14 @@ def assert_default_layout(window):
     assert window.bar.isVisible()
     for dock, area in ((window.explorer_dock, Qt.DockWidgetArea.LeftDockWidgetArea),
                        (window.inspector_dock, Qt.DockWidgetArea.RightDockWidgetArea),
+                       (window.layers_dock, Qt.DockWidgetArea.RightDockWidgetArea),
+                       (window.solver_dock, Qt.DockWidgetArea.RightDockWidgetArea),
                        (window.diagnostics_dock, Qt.DockWidgetArea.BottomDockWidgetArea)):
         assert not dock.isFloating() and dock.isVisible()
         assert window.dockWidgetArea(dock) == area
+
+    assert set(window.tabifiedDockWidgets(window.inspector_dock)) == {window.layers_dock, window.solver_dock}
+    assert not window.inspector_dock.visibleRegion().isEmpty()
 
     # Both side docks sit above the full-width bottom dock.
     bottom = window.diagnostics_dock.geometry()
@@ -78,6 +83,7 @@ def test_default_sizing_before_toolbar_and_on_reset(monkeypatch):
 @pytest.mark.parametrize('restore', [True, False])
 def test_startup_restoration_uses_preference(window, restore):
     window.explorer_dock.hide()
+    window.layers_dock.hide()
     window.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, window.inspector_dock)
     window.app_settings.setValue('preferences/restore_workspace', restore)
     window.workspace_controller.save_workspace()
@@ -86,6 +92,7 @@ def test_startup_restoration_uses_preference(window, restore):
         other.show()
         QApplication.processEvents()
         assert other.explorer_dock.isHidden() == restore
+        assert other.layers_dock.isHidden() == restore
         area = Qt.DockWidgetArea.LeftDockWidgetArea if restore else Qt.DockWidgetArea.RightDockWidgetArea
         assert other.dockWidgetArea(other.inspector_dock) == area
     finally:
@@ -125,9 +132,11 @@ def test_invalid_saved_layout_resets_docks_and_toolbar(window, bad_state):
 @pytest.mark.parametrize('exit_action', ['focus', 'exit_focus', 'reset_layout', 'failed_restore'])
 def test_focus_preserves_layout_and_dock_actions(window, monkeypatch, exit_action):
     controller = window.workspace_controller
-    docks = (window.explorer_dock, window.inspector_dock, window.diagnostics_dock)
+    docks = (window.explorer_dock, window.inspector_dock, window.layers_dock, window.solver_dock, window.diagnostics_dock)
     window.inspector_dock.toggleViewAction().setEnabled(False)
     window.explorer_dock.hide()
+    window.layers_dock.hide()
+    window.solver_dock.setFloating(True)
     window.diagnostics_dock.setFloating(True)
     window.bar.hide()
     QApplication.processEvents()
@@ -145,11 +154,13 @@ def test_focus_preserves_layout_and_dock_actions(window, monkeypatch, exit_actio
     QApplication.processEvents()
     assert not controller.focus_active and not focus.isChecked()
     assert not window.actions['exit_focus'].isEnabled()
-    assert [dock.toggleViewAction().isEnabled() for dock in docks] == [True, False, True]
+    assert [dock.toggleViewAction().isEnabled() for dock in docks] == [True, False, True, True, True]
     if exit_action in ('reset_layout', 'failed_restore'):
         assert_default_layout(window)
     else:
         assert window.explorer_dock.isHidden() and window.inspector_dock.isVisible()
+        assert window.layers_dock.isHidden()
+        assert window.solver_dock.isFloating() and window.solver_dock.isVisible()
         assert window.diagnostics_dock.isFloating() and window.diagnostics_dock.isVisible()
         assert window.bar.isHidden()
 
@@ -161,12 +172,12 @@ def test_close_while_focused_saves_normal_layout_and_actual_geometry():
         window.show()
         window.explorer_dock.hide()
         app.processEvents()
-        normal = window.saveState(1)
+        normal = window.saveState(2)
         window.actions['focus'].trigger()
         window.resize(1100, 700)
         app.processEvents()
         geometry = window.saveGeometry()
-        assert window.saveState(1) != normal
+        assert window.saveState(2) != normal
         assert window.close()
         settings = QSettings(window.app_settings.fileName(), QSettings.Format.IniFormat)
         assert settings.value('workspace/geometry') == geometry

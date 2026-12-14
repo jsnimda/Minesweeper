@@ -3,7 +3,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QMainWindow
 
 
-_STATE_VERSION = 1
+_STATE_VERSION = 2
 
 
 def _set_bottom_corners(window):
@@ -19,15 +19,18 @@ def _set_default_dock_sizes(window, explorer, inspector, diagnostics):
 
 class WorkspaceController:
     @staticmethod
-    def initialize_docks(window: QMainWindow, explorer, inspector, diagnostics):
+    def initialize_docks(window: QMainWindow, explorer, inspector, layers, solver, diagnostics):
         """Apply the initial sizing before the menus and main toolbar are built."""
         _set_bottom_corners(window)
+        window.tabifyDockWidget(inspector, layers)
+        window.tabifyDockWidget(inspector, solver)
+        inspector.raise_()
         _set_default_dock_sizes(window, explorer, inspector, diagnostics)
 
-    def __init__(self, window: QMainWindow, explorer, inspector, diagnostics, toolbar,
+    def __init__(self, window: QMainWindow, explorer, inspector, layers, solver, diagnostics, toolbar,
                  focus_action, settings, restore_enabled, update_action_states):
         self.window = window
-        self.docks = (explorer, inspector, diagnostics)
+        self.docks = (explorer, inspector, layers, solver, diagnostics)
         self.toolbar = toolbar
         self.focus_action = focus_action
         self.settings = settings
@@ -72,6 +75,7 @@ class WorkspaceController:
         if self.focus_active:
             self.exit_focus()
         areas = (Qt.DockWidgetArea.LeftDockWidgetArea, Qt.DockWidgetArea.RightDockWidgetArea,
+                 Qt.DockWidgetArea.RightDockWidgetArea, Qt.DockWidgetArea.RightDockWidgetArea,
                  Qt.DockWidgetArea.BottomDockWidgetArea)
         for dock, area in zip(self.docks, areas):
             dock.setFloating(False)
@@ -79,10 +83,14 @@ class WorkspaceController:
             self.window.addDockWidget(area, dock)
             dock.show()
         _set_bottom_corners(self.window)
+        explorer, inspector, layers, solver, diagnostics = self.docks
+        self.window.tabifyDockWidget(inspector, layers)
+        self.window.tabifyDockWidget(inspector, solver)
+        inspector.raise_()
         self.window.removeToolBar(self.toolbar)
         self.window.addToolBar(Qt.ToolBarArea.TopToolBarArea, self.toolbar)
         self.toolbar.show()
-        _set_default_dock_sizes(self.window, *self.docks)
+        _set_default_dock_sizes(self.window, explorer, inspector, diagnostics)
 
     def toggle_focus(self, checked):
         if checked:

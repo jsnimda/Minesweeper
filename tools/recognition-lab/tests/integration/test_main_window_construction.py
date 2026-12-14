@@ -19,13 +19,19 @@ def test_initial_window_structure_and_shared_actions(monkeypatch):
         assert window.workspace.currentWidget() is not window.viewer_container
         assert window.canvas.parent() is window.viewer_container
         assert [window.inspector_tabs.tabText(i) for i in range(window.inspector_tabs.count())] == [
-            'Inspect', 'Numeric CTC', 'Cell Inspector', 'Performance', 'Layers', 'Settings', 'Solver']
+            'Inspect', 'Numeric CTC', 'Cell Inspector', 'Performance', 'Settings']
         for dock, name, area in (
             (window.explorer_dock, 'explorerDock', Qt.DockWidgetArea.LeftDockWidgetArea),
             (window.inspector_dock, 'inspectorDock', Qt.DockWidgetArea.RightDockWidgetArea),
+            (window.layers_dock, 'layersDock', Qt.DockWidgetArea.RightDockWidgetArea),
+            (window.solver_dock, 'solverDock', Qt.DockWidgetArea.RightDockWidgetArea),
             (window.diagnostics_dock, 'diagnosticsDock', Qt.DockWidgetArea.BottomDockWidgetArea),
         ):
             assert dock.objectName() == name and window.dockWidgetArea(dock) == area
+        assert set(window.tabifiedDockWidgets(window.inspector_dock)) == {window.layers_dock, window.solver_dock}
+        view_menu = window.menuBar().actions()[1].menu()
+        assert window.layers_dock.toggleViewAction() in view_menu.actions()
+        assert window.solver_dock.toggleViewAction() in view_menu.actions()
         file_menu = window.menuBar().actions()[0].menu()
         assert window.actions['open_image'] in file_menu.actions()
         assert window.actions['open_image'] in window.bar.actions()

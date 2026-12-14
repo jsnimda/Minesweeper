@@ -61,7 +61,7 @@ def test_diagnostics_dock_shrinks_and_pages_remain_accessible(monkeypatch, tmp_p
         dock.setFloating(True)
         app.processEvents()
         assert dock.isFloating()
-        assert window.restoreState(state, 1)
+        assert window.restoreState(state, 2)
         app.processEvents()
         assert not dock.isFloating()
         window.workspace_controller.reset_layout()

@@ -67,8 +67,11 @@ class MainWindow(QMainWindow):
         self._build_welcome_page()
         self._build_explorer_dock()
         self._build_inspector_dock()
+        self._build_layers_dock()
+        self._build_solver_dock()
         self._build_diagnostics_dock()
-        docks = self.explorer_dock, self.inspector_dock, self.diagnostics_dock
+        docks = (self.explorer_dock, self.inspector_dock, self.layers_dock,
+                 self.solver_dock, self.diagnostics_dock)
         WorkspaceController.initialize_docks(self, *docks)
         self._build_menus()
         self._build_main_toolbar()
@@ -279,12 +282,10 @@ class MainWindow(QMainWindow):
         self.inspector_controller = InspectorController(tabs, self.session, self.pipeline, self.solver_controller)
         tabs.addTab(self.performance_panel.inspector, 'Performance')
         self.performance_panel.bind_tabs(self.explorer_tabs, tabs)
-        self._build_layers_tab(tabs)
         self._build_settings_tab(tabs)
-        self._build_solver_tab(tabs)
         self.inspector_dock = self.make_dock('Inspector', tabs, Qt.DockWidgetArea.RightDockWidgetArea)
 
-    def _build_layers_tab(self, tabs):
+    def _build_layers_dock(self):
         layers_panel = QWidget(); layers_form = QFormLayout(layers_panel)
         layers_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.image_sampling = QComboBox()
@@ -348,7 +349,7 @@ class MainWindow(QMainWindow):
         self.opacity.setValue(.8)
         self.opacity.valueChanged.connect(self.overlay.setWindowOpacity)
         layers_form.addRow('Overlay opacity', self.opacity)
-        tabs.addTab(self.scroll_panel(layers_panel), 'Layers')
+        self.layers_dock = self.make_dock('Layers', self.scroll_panel(layers_panel), Qt.DockWidgetArea.RightDockWidgetArea)
 
     def _build_settings_tab(self, tabs):
         panel = QWidget(); form = QFormLayout(panel)
@@ -361,7 +362,7 @@ class MainWindow(QMainWindow):
         form.addRow(self.highres); form.addRow(self.hide_panel)
         tabs.addTab(self.scroll_panel(panel), 'Settings')
 
-    def _build_solver_tab(self, tabs):
+    def _build_solver_dock(self):
         panel = QWidget(); form = QFormLayout(panel)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.solver_mode = QComboBox()
@@ -390,7 +391,7 @@ class MainWindow(QMainWindow):
         self.solver_mines.valueChanged.connect(self.solver_controller.settings_changed)
         self.solver_mode.currentIndexChanged.connect(self.solver_controller.settings_changed)
         self.solver_budget.valueChanged.connect(self.solver_controller.settings_changed)
-        tabs.addTab(self.scroll_panel(panel), 'Solver')
+        self.solver_dock = self.make_dock('Solver', self.scroll_panel(panel), Qt.DockWidgetArea.RightDockWidgetArea)
 
     def solver_settings(self):
         return SolverSettings(self.solver_mode.currentData(),
@@ -411,7 +412,7 @@ class MainWindow(QMainWindow):
         view_menu = menu_bar.addMenu('View')
         for key in ('fit', 'actual', 'grid', 'overlay', 'focus', 'reset_layout'): view_menu.addAction(self.actions[key])
         view_menu.addSeparator()
-        for dock in (self.explorer_dock, self.inspector_dock, self.diagnostics_dock): view_menu.addAction(dock.toggleViewAction())
+        for dock in (self.explorer_dock, self.inspector_dock, self.layers_dock, self.solver_dock, self.diagnostics_dock): view_menu.addAction(dock.toggleViewAction())
         recognition_menu = menu_bar.addMenu('Recognition')
         for key in ('yolo', 'geometry', 'all', 'cells', 'incremental_cells', 'numeric', 'analyze_board'):
             recognition_menu.addAction(self.actions[key])
