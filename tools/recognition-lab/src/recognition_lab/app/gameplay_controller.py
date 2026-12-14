@@ -68,28 +68,6 @@ def _timed_call(timings, key, fn):
         return fn()
 
 
-class _TimedMouse:
-    def __init__(self, mouse, timings):
-        self.mouse = mouse
-        self.timings = timings
-
-    def click(self, *args, **kwargs):
-        with self.timings.measure('mouse'):
-            if self.mouse is None:
-                import pyautogui
-                self.mouse = pyautogui
-            pause = getattr(self.mouse, 'PAUSE', None)
-            try:
-                if pause is not None:
-                    self.mouse.PAUSE = 0
-                if getattr(self.mouse, "__name__", None) == "pyautogui":
-                    return self.mouse.click(*args, **kwargs, _pause=False)
-                return self.mouse.click(*args, **kwargs)
-            finally:
-                if pause is not None:
-                    self.mouse.PAUSE = pause
-
-
 class GameplayController:
     def __init__(self, window):
         self.window = window
@@ -143,7 +121,8 @@ class GameplayController:
                 raise ValueError(', '.join(errors))
             frame = w.session.frame
             recognition = w.solver_controller.current_result.request.recognition
-            executor = GameplayExecutor(plan, recognition.board, frame.mapping, primary, mouse=self.mouse)
+            executor = GameplayExecutor(plan, recognition.board, frame.mapping, primary, mouse=self.mouse,
+                                        hold_ms=w.solver_dashboard.mouse_hold.value())
             mouse = self.mouse
             if mouse is None:
                 import pyautogui
@@ -176,7 +155,7 @@ class GameplayController:
         w = self.window
         self.timings = GameplayTimings()
         if executor is not None:
-            executor.mouse = _TimedMouse(executor.mouse, self.timings)
+            executor.measure_action = lambda: self.timings.measure('mouse')
         self._serial += 1
         self.active = True
         self._stage = None

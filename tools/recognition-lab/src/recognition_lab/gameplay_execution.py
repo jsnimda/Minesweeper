@@ -1,6 +1,8 @@
 """Ordered batch execution with validated desktop coordinates."""
+from contextlib import nullcontext
 from dataclasses import dataclass
 from math import isfinite
+from time import sleep
 
 
 @dataclass(frozen=True)
@@ -62,9 +64,21 @@ def _coordinates(board, mapping, primary, cell):
     return x, y
 
 
+def _release_after_failsafe(mouse, button):
+    """Release only the held button at the current pointer position."""
+    platform = mouse.platformModule
+    # PyAutoGUI's X11 _mouseUp first moves the pointer; emit only its release event.
+    if getattr(platform, '__name__', '').endswith('_pyautogui_x11'):
+        platform.fake_input(platform._display, platform.X.ButtonRelease, platform.BUTTON_NAME_MAPPING[button])
+        platform._display.sync()
+    else:
+        x, y = platform._position()
+        platform._mouseUp(x, y, button)
+
+
 class GameplayExecutor:
     """Execute the deduplicated plan in a single cancellable batch."""
-    def __init__(self, plan, board, mapping, primary, *, mouse=None):
+    def __init__(self, plan, board, mapping, primary, *, mouse=None, hold_ms=0):
         unflag, reveal, flag = set(plan.unflag), set(plan.reveal), set(plan.flag)
         if flag & (unflag | reveal):
             raise ValueError('Conflicting actions are unsupported')
@@ -75,7 +89,11 @@ class GameplayExecutor:
         self.coordinates = {action: _coordinates(board, mapping, primary, action.cell) for action in self.actions}
         if not self.actions:
             raise ValueError('No gameplay actions')
+        if type(hold_ms) is not int or not 0 <= hold_ms <= 1000:
+            raise ValueError('Mouse hold duration must be between 0 and 1000 ms')
         self.mouse = mouse
+        self.hold_ms = hold_ms
+        self.measure_action = nullcontext
         self._completed = []
         self._failed = None
         self._error = None
@@ -115,7 +133,25 @@ class GameplayExecutor:
                     kwargs = dict(x=x, y=y, button='left' if action.kind == 'reveal' else 'right')
                     if getattr(mouse, '__name__', None) == 'pyautogui':
                         kwargs['_pause'] = False
-                    mouse.click(**kwargs)
+                    with self.measure_action():
+                        if self.hold_ms:
+                            pressed = False
+                            try:
+                                mouse.mouseDown(**kwargs)
+                                pressed = True
+                                sleep(self.hold_ms / 1000)
+                            finally:
+                                release_kwargs = kwargs
+                                if getattr(mouse, '__name__', None) == 'pyautogui':
+                                    release_kwargs = {'button': kwargs['button'], '_pause': False}
+                                try:
+                                    mouse.mouseUp(**release_kwargs)
+                                except getattr(mouse, 'FailSafeException', ()):
+                                    if pressed:
+                                        _release_after_failsafe(mouse, kwargs['button'])
+                                    raise
+                        else:
+                            mouse.click(**kwargs)
                     self._completed.append(action)
                 except Exception as exc:
                     self._failed = action

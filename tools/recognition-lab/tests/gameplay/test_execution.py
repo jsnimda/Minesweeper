@@ -96,3 +96,101 @@ def test_invalid_geometry_and_extraction_are_rejected():
     b.source_rectangles[0, 0] = [0, 0, 81, 20]
     with pytest.raises(ValueError):
         executor(GameplayPlan((), (), ((0, 0),)), desktop, board=b)
+
+
+def test_hold_uses_down_wait_up_for_both_buttons(monkeypatch):
+    from recognition_lab import gameplay_execution
+    events = []
+    class Mouse:
+        PAUSE = .2
+        FAILSAFE = True
+        def mouseDown(self, **kwargs):
+            assert self.PAUSE == 0 and self.FAILSAFE
+            events.append(('down', kwargs['button']))
+        def mouseUp(self, **kwargs):
+            assert self.PAUSE == 0 and self.FAILSAFE
+            events.append(('up', kwargs['button']))
+        def click(self, **kwargs):
+            pytest.fail('hold must not use click')
+    mouse = Mouse()
+    monkeypatch.setattr(gameplay_execution, 'sleep', lambda seconds: events.append(('sleep', seconds)))
+    value = GameplayExecutor(GameplayPlan((), ((0, 1),), ((0, 0),)), FakeBoard(),
+                             DesktopMapping(10, 20, 40, 10, 80, 20),
+                             VerifiedPrimaryMapping(100, 100, True), mouse=mouse, hold_ms=35)
+    assert len(value.execute().completed) == 2
+    assert events == [('down', 'left'), ('sleep', .035), ('up', 'left'),
+                      ('down', 'right'), ('sleep', .035), ('up', 'right')]
+    assert mouse.PAUSE == .2 and mouse.FAILSAFE
+
+
+def test_zero_hold_uses_click_without_sleep(monkeypatch):
+    from recognition_lab import gameplay_execution
+    desktop = FakeDesktop()
+    monkeypatch.setattr(gameplay_execution, 'sleep', lambda seconds: pytest.fail('unexpected sleep'))
+    value = executor(GameplayPlan((), (), ((0, 0),)), desktop)
+    assert len(value.execute().completed) == len(desktop.clicks) == 1
+
+
+@pytest.mark.parametrize('failure', ['sleep', 'down', 'cancel'])
+def test_hold_releases_button_on_failure_or_cancellation(monkeypatch, failure):
+    from recognition_lab import gameplay_execution
+    events = []
+    class Mouse:
+        def mouseDown(self, **kwargs):
+            events.append('down')
+            if failure == 'down':
+                raise RuntimeError('down failed')
+        def mouseUp(self, **kwargs):
+            events.append('up')
+    value = GameplayExecutor(GameplayPlan((), (), ((0, 0), (0, 1))), FakeBoard(),
+                             DesktopMapping(10, 20, 40, 10, 80, 20),
+                             VerifiedPrimaryMapping(100, 100, True), mouse=Mouse(), hold_ms=20)
+    def wait(seconds):
+        events.append('sleep')
+        if failure == 'sleep':
+            raise RuntimeError('wait failed')
+        if failure == 'cancel':
+            value.cancel()
+    monkeypatch.setattr(gameplay_execution, 'sleep', wait)
+    report = value.execute()
+    assert events == (['down', 'up'] if failure == 'down' else ['down', 'sleep', 'up'])
+    if failure == 'cancel':
+        assert report.cancelled and len(report.completed) == 1
+    else:
+        assert report.failed == Action('reveal', (0, 0)) and not report.completed
+
+
+def test_failsafe_during_hold_releases_without_cursor_motion(monkeypatch):
+    from recognition_lab import gameplay_execution
+    events = []
+    class FailSafeException(Exception):
+        pass
+    platform = SimpleNamespace(__name__='pyautogui._pyautogui_x11',
+                               X=SimpleNamespace(ButtonRelease=5),
+                               BUTTON_NAME_MAPPING={'left': 1, 'right': 3},
+                               _display=SimpleNamespace(sync=lambda: events.append('sync')),
+                               fake_input=lambda display, kind, button: events.append(('release', kind, button)))
+    class Mouse:
+        __name__ = 'pyautogui'
+        FAILSAFE = True
+        PAUSE = .1
+        platformModule = platform
+        def mouseDown(self, **kwargs):
+            assert self.FAILSAFE
+            events.append(('down', kwargs['button']))
+        def mouseUp(self, **kwargs):
+            assert self.FAILSAFE and kwargs == {'button': 'left', '_pause': False}
+            events.append('failsafe')
+            raise FailSafeException('corner')
+        def click(self, **kwargs):
+            pytest.fail('no further clicks allowed')
+    mouse = Mouse()
+    mouse.FailSafeException = FailSafeException
+    monkeypatch.setattr(gameplay_execution, 'sleep', lambda _: events.append('hold'))
+    value = GameplayExecutor(GameplayPlan((), (), ((0, 0), (0, 1))), FakeBoard(),
+                             DesktopMapping(10, 20, 40, 10, 80, 20),
+                             VerifiedPrimaryMapping(100, 100, True), mouse=mouse, hold_ms=20)
+    report = value.execute()
+    assert events == [('down', 'left'), 'hold', 'failsafe', ('release', 5, 1), 'sync']
+    assert report.failed == Action('reveal', (0, 0)) and 'FailSafeException' in report.error
+    assert not report.completed and mouse.FAILSAFE and mouse.PAUSE == .1

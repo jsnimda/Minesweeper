@@ -66,6 +66,8 @@ def game(app, window, monkeypatch):
         def __init__(self): self.clicks = []; self.moves = []
         def position(self): return (5, 6)
         def moveTo(self, *args, **kwargs): self.moves.append((args, kwargs))
+        def mouseDown(self, **kwargs): self._held = kwargs
+        def mouseUp(self, **kwargs): self.click(**kwargs)
         def click(self, **kwargs):
             self.clicks.append(kwargs)
             column = int((kwargs['x'] - 2) // 4)
@@ -490,3 +492,19 @@ def test_manual_refresh_prerequisites_and_cancellation(app, game, monkeypatch):
     pending[0][1]()
     assert not game.capture and not game.mouse.clicks and not window.gameplay_controller.active
     assert game.mouse.moves == [((5, 6), {'duration': 0, '_pause': False})]
+
+
+def test_mouse_hold_setting_is_captured_without_invalidating_analysis(app, game, monkeypatch):
+    from recognition_lab import gameplay_execution
+    window = game.window
+    hold = window.solver_dashboard.mouse_hold
+    assert (hold.minimum(), hold.maximum(), hold.value()) == (0, 1000, 20)
+    current, revision = window.solver_controller.current_result, window.solver_controller.revision
+    hold.setValue(37)
+    assert window.solver_controller.current_result is current and window.solver_controller.revision == revision
+    sleeps = []
+    monkeypatch.setattr(gameplay_execution, 'sleep', sleeps.append)
+    window.actions['play_next_step'].trigger()
+    drain(app, window)
+    assert sleeps == [.037] and len(game.mouse.clicks) == len(game.capture) == 1
+    assert 'Mouse execution: 1 /' in window.session_log.text()
