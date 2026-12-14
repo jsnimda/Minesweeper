@@ -30,3 +30,31 @@ def test_won():
 def test_lost():
     g=generate_game(status='lost',progress=.5)
     assert get_visible_cells(g)[g['triggered_mine']]==CellState.EXPLODED_MINE
+
+
+def test_low_density_flood_win_is_not_truncated(monkeypatch):
+    from synthetic_scenes.minesweeper import board as module
+    original = module.reveal_region
+    calls = []
+    def reveal(board, row, column):
+        result = original(board, row, column)
+        calls.append(int(result.sum()))
+        return result
+    monkeypatch.setattr(module, 'reveal_region', reveal)
+    game = generate_game(rows=9, columns=9, mine_count=1, status='active', progress=.95,
+                         seed=0, question_mark_count=1)
+    assert game['status'] == 'won'
+    assert calls == [80]
+    assert np.array_equal(game['revealed'], game['board'] != -1)
+    assert np.array_equal(game['flags'], game['board'] == -1)
+    assert not game.get('question_marks', np.zeros((9, 9))).any()
+
+
+@pytest.mark.parametrize('mode', ['normal', 'balanced'])
+def test_active_and_lost_statuses(mode):
+    active = generate_game(rows=9, columns=9, mine_count=25, status='active', progress=.05, seed=2, mode=mode)
+    assert active['status'] == 'active'
+    assert 0 < active['revealed'].sum() < 56
+    lost = generate_game(rows=9, columns=9, mine_count=1, status='lost', progress=.95, seed=1, mode=mode)
+    assert lost['status'] == 'lost' and lost['triggered_mine'] is not None
+    assert get_visible_cells(lost)[lost['triggered_mine']] == CellState.EXPLODED_MINE

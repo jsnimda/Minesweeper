@@ -171,7 +171,8 @@ def generate_game(
 
     Active and lost games can place markers on cells that remain covered and
     unflagged. In lost games this excludes all mines. New games are untouched
-    and won games have no eligible cells. An infeasible count raises ValueError.
+    and won games have no eligible cells. An infeasible count raises ValueError
+    unless the requested active game has naturally transitioned to a win.
     """
     if status not in {"new", "active", "won", "lost"}:
         raise ValueError(f"Unsupported status: {status}")
@@ -231,7 +232,7 @@ def generate_game(
                 n = (min(rows, r+2)-max(0, r-1)) * (min(columns, c+2)-max(0, c-1)) - 1
                 if target_number <= n and 0 <= mine_count-target_number <= rows*columns-n-1:
                     candidates.append((r, c))
-        if not candidates or (status in {"active", "lost"} and rows*columns-mine_count == 1):
+        if not candidates or (status == "lost" and rows*columns-mine_count == 1):
             raise ValueError("No feasible target position for this game")
         target = rng.choice(candidates)
     elif target_number is not None:
@@ -250,24 +251,22 @@ def generate_game(
     flags = np.zeros(board.shape, dtype=bool)
     triggered_mine = None
 
-    if status == "won":
-        revealed = board != -1
-        flags = board == -1
-
-    elif status in {"active", "lost"}:
+    if status in {"active", "lost"}:
         revealed = simulate_progress(
             board,
             progress,
             rng,
+            allow_win=status == "active",
             initial=reveal_region(board, *target) if target is not None else None,
         )
 
-        if status == "active" and not np.any(revealed):
-            raise ValueError(
-                "Could not generate an active game "
-                "without completing the board"
-            )
+        if status == "active" and np.all(revealed | (board == -1)):
+            status = "won"
 
+    if status == "won":
+        revealed = board != -1
+        flags = board == -1
+    elif status in {"active", "lost"}:
         mines = [
             (int(row), int(column))
             for row, column in np.argwhere(board == -1)
@@ -307,7 +306,7 @@ def generate_game(
         "triggered_mine": triggered_mine,
         "elapsed_seconds": int(elapsed_seconds),
     }
-    if question_mark_count or question_mark_limit:
+    if (question_mark_count or question_mark_limit) and status != "won":
         eligible = ~revealed & ~flags
         if status == "lost":
             eligible &= board != -1
@@ -454,7 +453,7 @@ def _balanced_minefield(rows: int, columns: int, mine_count: int, rng: random.Ra
     return board
 
 
-def _balanced_reveal(board: np.ndarray, progress: float, rng: random.Random) -> np.ndarray:
+def _balanced_reveal(board: np.ndarray, progress: float, rng: random.Random, *, allow_win: bool = False) -> np.ndarray:
     """Reveal balanced numbered cells, then flood empty regions without winning."""
     revealed = np.zeros(board.shape, dtype=bool)
     total = int(np.count_nonzero(board != -1))
@@ -464,7 +463,8 @@ def _balanced_reveal(board: np.ndarray, progress: float, rng: random.Random) -> 
         rng.shuffle(cells)
     counts = [0] * 8
     revealed_count = 0
-    while revealed_count < target and revealed_count < total - 1:
+    reveal_limit = total if allow_win else total - 1
+    while revealed_count < target and revealed_count < reveal_limit:
         eligible = [d for d, cells in enumerate(positions) if cells]
         if not eligible:
             break
@@ -475,7 +475,7 @@ def _balanced_reveal(board: np.ndarray, progress: float, rng: random.Random) -> 
         counts[digit] += 1
         revealed_count += 1
 
-    if revealed_count < target and revealed_count < total - 1:
+    if revealed_count < target and revealed_count < reveal_limit:
         empty_positions = list(map(tuple, np.argwhere(board == 0)))
         rng.shuffle(empty_positions)
         for p in empty_positions:
@@ -484,7 +484,7 @@ def _balanced_reveal(board: np.ndarray, progress: float, rng: random.Random) -> 
             region = reveal_region(board, *p)
             new_cells = region & ~revealed
             added = int(np.count_nonzero(new_cells))
-            if revealed_count + added == total:
+            if not allow_win and revealed_count + added == total:
                 # Every remaining empty cell is in this same flood region.
                 break
             revealed |= new_cells
@@ -526,13 +526,14 @@ def generate_balanced_game(
     flags = np.zeros(board.shape, dtype=bool)
     markers = np.zeros(board.shape, dtype=bool)
     triggered = None
+    if status in {"active", "lost"}:
+        revealed = _balanced_reveal(board, progress, rng, allow_win=status == "active")
+        if status == "active" and np.all(revealed | (board == -1)):
+            status = "won"
     if status == "won":
         revealed = board != -1
         flags = board == -1
     elif status in {"active", "lost"}:
-        revealed = _balanced_reveal(board, progress, rng)
-        if status == "active" and not np.any(revealed):
-            raise ValueError("Could not generate an active game without completing the board")
         mines = list(map(tuple, np.argwhere(board == -1)))
         rng.shuffle(mines)
         if status == "lost":

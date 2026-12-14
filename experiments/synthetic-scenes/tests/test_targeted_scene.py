@@ -74,10 +74,11 @@ def test_target_status_and_determinism(status, progress):
     assert first['triggered_mine'] == second['triggered_mine']
 
 
-@pytest.mark.parametrize('status', ['active', 'lost'])
-def test_one_safe_cell_rejected_for_unfinished_targeted_game(status):
+def test_one_safe_cell_targeted_game():
+    game = generate_game(3, 3, 8, status='active', progress=.5, mode='targeted', target_number=8)
+    assert game['status'] == 'won'
     with pytest.raises(ValueError, match='No feasible target position'):
-        generate_game(3, 3, 8, status=status, progress=.5, mode='targeted', target_number=8)
+        generate_game(3, 3, 8, status='lost', progress=.5, mode='targeted', target_number=8)
 
 
 @pytest.mark.parametrize('mode', ['game', 'grid', 'desktop'])

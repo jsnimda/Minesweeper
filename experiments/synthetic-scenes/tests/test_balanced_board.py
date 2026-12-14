@@ -103,7 +103,7 @@ def test_states_and_determinism(status, progress, mines):
     assert not np.any(game["flags"] & game["question_marks"])
     if status == "new":
         assert np.all(visible == CellState.HIDDEN)
-    elif status == "won":
+    elif game["status"] == "won":
         assert np.all(game["revealed"] == (game["board"] != -1))
         assert np.all(game["flags"] == (game["board"] == -1))
     elif status == "active":
@@ -165,8 +165,7 @@ def test_empty_fallback_cannot_complete_game():
 
 
 def test_invalid_and_unfinishable_active_games():
-    with pytest.raises(ValueError):
-        generate_balanced_game(1, 1, 0, status="active", progress=.5)
+    assert generate_balanced_game(1, 1, 0, status="active", progress=.5)["status"] == "won"
     with pytest.raises(ValueError):
         generate_balanced_game(2, 2, 0, status="lost")
 

@@ -206,3 +206,16 @@ def test_very_early_provenance_obeys_saved_range(record_v5):
     _rehash(manifest, annotation)
     with pytest.raises(ValueError, match='active progress'):
         validate_annotation(annotation, manifest=manifest)
+
+
+def test_normal_active_request_won_with_question_mark_limit(record_v5, set_targets):
+    manifest, annotation = record_v5
+    _as_normal(manifest, annotation)
+    p, source = annotation['provenance'], annotation['source']
+    cells = [0] * 71 + [10] * 10
+    matrix = [cells[i:i + 9] for i in range(0, 81, 9)]
+    source.update(status='won', cell_states=matrix,
+                  opened_surfaces=[[state <= 8 for state in row] for row in matrix])
+    p.update(revealed_count=71, flag_count=10, visible_question_marks=0, realized_progress=1.)
+    set_targets(annotation)
+    validate_annotation(annotation, manifest=manifest)

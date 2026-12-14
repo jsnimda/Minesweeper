@@ -572,8 +572,9 @@ def _validate_provenance(annotation, states, final_pitch, config):
         raise ValueError('unrequested symbol legibility')
     if comparable != fitted or game['appearance']['cell_size'] > before['appearance']['cell_size']:
         raise ValueError('fitting may only reduce cell size and set legibility capture scale')
-    if (game['rows'], game['columns'], game['status'], game['mine_count'], game['generation_mode'], game['elapsed_seconds']) != (
-            source['rows'], source['columns'], source['status'], p['mine_count'], p['generation_mode'], p['elapsed_seconds']):
+    if ((game['status'], source['status']) not in {(s, s) for s in ('new', 'active', 'won', 'lost')} | {('active', 'won')}
+            or (game['rows'], game['columns'], game['mine_count'], game['generation_mode'], game['elapsed_seconds']) != (
+                source['rows'], source['columns'], p['mine_count'], p['generation_mode'], p['elapsed_seconds'])):
         raise ValueError('game request disagrees with board provenance')
     rendering = source['rendering']
     appearance = game['appearance']
@@ -612,7 +613,7 @@ def _validate_provenance(annotation, states, final_pitch, config):
     if p['generation_mode'] == 'normal':
         limit = game.get('question_mark_limit', 0)
         _integer(limit, 'question_mark_limit')
-        if marks > limit or (limit and status not in ('active', 'lost')):
+        if marks > limit or (limit and game['status'] not in ('active', 'lost')):
             raise ValueError('normal game question marks disagree with request')
     if config is None:
         return
@@ -727,7 +728,7 @@ def _matches_policy(p, source, policy, game, before):
     gameplay = policy['gameplay']
     category = sampled['gameplay_category']
     _enabled(gameplay['progress_category_weights'], category, 'gameplay category')
-    status = source['status']
+    status = game['status']
     if category == 'hidden':
         if status != 'new' or p['requested_progress'] != 0:
             raise ValueError('hidden category requires a new game')

@@ -108,12 +108,6 @@ def test_expected_rejections_and_unexpected_errors(monkeypatch):
         source.generate_source(split='train', index=0, attempt=0, config=config)
     assert error.value.reason == 'source_fit'
     _fake_pipeline(monkeypatch)
-    def fail_render(*args, **kwargs):
-        raise ValueError('Could not generate an active game without completing the board')
-    monkeypatch.setattr(source, 'render_prepared', fail_render)
-    with pytest.raises(source.SourceRejected) as error:
-        source.generate_source(split='train', index=0, attempt=0, config=config)
-    assert error.value.reason == 'active_progress'
     def bug(*args, **kwargs):
         raise ValueError('unexpected bug')
     monkeypatch.setattr(source, 'render_prepared', bug)
@@ -245,3 +239,21 @@ def test_probability_uses_actual_capture_scale(monkeypatch, probability):
     assert provenance['sampling']['games'][0]['symbol_legibility_enabled'] is bool(probability)
     appearance = provenance['fitted_scene']['windows'][0]['content']['appearance']
     assert appearance.get('legibility_capture_scale') == (list(provenance['capture_transform']['actual_scale']) if probability else None)
+
+
+def test_source_preserves_active_request_when_renderer_wins(monkeypatch):
+    _fake_pipeline(monkeypatch)
+    render = source.render_prepared
+    def won_render(*args, **kwargs):
+        image, resolved, annotations = render(*args, **kwargs)
+        board = annotations['boards'][0]
+        board.update(status='won', cell_states=[[0, 1, 1], [0, 1, 10]],
+                     opened_surfaces=[[True, True, True], [True, True, False]])
+        return image, resolved, annotations
+    monkeypatch.setattr(source, 'render_prepared', won_render)
+    _, annotations, provenance = source.generate_source(split='val', index=5, attempt=2, config=_unrestricted_config())
+    assert annotations['boards'][0]['status'] == 'won'
+    assert provenance['requested_scene']['windows'][0]['content']['status'] == 'active'
+    assert provenance['requested_progress'] == .5
+    assert provenance['sampling']['games'][0]['gameplay_category'] == 'mid'
+    assert provenance['realized_progress'] == 1

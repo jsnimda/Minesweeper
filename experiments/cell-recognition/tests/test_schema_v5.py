@@ -247,3 +247,30 @@ def test_probability_activation_metadata(record_v5, probability):
     sampled['symbol_legibility_enabled'] = True
     with pytest.raises(ValueError, match='legibility'):
         validate_annotation(annotation, manifest=manifest)
+
+
+def test_active_request_won_realized_roundtrip_and_statistics(record_v5):
+    from cell_recognition.dataset.generation_report import _metadata
+    from cell_recognition.dataset.statistics import DatasetStatistics
+
+    manifest, annotation = record_v5
+    source, p = annotation['source'], annotation['provenance']
+    cells = [0] * 65 + [10] * 16
+    matrix = [cells[i:i+9] for i in range(0, 81, 9)]
+    opened = [[value <= 8 for value in row] for row in matrix]
+    source.update(status='won', cell_states=matrix, opened_surfaces=opened)
+    encoded = encode_cell_targets(matrix, opened_surfaces=opened)
+    annotation['targets'] = {name: getattr(encoded, name).tolist() for name in ('surface', 'content', 'surface_valid')}
+    p.update(requested_progress=.8, realized_progress=1., revealed_count=65, flag_count=16, visible_question_marks=0)
+    assert p['requested_scene']['windows'][0]['content']['status'] == 'active'
+    assert p['sampling']['games'][0]['gameplay_category'] == 'late'
+    restored = json.loads(json.dumps(annotation))
+    validate_annotation(restored, manifest=manifest)
+    stats = DatasetStatistics()
+    stats.observe(_metadata(restored))
+    result = stats.summary(extraction_requested=False)
+    assert result['board_distributions']['gameplay_state'] == {'won': 1}
+    assert result['cell_distributions']['gameplay_state'] == {'won': 81}
+    restored['source']['status'] = 'lost'
+    with pytest.raises(ValueError, match='game request disagrees'):
+        validate_annotation(restored, manifest=manifest)

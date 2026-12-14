@@ -113,12 +113,7 @@ def generate_source(*, split, index, attempt, config):
         raise SourceRejected('Effective cell body is below the configured minimum', reason='effective_cell_size')
     scale = [after / before for before, after in zip(size, captured_size, strict=True)]
     apply_scene_legibility(request, sampled['metadata'], scale)
-    try:
-        image, resolved, annotations = render_prepared(prepared, details=('scene', 'cell'))
-    except ValueError as exc:
-        if str(exc) == 'Could not generate an active game without completing the board':
-            raise SourceRejected(str(exc), reason='active_progress') from exc
-        raise
+    image, resolved, annotations = render_prepared(prepared, details=('scene', 'cell'))
     if image.mode != 'RGB' or image.size != native_size or not within_image_budget(image.size, budget):
         raise SourceRejected('Invalid native RGB image or measured dimensions', reason='observation')
     native_board = _board(annotations, image.size, game)
