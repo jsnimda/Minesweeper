@@ -15,7 +15,7 @@ from synthetic_scenes.sampling.policies.gameplay import GameplayPolicy
 
 @pytest.mark.parametrize('probability,mode', [(0, 'balanced'), (1, 'normal')])
 def test_mode_endpoints_and_shared_domains(probability, mode):
-    config = GenerationConfig(normal_probability=probability)
+    config = GenerationConfig(normal_probability=probability, random_probability=0)
     policy = config.sample_policy(Random(3))
     assert policy.gameplay.generation_mode == mode
     assert policy.board.mine_density_range == ((.05, .25) if mode == 'normal' else (.2, .4))
@@ -27,7 +27,7 @@ def test_mode_endpoints_and_shared_domains(probability, mode):
 
 
 def test_default_distribution_and_mine_counts():
-    config = GenerationConfig()
+    config = GenerationConfig(normal_probability=.6, random_probability=0)
     rng = Random(120)
     counts = Counter()
     modes = Counter()
@@ -56,7 +56,7 @@ def test_default_distribution_and_mine_counts():
 
 
 def test_hidden_normal_board_simulation():
-    config = GenerationConfig(normal_probability=1, normal_gameplay=GameplayPolicy(progress_category_weights={'hidden': 1}))
+    config = GenerationConfig(normal_probability=1, random_probability=0, normal_gameplay=GameplayPolicy(progress_category_weights={'hidden': 1}))
     gameplay = sample_gameplay(Random(0), policy=config.sample_policy(Random(0)).gameplay)
     game = generate_game(status=gameplay['status'], progress=gameplay['progress'], elapsed_seconds=gameplay['elapsed_seconds'], mode=gameplay['generation_mode'])
     assert gameplay['category'] == 'hidden'
@@ -85,7 +85,7 @@ def test_branch_mode_validation_and_fingerprint():
         replace(config, normal_gameplay=config.sampling.gameplay)
     with pytest.raises(ValueError, match='balanced branch'):
         replace(config, sampling=replace(config.sampling, gameplay=config.normal_gameplay))
-    for change in (dict(normal_probability=.5), dict(normal_mine_density_range=(.15, .25)),
+    for change in (dict(normal_probability=.4), dict(normal_mine_density_range=(.15, .25)),
                    dict(normal_use_standard_mine_counts=False),
                    dict(normal_gameplay=replace(config.normal_gameplay, question_mark_probability=0))):
         assert config_fingerprint(replace(config, **change)) != config_fingerprint(config)
@@ -170,11 +170,11 @@ def test_old_generator_revision_is_rejected(record_v5):
 def test_normal_defaults_overrides_and_historical_configuration():
     from synthetic_scenes.sampling.policies.board import BoardPolicy
 
-    config = GenerationConfig(normal_probability=1)
+    config = GenerationConfig(normal_probability=1, random_probability=0)
     assert config.normal_gameplay == GameplayPolicy()
     assert config.normal_mine_density_range == BoardPolicy().mine_density_range
     gameplay = GameplayPolicy(progress_category_weights={'very_early': 1})
-    override = GenerationConfig(normal_probability=1, normal_gameplay=gameplay,
+    override = GenerationConfig(normal_probability=1, random_probability=0, normal_gameplay=gameplay,
                                 normal_mine_density_range=(.12, .13), normal_use_standard_mine_counts=False)
     selected = override.sample_policy(Random(0))
     assert selected.gameplay == gameplay

@@ -24,7 +24,7 @@ def disabled_legibility_policy():
 
 @pytest.fixture
 def record_v5():
-    config = GenerationConfig(sampling=disabled_legibility_policy(), train=1, val=0, test=0)
+    config = GenerationConfig(sampling=disabled_legibility_policy(), normal_probability=.6, random_probability=0, train=1, val=0, test=0)
     digest = config_fingerprint(config)
     manifest = {
         "schema_version": SCHEMA_VERSION, "dataset_name": "smoke",
@@ -93,7 +93,7 @@ def set_targets():
 def completed_dataset(tmp_path, records):
     """Write two deterministic schema-5 boards and a matching report."""
     manifest, first = records
-    config = GenerationConfig(sampling=disabled_legibility_policy(), train=2, val=0, test=0)
+    config = GenerationConfig(sampling=disabled_legibility_policy(), normal_probability=.6, random_probability=0, train=2, val=0, test=0)
     digest = config_fingerprint(config)
     manifest.update(generation_config=config.to_dict(), config_sha256=digest)
     first["config_sha256"] = digest

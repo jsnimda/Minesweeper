@@ -53,8 +53,8 @@ class GenerationConfig:
     pitch_distribution: tuple = PITCH_BANDS
     # The shared sampling policy supplies the balanced branch and common domains.
     sampling: SamplingPolicy = field(default_factory=default_sampling_policy)
-    normal_probability: float = .6
-    random_probability: float = 0.
+    normal_probability: float = .5
+    random_probability: float = .5
     normal_gameplay: GameplayPolicy = field(default_factory=GameplayPolicy)
     normal_mine_density_range: tuple = field(default_factory=lambda: BoardPolicy().mine_density_range)
     normal_use_standard_mine_counts: bool = True
@@ -90,6 +90,7 @@ class GenerationConfig:
     @classmethod
     def from_dict(cls, data):
         values = deepcopy(data)
+        values.setdefault("random_probability", 0.)
         values["sampling"] = SamplingPolicy.from_dict(values["sampling"])
         values["normal_gameplay"] = GameplayPolicy.from_dict(values["normal_gameplay"])
         return cls(**values)

@@ -123,3 +123,13 @@ def test_cli_train_resume_and_evaluate(experiment_config, tmp_path, monkeypatch,
     assert (destination / 'complete.json').is_file()
     cli.main(eval_args)
     assert 'Reused evaluation:' in capsys.readouterr().out
+
+
+def test_generation_default_mixture_matches_config(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, 'DATASETS_DIR', tmp_path)
+    generate = Mock(return_value={'totals': {'exported_boards': 0}})
+    monkeypatch.setitem(sys.modules, 'cell_recognition.dataset.generator', SimpleNamespace(generate_dataset=generate))
+    cli.main(['generate', '--workers', '1', '--no-progress'])
+    config = generate.call_args.args[1]
+    assert (config.normal_probability, config.random_probability) == (.5, .5)
+    assert 1 - config.normal_probability - config.random_probability == 0

@@ -17,7 +17,7 @@ from synthetic_scenes.source_rejection import SourceRejected
 
 
 def _local_config(**overrides):
-    config = GenerationConfig(train=2, val=1, test=0, progress=False, normal_probability=0)
+    config = GenerationConfig(train=2, val=1, test=0, progress=False, normal_probability=0, random_probability=0)
     policy = config.sampling
     board = replace(policy.board, board_size_weights={'beginner': 1})
     gameplay = replace(policy.gameplay, progress_category_weights={'finished': 1},
@@ -91,7 +91,7 @@ def test_retry_export_report_and_corruption(tmp_path, monkeypatch, record_v5):
     monkeypatch.setattr(generator, 'generate_source', sample)
     monkeypatch.setattr(generator, 'build_annotation', annotation)
     root = tmp_path / 'ok'
-    config = GenerationConfig(sampling=disabled_legibility_policy(), train=1, val=0, test=0, progress=False)
+    config = GenerationConfig(sampling=disabled_legibility_policy(), normal_probability=.6, random_probability=0, train=1, val=0, test=0, progress=False)
     summary = generator.generate_dataset(root, config)
     assert calls == [0, 1]
     assert summary['schema_version'] == 5
@@ -131,7 +131,7 @@ def test_test_only_export_and_empty_split_validation(tmp_path, monkeypatch, reco
     monkeypatch.setattr(generator, "generate_source", sample)
     monkeypatch.setattr(generator, "build_annotation", annotation)
     root = tmp_path / "test-only"
-    config = GenerationConfig(sampling=disabled_legibility_policy(), train=0, val=0, test=1, progress=False)
+    config = GenerationConfig(sampling=disabled_legibility_policy(), normal_probability=.6, random_probability=0, train=0, val=0, test=1, progress=False)
     summary = generator.generate_dataset(root, config)
     for split in ("train", "val"):
         assert (root / split).is_dir()
@@ -176,7 +176,7 @@ def test_cross_split_identity_is_retried(tmp_path, monkeypatch, record_v5):
         return result
     monkeypatch.setattr(generator, 'generate_source', sample)
     monkeypatch.setattr(generator, 'build_annotation', annotation)
-    config = GenerationConfig(sampling=disabled_legibility_policy(), train=1, val=1, test=0, progress=False)
+    config = GenerationConfig(sampling=disabled_legibility_policy(), normal_probability=.6, random_probability=0, train=1, val=1, test=0, progress=False)
     root = tmp_path / 'identity'
     summary = generator.generate_dataset(root, config)
     assert summary['splits']['val']['rejection_reasons'] == {'cross_split_board': 1}
@@ -246,6 +246,6 @@ def test_same_split_repeated_identity_is_permitted(tmp_path, monkeypatch, record
         return result
     monkeypatch.setattr(generator, 'generate_source', sample)
     monkeypatch.setattr(generator, 'build_annotation', annotation)
-    summary = generator.generate_dataset(tmp_path / 'repeat', GenerationConfig(sampling=disabled_legibility_policy(), train=2, val=0, test=0, progress=False))
+    summary = generator.generate_dataset(tmp_path / 'repeat', GenerationConfig(sampling=disabled_legibility_policy(), normal_probability=.6, random_probability=0, train=2, val=0, test=0, progress=False))
     assert summary['splits']['train']['exported_boards'] == 2
     assert summary['splits']['train']['rejections'] == 0

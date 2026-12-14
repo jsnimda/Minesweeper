@@ -50,7 +50,7 @@ def _fake_pipeline(monkeypatch, *, target=13.6):
 
 
 def _unrestricted_config():
-    config = GenerationConfig(normal_probability=0)
+    config = GenerationConfig(normal_probability=0, random_probability=0)
     board = replace(config.sampling.board, min_effective_cell_size=None)
     return replace(config, sampling=replace(config.sampling, board=board))
 
@@ -83,7 +83,7 @@ def test_shared_sampling_fitting_and_renderer(monkeypatch):
         splits.append(split)
         return {'appearance': {'style': 'classic'}, 'metadata': {'test': split}}
     monkeypatch.setattr(shared_scene, 'sample_appearance', appearance)
-    config = GenerationConfig(normal_probability=0)
+    config = GenerationConfig(normal_probability=0, random_probability=0)
     image, annotations, info = source.generate_source(split='test', index=8, attempt=0, config=config)
     board = annotations['boards'][0]
     assert splits == ['test'] and len(annotations['boards']) == 1
@@ -181,7 +181,7 @@ def test_native_path_chooses_nearest_native_pitch_and_does_not_resize(monkeypatc
 def test_real_gapped_render_uses_full_lattice(monkeypatch, style, path, target):
     from cell_recognition.dataset.schema import build_annotation, config_fingerprint, validate_annotation
     from cell_recognition.dataset.schema import source_input_size
-    config = GenerationConfig(normal_probability=0)
+    config = GenerationConfig(normal_probability=0, random_probability=0)
     policy = config.sampling
     board = replace(policy.board, board_size_weights={'beginner': 1})
     gameplay = replace(policy.gameplay, progress_category_weights={'finished': 1}, finished_status_weights={'won': 1})
@@ -207,7 +207,7 @@ def test_real_gapped_render_uses_full_lattice(monkeypatch, style, path, target):
 def test_normal_render_and_manifest_validation(monkeypatch, tmp_path, status):
     from cell_recognition.dataset.generator import _manifest
     from cell_recognition.dataset.schema import build_annotation, validate_annotation
-    config = GenerationConfig(normal_probability=1)
+    config = GenerationConfig(normal_probability=1, random_probability=0)
     policy = config.sampling
     board = replace(policy.board, board_size_weights={'beginner': 1})
     gameplay = replace(config.normal_gameplay,
