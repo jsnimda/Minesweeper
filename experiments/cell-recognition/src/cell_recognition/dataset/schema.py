@@ -302,7 +302,7 @@ def _validate_gameplay_policy(gameplay, mode):
     if gameplay['generation_mode'] != mode:
         raise ValueError(f'Invalid generation_mode for {mode} branch')
     for name, allowed in (
-        ('progress_category_weights', {'hidden', 'early', 'mid', 'late', 'finished'}),
+        ('progress_category_weights', {'hidden', 'very_early', 'early', 'mid', 'late', 'finished'}),
         ('finished_status_weights', {'won', 'lost'}),
     ):
         weights = gameplay[name]
@@ -315,7 +315,9 @@ def _validate_gameplay_policy(gameplay, mode):
         if total <= 0:
             raise ValueError(f'No enabled {name}')
     ranges = gameplay['progress_ranges']
-    _fields(ranges, 'early mid late', 'progress_ranges')
+    _fields(ranges, 'early mid late', 'progress_ranges', optional=('very_early',))
+    if gameplay['progress_category_weights'].get('very_early', 0) > 0 and 'very_early' not in ranges:
+        raise ValueError('Missing very_early progress range')
     for name, bounds in (*ranges.items(), ('lost_progress_range', gameplay['lost_progress_range'])):
         if not isinstance(bounds, (tuple, list)) or len(bounds) != 2:
             raise ValueError(f'Invalid {name} range')

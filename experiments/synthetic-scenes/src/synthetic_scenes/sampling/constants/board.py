@@ -66,7 +66,7 @@ ASPECT_RATIO_WEIGHTS = {
 
 PORTRAIT_PROBABILITY = 0.50
 
-MINE_DENSITY_RANGE = (0.10, 0.25)
+MINE_DENSITY_RANGE = (0.05, 0.25)
 
 # Minimum cell width and height after capture, in pixels.
 MIN_EFFECTIVE_CELL_SIZE = 8.0

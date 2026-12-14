@@ -4,13 +4,15 @@
 
 PROGRESS_CATEGORY_WEIGHTS = {
     "hidden": 15,
-    "early": 25,
-    "mid": 30,
-    "late": 20,
+    "very_early": 15,
+    "early": 20,
+    "mid": 25,
+    "late": 15,
     "finished": 10,
 }
 
 PROGRESS_RANGES = {
+    "very_early": (0.001, 0.05),
     "early": (0.05, 0.25),
     "mid": (0.25, 0.65),
     "late": (0.65, 0.95),

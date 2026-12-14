@@ -40,7 +40,7 @@ def test_standard_and_constrained_selection():
     assert sample_board_count(Random(1), policy=BoardPolicy(board_count_weights={0: 1})) == 0
 
 
-@pytest.mark.parametrize("category,status", [("hidden", "new"), ("early", "active"), ("mid", "active"), ("late", "active"), ("finished", "won")])
+@pytest.mark.parametrize("category,status", [("hidden", "new"), ("very_early", "active"), ("early", "active"), ("mid", "active"), ("late", "active"), ("finished", "won")])
 def test_gameplay_categories(category, status):
     policy = GameplayPolicy(progress_category_weights={category: 1}, finished_status_weights={"won": 1})
     result = sample_gameplay(Random(7), policy=policy)
@@ -112,7 +112,7 @@ def test_balanced_generation_does_not_sample_markers():
 
 def test_gameplay_defaults_and_disabled_question_marks():
     policy = GameplayPolicy(question_mark_probability=0)
-    assert policy.progress_category_weights == {"hidden": 15, "early": 25, "mid": 30, "late": 20, "finished": 10}
+    assert policy.progress_category_weights == {"hidden": 15, "very_early": 15, "early": 20, "mid": 25, "late": 15, "finished": 10}
     assert policy.lost_progress_range == (0.05, 0.95)
     snapshot = json.loads(json.dumps(policy.to_dict()))
     assert GameplayPolicy.from_dict(snapshot) == policy
@@ -182,7 +182,7 @@ def test_default_dimension_distribution_and_density():
             "range": (70, 100),
         },
     }
-    assert BoardPolicy().mine_density_range == MINE_DENSITY_RANGE == (0.10, 0.25)
+    assert BoardPolicy().mine_density_range == MINE_DENSITY_RANGE == (0.05, 0.25)
     for branch, rows, columns, mines in (
         ("beginner", 9, 9, 10),
         ("intermediate", 16, 16, 40),
@@ -302,3 +302,23 @@ def test_dimension_policy_copy_json_and_incomplete_snapshot():
     del old["board"]["board_dimension_distribution"]
     with pytest.raises(ValueError, match="board_dimension_distribution"):
         SamplingPolicy.from_dict(old)
+
+
+def test_very_early_range_and_historical_policy():
+    policy = GameplayPolicy(progress_category_weights={"very_early": 1})
+    assert all(0.001 <= sample_gameplay(Random(seed), policy=policy)["progress"] <= 0.05
+               for seed in range(100))
+    saved = GameplayPolicy().to_dict()
+    saved["progress_category_weights"] = {"hidden": 15, "early": 25, "mid": 30, "late": 20, "finished": 10}
+    del saved["progress_ranges"]["very_early"]
+    assert GameplayPolicy.from_dict(saved).to_dict() == saved
+    saved["progress_category_weights"]["very_early"] = 1
+    with pytest.raises(ValueError, match="progress ranges"):
+        GameplayPolicy.from_dict(saved)
+
+
+@pytest.mark.parametrize("branch,rows,columns,mines", [
+    ("beginner", 9, 9, 10), ("intermediate", 16, 16, 40), ("expert", 16, 30, 99),
+])
+def test_standard_mine_counts_with_new_density(branch, rows, columns, mines):
+    assert sample_mine_count(Random(2), rows=rows, columns=columns, branch=branch, policy=BoardPolicy()) == mines

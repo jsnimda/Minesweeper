@@ -18,7 +18,7 @@ def test_mode_endpoints_and_shared_domains(probability, mode):
     config = GenerationConfig(normal_probability=probability)
     policy = config.sample_policy(Random(3))
     assert policy.gameplay.generation_mode == mode
-    assert policy.board.mine_density_range == ((.1, .25) if mode == 'normal' else (.2, .4))
+    assert policy.board.mine_density_range == ((.05, .25) if mode == 'normal' else (.2, .4))
     assert policy.board.use_standard_mine_counts == (mode == 'normal')
     for name in ('appearance', 'capture', 'game_ui', 'desktop'):
         assert getattr(policy, name) == getattr(config.sampling, name)
@@ -46,9 +46,9 @@ def test_default_distribution_and_mine_counts():
             lo, hi = policy.board.mine_density_range
             assert round(area * lo) <= board['mine_count'] <= round(area * hi)
     assert modes['normal'] / 4000 == pytest.approx(.6, abs=.035)
-    for mode, expected in [('normal', [15, 25, 30, 20, 4, 6]),
-                           ('balanced', [0, 10, 35, 15, 10, 30])]:
-        for category, percent in zip(('hidden', 'early', 'mid', 'late', 'won', 'lost'), expected, strict=True):
+    for mode, expected in [('normal', [15, 15, 20, 25, 15, 4, 6]),
+                           ('balanced', [0, 0, 10, 35, 15, 10, 30])]:
+        for category, percent in zip(('hidden', 'very_early', 'early', 'mid', 'late', 'won', 'lost'), expected, strict=True):
             if percent == 0:
                 assert counts[mode, category] == 0
             else:
@@ -165,3 +165,44 @@ def test_old_generator_revision_is_rejected(record_v5):
     manifest['provenance']['generator_revision'] = 'cell-recognition-board-export-v6'
     with pytest.raises(ValueError, match='current generator revision'):
         validate_manifest(manifest)
+
+
+def test_normal_defaults_overrides_and_historical_configuration():
+    from synthetic_scenes.sampling.policies.board import BoardPolicy
+
+    config = GenerationConfig(normal_probability=1)
+    assert config.normal_gameplay == GameplayPolicy()
+    assert config.normal_mine_density_range == BoardPolicy().mine_density_range
+    gameplay = GameplayPolicy(progress_category_weights={'very_early': 1})
+    override = GenerationConfig(normal_probability=1, normal_gameplay=gameplay,
+                                normal_mine_density_range=(.12, .13), normal_use_standard_mine_counts=False)
+    selected = override.sample_policy(Random(0))
+    assert selected.gameplay == gameplay
+    assert selected.board.mine_density_range == (.12, .13)
+    assert not selected.board.use_standard_mine_counts
+    saved = config.to_dict()
+    for policy in (saved['normal_gameplay'], saved['sampling']['gameplay']):
+        policy['progress_category_weights'].pop('very_early', None)
+        policy['progress_ranges'].pop('very_early')
+    saved['normal_gameplay']['progress_category_weights'] = {'hidden': 15, 'early': 25, 'mid': 30, 'late': 20, 'finished': 10}
+    saved['normal_mine_density_range'] = (.1, .25)
+    assert GenerationConfig.from_dict(saved).to_dict() == saved
+    assert config_fingerprint(SavedGenerationConfig(saved)) == config_fingerprint(GenerationConfig.from_dict(saved))
+    saved['normal_gameplay']['progress_category_weights']['very_early'] = 1
+    with pytest.raises(ValueError, match='very_early'):
+        SavedGenerationConfig(saved)
+
+
+def test_very_early_provenance_obeys_saved_range(record_v5):
+    manifest, annotation = record_v5
+    _as_normal(manifest, annotation)
+    p = annotation['provenance']
+    p['sampling']['games'][0]['gameplay_category'] = 'very_early'
+    p['requested_progress'] = .02
+    for name in ('requested_scene', 'fitted_scene', 'resolved_scene'):
+        p[name]['windows'][0]['content']['progress'] = .02
+    validate_annotation(annotation, manifest=manifest)
+    manifest['generation_config']['normal_gameplay']['progress_ranges']['very_early'] = [.03, .05]
+    _rehash(manifest, annotation)
+    with pytest.raises(ValueError, match='active progress'):
+        validate_annotation(annotation, manifest=manifest)

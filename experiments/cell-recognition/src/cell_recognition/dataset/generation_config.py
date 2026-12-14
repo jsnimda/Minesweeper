@@ -55,7 +55,7 @@ class GenerationConfig:
     sampling: SamplingPolicy = field(default_factory=default_sampling_policy)
     normal_probability: float = .6
     normal_gameplay: GameplayPolicy = field(default_factory=GameplayPolicy)
-    normal_mine_density_range: tuple = (.10, .25)
+    normal_mine_density_range: tuple = field(default_factory=lambda: BoardPolicy().mine_density_range)
     normal_use_standard_mine_counts: bool = True
 
     def __post_init__(self):

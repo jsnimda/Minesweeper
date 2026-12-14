@@ -25,7 +25,8 @@ class GameplayPolicy:
             object.__setattr__(self, name, deepcopy(getattr(self, name)))
         validate_weights(self.progress_category_weights, set(defaults.PROGRESS_CATEGORY_WEIGHTS), "progress_category_weights")
         validate_weights(self.finished_status_weights, set(defaults.FINISHED_STATUS_WEIGHTS), "finished_status_weights")
-        if set(self.progress_ranges) != set(defaults.PROGRESS_RANGES):
+        if (set(self.progress_ranges) not in (set(defaults.PROGRESS_RANGES), set(defaults.PROGRESS_RANGES) - {"very_early"})
+                or (self.progress_category_weights.get("very_early", 0) > 0 and "very_early" not in self.progress_ranges)):
             raise ValueError("Invalid progress ranges")
         for category, bounds in self.progress_ranges.items():
             bounds = _range(bounds, category, 1)
