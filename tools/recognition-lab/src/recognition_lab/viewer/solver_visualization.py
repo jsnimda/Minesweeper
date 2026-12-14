@@ -4,10 +4,13 @@ import skia
 from cell_recognition.labels import VISIBLE_CLASSES
 from minesweeper.solver.analysis import AnalysisMethod, AnalysisStatus, Consistency
 
+from ..gameplay import select_guess
 from ..inspection.cell_inspection import recognition_is_carried, selected_bounds
 from .rendering import label_typeface
 
 
+MINE_COLOR = 0x66dc2626
+GUESS_COLOR = 0xffffff00
 SAFE_COLOR = 0x6622c55e  # Translucent green; independent of recognition overlay opacity.
 
 
@@ -30,9 +33,9 @@ def solver_overlay_description(result, *, carried_geometry=False):
     if analysis.method in (AnalysisMethod.LOCAL_PROBABILITY, AnalysisMethod.GLOBAL_PROBABILITY):
         scope = 'Local' if analysis.method == AnalysisMethod.LOCAL_PROBABILITY else 'Global'
         message = (f'{scope} mine probability: green safe; yellow to orange to red indicates increasing risk. '
-                   'Unknown cells are uncolored; conditional on recognition.')
+                   'Unknown cells are uncolored; yellow outline: lowest known risk. Conditional on recognition.')
     else:
-        message = 'Green: solver-proven safe cells, conditional on recognition.'
+        message = 'Green: solver-proven safe cells; red: proven mines. Yellow outline: lowest known risk. Conditional on recognition.'
     if analysis.consistency == Consistency.UNKNOWN:
         message += ' Board consistency is unknown.'
     if recognition_is_carried(result.request.recognition, carried_geometry=carried_geometry):
@@ -95,7 +98,8 @@ def draw_solver_overlay(canvas, controller, enabled, mode, *, labels=False,
     if probability_mode:
         cells = analysis.probabilities or ()
     else:
-        cells = ((cell, None) for cell in analysis.safe)
+        cells = (tuple((cell, SAFE_COLOR) for cell in analysis.safe)
+                 + tuple((cell, MINE_COLOR) for cell in analysis.mines))
     for cell, probability in cells:
         if probability_mode:
             if probability is None:
@@ -113,7 +117,17 @@ def draw_solver_overlay(canvas, controller, enabled, mode, *, labels=False,
         if bounds is None:
             continue
         rect = skia.Rect.MakeLTRB(*bounds)
-        color = probability_color(probability) if probability_mode else SAFE_COLOR
+        color = probability_color(probability) if probability_mode else probability
         canvas.drawRect(rect, skia.Paint(Color=color, AntiAlias=True))
         if probability_mode and labels:
             _draw_label(canvas, rect, probability, magnification, dpr)
+
+    if getattr(analysis, 'probabilities', None) and magnification > 0:
+        guess = select_guess(analysis, board)
+        if guess is not None:
+            bounds = selected_bounds(board, guess[1], mode)
+            if bounds is not None:
+                paint = skia.Paint(Color=GUESS_COLOR, AntiAlias=True,
+                                   Style=skia.Paint.kStroke_Style,
+                                   StrokeWidth=2 * dpr / magnification)
+                canvas.drawRect(skia.Rect.MakeLTRB(*bounds), paint)
