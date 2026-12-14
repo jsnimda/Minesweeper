@@ -200,8 +200,9 @@ def test_invalid_context_and_embedding_shapes_raise(model):
         model.aggregate_context(torch.ones(5, 64), torch.tensor([0, 5]), torch.ones(5, dtype=torch.bool))
 
 
-def test_separate_operations_chunking_and_cached_update_match_full_forward(model):
-    model.eval()
+@pytest.mark.parametrize("aggregation", ["mean_std", "min_max"])
+def test_separate_operations_chunking_and_cached_update_match_full_forward(aggregation):
+    model = AdaptiveSurfaceFiLMNet(context_aggregation=aggregation).eval()
     images = cells()
     offsets = torch.tensor([0, 2, 5])
     valid = torch.tensor([True, False, True, True, True])
@@ -228,3 +229,19 @@ def test_separate_operations_chunking_and_cached_update_match_full_forward(model
         cached_content[3:4] = model.classify_content(chunked[3:4])
         torch.testing.assert_close(cached_content, fresh.content_logits, rtol=1e-5, atol=1e-6)
         torch.testing.assert_close(fresh.surface_logits[:2], original.surface_logits[:2])
+
+
+def test_min_max_masking_and_duplicate_invariance():
+    model = AdaptiveSurfaceFiLMNet(context_aggregation="min_max")
+    model.context_projection = torch.nn.Identity()
+    embeddings = torch.zeros(5, 128)
+    embeddings[:, 0] = torch.tensor([2., 6., -100., 3., 9.])
+    context = model.aggregate_context(embeddings, torch.tensor([0, 3, 5]),
+                                      torch.tensor([True, True, False, True, True]))
+    torch.testing.assert_close(context[:, [0, 128]], torch.tensor([[2., 6.], [3., 9.]]))
+    duplicated = embeddings[[0, 1, 0, 1, 2]]
+    repeated = model.aggregate_context(duplicated, torch.tensor([0, 5]),
+                                       torch.tensor([True, True, True, True, False]))
+    torch.testing.assert_close(repeated[0], context[0])
+    with pytest.raises(ValueError, match="no extraction-valid"):
+        model.aggregate_context(embeddings, torch.tensor([0, 5]), torch.zeros(5, dtype=torch.bool))

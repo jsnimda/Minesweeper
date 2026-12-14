@@ -195,3 +195,10 @@ def test_resume_historical_sampled_pair_config_ignores_current_template(tmp_path
     assert resumed.epochs == 4 and resumed.cosine_t_max == historical.cosine_t_max
     with pytest.raises(ValueError, match='only --epochs'):
         cli.training_config(parse('train', '--run-name', 'old', '--resume', '--patience', '2'))
+
+
+def test_context_aggregation_cli():
+    assert cli.training_config(parse('train')).context_aggregation == 'mean_std'
+    assert cli.training_config(parse('train', '--context-aggregation', 'min_max')).context_aggregation == 'min_max'
+    with pytest.raises(SystemExit):
+        parse('train', '--context-aggregation', 'unknown')

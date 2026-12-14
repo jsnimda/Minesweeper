@@ -872,7 +872,7 @@ def test_adaptive_train_checkpoint_resume(experiment_config, monkeypatch, method
     root = Path(experiment_config.dataset_root)
     _rewrite_resolution(root, '000001', body=18, path='scaled', requested=13.68)
     config = _adaptive_config(experiment_config, extraction_method=method, cell_budget=2048,
-                              scheduler='cosine', cosine_t_max=2)
+                              scheduler='cosine', cosine_t_max=2, context_aggregation='min_max')
     calls, options = [], []
     original = AdaptiveSurfaceFiLMNet.forward
     original_dataset = experiment.NativeBoardDataset
@@ -911,10 +911,18 @@ def test_adaptive_train_checkpoint_resume(experiment_config, monkeypatch, method
     for name in ('last.pt', 'best.pt'):
         loaded = load_model_from_checkpoint(directory / name, device='cpu', expected_spec=config.model_spec)
         assert isinstance(loaded.model, AdaptiveSurfaceFiLMNet)
+        assert loaded.model.context_aggregation == 'min_max'
         assert loaded.metadata['preprocessing'] == config.preprocessing
         assert not loaded.model.training
         for key, value in result.model.state_dict().items():
             torch.testing.assert_close(loaded.model.state_dict()[key], value, rtol=0, atol=0)
+
+    legacy = dict(last, config={k: v for k, v in last['config'].items() if k != 'context_aggregation'})
+    legacy_path = directory / 'legacy.pt'
+    torch.save(legacy, legacy_path)
+    assert load_model_from_checkpoint(legacy_path, device='cpu').model.context_aggregation == 'mean_std'
+    with pytest.raises(ValueError, match='Resume configuration differs: context_aggregation'):
+        run_experiment(replace(config, epochs=2, context_aggregation='mean_std'), resume=True, progress=None)
 
     other = 'fractional' if method == 'hybrid' else 'hybrid'
     with pytest.raises(ValueError, match='Resume configuration differs: extraction_method'):

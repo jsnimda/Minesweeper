@@ -44,7 +44,7 @@ def read_checkpoint(path: str | Path) -> dict:
         raise ValueError("Checkpoint label taxonomy differs from the canonical class ordering")
     saved = checkpoint.get("config")
     config = TrainingConfig.from_checkpoint(saved)
-    legacy_fields = {"patience", "scheduler", "cosine_t_max", "cosine_eta_min"}
+    legacy_fields = {"patience", "scheduler", "cosine_t_max", "cosine_eta_min", "context_aggregation"}
     if not spec.is_adaptive:
         legacy_fields.add("extraction_method")
     if spec.architecture == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE and "prototype" not in saved:
@@ -54,6 +54,8 @@ def read_checkpoint(path: str | Path) -> dict:
     resolved_saved = config.to_dict()
     if "prototype" in legacy_fields:
         resolved_saved.pop("prototype")
+    if "context_aggregation" not in saved:
+        resolved_saved.pop("context_aggregation")
     # Validate historical prototype fields as saved while allowing inference
     # loading; resuming these capped runs is rejected separately.
     if (spec.architecture == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE and "prototype" in saved
@@ -108,7 +110,7 @@ def load_model_from_checkpoint(
     if expected_spec is not None and spec != expected_spec:
         raise ValueError("Checkpoint architecture differs from the requested model")
     device = select_device(device)
-    model = create_model(spec)
+    model = create_model(spec, context_aggregation=(checkpoint.get("config") or {}).get("context_aggregation", "mean_std"))
     state = checkpoint["model_state"]
     if spec.architecture == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE and "all_blank_bias" not in state:
         state = dict(state, all_blank_bias=torch.zeros_like(model.all_blank_bias))

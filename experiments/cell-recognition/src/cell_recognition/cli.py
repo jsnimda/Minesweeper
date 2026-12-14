@@ -69,6 +69,7 @@ def build_parser():
     train.add_argument("--resume", action="store_true", help="Recover saved settings from last.pt; only epochs, device and workers may change")
     train.add_argument("--device", help="auto, cpu, mps, cuda, or cuda:N (fresh default: auto)")
     train.add_argument("--extraction-method", choices=("hybrid", "fractional"))
+    train.add_argument("--context-aggregation", choices=("mean_std", "min_max"))
     for option in ("epochs", "cell-budget", "patience", "cosine-t-max"):
         train.add_argument(f"--{option}", type=positive)
     train.add_argument("--no-early-stopping", action="store_true")
@@ -139,7 +140,7 @@ def training_config(args):
 
     run_dir = RUNS_DIR / _run_name(args)
     options = _overrides(args, ("epochs", "device", "workers"))
-    fresh_settings = _overrides(args, ("extraction_method", "cell_budget", "patience", "cosine_t_max", "seed",
+    fresh_settings = _overrides(args, ("extraction_method", "context_aggregation", "cell_budget", "patience", "cosine_t_max", "seed",
                                        "learning_rate", "weight_decay", "cosine_eta_min"))
     if args.no_early_stopping and args.patience is not None:
         raise ValueError("--patience and --no-early-stopping cannot be combined")

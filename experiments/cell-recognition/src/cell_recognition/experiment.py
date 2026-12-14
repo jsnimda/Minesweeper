@@ -330,7 +330,7 @@ def run_experiment(
             dataset_type(validation_source, **extraction), shuffle=config.validation_shuffle, **loader,
         )
         seed_training(config.seed)
-        model = create_model(config.model_spec).to(device)
+        model = create_model(config.model_spec, context_aggregation=config.context_aggregation).to(device)
         optimizer = make_optimizer(model, learning_rate=config.learning_rate, weight_decay=config.weight_decay)
         scheduler = (torch.optim.lr_scheduler.CosineAnnealingLR(
             optimizer, T_max=config.cosine_t_max, eta_min=config.cosine_eta_min

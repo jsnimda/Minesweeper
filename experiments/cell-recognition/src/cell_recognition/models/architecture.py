@@ -52,14 +52,14 @@ class ModelSpec:
         return self.architecture in (ADAPTIVE_SURFACE_FILM_ARCHITECTURE, ADAPTIVE_SURFACE_PROTO_ARCHITECTURE)
 
 
-def create_model(spec: ModelSpec) -> IndependentCellCNN | DualHeadCellCNN | BoardContextNet | AdaptiveSurfaceFiLMNet | AdaptiveSurfaceProtoNet:
+def create_model(spec: ModelSpec, *, context_aggregation: str = "mean_std") -> IndependentCellCNN | DualHeadCellCNN | BoardContextNet | AdaptiveSurfaceFiLMNet | AdaptiveSurfaceProtoNet:
     """Construct the registered architecture from validated settings."""
     if not isinstance(spec, ModelSpec):
         raise TypeError("Expected a validated ModelSpec")
     if spec.architecture == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE:
         return AdaptiveSurfaceProtoNet()
     if spec.architecture == ADAPTIVE_SURFACE_FILM_ARCHITECTURE:
-        return AdaptiveSurfaceFiLMNet()
+        return AdaptiveSurfaceFiLMNet(context_aggregation=context_aggregation)
     if spec.architecture == BOARD_CONTEXT_ARCHITECTURE:
         return BoardContextNet()
     return DualHeadCellCNN() if spec.architecture == DUAL_HEAD_ARCHITECTURE else IndependentCellCNN()

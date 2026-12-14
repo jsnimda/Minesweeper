@@ -5,7 +5,7 @@ from torch import Tensor, nn
 
 from ..labels import CONTENT_CLASSES, SURFACE_CLASSES
 from .adaptive_encoder import AdaptiveCellEncoder
-from .board_context import _validate_offsets, board_statistics
+from .board_context import _validate_grouping, _validate_offsets, board_statistics
 from .dual_head import DualHeadOutput
 
 
@@ -18,8 +18,11 @@ class AdaptiveSurfaceFiLMNet(nn.Module):
     chunked and incremental inference. The network holds no session state.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, context_aggregation: str = "mean_std") -> None:
         super().__init__()
+        if context_aggregation not in ("mean_std", "min_max"):
+            raise ValueError("Unknown context aggregation")
+        self.context_aggregation = context_aggregation
         self.encoder = AdaptiveCellEncoder()
         dim = self.encoder.embedding_dim
         self.context_projection = nn.Sequential(nn.Linear(2 * dim, dim), nn.ReLU())
@@ -44,7 +47,20 @@ class AdaptiveSurfaceFiLMNet(nn.Module):
                           extraction_valid: Tensor) -> Tensor:
         """Return one 128-dimensional context per packed board."""
         self._validate_embeddings(embeddings)
-        return self.context_projection(board_statistics(embeddings, board_offsets, extraction_valid))
+        if self.context_aggregation == "mean_std":
+            statistics = board_statistics(embeddings, board_offsets, extraction_valid)
+        else:
+            offsets = _validate_grouping(embeddings, board_offsets, extraction_valid)
+            mask = extraction_valid.to(embeddings.device)
+            descriptors = []
+            for board, (start, end) in enumerate(zip(offsets, offsets[1:])):
+                valid = mask[start:end]
+                if not valid.any().item():
+                    raise ValueError(f"Board {board} (packed cells {start}:{end}) has no extraction-valid cells")
+                cells = embeddings[start:end][valid]
+                descriptors.append(torch.cat((cells.amin(dim=0), cells.amax(dim=0))))
+            statistics = torch.stack(descriptors)
+        return self.context_projection(statistics)
 
     def encode_content(self, embeddings: Tensor) -> Tensor:
         """Return local 128-dimensional content features before the classifier."""

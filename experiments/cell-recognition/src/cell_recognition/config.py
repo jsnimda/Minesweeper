@@ -50,11 +50,14 @@ class TrainingConfig:
     validation_shuffle: bool = False
     selection_metric: str | None = None
     device: str | None = None
+    context_aggregation: str = "mean_std"
     prototype: dict | None = None
     _resolve_paths: InitVar[bool] = True
 
     def __post_init__(self, _resolve_paths: bool) -> None:
         spec = self.model_spec
+        if self.context_aggregation not in ("mean_std", "min_max"):
+            raise ValueError("Invalid context_aggregation")
         if self.architecture == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE:
             defaults = {"weights": asdict(PrototypeLossWeights()), "curriculum": asdict(CurriculumConfig()),
                         "max_pairs_per_board": 128, "metric_margin": 1.0,
