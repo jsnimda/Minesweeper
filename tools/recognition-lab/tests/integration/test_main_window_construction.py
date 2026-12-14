@@ -18,7 +18,7 @@ def test_initial_window_structure_and_shared_actions(monkeypatch):
         assert window.workspace.count() == 2
         assert window.workspace.currentWidget() is not window.viewer_container
         assert window.canvas.parent() is window.viewer_container
-        assert [window.inspector_tabs.tabText(i) for i in range(window.inspector_tabs.count())] == [
+        assert [window.inspector_selector.itemText(i) for i in range(window.inspector_selector.count())] == [
             'Inspect', 'Numeric CTC', 'Cell Inspector', 'Performance', 'Settings']
         for dock, name, area in (
             (window.explorer_dock, 'explorerDock', Qt.DockWidgetArea.LeftDockWidgetArea),
@@ -88,3 +88,22 @@ def test_monitor_selection_and_offscreen_capture(app, widget_parent):
         assert tuple(frame.image[5, 5]) == (18, 86, 153)
     finally:
         window.close()
+
+
+def test_inspector_dropdown_and_pages_stay_synchronized(app):
+    window = MainWindow()
+    try:
+        selector, pages = window.inspector_selector, window.inspector_pages
+        assert selector.count() == pages.count() == 5
+        assert selector.currentIndex() == pages.currentIndex() == 0
+        for index in range(selector.count()):
+            selector.setCurrentIndex(index)
+            assert pages.currentIndex() == index
+            assert pages.currentWidget() is pages.widget(index)
+        for index in reversed(range(pages.count())):
+            pages.setCurrentWidget(pages.widget(index))
+            assert selector.currentIndex() == index
+            assert selector.currentText() == selector.itemText(index)
+    finally:
+        window.close()
+        app.processEvents()

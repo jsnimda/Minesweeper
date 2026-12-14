@@ -1,7 +1,7 @@
-"""Selection-dependent inspector tabs and property copy actions."""
+"""Selection-dependent inspector pages and property copy actions."""
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtWidgets import (QApplication, QHeaderView, QLabel, QMenu, QPushButton, QTabWidget,
+from PySide6.QtWidgets import (QApplication, QHeaderView, QLabel, QMenu, QPushButton,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..diagnostics.numeric_diagnostics import NumericDiagnostics
@@ -37,7 +37,7 @@ def inspection_content(session: RecognitionSession, pipeline: Pipeline):
 
 
 class InspectorController:
-    def __init__(self, tabs: QTabWidget, session: RecognitionSession, pipeline: Pipeline, solver_controller=None):
+    def __init__(self, add_page, session: RecognitionSession, pipeline: Pipeline, solver_controller=None):
         self.session = session
         self.pipeline = pipeline
         self.solver_controller = solver_controller
@@ -67,11 +67,11 @@ class InspectorController:
         inspect_layout.addWidget(self.numeric_previews)
         inspect_layout.addWidget(self.inspect, 1)
         inspect_layout.addWidget(self.copy_report_button)
-        tabs.addTab(inspect_panel, 'Inspect')
+        add_page(inspect_panel, 'Inspect')
         self.numeric_diagnostics = NumericDiagnostics()
-        tabs.addTab(self.numeric_diagnostics, 'Numeric CTC')
+        add_page(self.numeric_diagnostics, 'Numeric CTC')
         self.cell_inspector = CellInspector()
-        tabs.addTab(self.cell_inspector, 'Cell Inspector')
+        add_page(self.cell_inspector, 'Cell Inspector')
 
     def refresh(self):
         self.refresh_properties()

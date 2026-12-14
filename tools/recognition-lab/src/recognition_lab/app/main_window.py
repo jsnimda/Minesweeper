@@ -278,12 +278,24 @@ class MainWindow(QMainWindow):
         self.explorer_dock = self.make_dock('Explorer', self.explorer_tabs, Qt.DockWidgetArea.LeftDockWidgetArea)
 
     def _build_inspector_dock(self):
-        tabs = QTabWidget(); self.inspector_tabs = tabs
-        self.inspector_controller = InspectorController(tabs, self.session, self.pipeline, self.solver_controller)
-        tabs.addTab(self.performance_panel.inspector, 'Performance')
-        self.performance_panel.bind_tabs(self.explorer_tabs, tabs)
-        self._build_settings_tab(tabs)
-        self.inspector_dock = self.make_dock('Inspector', tabs, Qt.DockWidgetArea.RightDockWidgetArea)
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        self.inspector_selector = QComboBox()
+        self.inspector_pages = QStackedWidget()
+        layout.addWidget(self.inspector_selector)
+        layout.addWidget(self.inspector_pages, 1)
+        self.inspector_selector.currentIndexChanged.connect(self.inspector_pages.setCurrentIndex)
+        self.inspector_pages.currentChanged.connect(self.inspector_selector.setCurrentIndex)
+
+        def add_page(widget, label):
+            self.inspector_pages.addWidget(widget)
+            self.inspector_selector.addItem(label)
+
+        self.inspector_controller = InspectorController(add_page, self.session, self.pipeline, self.solver_controller)
+        add_page(self.performance_panel.inspector, 'Performance')
+        self.performance_panel.bind_navigation(self.explorer_tabs, self.inspector_pages)
+        self._build_settings_page(add_page)
+        self.inspector_dock = self.make_dock('Inspector', panel, Qt.DockWidgetArea.RightDockWidgetArea)
 
     def _build_layers_dock(self):
         layers_panel = QWidget(); layers_form = QFormLayout(layers_panel)
@@ -351,7 +363,7 @@ class MainWindow(QMainWindow):
         layers_form.addRow('Overlay opacity', self.opacity)
         self.layers_dock = self.make_dock('Layers', self.scroll_panel(layers_panel), Qt.DockWidgetArea.RightDockWidgetArea)
 
-    def _build_settings_tab(self, tabs):
+    def _build_settings_page(self, add_page):
         panel = QWidget(); form = QFormLayout(panel)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.model_controls = ModelControls(form, self.actions, PROJECT_ROOT, self.choose_path)
@@ -360,7 +372,7 @@ class MainWindow(QMainWindow):
         self.hide_panel = QCheckBox('Hide lab during capture'); self.hide_panel.setChecked(True)
         form.addRow('Capture backend', self.backend); form.addRow('Monitor', self.monitor)
         form.addRow(self.highres); form.addRow(self.hide_panel)
-        tabs.addTab(self.scroll_panel(panel), 'Settings')
+        add_page(self.scroll_panel(panel), 'Settings')
 
     def _build_solver_dock(self):
         panel = QWidget(); form = QFormLayout(panel)
@@ -1050,7 +1062,7 @@ class MainWindow(QMainWindow):
             if selecting:
                 selection.select_refresh_cell(*cell, extend=extend)
             selection.select_cell(*cell)
-            self.inspector_tabs.setCurrentWidget(self.inspector_controller.cell_inspector)
+            self.inspector_pages.setCurrentWidget(self.inspector_controller.cell_inspector)
             self.refresh_selection()
             return
         if selecting:

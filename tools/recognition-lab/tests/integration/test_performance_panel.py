@@ -69,11 +69,12 @@ def test_explorer_tabs_and_inspector_do_not_change_recognition_selection(app, is
         window.refresh_selection()
         selected, cell = state.selected, state.selected_cell
         recognition_inspector = window.inspector_controller.cell_inspector
-        window.inspector_tabs.setCurrentWidget(recognition_inspector)
+        window.inspector_pages.setCurrentWidget(recognition_inspector)
         panel = window.performance_panel
         assert [window.explorer_tabs.tabText(i) for i in range(window.explorer_tabs.count())] == ['Recognition', 'Performance']
         window.explorer_tabs.setCurrentWidget(panel.explorer)
-        assert window.inspector_tabs.currentWidget() is panel.inspector
+        assert window.inspector_pages.currentWidget() is panel.inspector
+        assert window.inspector_selector.currentText() == 'Performance'
         item = find(panel.tree, 'Grid 2 — cells')
         assert item is not None
         panel.tree.setCurrentItem(item)
@@ -82,7 +83,8 @@ def test_explorer_tabs_and_inspector_do_not_change_recognition_selection(app, is
         window.refresh_selection()
         assert panel.tree.currentItem() is item
         window.explorer_tabs.setCurrentIndex(0)
-        assert window.inspector_tabs.currentWidget() is recognition_inspector
+        assert window.inspector_pages.currentWidget() is recognition_inspector
+        assert window.inspector_selector.currentText() == 'Cell Inspector'
         assert state.selected == selected and state.selected_cell == cell
         window.set_frame(Frame(np.array(Image.new('RGB', (20, 20))), None, 'new'))
         assert panel.tree.topLevelItemCount() == 0 and panel.selected_key is None

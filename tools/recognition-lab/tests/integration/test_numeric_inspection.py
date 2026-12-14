@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 from PIL import Image
-from PySide6.QtWidgets import QApplication, QTabWidget
+from PySide6.QtWidgets import QApplication, QStackedWidget
 
 from recognition_lab.inspection.numeric_inspection import NumericPreviews, numeric_section, rgb_qimage
 from recognition_lab.recognition.pipeline import Pipeline
@@ -137,8 +137,8 @@ def test_inspector_checks_numeric_freshness_after_geometry_updates(change, modul
     window.recognition_controller.accept_result(replace(session.result), geometry_update=True)
     assert selected_numeric_result(session, pipeline) is result
     assert current_numeric_labels(session.selection, session.frame.image, pipeline) == ((0, '007'),)
-    tabs = QTabWidget()
-    inspector = InspectorController(tabs, session, pipeline)
+    tabs = QStackedWidget()
+    inspector = InspectorController(lambda widget, label: tabs.addWidget(widget), session, pipeline)
     inspector.refresh_properties()
     assert inspector.numeric_diagnostics.canvas.data.text == '007'
     assert not inspector.numeric_previews.crop_preview.image.isNull()
@@ -171,10 +171,10 @@ def test_inspector_controller_properties_copy_and_empty_state(module_app, monkey
     from PySide6.QtCore import Qt
     from recognition_lab.inspection.inspector import property_report
 
-    tabs = QTabWidget()
+    tabs = QStackedWidget()
     session = recognition_session(np.zeros((20, 32, 3), dtype=np.uint8), RecognitionResult([Detection('grid', .875, (1, 2, 4, 5))]))
     pipeline = Pipeline()
-    inspector = InspectorController(tabs, session, pipeline)
+    inspector = InspectorController(lambda widget, label: tabs.addWidget(widget), session, pipeline)
     inspector.refresh()
     assert inspector.inspect.isHidden() and not inspector.copy_report_button.isEnabled()
     session.selection.select(session.selection.snapshot.detection_id(0))

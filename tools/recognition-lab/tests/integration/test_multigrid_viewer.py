@@ -140,7 +140,7 @@ def test_two_grid_interaction_and_worker_delivery(app, window):
     window.cell_opacity.setValue(0)
     click(window, 16.5, 2)
     assert tree.currentItem() is b and state.selected_cell == (0, 1)
-    assert window.inspector_tabs.currentWidget() is inspector and 'invalid extraction' in inspector.summary.text()
+    assert window.inspector_pages.currentWidget() is inspector and 'invalid extraction' in inspector.summary.text()
     assert window.actions['cells'].isEnabled()
     window.cell_overlay.setCurrentText('None')
     click(window, 3, 5)
