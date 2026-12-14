@@ -1,5 +1,6 @@
 """One guarded gameplay cycle, coordinating GUI capture and worker inference."""
 from contextlib import contextmanager
+import sys
 from threading import Lock
 from time import perf_counter
 
@@ -11,6 +12,7 @@ from ..gameplay_readiness import gameplay_readiness
 from ..solver_controller import SolverRequest, _analyze_request
 from ..solver_adapter import board_from_recognition
 from ..recognition.results import validate_region
+from .macos_game_activation import MacGameActivation
 
 
 _TIMING_LABELS = (
@@ -66,6 +68,10 @@ class GameplayTimings:
 def _timed_call(timings, key, fn):
     with timings.measure(key):
         return fn()
+
+
+def _requires_game_activation():
+    return sys.platform == 'darwin'
 
 
 class GameplayController:
@@ -133,7 +139,12 @@ class GameplayController:
             QMessageBox.warning(w, 'Play next step', str(exc))
             return
         self._begin(frame, executor, mouse, cursor_position)
-        self._schedule(self._execute_batch, w.solver_dashboard.initial_delay.value())
+        self.initial_delay = w.solver_dashboard.initial_delay.value()
+        self._game_activation = None
+        if _requires_game_activation():
+            self._schedule(self._activate_game)
+        else:
+            self._schedule(self._execute_batch, self.initial_delay)
 
     def start_refresh(self):
         errors = self.refresh_prerequisites()
@@ -219,6 +230,21 @@ class GameplayController:
                 self._finish(f'{type(exc).__name__}: {exc}')
         QTimer.singleShot(delay, run)
 
+    def _activate_game(self):
+        self._game_activation = MacGameActivation(self.frame, self.grid, self.executor)
+        self._game_activation.start()
+        self._focus_checks_remaining = 20
+        self._check_game_activation()
+
+    def _check_game_activation(self):
+        if self._game_activation.confirmed():
+            self._schedule(self._execute_batch, self.initial_delay)
+            return
+        self._focus_checks_remaining -= 1
+        if self._focus_checks_remaining <= 0:
+            raise ValueError('Game application did not become frontmost')
+        self._schedule(self._check_game_activation, 50)
+
     def _capture(self):
         from . import main_window
         p = self.frame.capture
@@ -231,6 +257,8 @@ class GameplayController:
         if self.window.operations.active:
             raise RuntimeError('Another operation is active')
         self.window.verified_primary_mapping()
+        if self._game_activation is not None and not self._game_activation.confirmed():
+            raise ValueError('Game application is no longer frontmost')
         self._invalidate()
         self._stage = 'batch'
         self._outcome = None

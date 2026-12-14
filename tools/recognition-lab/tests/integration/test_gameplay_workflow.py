@@ -32,7 +32,8 @@ def board(states):
 
 @pytest.fixture
 def game(app, window, monkeypatch):
-    # All capture, coordinate calibration, and mouse operations are fakes.
+    # All capture, activation and mouse operations are fakes.
+    monkeypatch.setattr("recognition_lab.app.gameplay_controller._requires_game_activation", lambda: False)
     states = [['hidden', 'hidden', 'hidden'], ['one', 'hidden', 'hidden']]
     pixels = np.arange(12 * 16 * 3, dtype=np.uint8).reshape(12, 16, 3).copy()
     mapping = DesktopMapping(0, 0, 16, 12, 16, 12)
@@ -561,3 +562,79 @@ def test_initial_delay_runs_once_for_multiple_clicks(app, game, monkeypatch):
     window.gameplay_controller.start()
     drain(app, window)
     assert delays.count(1234) == 1 and len(game.mouse.clicks) == 2 and len(game.capture) == 1
+
+
+def test_macos_activation_confirms_before_initial_delay_and_batch(app, game, monkeypatch):
+    from recognition_lab.app import gameplay_controller as gameplay
+    events, pending = [], []
+    class Activation:
+        def __init__(self, frame, grid, executor):
+            events.append(('identify', game.window.isVisible()))
+            self.checks = 0
+        def start(self): events.append('activate')
+        def confirmed(self):
+            self.checks += 1
+            events.append('confirm')
+            return self.checks >= 2
+    monkeypatch.setattr(gameplay, '_requires_game_activation', lambda: True)
+    monkeypatch.setattr(gameplay, 'MacGameActivation', Activation)
+    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, callback: pending.append((delay, callback)))
+    window = game.window
+    window.show()
+    window.solver_dashboard.initial_delay.setValue(321)
+    window.gameplay_controller.start()
+    first_delay, first_callback = pending.pop(0)
+    assert first_delay == 0
+    first_callback()
+    assert events == [('identify', False), 'activate', 'confirm']
+    delay, callback = pending.pop(0)
+    assert delay == 50 and not game.mouse.clicks
+    callback()
+    delay, callback = pending.pop(0)
+    assert delay == 321 and not game.mouse.clicks
+    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, callback: callback())
+    callback()
+    drain(app, window)
+    assert events.count('confirm') == 3
+    assert len(game.mouse.clicks) == len(game.capture) == 1 and not game.warnings
+
+
+def test_macos_activation_timeout_aborts_without_click_or_capture(app, game, monkeypatch):
+    from recognition_lab.app import gameplay_controller as gameplay
+    pending = []
+    class Activation:
+        def __init__(self, *args): pass
+        def start(self): pass
+        def confirmed(self): return False
+    monkeypatch.setattr(gameplay, '_requires_game_activation', lambda: True)
+    monkeypatch.setattr(gameplay, 'MacGameActivation', Activation)
+    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, callback: pending.append((delay, callback)))
+    game.window.show()
+    game.window.gameplay_controller.start()
+    delays = []
+    while pending:
+        delay, callback = pending.pop(0)
+        delays.append(delay)
+        callback()
+    assert delays == [0] + [50] * 19
+    assert not game.mouse.clicks and not game.capture and game.window.isVisible()
+    assert not game.window.gameplay_controller.active
+    assert 'did not become frontmost' in game.warnings[-1][2]
+
+
+def test_macos_activation_can_be_cancelled_while_waiting(app, game, monkeypatch):
+    from recognition_lab.app import gameplay_controller as gameplay
+    pending = []
+    class Activation:
+        def __init__(self, *args): pass
+        def start(self): pass
+        def confirmed(self): return False
+    monkeypatch.setattr(gameplay, '_requires_game_activation', lambda: True)
+    monkeypatch.setattr(gameplay, 'MacGameActivation', Activation)
+    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, callback: pending.append((delay, callback)))
+    game.window.gameplay_controller.start()
+    pending.pop(0)[1]()
+    assert pending[0][0] == 50
+    game.window.gameplay_controller.cancel()
+    pending.pop(0)[1]()
+    assert not game.mouse.clicks and not game.capture and not game.window.gameplay_controller.active
