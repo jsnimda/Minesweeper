@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..capture.frame import CaptureProvenance, Frame
+from ..capture.coordinate_verification import CoordinateVerification, DisplayConfiguration, ScreenInfo
 from ..capture.screen import capture_frame, monitors
 from ..diagnostics.panel import DiagnosticsPanel
 from ..diagnostics.performance_panel import PerformancePanel
@@ -84,6 +85,17 @@ class MainWindow(QMainWindow):
     def _initialize_state(self):
         self.pipeline = Pipeline()
         self.session = RecognitionSession()
+        self.coordinate_verification = CoordinateVerification()
+        self._coordinate_dialog = None
+        self._coordinate_timer = QTimer(self)
+        self._coordinate_timer.setInterval(250)
+        self._coordinate_timer.timeout.connect(self._coordinate_sample)
+        self._coordinate_screens = set()
+        application = QApplication.instance()
+        application.screenAdded.connect(self._display_changed)
+        application.screenRemoved.connect(self._display_changed)
+        application.primaryScreenChanged.connect(self._display_changed)
+        self._connect_coordinate_screens()
         self.folder_files = []
         self.capture_in_progress = False
         self.session_log = SessionLog()
@@ -1077,13 +1089,80 @@ class MainWindow(QMainWindow):
         except ValueError as exc:
             QMessageBox.warning(self, 'Overlay', str(exc))
 
+    def _connect_coordinate_screens(self):
+        for screen in QApplication.screens():
+            if screen in self._coordinate_screens:
+                continue
+            self._coordinate_screens.add(screen)
+            screen.geometryChanged.connect(self._display_changed)
+            screen.logicalDotsPerInchChanged.connect(self._display_changed)
+            screen.physicalDotsPerInchChanged.connect(self._display_changed)
+            screen.virtualGeometryChanged.connect(self._display_changed)
+
+    def _display_changed(self, *args):
+        self.coordinate_verification.invalidate('Display configuration changed; recalibration required')
+        self._connect_coordinate_screens()
+        if self._coordinate_dialog is not None:
+            self._coordinate_timer.stop()
+            self._coordinate_dialog.setInformativeText(self.coordinate_verification.status)
+
+    def _display_configuration(self):
+        primary = QApplication.primaryScreen()
+        screens = []
+        for screen in QApplication.screens():
+            geo = screen.geometry()
+            screens.append(ScreenInfo(id(screen), screen.name(),
+                                      (geo.x(), geo.y(), geo.width(), geo.height()),
+                                      screen.devicePixelRatio()))
+        return DisplayConfiguration(id(primary), tuple(screens))
+
+    def verified_primary_mapping(self):
+        """Revalidate the current capture and display before using a calibration."""
+        import pyautogui
+        return self.coordinate_verification.verified_mapping(
+            self.session.frame, self._display_configuration(), pyautogui.size())
+
     def mouse_position(self):
+        if self._coordinate_dialog is not None:
+            self._coordinate_dialog.raise_()
+            return
+        try:
+            import pyautogui
+            self.coordinate_verification.begin(self.session.frame, self._display_configuration(), pyautogui.size())
+        except Exception as exc:
+            QMessageBox.warning(self, 'Coordinate diagnostics', str(exc))
+            return
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle('Coordinate diagnostics')
+        dialog.setText('Move the cursor to each outer quadrant of the primary monitor and pause briefly.')
+        dialog.setInformativeText(self.coordinate_verification.status)
+        dialog.setStandardButtons(QMessageBox.StandardButton.Close)
+        self._coordinate_dialog = dialog
+        def closed():
+            self._coordinate_timer.stop()
+            self._coordinate_dialog = None
+            dialog.deleteLater()
+        dialog.finished.connect(closed)
+        dialog.show()
+        self._coordinate_timer.start()
+
+    def _coordinate_sample(self):
         try:
             import pyautogui
             from PySide6.QtGui import QCursor
-            p=pyautogui.position(); q=QCursor.pos()
-            QMessageBox.information(self,'Coordinate diagnostics',f'PyAutoGUI: {p}\nQt logical desktop: {q.x()}, {q.y()}\nThese coordinate systems can differ, especially on secondary monitors.')
-        except Exception as exc: QMessageBox.warning(self,'Mouse diagnostics',str(exc))
+            before = QCursor.pos()
+            mouse = pyautogui.position()
+            after = QCursor.pos()
+            self.coordinate_verification.add_sample(
+                self.session.frame, self._display_configuration(), pyautogui.size(),
+                (before.x(), before.y()), (mouse.x, mouse.y), (after.x(), after.y()))
+            if len(self.coordinate_verification.samples) == 4:
+                self._coordinate_timer.stop()
+        except Exception as exc:
+            self._coordinate_timer.stop()
+            self.coordinate_verification.invalidate(str(exc))
+        if self._coordinate_dialog is not None:
+            self._coordinate_dialog.setInformativeText(self.coordinate_verification.status)
     def showEvent(self, event):
         super().showEvent(event)
         if not self._startup_load_scheduled:
