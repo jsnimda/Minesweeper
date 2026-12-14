@@ -179,6 +179,7 @@ class RecognitionSelection:
         self.cell_notice = None
         self._selected_cell = None
         self._cell_selection_owner = None
+        self._pending_inspected_cell = None
         self._refresh_owner = None
         self._refresh_cells = set()
         self._refresh_anchor = None
@@ -248,6 +249,10 @@ class RecognitionSelection:
         if self._cells.get(identity) is not value:
             self.clear_cell_result(identity)
             self._cells[identity] = value
+        if self._pending_inspected_cell is not None and identity == self.geometry_id():
+            cell = self._pending_inspected_cell
+            self._pending_inspected_cell = None
+            self.select_cell(*cell)
         return True
 
     def begin_cells(self, *, incremental=False) -> CellRequest:
@@ -394,6 +399,7 @@ class RecognitionSelection:
         for identity in self._cells:
             self._cell_versions[identity] = self.cell_version(identity) + 1
         self._cells.clear()
+        self._pending_inspected_cell = None
         self.clear_selected_cell()
         self.clear_refresh_cells()
         self.cell_revision += 1
@@ -412,6 +418,7 @@ class RecognitionSelection:
             self.clear_dense()
             self.cell_notice = None
         if self.geometry_id() != old_grid:
+            self._pending_inspected_cell = None
             self.clear_selected_cell()
             self.clear_refresh_cells()
         return self.selected is not None

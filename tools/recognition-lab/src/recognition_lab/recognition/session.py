@@ -1,6 +1,7 @@
 """The current screenshot and its recognition state."""
 from collections.abc import Callable
 from dataclasses import replace
+from math import isfinite
 
 from ..capture.frame import Frame
 from .results import RecognitionResult
@@ -44,6 +45,53 @@ class RecognitionSession:
         return (self._frame is not None and previous is not None
                 and previous.incremental_session is not None
                 and previous.incremental_session.loaded_model is self.selection._pipeline.cell)
+
+    def refresh_frame(self, frame: Frame, *, before_replace: Callable[[], None] | None = None):
+        """Reuse the selected accepted geometry, assuming the board stayed stationary.
+
+        Matching capture metadata cannot establish that the board has not moved.
+        Callers must establish that separately before using this path for gameplay.
+        """
+        old = self._frame
+        selection = self.selection
+        grid = selection.grid()
+        if old is None or old.capture is None or frame.capture is None or frame.capture != old.capture:
+            raise ValueError('Refresh requires matching capture provenance')
+        if frame.size != old.size:
+            raise ValueError('Refresh requires identical screenshot dimensions')
+        mapping = old.mapping
+        if (mapping is None or frame.mapping != mapping
+                or (mapping.pixel_width, mapping.pixel_height) != old.size
+                or not all(isfinite(v) for v in (mapping.origin_x, mapping.origin_y,
+                                                  mapping.logical_width, mapping.logical_height))
+                or mapping.logical_width <= 0 or mapping.logical_height <= 0):
+            raise ValueError('Refresh requires a valid, identical desktop mapping')
+        if grid is None or grid.accepted_geometry is None:
+            raise ValueError('Refresh requires selected accepted geometry')
+        x_edges, y_edges = grid.accepted_geometry
+        if (len(x_edges) < 2 or len(y_edges) < 2
+                or not all(isfinite(v) for v in (*x_edges, *y_edges))
+                or not (0 <= x_edges[0] < x_edges[-1] <= frame.size[0])
+                or not (0 <= y_edges[0] < y_edges[-1] <= frame.size[1])
+                or any(a >= b for a, b in zip(x_edges, x_edges[1:]))
+                or any(a >= b for a, b in zip(y_edges, y_edges[1:]))):
+            raise ValueError('Selected geometry is incompatible with the capture')
+        old_result = selection.snapshot.result
+        if not 0 <= grid.detection_index < len(old_result.detections):
+            raise ValueError('Selected geometry has no matching detection')
+        selected_cell = selection.selected_cell
+        carried_grid = replace(grid, detection_index=0, timings={}, diagnostics={})
+        result = RecognitionResult(
+            detections=[old_result.detections[grid.detection_index]], grids=[carried_grid],
+            detection_provenance=old_result.detection_provenance,
+            geometry_provenance=old_result.geometry_provenance, carried_geometry=True)
+        self._generation += 1
+        if before_replace is not None:
+            before_replace()
+        self._frame = frame
+        selection.replace(result)
+        selection.select(selection.snapshot.geometry_id(0))
+        selection._pending_inspected_cell = selected_cell
 
     def continue_frame(self, frame: Frame, *, before_replace: Callable[[], None] | None = None):
         """Continue the selected board when the caller guarantees visual compatibility.

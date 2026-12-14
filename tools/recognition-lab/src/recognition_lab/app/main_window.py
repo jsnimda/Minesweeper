@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QToolButton, QTreeWidget, QVBoxLayout, QWidget,
 )
 
-from ..capture.frame import Frame
+from ..capture.frame import CaptureProvenance, Frame
 from ..capture.screen import capture_frame, monitors
 from ..diagnostics.panel import DiagnosticsPanel
 from ..diagnostics.performance_panel import PerformancePanel
@@ -874,6 +874,8 @@ class MainWindow(QMainWindow):
                 frame = capture_frame(backend, monitor, rect, highres)
                 if continuation and not continuation_is_current():
                     raise ValueError('Capture request is obsolete; the frame, selected grid, or cell session changed.')
+                frame.capture = CaptureProvenance(backend, dict(monitor) if isinstance(monitor, dict) else monitor,
+                                                  rect, highres)
                 self.set_frame(frame, continuation=continuation)
             except Exception as exc:
                 if overlay_visible: self.overlay.show()
@@ -882,6 +884,66 @@ class MainWindow(QMainWindow):
             finally:
                 self.capture_in_progress = False
                 if panel_visible: self.show()
+                self.update_action_states()
+        QTimer.singleShot(250, finish)
+
+    def recapture_selected_geometry(self):
+        """Refresh a stationary board using the original capture without prompting.
+
+        Capture metadata and mapping do not prove that the board stayed stationary;
+        a gameplay caller must independently check the live board before acting.
+        """
+        frame = self.session.frame
+        selection = self.session.selection
+        if self.capture_in_progress or self.operations.active:
+            raise ValueError('Wait for the current operation or capture to finish')
+        if frame is None or frame.capture is None:
+            raise ValueError('Capture provenance is unavailable')
+        if frame.mapping is None or selection.grid() is None or selection.grid().accepted_geometry is None:
+            raise ValueError('A mapped capture and selected accepted geometry are required')
+        generation = self.session.generation
+        snapshot = selection.snapshot
+        identity = selection.geometry_id()
+        revision = selection.selection_revision
+        cell_version = selection.cell_version(identity)
+        provenance = frame.capture
+
+        def current():
+            return (self.session.generation == generation and self.session.frame is frame
+                    and selection.snapshot is snapshot and selection.geometry_id() == identity
+                    and selection.selection_revision == revision
+                    and selection.cell_version(identity) == cell_version and not self.operations.active)
+
+        self.capture_in_progress = True
+        self.update_action_states()
+        overlay_visible = self.overlay.isVisible()
+        panel_visible = self.isVisible()
+        self.overlay.hide()
+        if self.hide_panel.isChecked():
+            self.hide()
+
+        def finish():
+            try:
+                if not current():
+                    raise ValueError('Refresh capture request is obsolete')
+                captured = capture_frame(provenance.backend, provenance.monitor, provenance.region,
+                                         provenance.high_resolution)
+                captured.capture = provenance
+                if not current():
+                    raise ValueError('Refresh capture request is obsolete')
+                self.session.refresh_frame(captured, before_replace=self.overlay.hide)
+                self.solver_controller._results.clear()
+                self.result_tree_controller.rebuild()
+                self.refresh_selection()
+            except Exception as exc:
+                if overlay_visible:
+                    self.overlay.show()
+                self.log_event('error', 'capture', f'{type(exc).__name__}: {exc}')
+                QMessageBox.warning(self, 'Refresh capture failed', str(exc))
+            finally:
+                self.capture_in_progress = False
+                if panel_visible:
+                    self.show()
                 self.update_action_states()
         QTimer.singleShot(250, finish)
 
