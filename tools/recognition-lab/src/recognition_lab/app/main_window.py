@@ -47,6 +47,7 @@ from ..viewer.solver_visualization import (draw_solver_overlay, solver_overlay_d
 from ..viewer.zoom_selector import ZoomSelector
 from ..viewer.zoom_text import format_percent
 from .icons import icon
+from .gameplay_controller import GameplayController
 from .operations import OperationController
 from .preferences_controller import PreferencesController
 from .workspace_controller import WorkspaceController
@@ -120,6 +121,7 @@ class MainWindow(QMainWindow):
             changed=self.refresh_selection,
             warn=lambda title, message: QMessageBox.warning(self, title, message),
             log_event=self.log_event)
+        self.gameplay_controller = GameplayController(self)
 
     def _initialize_settings(self):
         settings_dir = PROJECT_ROOT / '.local'
@@ -178,7 +180,7 @@ class MainWindow(QMainWindow):
             ('clear_refresh_cells', 'Clear cell selection', self.clear_refresh_selection),
             ('numeric', 'Recognize numeric display', self.recognition_controller.run_numeric),
             ('analyze_board', 'Analyze board', self.solver_controller.run),
-            ('play_next_step', 'Play next step', None),
+            ('play_next_step', 'Play next step', self.gameplay_controller.start),
             ('dense', 'Inspect prediction', self.recognition_controller.run_dense_inspection),
             ('overlay', 'Toggle desktop overlay', self.toggle_overlay),
             ('fit', 'Fit to window', self.canvas.fit),
@@ -675,9 +677,16 @@ class MainWindow(QMainWindow):
         self.actions['clear_refresh_cells'].setEnabled(idle and bool(selection.refresh_cells))
         self.update_command_tips(prerequisites)
         errors, plan = gameplay_readiness(self.session, self.solver_controller, self.pipeline, busy=not idle)
-        errors.append('live verification and desktop coordinate verification integration')
-        self.actions['play_next_step'].setEnabled(False)
-        self.actions['play_next_step'].setToolTip(plan_description(plan) + '. Requires: ' + ', '.join(errors))
+        if not errors:
+            try:
+                if len(self.coordinate_verification.samples) != 4:
+                    raise ValueError(self.coordinate_verification.status)
+                self.verified_primary_mapping()
+            except Exception as exc:
+                errors.append(str(exc))
+        self.actions['play_next_step'].setEnabled(not errors)
+        self.actions['play_next_step'].setToolTip(plan_description(plan) +
+                                                   ('. Requires: ' + ', '.join(errors) if errors else ''))
         self.update_settings_status(settings)
         self.actions['overlay'].setEnabled(not capturing and ((result and mapped) or self.overlay.isVisible()))
         self.file_list.setEnabled(not capturing)
@@ -991,6 +1000,8 @@ class MainWindow(QMainWindow):
 
     @Slot(object, str, str)
     def operation_failed(self, operation, error, details):
+        if getattr(self, 'gameplay_controller', None) is not None and self.gameplay_controller.handle_failure(operation, error, details):
+            return
         if getattr(self, 'solver_controller', None) is not None and self.solver_controller.handle_failure(operation, error, details):
             return
         if self.recognition_controller.handle_failure(operation, error, details):
@@ -1005,6 +1016,7 @@ class MainWindow(QMainWindow):
     def operation_finished(self):
         self.recognition_controller.operation_finished()
         self.solver_controller.operation_finished()
+        self.gameplay_controller.operation_finished()
         self.model_controls.set_enabled(True)
         self.update_action_states()
         preparation_summary = self.lifecycle_controller.consume_preparation_summary()

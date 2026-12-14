@@ -24,7 +24,9 @@ def gameplay_readiness(session, solver, pipeline, *, busy=False):
         errors.append('current solver analysis')
     else:
         recognition = result.request.recognition
-        if recognition_is_carried(recognition, carried_geometry=session.result.carried_geometry):
+        workload = getattr(recognition.board, 'incremental_workload', None)
+        if (recognition_is_carried(recognition, carried_geometry=session.result.carried_geometry)
+                or (workload is not None and getattr(workload, 'targeted', False))):
             errors.append('fresh cell predictions')
         analysis = result.analysis
         if analysis.status != AnalysisStatus.COMPLETE or analysis.consistency == Consistency.CONTRADICTORY:

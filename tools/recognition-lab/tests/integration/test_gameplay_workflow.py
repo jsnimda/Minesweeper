@@ -1,0 +1,236 @@
+from types import SimpleNamespace
+from fractions import Fraction
+
+import numpy as np
+import pytest
+from PySide6.QtTest import QTest
+from minesweeper.solver.analysis import AnalysisMethod, AnalysisStatus, BoardAnalysis, Consistency
+
+from recognition_lab.app import main_window as ui
+from recognition_lab.capture.frame import CaptureProvenance, Frame
+from recognition_lab.gameplay_execution import VerifiedPrimaryMapping
+from recognition_lab.recognition.results import DesktopMapping
+from recognition_lab.solver_controller import SolverRequest, SolverResult
+from recognition_lab.viewer.viewport import ViewportTransform
+from tests.integration.test_capture_continuation import window
+from tests.gameplay.test_verification import board as verification_board
+from tests.support.cells import board as display_board
+from tests.support.cells import grids_result, publish, recognition
+
+
+def board(states):
+    prediction = verification_board(states)
+    display = display_board()
+    for name in ("cell_images", "visible_probabilities", "confidence", "surface_probabilities", "content_probabilities", "invalid_mass"):
+        setattr(prediction, name, getattr(display, name))
+    return prediction
+
+
+@pytest.fixture
+def game(app, window, monkeypatch):
+    # All capture, coordinate calibration, and mouse operations are fakes.
+    states = [['hidden', 'hidden', 'hidden'], ['one', 'hidden', 'hidden']]
+    pixels = np.arange(12 * 16 * 3, dtype=np.uint8).reshape(12, 16, 3).copy()
+    mapping = DesktopMapping(0, 0, 16, 12, 16, 12)
+    provenance = CaptureProvenance('MSS', dict(left=0, top=0, width=16, height=12), None, True)
+    frame = Frame(pixels.copy(), mapping, 'mock', provenance)
+    window.set_frame(frame)
+    window.pipeline.yolo, window.pipeline.yolo_id = object(), 1
+    window.pipeline.phase, window.pipeline.phase_id = object(), 2
+    window.pipeline.cell, window.pipeline.cell_id = object(), 3
+    prediction = board(states)
+    result = grids_result(prediction)
+    window.recognition_controller.accept_result(result)
+    selection = window.session.selection
+    selection.select(selection.snapshot.geometry_id(0))
+    value = recognition(frame.image, result, result.grids[0], prediction)
+    publish(selection, value)
+    selection.select_cell(1, 2)
+    request = SolverRequest(selection.geometry_id(), value, window.session.generation,
+                            window.solver_controller.revision, selection.cell_version(selection.geometry_id()),
+                            window.solver_settings())
+    analysis = BoardAnalysis(((0, 1),), (), (), AnalysisStatus.COMPLETE, Consistency.UNKNOWN,
+                             (), 0, 0, (), method=AnalysisMethod.BASIC)
+    window.solver_controller._results[request.identity] = SolverResult(request, analysis, 0)
+    calls = []
+    def capture(*args):
+        calls.append(args)
+        return Frame(pixels.copy(), mapping, 'mock', provenance)
+    def recognize(image, result, grid):
+        return recognition(image, result, grid, board(states))
+    class Mouse:
+        def __init__(self): self.clicks = []
+        def click(self, **kwargs):
+            self.clicks.append(kwargs)
+            column = int((kwargs['x'] - 2) // 4)
+            states[0][column] = 'revealed_empty'
+            pixels[3, 3 + 4 * column] ^= 255
+    mouse = Mouse()
+    monkeypatch.setattr(ui, 'capture_frame', capture)
+    monkeypatch.setattr(window.pipeline, 'recognize_cells', recognize)
+    monkeypatch.setattr(window, 'verified_primary_mapping', lambda: VerifiedPrimaryMapping(16, 12, True))
+    warnings = []
+    monkeypatch.setattr(ui.QMessageBox, 'warning', lambda *args: warnings.append(args))
+    window.gameplay_controller.mouse = mouse
+    window.coordinate_verification.samples = {(0, 0), (0, 1), (1, 0), (1, 1)}
+    window.refresh_selection()
+    return SimpleNamespace(window=window, states=states, pixels=pixels, capture=calls, mouse=mouse,
+                           warnings=warnings, result=result, initial=value)
+
+
+def drain(app, window):
+    for _ in range(30):
+        if not window.gameplay_controller.active:
+            return
+        QTest.qWait(80)
+        app.processEvents()
+    pytest.fail('gameplay did not finish')
+
+
+def test_complete_gameplay_refreshes_and_analyzes_once(app, game):
+    window = game.window
+    window.canvas.set_transform(ViewportTransform(2, 8, -3))
+    assert window.actions['play_next_step'].isEnabled()
+    window.actions['play_next_step'].trigger()
+    drain(app, window)
+    assert len(game.mouse.clicks) == 1 and len(game.capture) == 3
+    assert all(call == ('MSS', window.session.frame.capture.monitor, None, True)
+               for call in game.capture)
+    assert window.session.result.carried_geometry and window.session.result is not game.result
+    assert window.session.selection.cell_result is not game.initial
+    assert window.session.selection.selected_cell == (1, 2)
+    assert window.solver_controller.current_result is not None
+    assert window.canvas.transform == ViewportTransform(2, 8, -3)
+    assert not game.warnings and not window.gameplay_controller.active
+
+
+def test_incompatible_observation_stops_before_click_and_invalidates(app, game, monkeypatch):
+    game.pixels[3, 7] ^= 255
+    game.window.actions['play_next_step'].trigger()
+    drain(app, game.window)
+    assert not game.mouse.clicks and game.warnings
+    assert game.window.solver_controller.current_result is None
+
+
+def test_changed_mapping_rejected_before_click(app, game, monkeypatch):
+    calls = 0
+    def calibration():
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise ValueError('calibration lost')
+        return VerifiedPrimaryMapping(16, 12, True)
+    monkeypatch.setattr(game.window, 'verified_primary_mapping', calibration)
+    game.window.gameplay_controller.start()
+    drain(app, game.window)
+    assert not game.mouse.clicks and game.warnings
+
+
+def set_analysis(window, *, safe=(), unresolved=(), probabilities=None,
+                 consistency=Consistency.UNKNOWN, method=AnalysisMethod.BASIC):
+    selection = window.session.selection
+    value = selection.cell_result
+    request = SolverRequest(selection.geometry_id(), value, window.session.generation,
+                            window.solver_controller.revision, selection.cell_version(selection.geometry_id()),
+                            window.solver_settings())
+    analysis = BoardAnalysis(safe, (), unresolved, AnalysisStatus.COMPLETE, consistency,
+                             (), 0, 0, (), method=method, probabilities=probabilities)
+    window.solver_controller._results[request.identity] = SolverResult(request, analysis, 0)
+    window.refresh_selection()
+
+
+def test_repeated_steps_require_another_user_action(app, game):
+    window = game.window
+    window.actions['play_next_step'].trigger()
+    drain(app, window)
+    assert len(game.mouse.clicks) == 1
+    set_analysis(window, safe=((0, 2),))
+    assert len(game.mouse.clicks) == 1
+    window.actions['play_next_step'].trigger()
+    drain(app, window)
+    assert len(game.mouse.clicks) == 2 and not game.warnings
+
+
+def test_guess_executes_only_lowest_known_risk(app, game):
+    window = game.window
+    set_analysis(window, unresolved=((0, 1), (0, 2)),
+                 probabilities=(((0, 1), Fraction(1, 3)), ((0, 2), Fraction(1, 2))),
+                 consistency=Consistency.CONSISTENT, method=AnalysisMethod.LOCAL_PROBABILITY)
+    window.actions['play_next_step'].trigger()
+    drain(app, window)
+    assert len(game.mouse.clicks) == 1 and game.mouse.clicks[0]['x'] == 8
+
+
+def test_flood_revealed_next_target_is_not_clicked(app, game):
+    window = game.window
+    set_analysis(window, safe=((0, 1), (0, 2)))
+    original_click = game.mouse.click
+    def flood(**kwargs):
+        original_click(**kwargs)
+        game.states[0][2] = 'revealed_empty'
+        game.pixels[3, 11] ^= 255
+    game.mouse.click = flood
+    window.actions['play_next_step'].trigger()
+    drain(app, window)
+    assert len(game.mouse.clicks) == 1 and not game.warnings
+
+
+def test_stale_scheduled_callback_does_not_capture_or_click(app, game, monkeypatch):
+    pending = []
+    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, callback: pending.append(callback))
+    game.window.gameplay_controller.start()
+    game.window.solver_controller.revision += 1
+    pending.pop(0)()
+    assert not game.capture and not game.mouse.clicks and game.warnings
+    assert not game.window.gameplay_controller.active
+
+
+def test_mouse_failure_invalidates_prior_analysis(app, game):
+    def fail(**kwargs):
+        raise RuntimeError('fake click failure')
+    game.mouse.click = fail
+    game.window.actions['play_next_step'].trigger()
+    drain(app, game.window)
+    assert game.warnings and game.window.solver_controller.current_result is None
+    assert game.window.session.selection.cell_result is None
+
+
+def test_recognized_board_viewport_is_preserved(app, game):
+    window = game.window
+    window.content_mode.setCurrentText('Recognized board')
+    window.canvas.set_transform(ViewportTransform(1.5, 7, -2))
+    window.actions['play_next_step'].trigger()
+    drain(app, window)
+    assert window.content_mode.currentText() == 'Recognized board'
+    assert window.canvas.transform == ViewportTransform(1.5, 7, -2)
+    assert not game.warnings
+
+
+def test_targeted_incremental_predictions_disable_play(game):
+    game.initial.board.incremental_workload = SimpleNamespace(targeted=True, unrequested_slots=0)
+    game.window.update_action_states()
+    assert not game.window.actions['play_next_step'].isEnabled()
+
+
+def test_worker_failure_after_click_stops_and_clears_analysis(app, game, monkeypatch):
+    original = game.window.pipeline.recognize_cells
+    def recognize(image, result, grid):
+        if game.mouse.clicks:
+            raise RuntimeError('fake recognition failure')
+        return original(image, result, grid)
+    monkeypatch.setattr(game.window.pipeline, 'recognize_cells', recognize)
+    game.window.actions['play_next_step'].trigger()
+    drain(app, game.window)
+    assert len(game.mouse.clicks) == 1 and game.warnings
+    assert game.window.solver_controller.current_result is None
+    assert game.window.session.selection.cell_result is None
+
+
+def test_cancellation_invalidates_scheduled_capture(game, monkeypatch):
+    pending = []
+    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, callback: pending.append(callback))
+    game.window.gameplay_controller.start()
+    game.window.gameplay_controller.cancel()
+    pending.pop(0)()
+    assert not game.capture and not game.mouse.clicks and game.warnings
+    assert not game.window.gameplay_controller.active
