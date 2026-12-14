@@ -1,5 +1,5 @@
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QLineEdit,
                                QMenu, QSpinBox, QToolButton, QWidget)
 
 from grid_geometry.recognition.inference_policy import INFERENCE_POLICIES
@@ -58,6 +58,10 @@ class ModelControls:
             'Sparse tiles uses at most five initial observations, with additional '
             'directional retries when required.')
         form.addRow('Geometry inference method', self.inference_policy)
+        self.film_surface_context = QCheckBox('Enable FiLM surface board context')
+        self.film_surface_context.setChecked(True)
+        self.film_surface_context.setToolTip('Disable to classify FiLM surface features locally for diagnostic comparison.')
+        form.addRow('Cell recognition settings', self.film_surface_context)
         self.settings_status = QLabel(); self.settings_status.setWordWrap(True)
         self.settings_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         form.addRow('Completed runs', self.settings_status)
@@ -71,7 +75,7 @@ class ModelControls:
 
     def set_enabled(self, enabled):
         for widget in (*(self.checkpoint_field(key) for key in MODEL_KEYS),
-                       self.device, self.imgsz, self.conf, self.padding, self.batch_size, self.inference_policy,
+                       self.device, self.imgsz, self.conf, self.padding, self.batch_size, self.inference_policy, self.film_surface_context,
                        *self.model_browse_buttons):
             widget.setEnabled(enabled)
 

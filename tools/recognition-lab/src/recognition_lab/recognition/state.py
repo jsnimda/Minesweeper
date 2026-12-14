@@ -146,8 +146,11 @@ def cell_requirements(image, result, grid, pipeline):
 
 
 def matches_cell(value, image, result, grid, pipeline):
+    from cell_recognition.models.architecture import ADAPTIVE_SURFACE_FILM_ARCHITECTURE
+    film = getattr(getattr(pipeline.cell, 'spec', None), 'architecture', None) == ADAPTIVE_SURFACE_FILM_ARCHITECTURE
     return (isinstance(value, CellRecognition) and value.source_image is image
             and value.source_result is result and value.grid is grid and value.model_id == pipeline.cell_id
+            and (not film or value.film_surface_context_enabled == pipeline.film_surface_context_enabled)
             and not cell_requirements(image, result, grid, pipeline))
 
 

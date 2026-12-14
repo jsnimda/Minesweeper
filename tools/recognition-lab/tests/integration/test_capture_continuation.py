@@ -100,6 +100,45 @@ def test_protonet_actions_explain_incremental_unavailability(window):
         assert 'incremental recognition is unsupported for protonet' in window.actions[key].toolTip().lower()
 
 
+def test_film_context_switch_invalidates_results_and_sessions(window):
+    from cell_recognition.models.architecture import ADAPTIVE_SURFACE_FILM_ARCHITECTURE
+    from tests.integration.test_cell_pipeline import pipeline_for
+
+    window.pipeline.cell = pipeline_for(ADAPTIVE_SURFACE_FILM_ARCHITECTURE).cell
+    prediction = board()
+    result = grids_result(prediction)
+    window.recognition_controller.accept_result(result)
+    state = window.session.selection
+    state.select(state.snapshot.geometry_id(0))
+    image = window.session.frame.image
+    original = window.pipeline.recognize_cells(image, result, result.grids[0])
+    publish(state, original)
+    window.refresh_selection()
+    assert window.model_controls.film_surface_context.isEnabled()
+    assert window.actions['capture_continue'].isEnabled()
+    window.solver_controller._results[state.geometry_id()] = SimpleNamespace(request=None)
+    window.model_controls.film_surface_context.setChecked(False)
+    assert not window.solver_controller._results
+    assert state.cell_result is None and window.session.result is result and window.session.frame.image is image
+    assert not state.publish_cell_result(state.geometry_id(), original)
+    local = window.pipeline.recognize_cells(image, result, result.grids[0])
+    assert local.incremental_session is None and local.film_surface_context_enabled is False
+    publish(state, local)
+    window.refresh_selection()
+    assert 'bypassed' in state.cell_status
+    for key in ('incremental_cells', 'capture_continue', 'capture_region_continue'):
+        assert not window.actions[key].isEnabled()
+        assert 'bypass' in window.actions[key].toolTip().lower()
+    window.model_controls.film_surface_context.setChecked(True)
+    assert state.cell_result is None and not state.publish_cell_result(state.geometry_id(), local)
+    assert not window.actions['capture_continue'].isEnabled()
+    fresh = window.pipeline.recognize_cells(image, result, result.grids[0])
+    assert fresh.film_surface_context_enabled and fresh.incremental_session is not None
+    publish(state, fresh)
+    window.refresh_selection()
+    assert window.actions['capture_continue'].isEnabled()
+
+
 @pytest.mark.parametrize('failure', ['missing', 'dimensions', 'capture'])
 def test_failed_capture_preserves_state(window, monkeypatch, failure):
     if failure != 'missing':

@@ -453,7 +453,14 @@ class MainWindow(QMainWindow):
 
     def _connect_configuration_signals(self):
         self.configuration_controller.connect_signals()
+        self.model_controls.film_surface_context.toggled.connect(self.film_surface_context_changed)
         self.content_mode.currentIndexChanged.connect(self.redraw)
+
+    def film_surface_context_changed(self, enabled):
+        self.pipeline.film_surface_context_enabled = enabled
+        self.recognition_controller.invalidate_cells()
+        self.solver_controller.settings_changed()
+        self.update_action_states()
 
     def _refresh_initial_ui(self):
         self.update_empty_states()
@@ -573,6 +580,9 @@ class MainWindow(QMainWindow):
     def update_command_tips(self, prerequisites=None):
         from cell_recognition.models.architecture import ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
         proto = getattr(getattr(self.pipeline.cell, 'spec', None), 'architecture', None) == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
+        from cell_recognition.models.architecture import ADAPTIVE_SURFACE_FILM_ARCHITECTURE
+        bypass = (getattr(getattr(self.pipeline.cell, 'spec', None), 'architecture', None) == ADAPTIVE_SURFACE_FILM_ARCHITECTURE
+                  and not self.pipeline.film_surface_context_enabled)
         descriptions = {'open_image': 'Open an image file', 'open_folder': 'Browse images in a folder',
                         'capture_screen': 'Capture a new screen and clear recognition', 'capture_region': 'Capture a new region and clear recognition',
                         'capture_continue': 'Capture the selected screen and continue the selected grid; board position and geometry must be unchanged',
@@ -593,6 +603,10 @@ class MainWindow(QMainWindow):
             descriptions['cells'] = 'Recognize the entire grid; incremental recognition is unsupported for ProtoNet'
             for key in ('capture_continue', 'capture_region_continue'):
                 descriptions[key] = 'Incremental recognition is unsupported for ProtoNet'
+        elif bypass:
+            descriptions['cells'] = 'Recognize the entire grid with FiLM surface board context bypassed'
+            for key in ('capture_continue', 'capture_region_continue'):
+                descriptions[key] = 'Incremental recognition is unavailable when FiLM surface board context is bypassed'
         for key, description in descriptions.items():
             missing = prerequisites.get(key, []) if prerequisites else []
             tip = description + ('. Requires: ' + ', '.join(missing) if missing else '')
@@ -622,6 +636,9 @@ class MainWindow(QMainWindow):
     def update_action_states(self):
         busy = self.operations.active
         capturing = self.capture_in_progress
+        from cell_recognition.models.architecture import ADAPTIVE_SURFACE_FILM_ARCHITECTURE
+        film = getattr(getattr(self.pipeline.cell, 'spec', None), 'architecture', None) == ADAPTIVE_SURFACE_FILM_ARCHITECTURE
+        self.model_controls.film_surface_context.setEnabled(film and not busy and not capturing)
         image = self.session.frame is not None
         result = self.session.result is not None
         mapped = image and self.session.frame.mapping is not None

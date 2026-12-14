@@ -61,6 +61,7 @@ class Pipeline:
     def __init__(self, *, cell_batch_policy=None):
         # Optional immutable EncoderBatchPolicy shared by preparation and recognition.
         self.cell_batch_policy = cell_batch_policy
+        self.film_surface_context_enabled = True
         self.yolo = None
         self.yolo_path = None
         self.yolo_id = None
@@ -283,10 +284,12 @@ class Pipeline:
         edges = grid.accepted_geometry
         if edges is None:
             raise ValueError('Selected grid has no accepted geometry')
-        from cell_recognition.models.architecture import ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
+        from cell_recognition.models.architecture import ADAPTIVE_SURFACE_FILM_ARCHITECTURE, ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
         proto = self.cell.spec.architecture == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
-        if proto and (cells is not None or session is not None):
-            raise ValueError('Incremental recognition is unsupported for ProtoNet.')
+        film = self.cell.spec.architecture == ADAPTIVE_SURFACE_FILM_ARCHITECTURE
+        bypass = film and not self.film_surface_context_enabled
+        if (proto or bypass) and (cells is not None or session is not None):
+            raise ValueError('Incremental recognition is unsupported for this cell recognition mode.')
         if cells is not None:
             if session is None or session.loaded_model is not self.cell:
                 raise ValueError('Run Recognize cells first with the current model.')
@@ -297,9 +300,12 @@ class Pipeline:
         start = perf_counter()
         rgb = _native_rgb_array(image)
         execution_device = str(next(self.cell.model.parameters()).device)
-        if proto:
+        if proto or bypass:
             from cell_recognition.inference import recognize_board
-            board = recognize_board(self.cell, rgb, *edges, trace=trace_scope)
+            if bypass:
+                board = recognize_board(self.cell, rgb, *edges, trace=trace_scope, bypass_surface_context=True)
+            else:
+                board = recognize_board(self.cell, rgb, *edges, trace=trace_scope)
         elif cells is None:
             from cell_recognition.incremental import IncrementalBoardSession
             session = IncrementalBoardSession(self.cell)
@@ -314,7 +320,7 @@ class Pipeline:
                                str(self.cell_path) if self.cell_path is not None else None,
                                identity.sha256 if identity else None,
                                identity.fingerprint_status if identity else 'unavailable', duration, execution_device,
-                               incremental_session=session)
+                               incremental_session=session, film_surface_context_enabled=not bypass if film else None)
 
     def load_phase(self, path):
         import torch

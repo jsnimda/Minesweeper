@@ -199,6 +199,8 @@ def performance_report(result, grid=None, cell=None, dense=None, current_model_i
     if cell is not None and cell.source_result is result and not cell.carried_forward:
         heading('CURRENT CELL RESULT (may be a separate job)')
         value('Grid', cell.grid.detection_index + 1)
+        if cell.film_surface_context_enabled is not None:
+            value('FiLM surface board context', 'Enabled' if cell.film_surface_context_enabled else 'Bypassed')
         total = timing('Cell wall (inclusive)', cell.duration_ms)
         work = getattr(cell.board, 'incremental_workload', None)
         if work is not None:

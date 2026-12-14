@@ -12,7 +12,7 @@ from cell_recognition.extraction import extract_cells
 from cell_recognition.inference import recognize_board
 from cell_recognition.rejection import UNKNOWN, UNOBSERVED, RejectionPolicy
 from cell_recognition.models import ModelSpec, create_model
-from cell_recognition.models.architecture import (ADAPTIVE_SURFACE_FILM_ARCHITECTURE, BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
+from cell_recognition.models.architecture import (ADAPTIVE_SURFACE_FILM_ARCHITECTURE, ADAPTIVE_SURFACE_PROTO_ARCHITECTURE, BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
                                                   INDEPENDENT_ARCHITECTURE)
 from cell_recognition.models.dual_head import DualHeadOutput
 from cell_recognition.torch_extraction import extract_cells_torch
@@ -28,6 +28,36 @@ def loaded_model(architecture, extractor, device="cpu", method="hybrid"):
     return LoadedModel(create_model(spec).to(device), spec,
                        {"extraction_implementation": extractor, "resolved_device": "historical",
                         "preprocessing": {"extraction_method": method}})
+
+
+def test_film_surface_context_bypass(board):
+    image, x, y = board
+    loaded = loaded_model(ADAPTIVE_SURFACE_FILM_ARCHITECTURE, TORCH_EXTRACTOR)
+    with torch.no_grad():
+        loaded.model.film.bias.fill_(0.4)
+    default = recognize_board(loaded, image, x, y)
+    explicit = recognize_board(loaded, image, x, y, bypass_surface_context=False)
+    local = recognize_board(loaded, image, x, y, bypass_surface_context=True)
+    np.testing.assert_array_equal(default.surface_logits, explicit.surface_logits)
+    np.testing.assert_array_equal(default.content_logits, local.content_logits)
+    np.testing.assert_array_equal(default.cell_images, local.cell_images)
+    np.testing.assert_array_equal(default.extraction_valid, local.extraction_valid)
+    with torch.inference_mode():
+        size = local.cell_images.shape[2]
+        inputs = rgb_cells_to_tensor(local.cell_images.reshape(-1, size, size, 3))
+        embeddings = loaded.model.encode_cells(inputs)
+        expected = loaded.model.surface_head(loaded.model.surface_projection(embeddings))
+    np.testing.assert_allclose(local.surface_logits, expected.numpy().reshape(2, 3, -1), atol=1e-7)
+    assert not np.allclose(default.surface_logits, local.surface_logits)
+
+
+@pytest.mark.parametrize('architecture', (*ARCHITECTURES, ADAPTIVE_SURFACE_PROTO_ARCHITECTURE))
+def test_surface_context_bypass_does_not_affect_other_models(board, architecture):
+    image, x, y = board
+    loaded = loaded_model(architecture, TORCH_EXTRACTOR)
+    normal = recognize_board(loaded, image, x, y)
+    bypass = recognize_board(loaded, image, x, y, bypass_surface_context=True)
+    np.testing.assert_array_equal(normal.visible_probabilities, bypass.visible_probabilities)
 
 
 @pytest.fixture

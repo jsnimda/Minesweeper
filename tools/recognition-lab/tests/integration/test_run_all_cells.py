@@ -156,6 +156,23 @@ def test_protonet_run_all_publishes_full_board():
     assert not controller.session.can_continue_frame()
 
 
+def test_film_context_bypass_applies_to_run_all():
+    from cell_recognition.models.architecture import ADAPTIVE_SURFACE_FILM_ARCHITECTURE
+    from tests.integration.test_cell_pipeline import pipeline_for
+
+    pipeline, _, _, _ = setup_pipeline([True])
+    pipeline.cell = pipeline_for(ADAPTIVE_SURFACE_FILM_ARCHITECTURE).cell
+    pipeline.film_surface_context_enabled = False
+    pipeline.recognize_cells = Pipeline.recognize_cells.__get__(pipeline)
+    image = np.zeros((20, 32, 3), dtype=np.uint8)
+    outcome = pipeline.run_all(image, Settings(), pipeline.model_ids())
+    assert outcome.cell_status == 'completed'
+    assert outcome.cell.film_surface_context_enabled is False and outcome.cell.incremental_session is None
+    controller, _, _ = publication_controller(image, pipeline)
+    controller.publish_complete(outcome, image, pipeline.model_ids())
+    assert controller.session.selection.cell_result is outcome.cell
+
+
 def test_accept_result_selects_exact_geometry_node():
     _, _, _, result = setup_pipeline([False, True])
     session = recognition_session(np.zeros((20, 32, 3), dtype=np.uint8))
@@ -226,6 +243,7 @@ def test_run_all_action_enabled_without_cell_model():
         file_list=Widget(), zoom_out=Widget(), zoom_in=Widget(), zoom_selector=Widget(),
         sampling_action=Widget(), toolbar_pixel_grid=Widget(), workspace_controller=SimpleNamespace(focus_active=False))
     window.configuration_controller = SimpleNamespace(configured_path=lambda key: None, update_profile_actions=lambda: None)
+    window.model_controls = SimpleNamespace(film_surface_context=Widget())
     from recognition_lab.models.lifecycle_controller import ModelLifecycleController
     window.lifecycle_controller = SimpleNamespace(update_action_availability=lambda idle: ModelLifecycleController.update_action_availability(SimpleNamespace(actions=actions, pipeline=pipeline, configuration_controller=window.configuration_controller), idle))
     window.recognition_controller = recognition_controller(window.session, pipeline, window.operations)

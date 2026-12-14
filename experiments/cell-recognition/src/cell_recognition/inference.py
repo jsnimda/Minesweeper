@@ -22,7 +22,7 @@ from .dataset.pitch import extraction_size
 from .decoding import decode_visible
 from .extraction import _Selection, _edges, extract_cells
 from .labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES
-from .models.architecture import (BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
+from .models.architecture import (ADAPTIVE_SURFACE_FILM_ARCHITECTURE, BOARD_CONTEXT_ARCHITECTURE, DUAL_HEAD_ARCHITECTURE,
                                   INDEPENDENT_ARCHITECTURE, ADAPTIVE_SURFACE_PROTO_ARCHITECTURE)
 from .models.dual_head import DualHeadOutput
 from .torch_extraction import extract_cells_torch
@@ -179,7 +179,8 @@ def _patch_predictions(previous, decoded, encoded):
     return snapshot
 
 
-def recognize_board(loaded: LoadedModel, image: np.ndarray, x_edges, y_edges, *, trace=None) -> BoardRecognitionResult:
+def recognize_board(loaded: LoadedModel, image: np.ndarray, x_edges, y_edges, *, trace=None,
+                    bypass_surface_context=False) -> BoardRecognitionResult:
     """Recognize all row-major slots of a native RGB image and lattice.
 
     The model remains on its current parameter device and is put in evaluation
@@ -189,13 +190,16 @@ def recognize_board(loaded: LoadedModel, image: np.ndarray, x_edges, y_edges, *,
     seconds as described in this module's documentation. Optional
     trace(name, **metadata) returns a context manager for host spans and does
     not introduce device synchronization beyond the existing timed stages.
+    For FiLM models, bypass_surface_context classifies surface features locally;
+    it has no effect on other architectures.
     """
-    result, _ = _recognize_board(loaded, image, x_edges, y_edges, trace=trace)
+    result, _ = _recognize_board(loaded, image, x_edges, y_edges, trace=trace,
+                                 bypass_surface_context=bypass_surface_context)
     return result
 
 
 def _recognize_board(loaded, image, x_edges, y_edges, *, trace=None,
-                     session=None, cells=None, batch_policy=None):
+                     session=None, cells=None, batch_policy=None, bypass_surface_context=False):
     if (not isinstance(image, np.ndarray) or image.ndim != 3 or image.shape[2] != 3
             or image.dtype != np.uint8 or not all(image.shape[:2])):
         raise ValueError("image must be a nonempty H × W × 3 uint8 RGB array")
@@ -301,7 +305,12 @@ def _recognize_board(loaded, image, x_edges, y_edges, *, trace=None,
                         offsets = torch.tensor([0, count], dtype=torch.int64, device=device)
                         args = (inputs, offsets, model_valid)
                     with trace("Cell model forward (host call)", inputs=count, passes=1, device=device):
-                        output = loaded.model(*args)
+                        if bypass_surface_context and architecture == ADAPTIVE_SURFACE_FILM_ARCHITECTURE:
+                            embeddings = loaded.model.encode_cells(inputs)
+                            output = DualHeadOutput(loaded.model.classify_surface_local(embeddings),
+                                                    loaded.model.classify_content(embeddings))
+                        else:
+                            output = loaded.model(*args)
                 _synchronize(device)
             forward_time = perf_counter() - start
 

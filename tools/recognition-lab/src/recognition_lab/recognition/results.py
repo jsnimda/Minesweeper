@@ -136,6 +136,7 @@ class CellRecognition:
     execution_trace: ExecutionTrace | None = None
     incremental_session: object | None = field(default=None, repr=False, compare=False)
     carried_forward: bool = False
+    film_surface_context_enabled: bool | None = None
 
     def summary(self):
         board = self.board
@@ -146,9 +147,11 @@ class CellRecognition:
         work = getattr(board, 'incremental_workload', None)
         suffix = (f'; checked {work.compared_slots}, encoded {work.encoded_slots}/{work.total_slots}, reused {work.reused_slots}'
                   if work is not None and work.targeted else '')
+        mode = '' if self.film_surface_context_enabled is None else (
+            '; FiLM surface board context: enabled' if self.film_surface_context_enabled else '; FiLM surface board context: bypassed')
         return (f'Recognized {board.rows} × {board.columns}: {valid} valid, '
                 f'{invalid} invalid; {self.duration_ms:.1f} ms; '
-                f'device: {self.execution_device or "unavailable"}{suffix}')
+                f'device: {self.execution_device or "unavailable"}{suffix}{mode}')
 
 
 @dataclass(frozen=True)

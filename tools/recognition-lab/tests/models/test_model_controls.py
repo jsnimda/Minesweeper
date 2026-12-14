@@ -36,7 +36,7 @@ def test_model_controls_form_and_actions(tmp_path):
         assert labels == ['Profile', 'YOLO model', 'PhaseGridUNet model', 'Cell model', 'Numeric model',
                           'Loaded', 'Device', 'YOLO image size', 'Confidence', 'Initial search padding (px)',
                           'Geometry inference batch size', 'load_all_models', 'unload_all_models',
-                          'Geometry inference method', 'Completed runs', 'Cell recognition']
+                          'Geometry inference method', 'Cell recognition settings', 'Completed runs', 'Cell recognition']
         selector = controls.inference_policy
         assert selector.currentData() == 'full_tiles'
         assert [(selector.itemText(i), selector.itemData(i)) for i in range(selector.count())] == [

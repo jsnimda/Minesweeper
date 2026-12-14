@@ -68,6 +68,11 @@ class AdaptiveSurfaceFiLMNet(nn.Module):
                                for i, (start, end) in enumerate(zip(offsets, offsets[1:]))], dim=0)
         return self.surface_head(modulated)
 
+    def classify_surface_local(self, embeddings: Tensor) -> Tensor:
+        """Classify surface features directly, without board context or FiLM."""
+        self._validate_embeddings(embeddings)
+        return self.surface_head(self.surface_projection(embeddings))
+
     def forward(self, images: Tensor, board_offsets: Tensor, extraction_valid: Tensor) -> DualHeadOutput:
         embeddings = self.encode_cells(images)
         context = self.aggregate_context(embeddings, board_offsets, extraction_valid)

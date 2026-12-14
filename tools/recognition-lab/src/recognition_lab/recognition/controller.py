@@ -140,9 +140,12 @@ class RecognitionController:
         image = self.session.frame.image if self.session.frame is not None else None
         errors = cell_requirements(image, self.session.result, grid, self.pipeline)
         if incremental:
-            from cell_recognition.models.architecture import ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
+            from cell_recognition.models.architecture import ADAPTIVE_SURFACE_FILM_ARCHITECTURE, ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
             if getattr(getattr(self.pipeline.cell, 'spec', None), 'architecture', None) == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE:
                 return errors + ['incremental recognition is unsupported for ProtoNet']
+            if (getattr(getattr(self.pipeline.cell, 'spec', None), 'architecture', None) == ADAPTIVE_SURFACE_FILM_ARCHITECTURE
+                    and not self.pipeline.film_surface_context_enabled):
+                return errors + ['incremental recognition is unavailable when FiLM surface board context is bypassed']
             result = selection.cell_result
             session = result.incremental_session if result is not None else None
             if session is None or session.loaded_model is not self.pipeline.cell:

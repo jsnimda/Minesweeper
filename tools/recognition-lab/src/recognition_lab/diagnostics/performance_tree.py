@@ -332,6 +332,7 @@ def _cell_node(index, cell):
                  details=_details(Rows=getattr(board, 'rows', None), Columns=getattr(board, 'columns', None),
                                   Cell_slots=count, Extraction_valid=int(valid.sum()) if valid is not None else None,
                                   Model_input=_size(size), Device=cell.execution_device, Model_load_ID=cell.model_id,
+                                  FiLM_surface_board_context=('Enabled' if cell.film_surface_context_enabled else 'Bypassed') if cell.film_surface_context_enabled is not None else None,
                                   Checkpoint=cell.checkpoint_path, SHA256=cell.checkpoint_sha256 or cell.fingerprint_status) + workload)
 
 
