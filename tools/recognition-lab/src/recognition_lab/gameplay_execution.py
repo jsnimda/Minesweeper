@@ -1,8 +1,4 @@
-"""Incremental desktop action execution with explicitly verified coordinates.
-
-The caller schedules each step and supplies fresh observations. No desktop capture,
-monitor enumeration, event loop, or timing policy is implemented here.
-"""
+"""Ordered batch execution with validated desktop coordinates."""
 from dataclasses import dataclass
 from math import isfinite
 
@@ -66,109 +62,67 @@ def _coordinates(board, mapping, primary, cell):
     return x, y
 
 
-@dataclass(frozen=True, eq=False)
-class ObservationRequest:
-    """A single-use token identifying the action and observation phase."""
-    action: Action
-    phase: str
-
-
 class GameplayExecutor:
-    """Execute using fresh, caller-supplied observations, one phase at a time.
-
-    Observe ``observation_request`` only after it is issued, then pass that exact
-    token to ``observe``. The caller must check the initial live board against
-    the analyzed capture, and detect scene incompatibility, terminal-game states,
-    invalid extraction and capture failures on every observation. It must identify
-    ordinary two-state flags, use fresh captures after any necessary settling, and
-    report failures instead of guessing. No observations are captured here.
-
-    The caller must hide overlays, schedule observation and click phases, and
-    invalidate old results once ``report.may_have_changed`` is true.
-    """
+    """Execute the deduplicated plan in a single cancellable batch."""
     def __init__(self, plan, board, mapping, primary, *, mouse=None):
-        self.actions = tuple(Action(kind, cell) for kind, cells in
-                             (('unflag', plan.unflag), ('flag', plan.flag), ('reveal', plan.reveal))
-                             for cell in cells)
-        if any(len(set(cells)) != len(cells) for cells in (plan.unflag, plan.flag, plan.reveal)):
-            raise ValueError('Duplicate actions are unsupported')
-        if set(plan.unflag) & set(plan.flag) or set(plan.flag) & set(plan.reveal):
+        unflag, reveal, flag = set(plan.unflag), set(plan.reveal), set(plan.flag)
+        if flag & (unflag | reveal):
             raise ValueError('Conflicting actions are unsupported')
+        self.actions = tuple(Action(kind, cell) for kind, cells in (
+            ('unflag', sorted(unflag & reveal)), ('reveal', sorted(reveal)),
+            ('flag', sorted(flag)), ('unflag', sorted(unflag - reveal)),
+        ) for cell in cells)
         self.coordinates = {action: _coordinates(board, mapping, primary, action.cell) for action in self.actions}
         if not self.actions:
             raise ValueError('No gameplay actions')
         self.mouse = mouse
-        self._index = 0
         self._completed = []
-        self._skipped = []
         self._failed = None
         self._error = None
         self._cancelled = False
+        self._finished = False
         self._may_have_changed = False
-        self._revealed = False
-        self._request = ObservationRequest(self.actions[0], 'before')
 
     @property
     def report(self):
-        return ExecutionReport(tuple(self._completed), tuple(self._skipped), self._failed, self._error,
-                               self._cancelled, self._cancelled or self._error is not None or
-                               self._index == len(self.actions), self._may_have_changed)
-
-    @property
-    def observation_request(self):
-        return None if self.report.finished else self._request
+        return ExecutionReport(tuple(self._completed), (), self._failed, self._error,
+                               self._cancelled, self._finished or self._cancelled or self._error is not None,
+                               self._may_have_changed)
 
     def cancel(self):
         if not self.report.finished:
             self._cancelled = True
-            self._request = None
         return self.report
 
-    def _advance(self):
-        self._index += 1
-        self._request = (ObservationRequest(self.actions[self._index], 'before')
-                         if self._index < len(self.actions) else None)
-
-    def observe(self, request, state=None, *, compatible, error=None):
-        """Submit one fresh observation, potentially clicking once on a before phase.
-
-        ``compatible`` must be True only after the caller has validated the scene;
-        for the first observation this includes matching the analyzed capture.
-        A false value or an observation error terminates execution. An obsolete,
-        duplicated, or foreign request raises ValueError without changing state.
-        """
-        if request is None or request is not self.observation_request:
-            raise ValueError('Obsolete observation request')
-        action = request.action
+    def execute(self):
+        if self.report.finished:
+            return self.report
+        mouse = self.mouse
+        if mouse is None:
+            import pyautogui
+            mouse = pyautogui
+            self.mouse = mouse
+        pause = getattr(mouse, 'PAUSE', None)
         try:
-            if error is not None:
-                raise RuntimeError(f'Observation failed: {error}')
-            if compatible is not True:
-                raise ValueError('Live board does not match or is incompatible with the analyzed capture')
-            if request.phase == 'before':
-                expected = 'flag' if action.kind == 'unflag' else 'hidden'
-                if action.kind == 'reveal' and self._revealed and state == 'revealed':
-                    self._skipped.append(action)
-                    self._advance()
-                    return self.report
-                if state != expected:
-                    raise ValueError(f'Unexpected {state!r} state before {action.kind} at {action.cell}')
-                if self.mouse is None:
-                    import pyautogui
-                    self.mouse = pyautogui
-                x, y = self.coordinates[action]
-                self._may_have_changed = True
-                self.mouse.click(x=x, y=y, button='left' if action.kind == 'reveal' else 'right')
-                self._request = ObservationRequest(action, 'after')
-            else:
-                wanted = {'unflag': 'hidden', 'flag': 'flag', 'reveal': 'revealed'}[action.kind]
-                if state != wanted:
-                    raise ValueError(f'Unexpected {state!r} state after {action.kind} at {action.cell}; expected {wanted!r}')
-                self._completed.append(action)
-                self._revealed |= action.kind == 'reveal'
-                self._advance()
-        except Exception as exc:
-            self._failed = action
-            self._error = f'{type(exc).__name__}: {exc}'
-            self._request = None
-        return self.report
+            if pause is not None:
+                mouse.PAUSE = 0
+            for action in self.actions:
+                if self._cancelled:
+                    break
+                try:
+                    x, y = self.coordinates[action]
+                    self._may_have_changed = True
+                    kwargs = dict(x=x, y=y, button='left' if action.kind == 'reveal' else 'right')
+                    if getattr(mouse, '__name__', None) == 'pyautogui':
+                        kwargs['_pause'] = False
+                    mouse.click(**kwargs)
+                    self._completed.append(action)
+                except Exception as exc:
+                    self._failed = action
+                    self._error = f'{type(exc).__name__}: {exc}'
+                    break
+            self._finished = True
+            return self.report
+        finally:
+            if pause is not None:
+                mouse.PAUSE = pause

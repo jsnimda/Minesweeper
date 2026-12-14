@@ -13,13 +13,17 @@ from recognition_lab.recognition.results import DesktopMapping
 from recognition_lab.solver_controller import SolverRequest, SolverResult
 from recognition_lab.viewer.viewport import ViewportTransform
 from tests.integration.test_capture_continuation import window
-from tests.gameplay.test_verification import board as verification_board
+from cell_recognition.labels import VISIBLE_CLASSES
 from tests.support.cells import board as display_board
 from tests.support.cells import grids_result, publish, recognition
 
 
 def board(states):
-    prediction = verification_board(states)
+    x, y = np.array([2., 6., 10., 14.]), np.array([2., 6., 10.])
+    rectangles = np.array([[[x[c], y[r], x[c + 1], y[r + 1]] for c in range(3)] for r in range(2)])
+    prediction = SimpleNamespace(rows=2, columns=3, x_edges=x, y_edges=y, source_rectangles=rectangles,
+                                 extraction_valid=np.ones((2, 3), dtype=bool),
+                                 visible_predictions=np.array([[VISIBLE_CLASSES.index(v) for v in row] for row in states]))
     display = display_board()
     for name in ("cell_images", "visible_probabilities", "confidence", "surface_probabilities", "content_probabilities", "invalid_mass"):
         setattr(prediction, name, getattr(display, name))
@@ -92,7 +96,7 @@ def test_complete_gameplay_refreshes_and_analyzes_once(app, game):
     assert window.actions['play_next_step'].isEnabled()
     window.actions['play_next_step'].trigger()
     drain(app, window)
-    assert len(game.mouse.clicks) == 1 and len(game.capture) == 3
+    assert len(game.mouse.clicks) == 1 and len(game.capture) == 1
     assert all(call == ('MSS', window.session.frame.capture.monitor, None, True)
                for call in game.capture)
     assert window.session.result.carried_geometry and window.session.result is not game.result
@@ -104,18 +108,9 @@ def test_complete_gameplay_refreshes_and_analyzes_once(app, game):
     log = window.session_log.text()
     assert 'actions: 1 completed, 0 skipped, 1 planned' in log
     assert 'stage durations may overlap; screen capture includes final recapture' in log
-    for text in ('Screen capture: 3 /', 'Verification recognition: 2 /',
-                 'Board and pixel verification: 4 /', 'Mouse execution: 1 /',
+    for text in ('Screen capture: 1 /', 'Mouse execution: 1 /',
                  'Final recapture: 1 /', 'Final recognition: 1 /', 'Final solver analysis: 1 /', 'total: 1 /'):
         assert text in log
-
-
-def test_incompatible_observation_stops_before_click_and_invalidates(app, game, monkeypatch):
-    game.pixels[3, 7] ^= 255
-    game.window.actions['play_next_step'].trigger()
-    drain(app, game.window)
-    assert not game.mouse.clicks and game.warnings
-    assert game.window.solver_controller.current_result is None
 
 
 def test_changed_mapping_rejected_before_click(app, game, monkeypatch):
@@ -157,7 +152,7 @@ def test_repeated_steps_require_another_user_action(app, game):
     assert len(game.mouse.clicks) == 2 and not game.warnings
     summaries = [entry for entry in window.session_log.entries if '| gameplay | completed;' in entry]
     assert len(summaries) == 2
-    assert all('actions: 1 completed, 0 skipped, 1 planned' in entry and 'Screen capture: 3 /' in entry
+    assert all('actions: 1 completed, 0 skipped, 1 planned' in entry and 'Screen capture: 1 /' in entry
                for entry in summaries)
 
 
@@ -171,19 +166,14 @@ def test_guess_executes_only_lowest_known_risk(app, game):
     assert len(game.mouse.clicks) == 1 and game.mouse.clicks[0]['x'] == 8
 
 
-def test_flood_revealed_next_target_is_not_clicked(app, game):
+def test_batch_reveals_all_planned_safe_cells(app, game):
     window = game.window
     set_analysis(window, safe=((0, 1), (0, 2)))
-    original_click = game.mouse.click
-    def flood(**kwargs):
-        original_click(**kwargs)
-        game.states[0][2] = 'revealed_empty'
-        game.pixels[3, 11] ^= 255
-    game.mouse.click = flood
     window.actions['play_next_step'].trigger()
     drain(app, window)
-    assert len(game.mouse.clicks) == 1 and not game.warnings
-    assert 'actions: 1 completed, 1 skipped, 2 planned' in window.session_log.text()
+    assert len(game.mouse.clicks) == 2 and not game.warnings
+    assert len(game.capture) == 1
+    assert 'actions: 2 completed, 0 skipped, 2 planned' in window.session_log.text()
 
 
 def test_stale_scheduled_callback_does_not_capture_or_click(app, game, monkeypatch):
@@ -292,7 +282,7 @@ def test_cancellation_after_executor_finishes_during_final_refresh(app, game, mo
     assert 'cancelled; actions: 1 completed, 0 skipped, 1 planned' in log
     assert 'failed: Gameplay cancelled' not in log
     assert 'stage durations may overlap; screen capture includes final recapture' in log
-    assert not controller.active and len(game.capture) == 2
+    assert not controller.active and len(game.capture) == 0
 
 
 def test_gameplay_readiness_automatically_validates_primary_mapping(app, game, monkeypatch):
@@ -326,3 +316,65 @@ def test_mouse_position_is_read_only_diagnostic(app, game, monkeypatch):
     assert messages[0][1:] == ('Mouse position', 'Qt: 2, 3\nMouse: 4, 5')
     assert not hasattr(window, 'coordinate_verification')
     assert not hasattr(window, '_coordinate_timer')
+
+
+def test_batch_has_one_delayed_capture_recognition_and_analysis(app, game, monkeypatch):
+    from recognition_lab.app import gameplay_controller as gameplay
+    window = game.window
+    recognition_calls, analysis_calls, delays = [], [], []
+    recognize, analyze = window.pipeline.recognize_cells, gameplay._analyze_request
+    def record_recognition(*args, **kwargs):
+        recognition_calls.append(True)
+        return recognize(*args, **kwargs)
+    def record_analysis(request):
+        analysis_calls.append(True)
+        return analyze(request)
+    monkeypatch.setattr(window.pipeline, 'recognize_cells', record_recognition)
+    monkeypatch.setattr(gameplay, '_analyze_request', record_analysis)
+    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, callback: (delays.append(delay), callback()))
+    window.show()
+    window.layer_widgets['centers'].setChecked(False)
+    window.actions['play_next_step'].trigger()
+    drain(app, window)
+    assert len(game.capture) == len(recognition_calls) == len(analysis_calls) == 1
+    assert delays.count(50) == 1 and set(delays) <= {0, 50}
+    assert window.isVisible() and not window.layer_widgets['centers'].isChecked()
+    assert window.session.selection.selected_cell == (1, 2)
+
+
+def test_cancellation_during_batch_stops_remaining_clicks(app, game):
+    from threading import Event
+    window = game.window
+    set_analysis(window, safe=((0, 1), (0, 2)))
+    entered, release = Event(), Event()
+    original = game.mouse.click
+    def blocked_click(**kwargs):
+        original(**kwargs)
+        entered.set()
+        assert release.wait(5)
+    game.mouse.click = blocked_click
+    window.gameplay_controller.start()
+    try:
+        assert entered.wait(5)
+        window.gameplay_controller.cancel()
+    finally:
+        release.set()
+    if window.operations.active:
+        from tests.support.operations import deliver
+        deliver(app, window.operations)
+    assert len(game.mouse.clicks) == 1 and not game.capture
+    assert not window.gameplay_controller.active
+    assert 'cancelled; actions: 1 completed, 0 skipped, 2 planned' in window.session_log.text()
+
+
+def test_final_capture_failure_restores_window_and_invalidates(app, game, monkeypatch):
+    window = game.window
+    window.show()
+    def fail(*args):
+        raise RuntimeError('fake capture failure')
+    monkeypatch.setattr(ui, 'capture_frame', fail)
+    window.actions['play_next_step'].trigger()
+    drain(app, window)
+    assert len(game.mouse.clicks) == 1 and game.warnings and window.isVisible()
+    assert window.session.selection.cell_result is None
+    assert window.solver_controller.current_result is None

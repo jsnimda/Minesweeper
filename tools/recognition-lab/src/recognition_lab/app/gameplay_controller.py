@@ -1,24 +1,19 @@
 """One guarded gameplay cycle, coordinating GUI capture and worker inference."""
 from contextlib import contextmanager
-from math import ceil, floor
 from threading import Lock
 from time import perf_counter
 
-import numpy as np
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QMessageBox
 
 from ..gameplay_execution import GameplayExecutor
 from ..gameplay_readiness import gameplay_readiness
-from ..gameplay_verification import GameplayVerifier
 from ..solver_controller import SolverRequest, _analyze_request
 from ..solver_adapter import board_from_recognition
 
 
 _TIMING_LABELS = (
     ('capture', 'Screen capture'),
-    ('verification_recognition', 'Verification recognition'),
-    ('verification', 'Board and pixel verification'),
     ('mouse', 'Mouse execution'),
     ('waiting', 'Scheduled waiting'),
     ('final_capture', 'Final recapture'),
@@ -82,7 +77,16 @@ class _TimedMouse:
             if self.mouse is None:
                 import pyautogui
                 self.mouse = pyautogui
-            return self.mouse.click(*args, **kwargs)
+            pause = getattr(self.mouse, 'PAUSE', None)
+            try:
+                if pause is not None:
+                    self.mouse.PAUSE = 0
+                if getattr(self.mouse, "__name__", None) == "pyautogui":
+                    return self.mouse.click(*args, **kwargs, _pause=False)
+                return self.mouse.click(*args, **kwargs)
+            finally:
+                if pause is not None:
+                    self.mouse.PAUSE = pause
 
 
 class GameplayController:
@@ -110,7 +114,6 @@ class GameplayController:
             solver_result = w.solver_controller.current_result
             recognition = solver_result.request.recognition
             executor = GameplayExecutor(plan, recognition.board, frame.mapping, primary, mouse=self.mouse)
-            verifier = GameplayVerifier(executor, frame, recognition)
         except Exception as exc:
             QMessageBox.warning(w, 'Play next step', str(exc))
             return
@@ -121,7 +124,7 @@ class GameplayController:
         self._stage = None
         self._outcome = self._error = None
         self._invalidated = False
-        self.executor, self.verifier = executor, verifier
+        self.executor = executor
         self.frame = frame
         self.result = recognition.source_result
         self.grid = recognition.grid
@@ -144,7 +147,7 @@ class GameplayController:
         w.hide()
         w.setEnabled(False)
         w.update_action_states()
-        self._schedule(self._capture_observation, 250)
+        self._schedule(self._execute_batch)
 
     def _current(self):
         w = self.window
@@ -184,25 +187,22 @@ class GameplayController:
         frame.capture = p
         return frame
 
-    def _capture_observation(self):
+    def _execute_batch(self):
         if self.window.operations.active:
             raise RuntimeError('Another operation is active')
-        self.request = self.executor.observation_request
-        self.observation = self._capture()
-        self._stage = 'observation'
+        self.window.verified_primary_mapping()
+        self._invalidate()
+        self._stage = 'batch'
         self._outcome = None
-        timings = self.timings
-        self.window.operations.start_worker(
-            lambda: _timed_call(timings, 'verification_recognition',
-                                lambda: self.window.pipeline.recognize_cells(self.observation.image, self.result, self.grid)),
-            lambda value: self._accept_worker(value), operation='gameplay verification')
+        self.window.operations.start_worker(self.executor.execute, self._accept_worker,
+                                            operation='gameplay batch')
 
     def _accept_worker(self, value):
         if self._current():
             self._outcome = value
 
     def handle_failure(self, operation, error, details):
-        if operation.label not in ('gameplay verification', 'gameplay recognition', 'gameplay analysis'):
+        if operation.label not in ('gameplay batch', 'gameplay recognition', 'gameplay analysis'):
             return False
         self._error = error
         return True
@@ -218,8 +218,11 @@ class GameplayController:
             return
         stage, value = self._stage, self._outcome
         self._stage = self._outcome = None
-        if stage == 'observation':
-            self._schedule(lambda: self._accept_observation(value))
+        if stage == 'batch':
+            if value.error or value.cancelled:
+                self._finish(value.error or 'Gameplay cancelled', cancelled=value.cancelled)
+            else:
+                self._schedule(self._refresh, 50)
         elif stage == 'recognition':
             self._schedule(lambda: self._accept_recognition(value))
         elif stage == 'analysis':
@@ -233,35 +236,11 @@ class GameplayController:
             self.window.solver_controller._results.clear()
             self.window.refresh_selection()
 
-    def _accept_observation(self, value):
-        request = self.request
-        if request is not self.executor.observation_request:
-            raise ValueError('Obsolete observation')
-        with self.timings.measure('verification'):
-            state = self.verifier.verify(request, self.observation, value)
-        if request.phase == 'before':
-            # Check again immediately before any possible click, then invalidate
-            # even if the executor subsequently skips or rejects this target.
-            self.window.verified_primary_mapping()
-            self._invalidate()
-        report = self.executor.observe(request, state, compatible=True)
-        if report.error or report.cancelled:
-            self._finish(report.error or 'Gameplay cancelled')
-        elif report.finished:
-            self._schedule(self._refresh, 250)
-        else:
-            self._schedule(self._capture_observation, 200 if request.phase == 'before' else 0)
-
     def _refresh(self):
         with self.timings.measure('final_capture'):
             frame = self._capture()
-        with self.timings.measure('verification'):
-            x, y = self.verifier.x, self.verifier.y
-            left, top, right, bottom = floor(x[0]), floor(y[0]), ceil(x[-1]), ceil(y[-1])
-            if (frame.size != self.frame.size or frame.mapping != self.frame.mapping
-                    or not np.array_equal(frame.image[top:bottom, left:right],
-                                          self.verifier._image[top:bottom, left:right])):
-                raise ValueError('Board changed after the final verified observation')
+        if frame.size != self.frame.size or frame.mapping != self.frame.mapping:
+            raise ValueError('Refresh capture dimensions or mapping changed')
         w = self.window
         w.session.refresh_frame(frame, before_replace=w.overlay.hide)
         w.session.selection._pending_inspected_cell = self.selected_cell
@@ -281,8 +260,7 @@ class GameplayController:
 
     def _accept_recognition(self, value):
         w = self.window
-        with self.timings.measure('verification'):
-            board_from_recognition(value.board, self.solver_settings.total_mines)
+        board_from_recognition(value.board, self.solver_settings.total_mines)
         if not w.session.selection.publish_cell_result(self.identity, value):
             raise ValueError('Refreshed recognition is obsolete')
         self.cell_version = w.session.selection.cell_version(self.identity)
@@ -306,7 +284,8 @@ class GameplayController:
     def cancel(self):
         if self.active:
             self.executor.cancel()
-            self._finish('Gameplay cancelled', cancelled=True)
+            if self._stage != 'batch' or not self.window.operations.active:
+                self._finish('Gameplay cancelled', cancelled=True)
 
     def _finish(self, error, *, cancelled=False):
         w = self.window
