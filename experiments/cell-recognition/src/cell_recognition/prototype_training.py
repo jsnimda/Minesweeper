@@ -100,7 +100,7 @@ def training_forward(
     config: CurriculumConfig = CurriculumConfig(),
     weights: PrototypeLossWeights = PrototypeLossWeights(), max_pairs_per_board: int = 128,
     metric_margin: float = 1.0, supervision_strategy: str = "sampled_pairs",
-    reference_limit: int = 32, consistency_weight: float = 1.0,
+    consistency_weight: float = 1.0,
 ) -> PrototypeTrainingResult:
     """Execute one training forward and loss with no global RNG changes.
 
@@ -117,7 +117,7 @@ def training_forward(
         raise ValueError("Invalid prototype supervision strategy")
     if supervision_strategy == "direct_prototypes" and (weights.metric != 0 or max_pairs_per_board != 0 or metric_margin != 1.0):
         raise ValueError("Direct prototype supervision requires zero metric weight and max_pairs_per_board, and the default metric_margin")
-    if supervision_strategy == "sampled_pairs" and (reference_limit != 32 or consistency_weight != 1.0):
+    if supervision_strategy == "sampled_pairs" and consistency_weight != 1.0:
         raise ValueError("Direct prototype settings require direct_prototypes supervision")
     phase = resolve_phase(epoch, total_epochs, config)
     n = images.shape[0]
@@ -133,15 +133,14 @@ def training_forward(
     device = features.device
     generator = torch.Generator(device="cpu").manual_seed(seed)
     source = torch.rand(len(offsets) - 1, generator=generator) < phase.predicted_probability
-    valid = extraction_valid.cpu() & surface_valid.cpu()
-    c, s = content.cpu(), surface.cpu()
-    if ((c[extraction_valid.cpu()] < 0) | (c[extraction_valid.cpu()] >= 15)).any().item():
-        raise ValueError("Supervised content targets must be canonical class IDs")
-    if ((s[valid] < 0) | (s[valid] >= 2)).any().item():
-        raise ValueError("Supervised surface targets must be canonical class IDs")
-    # The predicted path is computed without consulting labels.
-    _, predicted_digit, _ = model.construct_prototypes(features, content_logits, board_offsets, extraction_valid)
-    digit = predicted_digit.detach().cpu().clone()
+    if phase.phase != 3:
+        valid = extraction_valid.cpu() & surface_valid.cpu()
+        c, s = content.cpu(), surface.cpu()
+        if ((c[extraction_valid.cpu()] < 0) | (c[extraction_valid.cpu()] >= 15)).any().item():
+            raise ValueError("Supervised content targets must be canonical class IDs")
+        if ((s[valid] < 0) | (s[valid] >= 2)).any().item():
+            raise ValueError("Supervised surface targets must be canonical class IDs")
+    digit = torch.zeros(n, dtype=torch.bool)
     nb = len(offsets) - 1
     removed = torch.zeros(nb, 3, dtype=torch.bool)
     singleton = torch.zeros(nb, 3, dtype=torch.bool)
@@ -161,75 +160,73 @@ def training_forward(
         if indices.numel() > 1 and torch.rand((), generator=generator).item() < config.singleton_probability:
             indices = _choose(indices, 1, generator)
             singleton[board, group] = True
-        return _choose(indices, min(indices.numel(), model.max_references), generator)
+        return indices
 
-    for board, (start, end) in enumerate(zip(offsets, offsets[1:])):
-        if source[board]:
-            continue
-        local_valid = valid[start:end]
-        local_c, local_s = c[start:end], s[start:end]
-        candidates = torch.arange(start, end)
-        digit_mask = local_valid & (local_c >= 1) & (local_c <= 8) & (local_s == 1)
-        chosen = perturb(candidates[digit_mask], board, 0)
-        if not removed[board, 0] and torch.rand((), generator=generator).item() < config.incorrect_digit_probability:
-            others = candidates[local_valid & ~digit_mask]
-            if others.numel():
-                if chosen.numel() >= model.max_references:
-                    chosen = chosen[:-1]
-                chosen = torch.cat((chosen, _choose(others, 1, generator)))
-                incorrect[board] = True
-        digit[start:end] = False
-        digit[chosen] = True
-        if phase.phase == 1:
-            continue
-        for group in range(2):
-            blank = local_valid & (local_c == 0) & (local_s == group)
-            chosen = perturb(candidates[blank], board, group + 1)
-            if not removed[board, group + 1] and torch.rand((), generator=generator).item() < config.blank_contamination_probability:
-                opposite = candidates[local_valid & (local_c == 0) & (local_s == 1 - group)]
-                if opposite.numel():
-                    if chosen.numel() >= model.max_references:
-                        chosen = chosen[:-1]
-                    chosen = torch.cat((chosen, _choose(opposite, 1, generator)))
-                    contaminated[board, group] = True
-            blank_assisted[chosen, group] = True
-
-    digit = digit.to(device)
-    prototypes, membership, available = model.construct_prototypes(
-        features, content_logits, board_offsets, extraction_valid, reference_override=digit)
-    pass1, local, matching = model.classify_surface(features, prototypes, available)
-    if phase.phase == 1:
-        # No blank selection, consistency checks, or fusion in phase 1.
-        boards = len(offsets) - 1
-        blank_mask = torch.zeros(n, 2, dtype=torch.bool, device=device)
-        board_mask = torch.zeros(boards, 2, dtype=torch.bool, device=device)
-        check_mask = torch.zeros(boards, 3, dtype=torch.bool, device=device)
-        output = PrototypeOutput(pass1, content_logits, local, matching, membership, available, pass1,
-                                 blank_mask, board_mask, blank_mask, features.new_zeros(n, 2),
-                                 features.new_zeros(boards, 3), check_mask, board_mask,
-                                 torch.zeros(boards, dtype=torch.bool, device=device))
+    if phase.phase == 3:
+        output = model.classify_features(features, content_logits, board_offsets, extraction_valid)
     else:
-        predicted_blanks = model.construct_blank_prototypes(features, content_logits, matching, available,
-                                                              membership, board_offsets, extraction_valid)
-        blank = predicted_blanks.reference_mask.detach().cpu().clone()
         for board, (start, end) in enumerate(zip(offsets, offsets[1:])):
-            if not source[board]:
-                blank[start:end] = blank_assisted[start:end]
-        blanks = model.construct_blank_prototypes(features, content_logits, matching, available, membership,
-                                                   board_offsets, extraction_valid,
-                                                   reference_override=blank.to(device),
-                                                   bypass_consistency=(~source).to(device) if phase.phase == 2 else None)
-        final, blank_logits = model.classify_pass2(features, pass1, local, matching, available, blanks)
-        final, eligible = model.apply_all_blank_prior(final, content_logits, board_offsets, extraction_valid,
-                                                      enabled_boards=source if phase.phase == 2 else None)
-        output = PrototypeOutput(final, content_logits, local, matching, membership, available, pass1,
-                                 blanks.reference_mask, blanks.prototype_available, blanks.comparison_available,
-                                 blank_logits, blanks.consistency_logits, blanks.consistency_available, blanks.rejected, eligible)
+            if source[board]:
+                continue
+            local_valid = valid[start:end]
+            local_c, local_s = c[start:end], s[start:end]
+            candidates = torch.arange(start, end)
+            digit_mask = local_valid & (local_c >= 1) & (local_c <= 8) & (local_s == 1)
+            chosen = perturb(candidates[digit_mask], board, 0)
+            if not removed[board, 0] and torch.rand((), generator=generator).item() < config.incorrect_digit_probability:
+                others = candidates[local_valid & ~digit_mask]
+                if others.numel():
+                    chosen = torch.cat((chosen, _choose(others, 1, generator)))
+                    incorrect[board] = True
+            digit[start:end] = False
+            digit[chosen] = True
+            if phase.phase == 1:
+                continue
+            for group in range(2):
+                blank = local_valid & (local_c == 0) & (local_s == group)
+                chosen = perturb(candidates[blank], board, group + 1)
+                if not removed[board, group + 1] and torch.rand((), generator=generator).item() < config.blank_contamination_probability:
+                    opposite = candidates[local_valid & (local_c == 0) & (local_s == 1 - group)]
+                    if opposite.numel():
+                        chosen = torch.cat((chosen, _choose(opposite, 1, generator)))
+                        contaminated[board, group] = True
+                blank_assisted[chosen, group] = True
+
+        board = model._packed_board_indices(offsets, device)
+        cell_source = source.to(device)[board]
+        assisted_digit = digit.to(device)
+        digit = (torch.where(cell_source, model.select_digit_references(content_logits, extraction_valid), assisted_digit)
+                 if phase.phase == 2 else assisted_digit)
+        prototypes, membership, available = model.construct_prototypes(
+            features, content_logits, board_offsets, extraction_valid, reference_override=digit, _board_indices=board)
+        pass1, local, matching = model.classify_surface(features, prototypes, available)
+        if phase.phase == 1:
+            # No blank selection, consistency checks, or fusion in phase 1.
+            boards = len(offsets) - 1
+            blank_mask = torch.zeros(n, 2, dtype=torch.bool, device=device)
+            board_mask = torch.zeros(boards, 2, dtype=torch.bool, device=device)
+            check_mask = torch.zeros(boards, 3, dtype=torch.bool, device=device)
+            output = PrototypeOutput(pass1, content_logits, local, matching, membership, available, pass1,
+                                     blank_mask, board_mask, blank_mask, features.new_zeros(n, 2),
+                                     features.new_zeros(boards, 3), check_mask, board_mask,
+                                     torch.zeros(boards, dtype=torch.bool, device=device))
+        else:
+            predicted_blank = model.select_blank_references(content_logits, matching, available, extraction_valid)
+            blank = torch.where(cell_source[:, None], predicted_blank, blank_assisted.to(device))
+            blanks = model.construct_blank_prototypes(features, content_logits, matching, available, membership,
+                                                       board_offsets, extraction_valid,
+                                                       reference_override=blank,
+                                                       bypass_consistency=(~source).to(device), _board_indices=board)
+            final, blank_logits = model.classify_pass2(features, pass1, local, matching, available, blanks)
+            final, eligible = model.apply_all_blank_prior(final, content_logits, board_offsets, extraction_valid,
+                                                          enabled_boards=source, _board_indices=board)
+            output = PrototypeOutput(final, content_logits, local, matching, membership, available, pass1,
+                                     blanks.reference_mask, blanks.prototype_available, blanks.comparison_available,
+                                     blank_logits, blanks.consistency_logits, blanks.consistency_available, blanks.rejected, eligible)
     common = dict(weights=weights, supervise_pass2=phase.phase != 1, seed=seed)
     if supervision_strategy == "direct_prototypes":
         losses = direct_prototype_loss(model, output, features, surface, content, surface_valid, extraction_valid,
-                                       board_offsets, reference_limit=reference_limit,
-                                       consistency_weight=consistency_weight, **common)
+                                       board_offsets, consistency_weight=consistency_weight, **common)
     else:
         losses = prototype_loss(model, output, features, surface, content, surface_valid, extraction_valid,
                                 board_offsets, max_pairs_per_board=max_pairs_per_board,

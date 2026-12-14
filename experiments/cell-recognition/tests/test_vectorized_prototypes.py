@@ -10,6 +10,7 @@ from cell_recognition.labels import CONTENT_CLASSES
 
 
 class LegacyPrototypes(AdaptiveSurfaceProtoNet):
+    max_references = 32
     def construct_prototypes(self, surface_features: Tensor, content_logits: Tensor,
                              board_offsets: Tensor, extraction_valid: Tensor, *,
                              reference_override: Tensor | None = None) -> tuple[Tensor, Tensor, Tensor]:

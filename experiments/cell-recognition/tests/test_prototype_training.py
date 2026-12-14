@@ -151,7 +151,7 @@ def test_bounded_synthetic_optimization_all_phases():
     assert seen == [1, 2, 3]
 
 
-def test_assisted_caps_and_invalid_supervision_are_respected():
+def test_assisted_uncapped_and_invalid_supervision_are_respected():
     model = AdaptiveSurfaceProtoNet()
     images = torch.rand(100, 3, 8, 8)
     offsets = torch.tensor([0, 100])
@@ -164,7 +164,7 @@ def test_assisted_caps_and_invalid_supervision_are_respected():
     config = CurriculumConfig(reference_dropout=0, group_dropout=0, singleton_probability=0,
                               incorrect_digit_probability=0, blank_contamination_probability=0)
     result = forward(model, (images, offsets, valid, surface, content, surface_valid), 1, config=config)
-    assert result.output.reference_mask.sum() == 32
+    assert result.output.reference_mask.sum() == 38
     assert not result.output.reference_mask[:2].any()
 
 
@@ -257,3 +257,40 @@ def test_prior_training_phase_gating_and_inference_equivalence():
     phase3.losses.loss.backward()
     assert model.all_blank_bias.grad is not None and torch.isfinite(model.all_blank_bias.grad)
     assert model.all_blank_bias.grad.abs() > 0
+
+
+def test_each_phase_constructs_prototypes_once_and_mixed_board_predictions_match():
+    model = AdaptiveSurfaceProtoNet()
+    data = batch()
+    counts = {'digit': 0, 'blank': 0}
+    original_digit = model.construct_prototypes
+    original_blank = model.construct_blank_prototypes
+    def digit(*args, **kwargs):
+        counts['digit'] += 1
+        if current_phase == 3:
+            assert kwargs.get('reference_override') is None
+        return original_digit(*args, **kwargs)
+    def blank(*args, **kwargs):
+        counts['blank'] += 1
+        if current_phase == 3:
+            assert kwargs.get('reference_override') is None
+        return original_blank(*args, **kwargs)
+    model.construct_prototypes = digit
+    model.construct_blank_prototypes = blank
+    for current_phase in (1, 2, 3):
+        counts.update(digit=0, blank=0)
+        result = forward(model, data, current_phase, total=3, seed=1)
+        assert counts == {'digit': 1, 'blank': int(current_phase != 1)}
+        result.losses.loss.backward()
+        assert all(torch.isfinite(p.grad).all() for p in model.parameters() if p.grad is not None)
+        model.zero_grad(set_to_none=True)
+    # Phase 2 seed yields one predicted and one assisted board.
+    current_phase = 2
+    result = forward(model, data, 2, total=3, seed=1)
+    assert result.predicted_source.tolist() == [False, True]
+    expected = model.classify_features(result.surface_features, result.output.content_logits, data[1], data[2])
+    for actual, reference in zip(result.output, expected):
+        if actual.shape[0] == 12:
+            torch.testing.assert_close(actual[6:], reference[6:], rtol=0, atol=0)
+        elif actual.shape[0] == 2:
+            torch.testing.assert_close(actual[1], reference[1], rtol=0, atol=0)

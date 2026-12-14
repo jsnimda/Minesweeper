@@ -337,3 +337,28 @@ def test_all_blank_prior_gradients_and_unchanged_pass1():
     assert torch.equal(after.local_surface_logits, after.pass1_surface_logits)
     torch.testing.assert_close(after.surface_logits[:, 0], after.pass1_surface_logits[:, 0] + model.all_blank_bias)
     torch.testing.assert_close(after.surface_logits[:, 1], after.pass1_surface_logits[:, 1])
+
+
+def test_all_blank_prior_matches_board_loop_for_mixed_boards():
+    torch.manual_seed(222)
+    model = AdaptiveSurfaceProtoNet()
+    model.all_blank_bias.data.fill_(1.25)
+    offsets = torch.tensor([0, 1, 5, 7, 14, 20])
+    content = torch.randn(20, 15)
+    content[:7] = logits([0] * 7)
+    content[14:20] = logits([0] * 6)
+    valid = torch.ones(20, dtype=torch.bool)
+    valid[4] = False
+    enabled = torch.tensor([True, True, False, True, True])
+    surface = torch.randn(20, 2)
+    actual, eligible = model.apply_all_blank_prior(surface, content, offsets, valid, enabled_boards=enabled)
+    probabilities = content.softmax(1)
+    expected_eligible = torch.tensor([bool(valid[a:b].all() and (probabilities[a:b, 0] >= .95).all()
+                                            and not (probabilities[a:b, 1:9].sum(1) >= .95).any() and enabled[i])
+                                      for i, (a, b) in enumerate(zip(offsets[:-1], offsets[1:]))])
+    expected = surface.clone()
+    for i, (start, end) in enumerate(zip(offsets[:-1], offsets[1:])):
+        if expected_eligible[i]:
+            expected[start:end, 0] += model.all_blank_bias
+    assert torch.equal(eligible, expected_eligible)
+    torch.testing.assert_close(actual, expected, rtol=0, atol=0)

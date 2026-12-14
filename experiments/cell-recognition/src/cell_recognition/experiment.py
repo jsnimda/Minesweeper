@@ -143,6 +143,9 @@ def _check_resume(state: dict, config: TrainingConfig, dataset: dict) -> None:
         raise ValueError("Resume requires the full last.pt checkpoint")
     if not isinstance(state.get("run_id"), str) or not state["run_id"]:
         raise ValueError("Checkpoint is missing its run identity")
+    if (config.architecture == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
+            and state.get("config", {}).get("prototype", {}).get("reference_policy") != "all"):
+        raise ValueError("Cannot resume historical capped ProtoNet training with uncapped references")
     saved = TrainingConfig.from_dict(state["config"]).to_dict()
     requested = config.to_dict()
     for key in sorted(requested.keys() - {"epochs", "device", "workers"}):

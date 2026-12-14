@@ -27,7 +27,7 @@ device = "auto"
 
 [prototype]
 supervision_strategy = "direct_prototypes"
-reference_limit = 32
+reference_policy = "all"
 consistency_weight = 1.0
 max_pairs_per_board = 0
 metric_margin = 1.0

@@ -61,9 +61,6 @@ class AdaptiveSurfaceProtoNet(nn.Module):
     """
 
     reference_threshold = 0.95
-    # Assisted curriculum sampling retains its historical cap. Predicted and
-    # override masks accepted by the model are uncapped.
-    max_references = 32
 
     def __init__(self) -> None:
         super().__init__()
@@ -95,7 +92,8 @@ class AdaptiveSurfaceProtoNet(nn.Module):
 
     def construct_prototypes(self, surface_features: Tensor, content_logits: Tensor,
                              board_offsets: Tensor, extraction_valid: Tensor, *,
-                             reference_override: Tensor | None = None) -> tuple[Tensor, Tensor, Tensor]:
+                             reference_override: Tensor | None = None,
+                             _board_indices: Tensor | None = None) -> tuple[Tensor, Tensor, Tensor]:
         """Return per-target leave-one-out means, reference membership and availability."""
         if surface_features.ndim != 2 or surface_features.shape[1] != 64 or not surface_features.is_floating_point():
             raise ValueError("Expected floating-point surface features with shape (N, 64)")
@@ -104,7 +102,6 @@ class AdaptiveSurfaceProtoNet(nn.Module):
             raise ValueError("Expected floating-point content logits with shape (N, 15)")
         offsets = _validate_grouping(surface_features, board_offsets, extraction_valid)
         normalized = _normalize_surface(surface_features)
-        confidence = content_logits.softmax(dim=1)[:, 1:9].sum(dim=1).to(surface_features.device)
         valid = extraction_valid.to(surface_features.device)
         if reference_override is not None:
             if not self.training:
@@ -114,18 +111,31 @@ class AdaptiveSurfaceProtoNet(nn.Module):
             reference_override = reference_override.to(surface_features.device)
             if (reference_override & ~valid).any().item():
                 raise ValueError("Reference overrides must be extraction-valid")
-        member = ((valid & (confidence >= self.reference_threshold))
+        member = (self.select_digit_references(content_logits, extraction_valid).to(surface_features.device)
                   if reference_override is None else reference_override)
-        board = self._packed_board_indices(offsets, surface_features.device)
+        board = (self._packed_board_indices(offsets, surface_features.device)
+                 if _board_indices is None else _board_indices)
         totals, counts = self._reference_statistics(normalized, member[:, None], board, len(offsets) - 1)
         remaining = counts[board, 0] - member.long()
         prototypes = (totals[board, 0] - normalized * member[:, None]) / remaining.clamp_min(1)[:, None]
         return prototypes, member, remaining > 0
 
+    def select_digit_references(self, content_logits: Tensor, extraction_valid: Tensor) -> Tensor:
+        confidence = content_logits.softmax(dim=1)[:, 1:9].sum(dim=1)
+        return extraction_valid.to(content_logits.device) & (confidence >= self.reference_threshold)
+
+    def select_blank_references(self, content_logits: Tensor, digit_matching_logits: Tensor,
+                                digit_available: Tensor, extraction_valid: Tensor) -> Tensor:
+        none = content_logits.softmax(dim=1)[:, 0]
+        probability = digit_matching_logits.sigmoid().to(none.device)
+        base = extraction_valid.to(none.device) & digit_available.to(none.device) & (none >= self.reference_threshold)
+        return torch.stack((base & (probability <= 1 - self.reference_threshold),
+                            base & (probability >= self.reference_threshold)), dim=1)
+
     @staticmethod
     def _packed_board_indices(offsets: list[int], device: torch.device) -> Tensor:
         lengths = torch.tensor([end - start for start, end in zip(offsets, offsets[1:])], device=device)
-        return torch.repeat_interleave(torch.arange(len(offsets) - 1, device=device), lengths)
+        return torch.repeat_interleave(torch.arange(len(offsets) - 1, device=device), lengths, output_size=offsets[-1])
 
     @staticmethod
     def _reference_statistics(features: Tensor, membership: Tensor, board: Tensor,
@@ -155,7 +165,8 @@ class AdaptiveSurfaceProtoNet(nn.Module):
                                    digit_reference_mask: Tensor, board_offsets: Tensor,
                                    extraction_valid: Tensor, *,
                                    reference_override: Tensor | None = None,
-                                   bypass_consistency: Tensor | None = None) -> BlankPrototypes:
+                                   bypass_consistency: Tensor | None = None,
+                                   _board_indices: Tensor | None = None) -> BlankPrototypes:
         """Select blank references and check full-board means before leave-one-out.
 
         Selection uses none-content and same/different digit thresholds.
@@ -178,9 +189,6 @@ class AdaptiveSurfaceProtoNet(nn.Module):
                 or digit_reference_mask.dtype != torch.bool):
             raise ValueError("Expected aligned surface features, content logits and digit comparisons")
         normalized = _normalize_surface(surface_features)
-        none = content_logits.softmax(dim=1)[:, 0].to(surface_features.device)
-        probability = digit_matching_logits.sigmoid().to(surface_features.device)
-        valid = extraction_valid.to(surface_features.device) & digit_available.to(surface_features.device)
         if reference_override is not None:
             if not self.training:
                 raise ValueError("Reference overrides are only available in training mode")
@@ -190,11 +198,11 @@ class AdaptiveSurfaceProtoNet(nn.Module):
             if (reference_override & ~extraction_valid.to(surface_features.device)[:, None]).any().item():
                 raise ValueError("Reference overrides must be extraction-valid")
         digit_reference_mask = digit_reference_mask.to(surface_features.device)
-        base = valid & (none >= self.reference_threshold)
-        members = (torch.stack((base & (probability <= 1 - self.reference_threshold),
-                                base & (probability >= self.reference_threshold)), dim=1)
+        members = (self.select_blank_references(content_logits, digit_matching_logits, digit_available,
+                                                extraction_valid).to(surface_features.device)
                    if reference_override is None else reference_override)
-        board = self._packed_board_indices(offsets, surface_features.device)
+        board = (self._packed_board_indices(offsets, surface_features.device)
+                 if _board_indices is None else _board_indices)
         board_count = len(offsets) - 1
         all_members = torch.cat((digit_reference_mask[:, None], members), dim=1)
         totals, counts = self._reference_statistics(normalized, all_members, board, board_count)
@@ -237,7 +245,8 @@ class AdaptiveSurfaceProtoNet(nn.Module):
 
     def apply_all_blank_prior(self, surface_logits: Tensor, content_logits: Tensor,
                               board_offsets: Tensor, extraction_valid: Tensor, *,
-                              enabled_boards: Tensor | None = None) -> tuple[Tensor, Tensor]:
+                              enabled_boards: Tensor | None = None,
+                              _board_indices: Tensor | None = None) -> tuple[Tensor, Tensor]:
         """Apply the unrevealed margin bias to completely observed predicted blank boards."""
         offsets = _validate_grouping(content_logits, board_offsets, extraction_valid)
         n = content_logits.shape[0]
@@ -249,11 +258,14 @@ class AdaptiveSurfaceProtoNet(nn.Module):
         valid = extraction_valid.to(content_logits.device)
         enabled = (torch.ones(len(offsets) - 1, dtype=torch.bool, device=content_logits.device)
                    if enabled_boards is None else enabled_boards.to(content_logits.device))
-        eligible = torch.stack([valid[start:end].all() &
-                                (probabilities[start:end, 0] >= self.reference_threshold).all() &
-                                ~(probabilities[start:end, 1:9].sum(dim=1) >= self.reference_threshold).any() & enabled[i]
-                                for i, (start, end) in enumerate(zip(offsets, offsets[1:]))])
-        mask = torch.cat([eligible[i].expand(end - start) for i, (start, end) in enumerate(zip(offsets, offsets[1:]))])
+        board = (self._packed_board_indices(offsets, content_logits.device)
+                 if _board_indices is None else _board_indices)
+        cell_eligible = (valid & (probabilities[:, 0] >= self.reference_threshold)
+                         & ~(probabilities[:, 1:9].sum(dim=1) >= self.reference_threshold))
+        failures = torch.zeros(len(offsets) - 1, dtype=torch.long, device=content_logits.device)
+        failures = failures.index_add(0, board, (~cell_eligible).long())
+        eligible = (failures == 0) & enabled
+        mask = eligible[board]
         unrevealed = torch.where(mask, surface_logits[:, 0] + self.all_blank_bias.to(surface_logits.dtype), surface_logits[:, 0])
         return torch.stack((unrevealed, surface_logits[:, 1]), dim=1), eligible
 
@@ -267,12 +279,15 @@ class AdaptiveSurfaceProtoNet(nn.Module):
     def classify_features(self, features: Tensor, content: Tensor, board_offsets: Tensor,
                           extraction_valid: Tensor) -> PrototypeOutput:
         """Run both passes on cached surface features and content logits."""
-        prototypes, membership, available = self.construct_prototypes(features, content, board_offsets, extraction_valid)
+        offsets = _validate_grouping(features, board_offsets, extraction_valid)
+        board = self._packed_board_indices(offsets, features.device)
+        prototypes, membership, available = self.construct_prototypes(features, content, board_offsets, extraction_valid,
+                                                                         _board_indices=board)
         pass1, local, matching = self.classify_surface(features, prototypes, available)
         blanks = self.construct_blank_prototypes(features, content, matching, available, membership,
-                                                  board_offsets, extraction_valid)
+                                                  board_offsets, extraction_valid, _board_indices=board)
         surface, blank_logits = self.classify_pass2(features, pass1, local, matching, available, blanks)
-        surface, eligible = self.apply_all_blank_prior(surface, content, board_offsets, extraction_valid)
+        surface, eligible = self.apply_all_blank_prior(surface, content, board_offsets, extraction_valid, _board_indices=board)
         return PrototypeOutput(surface, content, local, matching, membership, available, pass1,
                                blanks.reference_mask, blanks.prototype_available,
                                blanks.comparison_available, blank_logits, blanks.consistency_logits,

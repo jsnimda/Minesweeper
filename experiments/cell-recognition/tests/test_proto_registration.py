@@ -155,9 +155,21 @@ def test_prior_bias_checkpoint_round_trip(tmp_path):
 def test_historical_proto_checkpoint_with_old_settings_loads(tmp_path):
     config = TrainingConfig(tmp_path / 'data', tmp_path / 'run', architecture=ADAPTIVE_SURFACE_PROTO_ARCHITECTURE)
     state = checkpoint(config)
-    for name in ('supervision_strategy', 'reference_limit', 'consistency_weight'):
+    for name in ('supervision_strategy', 'reference_policy', 'consistency_weight'):
         state['config']['prototype'].pop(name)
     path = tmp_path / 'legacy-settings.pt'
     torch.save(state, path)
     assert TrainingConfig.from_checkpoint(state['config']).prototype['supervision_strategy'] == 'sampled_pairs'
+    assert isinstance(load_model_from_checkpoint(path, device='cpu').model, AdaptiveSurfaceProtoNet)
+
+
+def test_historical_direct_capped_checkpoint_loads_for_inference(tmp_path):
+    config = TrainingConfig(tmp_path / 'data', tmp_path / 'run', architecture=ADAPTIVE_SURFACE_PROTO_ARCHITECTURE,
+                            prototype={'supervision_strategy': 'direct_prototypes', 'max_pairs_per_board': 0,
+                                       'weights': {'metric': 0}})
+    state = checkpoint(config)
+    state['config']['prototype'].pop('reference_policy')
+    state['config']['prototype']['reference_limit'] = 7
+    path = tmp_path / 'capped.pt'
+    torch.save(state, path)
     assert isinstance(load_model_from_checkpoint(path, device='cpu').model, AdaptiveSurfaceProtoNet)

@@ -58,7 +58,7 @@ class TrainingConfig:
         if self.architecture == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE:
             defaults = {"weights": asdict(PrototypeLossWeights()), "curriculum": asdict(CurriculumConfig()),
                         "max_pairs_per_board": 128, "metric_margin": 1.0,
-                        "supervision_strategy": "sampled_pairs", "reference_limit": 32,
+                        "supervision_strategy": "sampled_pairs", "reference_policy": "all",
                         "consistency_weight": 1.0}
             supplied = self.prototype if self.prototype is not None else {}
             if not isinstance(supplied, dict) or supplied.keys() - defaults.keys():
@@ -88,14 +88,14 @@ class TrainingConfig:
             strategy = resolved["supervision_strategy"]
             if strategy not in ("sampled_pairs", "direct_prototypes"):
                 raise ValueError("Invalid prototype supervision_strategy")
-            if type(resolved["reference_limit"]) is not int or not 1 <= resolved["reference_limit"] <= 32:
-                raise ValueError("Invalid prototype reference_limit")
+            if resolved["reference_policy"] != "all":
+                raise ValueError("Invalid prototype reference_policy")
             consistency = resolved["consistency_weight"]
             if type(consistency) not in (int, float) or not math.isfinite(consistency) or consistency < 0:
                 raise ValueError("Invalid prototype consistency_weight")
             if strategy == "direct_prototypes" and (resolved["weights"]["metric"] != 0 or resolved["max_pairs_per_board"] != 0 or margin != 1.0):
                 raise ValueError("Direct prototype supervision requires zero metric weight and max_pairs_per_board, and the default metric_margin")
-            if strategy == "sampled_pairs" and (resolved["reference_limit"] != 32 or consistency != 1.0):
+            if strategy == "sampled_pairs" and consistency != 1.0:
                 raise ValueError("Direct prototype settings require direct_prototypes supervision")
             object.__setattr__(self, "prototype", resolved)
         elif self.prototype is not None:
@@ -228,6 +228,15 @@ class TrainingConfig:
             for name in ("dataset_root", "run_dir"):
                 if name in values and (not isinstance(values[name], str) or not values[name].strip()):
                     raise ValueError(f"{name} must be a nonempty path string")
+        if isinstance(values, dict) and isinstance(values.get("prototype"), dict):
+            values = dict(values)
+            prototype = dict(values["prototype"])
+            if "reference_policy" not in prototype:
+                limit = prototype.pop("reference_limit", 32)
+                if type(limit) is not int or not 1 <= limit <= 32:
+                    raise ValueError("Invalid historical prototype reference_limit")
+                prototype["reference_policy"] = "all"
+            values["prototype"] = prototype
         return cls.from_dict(values, _resolve_paths=False)
 
 

@@ -242,19 +242,17 @@ def direct_prototype_loss(
     model: AdaptiveSurfaceProtoNet, output: PrototypeOutput, surface_features: Tensor,
     surface: Tensor, content: Tensor, surface_valid: Tensor, extraction_valid: Tensor,
     board_offsets: Tensor, *, weights: PrototypeLossWeights = PrototypeLossWeights(),
-    supervise_pass2: bool = True, seed: int = 0, reference_limit: int = 32,
+    supervise_pass2: bool = True, seed: int = 0,
     consistency_weight: float = 1.0,
 ) -> DirectPrototypeLoss:
     """Supervise every valid cell against up to three pure board prototypes.
 
-    A private CPU RNG ranks eligible references; at most 32 per group are
-    selected without replacement. Other content classes can be queries but
-    never references. Singleton references cannot compare with themselves.
+    All eligible references are used. Other content classes can be queries
+    but never references. Singleton references cannot compare with themselves.
+    The seed is accepted for compatibility; this objective does not sample.
     """
     if surface_features.ndim != 2 or surface_features.shape[1] != 64 or not surface_features.is_floating_point():
         raise ValueError("Expected floating-point surface features with shape (N, 64)")
-    if type(reference_limit) is not int or not 1 <= reference_limit <= 32:
-        raise ValueError("reference_limit must be an integer from 1 to 32")
     if type(consistency_weight) not in (int, float) or not 0 <= consistency_weight < float("inf"):
         raise ValueError("consistency_weight must be finite and nonnegative")
     n = surface_features.shape[0]
@@ -289,29 +287,10 @@ def direct_prototype_loss(
     local_loss = classification(logits[3], s, sv)
     z = _normalize_surface(surface_features).float()
     boards = len(offsets) - 1
-    board = torch.repeat_interleave(torch.arange(boards, device=device),
-                                    torch.tensor([b - a for a, b in zip(offsets, offsets[1:])], device=device))
-    eligible = torch.stack((sv & (s == 1) & (c >= 1) & (c <= 8),
-                            sv & (s == 1) & (c == 0), sv & (s == 0) & (c == 0)), dim=1)
-    # Random permutation followed by a stable sort gives a random ordering
-    # within each board/group, without a loop over cells or reference groups.
-    candidates = eligible.nonzero(as_tuple=False)
-    generator = torch.Generator(device="cpu").manual_seed(seed)
-    permutation = torch.randperm(candidates.shape[0], generator=generator).to(device)
-    candidates = candidates[permutation]
-    keys = board[candidates[:, 0]] * 3 + candidates[:, 1]
-    order = torch.argsort(keys, stable=True)
-    candidates, keys = candidates[order], keys[order]
-    positions = torch.arange(keys.numel(), device=device)
-    starts = torch.where(torch.cat((torch.ones(1, dtype=torch.bool, device=device), keys[1:] != keys[:-1]))[:keys.numel()], positions, 0)
-    ranks = positions - torch.cummax(starts, dim=0).values
-    chosen = candidates[ranks < reference_limit]
-    refs = torch.zeros((n, 3), dtype=torch.bool, device=device)
-    refs[chosen[:, 0], chosen[:, 1]] = True
-    flat_keys = board[chosen[:, 0]] * 3 + chosen[:, 1]
-    sums = z.new_zeros((boards * 3, 64)).index_add(0, flat_keys, z[chosen[:, 0]]).reshape(boards, 3, 64)
-    counts = torch.zeros(boards * 3, dtype=torch.long, device=device).index_add(
-        0, flat_keys, torch.ones_like(flat_keys)).reshape(boards, 3)
+    board = model._packed_board_indices(offsets, device)
+    refs = torch.stack((sv & (s == 1) & (c >= 1) & (c <= 8),
+                        sv & (s == 1) & (c == 0), sv & (s == 0) & (c == 0)), dim=1)
+    sums, counts = model._reference_statistics(z, refs, board, boards)
     remaining = counts[board] - refs.long()
     cell_valid = sv[:, None] & (remaining > 0)
     means = (sums[board] - refs.unsqueeze(-1) * z[:, None, :]) / remaining.clamp_min(1).unsqueeze(-1)

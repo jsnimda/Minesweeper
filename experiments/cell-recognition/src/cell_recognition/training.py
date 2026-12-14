@@ -262,7 +262,6 @@ def _run_epoch(
                     max_pairs_per_board=settings.get("max_pairs_per_board", 128),
                     metric_margin=settings.get("metric_margin", 1.0),
                     supervision_strategy=settings.get("supervision_strategy", "sampled_pairs"),
-                    reference_limit=settings.get("reference_limit", 32),
                     consistency_weight=settings.get("consistency_weight", 1.0))
                 output = DualHeadOutput(proto.output.surface_logits, proto.output.content_logits)
                 if proto_report is None:

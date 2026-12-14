@@ -985,7 +985,6 @@ def test_prototype_training_entrypoint_resume_and_evaluation(experiment_config, 
     config = TrainingConfig(root, root.parent / 'proto-run', architecture=ADAPTIVE_SURFACE_PROTO_ARCHITECTURE,
                             epochs=3, cell_budget=30, device='cpu', seed=42,
                             prototype={'supervision_strategy': strategy, 'max_pairs_per_board': 0 if strategy == 'direct_prototypes' else 8,
-                                       'reference_limit': 5 if strategy == 'direct_prototypes' else 32,
                                        'consistency_weight': 0.3 if strategy == 'direct_prototypes' else 1.,
                                        'weights': {'content': 2.5, 'relation': 0.8, 'metric': 0. if strategy == 'direct_prototypes' else 0.25}, 'curriculum': {
                                 'reference_dropout': 0., 'group_dropout': 0., 'singleton_probability': 0.,
@@ -1033,11 +1032,11 @@ def test_prototype_training_entrypoint_resume_and_evaluation(experiment_config, 
     path = Path(config.run_dir)
     state = read_checkpoint(path / 'last.pt')
     assert state['config']['prototype'] == config.prototype
-    if strategy == 'sampled_pairs':
-        from copy import deepcopy
-        historical = deepcopy(state)
-        for name in ('supervision_strategy', 'reference_limit', 'consistency_weight'):
-            historical['config']['prototype'].pop(name)
+    from copy import deepcopy
+    historical = deepcopy(state)
+    historical['config']['prototype'].pop('reference_policy')
+    historical['config']['prototype']['reference_limit'] = 32
+    with pytest.raises(ValueError, match='historical capped'):
         _check_resume(historical, config, state['dataset'])
     assert _read(path / 'resolved_config.json')['prototype'] == config.prototype
     loaded = load_model_from_checkpoint(path / 'best.pt', device='cpu')
@@ -1070,7 +1069,7 @@ def test_prototype_training_entrypoint_resume_and_evaluation(experiment_config, 
     assert train_postfixes[-1] == f"{continuous.history[0]['train']['mean_loss']:.4f}"
     incompatible = dict(resumed_config.prototype)
     if strategy == 'direct_prototypes':
-        incompatible['reference_limit'] = 6
+        incompatible['consistency_weight'] = .6
     else:
         incompatible.update(supervision_strategy='direct_prototypes', max_pairs_per_board=0,
                             weights=incompatible['weights'] | {'metric': 0.0})

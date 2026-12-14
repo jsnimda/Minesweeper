@@ -10,19 +10,19 @@ def calculate(data, **kw):
     return direct_prototype_loss(model, output, features, surface, content, valid, valid, offsets, **kw)
 
 
-def test_references_masks_determinism_and_cap():
+def test_references_masks_determinism_and_no_cap():
     data = list(fixture(240))
     data[6] = torch.tensor([0, 120, 240])
     data[5][5] = False
     a = calculate(data, seed=4)
     b = calculate(data, seed=4)
     assert torch.equal(a.reference_mask, b.reference_mask)
-    assert not torch.equal(a.reference_mask, calculate(data, seed=5).reference_mask)
+    assert torch.equal(a.reference_mask, calculate(data, seed=5).reference_mask)
     expected = torch.stack(((data[3] == 1) & (data[4] >= 1) & (data[4] <= 8),
                             (data[3] == 1) & (data[4] == 0),
                             (data[3] == 0) & (data[4] == 0)), 1) & data[5][:, None]
-    assert (a.reference_mask <= expected).all()
-    assert all((a.reference_mask[start:end].sum(0) <= 32).all() for start, end in ((0, 120), (120, 240)))
+    assert torch.equal(a.reference_mask, expected)
+    assert a.reference_mask[:120, 0].sum() > 32
     assert not a.cell_valid[5].any()
     assert torch.equal(a.cell_targets, (data[3][:, None] == torch.tensor([1, 1, 0])))
     assert torch.equal(a.consistency_targets, torch.tensor([[True, False, False]]).expand(2, 3))
@@ -131,10 +131,9 @@ def test_float32_loss_with_low_precision_features():
         assert torch.isfinite(data[-1].grad).all()
 
 
-def test_reference_limit_and_consistency_weight():
+def test_consistency_weight():
     data = fixture(36)
     model, output, features, surface, content, valid, offsets, _ = data
     result = direct_prototype_loss(model, output, features, surface, content, valid, valid, offsets,
-                                   reference_limit=2, consistency_weight=.3)
-    assert (result.reference_mask.sum(0) <= 2).all()
+                                   consistency_weight=.3)
     torch.testing.assert_close(result.relation.mean, result.cell_relation.mean + .3 * result.consistency.mean)

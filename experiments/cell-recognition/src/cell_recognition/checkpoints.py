@@ -54,12 +54,15 @@ def read_checkpoint(path: str | Path) -> dict:
     resolved_saved = config.to_dict()
     if "prototype" in legacy_fields:
         resolved_saved.pop("prototype")
-    # Older ProtoNet checkpoints predate these resolved fields. Validate all
-    # fields they did save while supplying only historical baseline defaults.
+    # Validate historical prototype fields as saved while allowing inference
+    # loading; resuming these capped runs is rejected separately.
     if (spec.architecture == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE and "prototype" in saved
-            and not ({"supervision_strategy", "reference_limit", "consistency_weight"} & saved["prototype"].keys())):
+            and "reference_policy" not in saved["prototype"]):
         resolved_saved["prototype"] = dict(resolved_saved["prototype"])
-        for name in ("supervision_strategy", "reference_limit", "consistency_weight"):
+        resolved_saved["prototype"].pop("reference_policy")
+        if "reference_limit" in saved["prototype"]:
+            resolved_saved["prototype"]["reference_limit"] = saved["prototype"]["reference_limit"]
+        for name in ("supervision_strategy", "consistency_weight"):
             if name not in saved["prototype"]:
                 resolved_saved["prototype"].pop(name)
     if spec.is_adaptive and saved != resolved_saved:
