@@ -11,9 +11,8 @@ from math import isfinite
 class VerifiedPrimaryMapping:
     """Caller-attested primary monitor bounds in both Qt and mouse coordinates.
 
-    ``coordinates_verified`` means the caller independently verified that Qt logical
-    desktop coordinates and the mouse backend agree on this primary monitor. It must
-    not be inferred from screenshot dimensions or from Qt's primary-screen status.
+    ``coordinates_verified`` means the caller validated capture provenance, display
+    geometry, scale and mouse dimensions against the current primary monitor.
     """
     width: int
     height: int

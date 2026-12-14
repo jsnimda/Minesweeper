@@ -1,4 +1,4 @@
-"""Session-only, read-only calibration of primary desktop coordinates."""
+"""Validate capture mapping against the current primary display and mouse bounds."""
 from dataclasses import dataclass
 from math import ceil, floor, isfinite
 import sys
@@ -21,7 +21,7 @@ class DisplayConfiguration:
     screens: tuple[ScreenInfo, ...]
 
 
-def _validate(frame, display, mouse_size):
+def validate_primary_mapping(frame, display, mouse_size):
     if frame is None or frame.capture is None or frame.mapping is None:
         raise ValueError('A mapped capture with provenance is required')
     primary = [s for s in display.screens if s.identity == display.primary_identity]
@@ -67,75 +67,4 @@ def _validate(frame, display, mouse_size):
     if (mapping.pixel_width not in (floor(expected_width), ceil(expected_width))
             or mapping.pixel_height not in (floor(expected_height), ceil(expected_height))):
         raise ValueError('Screenshot scale is inconsistent with the capture mode or monitor DPR')
-    return primary
-
-
-class CoordinateVerification:
-    """Collect stable samples in four outer quadrants; never persist calibration."""
-    def __init__(self):
-        self.invalidate('Not calibrated')
-
-    def invalidate(self, reason='Display configuration changed'):
-        self.configuration = None
-        self.samples = set()
-        self._previous = None
-        self.status = reason
-
-    def begin(self, frame, display, mouse_size):
-        self.invalidate()
-        try:
-            _validate(frame, display, mouse_size)
-        except ValueError as exc:
-            self.status = str(exc)
-            raise
-        self.configuration = display
-        self.status = 'Move the cursor to each outer quadrant and pause'
-
-    def _current(self, frame, display, mouse_size):
-        if self.configuration is None:
-            raise ValueError(self.status)
-        if display != self.configuration:
-            self.invalidate('Display configuration changed; recalibration required')
-            raise ValueError(self.status)
-        try:
-            return _validate(frame, display, mouse_size)
-        except ValueError as exc:
-            self.invalidate(str(exc))
-            raise
-
-    def add_sample(self, frame, display, mouse_size, qt_before, mouse, qt_after):
-        primary = self._current(frame, display, mouse_size)
-        points = (qt_before, mouse, qt_after)
-        if any(len(p) != 2 or not all(isfinite(v) for v in p) for p in points):
-            self.invalidate('Invalid cursor sample')
-            raise ValueError(self.status)
-        close = lambda a, b: all(abs(x - y) <= 2 for x, y in zip(a, b))
-        if not close(qt_before, qt_after):
-            self._previous = None
-            self.status = 'Cursor moving; pause in an outer quadrant'
-            return
-        if self._previous is None or not close(self._previous[0], qt_after) or not close(self._previous[1], mouse):
-            self._previous = (qt_after, mouse)
-            self.status = 'Waiting for a stable cursor sample'
-            return
-        self._previous = (qt_after, mouse)
-        if not close(qt_before, mouse) or not close(qt_after, mouse):
-            self.invalidate('Qt and mouse coordinates disagree by more than 2 pixels')
-            raise ValueError(self.status)
-        _, _, width, height = primary.geometry
-        x, y = qt_after
-        if not (0 <= x < width and 0 <= y < height):
-            self.status = 'Cursor is outside the primary monitor'
-            return
-        horizontal = 0 if x <= width * .25 else 1 if x >= width * .75 else None
-        vertical = 0 if y <= height * .25 else 1 if y >= height * .75 else None
-        if horizontal is not None and vertical is not None:
-            self.samples.add((horizontal, vertical))
-        self.status = (f'Verified: all 4 quadrants sampled' if len(self.samples) == 4 else
-                       f'Calibration: {len(self.samples)}/4 outer quadrants sampled')
-
-    def verified_mapping(self, frame, display, mouse_size):
-        primary = self._current(frame, display, mouse_size)
-        if len(self.samples) != 4:
-            raise ValueError('Insufficient stable samples across the four outer quadrants')
-        return VerifiedPrimaryMapping(primary.geometry[2], primary.geometry[3], True)
+    return VerifiedPrimaryMapping(width, height, True)

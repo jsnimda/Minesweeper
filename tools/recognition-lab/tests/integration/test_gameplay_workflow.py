@@ -72,7 +72,6 @@ def game(app, window, monkeypatch):
     warnings = []
     monkeypatch.setattr(ui.QMessageBox, 'warning', lambda *args: warnings.append(args))
     window.gameplay_controller.mouse = mouse
-    window.coordinate_verification.samples = {(0, 0), (0, 1), (1, 0), (1, 1)}
     window.refresh_selection()
     return SimpleNamespace(window=window, states=states, pixels=pixels, capture=calls, mouse=mouse,
                            warnings=warnings, result=result, initial=value)
@@ -294,3 +293,36 @@ def test_cancellation_after_executor_finishes_during_final_refresh(app, game, mo
     assert 'failed: Gameplay cancelled' not in log
     assert 'stage durations may overlap; screen capture includes final recapture' in log
     assert not controller.active and len(game.capture) == 2
+
+
+def test_gameplay_readiness_automatically_validates_primary_mapping(app, game, monkeypatch):
+    import sys
+    from recognition_lab.capture.coordinate_verification import DisplayConfiguration, ScreenInfo
+    window = game.window
+    display = DisplayConfiguration(1, (ScreenInfo(1, 'primary', (0, 0, 16, 12), 1.0),))
+    monkeypatch.setattr(window, '_display_configuration', lambda: display)
+    monkeypatch.setitem(sys.modules, 'pyautogui', SimpleNamespace(size=lambda: (16, 12)))
+    # Restore the actual validator in place of the fixture's mapping stub.
+    monkeypatch.setattr(window, 'verified_primary_mapping', ui.MainWindow.verified_primary_mapping.__get__(window))
+    window.update_action_states()
+    assert window.actions['play_next_step'].isEnabled()
+    mapping = window.verified_primary_mapping()
+    assert (mapping.width, mapping.height, mapping.coordinates_verified) == (16, 12, True)
+    monkeypatch.setitem(sys.modules, 'pyautogui', SimpleNamespace(size=lambda: (32, 24)))
+    window.update_action_states()
+    assert not window.actions['play_next_step'].isEnabled()
+    assert 'dimensions differ' in window.actions['play_next_step'].toolTip()
+
+
+def test_mouse_position_is_read_only_diagnostic(app, game, monkeypatch):
+    import sys
+    from PySide6 import QtGui
+    window = game.window
+    monkeypatch.setitem(sys.modules, 'pyautogui', SimpleNamespace(position=lambda: SimpleNamespace(x=4, y=5)))
+    monkeypatch.setattr(QtGui, 'QCursor', SimpleNamespace(pos=lambda: SimpleNamespace(x=lambda: 2, y=lambda: 3)))
+    messages = []
+    monkeypatch.setattr(ui.QMessageBox, 'information', lambda *args: messages.append(args))
+    window.mouse_position()
+    assert messages[0][1:] == ('Mouse position', 'Qt: 2, 3\nMouse: 4, 5')
+    assert not hasattr(window, 'coordinate_verification')
+    assert not hasattr(window, '_coordinate_timer')

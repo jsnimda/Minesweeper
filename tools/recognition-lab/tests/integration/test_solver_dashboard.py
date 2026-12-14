@@ -70,7 +70,7 @@ def test_dashboard_presents_deduction_guess_and_unavailable(app):
         panel.close()
 
 
-def test_dashboard_tracks_readiness_and_result_invalidation(app, game):
+def test_dashboard_tracks_readiness_and_result_invalidation(app, game, monkeypatch):
     window = game.window
     fields = window.solver_dashboard.fields
     window.refresh_selection()
@@ -78,7 +78,9 @@ def test_dashboard_tracks_readiness_and_result_invalidation(app, game):
     assert fields['counts'].text().startswith('1 safe')
     assert '1 reveal' in fields['next_step'].text()
     assert fields['readiness'].text() == 'Ready'
-    window.coordinate_verification.samples.clear()
+    def invalid_mapping():
+        raise ValueError("mapping validation failed")
+    monkeypatch.setattr(window, "verified_primary_mapping", invalid_mapping)
     window.update_action_states()
     assert fields['readiness'].text() != 'Ready'
     assert fields['readiness'].text()[len('Requires: '):] in window.actions['play_next_step'].toolTip()
