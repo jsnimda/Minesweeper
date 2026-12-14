@@ -133,3 +133,65 @@ def test_generation_default_mixture_matches_config(tmp_path, monkeypatch):
     config = generate.call_args.args[1]
     assert (config.normal_probability, config.random_probability) == (.5, .5)
     assert 1 - config.normal_probability - config.random_probability == 0
+
+
+@pytest.mark.parametrize('preset', ['smoke', 'development'])
+@pytest.mark.parametrize('model', list(cli.ARCHITECTURES))
+def test_fresh_cli_matches_complete_model_template(model, preset, tmp_path, monkeypatch):
+    from dataclasses import replace
+    from cell_recognition.config import load_config
+    monkeypatch.chdir(tmp_path)
+    template = load_config(cli.PROJECT_ROOT / 'configs' / f'{model}.toml')
+    expected = replace(template, dataset_root=cli.DATASETS_DIR / preset,
+                       run_dir=cli.RUNS_DIR / f'{preset}_{model}_cosine',
+                       epochs=cli.TRAINING_EPOCHS[preset], cosine_t_max=cli.TRAINING_EPOCHS[preset],
+                       patience=cli.TRAINING_PATIENCE[preset])
+    assert cli.training_config(parse('train', '--preset', preset, '--model', model)) == expected
+
+
+def test_fresh_proto_uses_complete_direct_prototype_policy():
+    from cell_recognition.config import load_config
+    config = cli.training_config(parse('train', '--model', 'adaptive_surface_proto'))
+    prototype = config.prototype
+    assert prototype == load_config(cli.PROJECT_ROOT / 'configs' / 'adaptive_surface_proto.toml').prototype
+    assert prototype['supervision_strategy'] == 'direct_prototypes'
+    assert prototype['reference_policy'] == 'all'
+    assert prototype['max_pairs_per_board'] == 0
+    assert prototype['weights'] == {'content': 1., 'pass1_surface': 1., 'pass2_surface': 1.,
+                                    'local_surface': .25, 'relation': .5, 'metric': 0.}
+    assert prototype['curriculum'] == {'phase1_fraction': .2, 'phase2_fraction': .3,
+        'reference_dropout': .05, 'group_dropout': .02, 'singleton_probability': .05,
+        'incorrect_digit_probability': .02, 'blank_contamination_probability': .02}
+
+
+def test_fresh_cli_explicit_overrides_last():
+    args = parse('train', '--model', 'adaptive_surface_proto', '--dataset-name', 'custom-data',
+                 '--run-name', 'custom-run', '--epochs', '7', '--cosine-t-max', '9',
+                 '--cell-budget', '90', '--learning-rate', '.002', '--seed', '15',
+                 '--workers', '2', '--device', 'cpu', '--no-early-stopping')
+    config = cli.training_config(args)
+    assert (config.epochs, config.cosine_t_max, config.patience) == (7, 9, None)
+    assert (config.cell_budget, config.learning_rate, config.seed, config.workers, config.device) == (90, .002, 15, 2, 'cpu')
+    assert Path(config.dataset_root) == cli.DATASETS_DIR / 'custom-data'
+    assert Path(config.run_dir) == cli.RUNS_DIR / 'custom-run'
+    assert config.prototype['supervision_strategy'] == 'direct_prototypes'
+    assert cli.training_config(parse('train', '--model', 'adaptive_surface_proto', '--epochs', '7')).cosine_t_max == 7
+
+
+def test_resume_historical_sampled_pair_config_ignores_current_template(tmp_path, monkeypatch):
+    from cell_recognition import checkpoints, config as config_module
+    from cell_recognition.models.architecture import ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
+    monkeypatch.setattr(cli, 'RUNS_DIR', tmp_path / 'runs')
+    historical = config_module.TrainingConfig(tmp_path / 'historical-dataset', cli.RUNS_DIR / 'old',
+                                               architecture=ADAPTIVE_SURFACE_PROTO_ARCHITECTURE, epochs=3)
+    assert historical.prototype['supervision_strategy'] == 'sampled_pairs'
+    snapshot = historical.to_dict()
+    snapshot['prototype'].pop('supervision_strategy')
+    monkeypatch.setattr(checkpoints, 'read_checkpoint', lambda path: {'config': snapshot})
+    monkeypatch.setattr(config_module, 'load_config', lambda path: pytest.fail('Resume must not load a template'))
+    resumed = cli.training_config(parse('train', '--run-name', 'old', '--resume', '--epochs', '4'))
+    assert resumed.prototype == historical.prototype
+    assert resumed.prototype['supervision_strategy'] == 'sampled_pairs'
+    assert resumed.epochs == 4 and resumed.cosine_t_max == historical.cosine_t_max
+    with pytest.raises(ValueError, match='only --epochs'):
+        cli.training_config(parse('train', '--run-name', 'old', '--resume', '--patience', '2'))

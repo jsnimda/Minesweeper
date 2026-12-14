@@ -135,7 +135,7 @@ def run_validate(args):
 
 
 def training_config(args):
-    from .config import TrainingConfig
+    from .config import TrainingConfig, load_config
 
     run_dir = RUNS_DIR / _run_name(args)
     options = _overrides(args, ("epochs", "device", "workers"))
@@ -158,13 +158,14 @@ def training_config(args):
         return replace(saved, **options)
 
     epochs = options.get("epochs", TRAINING_EPOCHS[args.preset])
-    settings = dict(epochs=epochs, cosine_t_max=epochs, scheduler="cosine",
-                    patience=TRAINING_PATIENCE[args.preset], device="auto")
+    settings = dict(epochs=epochs, cosine_t_max=epochs, patience=TRAINING_PATIENCE[args.preset])
     settings.update(fresh_settings, **options)
     if args.no_early_stopping:
         settings["patience"] = None
-    return TrainingConfig(dataset_root=DATASETS_DIR / (args.dataset_name or args.preset), run_dir=run_dir,
-                          architecture=ARCHITECTURES[args.model or DEFAULT_MODEL], **settings)
+    model = args.model or DEFAULT_MODEL
+    template = load_config(PROJECT_ROOT / "configs" / f"{model}.toml")
+    return replace(template, dataset_root=DATASETS_DIR / (args.dataset_name or args.preset),
+                   run_dir=run_dir, **settings)
 
 
 def run_train(args):
