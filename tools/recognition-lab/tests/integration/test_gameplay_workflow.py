@@ -63,7 +63,9 @@ def game(app, window, monkeypatch):
     def recognize(image, result, grid):
         return recognition(image, result, grid, board(states))
     class Mouse:
-        def __init__(self): self.clicks = []
+        def __init__(self): self.clicks = []; self.moves = []
+        def position(self): return (5, 6)
+        def moveTo(self, *args, **kwargs): self.moves.append((args, kwargs))
         def click(self, **kwargs):
             self.clicks.append(kwargs)
             column = int((kwargs['x'] - 2) // 4)
@@ -240,6 +242,7 @@ def test_cancellation_invalidates_scheduled_capture(game, monkeypatch):
     log = game.window.session_log.text()
     assert 'cancelled; actions: 0 completed, 0 skipped, 1 planned' in log
     assert 'Scheduled waiting: 1 /' in log and 'Screen capture: 0 /' in log
+    assert game.mouse.moves == [((5, 6), {'duration': 0, '_pause': False})]
 
 
 def test_configuration_hidden_and_disabled_during_gameplay(app, game, monkeypatch):
@@ -337,7 +340,7 @@ def test_batch_has_one_delayed_capture_recognition_and_analysis(app, game, monke
     window.actions['play_next_step'].trigger()
     drain(app, window)
     assert len(game.capture) == len(recognition_calls) == len(analysis_calls) == 1
-    assert delays.count(50) == 1 and set(delays) <= {0, 50}
+    assert delays.count(100) == 1 and set(delays) <= {0, 100}
     assert window.isVisible() and not window.layer_widgets['centers'].isChecked()
     assert window.session.selection.selected_cell == (1, 2)
 
@@ -378,3 +381,41 @@ def test_final_capture_failure_restores_window_and_invalidates(app, game, monkey
     assert len(game.mouse.clicks) == 1 and game.warnings and window.isVisible()
     assert window.session.selection.cell_result is None
     assert window.solver_controller.current_result is None
+    assert game.mouse.moves == [((5, 6), {'duration': 0, '_pause': False})]
+
+
+def test_cursor_and_focus_restored_after_capture(app, game, monkeypatch):
+    window = game.window
+    window.show()
+    events = []
+    def position():
+        events.append(('position', window.isVisible()))
+        return (5, 6)
+    def capture(*args):
+        events.append(('capture', window.isVisible()))
+        return Frame(game.pixels.copy(), window.session.frame.mapping, 'mock', window.session.frame.capture)
+    def move(*args, **kwargs):
+        events.append(('move', args, kwargs))
+    monkeypatch.setattr(game.mouse, 'position', position)
+    monkeypatch.setattr(game.mouse, 'moveTo', move)
+    monkeypatch.setattr(ui, 'capture_frame', capture)
+    monkeypatch.setattr(window, 'raise_', lambda: events.append(('raise', window.isVisible())))
+    monkeypatch.setattr(window, 'activateWindow', lambda: events.append(('activate', window.isVisible())))
+    window.gameplay_controller.start()
+    drain(app, window)
+    assert events == [('position', True), ('capture', False), ('raise', True), ('activate', True),
+                      ('move', (5, 6), {'duration': 0, '_pause': False})]
+    assert window.solver_controller.current_result is not None
+
+
+def test_cursor_restore_failure_does_not_invalidate_success(app, game, monkeypatch):
+    window = game.window
+    def fail(*args, **kwargs):
+        raise RuntimeError('fake fail-safe')
+    monkeypatch.setattr(game.mouse, 'moveTo', fail)
+    window.gameplay_controller.start()
+    drain(app, window)
+    assert window.solver_controller.current_result is not None
+    assert window.session.selection.cell_result is not None and not game.warnings
+    assert 'Cursor restoration failed: RuntimeError: fake fail-safe' in window.session_log.text()
+    assert 'gameplay | completed;' in window.session_log.text()

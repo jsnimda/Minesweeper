@@ -114,6 +114,11 @@ class GameplayController:
             solver_result = w.solver_controller.current_result
             recognition = solver_result.request.recognition
             executor = GameplayExecutor(plan, recognition.board, frame.mapping, primary, mouse=self.mouse)
+            mouse = self.mouse
+            if mouse is None:
+                import pyautogui
+                mouse = pyautogui
+            cursor_position = tuple(mouse.position())
         except Exception as exc:
             QMessageBox.warning(w, 'Play next step', str(exc))
             return
@@ -125,6 +130,8 @@ class GameplayController:
         self._outcome = self._error = None
         self._invalidated = False
         self.executor = executor
+        self._cursor_mouse = mouse
+        self._cursor_position = cursor_position
         self.frame = frame
         self.result = recognition.source_result
         self.grid = recognition.grid
@@ -222,7 +229,7 @@ class GameplayController:
             if value.error or value.cancelled:
                 self._finish(value.error or 'Gameplay cancelled', cancelled=value.cancelled)
             else:
-                self._schedule(self._refresh, 50)
+                self._schedule(self._refresh, 100)
         elif stage == 'recognition':
             self._schedule(lambda: self._accept_recognition(value))
         elif stage == 'analysis':
@@ -310,6 +317,13 @@ class GameplayController:
             w.show()
         if self.configuration_visible:
             w.configuration_dialog.show()
+        if self.panel_visible:
+            w.raise_()
+            w.activateWindow()
+        try:
+            self._cursor_mouse.moveTo(*self._cursor_position, duration=0, _pause=False)
+        except Exception as exc:
+            w.log_event('warning', 'gameplay', f'Cursor restoration failed: {type(exc).__name__}: {exc}')
         if self.overlay_visible:
             w.overlay.show()
         w.refresh_selection()
