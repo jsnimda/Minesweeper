@@ -12,6 +12,8 @@ class SolverDashboard(QWidget):
         layout = QVBoxLayout(self)
         summary = QFormLayout()
         summary.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        summary.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        summary.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         self.fields = {}
         for key, label in (
             ('grid', 'Selected grid'), ('counts', 'Cells'), ('risk', 'Lowest known risk'),
@@ -21,6 +23,7 @@ class SolverDashboard(QWidget):
         ):
             value = QLabel('—')
             value.setWordWrap(True)
+            value.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
             value.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             self.fields[key] = value

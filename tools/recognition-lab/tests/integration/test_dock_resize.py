@@ -72,3 +72,40 @@ def test_solver_text_wraps_and_other_docks_remain_resizable(app, game):
         resize_dock(app, window, dock, 220)
         resize_dock(app, window, dock, 650)
         resize_dock(app, window, dock, 220)
+
+
+@pytest.mark.parametrize('width', [220, 650])
+@pytest.mark.parametrize('available', [True, False])
+def test_solver_summary_labels_have_visible_text_geometry(app, game, width, available):
+    from PySide6.QtGui import QImage
+    from PySide6.QtCore import QPoint
+
+    window = game.window
+    window.show()
+    window.solver_dock.raise_()
+    app.processEvents()
+    if not available:
+        window.solver_controller.settings_changed()
+    resize_dock(app, window, window.solver_dock, width)
+    dashboard = window.solver_dashboard
+    scroll = window.solver_dock.widget()
+    for key, label in dashboard.fields.items():
+        scroll.ensureWidgetVisible(label)
+        app.processEvents()
+        assert label.text()
+        assert label.width() >= label.fontMetrics().horizontalAdvance('—'), key
+        required = label.fontMetrics().boundingRect(
+            0, 0, label.contentsRect().width(), 100_000,
+            int(Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignLeft), label.text())
+        assert label.contentsRect().height() >= required.height(), (key, label.size(), required)
+        assert not label.visibleRegion().isEmpty(), key
+        rendered = QImage(label.size(), QImage.Format.Format_ARGB32)
+        rendered.fill(Qt.GlobalColor.transparent)
+        label.render(rendered, QPoint())
+        colors = {rendered.pixel(x, y) for y in range(rendered.height()) for x in range(rendered.width())}
+        assert len(colors) > 1, key
+        assert label.alignment() & Qt.AlignmentFlag.AlignLeft
+        field_name = dashboard.layout().itemAt(1).layout().labelForField(label)
+        assert field_name is not None and field_name.alignment() & Qt.AlignmentFlag.AlignLeft
+    assert bool(dashboard.fields['counts'].text() != '—') == available
+    assert scroll.horizontalScrollBar().maximum() == 0
