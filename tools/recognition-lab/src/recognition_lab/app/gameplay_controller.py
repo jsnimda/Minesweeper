@@ -122,7 +122,8 @@ class GameplayController:
             frame = w.session.frame
             recognition = w.solver_controller.current_result.request.recognition
             executor = GameplayExecutor(plan, recognition.board, frame.mapping, primary, mouse=self.mouse,
-                                        hold_ms=w.solver_dashboard.mouse_hold.value())
+                                        hold_ms=w.solver_dashboard.mouse_hold.value(),
+                                        pre_click_ms=w.solver_dashboard.pre_click_delay.value())
             mouse = self.mouse
             if mouse is None:
                 import pyautogui

@@ -63,12 +63,15 @@ def game(app, window, monkeypatch):
     def recognize(image, result, grid):
         return recognition(image, result, grid, board(states))
     class Mouse:
-        def __init__(self): self.clicks = []; self.moves = []
+        def __init__(self): self.clicks = []; self.moves = []; self.target = None
         def position(self): return (5, 6)
-        def moveTo(self, *args, **kwargs): self.moves.append((args, kwargs))
+        def moveTo(self, *args, **kwargs):
+            self.target = args
+            if kwargs.get('_pause') is False: self.moves.append((args, kwargs))
         def mouseDown(self, **kwargs): self._held = kwargs
         def mouseUp(self, **kwargs): self.click(**kwargs)
         def click(self, **kwargs):
+            kwargs = dict(kwargs, x=self.target[0], y=self.target[1])
             self.clicks.append(kwargs)
             column = int((kwargs['x'] - 2) // 4)
             states[0][column] = 'revealed_empty'
@@ -397,6 +400,7 @@ def test_cursor_and_focus_restored_after_capture(app, game, monkeypatch):
         events.append(('capture', window.isVisible()))
         return Frame(game.pixels.copy(), window.session.frame.mapping, 'mock', window.session.frame.capture)
     def move(*args, **kwargs):
+        game.mouse.target = args
         events.append(('move', args, kwargs))
     monkeypatch.setattr(game.mouse, 'position', position)
     monkeypatch.setattr(game.mouse, 'moveTo', move)
@@ -405,15 +409,18 @@ def test_cursor_and_focus_restored_after_capture(app, game, monkeypatch):
     monkeypatch.setattr(window, 'activateWindow', lambda: events.append(('activate', window.isVisible())))
     window.gameplay_controller.start()
     drain(app, window)
-    assert events == [('position', True), ('capture', False), ('raise', True), ('activate', True),
+    assert events == [('position', True), ('move', (8.0, 4.0), {'duration': 0}), ('capture', False), ('raise', True), ('activate', True),
                       ('move', (5, 6), {'duration': 0, '_pause': False})]
     assert window.solver_controller.current_result is not None
 
 
 def test_cursor_restore_failure_does_not_invalidate_success(app, game, monkeypatch):
     window = game.window
+    original_move = game.mouse.moveTo
     def fail(*args, **kwargs):
-        raise RuntimeError('fake fail-safe')
+        if kwargs.get('_pause') is False:
+            raise RuntimeError('fake fail-safe')
+        original_move(*args, **kwargs)
     monkeypatch.setattr(game.mouse, 'moveTo', fail)
     window.gameplay_controller.start()
     drain(app, window)
@@ -508,3 +515,18 @@ def test_mouse_hold_setting_is_captured_without_invalidating_analysis(app, game,
     drain(app, window)
     assert sleeps == [.037] and len(game.mouse.clicks) == len(game.capture) == 1
     assert 'Mouse execution: 1 /' in window.session_log.text()
+
+
+def test_pre_click_setting_is_captured_without_invalidating_analysis(app, game, monkeypatch):
+    from recognition_lab import gameplay_execution
+    window = game.window
+    delay = window.solver_dashboard.pre_click_delay
+    assert (delay.minimum(), delay.maximum(), delay.value()) == (0, 1000, 0)
+    current, revision = window.solver_controller.current_result, window.solver_controller.revision
+    delay.setValue(43)
+    assert window.solver_controller.current_result is current and window.solver_controller.revision == revision
+    sleeps = []
+    monkeypatch.setattr(gameplay_execution, 'sleep', sleeps.append)
+    window.actions['play_next_step'].trigger()
+    drain(app, window)
+    assert sleeps == [.043, .02] and len(game.capture) == len(game.mouse.clicks) == 1

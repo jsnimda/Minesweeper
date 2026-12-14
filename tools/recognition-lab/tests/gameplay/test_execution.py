@@ -22,10 +22,14 @@ class FakeDesktop:
         self.PAUSE = .1
         self.FAILSAFE = True
         self.after = None
+        self.position = None
+
+    def moveTo(self, x, y, **kwargs):
+        self.position = (x, y)
 
     def click(self, **kwargs):
         assert self.PAUSE == 0 and self.FAILSAFE
-        self.clicks.append(kwargs)
+        self.clicks.append(dict(kwargs, x=self.position[0], y=self.position[1]))
         if self.after:
             self.after()
 
@@ -104,6 +108,7 @@ def test_hold_uses_down_wait_up_for_both_buttons(monkeypatch):
     class Mouse:
         PAUSE = .2
         FAILSAFE = True
+        def moveTo(self, x, y, **kwargs): pass
         def mouseDown(self, **kwargs):
             assert self.PAUSE == 0 and self.FAILSAFE
             events.append(('down', kwargs['button']))
@@ -136,6 +141,7 @@ def test_hold_releases_button_on_failure_or_cancellation(monkeypatch, failure):
     from recognition_lab import gameplay_execution
     events = []
     class Mouse:
+        def moveTo(self, x, y, **kwargs): pass
         def mouseDown(self, **kwargs):
             events.append('down')
             if failure == 'down':
@@ -175,6 +181,7 @@ def test_failsafe_during_hold_releases_without_cursor_motion(monkeypatch):
         FAILSAFE = True
         PAUSE = .1
         platformModule = platform
+        def moveTo(self, x, y, **kwargs): pass
         def mouseDown(self, **kwargs):
             assert self.FAILSAFE
             events.append(('down', kwargs['button']))
@@ -194,3 +201,47 @@ def test_failsafe_during_hold_releases_without_cursor_motion(monkeypatch):
     assert events == [('down', 'left'), 'hold', 'failsafe', ('release', 5, 1), 'sync']
     assert report.failed == Action('reveal', (0, 0)) and 'FailSafeException' in report.error
     assert not report.completed and mouse.FAILSAFE and mouse.PAUSE == .1
+
+
+def test_pre_click_move_wait_hold_order_and_zero_delay(monkeypatch):
+    from recognition_lab import gameplay_execution
+    events = []
+    class Mouse:
+        def moveTo(self, x, y, **kwargs): events.append(('move', x, y, kwargs))
+        def mouseDown(self, **kwargs): events.append(('down', kwargs))
+        def mouseUp(self, **kwargs): events.append(('up', kwargs))
+        def click(self, **kwargs): events.append(('click', kwargs))
+    monkeypatch.setattr(gameplay_execution, 'sleep', lambda seconds: events.append(('sleep', seconds)))
+    mapping = DesktopMapping(10, 20, 40, 10, 80, 20)
+    primary = VerifiedPrimaryMapping(100, 100, True)
+    value = GameplayExecutor(GameplayPlan((), ((0, 1),), ((0, 0),)), FakeBoard(), mapping, primary,
+                             mouse=Mouse(), hold_ms=20, pre_click_ms=30)
+    assert len(value.execute().completed) == 2
+    assert events == [('move', 15, 25, {'duration': 0}), ('sleep', .03), ('down', {'button': 'left'}),
+                      ('sleep', .02), ('up', {'button': 'left'}),
+                      ('move', 25, 25, {'duration': 0}), ('sleep', .03), ('down', {'button': 'right'}),
+                      ('sleep', .02), ('up', {'button': 'right'})]
+    events.clear()
+    value = GameplayExecutor(GameplayPlan((), (), ((0, 0),)), FakeBoard(), mapping, primary,
+                             mouse=Mouse(), hold_ms=0, pre_click_ms=0)
+    assert len(value.execute().completed) == 1
+    assert events == [('move', 15, 25, {'duration': 0}), ('click', {'button': 'left'})]
+
+
+def test_cancel_during_pre_click_wait_does_not_press(monkeypatch):
+    from recognition_lab import gameplay_execution
+    events = []
+    class Mouse:
+        def moveTo(self, x, y, **kwargs): events.append('move')
+        def mouseDown(self, **kwargs): events.append('down')
+        def mouseUp(self, **kwargs): events.append('up')
+    value = GameplayExecutor(GameplayPlan((), (), ((0, 0), (0, 1))), FakeBoard(),
+                             DesktopMapping(10, 20, 40, 10, 80, 20),
+                             VerifiedPrimaryMapping(100, 100, True), mouse=Mouse(), hold_ms=20, pre_click_ms=10)
+    def wait(seconds):
+        events.append(('wait', seconds))
+        value.cancel()
+    monkeypatch.setattr(gameplay_execution, 'sleep', wait)
+    report = value.execute()
+    assert events == ['move', ('wait', .01)]
+    assert report.cancelled and not report.completed and not report.may_have_changed

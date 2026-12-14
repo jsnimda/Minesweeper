@@ -78,7 +78,7 @@ def _release_after_failsafe(mouse, button):
 
 class GameplayExecutor:
     """Execute the deduplicated plan in a single cancellable batch."""
-    def __init__(self, plan, board, mapping, primary, *, mouse=None, hold_ms=0):
+    def __init__(self, plan, board, mapping, primary, *, mouse=None, hold_ms=0, pre_click_ms=0):
         unflag, reveal, flag = set(plan.unflag), set(plan.reveal), set(plan.flag)
         if flag & (unflag | reveal):
             raise ValueError('Conflicting actions are unsupported')
@@ -91,8 +91,11 @@ class GameplayExecutor:
             raise ValueError('No gameplay actions')
         if type(hold_ms) is not int or not 0 <= hold_ms <= 1000:
             raise ValueError('Mouse hold duration must be between 0 and 1000 ms')
+        if type(pre_click_ms) is not int or not 0 <= pre_click_ms <= 1000:
+            raise ValueError('Pre-click delay must be between 0 and 1000 ms')
         self.mouse = mouse
         self.hold_ms = hold_ms
+        self.pre_click_ms = pre_click_ms
         self.measure_action = nullcontext
         self._completed = []
         self._failed = None
@@ -129,11 +132,19 @@ class GameplayExecutor:
                     break
                 try:
                     x, y = self.coordinates[action]
-                    self._may_have_changed = True
-                    kwargs = dict(x=x, y=y, button='left' if action.kind == 'reveal' else 'right')
+                    kwargs = dict(button='left' if action.kind == 'reveal' else 'right')
                     if getattr(mouse, '__name__', None) == 'pyautogui':
                         kwargs['_pause'] = False
                     with self.measure_action():
+                        move_kwargs = {'duration': 0}
+                        if getattr(mouse, '__name__', None) == 'pyautogui':
+                            move_kwargs['_pause'] = False
+                        mouse.moveTo(x, y, **move_kwargs)
+                        if self.pre_click_ms:
+                            sleep(self.pre_click_ms / 1000)
+                        if self._cancelled:
+                            break
+                        self._may_have_changed = True
                         if self.hold_ms:
                             pressed = False
                             try:
