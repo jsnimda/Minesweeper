@@ -133,7 +133,7 @@ class GameplayController:
             QMessageBox.warning(w, 'Play next step', str(exc))
             return
         self._begin(frame, executor, mouse, cursor_position)
-        self._schedule(self._execute_batch)
+        self._schedule(self._execute_batch, w.solver_dashboard.initial_delay.value())
 
     def start_refresh(self):
         errors = self.refresh_prerequisites()

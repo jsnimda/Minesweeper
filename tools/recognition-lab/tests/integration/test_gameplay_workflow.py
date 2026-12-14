@@ -345,7 +345,7 @@ def test_batch_has_one_delayed_capture_recognition_and_analysis(app, game, monke
     window.actions['play_next_step'].trigger()
     drain(app, window)
     assert len(game.capture) == len(recognition_calls) == len(analysis_calls) == 1
-    assert delays.count(100) == 1 and set(delays) <= {0, 100}
+    assert delays.count(250) == 1 and delays.count(100) == 1 and set(delays) <= {0, 100, 250}
     assert window.isVisible() and not window.layer_widgets['centers'].isChecked()
     assert window.session.selection.selected_cell == (1, 2)
 
@@ -530,3 +530,34 @@ def test_pre_click_setting_is_captured_without_invalidating_analysis(app, game, 
     window.actions['play_next_step'].trigger()
     drain(app, window)
     assert sleeps == [.043, .02] and len(game.capture) == len(game.mouse.clicks) == 1
+
+
+def test_initial_delay_is_configurable_and_cancelable_before_batch(app, game, monkeypatch):
+    window = game.window
+    window.show()
+    delay = window.solver_dashboard.initial_delay
+    assert (delay.minimum(), delay.maximum(), delay.value()) == (0, 10000, 250)
+    current, revision = window.solver_controller.current_result, window.solver_controller.revision
+    delay.setValue(4321)
+    assert window.solver_controller.current_result is current and window.solver_controller.revision == revision
+    pending = []
+    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda ms, callback: pending.append((ms, callback, window.isVisible())))
+    window.gameplay_controller.start()
+    assert len(pending) == 1 and pending[0][0] == 4321 and pending[0][2] is False
+    assert window.gameplay_controller.active and not game.mouse.clicks and not game.capture
+    window.gameplay_controller.cancel()
+    pending[0][1]()
+    assert window.isVisible() and not window.gameplay_controller.active
+    assert not game.mouse.clicks and not game.capture
+    assert 'cancelled; actions: 0 completed' in window.session_log.text()
+
+
+def test_initial_delay_runs_once_for_multiple_clicks(app, game, monkeypatch):
+    window = game.window
+    set_analysis(window, safe=((0, 1), (0, 2)))
+    window.solver_dashboard.initial_delay.setValue(1234)
+    delays = []
+    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda ms, callback: (delays.append(ms), callback()))
+    window.gameplay_controller.start()
+    drain(app, window)
+    assert delays.count(1234) == 1 and len(game.mouse.clicks) == 2 and len(game.capture) == 1
