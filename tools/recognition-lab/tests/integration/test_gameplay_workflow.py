@@ -102,6 +102,13 @@ def test_complete_gameplay_refreshes_and_analyzes_once(app, game):
     assert window.solver_controller.current_result is not None
     assert window.canvas.transform == ViewportTransform(2, 8, -3)
     assert not game.warnings and not window.gameplay_controller.active
+    log = window.session_log.text()
+    assert 'actions: 1 completed, 0 skipped, 1 planned' in log
+    assert 'stage durations may overlap; screen capture includes final recapture' in log
+    for text in ('Screen capture: 3 /', 'Verification recognition: 2 /',
+                 'Board and pixel verification: 4 /', 'Mouse execution: 1 /',
+                 'Final recapture: 1 /', 'Final recognition: 1 /', 'Final solver analysis: 1 /', 'total: 1 /'):
+        assert text in log
 
 
 def test_incompatible_observation_stops_before_click_and_invalidates(app, game, monkeypatch):
@@ -149,6 +156,10 @@ def test_repeated_steps_require_another_user_action(app, game):
     window.actions['play_next_step'].trigger()
     drain(app, window)
     assert len(game.mouse.clicks) == 2 and not game.warnings
+    summaries = [entry for entry in window.session_log.entries if '| gameplay | completed;' in entry]
+    assert len(summaries) == 2
+    assert all('actions: 1 completed, 0 skipped, 1 planned' in entry and 'Screen capture: 3 /' in entry
+               for entry in summaries)
 
 
 def test_guess_executes_only_lowest_known_risk(app, game):
@@ -173,6 +184,7 @@ def test_flood_revealed_next_target_is_not_clicked(app, game):
     window.actions['play_next_step'].trigger()
     drain(app, window)
     assert len(game.mouse.clicks) == 1 and not game.warnings
+    assert 'actions: 1 completed, 1 skipped, 2 planned' in window.session_log.text()
 
 
 def test_stale_scheduled_callback_does_not_capture_or_click(app, game, monkeypatch):
@@ -193,6 +205,8 @@ def test_mouse_failure_invalidates_prior_analysis(app, game):
     drain(app, game.window)
     assert game.warnings and game.window.solver_controller.current_result is None
     assert game.window.session.selection.cell_result is None
+    assert 'failed: RuntimeError: fake click failure' in game.window.session_log.text()
+    assert 'Mouse execution: 1 /' in game.window.session_log.text()
 
 
 def test_recognized_board_viewport_is_preserved(app, game):
@@ -234,6 +248,9 @@ def test_cancellation_invalidates_scheduled_capture(game, monkeypatch):
     pending.pop(0)()
     assert not game.capture and not game.mouse.clicks and game.warnings
     assert not game.window.gameplay_controller.active
+    log = game.window.session_log.text()
+    assert 'cancelled; actions: 0 completed, 0 skipped, 1 planned' in log
+    assert 'Scheduled waiting: 1 /' in log and 'Screen capture: 0 /' in log
 
 
 def test_configuration_hidden_and_disabled_during_gameplay(app, game, monkeypatch):
@@ -251,3 +268,29 @@ def test_configuration_hidden_and_disabled_during_gameplay(app, game, monkeypatc
         window.gameplay_controller._finish(None)
     assert window.isVisible() and window.configuration_dialog.isVisible()
     assert window.configuration_dialog.isEnabled() and window.actions['configuration'].isEnabled()
+
+
+def test_cancellation_after_executor_finishes_during_final_refresh(app, game, monkeypatch):
+    controller = game.window.gameplay_controller
+    schedule = controller._schedule
+    pending = []
+    def defer_final_refresh(fn, delay=0):
+        if fn == controller._refresh:
+            pending.append(fn)
+        else:
+            schedule(fn, delay)
+    monkeypatch.setattr(controller, '_schedule', defer_final_refresh)
+    controller.start()
+    for _ in range(30):
+        if pending or not controller.active:
+            break
+        QTest.qWait(80)
+        app.processEvents()
+    assert pending and controller.active and controller.executor.report.finished
+    assert len(controller.executor.report.completed) == 1
+    controller.cancel()
+    log = game.window.session_log.text()
+    assert 'cancelled; actions: 1 completed, 0 skipped, 1 planned' in log
+    assert 'failed: Gameplay cancelled' not in log
+    assert 'stage durations may overlap; screen capture includes final recapture' in log
+    assert not controller.active and len(game.capture) == 2

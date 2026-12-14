@@ -1,5 +1,8 @@
 """One guarded gameplay cycle, coordinating GUI capture and worker inference."""
+from contextlib import contextmanager
 from math import ceil, floor
+from threading import Lock
+from time import perf_counter
 
 import numpy as np
 from PySide6.QtCore import QTimer
@@ -10,6 +13,76 @@ from ..gameplay_readiness import gameplay_readiness
 from ..gameplay_verification import GameplayVerifier
 from ..solver_controller import SolverRequest, _analyze_request
 from ..solver_adapter import board_from_recognition
+
+
+_TIMING_LABELS = (
+    ('capture', 'Screen capture'),
+    ('verification_recognition', 'Verification recognition'),
+    ('verification', 'Board and pixel verification'),
+    ('mouse', 'Mouse execution'),
+    ('waiting', 'Scheduled waiting'),
+    ('final_capture', 'Final recapture'),
+    ('final_recognition', 'Final recognition'),
+    ('final_analysis', 'Final solver analysis'),
+)
+
+
+class GameplayTimings:
+    """Per-cycle wall times; worker and GUI intervals may overlap."""
+    def __init__(self):
+        self.started = perf_counter()
+        self._lock = Lock()
+        self._counts = {key: 0 for key, _ in _TIMING_LABELS}
+        self._durations = dict.fromkeys(self._counts, 0.0)
+        self._running = {}
+
+    def begin(self, key):
+        token = object()
+        with self._lock:
+            self._counts[key] += 1
+            self._running[token] = (key, perf_counter())
+        return token
+
+    def end(self, token):
+        with self._lock:
+            interval = self._running.pop(token, None)
+            if interval is not None:
+                key, start = interval
+                self._durations[key] += perf_counter() - start
+
+    @contextmanager
+    def measure(self, key):
+        token = self.begin(key)
+        try:
+            yield
+        finally:
+            self.end(token)
+
+    def snapshot(self):
+        with self._lock:
+            now = perf_counter()
+            durations = self._durations.copy()
+            for key, start in self._running.values():
+                durations[key] += now - start
+            return self._counts.copy(), durations, now - self.started
+
+
+def _timed_call(timings, key, fn):
+    with timings.measure(key):
+        return fn()
+
+
+class _TimedMouse:
+    def __init__(self, mouse, timings):
+        self.mouse = mouse
+        self.timings = timings
+
+    def click(self, *args, **kwargs):
+        with self.timings.measure('mouse'):
+            if self.mouse is None:
+                import pyautogui
+                self.mouse = pyautogui
+            return self.mouse.click(*args, **kwargs)
 
 
 class GameplayController:
@@ -41,6 +114,8 @@ class GameplayController:
         except Exception as exc:
             QMessageBox.warning(w, 'Play next step', str(exc))
             return
+        self.timings = GameplayTimings()
+        executor.mouse = _TimedMouse(executor.mouse, self.timings)
         self._serial += 1
         self.active = True
         self._stage = None
@@ -86,7 +161,10 @@ class GameplayController:
 
     def _schedule(self, fn, delay=0):
         serial = self._serial
+        timings = self.timings
+        waiting = timings.begin('waiting')
         def run():
+            timings.end(waiting)
             if not self.active or serial != self._serial:
                 return
             if not self._current():
@@ -101,7 +179,8 @@ class GameplayController:
     def _capture(self):
         from . import main_window
         p = self.frame.capture
-        frame = main_window.capture_frame(p.backend, p.monitor, p.region, p.high_resolution)
+        with self.timings.measure('capture'):
+            frame = main_window.capture_frame(p.backend, p.monitor, p.region, p.high_resolution)
         frame.capture = p
         return frame
 
@@ -112,8 +191,10 @@ class GameplayController:
         self.observation = self._capture()
         self._stage = 'observation'
         self._outcome = None
+        timings = self.timings
         self.window.operations.start_worker(
-            lambda: self.window.pipeline.recognize_cells(self.observation.image, self.result, self.grid),
+            lambda: _timed_call(timings, 'verification_recognition',
+                                lambda: self.window.pipeline.recognize_cells(self.observation.image, self.result, self.grid)),
             lambda value: self._accept_worker(value), operation='gameplay verification')
 
     def _accept_worker(self, value):
@@ -156,7 +237,8 @@ class GameplayController:
         request = self.request
         if request is not self.executor.observation_request:
             raise ValueError('Obsolete observation')
-        state = self.verifier.verify(request, self.observation, value)
+        with self.timings.measure('verification'):
+            state = self.verifier.verify(request, self.observation, value)
         if request.phase == 'before':
             # Check again immediately before any possible click, then invalidate
             # even if the executor subsequently skips or rejects this target.
@@ -171,13 +253,15 @@ class GameplayController:
             self._schedule(self._capture_observation, 200 if request.phase == 'before' else 0)
 
     def _refresh(self):
-        frame = self._capture()
-        x, y = self.verifier.x, self.verifier.y
-        left, top, right, bottom = floor(x[0]), floor(y[0]), ceil(x[-1]), ceil(y[-1])
-        if (frame.size != self.frame.size or frame.mapping != self.frame.mapping
-                or not np.array_equal(frame.image[top:bottom, left:right],
-                                      self.verifier._image[top:bottom, left:right])):
-            raise ValueError('Board changed after the final verified observation')
+        with self.timings.measure('final_capture'):
+            frame = self._capture()
+        with self.timings.measure('verification'):
+            x, y = self.verifier.x, self.verifier.y
+            left, top, right, bottom = floor(x[0]), floor(y[0]), ceil(x[-1]), ceil(y[-1])
+            if (frame.size != self.frame.size or frame.mapping != self.frame.mapping
+                    or not np.array_equal(frame.image[top:bottom, left:right],
+                                          self.verifier._image[top:bottom, left:right])):
+                raise ValueError('Board changed after the final verified observation')
         w = self.window
         w.session.refresh_frame(frame, before_replace=w.overlay.hide)
         w.session.selection._pending_inspected_cell = self.selected_cell
@@ -190,12 +274,15 @@ class GameplayController:
         w.result_tree_controller.rebuild()
         w.refresh_selection()
         self._stage = 'recognition'
-        w.operations.start_worker(lambda: w.pipeline.recognize_cells(frame.image, self.result, self.grid),
+        timings = self.timings
+        w.operations.start_worker(lambda: _timed_call(timings, 'final_recognition',
+                                                       lambda: w.pipeline.recognize_cells(frame.image, self.result, self.grid)),
                                   self._accept_worker, operation='gameplay recognition')
 
     def _accept_recognition(self, value):
         w = self.window
-        board_from_recognition(value.board, self.solver_settings.total_mines)
+        with self.timings.measure('verification'):
+            board_from_recognition(value.board, self.solver_settings.total_mines)
         if not w.session.selection.publish_cell_result(self.identity, value):
             raise ValueError('Refreshed recognition is obsolete')
         self.cell_version = w.session.selection.cell_version(self.identity)
@@ -204,8 +291,9 @@ class GameplayController:
                                 w.session.selection.cell_version(self.identity), self.solver_settings)
         self._solver_request = request
         self._stage = 'analysis'
-        w.operations.start_worker(lambda: _analyze_request(request), self._accept_worker,
-                                  operation='gameplay analysis')
+        timings = self.timings
+        w.operations.start_worker(lambda: _timed_call(timings, 'final_analysis', lambda: _analyze_request(request)),
+                                  self._accept_worker, operation='gameplay analysis')
 
     def _accept_analysis(self, value):
         w = self.window
@@ -218,14 +306,23 @@ class GameplayController:
     def cancel(self):
         if self.active:
             self.executor.cancel()
-            self._finish('Gameplay cancelled')
+            self._finish('Gameplay cancelled', cancelled=True)
 
-    def _finish(self, error):
+    def _finish(self, error, *, cancelled=False):
         w = self.window
         if not self.active:
             return
         self.active = False
         self._serial += 1
+        counts, durations, total = self.timings.snapshot()
+        report = self.executor.report
+        outcome = 'completed' if error is None else ('cancelled' if cancelled or report.cancelled else f'failed: {error}')
+        summary = '; '.join(f'{label}: {counts[key]} / {durations[key] * 1000:.1f} ms'
+                            for key, label in _TIMING_LABELS)
+        w.log_event('info' if error is None else 'warning', 'gameplay',
+                    f'{outcome}; actions: {len(report.completed)} completed, {len(report.skipped)} skipped, '
+                    f'{len(self.executor.actions)} planned; {summary}; total: 1 / {total * 1000:.1f} ms; '
+                    'stage durations may overlap; screen capture includes final recapture')
         if error and self.window.session.frame is self.frame and self.window.session.selection.geometry_id() == self.identity:
             self._invalidate()
         w.capture_in_progress = False
