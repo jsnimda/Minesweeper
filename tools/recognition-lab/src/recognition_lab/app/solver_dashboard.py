@@ -21,11 +21,13 @@ class SolverDashboard(QWidget):
         ):
             value = QLabel('—')
             value.setWordWrap(True)
+            value.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             self.fields[key] = value
             summary.addRow(label, value)
         self.status = QLabel('No current solver analysis for the selected grid.')
         self.status.setWordWrap(True)
+        self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         layout.addWidget(self.status)
         layout.addLayout(summary)
         for key in ('analyze_board', 'play_next_step'):
