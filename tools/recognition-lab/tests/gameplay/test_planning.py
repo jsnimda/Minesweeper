@@ -69,3 +69,20 @@ def test_plan_rejects_unsupported_or_invalid_targets(target, state, valid):
     value = analysis(**{target: ((0, 0),)})
     with pytest.raises(ValueError, match='Unsupported or invalid gameplay target'):
         plan_step(value, b)
+
+
+def test_disabling_auto_flag_only_unflags_reveal_targets():
+    value = analysis(safe=((0, 0),), mines=((0, 1),))
+    b = board('flag', 'hidden', 'flag')
+    plan = plan_step(value, b, auto_flag=False)
+    assert plan.unflag == ((0, 0),) and plan.flag == () and plan.reveal == ((0, 0),)
+    enabled = plan_step(value, b, auto_flag=True)
+    assert enabled.unflag == ((0, 0), (0, 2)) and enabled.flag == ((0, 1),)
+
+
+def test_disabling_auto_flag_keeps_guess_and_necessary_unflag():
+    value = analysis(mines=((0, 1),), unresolved=((0, 0), (0, 2)),
+                     probabilities=(((0, 0), Fraction(1, 4)), ((0, 2), Fraction(1, 2))))
+    plan = plan_step(value, board('flag', 'hidden', 'flag'), auto_flag=False)
+    assert plan.unflag == ((0, 0),) and plan.flag == () and plan.reveal == ((0, 0),)
+    assert plan.guess_probability == Fraction(1, 4)

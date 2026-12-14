@@ -120,7 +120,8 @@ class GameplayController:
         if self.active:
             return
         errors, plan = gameplay_readiness(w.session, w.solver_controller, w.pipeline,
-                                          busy=w.operations.active or w.capture_in_progress)
+                                          busy=w.operations.active or w.capture_in_progress,
+                                          auto_flag=w.solver_dashboard.auto_flag.isChecked())
         try:
             primary = w.verified_primary_mapping()
             if errors:
@@ -174,6 +175,7 @@ class GameplayController:
         self._outcome = self._error = None
         self._invalidated = False
         self.executor = executor
+        self.auto_flag = w.solver_dashboard.auto_flag.isChecked()
         self._cursor_mouse = mouse
         self._cursor_position = cursor_position
         self.capture_delay = w.solver_dashboard.capture_delay.value()
@@ -211,7 +213,8 @@ class GameplayController:
                 and w.pipeline.film_surface_context_enabled == self.film_context
                 and w.settings() == self.recognition_settings
                 and w.solver_controller.revision == self.solver_revision
-                and w.solver_controller.settings() == self.solver_settings)
+                and w.solver_controller.settings() == self.solver_settings
+                and (self.executor is None or w.solver_dashboard.auto_flag.isChecked() == self.auto_flag))
 
     def _schedule(self, fn, delay=0):
         serial = self._serial

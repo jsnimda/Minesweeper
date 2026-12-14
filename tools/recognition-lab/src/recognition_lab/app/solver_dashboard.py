@@ -59,6 +59,8 @@ class SolverDashboard(QWidget):
         self.budget = QSpinBox(); self.budget.setRange(0, 1_000_000_000); self.budget.setValue(10_000)
         self.budget.setToolTip('Maximum search nodes for each component and solver stage.')
         form.addRow('Nodes per component', self.budget)
+        self.auto_flag = QCheckBox('Auto flag mines'); self.auto_flag.setChecked(True)
+        form.addRow(self.auto_flag)
         self.initial_delay = QSpinBox(); self.initial_delay.setRange(0, 10_000)
         self.initial_delay.setValue(250); self.initial_delay.setSuffix(' ms')
         form.addRow('Initial delay', self.initial_delay)

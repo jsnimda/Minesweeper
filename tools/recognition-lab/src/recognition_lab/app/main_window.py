@@ -395,6 +395,7 @@ class MainWindow(QMainWindow):
 
     def _build_solver_dock(self):
         self.solver_dashboard = SolverDashboard(self.actions, self.solver_controller)
+        self.solver_dashboard.auto_flag.toggled.connect(self.update_action_states)
         self.solver_mode = self.solver_dashboard.mode
         self.solver_manual_mines = self.solver_dashboard.manual_mines
         self.solver_mines = self.solver_dashboard.mines
@@ -688,7 +689,8 @@ class MainWindow(QMainWindow):
         self.actions['select_cells'].setEnabled(idle and selection.cell_result is not None)
         self.actions['clear_refresh_cells'].setEnabled(idle and bool(selection.refresh_cells))
         self.update_command_tips(prerequisites)
-        errors, plan = gameplay_readiness(self.session, self.solver_controller, self.pipeline, busy=not idle)
+        errors, plan = gameplay_readiness(self.session, self.solver_controller, self.pipeline, busy=not idle,
+                                          auto_flag=self.solver_dashboard.auto_flag.isChecked())
         if not errors:
             try:
                 self.verified_primary_mapping()

@@ -638,3 +638,64 @@ def test_macos_activation_can_be_cancelled_while_waiting(app, game, monkeypatch)
     game.window.gameplay_controller.cancel()
     pending.pop(0)[1]()
     assert not game.mouse.clicks and not game.capture and not game.window.gameplay_controller.active
+
+
+def test_auto_flag_toggle_updates_preview_and_executed_batch(app, game):
+    from dataclasses import replace
+    from recognition_lab.gameplay_execution import Action
+    window = game.window
+    selection = window.session.selection
+    game.states[0][1] = 'flag'
+    game.states[1][1] = 'flag'
+    game.initial.board.visible_predictions = board(game.states).visible_predictions
+    result = window.solver_controller.current_result
+    analysis = replace(result.analysis, safe=((0, 1),), mines=((0, 2),))
+    window.solver_controller._results[selection.geometry_id()] = replace(result, analysis=analysis)
+    window.refresh_selection()
+    checkbox = window.solver_dashboard.auto_flag
+    fields = window.solver_dashboard.fields
+    assert checkbox.isChecked()
+    assert fields['next_step'].text() == '2 unflag · 1 flag · 1 reveal'
+    revision, retained = window.solver_controller.revision, window.solver_controller.current_result
+    checkbox.setChecked(False)
+    assert fields['next_step'].text() == '1 unflag · 0 flag · 1 reveal'
+    assert '1 unflag, 0 flag, 1 reveal' in window.actions['play_next_step'].toolTip()
+    assert window.solver_controller.current_result is retained and window.solver_controller.revision == revision
+    def click(**kwargs):
+        game.mouse.clicks.append(kwargs)
+        if kwargs['button'] == 'right':
+            game.states[0][1] = 'hidden'
+        else:
+            game.states[0][1] = 'revealed_empty'
+    game.mouse.click = click
+    window.gameplay_controller.start()
+    assert window.gameplay_controller.executor.actions == (Action('unflag', (0, 1)), Action('reveal', (0, 1)))
+    drain(app, window)
+    assert [click['button'] for click in game.mouse.clicks] == ['right', 'left']
+    assert len(game.capture) == 1 and not game.warnings
+
+
+def test_auto_flag_toggle_updates_readiness_for_mines_only(game):
+    from dataclasses import replace
+    window = game.window
+    selection = window.session.selection
+    result = window.solver_controller.current_result
+    analysis = replace(result.analysis, safe=(), mines=((0, 1),), unresolved=())
+    window.solver_controller._results[selection.geometry_id()] = replace(result, analysis=analysis)
+    window.refresh_selection()
+    assert window.actions['play_next_step'].isEnabled()
+    window.solver_dashboard.auto_flag.setChecked(False)
+    assert not window.actions['play_next_step'].isEnabled()
+    assert 'executable actions' in window.actions['play_next_step'].toolTip()
+    assert 'executable actions' in window.solver_dashboard.fields['readiness'].text()
+    assert window.solver_controller.current_result is not None
+
+
+def test_auto_flag_change_during_pending_batch_invalidates_plan(game, monkeypatch):
+    pending = []
+    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, callback: pending.append(callback))
+    game.window.gameplay_controller.start()
+    game.window.solver_dashboard.auto_flag.setChecked(False)
+    pending.pop(0)()
+    assert not game.mouse.clicks and not game.capture and game.warnings
+    assert 'obsolete' in game.warnings[-1][2]

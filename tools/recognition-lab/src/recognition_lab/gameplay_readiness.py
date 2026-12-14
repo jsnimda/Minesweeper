@@ -5,7 +5,7 @@ from .gameplay import plan_step
 from .inspection.cell_inspection import recognition_is_carried
 
 
-def gameplay_readiness(session, solver, pipeline, *, busy=False):
+def gameplay_readiness(session, solver, pipeline, *, busy=False, auto_flag=True):
     errors = []
     if busy:
         errors.append('the current operation or capture to finish')
@@ -33,7 +33,7 @@ def gameplay_readiness(session, solver, pipeline, *, busy=False):
             errors.append('complete, noncontradictory analysis')
         else:
             try:
-                plan = plan_step(analysis, recognition.board)
+                plan = plan_step(analysis, recognition.board, auto_flag=auto_flag)
             except ValueError as exc:
                 errors.append(str(exc))
             if plan is not None and not (plan.unflag or plan.flag or plan.reveal):

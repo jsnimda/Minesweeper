@@ -37,15 +37,16 @@ class GameplayPlan:
     guess_probability: object = None
 
 
-def plan_step(analysis, board):
+def plan_step(analysis, board, *, auto_flag=True):
     mines = set(analysis.mines)
-    for cell in mines | set(analysis.safe):
+    for cell in (mines if auto_flag else set()) | set(analysis.safe):
         if visible_state(board, cell) not in ('hidden', 'flag'):
             raise ValueError(f'Unsupported or invalid gameplay target at {cell}')
     flags = {(r, c) for r in range(board.rows) for c in range(board.columns)
              if visible_state(board, (r, c)) == 'flag'}
     guess = select_guess(analysis, board)
-    return GameplayPlan(tuple(sorted(flags - mines)), tuple(sorted(mines - flags)),
-                        tuple(sorted(set(analysis.safe))) if analysis.safe else
-                        ((guess[1],) if guess is not None else ()),
+    reveal = tuple(sorted(set(analysis.safe))) if analysis.safe else ((guess[1],) if guess is not None else ())
+    unflag = flags - mines if auto_flag else flags & set(reveal)
+    flag = mines - flags if auto_flag else set()
+    return GameplayPlan(tuple(sorted(unflag)), tuple(sorted(flag)), reveal,
                         guess[0] if guess is not None else None)

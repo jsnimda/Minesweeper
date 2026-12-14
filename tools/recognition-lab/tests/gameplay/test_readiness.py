@@ -47,3 +47,14 @@ def test_rejects_stale_predictions_incomplete_and_missing_capture():
     solver.current_result.analysis.status = AnalysisStatus.BUDGET_EXHAUSTED
     errors, plan = gameplay_readiness(session, solver, pipeline, busy=True)
     assert len(errors) == 4 and plan is None
+
+
+def test_readiness_uses_auto_flag_preference():
+    session, solver, pipeline = context()
+    analysis = solver.current_result.analysis
+    analysis.safe = ()
+    analysis.mines = ((0, 0),)
+    errors, plan = gameplay_readiness(session, solver, pipeline, auto_flag=True)
+    assert not errors and plan.flag == ((0, 0),)
+    errors, plan = gameplay_readiness(session, solver, pipeline, auto_flag=False)
+    assert 'executable actions' in errors and not plan.flag and not plan.unflag and not plan.reveal
