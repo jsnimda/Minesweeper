@@ -242,13 +242,14 @@ def test_run_all_action_enabled_without_cell_model():
         update_command_tips=lambda *args: None,
         update_settings_status=lambda *args: None, overlay=SimpleNamespace(isVisible=lambda: False),
         file_list=Widget(), zoom_out=Widget(), zoom_in=Widget(), zoom_selector=Widget(),
-        sampling_action=Widget(), toolbar_pixel_grid=Widget(), configuration_dialog=Widget(), workspace_controller=SimpleNamespace(focus_active=False))
+        sampling_action=Widget(), toolbar_pixel_grid=Widget(), configuration_dialog=Widget(),
+        solver_dashboard=SimpleNamespace(update_summary=lambda *args: None), workspace_controller=SimpleNamespace(focus_active=False))
     window.configuration_controller = SimpleNamespace(configured_path=lambda key: None, update_profile_actions=lambda: None)
     window.model_controls = SimpleNamespace(film_surface_context=Widget())
     from recognition_lab.models.lifecycle_controller import ModelLifecycleController
     window.lifecycle_controller = SimpleNamespace(update_action_availability=lambda idle: ModelLifecycleController.update_action_availability(SimpleNamespace(actions=actions, pipeline=pipeline, configuration_controller=window.configuration_controller), idle))
     window.recognition_controller = recognition_controller(window.session, pipeline, window.operations)
-    window.solver_controller = SimpleNamespace(prerequisites=lambda: ['current cell recognition'], current_result=None)
+    window.solver_controller = SimpleNamespace(prerequisites=lambda: ['current cell recognition'], current_result=None, status='No analysis')
     MainWindow.update_action_states(window)
     assert actions['all'].enabled and not actions['cells'].enabled
     assert not actions['dense'].enabled

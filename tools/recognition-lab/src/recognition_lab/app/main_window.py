@@ -51,6 +51,7 @@ from .gameplay_controller import GameplayController
 from .operations import OperationController
 from .preferences_controller import PreferencesController
 from .workspace_controller import WorkspaceController
+from .solver_dashboard import SolverDashboard
 
 
 class MainWindow(QMainWindow):
@@ -393,35 +394,12 @@ class MainWindow(QMainWindow):
         self.configuration_dialog.activateWindow()
 
     def _build_solver_dock(self):
-        panel = QWidget(); form = QFormLayout(panel)
-        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        self.solver_mode = QComboBox()
-        for label, value in [('Deduction', 'deduction'), ('Probability', 'probability'), ('Auto', 'auto')]:
-            self.solver_mode.addItem(label, value)
-        self.solver_mode.setCurrentIndex(self.solver_mode.findData('auto'))
-        form.addRow('Mode', self.solver_mode)
-        self.solver_manual_mines = QCheckBox('Manual total mine count')
-        self.solver_mines = QSpinBox(); self.solver_mines.setRange(0, 1_000_000)
-        self.solver_mines.setEnabled(False)
-        form.addRow(self.solver_manual_mines); form.addRow('Total mines', self.solver_mines)
-        self.solver_budget = QSpinBox(); self.solver_budget.setRange(0, 1_000_000_000)
-        self.solver_budget.setValue(10_000)
-        self.solver_budget.setToolTip('Maximum search nodes for each component and solver stage.')
-        form.addRow('Nodes per component', self.solver_budget)
-        button = QToolButton(); button.setDefaultAction(self.actions['analyze_board'])
-        form.addRow(button)
-        play_button = QToolButton(); play_button.setDefaultAction(self.actions['play_next_step'])
-        form.addRow(play_button)
-        self.solver_status = QLabel('No current solver analysis for the selected grid.')
-        self.solver_status.setWordWrap(True)
-        self.solver_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        form.addRow('Analysis', self.solver_status)
-        self.solver_manual_mines.toggled.connect(self.solver_mines.setEnabled)
-        self.solver_manual_mines.toggled.connect(self.solver_controller.settings_changed)
-        self.solver_mines.valueChanged.connect(self.solver_controller.settings_changed)
-        self.solver_mode.currentIndexChanged.connect(self.solver_controller.settings_changed)
-        self.solver_budget.valueChanged.connect(self.solver_controller.settings_changed)
-        self.solver_dock = self.make_dock('Solver', self.scroll_panel(panel), Qt.DockWidgetArea.RightDockWidgetArea)
+        self.solver_dashboard = SolverDashboard(self.actions, self.solver_controller)
+        self.solver_mode = self.solver_dashboard.mode
+        self.solver_manual_mines = self.solver_dashboard.manual_mines
+        self.solver_mines = self.solver_dashboard.mines
+        self.solver_budget = self.solver_dashboard.budget
+        self.solver_dock = self.make_dock('Solver', self.scroll_panel(self.solver_dashboard), Qt.DockWidgetArea.RightDockWidgetArea)
 
     def solver_settings(self):
         return SolverSettings(self.solver_mode.currentData(),
@@ -718,6 +696,8 @@ class MainWindow(QMainWindow):
                 self.verified_primary_mapping()
             except Exception as exc:
                 errors.append(str(exc))
+        self.solver_dashboard.update_summary(self.session.selection.grid(), self.solver_controller.current_result,
+                                             self.solver_controller.status, errors, plan)
         self.actions['play_next_step'].setEnabled(not errors)
         self.actions['play_next_step'].setToolTip(plan_description(plan) +
                                                    ('. Requires: ' + ', '.join(errors) if errors else ''))
@@ -1120,7 +1100,6 @@ class MainWindow(QMainWindow):
         self.diagnostics_panel.set_context(selection.snapshot, selection.selected)
         self.inspector_controller.refresh()
         self.model_controls.cell_status.setText(selection.cell_status)
-        self.solver_status.setText(self.solver_controller.status)
         frame, result = self.session.frame, self.session.result
         model_ids = (*self.pipeline.model_ids(), self.pipeline.numeric_id)
         cells = tuple(value for _, value in selection.cell_results())
