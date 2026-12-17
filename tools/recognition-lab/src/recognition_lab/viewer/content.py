@@ -2,6 +2,7 @@
 from PIL import Image
 import numpy as np
 
+from ..capture.frame import valid_frame_mapping
 from ..inspection.cell_inspection import hit_recognition
 from ..inspection.dense_inspection import (CHANNEL_MODES, OVERVIEW_MODE, PHASE_LEGEND, PREDICTION_MODES,
                                            PROBABILITY_LEGEND, channel_image, overview_size, prediction_overview)
@@ -26,12 +27,18 @@ class ViewerContent:
         self._view_key = None
         self.kind = None
 
+    def clear_cursor_status(self):
+        self.cursor_status.setText('Cursor: —')
+        self.cursor_status.setToolTip('')
+
     def reset_navigation(self):
+        self.clear_cursor_status()
         self._view_states.clear()
         self._view_key = None
         self.kind = None
 
     def _set_image(self, kind, key, image):
+        self.clear_cursor_status()
         canvas = self.canvas
         if isinstance(image, np.ndarray):
             image = Image.fromarray(image)
@@ -171,8 +178,13 @@ class ViewerContent:
             self.cursor_status.setText(text)
             self.cursor_status.setToolTip('Model-input coordinates; screenshot mapping uses this observation’s transform.')
             return
-        text = f'Cursor: {inspection.x:.3f}, {inspection.y:.3f} | {detail}'
+        text = f'Image pixels: {inspection.x:.3f}, {inspection.y:.3f} | {detail}'
         if self.kind == 'source':
+            frame = self.session.frame
+            if (valid_frame_mapping(frame) and inspection.pixel is not None
+                    and 0 <= inspection.x < frame.size[0] and 0 <= inspection.y < frame.size[1]):
+                dx, dy = frame.mapping.to_desktop(inspection.x, inspection.y)
+                text += f' | Desktop logical: {dx:.3f}, {dy:.3f}'
             text = self._cell_cursor(text, 'Source image', inspection)
         self.cursor_status.setText(text)
         self.cursor_status.setToolTip(text + f' | Exact viewer coordinate: ({inspection.x!r}, {inspection.y!r})')

@@ -9,6 +9,7 @@ from ..recognition.pipeline import Pipeline
 from ..recognition.session import RecognitionSession
 from .cell_inspector import CellInspector
 from .inspector import inspector_sections, property_report
+from .image_inspector import ImageInspector
 from .numeric_inspection import NumericPreviews, numeric_section, numeric_status_section
 from .solver_inspection import solver_cell_details
 
@@ -72,8 +73,11 @@ class InspectorController:
         add_page(self.numeric_diagnostics, 'Numeric CTC')
         self.cell_inspector = CellInspector()
         add_page(self.cell_inspector, 'Cell Inspector')
+        self.image_inspector = ImageInspector(session)
+        add_page(self.image_inspector, 'Image Inspector')
 
     def refresh(self):
+        self.image_inspector.refresh()
         self.refresh_properties()
         selection = self.session.selection
         self.cell_inspector.set_selection(selection.cell_result, selection.selected_cell)

@@ -7,7 +7,7 @@ from PySide6.QtTest import QTest
 from minesweeper.solver.analysis import AnalysisMethod, AnalysisStatus, BoardAnalysis, Consistency
 
 from recognition_lab.app import main_window as ui
-from recognition_lab.capture.frame import CaptureProvenance, Frame
+from recognition_lab.capture.frame import CaptureProvenance, Frame, FrameMetadata
 from recognition_lab.gameplay_execution import VerifiedPrimaryMapping
 from recognition_lab.recognition.results import DesktopMapping
 from recognition_lab.solver_controller import SolverRequest, SolverResult
@@ -60,7 +60,7 @@ def game(app, window, monkeypatch):
     calls = []
     def capture(*args):
         calls.append(args)
-        return Frame(pixels.copy(), mapping, 'mock', provenance)
+        return Frame(pixels.copy(), mapping, 'mock', provenance, FrameMetadata('full-screen capture', capture_duration_ms=42.0))
     def recognize(image, result, grid):
         return recognition(image, result, grid, board(states))
     class Mouse:
@@ -105,6 +105,11 @@ def test_complete_gameplay_refreshes_and_analyzes_once(app, game):
     window.actions['play_next_step'].trigger()
     drain(app, window)
     assert len(game.mouse.clicks) == 1 and len(game.capture) == 1
+    inspector = window.inspector_controller.image_inspector
+    inspector.copy_report()
+    from PySide6.QtWidgets import QApplication
+    assert 'Duration (ms): 42.0' in QApplication.clipboard().text()
+    assert window.session.frame.metadata.capture_duration_ms == 42.0
     assert all(call == ('MSS', window.session.frame.capture.monitor, None, True)
                for call in game.capture)
     assert window.session.result.carried_geometry and window.session.result is not game.result

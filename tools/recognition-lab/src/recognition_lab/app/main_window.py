@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QToolButton, QTreeWidget, QVBoxLayout, QWidget,
 )
 
-from ..capture.frame import CaptureProvenance, Frame
+from ..capture.frame import CaptureProvenance, Frame, FrameMetadata
 from ..capture.coordinate_verification import DisplayConfiguration, ScreenInfo, validate_primary_mapping
 from ..capture.screen import capture_frame, monitors
 from ..capture.region_selection import screen_for_monitor, select_region
@@ -458,7 +458,7 @@ class MainWindow(QMainWindow):
             self.session, self.canvas, self.content_mode, self.content_label, self.legend_label,
             self.image_status, self.cursor_status)
         self.canvas.cursor_changed.connect(self.viewer_content.update_cursor_status)
-        self.canvas.cursor_left.connect(lambda: self.cursor_status.setText('Cursor: —'))
+        self.canvas.cursor_left.connect(self.viewer_content.clear_cursor_status)
         self.model_controls.device.currentTextChanged.connect(lambda value: self.device_status.setText(f'Device setting: {value}'))
         self.statusBar().showMessage('Ready')
 
@@ -860,7 +860,7 @@ class MainWindow(QMainWindow):
         self.refresh_derived_results()
         self.workspace.setCurrentWidget(self.viewer_container)
         self.canvas.fit()
-        self.cursor_status.setText('Cursor: —')
+        self.viewer_content.clear_cursor_status()
         self.update_empty_states()
         self.update_action_states()
 
@@ -869,7 +869,7 @@ class MainWindow(QMainWindow):
         if path: self.load_image(path)
     def load_image(self, path):
         try:
-            with Image.open(path) as image: self.set_frame(Frame(np.array(image.convert('RGB'), dtype=np.uint8), None, f'File: {path}\nDesktop mapping unavailable'))
+            with Image.open(path) as image: self.set_frame(Frame(np.array(image.convert('RGB'), dtype=np.uint8), None, f'File: {path}\nDesktop mapping unavailable', metadata=FrameMetadata('image file', file_path=str(path))))
         except Exception as exc:
             self.log_event('error', 'image loading', f'{path}: {type(exc).__name__}: {exc}')
             QMessageBox.warning(self, 'Image error', str(exc))

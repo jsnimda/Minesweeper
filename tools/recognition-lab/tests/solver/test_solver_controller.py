@@ -243,7 +243,8 @@ def test_inspector_refresh_tracks_cells_grids_and_invalidation(setup):
     inspector = SimpleNamespace(set_selection=lambda recognition, cell: None,
                                 set_solver_details=lambda detail: recorded.append(detail))
     controller = SimpleNamespace(refresh_properties=lambda: None, session=setup.session,
-                                 solver_controller=setup.controller, cell_inspector=inspector)
+                                 solver_controller=setup.controller, cell_inspector=inspector,
+                                 image_inspector=SimpleNamespace(refresh=lambda: None))
     state = setup.selection
     a, b = (state.snapshot.geometry_id(i) for i in range(2))
     setup.values[0].board.visible_predictions[0, 0] = VISIBLE_CLASSES.index('revealed_empty')

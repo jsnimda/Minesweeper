@@ -4,7 +4,7 @@ from time import perf_counter
 import numpy as np
 from PySide6.QtGui import QGuiApplication, QImage
 from ..recognition.results import DesktopMapping, validate_region
-from .frame import Frame
+from .frame import CaptureProvenance, Frame, FrameMetadata
 
 
 def _qt_rgb(qimage):
@@ -48,6 +48,8 @@ def capture_frame(backend, monitor, region=None, high_resolution=True):
         image = _qt_rgb(qimage)
         mapping = DesktopMapping(geo.x()+x, geo.y()+y, w, h, image.shape[1], image.shape[0])
         identity = screen.name()
+        monitor_name = identity
+        bounds = (geo.x(), geo.y(), geo.width(), geo.height())
         dpr = screen.devicePixelRatio()
     else:
         x, y, w, h = validate_region(region, monitor['width'], monitor['height'])
@@ -63,10 +65,17 @@ def capture_frame(backend, monitor, region=None, high_resolution=True):
         matches = [s for s in QGuiApplication.screens() if (s.geometry().x(), s.geometry().y(), s.geometry().width(), s.geometry().height()) == (monitor['left'], monitor['top'], monitor['width'], monitor['height'])]
         mapping = DesktopMapping(rect['left'], rect['top'], w, h, image.shape[1], image.shape[0]) if len(matches) == 1 else None
         identity = str(monitor)
+        bounds = (monitor['left'], monitor['top'], monitor['width'], monitor['height'])
+        monitor_name = matches[0].name() if len(matches) == 1 else None
         dpr = matches[0].devicePixelRatio() if len(matches) == 1 else None
     if w <= 0 or h <= 0:
         raise ValueError('Capture region must be nonempty')
     duration = (perf_counter()-t)*1000
     origin = (mapping.origin_x, mapping.origin_y) if mapping else 'unknown'
     return Frame(image, mapping,
-                 f'{backend} | {identity}\nDesktop origin: {origin}; region offset: {x}, {y}; logical size: {w}×{h}\nPixels: {image.shape[1]}×{image.shape[0]}; DPR: {dpr}; scale: {image.shape[1]/w:.3f} × {image.shape[0]/h:.3f}\nCapture: {duration:.1f} ms; desktop mapping: {"available" if mapping else "unavailable (monitor mismatch)"}')
+                 f'{backend} | {identity}\nDesktop origin: {origin}; region offset: {x}, {y}; logical size: {w}×{h}\nPixels: {image.shape[1]}×{image.shape[0]}; DPR: {dpr}; scale: {image.shape[1]/w:.3f} × {image.shape[0]/h:.3f}\nCapture: {duration:.1f} ms; desktop mapping: {"available" if mapping else "unavailable (monitor mismatch)"}',
+                 CaptureProvenance(backend, dict(monitor) if isinstance(monitor, dict) else monitor,
+                                   tuple(region) if region is not None else None, high_resolution),
+                 FrameMetadata('region capture' if region is not None else 'full-screen capture',
+                               capture_duration_ms=duration, monitor_name=monitor_name,
+                               monitor_bounds=bounds, display_dpr=dpr))
