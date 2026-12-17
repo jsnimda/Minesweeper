@@ -19,6 +19,7 @@ real_single_shot = ui.QTimer.singleShot
 @pytest.fixture
 def window(app, isolate_window_project_root, monkeypatch):
     window = ui.MainWindow()
+    window.backend.setCurrentText('Qt')
     window.hide_panel.setChecked(False)
     window.set_frame(Frame(np.array(Image.new('RGB', (32, 20))), None, 'old'))
     window.pipeline.yolo, window.pipeline.yolo_id = object(), 1
@@ -162,7 +163,7 @@ def test_failed_capture_preserves_state(window, monkeypatch, failure):
 def test_region_continue_uses_existing_region_capture(window, monkeypatch):
     initialized(window)
     seen = []
-    monkeypatch.setattr(ui.QInputDialog, 'getText', lambda *args: ('2,3,32,20', True))
+    monkeypatch.setattr(ui, 'select_region', lambda *args: (2, 3, 32, 20))
     monkeypatch.setattr(ui, 'capture_frame', lambda *args: (seen.append(args) or Frame(np.array(Image.new('RGB', (32, 20))), None, 'region')))
     window.actions['capture_region_continue'].trigger()
     assert seen[0][2] == (2, 3, 32, 20)
@@ -218,3 +219,149 @@ def test_configuration_hidden_during_hidden_window_capture(app, window, monkeypa
     assert observed == [(False, False)]
     assert window.isVisible() and window.configuration_dialog.isVisible()
     assert window.actions['configuration'].isEnabled()
+
+
+def test_region_cancel_preserves_results(window, monkeypatch):
+    initialized(window)
+    before = (window.session.frame, window.session.generation, window.session.selection.snapshot,
+              window.session.selection.cell_result)
+    monkeypatch.setattr(ui, 'select_region', lambda *args: None)
+    monkeypatch.setattr(ui, 'capture_frame', lambda *args: pytest.fail('capture after cancellation'))
+    window.capture(True, continuation=True)
+    assert (window.session.frame, window.session.generation, window.session.selection.snapshot,
+            window.session.selection.cell_result) == before
+
+
+def test_region_capture_records_provenance_and_mapping(window, monkeypatch):
+    from recognition_lab.recognition.results import DesktopMapping
+    mapping = DesktopMapping(-98, 53, 32, 20, 64, 40)
+    frame = Frame(np.zeros((40, 64, 3), dtype=np.uint8), mapping, 'retina')
+    monitor = window.monitor.currentData()
+    monkeypatch.setattr(ui, 'select_region', lambda *args: (2, 3, 32, 20))
+    monkeypatch.setattr(ui, 'capture_frame', lambda *args: frame)
+    window.capture(True)
+    assert window.session.frame is frame
+    assert frame.capture.region == (2, 3, 32, 20)
+    assert frame.capture.monitor == monitor
+    assert frame.mapping.to_desktop(64, 40) == (-66, 73)
+
+
+@pytest.mark.parametrize('hide_lab', [False, True])
+@pytest.mark.parametrize('outcome', ['cancel', 'failure'])
+def test_selection_cleanup_restores_visibility_and_results(app, window, monkeypatch, hide_lab, outcome):
+    initialized(window)
+    window.show()
+    window.configuration_dialog.show()
+    dock = window.explorer_dock
+    dock.setFloating(True)
+    dock.show()
+    window.overlay.show()
+    window.hide_panel.setChecked(hide_lab)
+    before = (window.session.frame, window.session.generation, window.session.selection.snapshot,
+              window.session.selection.cell_result)
+    warnings = []
+    monkeypatch.setattr(ui.QMessageBox, 'warning', lambda *args: warnings.append(args))
+    monkeypatch.setattr(ui, 'capture_frame', lambda *args: pytest.fail('capture after selection failure'))
+
+    def select(*args):
+        assert window.capture_in_progress
+        assert not window.actions['capture_screen'].isEnabled()
+        assert not window.overlay.isVisible()
+        assert window.isVisible() is not hide_lab
+        assert window.configuration_dialog.isVisible() is not hide_lab
+        assert dock.isVisible() is not hide_lab
+        if outcome == 'failure':
+            raise ValueError('selection failed')
+        return None
+
+    monkeypatch.setattr(ui, 'select_region', select)
+    window.capture(True, continuation=True)
+    assert not window.capture_in_progress
+    assert window.actions['capture_screen'].isEnabled()
+    assert window.actions['capture_region_continue'].isEnabled()
+    assert window.isVisible() and window.configuration_dialog.isVisible() and dock.isVisible()
+    assert window.overlay.isVisible()
+    assert bool(warnings) == (outcome == 'failure')
+    assert (window.session.frame, window.session.generation, window.session.selection.snapshot,
+            window.session.selection.cell_result) == before
+    window.overlay.hide()
+
+
+@pytest.mark.parametrize('change', ['identity', 'geometry', 'ambiguous'])
+def test_region_capture_rejects_monitor_change_during_delay(window, monkeypatch, change):
+    from PySide6.QtCore import QRect
+
+    initialized(window)
+    before = (window.session.frame, window.session.generation, window.session.selection.snapshot,
+              window.session.selection.cell_result)
+    first = SimpleNamespace(geometry=lambda: QRect(0, 0, 100, 100))
+    replacement = SimpleNamespace(geometry=lambda: QRect(0, 0, 100, 100))
+    current = [first]
+    def screen(*args):
+        if current[0] is None:
+            raise ValueError('ambiguous monitor')
+        return current[0]
+    pending, warnings = [], []
+    monkeypatch.setattr(ui, 'screen_for_monitor', screen)
+    monkeypatch.setattr(ui, 'select_region', lambda *args: (2, 3, 32, 20))
+    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, callback: pending.append(callback))
+    monkeypatch.setattr(ui.QMessageBox, 'warning', lambda *args: warnings.append(args))
+    monkeypatch.setattr(ui, 'capture_frame', lambda *args: pytest.fail('capture after monitor change'))
+    window.capture(True, continuation=True)
+    assert window.capture_in_progress
+    if change == 'identity':
+        current[0] = replacement
+    elif change == 'geometry':
+        first.geometry = lambda: QRect(0, 0, 101, 100)
+    else:
+        current[0] = None
+    pending.pop()()
+    assert warnings and not window.capture_in_progress
+    assert (window.session.frame, window.session.generation, window.session.selection.snapshot,
+            window.session.selection.cell_result) == before
+
+
+def test_region_selection_and_capture_keep_windows_hidden(window, monkeypatch):
+    window.show()
+    window.configuration_dialog.show()
+    window.overlay.show()
+    window.hide_panel.setChecked(True)
+    pending = []
+    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, callback: pending.append(callback))
+    def select(*args):
+        assert window.capture_in_progress
+        assert not window.isVisible() and not window.configuration_dialog.isVisible()
+        assert not window.overlay.isVisible()
+        return (2, 3, 32, 20)
+    def capture(*args):
+        assert window.capture_in_progress
+        assert not window.isVisible() and not window.configuration_dialog.isVisible()
+        assert not window.overlay.isVisible()
+        return Frame(np.zeros((20, 32, 3), dtype=np.uint8), None, 'new')
+    monkeypatch.setattr(ui, 'select_region', select)
+    monkeypatch.setattr(ui, 'capture_frame', capture)
+    window.capture(True)
+    assert window.capture_in_progress and not window.isVisible()
+    pending.pop()()
+    assert not window.capture_in_progress
+    assert window.isVisible() and window.configuration_dialog.isVisible()
+    assert window.session.frame.diagnostics == 'new'
+
+
+@pytest.mark.parametrize('count', [0, 2])
+def test_region_capture_rejects_missing_or_ambiguous_backend_monitor(window, monkeypatch, count):
+    monitor = dict(left=0, top=0, width=100, height=100)
+    screen = window.monitor.currentData()
+    pending, warnings = [], []
+    monkeypatch.setattr(window.backend, 'currentText', lambda: 'MSS')
+    monkeypatch.setattr(window.monitor, 'currentData', lambda: monitor)
+    monkeypatch.setattr(ui, 'screen_for_monitor', lambda *args: screen)
+    monkeypatch.setattr(ui, 'select_region', lambda *args: (2, 3, 32, 20))
+    monkeypatch.setattr(ui, 'monitors', lambda backend: [('monitor', dict(monitor))] * count)
+    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, callback: pending.append(callback))
+    monkeypatch.setattr(ui.QMessageBox, 'warning', lambda *args: warnings.append(args))
+    monkeypatch.setattr(ui, 'capture_frame', lambda *args: pytest.fail('capture with stale backend monitor'))
+    before = window.session.frame
+    window.capture(True)
+    pending.pop()()
+    assert warnings and not window.capture_in_progress and window.session.frame is before

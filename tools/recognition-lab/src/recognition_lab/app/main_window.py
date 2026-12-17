@@ -6,7 +6,7 @@ from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QTimer, Slot
 from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDockWidget, QDoubleSpinBox, QFileDialog, QFormLayout,
-    QHBoxLayout, QHeaderView, QInputDialog, QLabel, QListWidget, QMainWindow, QMenu, QMessageBox,
+    QHBoxLayout, QHeaderView, QLabel, QListWidget, QMainWindow, QMenu, QMessageBox,
     QPushButton, QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QTabWidget, QToolBar,
     QToolButton, QTreeWidget, QVBoxLayout, QWidget,
 )
@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 from ..capture.frame import CaptureProvenance, Frame
 from ..capture.coordinate_verification import DisplayConfiguration, ScreenInfo, validate_primary_mapping
 from ..capture.screen import capture_frame, monitors
+from ..capture.region_selection import screen_for_monitor, select_region
 from ..diagnostics.panel import DiagnosticsPanel
 from ..diagnostics.performance_panel import PerformancePanel
 from ..diagnostics.session_log import SessionLog
@@ -170,7 +171,7 @@ class MainWindow(QMainWindow):
         for key, title, fn in [
             ('open_image', 'Open image…', self.open_image),
             ('open_folder', 'Open folder…', self.open_folder),
-            ('capture_screen', 'Capture new screen', lambda: self.capture(False)),
+            ('capture_screen', 'Capture screen', lambda: self.capture(False)),
             ('capture_continue', 'Capture screen and continue', lambda: self.capture(False, continuation=True)),
             ('capture_region', 'Capture new region…', lambda: self.capture(True)),
             ('capture_region_continue', 'Capture region and continue…', lambda: self.capture(True, continuation=True)),
@@ -438,7 +439,7 @@ class MainWindow(QMainWindow):
         self.bar = QToolBar('Main', self); self.bar.setObjectName('mainToolbar'); self.addToolBar(self.bar)
         self.bar.setIconSize(QSize(18, 18))
         for key, label in [('open_image', 'Open image'), ('open_folder', 'Open folder'),
-                           ('capture_screen', 'Capture new'), ('capture_continue', 'Capture and continue'), ('capture_region', 'Capture region'),
+                           ('capture_screen', 'Capture screen'), ('capture_continue', 'Capture and continue'), ('capture_region', 'Capture region'),
                            ('yolo', 'Detect'), ('geometry', 'Geometry'), ('all', 'Run all'),
                            ('fit', 'Fit'), ('actual', 'Actual size'), ('focus', 'Focus'),
                            ('configuration', 'Configuration'), ('preferences', 'Preferences')]:
@@ -909,46 +910,69 @@ class MainWindow(QMainWindow):
                         and self.session.can_continue_frame() and not self.operations.active)
         monitor = self.monitor.currentData()
         if monitor is None: QMessageBox.warning(self, 'Capture', 'No monitor selected'); return
-        rect = None
-        if region:
-            text, ok = QInputDialog.getText(self, 'Capture region', 'Monitor-local x,y,width,height (logical coordinates)')
-            if not ok: return
-            try:
-                rect = tuple(int(x.strip()) for x in text.split(','))
-                if len(rect) != 4 or min(rect) < 0 or min(rect[2:]) <= 0: raise ValueError()
-                mw = monitor.geometry().width() if self.backend.currentText() == 'Qt' else monitor['width']
-                mh = monitor.geometry().height() if self.backend.currentText() == 'Qt' else monitor['height']
-                if rect[0]+rect[2] > mw or rect[1]+rect[3] > mh: raise ValueError()
-            except ValueError: QMessageBox.warning(self,'Capture','Enter a rectangle contained within the monitor'); return
+        backend = self.backend.currentText(); highres = self.highres.isChecked()
+        if isinstance(monitor, dict):
+            monitor = dict(monitor)
         self.capture_in_progress = True
         self.update_action_states()
-        overlay_visible = self.overlay.isVisible(); panel_visible = self.isVisible()
-        configuration_visible = self.configuration_dialog.isVisible()
+        overlay_visible = self.overlay.isVisible()
         hide_panel = self.hide_panel.isChecked()
+        visible_windows = ([self] if self.isVisible() else [])
+        visible_windows += [widget for widget in self.findChildren(QWidget)
+                            if widget.isWindow() and widget.isVisible()]
         self.overlay.hide()
         if hide_panel:
-            self.configuration_dialog.hide()
-            self.hide()
-        backend = self.backend.currentText(); highres = self.highres.isChecked()
+            for widget in reversed(visible_windows):
+                widget.hide()
+
+        def cleanup(restore_overlay):
+            if hide_panel:
+                for widget in visible_windows:
+                    widget.show()
+            if restore_overlay and overlay_visible:
+                self.overlay.show()
+            self.capture_in_progress = False
+            self.update_action_states()
+
+        rect = None
+        try:
+            if region:
+                screen = screen_for_monitor(backend, monitor)
+                geometry = (screen.geometry().x(), screen.geometry().y(),
+                            screen.geometry().width(), screen.geometry().height())
+                rect = select_region(backend, monitor)
+                if rect is None:
+                    cleanup(True)
+                    return
+        except Exception as exc:
+            cleanup(True)
+            self.log_event('error', 'capture', f'{type(exc).__name__}: {exc}')
+            QMessageBox.warning(self, 'Capture failed', str(exc))
+            return
+
         def finish():
             try:
                 if continuation and not continuation_is_current():
                     raise ValueError('Capture request is obsolete; the frame, selected grid, or cell session changed.')
+                if region:
+                    current_screen = screen_for_monitor(backend, monitor)
+                    current_geometry = (current_screen.geometry().x(), current_screen.geometry().y(),
+                                        current_screen.geometry().width(), current_screen.geometry().height())
+                    if current_screen is not screen or current_geometry != geometry:
+                        raise ValueError('Monitor configuration changed during region capture')
+                    if backend != 'Qt' and sum(candidate == monitor for _, candidate in monitors(backend)) != 1:
+                        raise ValueError('Selected capture monitor is no longer uniquely available')
                 frame = capture_frame(backend, monitor, rect, highres)
                 if continuation and not continuation_is_current():
                     raise ValueError('Capture request is obsolete; the frame, selected grid, or cell session changed.')
-                frame.capture = CaptureProvenance(backend, dict(monitor) if isinstance(monitor, dict) else monitor,
-                                                  rect, highres)
+                frame.capture = CaptureProvenance(backend, monitor, rect, highres)
                 self.set_frame(frame, continuation=continuation)
             except Exception as exc:
-                if overlay_visible: self.overlay.show()
                 self.log_event('error', 'capture', f'{type(exc).__name__}: {exc}')
+                cleanup(True)
                 QMessageBox.warning(self, 'Capture failed', f'{exc}\nCheck screen recording permissions and backend support.')
-            finally:
-                self.capture_in_progress = False
-                if panel_visible: self.show()
-                if hide_panel and configuration_visible: self.configuration_dialog.show()
-                self.update_action_states()
+            else:
+                cleanup(False)
         QTimer.singleShot(250, finish)
 
     def recapture_selected_geometry(self):

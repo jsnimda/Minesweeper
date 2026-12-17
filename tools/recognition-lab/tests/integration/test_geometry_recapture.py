@@ -22,7 +22,7 @@ def frame(mapping=MAPPING, size=(32, 20)):
 
 def captured_region(window, monkeypatch):
     calls = []
-    monkeypatch.setattr(ui.QInputDialog, 'getText', lambda *args: ('2,3,16,10', True))
+    monkeypatch.setattr(ui, 'select_region', lambda *args: (2, 3, 16, 10))
     monkeypatch.setattr(ui, 'capture_frame', lambda *args: (calls.append(args) or frame()))
     window.capture(True)
     return calls
