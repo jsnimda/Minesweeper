@@ -501,7 +501,20 @@ class MainWindow(QMainWindow):
 
     def make_dock(self, title, widget, area):
         dock = QDockWidget(title, self); dock.setObjectName(title.lower() + 'Dock')
-        dock.setWidget(widget); self.addDockWidget(area, dock)
+        content = QWidget(dock)
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(0, 0, 0, 0); layout.setSpacing(0)
+        return_button = QToolButton(content)
+        return_button.setObjectName('returnToDockButton')
+        return_button.setText('Return to dock')
+        return_button.setToolTip('Return to dock')
+        return_button.clicked.connect(lambda: dock.setFloating(False))
+        return_button.setVisible(dock.isFloating())
+        dock.topLevelChanged.connect(return_button.setVisible)
+        layout.addWidget(return_button, 0, Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(widget, 1)
+        dock.setWidget(content)
+        self.addDockWidget(area, dock)
         return dock
 
     def log_event(self, severity, operation, message, job=None):

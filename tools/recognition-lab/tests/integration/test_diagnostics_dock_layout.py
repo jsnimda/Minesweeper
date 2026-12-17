@@ -17,7 +17,7 @@ def test_diagnostics_dock_shrinks_and_pages_remain_accessible(monkeypatch, tmp_p
         window.show()
         app.processEvents()
         dock = window.diagnostics_dock
-        tabs = dock.widget()
+        tabs = window.diagnostics_panel
         window.resizeDocks([dock], [100], Qt.Orientation.Vertical)
         app.processEvents()
         assert dock.height() <= 125

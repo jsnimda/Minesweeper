@@ -83,7 +83,7 @@ def test_main_window_diagnostics_integration_and_monitor_failure(app, monkeypatc
     window = main_window.MainWindow()
     try:
         panel = window.diagnostics_panel
-        assert window.diagnostics_dock.widget() is panel
+        assert window.diagnostics_dock.widget().layout().itemAt(1).widget() is panel
         assert panel.session_log is window.session_log
         assert 'early event' in panel.log_view.toPlainText()
         window.refresh_monitors()

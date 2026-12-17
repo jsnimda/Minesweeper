@@ -58,7 +58,7 @@ def test_solver_text_wraps_and_other_docks_remain_resizable(app, game):
     dashboard.update_summary(None, None, 'A long status ' + 'x' * 500,
                              ['a long readiness explanation ' + 'y' * 500], None)
     resize_dock(app, window, window.solver_dock, 220)
-    scroll = window.solver_dock.widget()
+    scroll = window.solver_dock.widget().layout().itemAt(1).widget()
     assert scroll.horizontalScrollBar().maximum() == 0
     narrow = dashboard.fields['readiness'].width()
     resize_dock(app, window, window.solver_dock, 650)
@@ -88,7 +88,7 @@ def test_solver_summary_labels_have_visible_text_geometry(app, game, width, avai
         window.solver_controller.settings_changed()
     resize_dock(app, window, window.solver_dock, width)
     dashboard = window.solver_dashboard
-    scroll = window.solver_dock.widget()
+    scroll = window.solver_dock.widget().layout().itemAt(1).widget()
     for key, label in dashboard.fields.items():
         scroll.ensureWidgetVisible(label)
         app.processEvents()
