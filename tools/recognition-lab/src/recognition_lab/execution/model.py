@@ -171,6 +171,8 @@ class ExecutionStore:
         self._monotonic_clock = monotonic_clock
         self._last_tick: int | None = None
         self._entities: dict[str, Entity] = {}
+        self._used_ids: set[str] = set()
+        self._history_payloads: dict | None = None
         self._children: dict[str, list[str]] = {}
         self._events: dict[str, list[str]] = {}
         self._initial_artifacts: dict[str, list[str]] = {}
@@ -188,6 +190,35 @@ class ExecutionStore:
         self.get(entity_id)
         return tuple(self._entities[key] for key in self._children[entity_id])
 
+    def _claim_history_payloads(self, payloads: dict) -> None:
+        """Bind one repository's payload ownership to this store's clear."""
+        if self._history_payloads is not None:
+            raise ValueError('Execution store already belongs to a history repository')
+        self._history_payloads = payloads
+
+    def clear_history(self) -> None:
+        """Remove historical records, preserving sessions, identity and clock state.
+
+        Single-writer callers must stop all running work before clearing. Pending
+        records can be discarded without inventing lifecycle transitions. When
+        repository-owned, this also releases its retained payloads.
+        """
+        if any(isinstance(item, Work) and item.status == Lifecycle.RUNNING
+               for item in self._entities.values()):
+            raise ValueError('Cannot clear history while work is running')
+        self._entities = {key: item for key, item in self._entities.items()
+                          if isinstance(item, Session)}
+        self._children = {key: [] for key in self._entities}
+        self._events.clear()
+        self._initial_artifacts.clear()
+        self._inputs.clear()
+        self._outputs.clear()
+        self._consumers.clear()
+        self._predecessors.clear()
+        self._successors.clear()
+        if self._history_payloads is not None:
+            self._history_payloads.clear()
+
     def _parent(self, entity_id: str, kind: type[T]) -> T:
         parent = self.get(entity_id)
         if not isinstance(parent, kind):
@@ -197,11 +228,12 @@ class ExecutionStore:
     def _add(self, entity: T, parent_id: str | None = None) -> T:
         if not isinstance(entity.id, str) or not entity.id:
             raise ValueError('Identity must be a nonempty string')
-        if entity.id in self._entities:
+        if entity.id in self._used_ids:
             raise ValueError(f'Duplicate identity: {entity.id!r}')
         if isinstance(entity, Work):
             self._last_tick = entity.created_ns
         self._entities[entity.id] = entity
+        self._used_ids.add(entity.id)
         self._children[entity.id] = []
         if parent_id is not None:
             self._children[parent_id].append(entity.id)

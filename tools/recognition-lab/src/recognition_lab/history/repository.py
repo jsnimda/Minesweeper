@@ -1,0 +1,106 @@
+"""Single-writer in-memory history, independent of live application state."""
+from copy import deepcopy
+from dataclasses import fields, is_dataclass
+from datetime import date, datetime, timedelta
+from enum import Enum
+
+import numpy as np
+
+from ..execution import ArtifactReference, ExecutionStore
+from .images import ImageStorage, StoredImage
+
+
+def _validate_payload(value, seen=None):
+    """Accept only ordinary copyable value graphs, not opaque live objects."""
+    if value is None or type(value) in (bool, int, float, str, bytes, date, datetime, timedelta) or isinstance(value, Enum):
+        return
+    seen = set() if seen is None else seen
+    if id(value) in seen:
+        return
+    seen.add(id(value))
+    if type(value) is np.ndarray:
+        if value.dtype.hasobject:
+            raise TypeError('Object arrays are unsupported payloads')
+        return
+    if type(value) in (list, tuple, set, frozenset):
+        for item in value:
+            _validate_payload(item, seen)
+    elif type(value) is dict:
+        for key, item in value.items():
+            _validate_payload(key, seen)
+            _validate_payload(item, seen)
+    elif is_dataclass(value) and not isinstance(value, type) and not hasattr(type(value), '__deepcopy__'):
+        for field in fields(value):
+            _validate_payload(getattr(value, field.name), seen)
+    else:
+        raise TypeError(f'Unsupported payload value: {type(value).__name__}')
+
+
+class HistoryRepository:
+    """Own a store and independent payload snapshots for one application session.
+
+    Callers may use store to create contexts, work and relationships. Register
+    payloads through this repository; reads return independent copies. A new
+    context and initial artifacts can represent retained live state after clear.
+    The repository is single-writer and does not manage live state. An injected
+    store is exclusively bound to this repository; either public clear method
+    clears its records and payloads together.
+    """
+    def __init__(self, *, store: ExecutionStore | None = None, images: ImageStorage | None = None):
+        self._store = store if store is not None else ExecutionStore()
+        self.images = images if images is not None else ImageStorage()
+        self._payloads = {}
+        self._store._claim_history_payloads(self._payloads)
+        try:
+            self.session = self._store.create_session()
+        except Exception:
+            self._store._history_payloads = None
+            raise
+
+    @property
+    def store(self) -> ExecutionStore:
+        """The exclusively bound store, available for record creation and queries."""
+        return self._store
+
+    def _reference(self, artifact_id: str) -> ArtifactReference:
+        reference = self.store.get(artifact_id)
+        if not isinstance(reference, ArtifactReference):
+            raise ValueError('Expected an artifact reference')
+        return reference
+
+    def register_payload(self, artifact_id: str, payload: object) -> None:
+        """Copy non-image domain data; raise if copying fails, without storing it.
+
+        Supports ordinary dataclasses, value containers, scalars and numeric NumPy
+        arrays. Opaque objects and custom deepcopy implementations are rejected.
+        Image arrays should use register_image.
+        """
+        self._reference(artifact_id)
+        if artifact_id in self._payloads:
+            raise ValueError('Artifact already has a payload')
+        _validate_payload(payload)
+        snapshot = deepcopy(payload)
+        self._payloads[artifact_id] = ('object', snapshot)
+
+    def register_image(self, artifact_id: str, image) -> None:
+        self._reference(artifact_id)
+        if artifact_id in self._payloads:
+            raise ValueError('Artifact already has a payload')
+        payload = self.images.encode(image)
+        self._payloads[artifact_id] = ('image', payload)
+
+    def payload(self, artifact_id: str):
+        self._reference(artifact_id)
+        kind, payload = self._payloads[artifact_id]
+        return self.images.decode(payload) if kind == 'image' else deepcopy(payload)
+
+    def image_format(self, artifact_id: str):
+        self._reference(artifact_id)
+        kind, payload = self._payloads[artifact_id]
+        if kind != 'image' or not isinstance(payload, StoredImage):
+            raise ValueError('Artifact is not an image')
+        return payload.format
+
+    def clear(self) -> None:
+        """Release history ownership after validating no work is running."""
+        self.store.clear_history()
