@@ -111,7 +111,6 @@ def test_planned_options_examples_and_functional_settings_remain_separate(app, i
         dialog = window.configuration_dialog
         controls = dialog.planned_controls
         options = {
-            ('General', 'Workspace mode'): ('Recognition', 'Solver'),
             ('Capture', 'Capture region'): ('Full source', 'Entire grid', 'Bounded region', 'Multiple regions', 'Adaptive'),
             ('Recognition', 'Recognition scope'): ('Full board', 'Changed cells', 'Captured region'),
             ('Solver', 'Solver backend'): ('Python', 'Rust'),
@@ -132,7 +131,6 @@ def test_planned_options_examples_and_functional_settings_remain_separate(app, i
             ('Validation', 'Retry delay'): (30, ' ms', 0),
             ('Gameplay', 'Iteration limit'): (10, ' iterations', 1),
             ('Gameplay', 'Execution time limit'): (10, ' s', 1),
-            ('History', 'History memory budget'): (512, ' MiB', 1),
             ('History', 'Checkpoint interval'): (50, ' captures', 1),
         }
         for key, (value, suffix, minimum) in numbers.items():
@@ -155,5 +153,54 @@ def test_planned_options_examples_and_functional_settings_remain_separate(app, i
             assert restored.configuration_dialog.planned_controls[('Recognition', 'Future recognition batch size')].value() == 128
         finally:
             restored.close()
+    finally:
+        window.close(); app.processEvents()
+
+
+def test_run_configuration_naming_and_preference_ownership(app, isolate_window_project_root, monkeypatch):
+    from recognition_lab.app.preferences import DEFAULTS, PreferencesDialog
+
+    window = MainWindow()
+    try:
+        action = window.actions['configuration']
+        assert action.text() == 'Run Configuration…'
+        assert action.iconText() == 'Run Configuration'
+        assert 'execution' in action.toolTip().lower()
+        models_menu = next(item.menu() for item in window.menuBar().actions() if item.text() == 'Models')
+        assert action in models_menu.actions() and action in window.bar.actions()
+        assert window.configuration_dialog.windowTitle() == 'Run Configuration'
+        assert tuple(window.configuration_dialog.forms) == (
+            'Capture', 'Recognition', 'Validation', 'Solver', 'Gameplay', 'History', 'Performance')
+        planned = window.configuration_dialog.planned_controls
+        assert ('History', 'History memory budget') not in planned
+        assert not any(category == 'General' for category, _ in planned)
+        for name in ('Recording level', 'Image storage', 'Deduplication', 'Checkpoint interval'):
+            assert ('History', name) in planned
+        captured = {}
+
+        def accept_with_planned_changes(dialog):
+            captured['values'] = dialog.values()
+            workspace = dialog.planned_controls['Workspace mode']
+            budget = dialog.planned_controls['History memory budget']
+            assert not workspace.isEnabled() and not budget.isEnabled()
+            assert [workspace.itemText(i) for i in range(workspace.count())] == ['Recognition', 'Solver']
+            assert budget.value() == 512 and budget.suffix() == ' MiB'
+            assert all('not a production default' in w.toolTip() for w in (workspace, budget))
+            workspace.setCurrentIndex(1); budget.setValue(999)
+            dialog.restore_defaults()
+            assert dialog.values() == DEFAULTS
+            dialog.accept()
+            return dialog.result()
+
+        monkeypatch.setattr(PreferencesDialog, 'exec', accept_with_planned_changes)
+        window.actions['preferences'].trigger()
+        assert captured['values'] == DEFAULTS
+        assert window.preferences_controller.values == DEFAULTS
+        assert {key for key in window.app_settings.allKeys() if key.startswith('preferences/')} == {
+            'preferences/' + key for key in DEFAULTS}
+        assert not window.app_settings.contains('preferences/workspace_mode')
+        assert not window.app_settings.contains('preferences/history_memory_budget')
+        assert window.actions['preferences'].toolTip() == 'Change application-wide preferences'
+        assert not window.configuration_dialog.isModal()
     finally:
         window.close(); app.processEvents()

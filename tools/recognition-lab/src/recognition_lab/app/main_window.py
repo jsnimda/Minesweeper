@@ -214,7 +214,7 @@ class MainWindow(QMainWindow):
             ('profile_revert', 'Revert to Saved Profile', lambda: self.configuration_controller.revert_profile()),
             ('profile_delete', 'Delete Profile…', lambda: self.configuration_controller.delete_profile()),
             ('preferences', 'Preferences…', self.preferences_controller.edit_preferences),
-            ('configuration', 'Configuration…', self.show_configuration),
+            ('configuration', 'Run Configuration…', self.show_configuration),
             ('quit', 'Quit', self.close),
             ('reset_layout', 'Reset layout', None),
             ('focus', 'Focus mode', None),
@@ -457,7 +457,7 @@ class MainWindow(QMainWindow):
                            ('capture_screen', 'Capture screen'), ('capture_continue', 'Capture and continue'), ('capture_region', 'Capture region'),
                            ('yolo', 'Detect'), ('geometry', 'Geometry'), ('all', 'Run all'),
                            ('fit', 'Fit'), ('actual', 'Actual size'), ('focus', 'Focus'),
-                           ('configuration', 'Configuration'), ('preferences', 'Preferences')]:
+                           ('configuration', 'Run Configuration'), ('preferences', 'Preferences')]:
             self.actions[key].setIconText(label)
         for group in (('open_image', 'open_folder', 'capture_screen', 'capture_continue', 'capture_region'),
                       ('yolo', 'geometry', 'all', 'numeric'), ('configuration', 'preferences')):
@@ -656,7 +656,8 @@ class MainWindow(QMainWindow):
                         'dense': 'Re-infer nine dense channels for the selected observation',
                         'fit': 'Fit the image to the workspace',
                         'actual': 'View the image at actual size', 'focus': 'Show or hide the workspace panels',
-                        'preferences': 'Change application preferences', 'save': 'Save the original image'}
+                        'configuration': 'Change execution settings in Run Configuration',
+                        'preferences': 'Change application-wide preferences', 'save': 'Save the original image'}
         if proto:
             descriptions['cells'] = 'Recognize the entire grid; incremental recognition is unsupported for ProtoNet'
             for key in ('capture_continue', 'capture_region_continue'):

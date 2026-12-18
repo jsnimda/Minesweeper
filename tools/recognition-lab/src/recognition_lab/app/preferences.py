@@ -1,6 +1,6 @@
 """Application appearance and workspace preferences."""
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-                               QFormLayout, QVBoxLayout)
+                               QFormLayout, QGroupBox, QLabel, QSpinBox, QVBoxLayout)
 
 
 DEFAULTS = {'appearance': 'system', 'toolbar': 'both',
@@ -12,6 +12,9 @@ class PreferencesDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle('Preferences')
         layout = QVBoxLayout(self)
+        explanation = QLabel('Preferences controls application behavior. Run Configuration controls execution behavior.')
+        explanation.setWordWrap(True)
+        layout.addWidget(explanation)
         form = QFormLayout()
         self.appearance = QComboBox()
         for label, value in [('System', 'system'), ('Light', 'light'), ('Dark', 'dark')]:
@@ -30,6 +33,20 @@ class PreferencesDialog(QDialog):
         form.addRow(self.auto_load_models)
         form.addRow(self.warm_up_models)
         layout.addLayout(form)
+        planned = QGroupBox('Planned preferences · illustrative values, not production defaults')
+        planned_form = QFormLayout(planned)
+        self.workspace_mode = QComboBox(); self.workspace_mode.addItems(['Recognition', 'Solver'])
+        self.history_memory_budget = QSpinBox(); self.history_memory_budget.setRange(1, 1048576)
+        self.history_memory_budget.setValue(512); self.history_memory_budget.setSuffix(' MiB')
+        self.planned_controls = {'Workspace mode': self.workspace_mode,
+                                 'History memory budget': self.history_memory_budget}
+        for widget in self.planned_controls.values():
+            widget.setEnabled(False)
+            widget.setProperty('plannedSetting', True)
+            widget.setToolTip('Illustrative only, not a production default. This setting is not implemented or saved.')
+        planned_form.addRow('Workspace mode', self.workspace_mode)
+        planned_form.addRow('History memory budget', self.history_memory_budget)
+        layout.addWidget(planned)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok |
                                    QDialogButtonBox.StandardButton.Cancel |
                                    QDialogButtonBox.StandardButton.RestoreDefaults)

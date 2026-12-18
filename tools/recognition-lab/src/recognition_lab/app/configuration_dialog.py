@@ -2,11 +2,11 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QGroupBox,
                                QLabel, QListWidget, QPushButton, QScrollArea,
-                               QSizePolicy, QSpinBox, QSplitter, QStackedWidget, QToolButton,
+                               QSizePolicy, QSpinBox, QSplitter, QStackedWidget,
                                QVBoxLayout, QWidget)
 
 
-CATEGORIES = ('General', 'Capture', 'Recognition', 'Validation', 'Solver', 'Gameplay', 'History', 'Performance')
+CATEGORIES = ('Capture', 'Recognition', 'Validation', 'Solver', 'Gameplay', 'History', 'Performance')
 
 
 class ConfigurationDialog(QDialog):
@@ -14,9 +14,12 @@ class ConfigurationDialog(QDialog):
 
     def __init__(self, parent, actions, open_solver_settings):
         super().__init__(parent)
-        self.setWindowTitle('Configuration')
+        self.setWindowTitle('Run Configuration')
         self.resize(760, 620)
         layout = QVBoxLayout(self)
+        explanation = QLabel('Run Configuration controls execution behavior. Preferences controls application behavior.')
+        explanation.setWordWrap(True)
+        layout.addWidget(explanation)
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setChildrenCollapsible(False)
         self.categories = QListWidget()
@@ -46,12 +49,6 @@ class ConfigurationDialog(QDialog):
             self.forms[category] = form
         self.categories.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.categories.setCurrentRow(0)
-
-        self._note('General', 'Appearance, toolbar, startup and workspace preferences use their existing Apply / Cancel dialog.')
-        preferences = QToolButton(); preferences.setDefaultAction(actions['preferences'])
-        preferences.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        self.forms['General'].addRow(preferences)
-        self._planned('General', [('Workspace mode', 'combo', ('Recognition', 'Solver'))])
 
         self._note('Capture', 'Full-source capture and manually selected regions are available from the Capture actions.')
         self._note('Recognition', 'Full-board and selected-cell recognition are available. Frame continuation can reuse compatible geometry.')
@@ -95,8 +92,7 @@ class ConfigurationDialog(QDialog):
         self._planned('History', [
             ('Enable history recording', 'check', ()), ('Recording level', 'combo', ('Minimal', 'Standard', 'Full')),
             ('Image storage', 'combo', ('Lossless WebP', 'PNG', 'Raw')),
-            ('Deduplication', 'check', ()), ('History memory budget', 'spin', (1, 1048576, 512, ' MiB')),
-            ('Checkpoint interval', 'spin', (1, 1000000, 50, ' captures'))])
+            ('Deduplication', 'check', ()), ('Checkpoint interval', 'spin', (1, 1000000, 50, ' captures'))])
         self._planned('Performance', [
             ('Configurable execution timeline recording', 'check', ()),
             ('Additional detailed instrumentation', 'check', ())])
