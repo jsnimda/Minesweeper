@@ -6,13 +6,13 @@ from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QPushButton,
 
 from PySide6.QtCore import Signal
 
-from .history_preview import ArtifactType, PREVIEW
+from .history_preview import PREVIEW
 
 
 class HistoryPanel(QWidget):
     """A local-only browser for deterministic example records."""
 
-    capture_selected = Signal(object)
+    record_selected = Signal(object)
     live_requested = Signal()
 
     def __init__(self, parent=None):
@@ -42,6 +42,7 @@ class HistoryPanel(QWidget):
         self.summary.setWordWrap(True)
         self.summary.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.summary)
+        self.items = {}
         self._populate()
         self.filter.currentTextChanged.connect(self._apply_filter)
         self.tree.currentItemChanged.connect(self._selection_changed)
@@ -52,6 +53,7 @@ class HistoryPanel(QWidget):
         parts = record.detail.split(' · ')
         suffix = ' · '.join(parts[:2]) if parts[-1].startswith('image ') else record.detail
         item = QTreeWidgetItem(parent, [f'{label} · {suffix}'])
+        self.items[record.id] = item
         item.setData(0, Qt.ItemDataRole.UserRole, record.detail)
         item.setData(0, Qt.ItemDataRole.UserRole + 1, record.kind)
         item.setData(0, Qt.ItemDataRole.UserRole + 2, record)
@@ -90,10 +92,20 @@ class HistoryPanel(QWidget):
         else:
             self.summary.setText(f'{current.text(0)}\n{current.data(0, Qt.ItemDataRole.UserRole)}')
             record = current.data(0, Qt.ItemDataRole.UserRole + 2)
-            if record.artifact is ArtifactType.REGIONAL_CAPTURE:
-                self.capture_selected.emit(record.id)
-            else:
-                self.live_requested.emit()
+            self.record_selected.emit(record.id)
+
+    def select_record(self, identity):
+        item = self.items.get(identity)
+        if item is None:
+            return False
+        self.filter.setCurrentText('All')
+        parent = item.parent()
+        while parent is not None:
+            parent.setExpanded(True)
+            parent = parent.parent()
+        self.tree.setCurrentItem(item)
+        self.tree.scrollToItem(item)
+        return True
 
     def return_to_live(self):
         self.tree.clearSelection()

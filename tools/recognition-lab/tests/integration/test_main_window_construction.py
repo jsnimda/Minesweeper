@@ -19,7 +19,7 @@ def test_initial_window_structure_and_shared_actions(monkeypatch):
         assert window.workspace.currentWidget() is not window.viewer_container
         assert window.canvas.parent() is window.viewer_container
         assert [window.inspector_selector.itemText(i) for i in range(window.inspector_selector.count())] == [
-            'Inspect', 'Numeric CTC', 'Cell Inspector', 'Image Inspector', 'Performance']
+            'Inspect', 'Numeric CTC', 'Cell Inspector', 'Image Inspector', 'Performance', 'History preview']
         for dock, name, area in (
             (window.explorer_dock, 'explorerDock', Qt.DockWidgetArea.LeftDockWidgetArea),
             (window.inspector_dock, 'inspectorDock', Qt.DockWidgetArea.RightDockWidgetArea),
@@ -94,7 +94,7 @@ def test_inspector_dropdown_and_pages_stay_synchronized(app):
     window = MainWindow()
     try:
         selector, pages = window.inspector_selector, window.inspector_pages
-        assert selector.count() == pages.count() == 5
+        assert selector.count() == pages.count() == 6
         assert selector.currentIndex() == pages.currentIndex() == 0
         for index in range(selector.count()):
             selector.setCurrentIndex(index)

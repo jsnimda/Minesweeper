@@ -123,3 +123,87 @@ def test_capture_viewer_modes_isolation_and_restore(app, isolate_window_project_
     finally:
         window.close()
         app.processEvents()
+
+
+def test_all_record_types_enter_history_and_restore_context(app, isolate_window_project_root):
+    from recognition_lab.inspection.history_preview import META, PREVIEW
+    from recognition_lab.viewer.viewport import ViewportTransform
+
+    window = MainWindow()
+    try:
+        window.set_frame(Frame(np.full((80, 112, 3), 33, dtype=np.uint8), None, 'live'))
+        window.canvas.set_transform(ViewportTransform(3, 9, 11))
+        viewport = window.canvas.transform
+        frame = window.session.frame
+        result = window.session.result
+        selection = window.session.selection.selected
+        solver = window.solver_controller.current_result
+        inspector = window.inspector_pages.currentWidget()
+        live_solver_status = window.solver_dashboard.status.text()
+        panel, view = window.history_panel, window.history_viewer
+
+        def walk(record):
+            yield record
+            for child in record.children:
+                yield from walk(child)
+
+        records = list(walk(PREVIEW[0]))
+        assert set(META) == {record.id for record in records}
+        for record in records:
+            assert panel.select_record(record.id)
+            assert view.active and view.record.id == record.id
+            assert window.inspector_pages.currentWidget() is window.history_inspector
+            assert not window.actions['all'].isEnabled()
+            props = window.history_inspector.properties
+            fields = {props.topLevelItem(i).text(0): props.topLevelItem(i).text(1)
+                      for i in range(props.topLevelItemCount())}
+            assert fields['Identity'] == record.id
+            assert fields['Outcome'] == META[record.id].outcome
+            assert window.session.frame is frame and window.session.result is result
+            assert window.solver_controller.current_result is solver
+            assert window.session.selection.selected == selection
+
+        panel.select_record('O-025')
+        assert window.canvas.source_image is None
+        assert 'Image unavailable' in window.content_label.text()
+        assert 'unavailable' in window.solver_dashboard.status.text()
+        panel.live_button.click()
+        assert not view.active and window.canvas.transform == viewport
+        assert window.inspector_pages.currentWidget() is inspector
+        assert window.solver_dashboard.status.text() == live_solver_status
+        assert np.array_equal(np.asarray(window.canvas.source_image)[:, :, :3], frame.image)
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_historical_properties_navigation_and_solver_overlay(app, isolate_window_project_root):
+    window = MainWindow()
+    try:
+        panel, view = window.history_panel, window.history_viewer
+        panel.select_record('O-008')
+        props = window.history_inspector.properties
+        fields = {props.topLevelItem(i).text(0): props.topLevelItem(i)
+                  for i in range(props.topLevelItemCount())}
+        assert fields['Parent execution'].text(1) == 'E-003'
+        assert fields['Parent iteration'].text(1) == 'I-001'
+        assert 'below threshold' in fields['Rejection reason'].text(1)
+        assert fields['Retry'].text(1) == 'O-009'
+        outputs = fields['Outputs']
+        window.history_inspector._navigate(outputs.child(0), 1)
+        assert view.record.id == 'O-009' and view.capture.id == 'O-009'
+        panel.select_record('O-012')
+        assert 'O-012' in window.solver_dashboard.status.text()
+        assert '1 safe' in window.solver_dashboard.fields['counts'].text()
+        assert '20%' in window.solver_dashboard.fields['guess'].text()
+        view.mode.setCurrentText('Recognized board')
+        assert window.canvas.source_image is not None and window.canvas.visualization is not None
+        view.overlay.setChecked(False)
+        assert window.canvas.visualization is None
+        panel.select_record('O-006')
+        view.mode.setCurrentText('Recognized board')
+        assert window.canvas.source_image is None and 'Recognition unavailable' in window.content_label.text()
+        assert 'unavailable' in window.solver_dashboard.status.text()
+    finally:
+        window.close()
+        app.processEvents()

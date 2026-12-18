@@ -19,6 +19,7 @@ from ..diagnostics.panel import DiagnosticsPanel
 from ..diagnostics.performance_panel import PerformancePanel
 from ..diagnostics.session_log import SessionLog
 from ..gameplay_readiness import gameplay_readiness, plan_description
+from ..inspection.history_inspector import HistoryInspector
 from ..inspection.history_panel import HistoryPanel
 from ..inspection.history_viewer import HistoryViewer
 from ..inspection.cell_inspection import hit_recognition, selected_bounds
@@ -302,6 +303,8 @@ class MainWindow(QMainWindow):
 
         self.inspector_controller = InspectorController(add_page, self.session, self.pipeline, self.solver_controller)
         add_page(self.performance_panel.inspector, 'Performance')
+        self.history_inspector = HistoryInspector()
+        add_page(self.history_inspector, 'History preview')
         self.performance_panel.bind_navigation(self.explorer_tabs, self.inspector_pages)
         self.inspector_dock = self.make_dock('Inspector', panel, Qt.DockWidgetArea.RightDockWidgetArea)
 
@@ -744,8 +747,8 @@ class MainWindow(QMainWindow):
             return
         historical = self.history_viewer.active
         self.configuration_dialog.setEnabled(idle and not historical)
-        self.history_boundaries.setEnabled(historical)
-        self.history_focus_opacity.setEnabled(historical and self.history_viewer.mode.currentText() == 'Capture focus')
+        self.history_boundaries.setEnabled(historical and self.history_viewer.capture is not None)
+        self.history_focus_opacity.setEnabled(historical and self.history_viewer.capture is not None and self.history_viewer.mode.currentText() == 'Capture focus')
         if historical:
             for key, action in self.actions.items():
                 if key not in ('fit', 'actual', 'grid', 'focus', 'exit_focus', 'reset_layout'):
@@ -756,8 +759,11 @@ class MainWindow(QMainWindow):
                 widget.setEnabled(True)
         self.file_list.setEnabled(not historical and not capturing)
         self.result_tree.setEnabled(not historical)
-        self.inspector_dock.widget().setEnabled(not historical)
-        self.solver_dock.widget().setEnabled(not historical)
+        self.inspector_selector.setEnabled(not historical)
+        self.solver_dashboard.settings_panel.setEnabled(not historical)
+        self.solver_dashboard.settings_toggle.setEnabled(not historical)
+        if historical:
+            self.history_viewer.update_solver()
         self.diagnostics_dock.widget().setEnabled(not historical)
 
     def update_settings_status(self, settings):
