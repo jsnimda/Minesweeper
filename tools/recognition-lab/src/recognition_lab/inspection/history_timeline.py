@@ -21,6 +21,7 @@ class HistoryTimeline:
         self.panel.fit_button.setToolTip('Fit the selected preview scope')
         self.scope = QComboBox()
         self.scope.addItems(['Execution', 'Iteration'])
+        self.scope.model().item(1).setEnabled(False)
         self.scope.setToolTip('Choose the timeline scope')
         self.panel.layout().itemAt(0).layout().insertWidget(1, self.scope)
         self.summary = QLabel('PREVIEW · Timing unavailable for this record')
@@ -50,20 +51,26 @@ class HistoryTimeline:
         old = TIMINGS.get(self.identity)
         self.identity = identity
         timing = TIMINGS.get(identity)
-        if timing is not None:
-            if timing.category == 'Iteration':
-                scope = 'Iteration'
-            elif timing.category == 'Execution' or old is None or old.execution_id != timing.execution_id:
-                scope = 'Execution'
-            elif self.scope.currentText() == 'Iteration' and old.iteration_id != timing.iteration_id:
-                scope = 'Execution'
-            else:
-                scope = self.scope.currentText()
-            with QSignalBlocker(self.scope):
-                self.scope.setCurrentText(scope)
+        iteration_available = timing is not None and timing.iteration_id is not None
+        self.scope.model().item(1).setEnabled(iteration_available)
+        if timing is None or not iteration_available:
+            scope = 'Execution'
+        elif timing.category == 'Iteration':
+            scope = 'Iteration'
+        elif timing.category == 'Execution' or old is None or old.execution_id != timing.execution_id:
+            scope = 'Execution'
+        elif self.scope.currentText() == 'Iteration' and old.iteration_id != timing.iteration_id:
+            scope = 'Execution'
+        else:
+            scope = self.scope.currentText()
+        with QSignalBlocker(self.scope):
+            self.scope.setCurrentText(scope)
         self._update()
 
     def _scope_changed(self, *args):
+        if self.scope.currentText() == 'Iteration' and not self.scope.model().item(1).isEnabled():
+            with QSignalBlocker(self.scope):
+                self.scope.setCurrentText('Execution')
         self._update()
 
     def _update(self):

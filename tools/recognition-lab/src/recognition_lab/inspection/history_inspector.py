@@ -1,5 +1,6 @@
 """Read-only properties and reference navigation for preview records."""
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QLabel, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget
 
 from .history_preview import META, artifact_properties
@@ -35,14 +36,20 @@ class HistoryInspector(QWidget):
             item = QTreeWidgetItem(self.properties, [name, value])
             item.setToolTip(1, value)
             if value in META and name in ('Parent execution', 'Parent iteration', 'Image artifact'):
-                item.setData(0, Qt.ItemDataRole.UserRole, value)
+                self._set_reference(item, value)
         for label, refs in (('Inputs', meta.inputs), ('Outputs', meta.outputs)):
             parent = QTreeWidgetItem(self.properties, [label, '' if refs else 'Unavailable'])
             for ref in refs:
                 child = QTreeWidgetItem(parent, ['Record' if ref in META else 'Artifact', ref])
                 if ref in META:
-                    child.setData(0, Qt.ItemDataRole.UserRole, ref)
+                    self._set_reference(child, ref)
             parent.setExpanded(True)
+
+    def _set_reference(self, item, identity):
+        item.setData(0, Qt.ItemDataRole.UserRole, identity)
+        item.setForeground(1, self.properties.palette().brush(QPalette.ColorRole.Link))
+        font = item.font(1); font.setUnderline(True); item.setFont(1, font)
+        item.setToolTip(1, f'Double-click to navigate to record {identity}.')
 
     def _navigate(self, item, column):
         identity = item.data(0, Qt.ItemDataRole.UserRole)

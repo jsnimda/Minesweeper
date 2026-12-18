@@ -320,7 +320,7 @@ class MainWindow(QMainWindow):
         layers_form.addRow('Image sampling', self.image_sampling)
         self.history_boundaries = QCheckBox('Show preview capture boundaries')
         self.history_boundaries.setChecked(True)
-        self.history_boundaries.toggled.connect(lambda *_: self.history_viewer.draw() if hasattr(self, 'history_viewer') else None)
+        self.history_boundaries.toggled.connect(lambda *_: self.history_viewer.update_visualization() if hasattr(self, 'history_viewer') else None)
         layers_form.addRow(self.history_boundaries)
         self.history_focus_opacity = QSpinBox()
         self.history_focus_opacity.setRange(0, 100); self.history_focus_opacity.setValue(65); self.history_focus_opacity.setSuffix('%')

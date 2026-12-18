@@ -14,6 +14,8 @@ class Timing:
     start_ms: int
     end_ms: int
     outcome: str
+    thread_id: int
+    thread_name: str
 
     @property
     def duration_ms(self):
@@ -56,7 +58,17 @@ _DATA = (
     ('O-024','E-005','I-003','Validation',2500,2600,'accepted'),
     ('O-025','E-005','I-003','Solver',2600,3000,'cancelled'),
 )
-TIMINGS = {row[0]: Timing(*row) for row in _DATA}
+# Explicit illustrative workers; overlapping sibling operations use distinct threads.
+_WORKERS = {'O-006': (102, 'Capture worker'), 'O-007': (103, 'Recognition worker'),
+            'O-009': (102, 'Capture worker'), 'O-010': (103, 'Recognition worker'),
+            'O-017': (102, 'Capture worker'), 'O-018': (103, 'Recognition worker')}
+TIMINGS = {row[0]: Timing(*row, *_WORKERS.get(row[0], (101, 'Coordinator'))) for row in _DATA}
+
+
+@dataclass(frozen=True)
+class PreviewSpan(TraceSpan):
+    category: str = ''
+
 
 
 def _records():
@@ -81,8 +93,6 @@ def make_trace(scope_id):
                            if value.execution_id == scope_id and value.record_id != scope_id]
     ids = {value.record_id: index for index, value in enumerate(values)}
     spans = []
-    categories = {'Execution': 1, 'Iteration': 2, 'Click': 3, 'Capture': 4,
-                  'Recognition': 5, 'Validation': 6, 'Solver': 7}
     for value in values:
         if value is root:
             parent = None
@@ -91,7 +101,7 @@ def make_trace(scope_id):
         else:
             parent = 0
         label = f'{RECORDS[value.record_id].name} · {value.record_id}'
-        spans.append(TraceSpan(ids[value.record_id], parent, label,
+        spans.append(PreviewSpan(ids[value.record_id], parent, label,
                                value.start_ms * 1_000_000, value.end_ms * 1_000_000,
-                               categories[value.category], value.category, value.outcome))
+                               value.thread_id, value.thread_name, value.outcome, category=value.category))
     return ExecutionTrace('preview:' + scope_id, tuple(spans)), ids

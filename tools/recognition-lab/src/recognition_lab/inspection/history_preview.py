@@ -176,7 +176,7 @@ def compose(capture, *, semantics='observed', as_of=None):
     return image
 
 
-def render(capture, mode, *, opacity=65, boundaries=True, as_of=None):
+def render(capture, mode, *, opacity=65, as_of=None):
     """Render exact-position observed or accepted preview pixels."""
     if mode == 'Raw capture':
         return patch(capture)
@@ -199,18 +199,21 @@ def render(capture, mode, *, opacity=65, boundaries=True, as_of=None):
             image[py:py+ph, px:px+pw] = ((source + tint) // 2).astype(np.uint8)
     elif mode not in ('Composite image', 'Observed composite', 'Accepted composite'):
         raise ValueError(mode)
-    if boundaries:
-        for item in applicable(capture):
-            status = observation_status(item.id, as_of or capture.id)
-            if status == 'not acquired' or (accepted and status != 'accepted'):
-                continue
-            px, py, pw, ph = item.rect
-            color = (255, 255, 255) if item.id == capture.id else (255, 210, 0)
-            image[py, px:px+pw] = color
-            image[py+ph-1, px:px+pw] = color
-            image[py:py+ph, px] = color
-            image[py:py+ph, px+pw-1] = color
     return image
+
+
+def capture_boundaries(capture, mode, as_of):
+    """Image-space rectangles for the visible historical capture overlays."""
+    if mode == 'Raw capture':
+        _, _, width, height = capture.rect
+        return (((0, 0, width, height), True),)
+    rectangles = []
+    for item in applicable(capture):
+        status = observation_status(item.id, as_of)
+        if status == 'not acquired' or (mode == 'Accepted composite' and status != 'accepted'):
+            continue
+        rectangles.append((item.rect, item.id == capture.id))
+    return tuple(rectangles)
 
 
 @dataclass(frozen=True)

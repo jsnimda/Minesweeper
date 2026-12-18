@@ -75,14 +75,14 @@ def test_composition_uses_only_prior_patches_and_exact_pixels():
     assert np.array_equal(late[y:y+h, x:x+w], patch(second))
     assert np.array_equal(early[65, 80], base_image()[65, 80])
     assert np.array_equal(render(second, 'Raw capture'), patch(second))
-    focused = render(second, 'Capture focus', opacity=50, boundaries=False)
+    focused = render(second, 'Capture focus', opacity=50)
     assert np.array_equal(focused[y:y+h, x:x+w], late[y:y+h, x:x+w])
     assert np.array_equal(focused[0, 0], late[0, 0] // 2)
-    provenance = render(second, 'Capture provenance', boundaries=False)
+    provenance = render(second, 'Capture provenance')
     assert np.array_equal(provenance[13, 13], (late[13, 13].astype(np.uint16) + first.color) // 2)
     assert np.array_equal(provenance[30, 40], (late[30, 40].astype(np.uint16) + second.color) // 2)
-    assert not np.array_equal(render(second, 'Composite image', boundaries=True),
-                              render(second, 'Composite image', boundaries=False))
+    from recognition_lab.inspection.history_preview import capture_boundaries
+    assert len(capture_boundaries(second, 'Observed composite', 'O-009')) == 2
 
 
 def test_capture_viewer_modes_isolation_and_restore(app, isolate_window_project_root):
@@ -199,6 +199,8 @@ def test_historical_properties_navigation_and_solver_overlay(app, isolate_window
         view.mode.setCurrentText('Recognized board')
         assert window.canvas.source_image is not None and window.canvas.visualization is not None
         view.overlay.setChecked(False)
+        assert window.canvas.visualization is not None  # capture boundaries remain visible
+        window.history_boundaries.setChecked(False)
         assert window.canvas.visualization is None
         panel.select_record('O-006')
         view.mode.setCurrentText('Recognized board')

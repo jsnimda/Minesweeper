@@ -20,12 +20,13 @@ class TimelineEvent:
 
 @dataclass(frozen=True)
 class TimelineLane:
-    thread_id: int
+    thread_id: int | None
     thread_name: str
     thread_index: int
     depth: int
     track: int
     events: tuple[TimelineEvent, ...]
+    category: str | None = None
 
     @property
     def label(self):
@@ -33,7 +34,7 @@ class TimelineLane:
         return f'T{self.thread_index} L{self.depth}{track} · {self.thread_name}'
 
 
-def layout_trace(trace: ExecutionTrace) -> tuple[TimelineLane, ...]:
+def layout_trace(trace: ExecutionTrace, *, group_by_category=False) -> tuple[TimelineLane, ...]:
     """Preserve measured offsets; group by thread, hierarchy level and overlap.
 
     The recorder assigns parents before children. Multiple overlapping spans
@@ -49,15 +50,16 @@ def layout_trace(trace: ExecutionTrace) -> tuple[TimelineLane, ...]:
         depth = 0 if parent is None else depths[parent] + 1
         group = span.id if depth <= 1 else groups[parent]
         depths[span.id], groups[span.id] = depth, group
-        threads.setdefault(span.thread_id, span.thread_name)
+        key = span.category if group_by_category else span.thread_id
+        threads.setdefault(key, key if group_by_category else span.thread_name)
         event = TimelineEvent(span, (span.start_ns - origin) / 1e6,
                               (span.end_ns - origin) / 1e6, depth, group)
-        buckets.setdefault((span.thread_id, depth), []).append(event)
+        buckets.setdefault((key, depth), []).append(event)
 
     lanes = []
-    for index, (thread_id, name) in enumerate(threads.items(), 1):
+    for index, (key_value, name) in enumerate(threads.items(), 1):
         for (_, depth), events in sorted((key, values) for key, values in buckets.items()
-                                          if key[0] == thread_id):
+                                          if key[0] == key_value):
             tracks = []
             for event in sorted(events, key=lambda e: (e.start_ms, e.end_ms, e.span.id)):
                 for track in tracks:
@@ -68,7 +70,8 @@ def layout_trace(trace: ExecutionTrace) -> tuple[TimelineLane, ...]:
                         break
                 else:
                     tracks.append([event])
-            lanes.extend(TimelineLane(thread_id, name, index, depth, i, tuple(track))
+            lanes.extend(TimelineLane(None if group_by_category else key_value, '' if group_by_category else name,
+                                      index, depth, i, tuple(track), name if group_by_category else None)
                          for i, track in enumerate(tracks))
     return tuple(lanes)
 

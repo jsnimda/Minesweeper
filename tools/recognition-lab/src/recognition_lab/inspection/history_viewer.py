@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QCheckBox, QComboBox
 
 from ..viewer.solver_visualization import probability_color
 from .history_preview import (CAPTURES, META, RECOGNITION_FOR, RECOGNITIONS, SOLVERS,
-                              applicable, base_image, board_image, render)
+                              applicable, base_image, board_image, capture_boundaries, render)
 
 
 class HistoryViewer:
@@ -114,7 +114,7 @@ class HistoryViewer:
         elif mode == 'Recognized board':
             image = board_image(labels=RECOGNITIONS[RECOGNITION_FOR[self.record.id]].labels)
         elif capture is not None:
-            image = render(capture, mode, opacity=w.history_focus_opacity.value(), boundaries=w.history_boundaries.isChecked(), as_of=self.record.id)
+            image = render(capture, mode, opacity=w.history_focus_opacity.value(), as_of=self.record.id)
         else:
             image = base_image()
         w.canvas.set_image(image)
@@ -123,14 +123,7 @@ class HistoryViewer:
         artifact = SOLVERS.get(meta.solver)
         overlay_available = bool(artifact and image is not None and mode in ('Recognized board', 'Observed composite', 'Accepted composite', 'Capture focus'))
         self.overlay.setEnabled(overlay_available)
-        if overlay_available and self.overlay.isChecked():
-            def draw_overlay(canvas, magnification, dpr):
-                for (row, col), probability in artifact.probabilities:
-                    if probability is None:
-                        continue
-                    rect = skia.Rect.MakeXYWH(col * 16, row * 16, 16, 16)
-                    canvas.drawRect(rect, skia.Paint(Color=probability_color(probability)))
-            w.canvas.set_visualization(draw_overlay)
+        self.update_visualization()
         label = f'HISTORICAL PREVIEW · {self.record.id} · {mode} · illustrative'
         unavailable = ('Recognition unavailable' if mode == 'Recognized board' and meta.image else
                        'Regional capture unavailable' if meta.image and capture is None and mode in ('Raw capture', 'Capture focus', 'Capture provenance') else 'Image unavailable')
@@ -152,6 +145,33 @@ class HistoryViewer:
         w.image_status.setText(f'Preview: {image.shape[1]} × {image.shape[0]}' if image is not None else 'Preview: image unavailable')
         w.image_status.setToolTip('Synthetic preview image; no desktop mapping')
         w.viewer_content.clear_cursor_status()
+
+    def update_visualization(self):
+        if not self.active:
+            return
+        w = self.window
+        mode = self.mode.currentText()
+        artifact = SOLVERS.get(META[self.record.id].solver)
+        show_solver = bool(w.canvas.image is not None and self.overlay.isEnabled() and self.overlay.isChecked() and artifact)
+        boundaries = (capture_boundaries(self.capture, mode, self.record.id)
+                      if w.canvas.image is not None and self.capture is not None and w.history_boundaries.isChecked()
+                      else ())
+        if not show_solver and not boundaries:
+            w.canvas.set_visualization(None)
+            return
+
+        def draw_overlay(canvas, magnification, dpr):
+            if show_solver:
+                for (row, col), probability in artifact.probabilities:
+                    if probability is not None:
+                        rect = skia.Rect.MakeXYWH(col * 16, row * 16, 16, 16)
+                        canvas.drawRect(rect, skia.Paint(Color=probability_color(probability)))
+            for (x, y, width, height), selected in boundaries:
+                paint = skia.Paint(Color=0xffffffff if selected else 0xffffd200,
+                                   Style=skia.Paint.kStroke_Style,
+                                   StrokeWidth=1.5 * dpr / max(magnification, 1e-9), AntiAlias=True)
+                canvas.drawRect(skia.Rect.MakeXYWH(x, y, width, height), paint)
+        w.canvas.set_visualization(draw_overlay)
 
     def cursor(self, inspection):
         w = self.window
