@@ -45,8 +45,7 @@ class PreferencesDialog(QDialog):
         self.sampling_upsampling = QComboBox()
         self.sampling_moderate_filter = QComboBox()
         self.sampling_high_filter = QComboBox()
-        filters = [('Nearest neighbour', 'nearest'), ('Bilinear', 'bilinear'),
-                   ('Antialiased nearest neighbour', 'antialiased_nearest')]
+        filters = [('Nearest neighbour', 'nearest'), ('Bilinear', 'bilinear')]
         for label, value in filters[:2] + [('Mipmap (Trilinear)', 'mipmap')]:
             self.sampling_downsampling.addItem(label, value)
         for label, value in filters + [('Adaptive', 'adaptive')]:
@@ -67,7 +66,6 @@ class PreferencesDialog(QDialog):
         sampling_form.addRow(self.sampling_prefer_integer_nearest)
         appearance_group.setToolTip('Display-only sampling; magnification is measured in physical display pixels per source pixel.')
         self.sampling_downsampling.setToolTip('Mipmap (Trilinear) blends filtered mipmap levels when shrinking.')
-        self.sampling_upsampling.setToolTip('Antialiased nearest neighbour blends source pixel boundaries by physical pixel coverage.')
         self.sampling_prefer_integer_nearest.setToolTip('Use nearest at integer physical magnifications of 2× or greater.')
         self._adaptive_controls = (self.sampling_moderate_filter, self.sampling_high_filter,
                                    self.sampling_transition_percent, self.sampling_prefer_integer_nearest)
@@ -111,7 +109,7 @@ class PreferencesDialog(QDialog):
             combo = getattr(self, 'sampling_' + name)
             combo.setCurrentIndex(combo.findData(preferences.get('sampling_' + name, DEFAULTS['sampling_' + name])))
         self.sampling_transition_percent.setValue(preferences.get('sampling_transition_percent', 400))
-        self.sampling_prefer_integer_nearest.setChecked(preferences.get('sampling_prefer_integer_nearest', True))
+        self.sampling_prefer_integer_nearest.setChecked(preferences.get('sampling_prefer_integer_nearest', False))
         self._update_adaptive_controls()
 
     def restore_defaults(self):

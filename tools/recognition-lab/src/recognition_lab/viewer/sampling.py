@@ -9,17 +9,17 @@ from .viewport import physical_scale
 
 
 DOWNSAMPLING_FILTERS = frozenset(('nearest', 'bilinear', 'mipmap'))
-UPSAMPLING_FILTERS = frozenset(('nearest', 'bilinear', 'antialiased_nearest'))
+UPSAMPLING_FILTERS = frozenset(('nearest', 'bilinear'))
 
 
 @dataclass(frozen=True)
 class SamplingConfig:
     downsampling: str = 'mipmap'
     upsampling: str = 'adaptive'
-    moderate_filter: str = 'antialiased_nearest'
+    moderate_filter: str = 'bilinear'
     high_filter: str = 'nearest'
     transition_percent: float = 400.0
-    prefer_integer_nearest: bool = True
+    prefer_integer_nearest: bool = False
 
     def __post_init__(self):
         if self.downsampling not in DOWNSAMPLING_FILTERS:

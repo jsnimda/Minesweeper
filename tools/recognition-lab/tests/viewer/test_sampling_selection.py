@@ -9,8 +9,10 @@ def test_defaults_and_boundaries():
     config = SamplingConfig()
     assert select_sampling(config, .999999, 1) == 'mipmap'
     assert select_sampling(config, 1, 1) == 'nearest'
-    assert select_sampling(config, 1.000001, 1) == 'antialiased_nearest'
-    assert select_sampling(config, 3.999, 1) == 'antialiased_nearest'
+    assert select_sampling(config, 1.000001, 1) == 'bilinear'
+    assert select_sampling(config, 2, 1) == 'bilinear'
+    assert select_sampling(config, 3, 1) == 'bilinear'
+    assert select_sampling(config, 3.999, 1) == 'bilinear'
     assert select_sampling(config, 4, 1) == 'nearest'
     assert select_sampling(config, 4.001, 1) == 'nearest'
 
@@ -20,7 +22,7 @@ def test_downsampling(mode):
     assert select_sampling(SamplingConfig(downsampling=mode), .5, 1) == mode
 
 
-@pytest.mark.parametrize('mode', ['nearest', 'bilinear', 'antialiased_nearest'])
+@pytest.mark.parametrize('mode', ['nearest', 'bilinear'])
 def test_explicit_upsampling(mode):
     config = SamplingConfig(upsampling=mode)
     assert select_sampling(config, 2, 1) == mode
@@ -28,20 +30,20 @@ def test_explicit_upsampling(mode):
 
 
 def test_adaptive_threshold_and_integer_preference():
-    config = SamplingConfig(moderate_filter='bilinear', high_filter='antialiased_nearest',
-                            transition_percent=350)
+    config = SamplingConfig(moderate_filter='bilinear', high_filter='nearest',
+                            transition_percent=350, prefer_integer_nearest=True)
     assert select_sampling(config, 3.49, 1) == 'bilinear'
-    assert select_sampling(config, 3.5, 1) == 'antialiased_nearest'
-    assert select_sampling(config, 3.51, 1) == 'antialiased_nearest'
+    assert select_sampling(config, 3.5, 1) == 'nearest'
+    assert select_sampling(config, 3.51, 1) == 'nearest'
     assert select_sampling(config, 3, 1) == 'nearest'
-    assert select_sampling(config, 4, 1) == 'nearest'
     config = replace(config, prefer_integer_nearest=False)
     assert select_sampling(config, 3, 1) == 'bilinear'
-    assert select_sampling(config, 4, 1) == 'antialiased_nearest'
+    assert select_sampling(config, 4, 1) == 'nearest'
+
 
 
 def test_tolerance_and_device_pixel_ratio():
-    config = SamplingConfig(moderate_filter='bilinear')
+    config = SamplingConfig(moderate_filter='bilinear', prefer_integer_nearest=True)
     assert select_sampling(config, 1 + 2e-7, 2) == 'nearest'
     assert select_sampling(config, 1 + 2e-6, 2) == 'bilinear'
     assert select_sampling(config, .75, 1) == 'mipmap'
@@ -50,7 +52,7 @@ def test_tolerance_and_device_pixel_ratio():
 
 
 @pytest.mark.parametrize('kwargs', [
-    {'downsampling': 'smooth'}, {'upsampling': 'mipmap'},
+    {'downsampling': 'smooth'}, {'upsampling': 'antialiased_nearest'}, {'upsampling': 'mipmap'},
     {'moderate_filter': 'adaptive'}, {'high_filter': 'mipmap'},
     {'transition_percent': 100}, {'transition_percent': 100000.01},
     {'transition_percent': 100.001}, {'transition_percent': float('nan')},

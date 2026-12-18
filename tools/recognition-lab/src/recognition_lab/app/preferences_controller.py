@@ -37,6 +37,8 @@ class PreferencesController:
                 value = default
             if key == 'toolbar' and value not in _TOOLBAR_STYLES:
                 value = default
+            if key in ('sampling_upsampling', 'sampling_moderate_filter', 'sampling_high_filter') and value == 'antialiased_nearest':
+                value = 'bilinear'
             values[key] = value
         # Validate each stored setting independently so one invalid entry does not
         # discard the other preferences.

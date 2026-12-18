@@ -74,9 +74,9 @@ def test_viewer_paint_selects_configured_modes(monkeypatch):
         seen.append(mode)
         draw(self, canvas, mode)
     monkeypatch.setattr(SamplingImage, 'draw', record)
-    viewer.set_sampling_config(SamplingConfig(upsampling='antialiased_nearest'))
+    viewer.set_sampling_config(SamplingConfig(upsampling='bilinear'))
     resource = viewer.sampling_image
-    for scale, expected in [(.5, 'mipmap'), (1, 'nearest'), (1.5, 'antialiased_nearest')]:
+    for scale, expected in [(.5, 'mipmap'), (1, 'nearest'), (1.5, 'bilinear')]:
         viewer.set_transform(ViewportTransform(scale, .2, .3))
         viewer.render(QPixmap(200, 200))
         assert seen[-1] == expected
@@ -85,3 +85,15 @@ def test_viewer_paint_selects_configured_modes(monkeypatch):
     viewer.render(QPixmap(200, 200))
     assert seen[-1] == 'bilinear'
     assert viewer.sampling_image is resource
+
+
+def test_removed_filter_preferences_migrate_on_load(tmp_path):
+    settings = QSettings(str(tmp_path / 'settings.ini'), QSettings.Format.IniFormat)
+    for name in ('upsampling', 'moderate_filter', 'high_filter'):
+        settings.setValue('preferences/sampling_' + name, 'antialiased_nearest')
+    settings.setValue('preferences/sampling_transition_percent', 550.25)
+    settings.setValue('preferences/sampling_prefer_integer_nearest', True)
+    controller = PreferencesController(settings, None, 'Fusion', lambda _: None, lambda: None)
+    config = controller.sampling_config()
+    assert (config.upsampling, config.moderate_filter, config.high_filter) == ('bilinear',) * 3
+    assert config.transition_percent == 550.25 and config.prefer_integer_nearest
