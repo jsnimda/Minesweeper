@@ -101,7 +101,7 @@ class MainWindow(QMainWindow):
         self.pipeline = Pipeline()
         self.session = RecognitionSession()
         self.history_recorder = HistoryRecorder()
-        self.recognition_history = RecognitionExecutionRecorder(self.history_recorder, self.log_event)
+        self.recognition_history = RecognitionExecutionRecorder(self.history_recorder, self.log_event, self.session)
         self._display_screens = set()
         application = QApplication.instance()
         application.screenAdded.connect(self._display_changed)

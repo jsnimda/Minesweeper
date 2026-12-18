@@ -292,6 +292,64 @@ def test_detection_geometry_and_run_all_register_only_new_outputs(app, window, t
     assert not recorder.repository.payload(output.id).detections_reused
 
 
+def test_live_artifact_associations_follow_accepted_results(app, window, tmp_path, monkeypatch):
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    history = window.recognition_history
+    window.pipeline.detect = lambda *args: RecognitionResult([Detection('grid', .9, (1, 2, 10, 12))])
+
+    def run(mode):
+        window.recognition_controller.run(mode)
+        deliver(app, window.operations)
+
+    run('yolo')
+    first = history.live_artifact('detection')
+    assert first == store.output_artifacts(store.children(context.id)[-1].id)[0]
+    run('yolo')
+    second = history.live_artifact('detection')
+    assert second != first
+    assert recorder.repository.payload(first.id) == recorder.repository.payload(second.id)
+
+    window.pipeline.phase = object()
+    window.pipeline.geometry = lambda image, previous, settings: RecognitionResult(list(previous.detections))
+    run('geometry')
+    geometry = history.live_artifact('geometry')
+    assert geometry == store.output_artifacts(store.children(context.id)[-1].id)[0]
+    assert history.live_artifact('detection') == second
+    run('geometry')
+    assert history.live_artifact('geometry') != geometry
+    assert history.live_artifact('detection') == second
+
+    original = store.create_artifact
+    def fail_geometry(context_id, artifact_type, **kwargs):
+        if artifact_type == 'recognition_geometry':
+            raise ValueError('registration failed')
+        return original(context_id, artifact_type, **kwargs)
+    monkeypatch.setattr(store, 'create_artifact', fail_geometry)
+    run('geometry')
+    assert history.live_artifact('geometry') is None
+    assert history.live_artifact('detection') == second
+
+    def fail(context_id, artifact_type, **kwargs):
+        if artifact_type == 'recognition_detection':
+            raise ValueError('registration failed')
+        return original(context_id, artifact_type, **kwargs)
+    monkeypatch.setattr(store, 'create_artifact', fail)
+    run('yolo')
+    assert history.live_artifact('detection') is None
+    assert history.live_artifact('geometry') is None
+    monkeypatch.setattr(store, 'create_artifact', original)
+    run('yolo')
+    assert history.live_artifact('detection') is not None
+    window.recognition_controller.models_unloaded()
+    assert history.live_artifact('detection') is None
+    run('yolo')
+    assert history.live_artifact('detection') is not None
+    recorder.repository.clear()
+    assert history.live_artifact('detection') is None
+    assert history.live_artifact('geometry') is None
+
+
 def test_snapshot_failure_and_terminal_retry_do_not_change_live_result_or_duplicate(app, window, tmp_path, monkeypatch):
     recorder, context = prepare(window, tmp_path)
     store = recorder.repository.store

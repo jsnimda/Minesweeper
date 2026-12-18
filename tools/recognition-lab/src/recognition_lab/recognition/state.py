@@ -170,6 +170,8 @@ class RecognitionSelection:
     """Owns the current snapshot and selection, independent of any UI widget."""
     def __init__(self):
         self.snapshot = None
+        self.detection_identity = None
+        self.geometry_identity = None
         self.selected = None
         # Each grid is either pending, successful, failed (message), or absent.
         self._cells: dict[ResultId, CellRecognition | CellRequest | str] = {}
@@ -428,11 +430,14 @@ class RecognitionSelection:
         self._cell_versions.clear()
         self.clear_dense()
         old = self.snapshot
-        if not (geometry_update and old is not None and result is not None
+        retained_detection = (geometry_update and old is not None and result is not None
                 and old.result.detection_provenance is result.detection_provenance
                 and len(old.result.detections) == len(result.detections)
-                and all(a is b for a, b in zip(old.result.detections, result.detections))):
+                and all(a is b for a, b in zip(old.result.detections, result.detections)))
+        if not retained_detection:
             self.clear_numeric()
+            self.detection_identity = object() if result is not None else None
+        self.geometry_identity = object() if result is not None else None
         old_index = old.detection_index(self.selected) if old is not None else None
         old_detection = old.result.detections[old_index] if old_index is not None else None
         self.snapshot = ResultSnapshot(result) if result is not None else None

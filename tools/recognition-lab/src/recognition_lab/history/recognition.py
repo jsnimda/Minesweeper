@@ -2,6 +2,7 @@
 from dataclasses import dataclass, field, replace
 
 from ..execution import ConfigurationSnapshot, Lifecycle, Outcome
+from ..execution.model import ArtifactReference
 from .result_snapshots import (cell_result_snapshot, dense_inspection_snapshot,
                                grid_result_snapshot, numeric_result_snapshot, NumericResultsSnapshot)
 from .stage_traces import stage_evidence
@@ -33,10 +34,42 @@ class RecognitionExecutionRecorder:
     obsolete generation). Lifecycle timing measures GUI-side scheduling and
     delivery, not inference stage timings.
     """
-    def __init__(self, recorder, log_event):
+    def __init__(self, recorder, log_event, session=None):
         self.recorder = recorder
         self.log_event = log_event
         self._jobs = {}
+        self._session = session
+        self._live_artifacts = {}
+
+    def live_artifact(self, kind):
+        """Resolve the current detection or geometry artifact, if still valid."""
+        if kind not in ('detection', 'geometry') or self._session is None:
+            return None
+        context = self.recorder.current_context
+        identity = getattr(self._session.selection, f'{kind}_identity')
+        association = self._live_artifacts.get(kind)
+        if context is None or identity is None or association is None:
+            return None
+        token, context_id, artifact_id = association
+        if token is not identity or context_id != context.id:
+            return None
+        try:
+            artifact = self.recorder.repository.store.get(artifact_id)
+        except KeyError:
+            return None
+        if (not isinstance(artifact, ArtifactReference) or artifact.input_context_id != context.id
+                or artifact.artifact_type != f'recognition_{kind}'):
+            return None
+        return artifact
+
+    def _associate(self, kind, result, artifact, context_id):
+        if self._session is None or self._session.result is not result:
+            return
+        identity = getattr(self._session.selection, f'{kind}_identity')
+        self._live_artifacts.pop(kind, None)
+        context = self.recorder.current_context
+        if artifact is not None and identity is not None and context is not None and context.id == context_id:
+            self._live_artifacts[kind] = (identity, context_id, artifact.id)
 
     def _log_failure(self, operation, exc):
         self.log_event('error', 'history', f'Recognition recording failed: {type(exc).__name__}: {exc}', operation.job)
@@ -223,6 +256,8 @@ class RecognitionExecutionRecorder:
             if grid.geometry_provenance is not None and not result.geometry_error:
                 geometry_ref = record('recognition_geometry',
                                       lambda: grid_result_snapshot(grid, detections_reused=True), geometry)
+            self._associate('detection', grid, detection_ref, execution.input_context_id)
+            self._associate('geometry', grid, geometry_ref, execution.input_context_id)
             # Run All passes the detected result to geometry and to each numeric
             # attempt; cell recognition is invoked only with an accepted grid.
             consume(geometry_consumer, detection_ref, detected)
@@ -257,11 +292,13 @@ class RecognitionExecutionRecorder:
             if unattributed:
                 record('recognition_numeric_aggregate', lambda: NumericResultsSnapshot(tuple(unattributed)))
         elif kind == 'yolo':
-            record('recognition_detection', lambda: replace(grid_result_snapshot(result, include_geometry=False), carried_geometry=False),
+            ref = record('recognition_detection', lambda: replace(grid_result_snapshot(result, include_geometry=False), carried_geometry=False),
                    find_operation('detection', 'Detection API', producer=True))
+            self._associate('detection', result, ref, execution.input_context_id)
         elif kind == 'geometry':
-            record('recognition_geometry', lambda: grid_result_snapshot(result, detections_reused=True),
+            ref = record('recognition_geometry', lambda: grid_result_snapshot(result, detections_reused=True),
                    find_operation('geometry', 'Geometry API', producer=True))
+            self._associate('geometry', result, ref, execution.input_context_id)
         elif kind == 'cell' and not result.carried_forward:
             record('recognition_cells', lambda: cell_result_snapshot(
                 result, incremental=execution.configuration.values['cell']['incremental']),
