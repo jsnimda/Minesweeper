@@ -19,6 +19,7 @@ from ..diagnostics.panel import DiagnosticsPanel
 from ..diagnostics.performance_panel import PerformancePanel
 from ..diagnostics.session_log import SessionLog
 from ..gameplay_readiness import gameplay_readiness, plan_description
+from ..inspection.history_panel import HistoryPanel
 from ..inspection.cell_inspection import hit_recognition, selected_bounds
 from ..inspection.dense_inspection import OVERVIEW_MODE, PREDICTION_MODES
 from ..inspection.inspector_controller import InspectorController
@@ -279,6 +280,8 @@ class MainWindow(QMainWindow):
         self.explorer_tabs = QTabWidget()
         self.explorer_tabs.addTab(explorer, 'Recognition')
         self.explorer_tabs.addTab(self.performance_panel.explorer, 'Performance')
+        self.history_panel = HistoryPanel()
+        self.explorer_tabs.addTab(self.history_panel, 'History')
         self.explorer_dock = self.make_dock('Explorer', self.explorer_tabs, Qt.DockWidgetArea.LeftDockWidgetArea)
 
     def _build_inspector_dock(self):
