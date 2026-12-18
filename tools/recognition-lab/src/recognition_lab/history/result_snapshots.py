@@ -1,0 +1,108 @@
+"""Value-only snapshots for recognition results; no runtime owners are retained.
+
+These functions do not register artifacts or choose which outputs a workflow
+produced. The caller must make that distinction at the result delivery boundary.
+"""
+from dataclasses import dataclass
+
+import numpy as np
+
+
+def _values(array):
+    """Convert numeric arrays to immutable nested tuples of Python scalars."""
+    if array is None:
+        return None
+    array = np.asarray(array)
+    if array.dtype.kind not in 'biuf':
+        raise TypeError('Expected numeric prediction values')
+    def freeze(value):
+        if isinstance(value, list):
+            return tuple(freeze(item) for item in value)
+        return value
+    return freeze(array.tolist())
+
+
+@dataclass(frozen=True, slots=True)
+class DetectionSnapshot:
+    name: str
+    confidence: float
+    box: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class GeometrySnapshot:
+    detection_index: int
+    crop_box: tuple[int, ...]
+    crop_clipped: bool
+    status: str | None
+    reasons: tuple[str, ...]
+    x_edges: tuple[float, ...] | None
+    y_edges: tuple[float, ...] | None
+    x_indices: tuple[int, ...] | None
+    y_indices: tuple[int, ...] | None
+
+
+@dataclass(frozen=True, slots=True)
+class GridResultSnapshot:
+    detections: tuple[DetectionSnapshot, ...]
+    grids: tuple[GeometrySnapshot, ...]
+    job_scope: str | None
+    carried_geometry: bool
+
+
+def grid_result_snapshot(result):
+    detections = tuple(DetectionSnapshot(d.name, float(d.confidence), tuple(d.box)) for d in result.detections)
+    grids = []
+    for grid in result.grids:
+        compact = grid.compact_result
+        candidate = None if compact is None else compact.candidate_geometry
+        grids.append(GeometrySnapshot(
+            grid.detection_index, tuple(grid.crop.box), grid.crop.clipped,
+            None if compact is None else compact.status,
+            () if compact is None else tuple(compact.reasons),
+            None if candidate is None else _values(candidate.x_edges),
+            None if candidate is None else _values(candidate.y_edges),
+            None if candidate is None else tuple(candidate.x_indices),
+            None if candidate is None else tuple(candidate.y_indices)))
+    return GridResultSnapshot(detections, tuple(grids), result.job_scope, result.carried_geometry)
+
+
+@dataclass(frozen=True, slots=True)
+class CellResultSnapshot:
+    detection_index: int
+    x_edges: tuple
+    y_edges: tuple
+    extraction_valid: tuple
+    predictions: tuple
+    visible_probabilities: tuple
+    surface_probabilities: tuple | None
+    content_probabilities: tuple | None
+    model_id: int
+    carried_forward: bool
+
+
+def cell_result_snapshot(result):
+    board = result.board
+    return CellResultSnapshot(result.grid.detection_index, _values(board.x_edges), _values(board.y_edges),
+                              _values(board.extraction_valid), _values(board.visible_predictions),
+                              _values(board.visible_probabilities), _values(board.surface_probabilities),
+                              _values(board.content_probabilities), result.model_id, result.carried_forward)
+
+
+@dataclass(frozen=True, slots=True)
+class NumericResultSnapshot:
+    detection_index: int
+    text: str
+    original_size: tuple[int, int]
+    input_size: tuple[int, int]
+    frame_path: tuple[int, ...]
+    crop_box: tuple[int, ...]
+    crop_clipped: bool
+    model_id: int
+
+
+def numeric_result_snapshot(result):
+    inference = result.inference
+    return NumericResultSnapshot(result.detection_index, inference.text, tuple(inference.original_size),
+                                 tuple(inference.input_size), tuple(inference.frame_path),
+                                 tuple(result.crop.box), result.crop.clipped, result.model_id)
