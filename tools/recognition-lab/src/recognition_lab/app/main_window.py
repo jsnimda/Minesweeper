@@ -37,6 +37,7 @@ from ..recognition.pipeline import Pipeline, Settings
 from ..recognition.provenance import stage_summary
 from ..recognition.reporting import completion_summary, grid_validation_messages
 from ..recognition.session import RecognitionSession
+from ..history.recording import HistoryRecorder
 from ..solver_controller import SolverController, SolverSettings
 from ..viewer.cell_visualization import (CONFIDENCE_LEGEND, STATE_LEGEND, draw_cell_outline,
                                          draw_cells, draw_refresh_cells, overlay_available)
@@ -98,6 +99,7 @@ class MainWindow(QMainWindow):
     def _initialize_state(self):
         self.pipeline = Pipeline()
         self.session = RecognitionSession()
+        self.history_recorder = HistoryRecorder()
         self._display_screens = set()
         application = QApplication.instance()
         application.screenAdded.connect(self._display_changed)
@@ -904,12 +906,31 @@ class MainWindow(QMainWindow):
         self.update_empty_states()
         self.update_action_states()
 
+    def _accept_acquired_frame(self, frame, *, continuation=False):
+        try:
+            self.set_frame(frame, continuation=continuation)
+        except Exception:
+            if not continuation and self.session.frame is frame:
+                self.history_recorder.invalidate()
+            raise
+
+    def _record_acquisition(self, record):
+        # Acquisition has already become live; recording must not prevent use.
+        try:
+            record()
+        except Exception as exc:
+            self.history_recorder.invalidate()
+            self.log_event('error', 'history', f'Acquisition recording failed: {type(exc).__name__}: {exc}')
+
     def open_image(self):
         path, _ = QFileDialog.getOpenFileName(self, 'Open image', '', 'Images (*.png *.jpg *.jpeg *.bmp *.webp)')
         if path: self.load_image(path)
     def load_image(self, path):
         try:
-            with Image.open(path) as image: self.set_frame(Frame(np.array(image.convert('RGB'), dtype=np.uint8), None, f'File: {path}\nDesktop mapping unavailable', metadata=FrameMetadata('image file', file_path=str(path))))
+            with Image.open(path) as image:
+                frame = Frame(np.array(image.convert('RGB'), dtype=np.uint8), None, f'File: {path}\nDesktop mapping unavailable', metadata=FrameMetadata('image file', file_path=str(path)))
+            self._accept_acquired_frame(frame)
+            self._record_acquisition(lambda: self.history_recorder.record_file(frame, path))
         except Exception as exc:
             self.log_event('error', 'image loading', f'{path}: {type(exc).__name__}: {exc}')
             QMessageBox.warning(self, 'Image error', str(exc))
@@ -1006,7 +1027,9 @@ class MainWindow(QMainWindow):
                 if continuation and not continuation_is_current():
                     raise ValueError('Capture request is obsolete; the frame, selected grid, or cell session changed.')
                 frame.capture = CaptureProvenance(backend, monitor, rect, highres)
-                self.set_frame(frame, continuation=continuation)
+                self._accept_acquired_frame(frame, continuation=continuation)
+                if not continuation:
+                    self._record_acquisition(lambda: self.history_recorder.record_capture(frame, region=region))
             except Exception as exc:
                 self.log_event('error', 'capture', f'{type(exc).__name__}: {exc}')
                 cleanup(True)

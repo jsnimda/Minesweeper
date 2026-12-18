@@ -101,6 +101,18 @@ class HistoryRepository:
             raise ValueError('Artifact is not an image')
         return payload.format
 
+    def record_acquisition(self, *, source_type: str, source_description: str, image, metadata: dict):
+        """Prepare payloads first, then register a context and two initial artifacts."""
+        encoded = self.images.encode(image)
+        _validate_payload(metadata)
+        copied_metadata = deepcopy(metadata)
+        context, (image_ref, metadata_ref) = self.store.create_input_context_with_initial_artifacts(
+            self.session.id, source_type=source_type, source_description=source_description,
+            artifact_types=('image', 'acquisition_metadata'))
+        self._payloads[image_ref.id] = ('image', encoded)
+        self._payloads[metadata_ref.id] = ('object', copied_metadata)
+        return context
+
     def clear(self) -> None:
         """Release history ownership after validating no work is running."""
         self.store.clear_history()

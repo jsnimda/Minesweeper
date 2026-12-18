@@ -265,6 +265,25 @@ class ExecutionStore:
         return self._add(InputContext(self._id_factory(), session_id, self._clock(),
                                       source_type, source_description), session_id)
 
+    def create_input_context_with_initial_artifacts(self, session_id: str, *, source_type: str,
+                                                    source_description: str,
+                                                    artifact_types: tuple[str, ...]):
+        """Atomically create a context and its producer-free initial references."""
+        self._parent(session_id, Session)
+        ids = [self._id_factory() for _ in range(1 + len(artifact_types))]
+        if any(not isinstance(value, str) or not value for value in ids):
+            raise ValueError('Identity must be a nonempty string')
+        if len(set(ids)) != len(ids) or any(value in self._used_ids for value in ids):
+            raise ValueError('Duplicate identity')
+        context = InputContext(ids[0], session_id, self._clock(), source_type, source_description)
+        artifacts = tuple(ArtifactReference(identity, kind, context.id)
+                          for identity, kind in zip(ids[1:], artifact_types))
+        self._add(context, session_id)
+        for artifact in artifacts:
+            self._add(artifact)
+        self._initial_artifacts[context.id] = [artifact.id for artifact in artifacts]
+        return context, artifacts
+
     def create_execution(self, input_context_id: str, name: str, *,
                          configuration: ConfigurationSnapshot | None = None) -> Execution:
         self._parent(input_context_id, InputContext)

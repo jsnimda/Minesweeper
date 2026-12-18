@@ -157,3 +157,15 @@ def test_store_ownership_is_exclusive_and_standalone_clear_still_works():
     assert standalone.get(session.id) == session
     with pytest.raises(KeyError):
         standalone.get(context.id)
+
+
+def test_acquisition_duplicate_identity_rejected_without_partial_context():
+    from recognition_lab.execution import ExecutionStore
+
+    ids = iter(['session', 'context', 'duplicate', 'duplicate'])
+    repo = HistoryRepository(store=ExecutionStore(id_factory=lambda: next(ids)))
+    with pytest.raises(ValueError, match='Duplicate'):
+        repo.record_acquisition(source_type='image', source_description='image',
+                                image=np.zeros((2, 2, 3), dtype=np.uint8), metadata={})
+    assert repo.store.children(repo.session.id) == ()
+    assert repo._payloads == {}
