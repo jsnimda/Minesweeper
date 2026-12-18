@@ -241,7 +241,9 @@ class RecognitionExecutionRecorder:
                 try:
                     value_index = value.detection_index
                     if (type(index) is int and 0 <= index < len(grid.detections)
-                            and type(value_index) is int and value_index == index):
+                            and type(value_index) is int and value_index == index
+                            and (getattr(value, 'detection', None) is None
+                                 or value.detection.name == grid.detections[index].name)):
                         expected = f'{grid.detections[index].name} (detection {index + 1})'
                         numeric = find_operation('numeric', expected, producer=True)
                 except Exception as exc:

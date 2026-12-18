@@ -337,3 +337,21 @@ def test_numeric_aggregate_preserves_identity_and_invalid_attribution():
     values = recorder.repository.payload(aggregate.id).results
     assert [(v.detection_index, v.detection_name, v.text) for v in values] == [(12, 'mine_counter', 'first'), (0, None, 'second')]
     assert any(a.artifact_type == 'recognition_detection' for a in artifacts)
+
+
+def test_numeric_conflicting_detection_name_is_not_attributed():
+    recorder, frame, context, tracker, _ = setup()
+    store = recorder.repository.store
+    job = NS(job=1, label='all recognition', history_configuration=lambda: {})
+    tracker.started(job, frame)
+    result = RecognitionResult([Detection('timer', .9, (0., 0., 2., 2.))])
+    result.execution_trace = ExecutionTrace('trace', (span(0, None, 'Run All'),
+        span(1, 0, 'Detection stage'), span(2, 0, 'Numeric recognition stage'),
+        span(3, 2, 'timer (detection 1)')))
+    value = numeric(0, '1')
+    value.detection = Detection('mine_counter', .8, (0., 0., 1., 1.))
+    tracker.record_result(1, 'all', CompleteRecognition(result, None, 'no_model', numeric_results={0: value}))
+    execution, = store.children(context.id)
+    artifacts = store.execution_output_artifacts(execution.id)
+    assert any(a.artifact_type == 'recognition_numeric_aggregate' for a in artifacts)
+    assert not any(a.artifact_type == 'recognition_numeric' for a in artifacts)
