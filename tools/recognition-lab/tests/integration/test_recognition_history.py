@@ -1,0 +1,190 @@
+import numpy as np
+from PIL import Image
+
+from recognition_lab.app import main_window as ui
+from recognition_lab.capture.frame import Frame
+from recognition_lab.execution import Lifecycle
+from recognition_lab.recognition.results import CompleteRecognition, Detection, RecognitionResult
+from tests.integration.test_capture_continuation import window
+from tests.support.operations import deliver
+
+
+def prepare(window, tmp_path):
+    path = tmp_path / 'board.png'
+    Image.new('RGB', (32, 20)).save(path)
+    window.load_image(path)
+    window.model_controls.device.setCurrentText('cpu')
+    window.pipeline.yolo, window.pipeline.yolo_id = object(), 1
+    return window.history_recorder, window.history_recorder.current_context
+
+
+def test_run_all_and_independent_repeated_actions(app, window, tmp_path):
+    recorder, context = prepare(window, tmp_path)
+    result = lambda: RecognitionResult([Detection('grid', .9, (1, 2, 10, 12))])
+    window.pipeline.run_all = lambda *args: CompleteRecognition(result(), None, 'no_model')
+    window.pipeline.detect = lambda *args: result()
+    store = recorder.repository.store
+    image = store.initial_artifacts(context.id)[0]
+    window.recognition_controller.run('all')
+    running, = store.children(context.id)
+    assert running.status == Lifecycle.RUNNING and store.input_artifacts(running.id) == (image,)
+    deliver(app, window.operations)
+    assert store.get(running.id).status == Lifecycle.COMPLETED
+    for _ in range(2):
+        window.recognition_controller.run('yolo')
+        deliver(app, window.operations)
+    executions = store.children(context.id)
+    assert len(executions) == 3 and len({item.id for item in executions}) == 3
+    assert all(item.status == Lifecycle.COMPLETED for item in executions)
+    assert all(store.input_artifacts(item.id) == (image,) for item in executions)
+
+
+def test_failure_and_obsolete_result_finish_history(app, window, tmp_path, monkeypatch):
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    monkeypatch.setattr(ui.QMessageBox, 'warning', lambda *args: None)
+    def fail(*args):
+        raise RuntimeError('inference failed')
+    window.pipeline.detect = fail
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    failed, = store.children(context.id)
+    assert failed.status == Lifecycle.FAILED and failed.outcome.code == 'worker_failure'
+    window.pipeline.detect = lambda *args: RecognitionResult()
+    window.recognition_controller.run('yolo')
+    window.set_frame(Frame(np.ones((20, 32, 3), dtype=np.uint8), None, 'replacement'))
+    deliver(app, window.operations)
+    assert store.children(context.id)[1].status == Lifecycle.CANCELLED
+
+
+def test_missing_context_rejected_request_and_recording_failure(app, window, tmp_path, monkeypatch):
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    window.pipeline.detect = lambda *args: RecognitionResult()
+    monkeypatch.setattr(ui.QMessageBox, 'warning', lambda *args: None)
+    window.recognition_controller.run('geometry')
+    # Geometry without a grid is rejected before the worker is scheduled.
+    assert store.children(context.id) == ()
+    monkeypatch.setattr(recorder, 'image_for_frame', lambda frame: (_ for _ in ()).throw(ValueError('storage failed')))
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    assert window.session.result is not None and store.children(context.id) == ()
+    assert 'Recognition recording failed' in window.session_log.text()
+    recorder.repository.clear()
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    assert recorder.current_context is None
+    assert store.children(recorder.repository.session.id) == ()
+
+
+def test_continued_frame_becomes_execution_input(app, window, tmp_path, monkeypatch):
+    from tests.integration.test_capture_continuation import initialized
+
+    recorder, context = prepare(window, tmp_path)
+    window.pipeline.phase, window.pipeline.phase_id = object(), 2
+    window.pipeline.cell, window.pipeline.cell_id = object(), 3
+    initialized(window)
+    frame = Frame(np.full((20, 32, 3), 42, dtype=np.uint8), None, 'continued')
+    monkeypatch.setattr(ui, 'capture_frame', lambda *args: frame)
+    window.capture(False, continuation=True)
+    assert window.session.frame is frame
+    window.pipeline.detect = lambda *args: RecognitionResult()
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    store = recorder.repository.store
+    execution, = store.children(context.id)
+    image, = store.input_artifacts(execution.id)
+    assert image.id != store.initial_artifacts(context.id)[0].id
+    assert image.producer_id is None
+    assert np.array_equal(recorder.repository.payload(image.id), frame.image)
+
+
+def test_failed_association_cancels_pending_record_without_affecting_live_result(app, window, tmp_path, monkeypatch):
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    monkeypatch.setattr(store, 'add_input', lambda *args: (_ for _ in ()).throw(ValueError('association failed')))
+    window.pipeline.detect = lambda *args: RecognitionResult()
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    execution, = store.children(context.id)
+    assert execution.status == Lifecycle.CANCELLED
+    assert execution.outcome.code == 'recording_failed'
+    assert window.session.result is not None
+
+
+def test_terminal_transition_retries_preserve_success_and_failure(app, window, tmp_path, monkeypatch):
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    original = store.transition
+    attempts = []
+    def flaky(identity, status, *, outcome=None):
+        if status in (Lifecycle.COMPLETED, Lifecycle.FAILED):
+            attempts.append((identity, status, outcome))
+            if sum(item[0] == identity for item in attempts) == 1:
+                raise ValueError('temporary failure')
+        return original(identity, status, outcome=outcome)
+    monkeypatch.setattr(store, 'transition', flaky)
+    monkeypatch.setattr(ui.QMessageBox, 'warning', lambda *args: None)
+    window.pipeline.detect = lambda *args: RecognitionResult()
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    def fail(*args):
+        raise RuntimeError('inference failed')
+    window.pipeline.detect = fail
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    success, failure = store.children(context.id)
+    assert success.status == Lifecycle.COMPLETED
+    assert failure.status == Lifecycle.FAILED
+    assert failure.outcome.code == 'worker_failure' and failure.outcome.detail == 'RuntimeError: inference failed'
+    assert [item[1] for item in attempts] == [Lifecycle.COMPLETED, Lifecycle.COMPLETED, Lifecycle.FAILED, Lifecycle.FAILED]
+    assert attempts[2][2] == attempts[3][2]
+
+
+def test_persistent_failure_then_later_job_preserves_intended_status(app, window, tmp_path, monkeypatch):
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    original = store.transition
+    blocked = set()
+    def flaky(identity, status, *, outcome=None):
+        if status == Lifecycle.COMPLETED and (not blocked or identity in blocked):
+            blocked.add(identity)
+            raise ValueError('persistent failure')
+        return original(identity, status, outcome=outcome)
+    monkeypatch.setattr(store, 'transition', flaky)
+    window.pipeline.detect = lambda *args: RecognitionResult()
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    first, = store.children(context.id)
+    assert first.status == Lifecycle.RUNNING and window.session.result is not None
+    assert 'persistent failure' in window.session_log.text()
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    first, second = store.children(context.id)
+    assert first.status == Lifecycle.RUNNING and second.status == Lifecycle.COMPLETED
+    blocked.clear()
+    monkeypatch.setattr(store, 'transition', original)
+    window.recognition_history.finished()
+    assert store.get(first.id).status == Lifecycle.COMPLETED
+
+
+def test_failed_registration_cleanup_is_retained_and_retried(app, window, tmp_path, monkeypatch):
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    original = store.transition
+    cancelled = []
+    def transition(identity, status, *, outcome=None):
+        if status == Lifecycle.CANCELLED:
+            cancelled.append((identity, outcome))
+            if len(cancelled) == 1:
+                raise ValueError('cleanup temporarily failed')
+        return original(identity, status, outcome=outcome)
+    monkeypatch.setattr(store, 'transition', transition)
+    monkeypatch.setattr(store, 'add_input', lambda *args: (_ for _ in ()).throw(ValueError('association failed')))
+    window.pipeline.detect = lambda *args: RecognitionResult()
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    execution, = store.children(context.id)
+    assert execution.status == Lifecycle.CANCELLED and execution.outcome.code == 'recording_failed'
+    assert len(cancelled) == 2 and cancelled[0][1] == cancelled[1][1]
+    assert window.session.result is not None

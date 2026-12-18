@@ -38,6 +38,7 @@ from ..recognition.provenance import stage_summary
 from ..recognition.reporting import completion_summary, grid_validation_messages
 from ..recognition.session import RecognitionSession
 from ..history.recording import HistoryRecorder
+from ..history.recognition import RecognitionExecutionRecorder
 from ..solver_controller import SolverController, SolverSettings
 from ..viewer.cell_visualization import (CONFIDENCE_LEGEND, STATE_LEGEND, draw_cell_outline,
                                          draw_cells, draw_refresh_cells, overlay_available)
@@ -100,6 +101,7 @@ class MainWindow(QMainWindow):
         self.pipeline = Pipeline()
         self.session = RecognitionSession()
         self.history_recorder = HistoryRecorder()
+        self.recognition_history = RecognitionExecutionRecorder(self.history_recorder, self.log_event)
         self._display_screens = set()
         application = QApplication.instance()
         application.screenAdded.connect(self._display_changed)
@@ -1111,6 +1113,7 @@ class MainWindow(QMainWindow):
 
     @Slot(object)
     def operation_started(self, operation):
+        self.recognition_history.started(operation, self.session.frame)
         self.lifecycle_controller.consume_preparation_summary()
         self.statusBar().showMessage('Processing…')
         self.log_event('info', operation.label, 'Started', operation.job)
@@ -1119,6 +1122,7 @@ class MainWindow(QMainWindow):
 
     @Slot(object, object)
     def operation_succeeded(self, operation, result):
+        self.recognition_history.succeeded(operation)
         severity, summary = completion_summary(result)
         self.log_event(severity, operation.label, summary, operation.job)
         if operation.guard_generation:
@@ -1127,6 +1131,8 @@ class MainWindow(QMainWindow):
 
     @Slot(object, str, str)
     def operation_failed(self, operation, error, details):
+        if getattr(self, 'recognition_history', None) is not None:
+            self.recognition_history.failed(operation, error)
         if getattr(self, 'gameplay_controller', None) is not None and self.gameplay_controller.handle_failure(operation, error, details):
             return
         if getattr(self, 'solver_controller', None) is not None and self.solver_controller.handle_failure(operation, error, details):
@@ -1141,6 +1147,7 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def operation_finished(self):
+        self.recognition_history.finished()
         self.recognition_controller.operation_finished()
         self.solver_controller.operation_finished()
         self.gameplay_controller.operation_finished()
