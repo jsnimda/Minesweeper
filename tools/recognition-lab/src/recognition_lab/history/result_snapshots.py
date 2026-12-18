@@ -48,23 +48,24 @@ class GridResultSnapshot:
     grids: tuple[GeometrySnapshot, ...]
     job_scope: str | None
     carried_geometry: bool
+    detections_reused: bool = False
 
 
-def grid_result_snapshot(result):
-    detections = tuple(DetectionSnapshot(d.name, float(d.confidence), tuple(d.box)) for d in result.detections)
+def grid_result_snapshot(result, *, detections_reused=False):
+    detections = () if detections_reused else tuple(DetectionSnapshot(d.name, float(d.confidence), tuple(float(v) for v in d.box)) for d in result.detections)
     grids = []
     for grid in result.grids:
         compact = grid.compact_result
         candidate = None if compact is None else compact.candidate_geometry
         grids.append(GeometrySnapshot(
-            grid.detection_index, tuple(grid.crop.box), grid.crop.clipped,
+            int(grid.detection_index), tuple(int(v) for v in grid.crop.box), bool(grid.crop.clipped),
             None if compact is None else compact.status,
             () if compact is None else tuple(compact.reasons),
             None if candidate is None else _values(candidate.x_edges),
             None if candidate is None else _values(candidate.y_edges),
-            None if candidate is None else tuple(candidate.x_indices),
-            None if candidate is None else tuple(candidate.y_indices)))
-    return GridResultSnapshot(detections, tuple(grids), result.job_scope, result.carried_geometry)
+            None if candidate is None else tuple(int(v) for v in candidate.x_indices),
+            None if candidate is None else tuple(int(v) for v in candidate.y_indices)))
+    return GridResultSnapshot(detections, tuple(grids), result.job_scope, result.carried_geometry, detections_reused)
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,14 +80,22 @@ class CellResultSnapshot:
     content_probabilities: tuple | None
     model_id: int
     carried_forward: bool
+    scope: str = 'full'
+    requested_indices: tuple[int, ...] | None = None
+    encoded_indices: tuple[int, ...] | None = None
 
 
-def cell_result_snapshot(result):
+def cell_result_snapshot(result, *, incremental=False):
     board = result.board
+    workload = getattr(board, 'incremental_workload', None)
+    if incremental and (workload is None or not workload.targeted):
+        raise ValueError('Incremental result lacks workload scope')
     return CellResultSnapshot(result.grid.detection_index, _values(board.x_edges), _values(board.y_edges),
                               _values(board.extraction_valid), _values(board.visible_predictions),
                               _values(board.visible_probabilities), _values(board.surface_probabilities),
-                              _values(board.content_probabilities), result.model_id, result.carried_forward)
+                              _values(board.content_probabilities), result.model_id, result.carried_forward, 'incremental' if incremental else 'full',
+                              tuple(workload.requested_indices) if incremental else None,
+                              tuple(workload.encoded_indices) if incremental else None)
 
 
 @dataclass(frozen=True, slots=True)

@@ -258,3 +258,143 @@ def test_stage_specific_configuration_values(window, tmp_path):
                                     identity=SimpleNamespace(kind='trial', index=1, subindex=3))
     dense = controller._history_configuration('dense', request=dense_request)
     assert dense['dense']['device'] == 'cpu' and dense['dense']['selection_subindex'] == 3
+
+
+def test_detection_geometry_and_run_all_register_only_new_outputs(app, window, tmp_path):
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    result = RecognitionResult([Detection('grid', .9, (1, 2, 10, 12))])
+    window.pipeline.detect = lambda *args: result
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    first, = store.children(context.id)
+    image, = store.input_artifacts(first.id)
+    artifact, = store.output_artifacts(first.id)
+    assert store.artifact_producer(artifact.id) == first
+    assert artifact.artifact_type == 'recognition_grid'
+    result.detections[0].confidence = .1
+    assert recorder.repository.payload(artifact.id).detections[0].confidence == .9
+    window.pipeline.phase = object()
+    window.pipeline.geometry = lambda image, previous, settings: RecognitionResult(list(previous.detections))
+    window.recognition_controller.run('geometry')
+    deliver(app, window.operations)
+    geometry = store.children(context.id)[1]
+    geometry_ref, = store.output_artifacts(geometry.id)
+    value = recorder.repository.payload(geometry_ref.id)
+    assert value.detections_reused and value.detections == ()
+    assert store.input_artifacts(geometry.id) == (image,)
+    window.pipeline.run_all = lambda *args: CompleteRecognition(RecognitionResult([Detection('grid', .8, (1, 2, 5, 6))]), None, 'no_model')
+    window.recognition_controller.run('all')
+    deliver(app, window.operations)
+    run = store.children(context.id)[2]
+    output, = store.output_artifacts(run.id)
+    assert output.id != artifact.id and store.artifact_producer(output.id) == run
+    assert not recorder.repository.payload(output.id).detections_reused
+
+
+def test_snapshot_failure_and_terminal_retry_do_not_change_live_result_or_duplicate(app, window, tmp_path, monkeypatch):
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    result = RecognitionResult([Detection('grid', .7, (1, 2, 3, 4))])
+    window.pipeline.detect = lambda *args: result
+    import recognition_lab.history.recognition as history
+    original = history.grid_result_snapshot
+    monkeypatch.setattr(history, 'grid_result_snapshot', lambda *args, **kwargs: (_ for _ in ()).throw(ValueError('snapshot failed')))
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    first, = store.children(context.id)
+    assert first.status == Lifecycle.COMPLETED and store.output_artifacts(first.id) == ()
+    assert window.session.result is result and 'snapshot failed' in window.session_log.text()
+    monkeypatch.setattr(history, 'grid_result_snapshot', original)
+    transition = store.transition
+    attempts = []
+    def retry(identity, status, *, outcome=None):
+        if status == Lifecycle.COMPLETED and not attempts:
+            attempts.append(identity)
+            raise ValueError('temporary terminal failure')
+        return transition(identity, status, outcome=outcome)
+    monkeypatch.setattr(store, 'transition', retry)
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    second = store.children(context.id)[1]
+    assert second.status == Lifecycle.COMPLETED and len(store.output_artifacts(second.id)) == 1
+
+
+def test_obsolete_result_has_no_output(app, window, tmp_path):
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    window.pipeline.detect = lambda *args: RecognitionResult()
+    window.recognition_controller.run('yolo')
+    window.set_frame(Frame(np.ones((20, 32, 3), dtype=np.uint8), None, 'replacement'))
+    deliver(app, window.operations)
+    execution, = store.children(context.id)
+    assert execution.status == Lifecycle.CANCELLED and store.output_artifacts(execution.id) == ()
+
+
+def test_run_all_multiple_outputs_and_partial_failure(app, window, tmp_path):
+    from types import SimpleNamespace
+    from recognition_lab.recognition.results import Crop, NumericRecognition
+    from tests.support.cells import board, grids_result, recognition
+
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    window.pipeline.phase, window.pipeline.phase_id = object(), 2
+    window.pipeline.cell, window.pipeline.cell_id = object(), 3
+    window.pipeline.numeric, window.pipeline.numeric_id = object(), 4
+    image = window.session.frame.image
+    def run_all(*args):
+        prediction = board()
+        result = grids_result(prediction)
+        candidate = result.grids[0].compact_result.candidate_geometry
+        candidate.x_indices, candidate.y_indices = (0, 3), (0, 2)
+        cell = recognition(image, result, result.grids[0], prediction)
+        result.detections.append(Detection('timer', .8, (2, 2, 5, 6)))
+        inference = SimpleNamespace(text='42', original_size=(8, 8), input_size=(16, 16), frame_path=(4, 2))
+        numeric = NumericRecognition(inference, image, result, 1, result.detections[1], Crop((0, 12, 8, 16), False),
+                                     None, 4, 'numeric.pt', None, 'unavailable', 'cpu', 1.)
+        return CompleteRecognition(result, cell, 'completed', numeric_results={1: numeric},
+                                   numeric_errors={2: ('partial numeric failure', 'detail')}, numeric_status='completed')
+    window.pipeline.run_all = run_all
+    window.recognition_controller.run('all')
+    deliver(app, window.operations)
+    execution, = store.children(context.id)
+    artifacts = store.output_artifacts(execution.id)
+    assert [item.artifact_type for item in artifacts] == ['recognition_grid', 'recognition_cells', 'recognition_numeric']
+    assert all(store.artifact_producer(item.id) == execution for item in artifacts)
+    assert recorder.repository.payload(artifacts[2].id).text == '42'
+    assert execution.status == Lifecycle.COMPLETED
+
+
+def test_result_registration_failure_preserves_live_and_has_no_orphan(app, window, tmp_path, monkeypatch):
+    import recognition_lab.history.repository as repository_module
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    window.pipeline.detect = lambda *args: RecognitionResult([Detection('grid', .9, (1, 2, 5, 6))])
+    def fail(value):
+        raise ValueError('payload preparation failed')
+    monkeypatch.setattr(repository_module, '_validate_payload', fail)
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    execution, = store.children(context.id)
+    assert execution.status == Lifecycle.COMPLETED
+    assert store.output_artifacts(execution.id) == ()
+    assert window.session.result is not None
+    assert 'payload preparation failed' in window.session_log.text()
+
+
+def test_result_reference_creation_failure_preserves_live_result(app, window, tmp_path, monkeypatch):
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    window.pipeline.detect = lambda *args: RecognitionResult([Detection('grid', .9, (1, 2, 5, 6))])
+    original = store.create_artifact
+    def create(context_id, artifact_type, **kwargs):
+        if artifact_type == 'recognition_grid':
+            raise ValueError('artifact creation failed')
+        return original(context_id, artifact_type, **kwargs)
+    monkeypatch.setattr(store, 'create_artifact', create)
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    execution, = store.children(context.id)
+    assert execution.status == Lifecycle.COMPLETED and store.output_artifacts(execution.id) == ()
+    assert window.session.result is not None
+    assert 'artifact creation failed' in window.session_log.text()

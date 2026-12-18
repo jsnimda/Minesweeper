@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 
 from ..execution import ConfigurationSnapshot, Lifecycle, Outcome
+from .result_snapshots import cell_result_snapshot, grid_result_snapshot, numeric_result_snapshot
 
 
 RECOGNITION_LABELS = frozenset({
@@ -73,6 +74,41 @@ class RecognitionExecutionRecorder:
             self._log_failure(item.operation, exc)
         else:
             self._jobs.pop(operation.job, None)
+
+    def record_result(self, job, kind, result):
+        """Register only values accepted by the recognition controller on the GUI thread."""
+        item = self._jobs.get(job)
+        if item is None or item.terminal is not None:
+            return
+        operation = item.operation
+        repository = self.recorder.repository
+        try:
+            execution = repository.store.get(item.execution_id)
+        except Exception as exc:
+            self._log_failure(operation, exc)
+            return
+
+        def record(artifact_type, build):
+            try:
+                payload = build()
+                repository.record_result_payload(execution.input_context_id, artifact_type, payload,
+                                                 producer_id=execution.id)
+            except Exception as exc:
+                self._log_failure(operation, exc)
+
+        if kind == 'all':
+            record('recognition_grid', lambda: grid_result_snapshot(result.result))
+            if result.cell is not None:
+                record('recognition_cells', lambda: cell_result_snapshot(result.cell))
+            for value in result.numeric_results.values():
+                record('recognition_numeric', lambda value=value: numeric_result_snapshot(value))
+        elif kind in ('yolo', 'geometry'):
+            record('recognition_grid', lambda: grid_result_snapshot(result, detections_reused=kind == 'geometry'))
+        elif kind == 'cell':
+            record('recognition_cells', lambda: cell_result_snapshot(
+                result, incremental=execution.configuration.values['cell']['incremental']))
+        elif kind == 'numeric':
+            record('recognition_numeric', lambda: numeric_result_snapshot(result))
 
     def succeeded(self, operation):
         self._finish(operation, Lifecycle.COMPLETED)

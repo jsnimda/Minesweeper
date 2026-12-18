@@ -101,6 +101,14 @@ class HistoryRepository:
             raise ValueError('Artifact is not an image')
         return payload.format
 
+    def record_result_payload(self, context_id: str, artifact_type: str, payload, *, producer_id: str):
+        """Prepare an independent snapshot before publishing its artifact reference."""
+        _validate_payload(payload)
+        snapshot = deepcopy(payload)
+        reference = self.store.create_artifact(context_id, artifact_type, producer_id=producer_id)
+        self._payloads[reference.id] = ('object', snapshot)
+        return reference
+
     def record_image_observation(self, context_id: str, image):
         """Store a producer-free observation in an existing context.
 

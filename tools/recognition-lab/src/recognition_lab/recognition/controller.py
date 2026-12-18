@@ -44,7 +44,7 @@ class RecognitionController:
                  log_event: Callable, warn: Callable[[str, str], None],
                  before_replace: Callable[[], None], snapshot_changed: Callable[[], None],
                  derived_changed: Callable[[], None], status_changed: Callable[[], None],
-                 show_prediction: Callable[[], None]):
+                 show_prediction: Callable[[], None], record_result: Callable | None = None):
         self.session = session
         self.pipeline = pipeline
         self.operations = operations
@@ -54,6 +54,7 @@ class RecognitionController:
         self.warn = warn
         self.derived_changed = derived_changed
         self.show_prediction = show_prediction
+        self.record_result = record_result or (lambda *args: None)
         self.before_replace = before_replace
         self.snapshot_changed = snapshot_changed
         self.status_changed = status_changed
@@ -247,8 +248,12 @@ class RecognitionController:
             result.job_scope = mode
             return result
 
+        def completed(result):
+            self.accept_result(result, geometry_update=mode == 'geometry')
+            self.record_result(getattr(self.operations, 'current_job', None), mode, result)
+
         self._start_recognition(
-            action, lambda result: self.accept_result(result, geometry_update=mode == 'geometry'),
+            action, completed,
             operation=f'{mode} recognition',
             configuration=lambda: self._history_configuration(mode, settings=settings))
 
@@ -317,8 +322,10 @@ class RecognitionController:
                 selection.fail_cells(request.identity, 'Result identity mismatch.')
                 self.log_event('error', 'cell recognition', 'Cell result identity mismatch; completion ignored',
                                self.operations.current_job)
-            elif incremental and selection.geometry_id() == request.identity:
-                selection.restore_refresh_cells(request.cells)
+            else:
+                if incremental and selection.geometry_id() == request.identity:
+                    selection.restore_refresh_cells(request.cells)
+                self.record_result(getattr(self.operations, 'current_job', None), 'cell', value)
             self.derived_changed()
 
         def action():
@@ -373,6 +380,7 @@ class RecognitionController:
             selection.numeric_results[index] = value
             selection.numeric_status = 'completed'
             self.derived_changed()
+            self.record_result(getattr(self.operations, 'current_job', None), 'numeric', value)
 
         self._start_recognition(lambda: pipeline.recognize_numeric(image, result, index), completed,
                                 operation='numeric recognition',
@@ -439,6 +447,7 @@ class RecognitionController:
         if outcome.geometry_error:
             self.log_event('error', 'geometry recognition', outcome.geometry_error_details or outcome.geometry_error,
                            self.operations.current_job)
+        self.record_result(getattr(self.operations, 'current_job', None), 'all', outcome)
         failures = run_failures(outcome, include_cells=False)
         if cell is not None:
             selection.publish_cell_result(selection.snapshot.id_for_grid(cell.grid), cell)
