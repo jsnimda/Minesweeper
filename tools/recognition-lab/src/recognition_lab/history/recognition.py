@@ -1,9 +1,11 @@
 """GUI-thread lifecycle recording for independently scheduled recognition jobs."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from ..execution import ConfigurationSnapshot, Lifecycle, Outcome
 from .result_snapshots import (cell_result_snapshot, dense_inspection_snapshot,
                                grid_result_snapshot, numeric_result_snapshot)
+from .stage_traces import stage_evidence
+from .trace_timing import occurrence_from_trace_span
 
 
 RECOGNITION_LABELS = frozenset({
@@ -18,6 +20,8 @@ class _Job:
     execution_id: str
     terminal: Lifecycle | None = None
     outcome: Outcome | None = None
+    pending_operations: dict = field(default_factory=dict)
+    trace_processed: bool = False
 
 
 class RecognitionExecutionRecorder:
@@ -69,12 +73,67 @@ class RecognitionExecutionRecorder:
         # be reclassified by a later finished signal or another job.
         if item.terminal is None:
             item.terminal, item.outcome = status, outcome
+        store = self.recorder.repository.store
+        for identity, (target, target_outcome) in tuple(item.pending_operations.items()):
+            try:
+                current = store.get(identity)
+                if current.status == Lifecycle.PENDING and target in (Lifecycle.COMPLETED, Lifecycle.FAILED):
+                    store.transition(identity, Lifecycle.RUNNING)
+                store.transition(identity, target, outcome=target_outcome)
+            except Exception as exc:
+                self._log_failure(item.operation, exc)
+            else:
+                del item.pending_operations[identity]
+        if item.pending_operations:
+            return
         try:
-            self.recorder.repository.store.transition(item.execution_id, item.terminal, outcome=item.outcome)
+            store.transition(item.execution_id, item.terminal, outcome=item.outcome)
         except Exception as exc:
             self._log_failure(item.operation, exc)
         else:
             self._jobs.pop(operation.job, None)
+
+    def _record_trace(self, item, kind, result, execution):
+        """Import known stage spans once; lifecycle timestamps reflect registration."""
+        if item.trace_processed:
+            return
+        item.trace_processed = True
+        repository, store = self.recorder.repository, self.recorder.repository.store
+        owner = result.result if kind == 'all' else result
+        trace = getattr(owner, 'execution_trace', None)
+        if trace is not None:
+            try:
+                repository.record_result_payload(execution.input_context_id, 'recognition_trace', trace,
+                                                 producer_id=execution.id)
+            except Exception as exc:
+                self._log_failure(item.operation, exc)
+        try:
+            stages = list(stage_evidence(kind, result, trace))
+        except Exception as exc:
+            self._log_failure(item.operation, exc)
+            return
+        for name, category, span, target, target_outcome in stages:
+            try:
+                record = store.create_operation(execution.id, name, category=category,
+                                                thread_id=None if span is None else span.thread_id)
+            except Exception as exc:
+                self._log_failure(item.operation, exc)
+                continue
+            # Actual recognition outcome is independent of any History write.
+            item.pending_operations[record.id] = (target, target_outcome)
+            if span is not None:
+                try:
+                    store.record_operation_occurrence(record.id, occurrence_from_trace_span(trace, span, category=category))
+                except Exception as exc:
+                    self._log_failure(item.operation, exc)
+            try:
+                if target in (Lifecycle.COMPLETED, Lifecycle.FAILED):
+                    store.transition(record.id, Lifecycle.RUNNING)
+                store.transition(record.id, target, outcome=target_outcome)
+            except Exception as exc:
+                self._log_failure(item.operation, exc)
+            else:
+                del item.pending_operations[record.id]
 
     def record_result(self, job, kind, result):
         """Register only values accepted by the recognition controller on the GUI thread."""
@@ -88,6 +147,8 @@ class RecognitionExecutionRecorder:
         except Exception as exc:
             self._log_failure(operation, exc)
             return
+
+        self._record_trace(item, kind, result, execution)
 
         def record(artifact_type, build):
             try:

@@ -461,11 +461,16 @@ def test_dense_failure_and_obsolete_delivery_are_isolated(app, window, tmp_path,
     assert first.status == Lifecycle.COMPLETED and store.output_artifacts(first.id) == ()
     assert window.session.selection.dense_prediction is not None
     assert 'dense snapshot failed' in window.session_log.text()
+    attempts = []
+    def track(value):
+        attempts.append(value)
+        raise ValueError('obsolete snapshot unexpectedly attempted')
+    monkeypatch.setattr(history_module, 'dense_inspection_snapshot', track)
     window.recognition_controller.run_dense_inspection()
     window.session.selection.select(None)
     deliver(app, window.operations)
     second = store.children(context.id)[1]
-    assert store.output_artifacts(second.id) == ()
+    assert store.output_artifacts(second.id) == () and attempts == []
 
 
 def test_independent_and_incremental_cell_delivery(app, window, tmp_path):
@@ -560,3 +565,187 @@ def test_dense_terminal_retry_does_not_duplicate_artifact(app, window, tmp_path,
     execution, = store.children(context.id)
     assert execution.status == Lifecycle.COMPLETED
     assert len(store.output_artifacts(execution.id)) == 1
+
+
+def test_recorded_trace_stages_outcomes_and_terminal_retry(app, window, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from recognition_lab.recognition.trace import ExecutionTrace, TraceSpan
+
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    def span(identity, parent, name, start, end, status='completed', thread=17):
+        return TraceSpan(identity, parent, name, start, end, thread, 'worker', status,
+                         'RuntimeError' if status == 'failed' else None)
+    trace = ExecutionTrace('measured', (
+        span(0, None, 'Run All', 100, 900),
+        span(1, 0, 'Detection stage', 110, 300),
+        span(2, 1, 'Detection API', 120, 290),
+        span(3, 0, 'Geometry stage', 310, 500, 'failed'),
+        span(4, 0, 'Numeric recognition stage', 510, 850),
+        span(5, 4, 'timer (detection 1)', 520, 650),
+        span(6, 4, 'timer (detection 2)', 660, 800, 'failed'),
+    ))
+    result = RecognitionResult()
+    result.execution_trace = trace
+    result.run_performance = SimpleNamespace(geometry=SimpleNamespace(status='failed'),
+                                              numeric=SimpleNamespace(status='failed'),
+                                              cell=SimpleNamespace(status='skipped (no model)'))
+    window.recognition_controller.snapshot_changed = lambda: None
+    window.recognition_controller.derived_changed = lambda: None
+    window.recognition_controller.status_changed = lambda: None
+    window.pipeline.run_all = lambda *args: CompleteRecognition(result, None, 'no_model')
+    original = store.transition
+    failures = []
+    def transition(identity, status, *, outcome=None):
+        if status == Lifecycle.COMPLETED and identity == store.children(context.id)[0].id and not failures:
+            failures.append(identity)
+            raise ValueError('temporary failure')
+        return original(identity, status, outcome=outcome)
+    monkeypatch.setattr(store, 'transition', transition)
+    window.recognition_controller.run('all')
+    deliver(app, window.operations)
+    execution, = store.children(context.id)
+    operations = store.children(execution.id)
+    assert [(value.category, value.status) for value in operations] == [
+        ('detection', Lifecycle.COMPLETED), ('geometry', Lifecycle.FAILED),
+        ('numeric', Lifecycle.COMPLETED), ('numeric', Lifecycle.FAILED), ('cell', Lifecycle.SKIPPED)]
+    detection = operations[0]
+    assert detection.execution_id == execution.id
+    timing = detection.occurrence
+    assert (timing.occurrence.start_ns, timing.occurrence.end_ns, timing.occurrence.span_id) == (110, 300, 1)
+    assert timing.occurrence.parent_span_id == 0 and timing.occurrence.thread_id == 17
+    assert timing.recorded_ns != timing.occurrence.start_ns
+    assert operations[-1].occurrence is None
+    outputs = store.output_artifacts(execution.id)
+    assert [item.artifact_type for item in outputs].count('recognition_trace') == 1
+    retained = recorder.repository.payload(next(item.id for item in outputs if item.artifact_type == 'recognition_trace'))
+    assert retained == trace and retained is not trace
+    assert all(store.artifact_producer(item.id) == execution for item in outputs)
+    assert execution.status == Lifecycle.COMPLETED
+
+
+def test_independent_trace_recording_and_missing_evidence(app, window, tmp_path):
+    from recognition_lab.recognition.trace import ExecutionTrace, TraceSpan
+
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    trace = ExecutionTrace('detection', (TraceSpan(0, None, 'Detection API', 5, 19, 23, 'worker', 'completed'),))
+    window.pipeline.detect = lambda *args: RecognitionResult(execution_trace=trace)
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    first, = store.children(context.id)
+    op, = store.children(first.id)
+    assert op.category == 'detection' and op.occurrence.occurrence.duration_ns == 14
+    window.pipeline.detect = lambda *args: RecognitionResult()
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    second = store.children(context.id)[1]
+    assert store.children(second.id) == ()
+    assert [a.artifact_type for a in store.output_artifacts(second.id)] == ['recognition_grid']
+
+
+def test_trace_registration_failure_does_not_block_execution(app, window, tmp_path, monkeypatch):
+    from recognition_lab.recognition.trace import ExecutionTrace, TraceSpan
+
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    trace = ExecutionTrace('detection', (TraceSpan(0, None, 'Detection API', 5, 19, 23, 'worker', 'completed'),))
+    window.pipeline.detect = lambda *args: RecognitionResult(execution_trace=trace)
+    def fail(*args, **kwargs):
+        raise ValueError('occurrence storage failed')
+    monkeypatch.setattr(store, 'record_operation_occurrence', fail)
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    execution, = store.children(context.id)
+    operation, = store.children(execution.id)
+    assert execution.status == Lifecycle.COMPLETED and operation.status == Lifecycle.COMPLETED
+    assert operation.occurrence is None
+    assert window.session.result is not None
+    assert 'occurrence storage failed' in window.session_log.text()
+
+
+def test_stage_terminal_failure_retries_before_parent_completion(app, window, tmp_path, monkeypatch):
+    from recognition_lab.recognition.trace import ExecutionTrace, TraceSpan
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    trace = ExecutionTrace('stage-retry', (TraceSpan(0, None, 'Detection API', 5, 19, 23, 'worker', 'completed'),))
+    window.pipeline.detect = lambda *args: RecognitionResult(execution_trace=trace)
+    original = store.transition
+    attempts = []
+    def flaky(identity, status, *, outcome=None):
+        if status == Lifecycle.COMPLETED and identity != store.children(context.id)[0].id and len(attempts) < 2:
+            attempts.append(identity)
+            raise ValueError('stage transition failed')
+        return original(identity, status, outcome=outcome)
+    monkeypatch.setattr(store, 'transition', flaky)
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    execution, = store.children(context.id)
+    operation, = store.children(execution.id)
+    assert operation.status == Lifecycle.COMPLETED and execution.status == Lifecycle.COMPLETED
+    assert len(attempts) == 2
+    assert len([a for a in store.output_artifacts(execution.id) if a.artifact_type == 'recognition_trace']) == 1
+
+
+def test_failed_stage_with_timing_failure_retains_failure(app, window, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from recognition_lab.recognition.trace import ExecutionTrace, TraceSpan
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    trace = ExecutionTrace('trace', (TraceSpan(0, None, 'Run All', 1, 10, 3, 'worker', 'completed'),
+                                     TraceSpan(1, 0, 'Geometry stage', 2, 8, 3, 'worker', 'failed', 'RuntimeError')))
+    result = RecognitionResult(execution_trace=trace)
+    result.run_performance = SimpleNamespace(geometry=SimpleNamespace(status='failed'))
+    window.recognition_controller.snapshot_changed = lambda: None
+    window.recognition_controller.derived_changed = lambda: None
+    window.pipeline.run_all = lambda *args: CompleteRecognition(result, None, 'no_model', geometry_error='failed')
+    monkeypatch.setattr(store, 'record_operation_occurrence', lambda *args, **kwargs: (_ for _ in ()).throw(ValueError('timing failure')))
+    window.recognition_controller.run('all')
+    deliver(app, window.operations)
+    execution, = store.children(context.id)
+    operation, = store.children(execution.id)
+    assert operation.status == Lifecycle.FAILED and operation.occurrence is None
+    assert execution.status == Lifecycle.COMPLETED and 'timing failure' in window.session_log.text()
+
+
+def test_trace_payload_failure_preserves_operation_outcome(app, window, tmp_path, monkeypatch):
+    from recognition_lab.recognition.trace import ExecutionTrace, TraceSpan
+    recorder, context = prepare(window, tmp_path)
+    repository, store = recorder.repository, recorder.repository.store
+    trace = ExecutionTrace('trace', (TraceSpan(0, None, 'Detection API', 1, 10, 3, 'worker', 'completed'),))
+    window.pipeline.detect = lambda *args: RecognitionResult(execution_trace=trace)
+    original = repository.record_result_payload
+    def save(context_id, artifact_type, payload, *, producer_id):
+        if artifact_type == 'recognition_trace':
+            raise ValueError('trace storage failed')
+        return original(context_id, artifact_type, payload, producer_id=producer_id)
+    monkeypatch.setattr(repository, 'record_result_payload', save)
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    execution, = store.children(context.id)
+    operation, = store.children(execution.id)
+    assert operation.status == Lifecycle.COMPLETED and operation.occurrence is not None
+    assert execution.status == Lifecycle.COMPLETED and window.session.result is not None
+    assert 'trace storage failed' in window.session_log.text()
+    assert [a.artifact_type for a in store.output_artifacts(execution.id)] == ['recognition_grid']
+
+
+def test_stage_start_transition_retry_preserves_actual_outcome(app, window, tmp_path, monkeypatch):
+    from recognition_lab.recognition.trace import ExecutionTrace, TraceSpan
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    trace = ExecutionTrace('trace', (TraceSpan(0, None, 'Detection API', 1, 10, 3, 'worker', 'completed'),))
+    window.pipeline.detect = lambda *args: RecognitionResult(execution_trace=trace)
+    original, attempts = store.transition, []
+    def transition(identity, status, *, outcome=None):
+        if status == Lifecycle.RUNNING and identity != store.children(context.id)[0].id and not attempts:
+            attempts.append(identity)
+            raise ValueError('stage start failed')
+        return original(identity, status, outcome=outcome)
+    monkeypatch.setattr(store, 'transition', transition)
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    execution, = store.children(context.id)
+    operation, = store.children(execution.id)
+    assert attempts and operation.status == Lifecycle.COMPLETED and operation.occurrence is not None
+    assert execution.status == Lifecycle.COMPLETED
