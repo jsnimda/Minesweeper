@@ -31,6 +31,9 @@ def test_diagnostics_dock_shrinks_and_pages_remain_accessible(monkeypatch, tmp_p
             if page in (window.diagnostics_panel.diagnostics, window.diagnostics_panel.performance):
                 assert page.viewport().height() > 0
                 continue
+            if page is window.history_timeline.panel:
+                assert not tabs.isTabEnabled(index)
+                continue
             if page is window.diagnostics_panel.timeline:
                 assert page.canvas.viewport().height() > 0
                 continue

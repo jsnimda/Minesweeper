@@ -25,6 +25,7 @@ class TimelineCanvas(QAbstractScrollArea):
     def __init__(self):
         super().__init__()
         self.trace = None
+        self.preview = False
         self.lanes = self.visible_lanes = ()
         self.max_depth = None
         self.selected_span_id = None
@@ -145,6 +146,11 @@ class TimelineCanvas(QAbstractScrollArea):
         return None
 
     def _color(self, event):
+        if self.preview:
+            statuses = {'rejected': '#d17a18', 'failed': '#b54d4d', 'cancelled': '#9354aa'}
+            categories = {'Execution': '#64748b', 'Iteration': '#7b8794', 'Click': '#ad628c',
+                          'Capture': '#378b9b', 'Recognition': '#497bb3', 'Validation': '#8b8440', 'Solver': '#4d9268'}
+            return QColor(statuses.get(event.span.status, categories.get(event.span.thread_name, '#64748b')))
         if event.span.status == 'failed':
             return QColor('#b54d4d')
         if event.depth == 0:
@@ -183,7 +189,8 @@ class TimelineCanvas(QAbstractScrollArea):
             if row % 2:
                 painter.fillRect(QRectF(0, y, width, self.ROW), palette.alternateBase())
             painter.setPen(palette.text().color())
-            label = font.elidedText(lane.label, Qt.TextElideMode.ElideRight, max(0, left - 10))
+            lane_label = f'{lane.thread_name} · level {lane.depth}' if self.preview else lane.label
+            label = font.elidedText(lane_label, Qt.TextElideMode.ElideRight, max(0, left - 10))
             painter.drawText(QRectF(5, y, left - 10, self.ROW), Qt.AlignmentFlag.AlignVCenter, label)
         ticks = ruler_ticks(view, max(2, int((right - left) / 76)))
         grid_pen = QColor(palette.mid().color()); grid_pen.setAlpha(85)
@@ -220,8 +227,8 @@ class TimelineCanvas(QAbstractScrollArea):
                 tx0, tx1 = max(x0, left), min(x1, right)
                 if tx1 - tx0 > 16:
                     text = value.span.name
-                    if value.span.status == 'failed':
-                        text += ' [failed]'
+                    if value.span.status in ('failed', 'rejected', 'cancelled'):
+                        text += f' [{value.span.status}]'
                     if value.span.inputs is not None:
                         text += f' · {value.span.inputs:,} inputs'
                     painter.setPen(QColor('#ffffff') if color.lightness() < 145 else QColor('#101010'))
@@ -232,7 +239,7 @@ class TimelineCanvas(QAbstractScrollArea):
         painter.fillRect(QRectF(0, 0, width, self.HEADER), palette.window())
         painter.setPen(palette.text().color())
         painter.drawText(QRectF(5, 0, left - 10, self.HEADER), Qt.AlignmentFlag.AlignVCenter,
-                         font.elidedText('Host thread / depth', Qt.TextElideMode.ElideRight, left - 10))
+                         font.elidedText('Category / depth' if self.preview else 'Host thread / depth', Qt.TextElideMode.ElideRight, left - 10))
         painter.save()
         painter.setClipRect(QRectF(left, 0, right - left, self.HEADER))
         for time, label in ticks:
@@ -263,15 +270,20 @@ class TimelineCanvas(QAbstractScrollArea):
             row = int((point.y() - self.HEADER + self.verticalScrollBar().value()) // self.ROW)
             if point.x() < self._axis()[0] and point.y() >= self.HEADER and 0 <= row < len(self.visible_lanes):
                 lane = self.visible_lanes[row]
-                QToolTip.showText(event.globalPosition().toPoint(),
-                                  f'{lane.label}\nThread ID: {lane.thread_id}', self.viewport())
+                label = (f'PREVIEW · {lane.thread_name} · level {lane.depth}' if self.preview else
+                         f'{lane.label}\nThread ID: {lane.thread_id}')
+                QToolTip.showText(event.globalPosition().toPoint(), label, self.viewport())
             else:
                 QToolTip.hideText()
         else:
             span = value.span
-            lines = [span.name, f'{value.start_ms:.6f} – {value.end_ms:.6f} ms from job start',
-                     f'Wall time: {span.duration_ms:.6f} ms', f'Thread: {span.thread_name} ({span.thread_id})',
-                     f'Status: {span.status}']
+            if self.preview:
+                lines = [f'PREVIEW · {span.name}', f'Elapsed in scope: {value.start_ms:.3f} – {value.end_ms:.3f} ms',
+                         f'Duration: {span.duration_ms:.3f} ms', f'Category: {span.thread_name}', f'Outcome: {span.status}']
+            else:
+                lines = [span.name, f'{value.start_ms:.6f} – {value.end_ms:.6f} ms from job start',
+                         f'Wall time: {span.duration_ms:.6f} ms', f'Thread: {span.thread_name} ({span.thread_id})',
+                         f'Status: {span.status}']
             for label, metadata in (('Inputs', span.inputs), ('Forward calls', span.passes),
                                     ('Logical inputs', span.logical_inputs), ('Padded inputs', span.padded_inputs),
                                     ('Batch policy', span.batch_policy), ('Bucket', span.bucket_size),
@@ -319,7 +331,7 @@ class TimelinePanel(QWidget):
         self.zoom_label = QLabel('1×'); self.zoom_label.setToolTip('Horizontal time zoom; drag the scrollbar to pan.')
         for control in (self.zoom_out, self.zoom_label, self.zoom_in, self.fit_button):
             controls.addWidget(control)
-        note = QLabel('Host, not GPU'); note.setToolTip(_HOST_NOTE); controls.addWidget(note)
+        self.note = QLabel('Host, not GPU'); self.note.setToolTip(_HOST_NOTE); controls.addWidget(self.note)
         self.canvas = TimelineCanvas(); self.canvas.setToolTip(_HOST_NOTE); layout.addWidget(self.canvas, 1)
         self._traces = ()
         self._by_id = {}

@@ -20,6 +20,7 @@ from ..diagnostics.performance_panel import PerformancePanel
 from ..diagnostics.session_log import SessionLog
 from ..gameplay_readiness import gameplay_readiness, plan_description
 from ..inspection.history_inspector import HistoryInspector
+from ..inspection.history_timeline import HistoryTimeline
 from ..inspection.history_panel import HistoryPanel
 from ..inspection.history_viewer import HistoryViewer
 from ..inspection.cell_inspection import hit_recognition, selected_bounds
@@ -427,6 +428,7 @@ class MainWindow(QMainWindow):
     def _build_diagnostics_dock(self):
         self.diagnostics_panel = DiagnosticsPanel(self.session_log)
         self.performance_panel.bind_timeline(self.diagnostics_panel.timeline)
+        self.history_timeline = HistoryTimeline(self.history_panel, self.diagnostics_panel, self.explorer_tabs)
         self.diagnostics_panel.overlay_changed.connect(self.redraw)
         self.diagnostics_dock = self.make_dock('Diagnostics', self.diagnostics_panel, Qt.DockWidgetArea.BottomDockWidgetArea)
 
@@ -764,7 +766,6 @@ class MainWindow(QMainWindow):
         self.solver_dashboard.settings_toggle.setEnabled(not historical)
         if historical:
             self.history_viewer.update_solver()
-        self.diagnostics_dock.widget().setEnabled(not historical)
 
     def update_settings_status(self, settings):
         result = self.session.result

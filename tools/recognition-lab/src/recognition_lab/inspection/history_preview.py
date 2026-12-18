@@ -54,7 +54,7 @@ PREVIEW = (Record('S-001', 'Session', 'Example session · image IMG-001', 'sessi
             operation('O-009', 'Recapture', 'Final capture · 220 ms', capture=True),
             operation('O-010', 'Recognition', 'Completed · 260 ms'),
             operation('O-011', 'Validation', 'Accepted · 40 ms'),
-            operation('O-012', 'Solver analysis', 'Completed · 130 ms'))),)),
+            operation('O-012', 'Solver analysis', 'Completed · 130 ms')), 'Completed · 1.2 s'),)),
     execution('E-004', 'Recapture and analyze', 'Gameplay', 'Failed · 1.1 s', (
         operation('O-013', 'Recapture', 'Completed · 250 ms', capture=True),
         operation('O-014', 'Recognition', 'Completed · 700 ms'),
