@@ -282,7 +282,7 @@ def test_detection_geometry_and_run_all_register_only_new_outputs(app, window, t
     geometry_ref, = store.output_artifacts(geometry.id)
     value = recorder.repository.payload(geometry_ref.id)
     assert value.detections_reused and value.detections == ()
-    assert store.input_artifacts(geometry.id) == (image,)
+    assert store.input_artifacts(geometry.id) == (image, artifact)
     window.pipeline.run_all = lambda *args: CompleteRecognition(RecognitionResult([Detection('grid', .8, (1, 2, 5, 6))]), None, 'no_model')
     window.recognition_controller.run('all')
     deliver(app, window.operations)
@@ -328,6 +328,7 @@ def test_live_artifact_associations_follow_accepted_results(app, window, tmp_pat
     monkeypatch.setattr(store, 'create_artifact', fail_geometry)
     run('geometry')
     assert history.live_artifact('geometry') is None
+
     assert history.live_artifact('detection') == second
 
     def fail(context_id, artifact_type, **kwargs):
@@ -348,6 +349,144 @@ def test_live_artifact_associations_follow_accepted_results(app, window, tmp_pat
     recorder.repository.clear()
     assert history.live_artifact('detection') is None
     assert history.live_artifact('geometry') is None
+
+
+def test_cross_execution_geometry_and_full_cell_reuse(app, window, tmp_path, monkeypatch):
+    from dataclasses import replace
+    from recognition_lab.recognition.trace import ExecutionTrace, TraceSpan
+    from tests.support.cells import board, grids_result, recognition
+
+    recorder, context = prepare(window, tmp_path)
+    store, history = recorder.repository.store, window.recognition_history
+    window.pipeline.phase, window.pipeline.phase_id = object(), 2
+    window.pipeline.cell, window.pipeline.cell_id = object(), 3
+    window.recognition_controller.snapshot_changed = lambda: None
+    window.recognition_controller.derived_changed = lambda: None
+    window.recognition_controller.status_changed = lambda: None
+    prediction = board()
+    result = grids_result(prediction)
+    def add_indices(value):
+        candidate = value.grids[0].compact_result.candidate_geometry
+        candidate.x_indices = tuple(range(len(candidate.x_edges)))
+        candidate.y_indices = tuple(range(len(candidate.y_edges)))
+        return value
+    add_indices(result)
+    def span(i, parent, name, start, end):
+        return TraceSpan(i, parent, name, start, end, 1, 'worker', 'completed')
+    result.execution_trace = ExecutionTrace('all', (span(0, None, 'Run All', 1, 100),
+        span(1, 0, 'Detection stage', 2, 40), span(2, 0, 'Geometry stage', 41, 90)))
+    window.pipeline.run_all = lambda *args: CompleteRecognition(result, None, 'no_model')
+    window.recognition_controller.run('all')
+    deliver(app, window.operations)
+    all_execution, = store.children(context.id)
+    detection = history.live_artifact('detection')
+    original_geometry = history.live_artifact('geometry')
+    detection_producer = store.artifact_producer(detection.id)
+    assert detection_producer.category == 'detection'
+
+    geometry_trace = ExecutionTrace('geometry', (span(0, None, 'Geometry API', 1, 10),))
+    def compute_geometry(image, previous, settings):
+        return replace(add_indices(grids_result(prediction)), detections=list(previous.detections),
+                       detection_provenance=previous.detection_provenance, execution_trace=geometry_trace)
+    window.pipeline.geometry = compute_geometry
+    window.recognition_controller.run('geometry')
+    geometry_execution = store.children(context.id)[1]
+    assert detection in store.input_artifacts(geometry_execution.id)
+    # The recorded request remains authoritative even if the live association changes before delivery.
+    original_lookup = history.live_artifact
+    monkeypatch.setattr(history, 'live_artifact', lambda kind: None)
+    deliver(app, window.operations)
+    monkeypatch.setattr(history, 'live_artifact', original_lookup)
+    geometry_op, = store.children(geometry_execution.id)
+    assert detection in store.input_artifacts(geometry_op.id)
+    assert store.predecessors(geometry_op.id) == (detection_producer,)
+    replacement = history.live_artifact('geometry')
+    assert replacement != original_geometry and store.artifact_producer(replacement.id) == geometry_op
+    assert len([a for a in store.execution_output_artifacts(geometry_execution.id)
+                if a.artifact_type == 'recognition_geometry']) == 1
+
+    selection = window.session.selection
+    selection.select(selection.snapshot.geometry_id(0))
+    cell_trace = ExecutionTrace('cell', (span(0, None, 'Cell recognition API', 1, 10),))
+    window.pipeline.recognize_cells = lambda image, source, grid: replace(
+        recognition(image, source, grid, prediction), execution_trace=cell_trace)
+    window.recognition_controller.run_cells()
+    cell_execution = store.children(context.id)[2]
+    assert set(store.input_artifacts(cell_execution.id)) == {store.initial_artifacts(context.id)[0], detection, replacement}
+    transition = store.transition
+    failed = []
+    def retry_terminal(identity, status, **kwargs):
+        if identity == cell_execution.id and status == Lifecycle.COMPLETED and not failed:
+            failed.append(identity)
+            raise ValueError('temporary terminal failure')
+        return transition(identity, status, **kwargs)
+    monkeypatch.setattr(store, 'transition', retry_terminal)
+    deliver(app, window.operations)
+    monkeypatch.setattr(store, 'transition', transition)
+    cell_op, = store.children(cell_execution.id)
+    assert set(store.input_artifacts(cell_op.id)) == {store.initial_artifacts(context.id)[0], detection, replacement}
+    assert set(store.predecessors(cell_op.id)) == {detection_producer, geometry_op}
+    assert original_geometry not in store.input_artifacts(cell_execution.id)
+    assert [a.artifact_type for a in store.execution_output_artifacts(cell_execution.id)].count('recognition_cells') == 1
+    assert failed and store.get(cell_execution.id).status == Lifecycle.COMPLETED
+
+    # A missing detection association must not hide the available geometry.
+    monkeypatch.setattr(history, 'live_artifact', lambda kind: None if kind == 'detection' else original_lookup(kind))
+    window.recognition_controller.run_cells()
+    missing_execution = store.children(context.id)[3]
+    deliver(app, window.operations)
+    missing_op, = store.children(missing_execution.id)
+    assert replacement in store.input_artifacts(missing_execution.id)
+    assert detection not in store.input_artifacts(missing_execution.id)
+    assert replacement in store.input_artifacts(missing_op.id)
+    assert store.predecessors(missing_op.id) == (geometry_op,)
+    assert store.get(missing_execution.id).status == Lifecycle.COMPLETED
+
+
+def test_reused_input_failure_does_not_block_other_history_or_recognition(app, window, tmp_path, monkeypatch):
+    from dataclasses import replace
+    from recognition_lab.recognition.trace import ExecutionTrace, TraceSpan
+    from tests.support.cells import board, grids_result, recognition
+
+    recorder, context = prepare(window, tmp_path)
+    store, history = recorder.repository.store, window.recognition_history
+    window.pipeline.phase, window.pipeline.phase_id = object(), 2
+    window.pipeline.cell, window.pipeline.cell_id = object(), 3
+    window.recognition_controller.snapshot_changed = lambda: None
+    window.recognition_controller.derived_changed = lambda: None
+    window.recognition_controller.status_changed = lambda: None
+    prediction = board()
+    result = grids_result(prediction)
+    candidate = result.grids[0].compact_result.candidate_geometry
+    candidate.x_indices, candidate.y_indices = (0, 1, 2, 3), (0, 1, 2)
+    # No measured stages: both artifacts are produced by the Run All execution.
+    window.pipeline.run_all = lambda *args: CompleteRecognition(result, None, 'no_model')
+    window.recognition_controller.run('all')
+    deliver(app, window.operations)
+    producer, = store.children(context.id)
+    detection, geometry = history.live_artifact('detection'), history.live_artifact('geometry')
+    assert store.artifact_producer(detection.id) == store.artifact_producer(geometry.id) == producer
+    selection = window.session.selection
+    selection.select(selection.snapshot.geometry_id(0))
+    trace = ExecutionTrace('cell', (TraceSpan(0, None, 'Cell recognition API', 1, 10, 1, 'worker', 'completed'),))
+    window.pipeline.recognize_cells = lambda image, source, grid: replace(
+        recognition(image, source, grid, prediction), execution_trace=trace)
+    original = store.add_input
+    def add_input(work_id, artifact_id):
+        if artifact_id == detection.id:
+            raise ValueError('input registration failed')
+        return original(work_id, artifact_id)
+    monkeypatch.setattr(store, 'add_input', add_input)
+    window.recognition_controller.run_cells()
+    deliver(app, window.operations)
+    execution = store.children(context.id)[1]
+    operation, = store.children(execution.id)
+    assert geometry in store.input_artifacts(execution.id)
+    assert geometry in store.input_artifacts(operation.id)
+    assert store.predecessors(operation.id) == (producer,)
+    assert store.get(execution.id).status == Lifecycle.COMPLETED
+    assert selection.cell_result is not None
+    assert 'input registration failed' in window.session_log.text()
 
 
 def test_snapshot_failure_and_terminal_retry_do_not_change_live_result_or_duplicate(app, window, tmp_path, monkeypatch):

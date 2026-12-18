@@ -44,7 +44,8 @@ class RecognitionController:
                  log_event: Callable, warn: Callable[[str, str], None],
                  before_replace: Callable[[], None], snapshot_changed: Callable[[], None],
                  derived_changed: Callable[[], None], status_changed: Callable[[], None],
-                 show_prediction: Callable[[], None], record_result: Callable | None = None):
+                 show_prediction: Callable[[], None], record_result: Callable | None = None,
+                 capture_reused: Callable | None = None):
         self.session = session
         self.pipeline = pipeline
         self.operations = operations
@@ -55,6 +56,7 @@ class RecognitionController:
         self.derived_changed = derived_changed
         self.show_prediction = show_prediction
         self.record_result = record_result or (lambda *args: None)
+        self.capture_reused = capture_reused or (lambda *args: None)
         self.before_replace = before_replace
         self.snapshot_changed = snapshot_changed
         self.status_changed = status_changed
@@ -155,13 +157,16 @@ class RecognitionController:
                 errors.append('at least one selected cell')
         return errors
 
-    def _start_recognition(self, fn, done, *, operation, configuration):
+    def _start_recognition(self, fn, done, *, operation, configuration, reused_inputs=None):
         # Keep existing lightweight operation test doubles usable.
         start = getattr(self.operations, 'start_recognition_worker', None)
         if start is None:
             self.operations.start_worker(fn, done, operation=operation)
         else:
-            start(fn, done, operation=operation, configuration=configuration)
+            if reused_inputs is None:
+                start(fn, done, operation=operation, configuration=configuration)
+            else:
+                start(fn, done, operation=operation, configuration=configuration, reused_inputs=reused_inputs)
 
     def _history_configuration(self, mode, *, settings=None, request=None, index=None, incremental=False, batch_policy=None):
         """Describe request values synchronously before the worker starts."""
@@ -223,6 +228,7 @@ class RecognitionController:
             self.warn('Invalid settings', '\n'.join(errors))
             return
 
+        reused = self.capture_reused('detection') if mode == 'geometry' else None
         self.invalidate_cells()
         if mode in ('geometry', 'all') and previous is not None:
             self.accept_result(RecognitionResult(list(previous.detections), [], previous.detection_timings(),
@@ -255,7 +261,7 @@ class RecognitionController:
         self._start_recognition(
             action, completed,
             operation=f'{mode} recognition',
-            configuration=lambda: self._history_configuration(mode, settings=settings))
+            configuration=lambda: self._history_configuration(mode, settings=settings), reused_inputs=reused)
 
     def run_dense_inspection(self):
         if self.operations.active or self.capture_in_progress():
@@ -310,6 +316,7 @@ class RecognitionController:
         pipeline = self.pipeline
         batch_policy = pipeline.cell_batch_policy if incremental else None
         request = selection.begin_cells(incremental=incremental)
+        reused = self.capture_reused('detection', 'geometry') if not incremental else None
         self._cell_request = request
         self.derived_changed()
 
@@ -338,7 +345,7 @@ class RecognitionController:
 
         self._start_recognition(action, completed, operation='cell recognition',
                                 configuration=lambda: self._history_configuration('cell', request=request,
-                                    incremental=incremental, batch_policy=batch_policy))
+                                    incremental=incremental, batch_policy=batch_policy), reused_inputs=reused)
 
     def run_numeric(self):
         if self.operations.active or self.capture_in_progress():

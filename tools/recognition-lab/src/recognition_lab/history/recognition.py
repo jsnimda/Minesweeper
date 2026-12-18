@@ -15,6 +15,12 @@ RECOGNITION_LABELS = frozenset({
 })
 
 
+@dataclass(frozen=True)
+class ReusedArtifacts:
+    detection: str | None = None
+    geometry: str | None = None
+
+
 @dataclass
 class _Job:
     operation: object
@@ -71,6 +77,30 @@ class RecognitionExecutionRecorder:
         if artifact is not None and identity is not None and context is not None and context.id == context_id:
             self._live_artifacts[kind] = (identity, context_id, artifact.id)
 
+    def capture_reused(self, *kinds):
+        """Capture IDs while the live inputs are being bound to a request."""
+        captured = {}
+        for kind in kinds:
+            try:
+                artifact = self.live_artifact(kind)
+                captured[kind] = None if artifact is None else artifact.id
+            except Exception as exc:
+                self.log_event('error', 'history',
+                               f'Recognition recording failed: {type(exc).__name__}: {exc}', None)
+        return ReusedArtifacts(**captured)
+
+    def _reused_artifact(self, kind, artifact_id, context_id):
+        if artifact_id is None:
+            return None
+        try:
+            artifact = self.recorder.repository.store.get(artifact_id)
+        except KeyError:
+            return None
+        if (isinstance(artifact, ArtifactReference) and artifact.input_context_id == context_id
+                and artifact.artifact_type == f'recognition_{kind}'):
+            return artifact
+        return None
+
     def _log_failure(self, operation, exc):
         self.log_event('error', 'history', f'Recognition recording failed: {type(exc).__name__}: {exc}', operation.job)
 
@@ -94,6 +124,15 @@ class RecognitionExecutionRecorder:
             self._jobs[operation.job] = _Job(operation, execution.id)
             store.add_input(execution.id, artifact.id)
             store.transition(execution.id, Lifecycle.RUNNING)
+            reused = getattr(operation, 'history_reused_inputs', None)
+            if reused is not None:
+                for kind in ('detection', 'geometry'):
+                    try:
+                        ref = self._reused_artifact(kind, getattr(reused, kind), context.id)
+                        if ref is not None:
+                            store.add_input(execution.id, ref.id)
+                    except Exception as exc:
+                        self._log_failure(operation, exc)
         except Exception as exc:
             self._log_failure(operation, exc)
             if execution is not None:
@@ -235,13 +274,30 @@ class RecognitionExecutionRecorder:
 
         # Record image consumption only for identifiable pipeline call sites.
         try:
-            inputs = store.input_artifacts(execution.id)
+            inputs = tuple(a for a in store.input_artifacts(execution.id) if a.artifact_type == 'image')
             if len(inputs) == 1:
                 for category, name, span, status, identity in stages:
                     if measured_image_consumer(category, name, span, status):
                         attempt(lambda identity=identity: store.add_input(identity, inputs[0].id))
         except Exception as exc:
             self._log_failure(operation, exc)
+
+        if kind in ('geometry', 'cell'):
+            reused = getattr(operation, 'history_reused_inputs', None)
+            consumer = find_operation(kind, 'Geometry API' if kind == 'geometry' else 'Cell recognition API')
+            if reused is not None and consumer is not None:
+                for input_kind in (('detection',) if kind == 'geometry' else ('detection', 'geometry')):
+                    try:
+                        ref = self._reused_artifact(input_kind, getattr(reused, input_kind), execution.input_context_id)
+                        if ref is None:
+                            continue
+                        if all(existing.id != ref.id for existing in store.input_artifacts(consumer)):
+                            attempt(lambda: store.add_input(consumer, ref.id))
+                        producer = store.artifact_producer(ref.id)
+                        if producer is not None and all(p.id != producer.id for p in store.predecessors(consumer)):
+                            attempt(lambda: store.add_dependency(producer.id, consumer))
+                    except Exception as exc:
+                        self._log_failure(operation, exc)
 
         if kind == 'all':
             detected = find_operation('detection', 'Detection stage', producer=True)

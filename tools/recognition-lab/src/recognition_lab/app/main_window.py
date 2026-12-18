@@ -125,7 +125,8 @@ class MainWindow(QMainWindow):
             show_prediction=lambda: self.content_mode.setCurrentText(OVERVIEW_MODE),
             before_replace=lambda: self.canvas.cancel_pointer(),
             snapshot_changed=self.refresh_snapshot, status_changed=self.show_diagnostics,
-            record_result=self.recognition_history.record_result)
+            record_result=self.recognition_history.record_result,
+            capture_reused=self.recognition_history.capture_reused)
 
         self.solver_controller = SolverController(
             self.session, self.operations, settings=self.solver_settings,

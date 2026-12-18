@@ -34,6 +34,7 @@ class Operation:
     guard_generation: bool
     done: Callable[[object], None]
     history_configuration: Callable[[], dict] | None = None
+    history_reused_inputs: object | None = None
 
 
 class OperationController(QObject):
@@ -58,18 +59,21 @@ class OperationController(QObject):
     def start_worker(self, fn, done, guard_generation=True, operation='recognition'):
         self._start(fn, done, guard_generation, operation, with_progress=False)
 
-    def start_recognition_worker(self, fn, done, *, operation, configuration):
+    def start_recognition_worker(self, fn, done, *, operation, configuration, reused_inputs=None):
         """Schedule normally, carrying a GUI-thread History configuration supplier."""
-        self._start(fn, done, True, operation, with_progress=False, history_configuration=configuration)
+        self._start(fn, done, True, operation, with_progress=False, history_configuration=configuration,
+                    history_reused_inputs=reused_inputs)
 
     def start_with_progress(self, fn, done, *, guard_generation, operation):
         self._start(fn, done, guard_generation, operation, with_progress=True)
 
-    def _start(self, fn, done, guard_generation, label, *, with_progress, history_configuration=None):
+    def _start(self, fn, done, guard_generation, label, *, with_progress, history_configuration=None,
+               history_reused_inputs=None):
         if self.active:
             return
         self.current_job += 1
-        self.operation = Operation(self.current_job, label, guard_generation, done, history_configuration)
+        self.operation = Operation(self.current_job, label, guard_generation, done, history_configuration,
+                                   history_reused_inputs)
         worker = Worker(fn, self._current_generation(), self.current_job, with_progress=with_progress)
         self.worker = worker
         worker.succeeded.connect(self._worker_succeeded)
