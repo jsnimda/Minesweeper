@@ -322,11 +322,6 @@ class MainWindow(QMainWindow):
     def _build_layers_dock(self):
         layers_panel = QWidget(); layers_form = QFormLayout(layers_panel)
         layers_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        self.image_sampling = QComboBox()
-        self.image_sampling.addItem('Nearest neighbor', 'nearest')
-        self.image_sampling.addItem('Bilinear', 'smooth')
-        self.image_sampling.currentIndexChanged.connect(lambda _: self.canvas.set_sampling(self.image_sampling.currentData()))
-        layers_form.addRow('Image sampling', self.image_sampling)
         self.history_boundaries = QCheckBox('Capture boundaries unavailable')
         self.history_boundaries.setChecked(True)
         self.history_boundaries.toggled.connect(lambda *_: self.history_viewer.update_visualization() if hasattr(self, 'history_viewer') else None)
@@ -340,8 +335,6 @@ class MainWindow(QMainWindow):
         layers_form.addRow(self.pixel_grid)
         self.toolbar_pixel_grid.toggled.connect(self.pixel_grid.setChecked)
         self.pixel_grid.toggled.connect(self.toolbar_pixel_grid.setChecked)
-        self.image_sampling.currentIndexChanged.connect(self.sync_sampling_action)
-        self.sync_sampling_action()
         self.stroke_mode = QComboBox()
         self.stroke_mode.addItem('Screen space', 'screen')
         self.stroke_mode.addItem('Image space', 'image')
@@ -584,19 +577,6 @@ class MainWindow(QMainWindow):
         bar.addAction(self.actions['actual'])
         bar.widgetForAction(self.actions['actual']).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         bar.addSeparator()
-        self.sampling_action = QAction('Nearest neighbor', self)
-        self.sampling_action.setToolTip('Source image sampling')
-        sampling = QMenu(bar)
-        self.sampling_group = QActionGroup(self); self.sampling_group.setExclusive(True)
-        self.sampling_nearest = sampling.addAction('Nearest neighbor')
-        self.sampling_bilinear = sampling.addAction('Bilinear')
-        for index, action in enumerate((self.sampling_nearest, self.sampling_bilinear)):
-            action.setCheckable(True)
-            self.sampling_group.addAction(action)
-            action.triggered.connect(lambda checked=False, i=index: self.image_sampling.setCurrentIndex(i))
-        self.sampling_action.setMenu(sampling)
-        bar.addAction(self.sampling_action)
-        bar.widgetForAction(self.sampling_action).setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.toolbar_pixel_grid = QAction('Show source pixel grid', self)
         self.toolbar_pixel_grid.setCheckable(True)
         self.toolbar_pixel_grid.setToolTip('Show source pixel grid at 800% magnification or greater')
@@ -609,12 +589,6 @@ class MainWindow(QMainWindow):
         spacer = QWidget(); spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         bar.addWidget(spacer)
         bar.addAction(self.actions['focus'])
-
-    def sync_sampling_action(self, *args):
-        index = self.image_sampling.currentIndex()
-        self.sampling_nearest.setChecked(index == 0)
-        self.sampling_bilinear.setChecked(index == 1)
-        self.sampling_action.setText(self.image_sampling.currentText())
 
     def setup_shortcuts(self):
         for key, shortcut in [('open_image', QKeySequence.StandardKey.Open),
@@ -748,7 +722,7 @@ class MainWindow(QMainWindow):
         self.file_list.setEnabled(not capturing)
         for key in ('fit', 'actual', 'grid'): self.actions[key].setEnabled(image)
         for widget in (self.zoom_out, self.zoom_in, self.zoom_selector): widget.setEnabled(image)
-        self.sampling_action.setEnabled(image); self.toolbar_pixel_grid.setEnabled(image)
+        self.toolbar_pixel_grid.setEnabled(image)
         self.lifecycle_controller.update_action_availability(idle)
         self.actions['exit_focus'].setEnabled(self.workspace_controller.focus_active)
         self.configuration_controller.update_profile_actions()
@@ -762,11 +736,11 @@ class MainWindow(QMainWindow):
         self.history_panel.clear_button.setEnabled(bool(self.history_panel.items) and not busy and not capturing and not self.gameplay_controller.active)
         if historical:
             for key, action in self.actions.items():
-                if key not in ('fit', 'actual', 'grid', 'focus', 'exit_focus', 'reset_layout'):
+                if key not in ('fit', 'actual', 'grid', 'focus', 'exit_focus', 'reset_layout', 'preferences'):
                     action.setEnabled(False)
             for key in ('fit', 'actual', 'grid'):
                 self.actions[key].setEnabled(True)
-            for widget in (self.zoom_out, self.zoom_in, self.zoom_selector, self.sampling_action, self.toolbar_pixel_grid):
+            for widget in (self.zoom_out, self.zoom_in, self.zoom_selector, self.toolbar_pixel_grid):
                 widget.setEnabled(True)
         self.file_list.setEnabled(not historical and not capturing)
         self.result_tree.setEnabled(not historical)

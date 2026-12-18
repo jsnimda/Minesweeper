@@ -51,10 +51,8 @@ def test_initial_window_structure_and_shared_actions(monkeypatch):
         assert boundaries.isChecked() == grid.isChecked() != original
         boundaries.setChecked(original)
         assert grid.isChecked() == original
-        window.image_sampling.setCurrentIndex(1)
-        assert window.sampling_bilinear.isChecked() and window.sampling_action.text() == 'Bilinear'
-        window.sampling_nearest.trigger()
-        assert window.image_sampling.currentData() == 'nearest'
+        assert not hasattr(window, 'image_sampling')
+        assert not hasattr(window, 'sampling_action')
         window.pixel_grid.setChecked(True)
         assert window.toolbar_pixel_grid.isChecked()
         window.toolbar_pixel_grid.setChecked(False)

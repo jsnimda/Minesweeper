@@ -8,6 +8,7 @@ from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QCursor, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QWidget
 
+from .sampling import SamplingConfig, select_sampling
 from .sampling_image import SamplingImage
 from .pixel_inspection import inspect_pixel
 from .selection import is_drag
@@ -49,7 +50,7 @@ class ImageViewer(QWidget):
         self.sampling_image = None
         self.source_image = None
         self.visualization = None
-        self.sampling_mode = 'nearest'
+        self.sampling_config = SamplingConfig()
         self.pixel_grid_visible = False
         self.mode = 'fit'
         self.drag = None
@@ -80,9 +81,10 @@ class ImageViewer(QWidget):
         self.fit()
         self.update()
 
-    def set_sampling(self, mode):
-        image_sampling(mode)  # Validate before changing state.
-        self.sampling_mode = mode
+    def set_sampling_config(self, config):
+        if not isinstance(config, SamplingConfig):
+            raise TypeError('expected SamplingConfig')
+        self.sampling_config = config
         self.update()
 
     def set_pixel_grid_visible(self, visible):
@@ -285,7 +287,8 @@ class ImageViewer(QWidget):
             tr = self.transform
             canvas.translate(tr.offset_x, tr.offset_y)
             canvas.scale(tr.scale, tr.scale)
-            canvas.drawImage(self.image, 0, 0, image_sampling(self.sampling_mode))
+            mode = select_sampling(self.sampling_config, tr.scale, dpr)
+            self.sampling_image.draw(canvas, mode)
             # The pixel grid is above the source image, below heatmaps and vectors.
             if self.pixel_grid_visible:
                 self._draw_pixel_grid(canvas, dpr)

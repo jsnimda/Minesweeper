@@ -2,6 +2,10 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog
 
+from dataclasses import fields
+
+from recognition_lab.viewer.sampling import SamplingConfig
+
 from .appearance import apply_appearance
 from .preferences import DEFAULTS, PreferencesDialog
 
@@ -34,6 +38,14 @@ class PreferencesController:
             if key == 'toolbar' and value not in _TOOLBAR_STYLES:
                 value = default
             values[key] = value
+        # Validate each stored setting independently so one invalid entry does not
+        # discard the other preferences.
+        for field in fields(SamplingConfig):
+            key = 'sampling_' + field.name
+            try:
+                SamplingConfig(**{field.name: values[key]})
+            except (ValueError, TypeError):
+                values[key] = DEFAULTS[key]
         return values
 
     def auto_load_models(self):
@@ -66,7 +78,13 @@ class PreferencesController:
             apply_appearance(original_appearance, self.system_style)
             self.refresh_icons()
 
+    def sampling_config(self):
+        return SamplingConfig(**{field.name: self.values['sampling_' + field.name]
+                                 for field in fields(SamplingConfig)})
+
     def apply_preferences(self):
         apply_appearance(self.values['appearance'], self.system_style)
         self.set_toolbar_style(_TOOLBAR_STYLES[self.values['toolbar']])
+        if hasattr(self.dialog_parent, 'canvas'):
+            self.dialog_parent.canvas.set_sampling_config(self.sampling_config())
         self.refresh_icons()

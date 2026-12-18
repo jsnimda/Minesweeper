@@ -1,10 +1,16 @@
 """Application appearance and workspace preferences."""
+from dataclasses import fields
+
+from recognition_lab.viewer.sampling import SamplingConfig
+
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QFormLayout, QGroupBox, QLabel, QSpinBox, QVBoxLayout)
 
 
 DEFAULTS = {'appearance': 'system', 'toolbar': 'both',
             'restore_workspace': True, 'tooltips': True, 'auto_load_models': False, 'warm_up_models': True}
+DEFAULTS.update({f'sampling_{field.name}': getattr(SamplingConfig(), field.name)
+                 for field in fields(SamplingConfig)})
 
 
 class PreferencesDialog(QDialog):
@@ -33,6 +39,39 @@ class PreferencesDialog(QDialog):
         form.addRow(self.auto_load_models)
         form.addRow(self.warm_up_models)
         layout.addLayout(form)
+        appearance_group = QGroupBox('Appearance · Image Viewer')
+        sampling_form = QFormLayout(appearance_group)
+        self.sampling_downsampling = QComboBox()
+        self.sampling_upsampling = QComboBox()
+        self.sampling_moderate_filter = QComboBox()
+        self.sampling_high_filter = QComboBox()
+        filters = [('Nearest neighbour', 'nearest'), ('Bilinear', 'bilinear'),
+                   ('Antialiased nearest neighbour', 'antialiased_nearest')]
+        for label, value in filters[:2] + [('Mipmap (Trilinear)', 'mipmap')]:
+            self.sampling_downsampling.addItem(label, value)
+        for label, value in filters + [('Adaptive', 'adaptive')]:
+            self.sampling_upsampling.addItem(label, value)
+        for combo in (self.sampling_moderate_filter, self.sampling_high_filter):
+            for label, value in filters:
+                combo.addItem(label, value)
+        self.sampling_transition_percent = QSpinBox()
+        self.sampling_transition_percent.setRange(101, 100000)
+        self.sampling_transition_percent.setSuffix('%')
+        self.sampling_prefer_integer_nearest = QCheckBox('Prefer nearest at integer magnification')
+        sampling_form.addRow('Downsampling', self.sampling_downsampling)
+        sampling_form.addRow('Upsampling', self.sampling_upsampling)
+        sampling_form.addRow('Moderate magnification filter', self.sampling_moderate_filter)
+        sampling_form.addRow('High magnification filter', self.sampling_high_filter)
+        sampling_form.addRow('Transition threshold', self.sampling_transition_percent)
+        sampling_form.addRow(self.sampling_prefer_integer_nearest)
+        appearance_group.setToolTip('Display-only sampling; magnification is measured in physical display pixels per source pixel.')
+        self.sampling_downsampling.setToolTip('Mipmap (Trilinear) blends filtered mipmap levels when shrinking.')
+        self.sampling_upsampling.setToolTip('Antialiased nearest neighbour blends source pixel boundaries by physical pixel coverage.')
+        self.sampling_prefer_integer_nearest.setToolTip('Use nearest at integer physical magnifications of 2× or greater.')
+        self._adaptive_controls = (self.sampling_moderate_filter, self.sampling_high_filter,
+                                   self.sampling_transition_percent, self.sampling_prefer_integer_nearest)
+        self.sampling_upsampling.currentIndexChanged.connect(self._update_adaptive_controls)
+        layout.addWidget(appearance_group)
         planned = QGroupBox('Planned preferences · illustrative values, not production defaults')
         planned_form = QFormLayout(planned)
         self.workspace_mode = QComboBox(); self.workspace_mode.addItems(['Recognition', 'Solver'])
@@ -56,6 +95,10 @@ class PreferencesDialog(QDialog):
         layout.addWidget(buttons)
         self.set_preferences(preferences)
 
+    def _update_adaptive_controls(self):
+        for control in self._adaptive_controls:
+            control.setEnabled(self.sampling_upsampling.currentData() == 'adaptive')
+
     def set_preferences(self, preferences):
         self.appearance.setCurrentIndex(self.appearance.findData(preferences['appearance']))
         self.toolbar.setCurrentIndex(self.toolbar.findData(preferences['toolbar']))
@@ -63,6 +106,12 @@ class PreferencesDialog(QDialog):
         self.tooltips.setChecked(preferences['tooltips'])
         self.auto_load_models.setChecked(preferences['auto_load_models'])
         self.warm_up_models.setChecked(preferences.get('warm_up_models', True))
+        for name in ('downsampling', 'upsampling', 'moderate_filter', 'high_filter'):
+            combo = getattr(self, 'sampling_' + name)
+            combo.setCurrentIndex(combo.findData(preferences.get('sampling_' + name, DEFAULTS['sampling_' + name])))
+        self.sampling_transition_percent.setValue(preferences.get('sampling_transition_percent', 400))
+        self.sampling_prefer_integer_nearest.setChecked(preferences.get('sampling_prefer_integer_nearest', True))
+        self._update_adaptive_controls()
 
     def restore_defaults(self):
         self.set_preferences(DEFAULTS)
@@ -70,4 +119,8 @@ class PreferencesDialog(QDialog):
     def values(self):
         return {'appearance': self.appearance.currentData(), 'toolbar': self.toolbar.currentData(),
                 'restore_workspace': self.restore.isChecked(), 'tooltips': self.tooltips.isChecked(),
-                'auto_load_models': self.auto_load_models.isChecked(), 'warm_up_models': self.warm_up_models.isChecked()}
+                'auto_load_models': self.auto_load_models.isChecked(), 'warm_up_models': self.warm_up_models.isChecked(),
+                **{'sampling_' + name: getattr(self, 'sampling_' + name).currentData()
+                   for name in ('downsampling', 'upsampling', 'moderate_filter', 'high_filter')},
+                'sampling_transition_percent': self.sampling_transition_percent.value(),
+                'sampling_prefer_integer_nearest': self.sampling_prefer_integer_nearest.isChecked()}
