@@ -13,6 +13,8 @@ from types import MappingProxyType
 from typing import TypeVar
 from uuid import uuid4
 
+from .timing import OccurrenceTiming, RecordedOccurrence
+
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -130,6 +132,7 @@ class Operation(Work):
     parent_operation_id: str | None = None
     category: str | None = None
     thread_id: str | int | None = None
+    occurrence: RecordedOccurrence | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -358,6 +361,24 @@ class ExecutionStore:
         self._entities[entity_id] = updated
         return updated
 
+
+    def record_operation_occurrence(self, operation_id: str, occurrence: OccurrenceTiming) -> Operation:
+        """Attach measured occurrence data without changing lifecycle timestamps.
+
+        The source clock can differ from the store's injectable recording clock.
+        One operation has at most one associated occurrence; raw traces remain
+        independently retainable. Previously returned snapshots are unchanged.
+        """
+        operation = self._parent(operation_id, Operation)
+        if not isinstance(occurrence, OccurrenceTiming):
+            raise TypeError('Expected OccurrenceTiming')
+        if operation.occurrence is not None:
+            raise ValueError('Operation already has occurrence timing')
+        recorded_at, recorded_ns = self._clock(), self._tick()
+        updated = replace(operation, occurrence=RecordedOccurrence(occurrence, recorded_at, recorded_ns))
+        self._last_tick = recorded_ns
+        self._entities[operation_id] = updated
+        return updated
 
     def _work(self, work_id: str) -> Execution | Iteration | Operation:
         work = self.get(work_id)
