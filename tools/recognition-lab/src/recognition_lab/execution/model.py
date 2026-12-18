@@ -132,7 +132,27 @@ class Operation(Work):
     thread_id: str | int | None = None
 
 
-Entity = Session | InputContext | Execution | Iteration | Operation
+@dataclass(frozen=True, slots=True)
+class Event:
+    id: str
+    event_type: str
+    work_id: str
+    timestamp: datetime
+    timestamp_ns: int
+    detail: str | None = None
+    artifact_ids: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ArtifactReference:
+    id: str
+    artifact_type: str
+    input_context_id: str
+    label: str | None = None
+    producer_id: str | None = None
+
+
+Entity = Session | InputContext | Execution | Iteration | Operation | Event | ArtifactReference
 T = TypeVar('T', bound=Entity)
 
 
@@ -152,6 +172,13 @@ class ExecutionStore:
         self._last_tick: int | None = None
         self._entities: dict[str, Entity] = {}
         self._children: dict[str, list[str]] = {}
+        self._events: dict[str, list[str]] = {}
+        self._initial_artifacts: dict[str, list[str]] = {}
+        self._inputs: dict[str, list[str]] = {}
+        self._outputs: dict[str, list[str]] = {}
+        self._consumers: dict[str, list[str]] = {}
+        self._predecessors: dict[str, list[str]] = {}
+        self._successors: dict[str, list[str]] = {}
 
     def get(self, entity_id: str) -> Entity:
         return self._entities[entity_id]
@@ -279,3 +306,134 @@ class ExecutionStore:
         self._last_tick = tick
         self._entities[entity_id] = updated
         return updated
+
+
+    def _work(self, work_id: str) -> Execution | Iteration | Operation:
+        work = self.get(work_id)
+        if not isinstance(work, (Execution, Iteration, Operation)):
+            raise ValueError('Expected an execution, iteration or operation')
+        return work
+
+    def _context_id(self, work: Execution | Iteration | Operation) -> str:
+        if isinstance(work, Execution):
+            return work.input_context_id
+        return self._parent(work.execution_id, Execution).input_context_id
+
+    def _artifact_work(self, work_id: str) -> Execution | Operation:
+        work = self.get(work_id)
+        if not isinstance(work, (Execution, Operation)):
+            raise ValueError('Artifact input/output requires an execution or operation')
+        return work
+
+    def _same_context(self, work: Execution | Iteration | Operation, context_id: str) -> None:
+        if self._context_id(work) != context_id:
+            raise ValueError('Relationships must stay within an input context')
+
+    def record_event(self, work_id: str, event_type: str, *, detail: str | None = None,
+                     artifact_ids: tuple[str, ...] = ()) -> Event:
+        """Record an observation against work in any state, including terminal.
+
+        Events never change lifecycle or imply a transition. Post-terminal events
+        describe later observations, not backdated occurrences. Artifact references
+        must belong to the same input context as the work.
+        """
+        work = self._work(work_id)
+        artifact_ids = tuple(artifact_ids)
+        if len(set(artifact_ids)) != len(artifact_ids):
+            raise ValueError('Duplicate event artifact')
+        for artifact_id in artifact_ids:
+            artifact = self._parent(artifact_id, ArtifactReference)
+            self._same_context(work, artifact.input_context_id)
+        event = Event(self._id_factory(), event_type, work_id, self._clock(), self._tick(),
+                      detail, artifact_ids)
+        self._add(event)
+        self._last_tick = event.timestamp_ns
+        self._events.setdefault(work_id, []).append(event.id)
+        return event
+
+    def events(self, work_id: str) -> tuple[Event, ...]:
+        self._work(work_id)
+        return tuple(self._parent(key, Event) for key in self._events.get(work_id, ()))
+
+    def create_artifact(self, input_context_id: str, artifact_type: str, *,
+                        label: str | None = None, producer_id: str | None = None,
+                        initial: bool = False) -> ArtifactReference:
+        """Create a reference, optionally produced by work or an initial baseline.
+
+        A producer is fixed and registered in its output index at creation.
+        Initial artifacts have no producer.
+        Payloads and content identity are deliberately outside this model.
+        """
+        self._parent(input_context_id, InputContext)
+        if initial and producer_id is not None:
+            raise ValueError('Initial artifacts cannot have a producer')
+        if producer_id is not None:
+            producer = self._artifact_work(producer_id)
+            self._same_context(producer, input_context_id)
+        artifact = self._add(ArtifactReference(self._id_factory(), artifact_type,
+                                                input_context_id, label, producer_id))
+        if initial:
+            self._initial_artifacts.setdefault(input_context_id, []).append(artifact.id)
+        if producer_id is not None:
+            self._outputs.setdefault(producer_id, []).append(artifact.id)
+        return artifact
+
+    def initial_artifacts(self, input_context_id: str) -> tuple[ArtifactReference, ...]:
+        self._parent(input_context_id, InputContext)
+        return self._artifacts(self._initial_artifacts.get(input_context_id, ()))
+
+    def _artifacts(self, ids) -> tuple[ArtifactReference, ...]:
+        return tuple(self._parent(key, ArtifactReference) for key in ids)
+
+    def add_input(self, work_id: str, artifact_id: str) -> None:
+        work = self._artifact_work(work_id)
+        artifact = self._parent(artifact_id, ArtifactReference)
+        self._same_context(work, artifact.input_context_id)
+        if artifact_id in self._inputs.get(work_id, ()):
+            raise ValueError('Duplicate artifact input')
+        self._inputs.setdefault(work_id, []).append(artifact_id)
+        self._consumers.setdefault(artifact_id, []).append(work_id)
+
+    def input_artifacts(self, work_id: str) -> tuple[ArtifactReference, ...]:
+        self._artifact_work(work_id)
+        return self._artifacts(self._inputs.get(work_id, ()))
+
+    def output_artifacts(self, work_id: str) -> tuple[ArtifactReference, ...]:
+        self._artifact_work(work_id)
+        return self._artifacts(self._outputs.get(work_id, ()))
+
+    def artifact_producer(self, artifact_id: str) -> Execution | Operation | None:
+        artifact = self._parent(artifact_id, ArtifactReference)
+        return self._artifact_work(artifact.producer_id) if artifact.producer_id is not None else None
+
+    def artifact_consumers(self, artifact_id: str) -> tuple[Execution | Operation, ...]:
+        self._parent(artifact_id, ArtifactReference)
+        return tuple(self._artifact_work(key) for key in self._consumers.get(artifact_id, ()))
+
+    def add_dependency(self, predecessor_id: str, successor_id: str) -> None:
+        """Declare predecessor → successor; neither hierarchy nor artifacts imply edges."""
+        predecessor, successor = self._work(predecessor_id), self._work(successor_id)
+        self._same_context(predecessor, self._context_id(successor))
+        if predecessor_id == successor_id:
+            raise ValueError('Self-dependency')
+        if successor_id in self._successors.get(predecessor_id, ()):
+            raise ValueError('Duplicate dependency')
+        seen = set()
+        pending = [successor_id]
+        while pending:
+            current = pending.pop()
+            if current == predecessor_id:
+                raise ValueError('Cyclic dependency')
+            if current not in seen:
+                seen.add(current)
+                pending.extend(self._successors.get(current, ()))
+        self._successors.setdefault(predecessor_id, []).append(successor_id)
+        self._predecessors.setdefault(successor_id, []).append(predecessor_id)
+
+    def predecessors(self, work_id: str) -> tuple[Execution | Iteration | Operation, ...]:
+        self._work(work_id)
+        return tuple(self._work(key) for key in self._predecessors.get(work_id, ()))
+
+    def successors(self, work_id: str) -> tuple[Execution | Iteration | Operation, ...]:
+        self._work(work_id)
+        return tuple(self._work(key) for key in self._successors.get(work_id, ()))
