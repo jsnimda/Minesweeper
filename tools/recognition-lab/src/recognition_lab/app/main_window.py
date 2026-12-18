@@ -51,6 +51,7 @@ from ..viewer.solver_visualization import (draw_solver_overlay, solver_overlay_d
                                             visible_solver_result)
 from ..viewer.zoom_selector import ZoomSelector
 from ..viewer.zoom_text import format_percent
+from .configuration_dialog import ConfigurationDialog
 from .icons import icon
 from .gameplay_controller import GameplayController
 from .operations import OperationController
@@ -384,25 +385,21 @@ class MainWindow(QMainWindow):
         self.layers_dock = self.make_dock('Layers', self.scroll_panel(layers_panel), Qt.DockWidgetArea.RightDockWidgetArea)
 
     def _build_configuration_dialog(self):
-        self.configuration_dialog = QDialog(self)
-        self.configuration_dialog.setWindowTitle('Configuration')
-        layout = QVBoxLayout(self.configuration_dialog)
-        self.configuration_tabs = QTabWidget()
-        layout.addWidget(self.configuration_tabs)
-
-        models_panel = QWidget(); models_form = QFormLayout(models_panel)
-        models_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        self.model_controls = ModelControls(models_form, self.actions, PROJECT_ROOT, self.choose_path)
-        self.configuration_tabs.addTab(self.scroll_panel(models_panel), 'Models')
-
-        capture_panel = QWidget(); form = QFormLayout(capture_panel)
-        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.configuration_dialog = ConfigurationDialog(self, self.actions, self.open_solver_settings)
+        self.model_controls = ModelControls(self.configuration_dialog.forms['Recognition'],
+                                            self.actions, PROJECT_ROOT, self.choose_path)
+        form = self.configuration_dialog.forms['Capture']
         self.backend = QComboBox(); self.backend.addItems(['MSS', 'Qt']); self.backend.currentTextChanged.connect(self.refresh_monitors)
         self.monitor = QComboBox(); self.highres = QCheckBox('MSS high resolution on macOS'); self.highres.setChecked(True)
         self.hide_panel = QCheckBox('Hide lab during capture'); self.hide_panel.setChecked(True)
         form.addRow('Capture backend', self.backend); form.addRow('Monitor', self.monitor)
         form.addRow(self.highres); form.addRow(self.hide_panel)
-        self.configuration_tabs.addTab(self.scroll_panel(capture_panel), 'Capture')
+        self.configuration_dialog.add_planned_settings()
+
+    def open_solver_settings(self):
+        self.solver_dock.show()
+        self.solver_dock.raise_()
+        self.solver_dashboard.settings_toggle.setChecked(True)
 
     def show_configuration(self):
         if self.operations.active or self.capture_in_progress:

@@ -120,7 +120,8 @@ def test_configuration_dialog_reuses_controls_and_shared_action(app):
         dialog, controls = window.configuration_dialog, window.model_controls
         assert dialog.parent() is window and dialog.windowTitle() == 'Configuration'
         assert not dialog.isModal()
-        assert [window.configuration_tabs.tabText(i) for i in range(window.configuration_tabs.count())] == ['Models', 'Capture']
+        assert [dialog.categories.item(i).text() for i in range(dialog.categories.count())] == [
+            'General', 'Capture', 'Recognition', 'Validation', 'Solver', 'Gameplay', 'History', 'Performance']
         action.trigger()
         assert dialog.isVisible()
         controls.imgsz.setValue(640)
