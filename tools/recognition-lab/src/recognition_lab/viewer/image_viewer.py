@@ -8,6 +8,7 @@ from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QCursor, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QWidget
 
+from .sampling_image import SamplingImage
 from .pixel_inspection import inspect_pixel
 from .selection import is_drag
 from .minimap import Minimap, centered_transform
@@ -45,6 +46,7 @@ class ImageViewer(QWidget):
         self.transform = ViewportTransform()
         self.image = None
         self.image_size = None
+        self.sampling_image = None
         self.source_image = None
         self.visualization = None
         self.sampling_mode = 'nearest'
@@ -69,6 +71,7 @@ class ImageViewer(QWidget):
             image = Image.fromarray(image)
         self.source_image = None if image is None else image.convert('RGBA').copy()
         self.image = None if image is None else skia.Image.fromarray(np.asarray(self.source_image).copy())
+        self.sampling_image = None if self.image is None else SamplingImage(self.image)
         self.image_size = None if image is None else image.size
         self.visualization = None
         self._clear_interaction()
