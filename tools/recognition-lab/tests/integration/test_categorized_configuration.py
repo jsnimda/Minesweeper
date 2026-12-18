@@ -103,3 +103,57 @@ def test_historical_preview_keeps_configuration_disabled(app, isolate_window_pro
         assert window.actions['configuration'].isEnabled()
     finally:
         window.close(); app.processEvents()
+
+
+def test_planned_options_examples_and_functional_settings_remain_separate(app, isolate_window_project_root):
+    window = MainWindow()
+    try:
+        dialog = window.configuration_dialog
+        controls = dialog.planned_controls
+        options = {
+            ('General', 'Workspace mode'): ('Recognition', 'Solver'),
+            ('Capture', 'Capture region'): ('Full source', 'Entire grid', 'Bounded region', 'Multiple regions', 'Adaptive'),
+            ('Recognition', 'Recognition scope'): ('Full board', 'Changed cells', 'Captured region'),
+            ('Solver', 'Solver backend'): ('Python', 'Rust'),
+            ('Solver', 'Probability method'): ('Auto', 'Local', 'Global', 'Prior-weighted local'),
+            ('Gameplay', 'Gameplay execution'): ('Single step', 'Iteration-limited', 'Time-limited', 'Continuous'),
+            ('History', 'Recording level'): ('Minimal', 'Standard', 'Full'),
+            ('History', 'Image storage'): ('Lossless WebP', 'PNG', 'Raw'),
+        }
+        for key, expected in options.items():
+            widget = controls[key]
+            assert not widget.isEnabled()
+            assert tuple(widget.itemText(i) for i in range(widget.count())) == expected
+            assert 'not a production default' in widget.toolTip()
+        numbers = {
+            ('Capture', 'Region padding'): (1, ' cell', 0),
+            ('Recognition', 'Future recognition batch size'): (128, ' inputs', 1),
+            ('Validation', 'Maximum recapture retries'): (3, ' retries', 0),
+            ('Validation', 'Retry delay'): (30, ' ms', 0),
+            ('Gameplay', 'Iteration limit'): (10, ' iterations', 1),
+            ('Gameplay', 'Execution time limit'): (10, ' s', 1),
+            ('History', 'History memory budget'): (512, ' MiB', 1),
+            ('History', 'Checkpoint interval'): (50, ' captures', 1),
+        }
+        for key, (value, suffix, minimum) in numbers.items():
+            widget = controls[key]
+            assert not widget.isEnabled() and widget.value() == value
+            assert widget.minimum() == minimum and widget.maximum() >= value
+            assert widget.suffix() == suffix
+        # The real geometry batching control is separate, enabled, and persists as before.
+        actual = window.model_controls.batch_size
+        actual.setValue(7)
+        before = {key: window.app_settings.value(key) for key in window.app_settings.allKeys()}
+        controls[('Recognition', 'Future recognition batch size')].setValue(333)
+        controls[('Solver', 'Solver backend')].setCurrentIndex(1)
+        assert window.settings().batch_size == 7 and actual.isEnabled()
+        assert {key: window.app_settings.value(key) for key in window.app_settings.allKeys()} == before
+        assert window.app_settings.value('models/batch_size', type=int) == 7
+        restored = MainWindow()
+        try:
+            assert restored.model_controls.batch_size.value() == 7
+            assert restored.configuration_dialog.planned_controls[('Recognition', 'Future recognition batch size')].value() == 128
+        finally:
+            restored.close()
+    finally:
+        window.close(); app.processEvents()
