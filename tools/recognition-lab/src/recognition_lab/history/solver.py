@@ -24,11 +24,11 @@ class SolverExecutionRecorder:
     def _error(self, exc):
         self.log_event('error', 'history', f'Solver recording failed: {type(exc).__name__}: {exc}', None)
 
-    def started(self, request, board_holder):
+    def started(self, request, board_holder, frame=None):
         self._job = None
         execution = None
         try:
-            context = self.recorder.current_context
+            context = self.recorder.context_for_workflow(frame)
             if context is None:
                 return
             settings = request.settings

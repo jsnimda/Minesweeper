@@ -1,0 +1,109 @@
+import pytest
+
+from recognition_lab.execution import Lifecycle
+from recognition_lab.recognition.results import RecognitionResult
+from tests.integration.test_gameplay_workflow import game, drain
+from tests.integration.test_capture_continuation import window
+from tests.integration.test_recognition_history import prepare
+from tests.support.operations import deliver
+
+
+def test_clear_preserves_live_state_and_solver_resumes(app, game):
+    w = game.window
+    recorder = w.history_recorder
+    old = recorder.record_capture(w.session.frame, region=False)
+    w.solver_controller.run()
+    deliver(app, w.operations)
+    store = recorder.repository.store
+    previous, = store.children(old.id)
+    deleted = (old.id, previous.id, *[a.id for a in store.input_artifacts(previous.id)],
+               *[a.id for a in store.output_artifacts(previous.id)])
+    frame, recognition, solver = w.session.frame, w.session.selection.cell_result, w.solver_controller.current_result
+    models = w.pipeline.model_ids()
+    viewport = w.canvas.transform
+    w.clear_history()
+    assert (w.session.frame, w.session.selection.cell_result, w.solver_controller.current_result) == (frame, recognition, solver)
+    assert w.session.frame.capture is frame.capture and w.pipeline.model_ids() == models
+    assert w.canvas.transform == viewport and recorder.current_context is None
+    for identity in deleted:
+        with pytest.raises(KeyError):
+            store.get(identity)
+    w.solver_controller.run()
+    deliver(app, w.operations)
+    context = recorder.current_context
+    execution, = store.children(context.id)
+    assert context.id != old.id and execution.status == Lifecycle.COMPLETED
+    assert store.input_artifacts(execution.id) and store.output_artifacts(execution.id)
+    assert all(a.input_context_id == context.id and a.id not in deleted
+               for a in (*store.initial_artifacts(context.id), *store.input_artifacts(execution.id), *store.output_artifacts(execution.id)))
+    w.clear_history()
+
+
+def test_recognition_resumes_after_clear(app, window, tmp_path):
+    recorder, context = prepare(window, tmp_path)
+    window.pipeline.detect = lambda *args: RecognitionResult()
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    old_execution, = recorder.repository.store.children(context.id)
+    window.clear_history()
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    new_context = recorder.current_context
+    execution, = recorder.repository.store.children(new_context.id)
+    assert new_context.id != context.id and execution.id != old_execution.id
+    assert execution.status == Lifecycle.COMPLETED
+    assert recorder.repository.store.input_artifacts(execution.id)[0].input_context_id == new_context.id
+    window.clear_history()
+
+
+def test_gameplay_resumes_after_clear(app, game):
+    w = game.window
+    recorder = w.history_recorder
+    old = recorder.record_capture(w.session.frame, region=False)
+    w.clear_history()
+    w.gameplay_controller.start()
+    drain(app, w)
+    context = recorder.current_context
+    execution, = recorder.repository.store.children(context.id)
+    assert context.id != old.id and execution.status == Lifecycle.COMPLETED
+    assert {a.artifact_type for a in recorder.repository.store.output_artifacts(execution.id)} >= {'gameplay_recapture', 'solver_result'}
+    w.clear_history()
+
+
+def test_clear_rejected_for_running_and_queued_work(app, game, monkeypatch):
+    from recognition_lab.app import gameplay_controller
+    w = game.window
+    w.history_recorder.record_capture(w.session.frame, region=False)
+    w.solver_controller.run()
+    with pytest.raises(ValueError, match='active or queued'):
+        w.clear_history()
+    deliver(app, w.operations)
+    pending = []
+    monkeypatch.setattr(gameplay_controller.QTimer, 'singleShot', lambda delay, callback: pending.append(callback))
+    w.gameplay_controller.start()
+    with pytest.raises(ValueError, match='active or queued'):
+        w.clear_history()
+    w.gameplay_controller.cancel()
+    w.clear_history()
+
+
+def test_failed_cancelled_and_rejected_recognition_can_clear(app, window, tmp_path, monkeypatch):
+    from recognition_lab.app import main_window as ui
+    from recognition_lab.capture.frame import Frame
+    import numpy as np
+
+    recorder, context = prepare(window, tmp_path)
+    monkeypatch.setattr(ui.QMessageBox, 'warning', lambda *args: None)
+    window.recognition_controller.run('geometry')
+    assert recorder.repository.store.children(context.id) == ()
+    def fail(*args):
+        raise ValueError('failure')
+    window.pipeline.detect = fail
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    window.pipeline.detect = lambda *args: RecognitionResult()
+    window.recognition_controller.run('yolo')
+    window.set_frame(Frame(np.ones((20, 32, 3), dtype=np.uint8), None, 'replacement'))
+    deliver(app, window.operations)
+    assert [item.status for item in recorder.repository.store.children(context.id)] == [Lifecycle.FAILED, Lifecycle.CANCELLED]
+    window.clear_history()

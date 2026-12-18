@@ -14,7 +14,7 @@ class GameplayExecutionRecorder:
 
     def started(self, controller):
         self._job = None
-        context = self.recorder.current_context
+        context = self.recorder.context_for_workflow(controller.frame)
         if context is None:
             return
         w, frame, executor = controller.window, controller.frame, controller.executor

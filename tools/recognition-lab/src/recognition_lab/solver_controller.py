@@ -143,7 +143,7 @@ class SolverController:
         self.changed()
 
         board_holder = []
-        self._record_history('started', request, board_holder)
+        self._record_history('started', request, board_holder, self.session.frame)
 
         def action():
             return _analyze_request(request, board_holder)

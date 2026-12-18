@@ -16,6 +16,7 @@ class HistoryRecorder:
         self._current_id = None
         self._frame_ref = None
         self._image_artifact_id = None
+        self._resume_source = None
 
     @property
     def current_context(self) -> InputContext | None:
@@ -37,6 +38,23 @@ class HistoryRecorder:
         self._frame_ref = None
         self._image_artifact_id = None
 
+    def clear(self) -> None:
+        """Clear retained history and permit a fresh baseline on the next workflow."""
+        context = self.current_context
+        source = ((context.source_type, context.source_description) if context is not None
+                  else ('retained image', 'Retained live image'))
+        self.repository.clear()
+        self.invalidate()
+        self._resume_source = source
+
+    def context_for_workflow(self, frame):
+        """Recreate only the input baseline after an explicit application clear."""
+        context = self.current_context
+        if context is None and self._resume_source is not None and frame is not None:
+            source_type, description = self._resume_source
+            context = self.record_acquisition(frame, source_type=source_type, source_description=description)
+        return context
+
     def record_acquisition(self, frame, *, source_type: str, source_description: str) -> InputContext:
         """Record an already accepted independent input; invalidate on failure."""
         self.invalidate()
@@ -53,6 +71,7 @@ class HistoryRecorder:
         }
         context = self.repository.record_acquisition(source_type=source_type,
                     source_description=source_description, image=frame.image, metadata=metadata)
+        self._resume_source = None
         self._current_id = context.id
         self._frame_ref = ref(frame)
         self._image_artifact_id = self.repository.store.initial_artifacts(context.id)[0].id
@@ -63,7 +82,7 @@ class HistoryRecorder:
 
         A retained observation is reused only while the same frame still has
         identical pixels. A changed or replaced frame is a new observation, not
-        a new input context. Missing contexts cannot be reconstructed here.
+        a new input context. Baseline reconstruction is handled separately.
         """
         context = self.current_context
         if context is None:

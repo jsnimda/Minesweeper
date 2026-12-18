@@ -1109,6 +1109,16 @@ class MainWindow(QMainWindow):
                 self.update_action_states()
         QTimer.singleShot(250, finish)
 
+    def clear_history(self):
+        """Clear recorded history while leaving the live workspace untouched.
+
+        Raises ValueError if a workflow or capture is active or queued.
+        """
+        if self.operations.active or self.capture_in_progress or self.gameplay_controller.active:
+            raise ValueError('Cannot clear history while a workflow is active or queued')
+        self.history_recorder.clear()
+        self.recognition_history._live_artifacts.clear()
+
     def settings(self) -> Settings:
         controls = self.model_controls
         return Settings(controls.device.currentText(), controls.imgsz.value(), controls.conf.value(),

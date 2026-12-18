@@ -24,9 +24,9 @@ def test_solver_dock_resizes_through_analysis(app, game, monkeypatch, selected_w
     resize_dock(app, window, dock, selected_width)
     gate = Event()
     original = solver_module._analyze_request
-    def run(request):
+    def run(request, *args):
         assert gate.wait(5)
-        return original(request)
+        return original(request, *args)
     monkeypatch.setattr(solver_module, '_analyze_request', run)
     try:
         window.solver_controller.run()

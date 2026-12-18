@@ -110,7 +110,7 @@ class RecognitionExecutionRecorder:
         execution = None
         store = self.recorder.repository.store
         try:
-            context = self.recorder.current_context
+            context = self.recorder.context_for_workflow(frame)
             if context is None:
                 return
             artifact = self.recorder.image_for_frame(frame)
