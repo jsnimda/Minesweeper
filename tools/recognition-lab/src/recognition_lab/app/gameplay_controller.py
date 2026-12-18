@@ -8,6 +8,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QMessageBox
 
 from ..gameplay_execution import GameplayExecutor
+from ..history.gameplay import GameplayExecutionRecorder
 from ..gameplay_readiness import gameplay_readiness
 from ..solver_controller import SolverRequest, _analyze_request
 from ..solver_adapter import board_from_recognition
@@ -77,6 +78,7 @@ def _requires_game_activation():
 class GameplayController:
     def __init__(self, window):
         self.window = window
+        self.history = GameplayExecutionRecorder(window.history_recorder, window.log_event)
         self.active = False
         self._serial = 0
         self._stage = None
@@ -84,6 +86,12 @@ class GameplayController:
         self._error = None
         self._invalidated = False
         self.mouse = None  # Optional injectable backend; production executor imports lazily.
+
+    def _record_history(self, method, *args):
+        try:
+            getattr(self.history, method)(*args)
+        except Exception as exc:
+            self.window.log_event('error', 'history', f'Gameplay recording failed: {type(exc).__name__}: {exc}', None)
 
     def refresh_prerequisites(self):
         w = self.window
@@ -195,6 +203,7 @@ class GameplayController:
         self.selected_cell = w.session.selection.selected_cell
         self.panel_visible, self.overlay_visible = w.isVisible(), w.overlay.isVisible()
         self.configuration_visible = w.configuration_dialog.isVisible()
+        self._record_history('started', self)
         w.capture_in_progress = True
         w.overlay.hide()
         w.configuration_dialog.hide()
@@ -311,6 +320,7 @@ class GameplayController:
         self._invalidate()
         with self.timings.measure('final_capture'):
             frame = self._capture()
+        self._record_history('recaptured', frame)
         if frame.size != self.frame.size or frame.mapping != self.frame.mapping:
             raise ValueError('Refresh capture dimensions or mapping changed')
         w = self.window
@@ -337,6 +347,7 @@ class GameplayController:
             raise ValueError('Refreshed recognition is obsolete')
         self.cell_version = w.session.selection.cell_version(self.identity)
         self._recognition = value
+        self._record_history('recognition', value)
         request = SolverRequest(self.identity, value, self.generation, w.solver_controller.revision,
                                 w.session.selection.cell_version(self.identity), self.solver_settings)
         self._solver_request = request
@@ -350,6 +361,7 @@ class GameplayController:
         if value.request is not self._solver_request or not w.solver_controller._current(value.request):
             raise ValueError('Refreshed solver analysis is obsolete')
         w.solver_controller._results[self.identity] = value
+        self._record_history('analysis', value)
         w.refresh_selection()
         self._finish(None)
 
@@ -368,6 +380,7 @@ class GameplayController:
         self._serial += 1
         counts, durations, total = self.timings.snapshot()
         report = self.executor.report if self.executor is not None else None
+        self._record_history('finished', report, error, cancelled or (report is not None and report.cancelled))
         outcome = 'completed' if error is None else ('cancelled' if cancelled or (report is not None and report.cancelled) else f'failed: {error}')
         summary = '; '.join(f'{label}: {counts[key]} / {durations[key] * 1000:.1f} ms'
                             for key, label in _TIMING_LABELS)
