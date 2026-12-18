@@ -20,6 +20,7 @@ from ..diagnostics.performance_panel import PerformancePanel
 from ..diagnostics.session_log import SessionLog
 from ..gameplay_readiness import gameplay_readiness, plan_description
 from ..inspection.history_panel import HistoryPanel
+from ..inspection.history_viewer import HistoryViewer
 from ..inspection.cell_inspection import hit_recognition, selected_bounds
 from ..inspection.dense_inspection import OVERVIEW_MODE, PREDICTION_MODES
 from ..inspection.inspector_controller import InspectorController
@@ -86,6 +87,7 @@ class MainWindow(QMainWindow):
         self.actions['focus'].triggered.connect(self.workspace_controller.toggle_focus)
         self.actions['exit_focus'].triggered.connect(self.workspace_controller.exit_focus)
         self._build_status_bar()
+        self.history_viewer = HistoryViewer(self)
         self._restore_session()
         self._connect_configuration_signals()
         self._refresh_initial_ui()
@@ -311,6 +313,14 @@ class MainWindow(QMainWindow):
         self.image_sampling.addItem('Bilinear', 'smooth')
         self.image_sampling.currentIndexChanged.connect(lambda _: self.canvas.set_sampling(self.image_sampling.currentData()))
         layers_form.addRow('Image sampling', self.image_sampling)
+        self.history_boundaries = QCheckBox('Show preview capture boundaries')
+        self.history_boundaries.setChecked(True)
+        self.history_boundaries.toggled.connect(lambda *_: self.history_viewer.draw() if hasattr(self, 'history_viewer') else None)
+        layers_form.addRow(self.history_boundaries)
+        self.history_focus_opacity = QSpinBox()
+        self.history_focus_opacity.setRange(0, 100); self.history_focus_opacity.setValue(65); self.history_focus_opacity.setSuffix('%')
+        self.history_focus_opacity.valueChanged.connect(lambda *_: self.history_viewer.draw() if hasattr(self, 'history_viewer') else None)
+        layers_form.addRow('Preview focus opacity', self.history_focus_opacity)
         self.pixel_grid = QCheckBox('Show source pixel grid')
         self.pixel_grid.toggled.connect(self.canvas.set_pixel_grid_visible)
         layers_form.addRow(self.pixel_grid)
@@ -460,7 +470,7 @@ class MainWindow(QMainWindow):
         self.viewer_content = ViewerContent(
             self.session, self.canvas, self.content_mode, self.content_label, self.legend_label,
             self.image_status, self.cursor_status)
-        self.canvas.cursor_changed.connect(self.viewer_content.update_cursor_status)
+        self.canvas.cursor_changed.connect(lambda value: self.history_viewer.cursor(value))
         self.canvas.cursor_left.connect(self.viewer_content.clear_cursor_status)
         self.model_controls.device.currentTextChanged.connect(lambda value: self.device_status.setText(f'Device setting: {value}'))
         self.statusBar().showMessage('Ready')
@@ -730,6 +740,25 @@ class MainWindow(QMainWindow):
         self.lifecycle_controller.update_action_availability(idle)
         self.actions['exit_focus'].setEnabled(self.workspace_controller.focus_active)
         self.configuration_controller.update_profile_actions()
+        if not hasattr(self, 'history_viewer'):
+            return
+        historical = self.history_viewer.active
+        self.configuration_dialog.setEnabled(idle and not historical)
+        self.history_boundaries.setEnabled(historical)
+        self.history_focus_opacity.setEnabled(historical and self.history_viewer.mode.currentText() == 'Capture focus')
+        if historical:
+            for key, action in self.actions.items():
+                if key not in ('fit', 'actual', 'grid', 'focus', 'exit_focus', 'reset_layout'):
+                    action.setEnabled(False)
+            for key in ('fit', 'actual', 'grid'):
+                self.actions[key].setEnabled(True)
+            for widget in (self.zoom_out, self.zoom_in, self.zoom_selector, self.sampling_action, self.toolbar_pixel_grid):
+                widget.setEnabled(True)
+        self.file_list.setEnabled(not historical and not capturing)
+        self.result_tree.setEnabled(not historical)
+        self.inspector_dock.widget().setEnabled(not historical)
+        self.solver_dock.widget().setEnabled(not historical)
+        self.diagnostics_dock.widget().setEnabled(not historical)
 
     def update_settings_status(self, settings):
         result = self.session.result
@@ -760,6 +789,9 @@ class MainWindow(QMainWindow):
         self.redraw()
 
     def redraw(self, *args):
+        if hasattr(self, 'history_viewer') and self.history_viewer.active:
+            self.history_viewer.draw()
+            return
         selection = self.session.selection
         result = self.session.result
         layers = self.layers()
@@ -1099,6 +1131,8 @@ class MainWindow(QMainWindow):
         self.refresh_selection()
 
     def viewer_clicked(self, point, *, extend=False):
+        if hasattr(self, 'history_viewer') and self.history_viewer.active:
+            return
         mode = self.content_mode.currentText()
         if mode not in ('Source image', 'Recognized board'):
             return
