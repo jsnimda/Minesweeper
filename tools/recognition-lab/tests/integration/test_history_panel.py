@@ -194,8 +194,8 @@ def test_historical_properties_navigation_and_solver_overlay(app, isolate_window
         assert view.record.id == 'O-009' and view.capture.id == 'O-009'
         panel.select_record('O-012')
         assert 'O-012' in window.solver_dashboard.status.text()
-        assert '1 safe' in window.solver_dashboard.fields['counts'].text()
-        assert '20%' in window.solver_dashboard.fields['guess'].text()
+        assert '5 safe' in window.solver_dashboard.fields['counts'].text()
+        assert window.solver_dashboard.fields['guess'].text() == 'Unavailable'
         view.mode.setCurrentText('Recognized board')
         assert window.canvas.source_image is not None and window.canvas.visualization is not None
         view.overlay.setChecked(False)

@@ -2,7 +2,7 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QLabel, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget
 
-from .history_preview import META
+from .history_preview import META, artifact_properties
 
 
 class HistoryInspector(QWidget):
@@ -30,7 +30,7 @@ class HistoryInspector(QWidget):
         pairs = [('Identity', record.id), ('Type', record.kind), ('Parent execution', execution or 'Unavailable'),
                  ('Parent iteration', iteration or 'Unavailable'), ('Outcome', meta.outcome),
                  ('Duration', meta.duration), ('Image artifact', meta.image or 'Unavailable'),
-                 ('Artifact type', record.artifact.value), *meta.properties]
+                 ('Artifact type', record.artifact.value), *artifact_properties(record.id)]
         for name, value in pairs:
             item = QTreeWidgetItem(self.properties, [name, value])
             item.setToolTip(1, value)

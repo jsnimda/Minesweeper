@@ -48,7 +48,7 @@ PREVIEW = (Record('S-001', 'Session', 'Example session · image IMG-001', 'sessi
     execution('E-003', 'Play next step', 'Gameplay', 'Completed · 1.2 s', (
         iteration('I-001', (
             operation('O-005', 'Click', 'Completed · 40 ms'),
-            operation('O-006', 'Capture', 'Intermediate capture · 220 ms · observation later rejected', capture=True),
+            operation('O-006', 'Capture', 'Intermediate capture · 220 ms', capture=True),
             operation('O-007', 'Recognition', 'Completed · 250 ms'),
             operation('O-008', 'Validation', 'Rejected observation · 40 ms'),
             operation('O-009', 'Recapture', 'Final capture · 220 ms', capture=True),
@@ -96,20 +96,22 @@ class Capture:
     id: str
     series: str
     index: int
-    rect: tuple[int, int, int, int]  # x, y, width, height in base pixels
+    rect: tuple[int, int, int, int]
     color: tuple[int, int, int]
+    stage: int
+    inputs: tuple[str, ...]
 
 
 CAPTURES = {c.id: c for c in (
-    Capture('O-006', 'play', 0, (12, 0, 48, 52), (210, 120, 65)),
-    Capture('O-009', 'play', 1, (38, 26, 48, 42), (65, 165, 210)),
-    Capture('O-013', 'refresh', 0, (24, 18, 55, 45), (190, 95, 110)),
-    Capture('O-017', 'timed', 0, (10, 0, 52, 55), (110, 190, 110)),
-    Capture('O-022', 'timed', 1, (40, 0, 50, 70), (190, 165, 70)),
+    Capture('O-006', 'play', 0, (12, 0, 48, 52), (210, 120, 65), 1, ('IMG-001', 'O-005')),
+    Capture('O-009', 'play', 1, (24, 0, 62, 68), (65, 165, 210), 1, ('IMG-001', 'O-008')),
+    Capture('O-013', 'refresh', 0, (24, 18, 55, 45), (190, 95, 110), 0, ('IMG-001',)),
+    Capture('O-017', 'timed', 0, (10, 0, 52, 55), (110, 190, 110), 1, ('IMG-001', 'O-016')),
+    Capture('O-022', 'timed', 1, (40, 0, 50, 70), (190, 165, 70), 2, ('O-017', 'O-021')),
 )}
 
 
-# Rows and columns are zero-based. Two mines are at (0, 0) and (3, 5).
+# Two mines are at (0, 0) and (3, 5); positions are zero-based.
 BOARD = (('F','1','C','C','C','C','C'),
          ('1','1','0','C','C','C','C'),
          ('0','0','0','0','1','1','1'),
@@ -117,14 +119,18 @@ BOARD = (('F','1','C','C','C','C','C'),
          ('0','0','0','0','1','1','1'))
 
 
-def board_image(revealed=0):
+def board_labels(revealed=0):
+    return tuple(tuple('0' if (revealed >= 1 and (row, col) == (0, 2)) or
+                       (revealed >= 2 and (row, col) == (0, 3)) else value
+                       for col, value in enumerate(cells)) for row, cells in enumerate(BOARD))
+
+
+def board_image(revealed=0, *, labels=None):
     image = Image.new('RGB', (112, 80), (190, 190, 190))
     draw = ImageDraw.Draw(image)
     font = ImageFont.load_default()
-    for row, cells in enumerate(BOARD):
+    for row, cells in enumerate(board_labels(revealed) if labels is None else labels):
         for col, value in enumerate(cells):
-            if (revealed >= 1 and (row, col) == (0, 2)) or (revealed >= 2 and (row, col) == (0, 3)):
-                value = '0'
             x, y = col * 16, row * 16
             covered = value in ('C', 'F')
             draw.rectangle((x, y, x+15, y+15), fill=(185, 185, 185) if covered else (218, 218, 218), outline=(125, 125, 125))
@@ -145,8 +151,10 @@ def base_image():
 
 def patch(capture):
     x, y, w, h = capture.rect
-    stage = 0 if capture.id == 'O-013' else 2 if capture.id == 'O-022' else 1
-    return board_image(revealed=stage)[y:y+h, x:x+w].copy()
+    pixels = board_image(revealed=capture.stage)[y:y+h, x:x+w].copy()
+    if capture.id == 'O-006':
+        pixels[4:6, 2:4] = (90, 90, 90)  # illustrative acquisition blemish
+    return pixels
 
 
 def applicable(capture):
@@ -154,37 +162,48 @@ def applicable(capture):
                   key=lambda c: c.index)
 
 
-def compose(capture):
+def compose(capture, *, semantics='observed', as_of=None):
+    """Compose acquired patches, optionally excluding observations not yet accepted."""
+    if semantics not in ('observed', 'accepted'):
+        raise ValueError(semantics)
     image = base_image()
     for item in applicable(capture):
+        status = observation_status(item.id, as_of or capture.id)
+        if status == 'not acquired' or (semantics == 'accepted' and status != 'accepted'):
+            continue
         x, y, w, h = item.rect
         image[y:y+h, x:x+w] = patch(item)
     return image
 
 
-def render(capture, mode, *, opacity=65, boundaries=True):
-    """Produce preview pixels; composition uses unscaled, integer-aligned copies."""
+def render(capture, mode, *, opacity=65, boundaries=True, as_of=None):
+    """Render exact-position observed or accepted preview pixels."""
     if mode == 'Raw capture':
         return patch(capture)
-    image = compose(capture)
+    accepted = mode == 'Accepted composite'
+    image = compose(capture, semantics='accepted' if accepted else 'observed', as_of=as_of)
     x, y, w, h = capture.rect
     if mode == 'Capture focus':
         focused = image[y:y+h, x:x+w].copy()
         image = (image.astype(np.uint16) * (100 - opacity) // 100).astype(np.uint8)
         image[y:y+h, x:x+w] = focused
     elif mode == 'Capture provenance':
-        # Provenance colors identify the last capture contributing each pixel.
         composite = image.copy()
         image = (image.astype(np.uint16) * 35 // 100).astype(np.uint8)
         for item in applicable(capture):
+            if observation_status(item.id, as_of or capture.id) == 'not acquired':
+                continue
             px, py, pw, ph = item.rect
             source = composite[py:py+ph, px:px+pw].astype(np.uint16)
             tint = np.asarray(item.color, dtype=np.uint16)
             image[py:py+ph, px:px+pw] = ((source + tint) // 2).astype(np.uint8)
-    elif mode != 'Composite image':
+    elif mode not in ('Composite image', 'Observed composite', 'Accepted composite'):
         raise ValueError(mode)
     if boundaries:
         for item in applicable(capture):
+            status = observation_status(item.id, as_of or capture.id)
+            if status == 'not acquired' or (accepted and status != 'accepted'):
+                continue
             px, py, pw, ph = item.rect
             color = (255, 255, 255) if item.id == capture.id else (255, 210, 0)
             image[py, px:px+pw] = color
@@ -198,14 +217,13 @@ def render(capture, mode, *, opacity=65, boundaries=True):
 class Metadata:
     outcome: str = 'Unavailable'
     duration: str = 'Unavailable'
-    image: str | None = None  # IMG-001 or capture ID
+    image: str | None = None
     inputs: tuple[str, ...] = ()
     outputs: tuple[str, ...] = ()
     solver: str | None = None
     properties: tuple[tuple[str, str], ...] = ()
 
 
-# Explicit relationships do not depend on names, tree position, or displayed text.
 META = {
     'S-001': Metadata('Illustrative session', image='IMG-001', outputs=('E-001', 'E-002', 'E-003', 'E-004', 'E-005')),
     'E-001': Metadata('Completed', '840 ms', 'IMG-001', outputs=('O-001', 'O-002')),
@@ -223,30 +241,21 @@ def _meta(identity, outcome, duration, image=None, inputs=(), outputs=(), solver
     META[identity] = Metadata(outcome, duration, image, inputs, outputs, solver, properties)
 
 
-RECOGNITION = (('Board dimensions', '5 rows × 7 columns'), ('Cell counts', '24 revealed · 10 covered · 1 flag (before clicks)'),
-               ('Confidence', 'Mean 0.97 · minimum 0.91 · illustrative'))
-VALIDATION_OK = (('Checks', 'Dimensions and labels consistent'), ('Rejection reason', 'None'), ('Retry', 'Unavailable'))
-SOLVER = (('Settings', 'Local probability · total mines unavailable · budget 10,000 nodes'),
-          ('Method', 'Illustrative probability'), ('Consistency', 'Consistent'), ('Completion', 'Complete'),
-          ('Safe cells', '(0, 3)'), ('Mines', '(3, 5)'), ('Unresolved cells', '(0, 6)'),
-          ('Probabilities', '(0, 3): 0% · (3, 5): 100% · (0, 6): 20%'),
-          ('Diagnostics', '42 nodes · 3 search calls · illustrative'))
 for identity, image, outcome, duration in (
     ('O-001', 'IMG-001', 'Completed', '800 ms'), ('O-003', 'IMG-001', 'Completed', '750 ms'),
     ('O-007', 'O-006', 'Completed', '250 ms'), ('O-010', 'O-009', 'Completed', '260 ms'),
     ('O-014', 'O-013', 'Completed', '700 ms'), ('O-018', 'O-017', 'Completed', '700 ms'),
     ('O-023', 'O-022', 'Completed', '700 ms')):
-    counts = '24 revealed · 10 covered · 1 flag' if image in ('IMG-001', 'O-013') else ('26 revealed · 8 covered · 1 flag' if image == 'O-022' else '25 revealed · 9 covered · 1 flag')
-    _meta(identity, outcome, duration, image, (image,), (f'REC-{identity}',), properties=(RECOGNITION[0], ('Cell counts', counts), (('Confidence', 'Mean 0.93 · minimum 0.40 · illustrative') if identity in ('O-007', 'O-014') else RECOGNITION[2])))
+    _meta(identity, outcome, duration, image, (image,), (identity,))
 for identity, image, source, duration in (
     ('O-002', 'IMG-001', 'O-001', '40 ms'), ('O-004', 'IMG-001', 'O-003', '40 ms'),
     ('O-011', 'O-009', 'O-010', '40 ms'), ('O-019', 'O-017', 'O-018', '100 ms'),
     ('O-024', 'O-022', 'O-023', '100 ms')):
-    _meta(identity, 'Accepted', duration, image, (source,), (), properties=VALIDATION_OK)
-_meta('O-008', 'Rejected', '40 ms', 'O-006', ('O-007',), ('O-009',), properties=(('Checks', 'Cell-label confidence ≥ 0.90'), ('Rejection reason', 'One observation below threshold'), ('Retry', 'O-009')))
-_meta('O-015', 'Rejected', '150 ms', 'O-013', ('O-014',), (), properties=(('Checks', 'Cell-label confidence ≥ 0.90'), ('Rejection reason', 'One observation below threshold'), ('Retry', 'Unavailable')))
+    _meta(identity, 'Accepted', duration, image, (source,), (), properties=())
+_meta('O-008', 'Rejected', '40 ms', 'O-006', ('O-007',), ('O-009',), properties=())
+_meta('O-015', 'Rejected', '150 ms', 'O-013', ('O-014',), (), properties=())
 for identity, image, validation, duration in (('O-012', 'O-009', 'O-011', '130 ms'), ('O-020', 'O-017', 'O-019', '200 ms')):
-    _meta(identity, 'Completed', duration, image, (validation,), (f'SOL-{identity}',), identity, SOLVER)
+    _meta(identity, 'Completed', duration, image, (validation,), (f'SOL-{identity}',), identity)
 _meta('O-025', 'Cancelled', '400 ms', None, ('O-024',), (), properties=(('Analysis', 'Unavailable · cancelled'),))
 for identity, image, duration in (('O-005', 'IMG-001', '40 ms'), ('O-016', 'IMG-001', '100 ms'), ('O-021', 'O-017', '100 ms')):
     _meta(identity, 'Completed', duration, image, (), (), properties=(('Actions', 'Reveal (0, 3)' if identity == 'O-021' else 'Reveal (0, 2)'), ('Target cells', 'row 0, column 3' if identity == 'O-021' else 'row 0, column 2'), ('Action outcome', 'Completed · illustrative')))
@@ -256,7 +265,7 @@ for identity, capture in CAPTURES.items():
     _meta(identity, 'Completed', duration, identity, ('IMG-001',), (identity,), properties=(
         ('Capture dimensions', f'{w} × {h} px'), ('Region', f'x={x}, y={y}, width={w}, height={h}'),
         ('Provenance', f'{capture.series} · capture {capture.index + 1} · synthetic'),
-        ('Observation', 'Rejected by O-008' if identity == 'O-006' else 'Illustrative')))
+        ('Observation', 'Pending validation at capture time')))
 
 
 # Recognition references are independent of labels and only exist after recognition.
@@ -269,3 +278,165 @@ RECOGNITION_FOR = {
     'O-019': 'O-018', 'O-020': 'O-018', 'O-021': 'O-018', 'O-023': 'O-023',
     'O-024': 'O-023',
 }
+
+
+@dataclass(frozen=True)
+class RecognitionArtifact:
+    id: str
+    input_image: str
+    labels: tuple[tuple[str, ...], ...]
+    mean_confidence: float
+    min_confidence: float
+
+
+@dataclass(frozen=True)
+class ValidationArtifact:
+    id: str
+    recognition: str
+    capture: str | None
+    accepted: bool
+    reason: str
+    retry: str | None = None
+
+
+@dataclass(frozen=True)
+class SolverArtifact:
+    id: str
+    recognition: str
+    validation: str
+    safe: tuple[tuple[int, int], ...]
+    mines: tuple[tuple[int, int], ...]
+    unresolved: tuple[tuple[int, int], ...]
+    probabilities: tuple[tuple[tuple[int, int], float | None], ...]
+    mode: str
+    method: str
+    consistency: str
+    completion: str
+    nodes: int
+    search_calls: int
+
+
+@dataclass(frozen=True)
+class ClickBatchArtifact:
+    id: str
+    input_image: str
+    source_analysis: str | None
+    actions: tuple[tuple[str, tuple[int, int]], ...]
+    outcome: str
+
+
+def _wrong(labels, cell, value):
+    rows = [list(row) for row in labels]
+    rows[cell[0]][cell[1]] = value
+    return tuple(tuple(row) for row in rows)
+
+
+RECOGNITIONS = {r.id: r for r in (
+    RecognitionArtifact('O-001', 'IMG-001', board_labels(0), .97, .91),
+    RecognitionArtifact('O-003', 'IMG-001', board_labels(0), .97, .91),
+    RecognitionArtifact('O-007', 'O-006', _wrong(board_labels(1), (0, 2), '1'), .93, .40),
+    RecognitionArtifact('O-010', 'O-009', board_labels(1), .97, .91),
+    RecognitionArtifact('O-014', 'O-013', _wrong(board_labels(0), (2, 2), '1'), .93, .40),
+    RecognitionArtifact('O-018', 'O-017', board_labels(1), .97, .91),
+    RecognitionArtifact('O-023', 'O-022', board_labels(2), .97, .91),
+)}
+VALIDATIONS = {v.id: v for v in (
+    ValidationArtifact('O-002', 'O-001', None, True, 'None'),
+    ValidationArtifact('O-004', 'O-003', None, True, 'None'),
+    ValidationArtifact('O-008', 'O-007', 'O-006', False, 'Cell (0, 2) confidence below threshold', 'O-009'),
+    ValidationArtifact('O-011', 'O-010', 'O-009', True, 'None'),
+    ValidationArtifact('O-015', 'O-014', 'O-013', False, 'Cell (2, 2) confidence below threshold'),
+    ValidationArtifact('O-019', 'O-018', 'O-017', True, 'None'),
+    ValidationArtifact('O-024', 'O-023', 'O-022', True, 'None'),
+)}
+# Recorded from the reference solver offline: flags are unresolved input cells,
+# and unconstrained cells have no local probability without a mine total.
+_SOLVER_SAFE = ((0, 3), (1, 3), (1, 4), (1, 5), (1, 6))
+_SOLVER_MINES = ((0, 0), (3, 5))
+_SOLVER_UNRESOLVED = ((0, 4), (0, 5), (0, 6))
+_SOLVER_PROBABILITIES = (((0, 0), 1.), ((0, 3), 0.), ((0, 4), None), ((0, 5), None),
+                         ((0, 6), None), ((1, 3), 0.), ((1, 4), 0.),
+                         ((1, 5), 0.), ((1, 6), 0.), ((3, 5), 1.))
+SOLVERS = {s.id: s for s in (
+    SolverArtifact('O-012', 'O-010', 'O-011', _SOLVER_SAFE, _SOLVER_MINES, _SOLVER_UNRESOLVED,
+                   _SOLVER_PROBABILITIES, 'Local probability · total mines unavailable · budget 10,000 nodes',
+                   'Local probability', 'Consistent', 'Complete', 0, 0),
+    SolverArtifact('O-020', 'O-018', 'O-019', _SOLVER_SAFE, _SOLVER_MINES, _SOLVER_UNRESOLVED,
+                   _SOLVER_PROBABILITIES, 'Local probability · total mines unavailable · budget 10,000 nodes',
+                   'Local probability', 'Consistent', 'Complete', 0, 0),
+)}
+
+CLICKS = {c.id: c for c in (
+    ClickBatchArtifact('O-005', 'IMG-001', None, (('Reveal', (0, 2)),), 'Completed'),
+    ClickBatchArtifact('O-016', 'IMG-001', None, (('Reveal', (0, 2)),), 'Completed'),
+    ClickBatchArtifact('O-021', 'O-017', 'O-020', (('Reveal', (0, 3)),), 'Completed'),
+)}
+
+
+# Order reflects when each record becomes visible, not a future validation of a capture.
+SERIES_EVENTS = {
+    'play': ('O-005', 'O-006', 'O-007', 'O-008', 'O-009', 'O-010', 'O-011', 'O-012'),
+    'refresh': ('O-013', 'O-014', 'O-015'),
+    'timed': ('O-016', 'O-017', 'O-018', 'O-019', 'O-020', 'O-021', 'O-022', 'O-023', 'O-024', 'O-025'),
+}
+AGGREGATE_AS_OF = {'E-003': 'O-012', 'I-001': 'O-012', 'E-004': 'O-015',
+                   'E-005': 'O-025', 'I-002': 'O-020', 'I-003': 'O-025'}
+
+
+def observation_status(capture_id, as_of):
+    capture = CAPTURES[capture_id]
+    events = SERIES_EVENTS[capture.series]
+    cutoff = AGGREGATE_AS_OF.get(as_of, as_of)
+    if cutoff not in events or events.index(cutoff) < events.index(capture_id):
+        return 'not acquired'
+    for validation in VALIDATIONS.values():
+        if validation.capture == capture_id and events.index(validation.id) <= events.index(cutoff):
+            return 'accepted' if validation.accepted else 'rejected'
+    return 'pending'
+
+
+def artifact_properties(identity):
+    """Describe typed artifacts directly; the same solver object drives all views."""
+    if identity in RECOGNITIONS:
+        artifact = RECOGNITIONS[identity]
+        counts = [sum(value == label for row in artifact.labels for value in row) for label in ('C', 'F')]
+        total = sum(map(len, artifact.labels))
+        return (('Board dimensions', f'{len(artifact.labels)} rows × {len(artifact.labels[0])} columns'),
+                ('Cell counts', f'{total - sum(counts)} revealed · {counts[0]} covered · {counts[1]} flag'),
+                ('Confidence', f'Mean {artifact.mean_confidence:.2f} · minimum {artifact.min_confidence:.2f} · illustrative'),
+                ('Predictions', 'Independent illustrative cell labels'))
+    if identity in VALIDATIONS:
+        artifact = VALIDATIONS[identity]
+        return (('Checks', 'Cell-label confidence ≥ 0.90'), ('Rejection reason', artifact.reason),
+                ('Retry', artifact.retry or 'Unavailable'))
+    if identity in SOLVERS:
+        artifact = SOLVERS[identity]
+        probabilities = ' · '.join(f'{cell}: {probability:.0%}' if probability is not None else f'{cell}: unavailable'
+                                   for cell, probability in artifact.probabilities)
+        return (('Settings', artifact.mode), ('Method', artifact.method), ('Consistency', artifact.consistency),
+                ('Completion', artifact.completion), ('Safe cells', ', '.join(map(str, artifact.safe)) or 'None'),
+                ('Mines', ', '.join(map(str, artifact.mines)) or 'None'),
+                ('Unresolved cells', ', '.join(map(str, artifact.unresolved)) or 'None'),
+                ('Probabilities', probabilities),
+                ('Diagnostics', f'{artifact.nodes} nodes · {artifact.search_calls} search calls · illustrative'))
+    if identity in CLICKS:
+        artifact = CLICKS[identity]
+        return (('Actions', ' · '.join(f'{action} {cell}' for action, cell in artifact.actions)),
+                ('Target cells', ' · '.join(f'row {cell[0]}, column {cell[1]}' for _, cell in artifact.actions)),
+                ('Action outcome', artifact.outcome + ' · illustrative'))
+    return META[identity].properties
+
+
+# References name the producing records; artifacts remain in memory only.
+for _id, _artifact in CAPTURES.items():
+    META[_id] = replace(META[_id], inputs=_artifact.inputs, outputs=(_id,))
+for _id, _artifact in RECOGNITIONS.items():
+    META[_id] = replace(META[_id], inputs=(_artifact.input_image,), outputs=(_id,), properties=())
+for _id, _artifact in VALIDATIONS.items():
+    META[_id] = replace(META[_id], inputs=(_artifact.recognition,),
+                        outputs=(_artifact.retry,) if _artifact.retry else (), properties=())
+for _id, _artifact in SOLVERS.items():
+    META[_id] = replace(META[_id], inputs=(_artifact.recognition, _artifact.validation), outputs=(_id,), properties=())
+for _id, _artifact in CLICKS.items():
+    META[_id] = replace(META[_id], inputs=tuple(filter(None, (_artifact.input_image, _artifact.source_analysis))),
+                        outputs=(_id,), properties=())

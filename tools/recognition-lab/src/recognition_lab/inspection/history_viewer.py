@@ -4,7 +4,8 @@ from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import QCheckBox, QComboBox
 
 from ..viewer.solver_visualization import probability_color
-from .history_preview import CAPTURES, META, RECOGNITION_FOR, applicable, base_image, board_image, render
+from .history_preview import (CAPTURES, META, RECOGNITION_FOR, RECOGNITIONS, SOLVERS,
+                              applicable, base_image, board_image, render)
 
 
 class HistoryViewer:
@@ -14,7 +15,7 @@ class HistoryViewer:
         self.capture = None
         self.saved = None
         self.mode = QComboBox()
-        self.mode.addItems(['Raw capture', 'Composite image', 'Capture focus', 'Capture provenance', 'Recognized board'])
+        self.mode.addItems(['Raw capture', 'Observed composite', 'Accepted composite', 'Capture focus', 'Capture provenance', 'Recognized board'])
         self.mode.setToolTip('Illustrative historical image display')
         window.viewer_toolbar.insertWidget(window.viewer_toolbar.actions()[0], self.mode)
         self.mode.hide()
@@ -65,7 +66,7 @@ class HistoryViewer:
         w.history_inspector.set_record(self.record, execution, iteration)
         w.inspector_pages.setCurrentWidget(w.history_inspector)
         with QSignalBlocker(self.mode):
-            self.mode.setCurrentText('Capture focus' if self.record.id in CAPTURES else 'Composite image')
+            self.mode.setCurrentText('Capture focus' if self.record.id in CAPTURES else 'Observed composite')
         self.draw()
         w.update_action_states()
 
@@ -74,12 +75,21 @@ class HistoryViewer:
         meta = META[self.record.id]
         dashboard = w.solver_dashboard
         values = {key: 'Unavailable' for key in dashboard.fields}
-        if meta.solver:
-            values.update(grid='5 × 7', counts='1 safe · 1 mine · 1 unresolved', risk='0%',
-                          method='Local probability', completion='Complete', consistency='Consistent',
-                          next_step='Unavailable', guess='20% at (0, 6)', readiness='Historical preview · read-only',
-                          duration='130 ms' if meta.solver == 'O-012' else '200 ms', nodes='42', search_calls='3')
-            dashboard.status.setText(f'HISTORICAL PREVIEW · {meta.solver} · illustrative analysis')
+        artifact = SOLVERS.get(meta.solver)
+        if artifact:
+            labels = RECOGNITIONS[artifact.recognition].labels
+            probabilities = dict(artifact.probabilities)
+            risk = min((p for p in probabilities.values() if p is not None), default=None)
+            guesses = [(cell, p) for cell, p in artifact.probabilities if p is not None and 0 < p < 1]
+            guess = min(guesses, key=lambda item: item[1]) if guesses else None
+            values.update(grid=f'{len(labels)} × {len(labels[0])}',
+                          counts=f'{len(artifact.safe)} safe · {len(artifact.mines)} mines · {len(artifact.unresolved)} unresolved',
+                          risk=f'{risk:.0%}' if risk is not None else 'Unavailable',
+                          method=artifact.method, completion=artifact.completion, consistency=artifact.consistency,
+                          next_step='Unavailable', guess=f'{guess[1]:.0%} at {guess[0]}' if guess else 'Unavailable',
+                          readiness='Historical preview · read-only', duration=META[artifact.id].duration,
+                          nodes=str(artifact.nodes), search_calls=str(artifact.search_calls))
+            dashboard.status.setText(f'HISTORICAL PREVIEW · {artifact.id} · illustrative analysis')
         else:
             dashboard.status.setText('HISTORICAL PREVIEW · solver analysis unavailable for this record')
         for key, value in values.items():
@@ -102,19 +112,22 @@ class HistoryViewer:
         elif mode == 'Recognized board' and self.record.id not in RECOGNITION_FOR:
             image = None
         elif mode == 'Recognized board':
-            image = board_image(revealed=0 if capture is None or capture.id == 'O-013' else 2 if capture.id == 'O-022' else 1)
+            image = board_image(labels=RECOGNITIONS[RECOGNITION_FOR[self.record.id]].labels)
         elif capture is not None:
-            image = render(capture, mode, opacity=w.history_focus_opacity.value(), boundaries=w.history_boundaries.isChecked())
+            image = render(capture, mode, opacity=w.history_focus_opacity.value(), boundaries=w.history_boundaries.isChecked(), as_of=self.record.id)
         else:
             image = base_image()
         w.canvas.set_image(image)
         if image is not None and old_size == w.canvas.image_size and old_mode == 'manual':
             w.canvas.set_transform(old_transform)
-        overlay_available = bool(meta.solver and image is not None and mode in ('Recognized board', 'Composite image', 'Capture focus'))
+        artifact = SOLVERS.get(meta.solver)
+        overlay_available = bool(artifact and image is not None and mode in ('Recognized board', 'Observed composite', 'Accepted composite', 'Capture focus'))
         self.overlay.setEnabled(overlay_available)
         if overlay_available and self.overlay.isChecked():
             def draw_overlay(canvas, magnification, dpr):
-                for (row, col), probability in (((0, 3), 0), ((3, 5), 1), ((0, 6), .2)):
+                for (row, col), probability in artifact.probabilities:
+                    if probability is None:
+                        continue
                     rect = skia.Rect.MakeXYWH(col * 16, row * 16, 16, 16)
                     canvas.drawRect(rect, skia.Paint(Color=probability_color(probability)))
             w.canvas.set_visualization(draw_overlay)
@@ -125,6 +138,11 @@ class HistoryViewer:
         if mode == 'Capture provenance' and capture is not None:
             legend = ' · '.join(f'{c.id}: RGB {c.color}' for c in applicable(capture))
             w.legend_label.setText('Last contributing capture: ' + legend + ' · dark = base image')
+            w.legend_label.show()
+        elif mode in ('Observed composite', 'Accepted composite', 'Capture focus') and image is not None and capture is not None:
+            meaning = ('Base image + observations accepted by this record' if mode == 'Accepted composite' else
+                       'Base image + acquired observations through this record, including pending or rejected')
+            w.legend_label.setText(meaning + ' · illustrative' + (' · solver overlay on' if overlay_available and self.overlay.isChecked() else ''))
             w.legend_label.show()
         elif overlay_available and self.overlay.isChecked():
             w.legend_label.setText('Illustrative solver: green safe · red mine · yellow/orange probability')
