@@ -17,9 +17,6 @@ class ConfigurationDialog(QDialog):
         self.setWindowTitle('Run Configuration')
         self.resize(760, 620)
         layout = QVBoxLayout(self)
-        explanation = QLabel('Run Configuration controls execution behavior. Preferences controls application behavior.')
-        explanation.setWordWrap(True)
-        layout.addWidget(explanation)
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setChildrenCollapsible(False)
         self.categories = QListWidget()
@@ -29,7 +26,7 @@ class ConfigurationDialog(QDialog):
         self.pages = QStackedWidget()
         splitter.addWidget(self.categories); splitter.addWidget(self.pages)
         splitter.setSizes([135, 625]); splitter.setStretchFactor(1, 1)
-        layout.addWidget(splitter)
+        layout.addWidget(splitter, 1)
         self.forms = {}
         self.planned_controls = {}
         for category in CATEGORIES:

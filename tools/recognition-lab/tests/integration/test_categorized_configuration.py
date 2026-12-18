@@ -41,6 +41,41 @@ def test_categories_existing_controls_and_modeless_lifecycle(app, isolate_window
         window.close(); app.processEvents()
 
 
+def test_configuration_layout_and_scrolling(app, isolate_window_project_root):
+    window = MainWindow()
+    try:
+        dialog = window.configuration_dialog
+        dialog.resize(500, 300)
+        dialog.show()
+        dialog.categories.setCurrentRow(CATEGORIES.index('Recognition'))
+        app.processEvents()
+        scroll = dialog.pages.currentWidget()
+        sidebar_geometry = dialog.categories.geometry()
+        margins = dialog.layout().contentsMargins()
+        assert dialog.layout().count() == 1
+        assert dialog.categories.mapTo(dialog, dialog.categories.rect().topLeft()).y() <= margins.top() + 2
+        assert dialog.pages.mapTo(dialog, dialog.pages.rect().topLeft()).y() <= margins.top() + 2
+        assert dialog.categories.height() >= dialog.height() - margins.top() - margins.bottom() - 2
+        assert scroll.verticalScrollBar().maximum() > 0
+        scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
+        app.processEvents()
+        assert dialog.categories.geometry() == sidebar_geometry
+        assert scroll.verticalScrollBar().value() > 0
+
+        dialog.categories.setCurrentRow(CATEGORIES.index('Performance'))
+        app.processEvents()
+        page = dialog.pages.currentWidget().widget()
+        heading = page.layout().itemAt(0).widget()
+        assert heading.y() <= page.layout().contentsMargins().top() + 2
+        assert page.layout().itemAt(page.layout().count() - 1).spacerItem() is not None
+        old_height = dialog.categories.height()
+        dialog.resize(500, 500)
+        app.processEvents()
+        assert dialog.categories.height() > old_height
+    finally:
+        window.close(); app.processEvents()
+
+
 def test_planned_controls_are_isolated_from_settings(app, isolate_window_project_root):
     window = MainWindow()
     try:
