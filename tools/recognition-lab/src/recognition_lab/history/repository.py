@@ -101,6 +101,17 @@ class HistoryRepository:
             raise ValueError('Artifact is not an image')
         return payload.format
 
+    def record_image_observation(self, context_id: str, image):
+        """Store a producer-free observation in an existing context.
+
+        Encoding precedes reference creation so encoding failure leaves no
+        artifact. This does not invent a capture operation.
+        """
+        encoded = self.images.encode(image)
+        reference = self.store.create_artifact(context_id, 'image')
+        self._payloads[reference.id] = ('image', encoded)
+        return reference
+
     def record_acquisition(self, *, source_type: str, source_description: str, image, metadata: dict):
         """Prepare payloads first, then register a context and two initial artifacts."""
         encoded = self.images.encode(image)

@@ -1,6 +1,9 @@
 """Explicit independent-acquisition recording on the application GUI thread."""
 from dataclasses import asdict
 from pathlib import Path
+from weakref import ref
+
+import numpy as np
 
 from ..execution import InputContext
 from .repository import HistoryRepository
@@ -11,6 +14,8 @@ class HistoryRecorder:
     def __init__(self, repository: HistoryRepository | None = None):
         self.repository = repository if repository is not None else HistoryRepository()
         self._current_id = None
+        self._frame_ref = None
+        self._image_artifact_id = None
 
     @property
     def current_context(self) -> InputContext | None:
@@ -29,10 +34,12 @@ class HistoryRecorder:
     def invalidate(self) -> None:
         """Forget the live association when recording cannot be completed."""
         self._current_id = None
+        self._frame_ref = None
+        self._image_artifact_id = None
 
     def record_acquisition(self, frame, *, source_type: str, source_description: str) -> InputContext:
         """Record an already accepted independent input; invalidate on failure."""
-        self._current_id = None
+        self.invalidate()
         metadata = {
             'source_description': source_description,
             'dimensions': frame.size,
@@ -47,7 +54,31 @@ class HistoryRecorder:
         context = self.repository.record_acquisition(source_type=source_type,
                     source_description=source_description, image=frame.image, metadata=metadata)
         self._current_id = context.id
+        self._frame_ref = ref(frame)
+        self._image_artifact_id = self.repository.store.initial_artifacts(context.id)[0].id
         return context
+
+    def image_for_frame(self, frame):
+        """Find or snapshot the actual frame within the current input context.
+
+        A retained observation is reused only while the same frame still has
+        identical pixels. A changed or replaced frame is a new observation, not
+        a new input context. Missing contexts cannot be reconstructed here.
+        """
+        context = self.current_context
+        if context is None:
+            return None
+        if self._frame_ref is not None and self._frame_ref() is frame and self._image_artifact_id is not None:
+            try:
+                prior = self.repository.payload(self._image_artifact_id)
+                if np.array_equal(prior, frame.image):
+                    return self.repository.store.get(self._image_artifact_id)
+            except KeyError:
+                pass
+        artifact = self.repository.record_image_observation(context.id, frame.image)
+        self._frame_ref = ref(frame)
+        self._image_artifact_id = artifact.id
+        return artifact
 
     def record_file(self, frame, path) -> InputContext:
         return self.record_acquisition(frame, source_type='image file', source_description=Path(path).name)
