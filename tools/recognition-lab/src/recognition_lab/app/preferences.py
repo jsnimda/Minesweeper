@@ -4,7 +4,7 @@ from dataclasses import fields
 from recognition_lab.viewer.sampling import SamplingConfig
 
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-                               QFormLayout, QGroupBox, QLabel, QSpinBox, QVBoxLayout)
+                               QDoubleSpinBox, QFormLayout, QGroupBox, QLabel, QSpinBox, QVBoxLayout)
 
 
 DEFAULTS = {'appearance': 'system', 'toolbar': 'both',
@@ -54,8 +54,9 @@ class PreferencesDialog(QDialog):
         for combo in (self.sampling_moderate_filter, self.sampling_high_filter):
             for label, value in filters:
                 combo.addItem(label, value)
-        self.sampling_transition_percent = QSpinBox()
-        self.sampling_transition_percent.setRange(101, 100000)
+        self.sampling_transition_percent = QDoubleSpinBox()
+        self.sampling_transition_percent.setDecimals(2)
+        self.sampling_transition_percent.setRange(100.01, 100000)
         self.sampling_transition_percent.setSuffix('%')
         self.sampling_prefer_integer_nearest = QCheckBox('Prefer nearest at integer magnification')
         sampling_form.addRow('Downsampling', self.sampling_downsampling)

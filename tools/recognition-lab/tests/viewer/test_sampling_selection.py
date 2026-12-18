@@ -52,7 +52,8 @@ def test_tolerance_and_device_pixel_ratio():
 @pytest.mark.parametrize('kwargs', [
     {'downsampling': 'smooth'}, {'upsampling': 'mipmap'},
     {'moderate_filter': 'adaptive'}, {'high_filter': 'mipmap'},
-    {'transition_percent': 100}, {'transition_percent': float('nan')},
+    {'transition_percent': 100}, {'transition_percent': 100000.01},
+    {'transition_percent': 100.001}, {'transition_percent': float('nan')},
     {'transition_percent': float('inf')}, {'transition_percent': True},
     {'prefer_integer_nearest': 1},
 ])

@@ -39,7 +39,7 @@ def test_persist_reload_and_apply(tmp_path, monkeypatch):
     def accept(dialog):
         dialog.sampling_downsampling.setCurrentIndex(dialog.sampling_downsampling.findData('bilinear'))
         dialog.sampling_upsampling.setCurrentIndex(dialog.sampling_upsampling.findData('nearest'))
-        dialog.sampling_transition_percent.setValue(550)
+        dialog.sampling_transition_percent.setValue(550.25)
         dialog.accept()
         return dialog.result()
     monkeypatch.setattr(PreferencesDialog, 'exec', accept)
@@ -49,7 +49,7 @@ def test_persist_reload_and_apply(tmp_path, monkeypatch):
                         lambda values, parent: PreferencesDialog(values))
     controller.dialog_parent = parent
     controller.edit_preferences()
-    assert parent.canvas.sampling_config == replace(SamplingConfig(), downsampling='bilinear', upsampling='nearest', transition_percent=550)
+    assert parent.canvas.sampling_config == replace(SamplingConfig(), downsampling='bilinear', upsampling='nearest', transition_percent=550.25)
     assert parent.canvas.sampling_image is resource and parent.canvas.transform == transform
     reloaded = PreferencesController(settings, None, 'Fusion', lambda _: None, lambda: None)
     assert reloaded.values == controller.values

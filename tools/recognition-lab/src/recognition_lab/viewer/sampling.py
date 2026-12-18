@@ -18,7 +18,7 @@ class SamplingConfig:
     upsampling: str = 'adaptive'
     moderate_filter: str = 'antialiased_nearest'
     high_filter: str = 'nearest'
-    transition_percent: float = 400
+    transition_percent: float = 400.0
     prefer_integer_nearest: bool = True
 
     def __post_init__(self):
@@ -29,8 +29,9 @@ class SamplingConfig:
         if self.moderate_filter not in UPSAMPLING_FILTERS or self.high_filter not in UPSAMPLING_FILTERS:
             raise ValueError('invalid adaptive filter')
         if (isinstance(self.transition_percent, bool) or not isinstance(self.transition_percent, (int, float))
-                or not math.isfinite(self.transition_percent) or self.transition_percent <= 100):
-            raise ValueError('transition percentage must be finite and greater than 100')
+                or not math.isfinite(self.transition_percent) or not 100.01 <= self.transition_percent <= 100000
+                or round(self.transition_percent, 2) != self.transition_percent):
+            raise ValueError('transition percentage must be 100.01–100000 with at most two decimal places')
         if not isinstance(self.prefer_integer_nearest, bool):
             raise ValueError('integer preference must be boolean')
 
