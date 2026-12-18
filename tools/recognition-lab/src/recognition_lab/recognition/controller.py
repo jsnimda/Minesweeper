@@ -277,6 +277,7 @@ class RecognitionController:
                 self.log_event('info', 'dense inspection', 'Obsolete observation or model; completion ignored', self.operations.current_job)
                 return
             selection.dense_prediction = value
+            self.record_result(getattr(self.operations, 'current_job', None), 'dense', value)
             self.show_prediction()
             self.derived_changed()
             self.log_event('info', 'dense inspection',

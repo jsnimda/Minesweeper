@@ -398,3 +398,165 @@ def test_result_reference_creation_failure_preserves_live_result(app, window, tm
     assert execution.status == Lifecycle.COMPLETED and store.output_artifacts(execution.id) == ()
     assert window.session.result is not None
     assert 'artifact creation failed' in window.session_log.text()
+
+
+def setup_dense(window, tmp_path):
+    from pathlib import Path
+    from recognition_lab.models.identity import ModelIdentity
+    from recognition_lab.recognition.provenance import GeometryProvenance
+    from tests.support.observations import example, nodes
+
+    recorder, context = prepare(window, tmp_path)
+    result, _, _ = example()
+    result.geometry_provenance = GeometryProvenance('auto', 'cpu', '/model/phase.pt', 7, 0, 8, 'abc', 'available')
+    window.pipeline.phase, window.pipeline.phase_id = object(), 7
+    window.pipeline.phase_path = Path('/model/phase.pt')
+    window.pipeline.phase_identity = ModelIdentity('abc', 'available')
+    state = window.session.selection
+    state.replace(result)
+    state.select(nodes(state.snapshot)['preliminary'].children[0].id)
+    return recorder, context
+
+
+def test_dense_accepted_delivery_records_independent_values(app, window, tmp_path, monkeypatch):
+    import recognition_lab.recognition.controller as controller_module
+    from recognition_lab.inspection.dense_inspection import DensePrediction
+
+    recorder, context = setup_dense(window, tmp_path)
+    fields = np.arange(9 * 40 * 40, dtype=np.float32).reshape(9, 40, 40)
+    monkeypatch.setattr(controller_module, 'predict_dense', lambda pipeline, request: DensePrediction(request, fields, 12.5))
+    window.recognition_controller.run_dense_inspection()
+    deliver(app, window.operations)
+    store = recorder.repository.store
+    execution, = store.children(context.id)
+    output, = store.output_artifacts(execution.id)
+    value = recorder.repository.payload(output.id)
+    assert execution.status == Lifecycle.COMPLETED and output.artifact_type == 'dense_inspection'
+    assert store.artifact_producer(output.id) == execution
+    assert store.input_artifacts(execution.id) == (store.initial_artifacts(context.id)[0],)
+    assert execution.configuration.values['dense']['device'] == 'cpu'
+    assert value.shape == (9, 40, 40) and value.selection_kind == 'trial'
+    np.testing.assert_array_equal(value.fields(), fields)
+    assert value.known_mask().shape == (40, 40)
+    fields[:] = 0
+    assert value.fields()[1, 0, 0] == 1600
+    recovered = value.fields()
+    recovered[:] = 0
+    assert recorder.repository.payload(output.id).fields()[1, 0, 0] == 1600
+
+
+def test_dense_failure_and_obsolete_delivery_are_isolated(app, window, tmp_path, monkeypatch):
+    import recognition_lab.recognition.controller as controller_module
+    import recognition_lab.history.recognition as history_module
+    from recognition_lab.inspection.dense_inspection import DensePrediction
+
+    recorder, context = setup_dense(window, tmp_path)
+    fields = np.ones((9, 40, 40), dtype=np.float32)
+    monkeypatch.setattr(controller_module, 'predict_dense', lambda pipeline, request: DensePrediction(request, fields, 2.))
+    monkeypatch.setattr(history_module, 'dense_inspection_snapshot', lambda value: (_ for _ in ()).throw(ValueError('dense snapshot failed')))
+    window.recognition_controller.run_dense_inspection()
+    deliver(app, window.operations)
+    store = recorder.repository.store
+    first, = store.children(context.id)
+    assert first.status == Lifecycle.COMPLETED and store.output_artifacts(first.id) == ()
+    assert window.session.selection.dense_prediction is not None
+    assert 'dense snapshot failed' in window.session_log.text()
+    window.recognition_controller.run_dense_inspection()
+    window.session.selection.select(None)
+    deliver(app, window.operations)
+    second = store.children(context.id)[1]
+    assert store.output_artifacts(second.id) == ()
+
+
+def test_independent_and_incremental_cell_delivery(app, window, tmp_path):
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from cell_recognition.incremental import IncrementalWorkload
+    from tests.support.cells import board, grids_result, recognition
+
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    window.pipeline.phase, window.pipeline.phase_id = object(), 2
+    window.pipeline.cell, window.pipeline.cell_id = object(), 3
+    prediction = board()
+    result = grids_result(prediction)
+    selection = window.session.selection
+    selection.replace(result)
+    selection.select(selection.snapshot.geometry_id(0))
+    live_session = SimpleNamespace(loaded_model=window.pipeline.cell)
+    def recognize(image, source, grid, **options):
+        if options.get('cells') is not None:
+            prediction.incremental_workload = IncrementalWorkload(6, (0, 1), (1,))
+        return replace(recognition(image, source, grid, prediction), incremental_session=live_session)
+    window.pipeline.recognize_cells = recognize
+    window.recognition_controller.run_cells()
+    deliver(app, window.operations)
+    first, = store.children(context.id)
+    first_ref, = store.output_artifacts(first.id)
+    assert first.status == Lifecycle.COMPLETED and first_ref.artifact_type == 'recognition_cells'
+    assert not first.configuration.values['cell']['incremental']
+    assert store.artifact_producer(first_ref.id) == first
+    assert store.input_artifacts(first.id) == (store.initial_artifacts(context.id)[0],)
+    original = recorder.repository.payload(first_ref.id).predictions
+    prediction.visible_predictions[:] = 5
+    assert recorder.repository.payload(first_ref.id).predictions == original
+    selection.select_refresh_cell(0, 0)
+    window.recognition_controller.run_incremental_cells()
+    deliver(app, window.operations)
+    second = store.children(context.id)[1]
+    second_ref, = store.output_artifacts(second.id)
+    payload = recorder.repository.payload(second_ref.id)
+    assert second.status == Lifecycle.COMPLETED and second.configuration.values['cell']['incremental']
+    assert payload.scope == 'incremental' and payload.requested_indices == (0, 1) and payload.encoded_indices == (1,)
+
+
+def test_independent_numeric_delivery(app, window, tmp_path):
+    from types import SimpleNamespace
+    from recognition_lab.recognition.results import Crop, NumericRecognition
+    from tests.support.cells import board, grids_result
+
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    window.pipeline.numeric, window.pipeline.numeric_id = object(), 4
+    result = grids_result(board())
+    selection = window.session.selection
+    selection.replace(result)
+    selection.select(selection.snapshot.detection_id(1))
+    inference = SimpleNamespace(text='42', original_size=(8, 8), input_size=(16, 16), frame_path=(4, 2), input_image=Image.new('RGB', (16, 16)))
+    def recognize(image, source, index):
+        return NumericRecognition(inference, image, source, index, source.detections[index],
+                                  Crop((0, 12, 8, 16), False), Image.new('RGB', (8, 8)), 4, 'numeric.pt', None, 'unavailable', 'cpu', 1.)
+    window.pipeline.recognize_numeric = recognize
+    window.recognition_controller.derived_changed = lambda: None
+    window.recognition_controller.run_numeric()
+    deliver(app, window.operations)
+    execution, = store.children(context.id)
+    output, = store.output_artifacts(execution.id)
+    assert execution.status == Lifecycle.COMPLETED and output.artifact_type == 'recognition_numeric'
+    assert execution.configuration.values['numeric']['detection_index'] == 1
+    assert store.artifact_producer(output.id) == execution
+    assert store.input_artifacts(execution.id) == (store.initial_artifacts(context.id)[0],)
+    inference.text = '99'
+    assert recorder.repository.payload(output.id).text == '42'
+
+
+def test_dense_terminal_retry_does_not_duplicate_artifact(app, window, tmp_path, monkeypatch):
+    import recognition_lab.recognition.controller as controller_module
+    from recognition_lab.inspection.dense_inspection import DensePrediction
+
+    recorder, context = setup_dense(window, tmp_path)
+    store = recorder.repository.store
+    monkeypatch.setattr(controller_module, 'predict_dense', lambda pipeline, request: DensePrediction(request, np.zeros((9, 40, 40), dtype=np.float32), 1.))
+    original = store.transition
+    calls = []
+    def transition(identity, status, *, outcome=None):
+        if status == Lifecycle.COMPLETED and not calls:
+            calls.append(identity)
+            raise ValueError('temporary transition failure')
+        return original(identity, status, outcome=outcome)
+    monkeypatch.setattr(store, 'transition', transition)
+    window.recognition_controller.run_dense_inspection()
+    deliver(app, window.operations)
+    execution, = store.children(context.id)
+    assert execution.status == Lifecycle.COMPLETED
+    assert len(store.output_artifacts(execution.id)) == 1

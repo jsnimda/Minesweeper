@@ -2,7 +2,8 @@
 from dataclasses import dataclass
 
 from ..execution import ConfigurationSnapshot, Lifecycle, Outcome
-from .result_snapshots import cell_result_snapshot, grid_result_snapshot, numeric_result_snapshot
+from .result_snapshots import (cell_result_snapshot, dense_inspection_snapshot,
+                               grid_result_snapshot, numeric_result_snapshot)
 
 
 RECOGNITION_LABELS = frozenset({
@@ -109,6 +110,8 @@ class RecognitionExecutionRecorder:
                 result, incremental=execution.configuration.values['cell']['incremental']))
         elif kind == 'numeric':
             record('recognition_numeric', lambda: numeric_result_snapshot(result))
+        elif kind == 'dense':
+            record('dense_inspection', lambda: dense_inspection_snapshot(result))
 
     def succeeded(self, operation):
         self._finish(operation, Lifecycle.COMPLETED)

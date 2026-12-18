@@ -115,3 +115,52 @@ def numeric_result_snapshot(result):
     return NumericResultSnapshot(result.detection_index, inference.text, tuple(inference.original_size),
                                  tuple(inference.input_size), tuple(inference.frame_path),
                                  tuple(result.crop.box), result.crop.clipped, result.model_id)
+
+
+@dataclass(frozen=True, slots=True)
+class DenseInspectionSnapshot:
+    """Activated channel-first predictions in model-input pixel coordinates."""
+    selection_kind: str
+    selection_index: int
+    selection_subindex: int | None
+    channel_names: tuple[str, ...]
+    shape: tuple[int, int, int]
+    dtype: str
+    fields_bytes: bytes
+    known_mask_bytes: bytes
+    tile_box: tuple[int, ...]
+    requested_box: tuple[int, ...]
+    source_size: tuple[int, int]
+    resized_size: tuple[int, int]
+    canvas_size: tuple[int, int]
+    offset: tuple[int, int]
+    model_id: int
+    device: str
+    duration_ms: float
+
+    def fields(self):
+        """Return independently owned channel-first values for inspection."""
+        return np.frombuffer(self.fields_bytes, dtype=np.dtype(self.dtype)).reshape(self.shape).copy()
+
+    def known_mask(self):
+        return np.frombuffer(self.known_mask_bytes, dtype=np.bool_).reshape(self.shape[1:]).copy()
+
+
+def dense_inspection_snapshot(result):
+    from ..inspection.dense_inspection import CHANNEL_NAMES
+
+    request = result.request
+    tile, identity, provenance = request.tile, request.identity, request.provenance
+    fields = np.asarray(result.fields)
+    mask = np.asarray(tile.known_mask)
+    if fields.ndim != 3 or fields.shape[0] != len(CHANNEL_NAMES) or fields.dtype != np.float32:
+        raise ValueError('Expected float32 channel-first dense predictions')
+    if mask.dtype != np.bool_ or mask.shape != fields.shape[1:]:
+        raise ValueError('Known mask must match dense prediction dimensions')
+    transform = tile.crop_transform
+    return DenseInspectionSnapshot(identity.kind, identity.index, identity.subindex, CHANNEL_NAMES,
+                                   tuple(fields.shape), fields.dtype.str, fields.tobytes(order='C'),
+                                   mask.tobytes(order='C'), tuple(tile.box), tuple(tile.requested_box),
+                                   tuple(transform.source_size), tuple(transform.resized_size),
+                                   tuple(transform.canvas_size), tuple(transform.offset),
+                                   provenance.model_id, provenance.resolved_device, float(result.duration_ms))
