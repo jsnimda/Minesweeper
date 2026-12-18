@@ -39,6 +39,7 @@ from ..recognition.reporting import completion_summary, grid_validation_messages
 from ..recognition.session import RecognitionSession
 from ..history.recording import HistoryRecorder
 from ..history.recognition import RecognitionExecutionRecorder
+from ..history.solver import SolverExecutionRecorder
 from ..solver_controller import SolverController, SolverSettings
 from ..viewer.cell_visualization import (CONFIDENCE_LEGEND, STATE_LEGEND, draw_cell_outline,
                                          draw_cells, draw_refresh_cells, overlay_available)
@@ -102,6 +103,7 @@ class MainWindow(QMainWindow):
         self.session = RecognitionSession()
         self.history_recorder = HistoryRecorder()
         self.recognition_history = RecognitionExecutionRecorder(self.history_recorder, self.log_event, self.session)
+        self.solver_history = SolverExecutionRecorder(self.history_recorder, self.log_event)
         self._display_screens = set()
         application = QApplication.instance()
         application.screenAdded.connect(self._display_changed)
@@ -133,7 +135,7 @@ class MainWindow(QMainWindow):
             capture_in_progress=lambda: self.capture_in_progress,
             changed=self.refresh_selection,
             warn=lambda title, message: QMessageBox.warning(self, title, message),
-            log_event=self.log_event)
+            log_event=self.log_event, history=self.solver_history)
         self.gameplay_controller = GameplayController(self)
 
     def _initialize_settings(self):

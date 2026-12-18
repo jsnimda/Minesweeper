@@ -34,10 +34,12 @@ class SolverResult:
 
 
 @traced_job('Solver analysis', lambda result, trace: replace(result, execution_trace=trace))
-def _analyze_request(request: SolverRequest) -> SolverResult:
+def _analyze_request(request: SolverRequest, board_holder=None) -> SolverResult:
     start = perf_counter()
     with trace_scope('Logical board conversion'):
         board = board_from_recognition(request.recognition.board, request.settings.total_mines)
+        if board_holder is not None:
+            board_holder.append(board)
     analysis = analyze_board(board, node_budget=request.settings.node_budget,
                              mode=request.settings.mode, scope=trace_scope)
     return SolverResult(request, analysis, (perf_counter() - start) * 1000)
@@ -57,8 +59,9 @@ def describe_analysis(result: SolverResult) -> str:
 
 class SolverController:
     """Dispatch analysis through the shared worker and guard every publication."""
-    def __init__(self, session, operations, *, settings, capture_in_progress, changed, warn, log_event):
+    def __init__(self, session, operations, *, settings, capture_in_progress, changed, warn, log_event, history=None):
         self.session = session
+        self.history = history
         self.operations = operations
         self.settings = settings
         self.capture_in_progress = capture_in_progress
@@ -68,6 +71,13 @@ class SolverController:
         self.revision = 0
         self._results = {}
         self._request = None
+
+    def _record_history(self, method, *args):
+        if self.history is not None:
+            try:
+                getattr(self.history, method)(*args)
+            except Exception as exc:
+                self.log_event('error', 'history', f'Solver recording failed: {type(exc).__name__}: {exc}', None)
 
     def settings_changed(self):
         self.revision += 1
@@ -132,8 +142,11 @@ class SolverController:
         self._results.pop(request.identity, None)
         self.changed()
 
+        board_holder = []
+        self._record_history('started', request, board_holder)
+
         def action():
-            return _analyze_request(request)
+            return _analyze_request(request, board_holder)
 
         def completed(value):
             if value.request is not request or not self._current(request):
@@ -141,12 +154,14 @@ class SolverController:
                 return
             self._results[request.identity] = value
             self.changed()
+            self._record_history('succeeded', value)
 
         self.operations.start_worker(action, completed, operation='solver analysis')
 
     def handle_failure(self, operation, error, details):
         if operation.label != 'solver analysis':
             return False
+        self._record_history('failed', error)
         if not self._current(self._request):
             self.log_event('warning', operation.label, f'Obsolete failure ignored: {details}', operation.job)
             return True
@@ -157,4 +172,5 @@ class SolverController:
         return True
 
     def operation_finished(self):
+        self._record_history('finished')
         self._request = None

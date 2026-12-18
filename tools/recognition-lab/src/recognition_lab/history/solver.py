@@ -1,0 +1,77 @@
+"""Best-effort recording of independently requested solver analyses."""
+from dataclasses import asdict
+from fractions import Fraction
+
+from ..execution import ConfigurationSnapshot, Lifecycle, Outcome
+
+
+def _snapshot(value):
+    if isinstance(value, Fraction):
+        return {'numerator': value.numerator, 'denominator': value.denominator}
+    if isinstance(value, dict):
+        return {key: _snapshot(item) for key, item in value.items()}
+    if isinstance(value, tuple):
+        return tuple(_snapshot(item) for item in value)
+    return value
+
+
+class SolverExecutionRecorder:
+    def __init__(self, recorder, log_event):
+        self.recorder = recorder
+        self.log_event = log_event
+        self._job = None
+
+    def _error(self, exc):
+        self.log_event('error', 'history', f'Solver recording failed: {type(exc).__name__}: {exc}', None)
+
+    def started(self, request, board_holder):
+        self._job = None
+        execution = None
+        try:
+            context = self.recorder.current_context
+            if context is None:
+                return
+            settings = request.settings
+            configuration = ConfigurationSnapshot({'mode': str(settings.mode.value if hasattr(settings.mode, 'value') else settings.mode),
+                                                   'total_mines': settings.total_mines,
+                                                   'node_budget': settings.node_budget})
+            store = self.recorder.repository.store
+            execution = store.create_execution(context.id, 'solver analysis', configuration=configuration)
+            self._job = (execution.id, context.id, board_holder)
+            store.transition(execution.id, Lifecycle.RUNNING)
+        except Exception as exc:
+            self._error(exc)
+            if execution is not None:
+                self._finish(Lifecycle.CANCELLED, Outcome('recording_failed'))
+
+    def _finish(self, status, outcome=None, result=None):
+        job, self._job = self._job, None
+        if job is None:
+            return
+        execution_id, context_id, holder = job
+        repo = self.recorder.repository
+        try:
+            if holder:
+                board = holder[0]
+                artifact = repo.store.create_artifact(context_id, 'solver_input')
+                repo.register_payload(artifact.id, {'cells': board.cells, 'total_mines': board.total_mines})
+                repo.store.add_input(execution_id, artifact.id)
+            if result is not None:
+                repo.record_result_payload(context_id, 'solver_result',
+                    {'analysis': _snapshot(asdict(result.analysis)), 'duration_ms': result.duration_ms},
+                    producer_id=execution_id)
+        except Exception as exc:
+            self._error(exc)
+        try:
+            repo.store.transition(execution_id, status, outcome=outcome)
+        except Exception as exc:
+            self._error(exc)
+
+    def succeeded(self, result):
+        self._finish(Lifecycle.COMPLETED, result=result)
+
+    def failed(self, error):
+        self._finish(Lifecycle.FAILED, Outcome('worker_failure', error))
+
+    def finished(self):
+        self._finish(Lifecycle.CANCELLED, Outcome('result_not_delivered'))
