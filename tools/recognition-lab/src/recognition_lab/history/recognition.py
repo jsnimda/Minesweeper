@@ -1,7 +1,7 @@
 """GUI-thread lifecycle recording for independently scheduled recognition jobs."""
 from dataclasses import dataclass
 
-from ..execution import Lifecycle, Outcome
+from ..execution import ConfigurationSnapshot, Lifecycle, Outcome
 
 
 RECOGNITION_LABELS = frozenset({
@@ -46,7 +46,11 @@ class RecognitionExecutionRecorder:
             artifact = self.recorder.image_for_frame(frame)
             if artifact is None:
                 return
-            execution = store.create_execution(context.id, operation.label)
+            supplier = getattr(operation, 'history_configuration', None)
+            if supplier is None:
+                raise ValueError('Recognition request has no configuration supplier')
+            configuration = ConfigurationSnapshot(supplier())
+            execution = store.create_execution(context.id, operation.label, configuration=configuration)
             self._jobs[operation.job] = _Job(operation, execution.id)
             store.add_input(execution.id, artifact.id)
             store.transition(execution.id, Lifecycle.RUNNING)

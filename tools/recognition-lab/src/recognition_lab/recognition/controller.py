@@ -154,6 +154,57 @@ class RecognitionController:
                 errors.append('at least one selected cell')
         return errors
 
+    def _start_recognition(self, fn, done, *, operation, configuration):
+        # Keep existing lightweight operation test doubles usable.
+        start = getattr(self.operations, 'start_recognition_worker', None)
+        if start is None:
+            self.operations.start_worker(fn, done, operation=operation)
+        else:
+            start(fn, done, operation=operation, configuration=configuration)
+
+    def _history_configuration(self, mode, *, settings=None, request=None, index=None, incremental=False, batch_policy=None):
+        """Describe request values synchronously before the worker starts."""
+        pipeline = self.pipeline
+        models = {'all': ('yolo', 'phase', 'cell', 'numeric'), 'yolo': ('yolo',),
+                  'geometry': ('yolo', 'phase'), 'cell': ('yolo', 'phase', 'cell'),
+                  'numeric': ('yolo', 'numeric'), 'dense': ('phase',)}[mode]
+        values = {'workflow': mode, 'models': {}}
+        for key in models:
+            identity = getattr(pipeline, key + '_identity', None)
+            path = getattr(pipeline, key + '_path', None)
+            values['models'][key] = {
+                'id': getattr(pipeline, key + '_id', None),
+                'path': str(path) if path is not None else None,
+                'sha256': getattr(identity, 'sha256', None),
+            }
+        if settings is not None:
+            if mode in ('all', 'yolo'):
+                values['detection'] = {'device': settings.device, 'image_size': settings.imgsz,
+                                       'confidence': settings.confidence}
+            if mode in ('all', 'geometry'):
+                values['geometry'] = {'device': settings.device, 'padding': settings.padding,
+                                      'batch_size': settings.batch_size, 'inference_policy': settings.inference_policy}
+        if mode in ('all', 'cell'):
+            values['cell'] = {'requested_device': pipeline.cell_requested_device,
+                              'film_surface_context_enabled': pipeline.film_surface_context_enabled}
+            if mode == 'cell':
+                values['cell']['incremental'] = incremental
+                if incremental:
+                    values['cell']['cells'] = request.cells
+                    values['cell']['batch_policy'] = None if batch_policy is None else {
+                        'mode': batch_policy.mode, 'buckets': batch_policy.buckets}
+        if mode in ('all', 'numeric'):
+            values['numeric'] = {'requested_device': pipeline.numeric_requested_device}
+            if index is not None:
+                values['numeric']['detection_index'] = index
+        if mode == 'dense':
+            values['dense'] = {'device': request.provenance.resolved_device,
+                               'model_id': request.provenance.model_id,
+                               'selection_kind': request.identity.kind,
+                               'selection_index': request.identity.index,
+                               'selection_subindex': request.identity.subindex}
+        return values
+
     def run(self, mode):
         if self.operations.active:
             return
@@ -179,10 +230,11 @@ class RecognitionController:
         if mode == 'all':
             model_ids = pipeline.model_ids()
             numeric_id = pipeline.numeric_id
-            self.operations.start_worker(
+            self._start_recognition(
                 lambda: pipeline.run_all(image, settings, model_ids, numeric_id),
                 lambda outcome: self.publish_complete(outcome, image, model_ids, numeric_id),
-                operation='all recognition')
+                operation='all recognition',
+                configuration=lambda: self._history_configuration('all', settings=settings))
             return
 
         def action():
@@ -195,9 +247,10 @@ class RecognitionController:
             result.job_scope = mode
             return result
 
-        self.operations.start_worker(
+        self._start_recognition(
             action, lambda result: self.accept_result(result, geometry_update=mode == 'geometry'),
-            operation=f'{mode} recognition')
+            operation=f'{mode} recognition',
+            configuration=lambda: self._history_configuration(mode, settings=settings))
 
     def run_dense_inspection(self):
         if self.operations.active or self.capture_in_progress():
@@ -226,7 +279,8 @@ class RecognitionController:
                            f'load ID {request.provenance.model_id}; SHA-256 '
                            f'{request.provenance.checkpoint_sha256 or request.provenance.fingerprint_status}', self.operations.current_job)
 
-        self.operations.start_worker(lambda: predict_dense(pipeline, request), completed, operation='dense inspection')
+        self._start_recognition(lambda: predict_dense(pipeline, request), completed, operation='dense inspection',
+                                configuration=lambda: self._history_configuration('dense', request=request))
 
     def run_incremental_cells(self):
         if self.capture_in_progress():
@@ -274,7 +328,9 @@ class RecognitionController:
                                                 batch_policy=batch_policy)
             return pipeline.recognize_cells(request.image, request.result, request.grid)
 
-        self.operations.start_worker(action, completed, operation='cell recognition')
+        self._start_recognition(action, completed, operation='cell recognition',
+                                configuration=lambda: self._history_configuration('cell', request=request,
+                                    incremental=incremental, batch_policy=batch_policy))
 
     def run_numeric(self):
         if self.operations.active or self.capture_in_progress():
@@ -318,8 +374,9 @@ class RecognitionController:
             selection.numeric_status = 'completed'
             self.derived_changed()
 
-        self.operations.start_worker(lambda: pipeline.recognize_numeric(image, result, index), completed,
-                                     operation='numeric recognition')
+        self._start_recognition(lambda: pipeline.recognize_numeric(image, result, index), completed,
+                                operation='numeric recognition',
+                                configuration=lambda: self._history_configuration('numeric', index=index))
 
     def invalidate_cells(self):
         self.session.selection.clear_cells()

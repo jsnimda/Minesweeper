@@ -188,3 +188,73 @@ def test_failed_registration_cleanup_is_retained_and_retried(app, window, tmp_pa
     assert execution.status == Lifecycle.CANCELLED and execution.outcome.code == 'recording_failed'
     assert len(cancelled) == 2 and cancelled[0][1] == cancelled[1][1]
     assert window.session.result is not None
+
+
+def test_effective_configuration_snapshots_for_run_all_and_repeated_detection(app, window, tmp_path):
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    window.model_controls.conf.setValue(.31)
+    window.model_controls.imgsz.setValue(640)
+    window.model_controls.padding.setValue(11)
+    window.pipeline.run_all = lambda *args: CompleteRecognition(RecognitionResult(), None, 'no_model')
+    window.pipeline.detect = lambda *args: RecognitionResult()
+    window.recognition_controller.run('all')
+    all_run, = store.children(context.id)
+    config = all_run.configuration.values
+    assert config['workflow'] == 'all'
+    assert config['models']['yolo']['id'] == 1
+    assert config['detection']['confidence'] == .31
+    assert config['detection']['image_size'] == 640
+    assert config['geometry']['padding'] == 11
+    assert config['detection']['device'] == 'cpu'
+    deliver(app, window.operations)
+    window.model_controls.conf.setValue(.52)
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    window.model_controls.conf.setValue(.76)
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    _, first, second = store.children(context.id)
+    assert first.configuration.values['detection']['confidence'] == .52
+    assert second.configuration.values['detection']['confidence'] == .76
+    assert 'geometry' not in first.configuration.values
+    window.pipeline.yolo_id = 99
+    assert config['models']['yolo']['id'] == 1 and config['detection']['confidence'] == .31
+
+
+def test_configuration_failure_does_not_record_misleading_execution(app, window, tmp_path, monkeypatch):
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    window.pipeline.detect = lambda *args: RecognitionResult()
+    def fail(*args, **kwargs):
+        raise ValueError('configuration unavailable')
+    monkeypatch.setattr(window.recognition_controller, '_history_configuration', fail)
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    assert store.children(context.id) == ()
+    assert window.session.result is not None
+    assert 'configuration unavailable' in window.session_log.text()
+
+
+def test_stage_specific_configuration_values(window, tmp_path):
+    from types import SimpleNamespace
+    from recognition_lab.execution import ConfigurationSnapshot
+    from recognition_lab.recognition.pipeline import Settings
+
+    prepare(window, tmp_path)
+    controller = window.recognition_controller
+    settings = Settings(device='cpu', padding=5, batch_size=3, inference_policy='full_tiles')
+    geometry = controller._history_configuration('geometry', settings=settings)
+    assert geometry['geometry']['padding'] == 5 and geometry['geometry']['batch_size'] == 3
+    assert 'detection' not in geometry
+    policy = SimpleNamespace(mode='bucketed', buckets=(16, 32))
+    request = SimpleNamespace(cells=((1, 2),))
+    cell = ConfigurationSnapshot(controller._history_configuration('cell', request=request, incremental=True, batch_policy=policy))
+    assert cell.values['cell']['cells'] == ((1, 2),)
+    assert cell.values['cell']['batch_policy']['buckets'] == (16, 32)
+    numeric = controller._history_configuration('numeric', index=2)
+    assert numeric['numeric']['detection_index'] == 2
+    dense_request = SimpleNamespace(provenance=SimpleNamespace(resolved_device='cpu', model_id=4),
+                                    identity=SimpleNamespace(kind='trial', index=1, subindex=3))
+    dense = controller._history_configuration('dense', request=dense_request)
+    assert dense['dense']['device'] == 'cpu' and dense['dense']['selection_subindex'] == 3
