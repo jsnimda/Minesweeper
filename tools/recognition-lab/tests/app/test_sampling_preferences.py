@@ -3,9 +3,9 @@ from dataclasses import replace
 import numpy as np
 from PIL import Image
 from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QScrollArea
 
-from recognition_lab.app.preferences import DEFAULTS, PreferencesDialog
+from recognition_lab.app.preferences import CATEGORIES, DEFAULTS, PreferencesDialog
 from recognition_lab.app.preferences_controller import PreferencesController
 from recognition_lab.viewer.image_viewer import ImageViewer
 from recognition_lab.viewer.sampling import SamplingConfig
@@ -16,14 +16,75 @@ def test_controls_and_retention():
     app = QApplication.instance() or QApplication([])
     dialog = PreferencesDialog(DEFAULTS)
     assert dialog.values() == DEFAULTS
-    dialog.sampling_moderate_filter.setCurrentIndex(dialog.sampling_moderate_filter.findData('bilinear'))
-    dialog.sampling_upsampling.setCurrentIndex(dialog.sampling_upsampling.findData('nearest'))
-    assert all(not control.isEnabled() for control in dialog._adaptive_controls)
+    dialog.categories.setCurrentRow(CATEGORIES.index('Image Viewer'))
+    dialog.show()
+    app.processEvents()
+    group = dialog.adaptive_group
+    controls = (dialog.sampling_moderate_filter, dialog.sampling_high_filter,
+                dialog.sampling_transition_percent, dialog.sampling_prefer_integer_nearest)
+    assert group.title() == 'Adaptive upsampling' and not group.isCheckable()
+    assert group.isVisible() and group.isEnabled()
+    assert all(control.parentWidget() is group for control in controls)
+    dialog.sampling_moderate_filter.setCurrentIndex(dialog.sampling_moderate_filter.findData('nearest'))
+    dialog.sampling_high_filter.setCurrentIndex(dialog.sampling_high_filter.findData('bilinear'))
+    dialog.sampling_transition_percent.setValue(550.25)
+    dialog.sampling_prefer_integer_nearest.setChecked(True)
+    for mode in ('nearest', 'bilinear'):
+        dialog.sampling_upsampling.setCurrentIndex(dialog.sampling_upsampling.findData(mode))
+        assert group.isVisible() and not group.isEnabled()
+        assert all(not control.isEnabled() for control in controls)
+        assert (dialog.sampling_moderate_filter.currentData(), dialog.sampling_high_filter.currentData(),
+                dialog.sampling_transition_percent.value(), dialog.sampling_prefer_integer_nearest.isChecked()) == (
+                    'nearest', 'bilinear', 550.25, True)
     dialog.sampling_upsampling.setCurrentIndex(dialog.sampling_upsampling.findData('adaptive'))
-    assert all(control.isEnabled() for control in dialog._adaptive_controls)
-    assert dialog.sampling_moderate_filter.currentData() == 'bilinear'
+    assert group.isEnabled() and all(control.isEnabled() for control in controls)
+    dialog.sampling_upsampling.setCurrentIndex(dialog.sampling_upsampling.findData('nearest'))
     dialog.restore_defaults()
     assert dialog.values() == DEFAULTS
+    assert group.isEnabled() and all(control.isEnabled() for control in controls)
+    dialog.close()
+
+
+def test_category_navigation_layout_and_unsaved_edits(app):
+    dialog = PreferencesDialog(DEFAULTS)
+    try:
+        dialog.resize(500, 250)
+        dialog.show()
+        app.processEvents()
+        assert [dialog.categories.item(i).text() for i in range(dialog.categories.count())] == list(CATEGORIES)
+        for index, category in enumerate(CATEGORIES):
+            dialog.categories.setCurrentRow(index)
+            assert dialog.pages.currentIndex() == index
+            scroll = dialog.pages.currentWidget()
+            assert isinstance(scroll, QScrollArea) and scroll.widgetResizable()
+            assert scroll.widget().layout().itemAt(0).widget().text() == category
+            assert scroll.widget().layout().itemAt(scroll.widget().layout().count() - 1).spacerItem()
+
+        dialog.categories.setCurrentRow(CATEGORIES.index('Appearance'))
+        dialog.toolbar.setCurrentIndex(dialog.toolbar.findData('icons'))
+        dialog.categories.setCurrentRow(CATEGORIES.index('Image Viewer'))
+        dialog.sampling_transition_percent.setValue(550)
+        app.processEvents()
+        scroll = dialog.pages.currentWidget()
+        sidebar_geometry = dialog.categories.geometry()
+        assert scroll.verticalScrollBar().maximum() > 0
+        scroll.verticalScrollBar().setValue(scroll.verticalScrollBar().maximum())
+        app.processEvents()
+        assert dialog.categories.geometry() == sidebar_geometry
+        assert scroll.verticalScrollBar().value() > 0
+        dialog.categories.setCurrentRow(CATEGORIES.index('General'))
+        dialog.tooltips.setChecked(False)
+        dialog.categories.setCurrentRow(CATEGORIES.index('Appearance'))
+        assert dialog.toolbar.currentData() == 'icons'
+        assert dialog.values()['sampling_transition_percent'] == 550
+        assert not dialog.values()['tooltips']
+        old_height = dialog.categories.height()
+        dialog.resize(500, 500)
+        app.processEvents()
+        assert dialog.categories.height() > old_height
+    finally:
+        dialog.close()
+        app.processEvents()
 
 
 def test_persist_reload_and_apply(tmp_path, monkeypatch):

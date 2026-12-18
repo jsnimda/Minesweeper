@@ -3,25 +3,54 @@ from dataclasses import fields
 
 from recognition_lab.viewer.sampling import SamplingConfig
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-                               QDoubleSpinBox, QFormLayout, QGroupBox, QLabel, QSpinBox, QVBoxLayout)
+                               QDoubleSpinBox, QFormLayout, QGroupBox, QLabel, QListWidget,
+                               QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStackedWidget,
+                               QVBoxLayout, QWidget)
 
 
 DEFAULTS = {'appearance': 'system', 'toolbar': 'both',
             'restore_workspace': True, 'tooltips': True, 'auto_load_models': False, 'warm_up_models': True}
 DEFAULTS.update({f'sampling_{field.name}': getattr(SamplingConfig(), field.name)
                  for field in fields(SamplingConfig)})
+CATEGORIES = ('General', 'Appearance', 'Image Viewer', 'Workspace')
 
 
 class PreferencesDialog(QDialog):
     def __init__(self, preferences, parent=None):
         super().__init__(parent)
         self.setWindowTitle('Preferences')
+        self.resize(760, 620)
         layout = QVBoxLayout(self)
-        explanation = QLabel('Preferences controls application behavior. Run Configuration controls execution behavior.')
-        explanation.setWordWrap(True)
-        layout.addWidget(explanation)
-        form = QFormLayout()
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setChildrenCollapsible(False)
+        self.categories = QListWidget()
+        self.categories.addItems(CATEGORIES)
+        self.categories.setMinimumWidth(105)
+        self.categories.setMaximumWidth(190)
+        self.pages = QStackedWidget()
+        splitter.addWidget(self.categories); splitter.addWidget(self.pages)
+        splitter.setSizes([135, 625]); splitter.setStretchFactor(1, 1)
+        layout.addWidget(splitter, 1)
+        forms = {}
+        for category in CATEGORIES:
+            page = QWidget()
+            page_layout = QVBoxLayout(page)
+            heading = QLabel(category)
+            font = heading.font(); font.setBold(True); heading.setFont(font)
+            page_layout.addWidget(heading)
+            form = QFormLayout()
+            form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+            form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+            page_layout.addLayout(form)
+            page_layout.addStretch()
+            scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setWidget(page)
+            scroll.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+            self.pages.addWidget(scroll)
+            forms[category] = form
+        self.categories.currentRowChanged.connect(self.pages.setCurrentIndex)
+        self.categories.setCurrentRow(0)
         self.appearance = QComboBox()
         for label, value in [('System', 'system'), ('Light', 'light'), ('Dark', 'dark')]:
             self.appearance.addItem(label, value)
@@ -32,15 +61,13 @@ class PreferencesDialog(QDialog):
         self.tooltips = QCheckBox('Show command tooltips')
         self.auto_load_models = QCheckBox('Automatically load models on startup')
         self.warm_up_models = QCheckBox('Warm up models after loading')
-        form.addRow('Appearance', self.appearance)
-        form.addRow('Toolbar', self.toolbar)
-        form.addRow(self.restore)
-        form.addRow(self.tooltips)
-        form.addRow(self.auto_load_models)
-        form.addRow(self.warm_up_models)
-        layout.addLayout(form)
-        appearance_group = QGroupBox('Appearance · Image Viewer')
-        sampling_form = QFormLayout(appearance_group)
+        forms['Appearance'].addRow('Appearance', self.appearance)
+        forms['Appearance'].addRow('Toolbar', self.toolbar)
+        forms['Workspace'].addRow(self.restore)
+        forms['General'].addRow(self.tooltips)
+        forms['General'].addRow(self.auto_load_models)
+        forms['General'].addRow(self.warm_up_models)
+        sampling_form = forms['Image Viewer']
         self.sampling_downsampling = QComboBox()
         self.sampling_upsampling = QComboBox()
         self.sampling_moderate_filter = QComboBox()
@@ -60,17 +87,20 @@ class PreferencesDialog(QDialog):
         self.sampling_prefer_integer_nearest = QCheckBox('Prefer nearest at integer magnification')
         sampling_form.addRow('Downsampling', self.sampling_downsampling)
         sampling_form.addRow('Upsampling', self.sampling_upsampling)
-        sampling_form.addRow('Moderate magnification filter', self.sampling_moderate_filter)
-        sampling_form.addRow('High magnification filter', self.sampling_high_filter)
-        sampling_form.addRow('Transition threshold', self.sampling_transition_percent)
-        sampling_form.addRow(self.sampling_prefer_integer_nearest)
-        appearance_group.setToolTip('Display-only sampling; magnification is measured in physical display pixels per source pixel.')
+        self.adaptive_group = QGroupBox('Adaptive upsampling')
+        adaptive_form = QFormLayout(self.adaptive_group)
+        adaptive_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        adaptive_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        adaptive_form.addRow('Moderate magnification filter', self.sampling_moderate_filter)
+        adaptive_form.addRow('High magnification filter', self.sampling_high_filter)
+        adaptive_form.addRow('Transition threshold', self.sampling_transition_percent)
+        adaptive_form.addRow(self.sampling_prefer_integer_nearest)
+        sampling_form.addRow(self.adaptive_group)
+        self.pages.widget(CATEGORIES.index('Image Viewer')).widget().setToolTip(
+            'Display-only sampling; magnification is measured in physical display pixels per source pixel.')
         self.sampling_downsampling.setToolTip('Mipmap (Trilinear) blends filtered mipmap levels when shrinking.')
         self.sampling_prefer_integer_nearest.setToolTip('Use nearest at integer physical magnifications of 2× or greater.')
-        self._adaptive_controls = (self.sampling_moderate_filter, self.sampling_high_filter,
-                                   self.sampling_transition_percent, self.sampling_prefer_integer_nearest)
         self.sampling_upsampling.currentIndexChanged.connect(self._update_adaptive_controls)
-        layout.addWidget(appearance_group)
         planned = QGroupBox('Planned preferences · illustrative values, not production defaults')
         planned_form = QFormLayout(planned)
         self.workspace_mode = QComboBox(); self.workspace_mode.addItems(['Recognition', 'Solver'])
@@ -84,7 +114,7 @@ class PreferencesDialog(QDialog):
             widget.setToolTip('Illustrative only, not a production default. This setting is not implemented or saved.')
         planned_form.addRow('Workspace mode', self.workspace_mode)
         planned_form.addRow('History memory budget', self.history_memory_budget)
-        layout.addWidget(planned)
+        forms['Workspace'].addRow(planned)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok |
                                    QDialogButtonBox.StandardButton.Cancel |
                                    QDialogButtonBox.StandardButton.RestoreDefaults)
@@ -95,8 +125,7 @@ class PreferencesDialog(QDialog):
         self.set_preferences(preferences)
 
     def _update_adaptive_controls(self):
-        for control in self._adaptive_controls:
-            control.setEnabled(self.sampling_upsampling.currentData() == 'adaptive')
+        self.adaptive_group.setEnabled(self.sampling_upsampling.currentData() == 'adaptive')
 
     def set_preferences(self, preferences):
         self.appearance.setCurrentIndex(self.appearance.findData(preferences['appearance']))
