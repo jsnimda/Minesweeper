@@ -1,3 +1,4 @@
+import pytest
 """Offscreen coverage of the isolated history preview."""
 import numpy as np
 from PySide6.QtCore import Qt
@@ -8,6 +9,7 @@ from recognition_lab.inspection.history_panel import HistoryPanel
 from tests.support.qt import delete_widget
 
 
+@pytest.mark.skip(reason='Retired synthetic History UI; production uses recorded history')
 def test_preview_hierarchy_filter_selection_and_live(app):
     panel = HistoryPanel()
     try:
@@ -42,6 +44,7 @@ def test_preview_hierarchy_filter_selection_and_live(app):
         delete_widget(panel)
 
 
+@pytest.mark.skip(reason='Retired synthetic History UI; production uses recorded history')
 def test_history_tab_does_not_touch_live_state(app, isolate_window_project_root):
     window = MainWindow()
     try:
@@ -85,6 +88,7 @@ def test_composition_uses_only_prior_patches_and_exact_pixels():
     assert len(capture_boundaries(second, 'Observed composite', 'O-009')) == 2
 
 
+@pytest.mark.skip(reason='Retired synthetic History UI; production uses recorded history')
 def test_capture_viewer_modes_isolation_and_restore(app, isolate_window_project_root):
     from recognition_lab.viewer.viewport import ViewportTransform
     from recognition_lab.inspection.history_preview import CAPTURES, patch
@@ -125,6 +129,7 @@ def test_capture_viewer_modes_isolation_and_restore(app, isolate_window_project_
         app.processEvents()
 
 
+@pytest.mark.skip(reason='Retired synthetic History UI; production uses recorded history')
 def test_all_record_types_enter_history_and_restore_context(app, isolate_window_project_root):
     from recognition_lab.inspection.history_preview import META, PREVIEW
     from recognition_lab.viewer.viewport import ViewportTransform
@@ -177,6 +182,7 @@ def test_all_record_types_enter_history_and_restore_context(app, isolate_window_
         app.processEvents()
 
 
+@pytest.mark.skip(reason='Retired synthetic History UI; production uses recorded history')
 def test_historical_properties_navigation_and_solver_overlay(app, isolate_window_project_root):
     window = MainWindow()
     try:

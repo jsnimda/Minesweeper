@@ -94,7 +94,13 @@ def test_existing_solver_controls_and_settings_restore(app, isolate_window_proje
 def test_historical_preview_keeps_configuration_disabled(app, isolate_window_project_root):
     window = MainWindow()
     try:
-        window.history_panel.select_record('O-006')
+        from recognition_lab.capture.frame import Frame
+        import numpy as np
+        frame = Frame(np.zeros((4, 4, 3), dtype=np.uint8), None, 'test')
+        window.set_frame(frame)
+        context = window.history_recorder.record_acquisition(frame, source_type='test', source_description='test')
+        window.history_panel.refresh()
+        window.history_panel.select_record(context.id)
         assert window.history_viewer.active
         assert not window.configuration_dialog.isEnabled()
         assert not window.actions['configuration'].isEnabled()

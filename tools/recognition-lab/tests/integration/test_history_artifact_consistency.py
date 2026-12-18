@@ -1,3 +1,4 @@
+import pytest
 """Illustrative artifacts must agree without using live recognition or solver state."""
 import numpy as np
 import skia
@@ -60,6 +61,7 @@ def test_accepted_composite_respects_validation_time_and_exact_patch_placement()
     assert observation_status('O-022', 'O-024') == 'accepted'
 
 
+@pytest.mark.skip(reason='Retired synthetic History UI; production uses recorded history')
 def test_solver_artifact_drives_inspector_dashboard_and_overlay(app, isolate_window_project_root, monkeypatch):
     import recognition_lab.inspection.history_viewer as ui
 

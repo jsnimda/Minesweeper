@@ -42,6 +42,7 @@ def test_preview_offsets_outcomes_and_display_durations_are_consistent():
         assert all(span.parent_id is None or span.parent_id < span.id for span in adapted.spans)
 
 
+@pytest.mark.skip(reason='Retired synthetic History UI; production uses recorded history')
 def test_history_timeline_scope_navigation_missing_and_live_restore(app, isolate_window_project_root):
     window = MainWindow()
     try:
@@ -89,6 +90,7 @@ def test_history_timeline_scope_navigation_missing_and_live_restore(app, isolate
         window.close(); app.processEvents()
 
 
+@pytest.mark.skip(reason='Retired synthetic History UI; production uses recorded history')
 def test_preview_canvas_click_and_outcome_colors(app, isolate_window_project_root):
     window = MainWindow()
     try:

@@ -293,7 +293,8 @@ class MainWindow(QMainWindow):
         self.explorer_tabs = QTabWidget()
         self.explorer_tabs.addTab(explorer, 'Recognition')
         self.explorer_tabs.addTab(self.performance_panel.explorer, 'Performance')
-        self.history_panel = HistoryPanel()
+        self.history_panel = HistoryPanel(self.history_recorder.repository)
+        self.history_panel.clear_requested.connect(self._confirm_clear_history)
         self.explorer_tabs.addTab(self.history_panel, 'History')
         self.explorer_dock = self.make_dock('Explorer', self.explorer_tabs, Qt.DockWidgetArea.LeftDockWidgetArea)
 
@@ -313,8 +314,8 @@ class MainWindow(QMainWindow):
 
         self.inspector_controller = InspectorController(add_page, self.session, self.pipeline, self.solver_controller)
         add_page(self.performance_panel.inspector, 'Performance')
-        self.history_inspector = HistoryInspector()
-        add_page(self.history_inspector, 'History preview')
+        self.history_inspector = HistoryInspector(self.history_recorder.repository)
+        add_page(self.history_inspector, 'History')
         self.performance_panel.bind_navigation(self.explorer_tabs, self.inspector_pages)
         self.inspector_dock = self.make_dock('Inspector', panel, Qt.DockWidgetArea.RightDockWidgetArea)
 
@@ -326,14 +327,14 @@ class MainWindow(QMainWindow):
         self.image_sampling.addItem('Bilinear', 'smooth')
         self.image_sampling.currentIndexChanged.connect(lambda _: self.canvas.set_sampling(self.image_sampling.currentData()))
         layers_form.addRow('Image sampling', self.image_sampling)
-        self.history_boundaries = QCheckBox('Show preview capture boundaries')
+        self.history_boundaries = QCheckBox('Capture boundaries unavailable')
         self.history_boundaries.setChecked(True)
         self.history_boundaries.toggled.connect(lambda *_: self.history_viewer.update_visualization() if hasattr(self, 'history_viewer') else None)
         layers_form.addRow(self.history_boundaries)
         self.history_focus_opacity = QSpinBox()
         self.history_focus_opacity.setRange(0, 100); self.history_focus_opacity.setValue(65); self.history_focus_opacity.setSuffix('%')
         self.history_focus_opacity.valueChanged.connect(lambda *_: self.history_viewer.draw() if hasattr(self, 'history_viewer') else None)
-        layers_form.addRow('Preview focus opacity', self.history_focus_opacity)
+        layers_form.addRow('Capture focus unavailable', self.history_focus_opacity)
         self.pixel_grid = QCheckBox('Show source pixel grid')
         self.pixel_grid.toggled.connect(self.canvas.set_pixel_grid_visible)
         layers_form.addRow(self.pixel_grid)
@@ -755,8 +756,10 @@ class MainWindow(QMainWindow):
             return
         historical = self.history_viewer.active
         self.configuration_dialog.setEnabled(idle and not historical)
-        self.history_boundaries.setEnabled(historical and self.history_viewer.capture is not None)
-        self.history_focus_opacity.setEnabled(historical and self.history_viewer.capture is not None and self.history_viewer.mode.currentText() == 'Capture focus')
+        self.history_boundaries.setEnabled(False)
+        self.history_focus_opacity.setEnabled(False)
+        self.history_panel.refresh()
+        self.history_panel.clear_button.setEnabled(bool(self.history_panel.items) and not busy and not capturing and not self.gameplay_controller.active)
         if historical:
             for key, action in self.actions.items():
                 if key not in ('fit', 'actual', 'grid', 'focus', 'exit_focus', 'reset_layout'):
@@ -924,6 +927,9 @@ class MainWindow(QMainWindow):
         # Acquisition has already become live; recording must not prevent use.
         try:
             record()
+            if hasattr(self, 'history_panel'):
+                self.history_panel.refresh()
+                self.update_action_states()
         except Exception as exc:
             self.history_recorder.invalidate()
             self.log_event('error', 'history', f'Acquisition recording failed: {type(exc).__name__}: {exc}')
@@ -1109,6 +1115,21 @@ class MainWindow(QMainWindow):
                 self.update_action_states()
         QTimer.singleShot(250, finish)
 
+    def _confirm_clear_history(self):
+        answer = QMessageBox.question(self, 'Clear History', 'Clear all recorded history?',
+                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                      QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self.clear_history()
+        except ValueError as exc:
+            QMessageBox.warning(self, 'Clear History', str(exc))
+            return
+        self.history_panel.return_to_live()
+        self.history_panel.refresh()
+        self.update_action_states()
+
     def clear_history(self):
         """Clear recorded history while leaving the live workspace untouched.
 
@@ -1118,6 +1139,9 @@ class MainWindow(QMainWindow):
             raise ValueError('Cannot clear history while a workflow is active or queued')
         self.history_recorder.clear()
         self.recognition_history._live_artifacts.clear()
+        if hasattr(self, 'history_viewer'):
+            self.history_panel.return_to_live()
+            self.history_panel.refresh()
 
     def settings(self) -> Settings:
         controls = self.model_controls

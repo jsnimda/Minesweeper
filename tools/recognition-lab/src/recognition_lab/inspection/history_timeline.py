@@ -1,116 +1,82 @@
-"""Adapter between illustrative history records and the existing timeline panel."""
-from PySide6.QtCore import QSignalBlocker
-from PySide6.QtWidgets import QComboBox, QLabel
-
+"""Recorded lifecycle and measured occurrence timing in separate clock domains."""
+from collections import defaultdict
+from PySide6.QtWidgets import QLabel
+from ..execution import Execution, Iteration, Operation
+from ..recognition.trace import ExecutionTrace, TraceSpan
 from ..diagnostics.timeline_panel import TimelinePanel
-from .history_timing import TIMINGS, make_trace
 
 
 class HistoryTimeline:
     def __init__(self, history, diagnostics, explorer_tabs):
-        self.history = history
-        self.diagnostics = diagnostics
-        self.explorer_tabs = explorer_tabs
+        self.history, self.diagnostics = history, diagnostics
         self.panel = TimelinePanel()
-        self.panel.canvas.preview = True
-        self.panel.note.setText('PREVIEW')
-        self.panel.note.setToolTip('Illustrative offsets; no real activity or concurrency is recorded.')
-        self.panel.canvas.setToolTip('Illustrative history preview. Hover over an interval for details.')
-        self.panel.jobs.setToolTip('Illustrative execution or iteration scope.')
-        self.panel.levels.setToolTip('Show hierarchy levels of preview operations.')
-        self.panel.fit_button.setToolTip('Fit the selected preview scope')
-        self.scope = QComboBox()
-        self.scope.addItems(['Execution', 'Iteration'])
-        self.scope.model().item(1).setEnabled(False)
-        self.scope.setToolTip('Choose the timeline scope')
-        self.panel.layout().itemAt(0).layout().insertWidget(1, self.scope)
-        self.summary = QLabel('PREVIEW · Timing unavailable for this record')
+        self.panel.note.setText('Recorded timing')
+        self.summary = QLabel('Timing unavailable')
         self.summary.setWordWrap(True)
         self.panel.layout().insertWidget(1, self.summary)
-        self.index = diagnostics.addTab(self.panel, 'History timeline · Preview')
+        self.index = diagnostics.addTab(self.panel, 'History timeline')
         diagnostics.setTabEnabled(self.index, False)
-        self.identity = None
-        self.ids = {}
-        self.scope_id = None
         self.saved_tab = None
-        self.saved_tab_enabled = None
+        self.span_records = {}
+        self.panel.span_selected.connect(self._span_selected)
         history.record_selected.connect(self.select_record)
         history.live_requested.connect(self.return_to_live)
-        self.panel.span_selected.connect(self._selected_span)
-        self.scope.currentTextChanged.connect(self._scope_changed)
 
     def select_record(self, identity):
+        store = self.history.repository.store
+        try: record = store.get(identity)
+        except KeyError: return
         if self.saved_tab is None:
             self.saved_tab = self.diagnostics.currentWidget()
-            self.saved_tab_enabled = tuple(self.diagnostics.isTabEnabled(i) for i in range(self.diagnostics.count()))
             self.diagnostics.setTabEnabled(self.index, True)
             self.diagnostics.setCurrentWidget(self.panel)
-            for i in range(self.diagnostics.count()):
-                if i != self.index:
-                    self.diagnostics.setTabEnabled(i, False)
-        old = TIMINGS.get(self.identity)
-        self.identity = identity
-        timing = TIMINGS.get(identity)
-        iteration_available = timing is not None and timing.iteration_id is not None
-        self.scope.model().item(1).setEnabled(iteration_available)
-        if timing is None or not iteration_available:
-            scope = 'Execution'
-        elif timing.category == 'Iteration':
-            scope = 'Iteration'
-        elif timing.category == 'Execution' or old is None or old.execution_id != timing.execution_id:
-            scope = 'Execution'
-        elif self.scope.currentText() == 'Iteration' and old.iteration_id != timing.iteration_id:
-            scope = 'Execution'
-        else:
-            scope = self.scope.currentText()
-        with QSignalBlocker(self.scope):
-            self.scope.setCurrentText(scope)
-        self._update()
-
-    def _scope_changed(self, *args):
-        if self.scope.currentText() == 'Iteration' and not self.scope.model().item(1).isEnabled():
-            with QSignalBlocker(self.scope):
-                self.scope.setCurrentText('Execution')
-        self._update()
-
-    def _update(self):
-        timing = TIMINGS.get(self.identity)
-        scope_id = None if timing is None else (timing.execution_id if self.scope.currentText() == 'Execution'
-                                                else timing.iteration_id)
-        if scope_id is None:
-            self.scope_id = None
-            self.ids = {}
+        execution = record if isinstance(record, Execution) else None
+        if isinstance(record, (Operation, Iteration)):
+            execution = store.get(record.execution_id)
+        if execution is None:
             self.panel.set_traces(())
-            self.summary.setText('PREVIEW · Timing unavailable for this record or scope')
+            self.summary.setText('Timing unavailable for input context')
             return
-        if scope_id != self.scope_id:
-            trace, self.ids = make_trace(scope_id)
-            self.scope_id = scope_id
-            self.panel.set_traces((trace,))
-        self.panel.select_span('preview:' + scope_id, self.ids.get(self.identity), reveal=True)
-        scope = TIMINGS[scope_id]
-        elapsed_start = timing.start_ms - scope.start_ms
-        elapsed_end = timing.end_ms - scope.start_ms
-        self.summary.setText(f'PREVIEW · Elapsed {elapsed_start}–{elapsed_end} ms · '
-                             f'{self.scope.currentText()} wall time {scope.duration_ms} ms · '
-                             f'Selected duration {timing.duration_ms} ms · {timing.outcome}\n'
-                             'Intervals may overlap; operation durations are not additive.')
+        traces = []
+        self.span_records = {}
+        if execution.started_ns is not None and execution.finished_ns is not None:
+            root = TraceSpan(0, None, execution.name + ' · recording lifecycle', execution.started_ns,
+                             execution.finished_ns, 0, 'Recording lifecycle', execution.status.value)
+            traces.append(ExecutionTrace('lifecycle:' + execution.id, (root,)))
+            self.span_records[('lifecycle:' + execution.id, 0)] = execution.id
+        groups = defaultdict(list)
+        def visit(parent):
+            for child in store.children(parent.id):
+                if isinstance(child, Operation) and child.occurrence is not None:
+                    occ = child.occurrence.occurrence
+                    groups[(occ.clock_domain, occ.trace_id)].append((child, occ))
+                visit(child)
+        visit(execution)
+        for (domain, trace_id), entries in groups.items():
+            start = min(occ.start_ns for _, occ in entries)
+            end = max(occ.end_ns for _, occ in entries)
+            spans = [TraceSpan(0, None, 'Measured interval bounds · ' + domain, start, end, 0, domain, 'completed')]
+            for i, (op, occ) in enumerate(entries, 1):
+                spans.append(TraceSpan(i, 0, op.name, occ.start_ns, occ.end_ns,
+                                       occ.thread_id if isinstance(occ.thread_id, int) else 0,
+                                       occ.thread_name or str(occ.thread_id or 'worker'), op.status.value))
+            key = 'measured:' + trace_id + ':' + domain
+            traces.append(ExecutionTrace(key, tuple(spans)))
+            for i, (op, _) in enumerate(entries, 1):
+                self.span_records[(key, i)] = op.id
+        self.panel.set_traces(tuple(traces))
+        duration = 'Unavailable' if execution.duration_ns is None else f'{execution.duration_ns / 1e6:.3f} ms'
+        self.summary.setText(f'Execution recording lifecycle: {duration} · {execution.status.value}. '
+                             'Measured operation intervals are shown separately by clock domain; bounds are not an operation.')
 
-    def _selected_span(self, trace_id, span_id):
-        if trace_id != 'preview:' + str(self.scope_id):
-            return
-        identity = next((key for key, value in self.ids.items() if value == span_id), None)
-        if identity is not None and identity != self.identity:
+    def _span_selected(self, trace_id, span_id):
+        identity = self.span_records.get((trace_id, span_id))
+        if identity is not None:
             self.history.select_record(identity)
-            self.explorer_tabs.setCurrentWidget(self.history)
 
     def return_to_live(self):
-        if self.saved_tab is None:
-            return
-        for i, enabled in enumerate(self.saved_tab_enabled):
-            self.diagnostics.setTabEnabled(i, enabled)
-        self.diagnostics.setCurrentWidget(self.saved_tab)
-        self.saved_tab = self.saved_tab_enabled = None
-        self.identity = self.scope_id = None
-        self.ids = {}
-        self.panel.set_traces(())
+        if self.saved_tab is not None:
+            self.diagnostics.setCurrentWidget(self.saved_tab)
+            self.diagnostics.setTabEnabled(self.index, False)
+            self.saved_tab = None
+            self.panel.set_traces(())

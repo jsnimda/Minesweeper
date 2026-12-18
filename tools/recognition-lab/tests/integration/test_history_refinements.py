@@ -1,3 +1,4 @@
+import pytest
 """Boundary, reference and timeline regressions for historical preview."""
 import numpy as np
 import skia
@@ -11,6 +12,7 @@ from recognition_lab.inspection.history_timing import TIMINGS, make_trace
 from recognition_lab.viewer.viewport import ViewportTransform
 
 
+@pytest.mark.skip(reason='Retired synthetic History UI; production uses recorded history')
 def test_boundaries_do_not_change_pixels_or_cursor_and_use_image_coordinates(app, isolate_window_project_root):
     window = MainWindow()
     try:
@@ -55,6 +57,7 @@ def test_boundaries_do_not_change_pixels_or_cursor_and_use_image_coordinates(app
         window.close(); app.processEvents()
 
 
+@pytest.mark.skip(reason='Retired synthetic History UI; production uses recorded history')
 def test_record_references_use_link_styling_and_navigate(app, isolate_window_project_root):
     window = MainWindow()
     try:
@@ -103,6 +106,7 @@ def test_category_lanes_keep_independent_illustrative_threads():
                     assert left.thread_id != right.thread_id
 
 
+@pytest.mark.skip(reason='Retired synthetic History UI; production uses recorded history')
 def test_iteration_scope_availability_and_fallback(app, isolate_window_project_root):
     window = MainWindow()
     try:

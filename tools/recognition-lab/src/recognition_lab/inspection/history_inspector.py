@@ -1,55 +1,70 @@
-"""Read-only properties and reference navigation for preview records."""
+"""Properties of a recorded work item and its associated artifacts."""
+from dataclasses import asdict, is_dataclass
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QLabel, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget
+from ..execution import Execution, InputContext, Iteration, Operation
 
-from .history_preview import META, artifact_properties
+
+def artifacts(store, record):
+    if isinstance(record, InputContext): return store.initial_artifacts(record.id)
+    if isinstance(record, Execution):
+        return store.input_artifacts(record.id) + store.execution_output_artifacts(record.id)
+    if isinstance(record, Operation): return store.input_artifacts(record.id) + store.output_artifacts(record.id)
+    return ()
 
 
 class HistoryInspector(QWidget):
     navigate = Signal(str)
 
-    def __init__(self):
+    def __init__(self, repository):
         super().__init__()
+        self.repository = repository
         layout = QVBoxLayout(self)
-        title = QLabel('HISTORICAL PREVIEW · illustrative data')
-        title.setWordWrap(True)
-        layout.addWidget(title)
+        layout.addWidget(QLabel('Historical record · read-only'))
         self.properties = QTreeWidget()
         self.properties.setHeaderLabels(['Property', 'Value'])
-        self.properties.setColumnWidth(0, 150)
+        self.properties.setColumnWidth(0, 180)
         self.properties.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.properties.itemDoubleClicked.connect(self._navigate)
         layout.addWidget(self.properties)
-        hint = QLabel('Double-click a referenced record to navigate.')
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
+        self.properties.itemDoubleClicked.connect(self._navigate)
 
-    def set_record(self, record, execution, iteration):
+    def set_record(self, record, execution=None, iteration=None):
         self.properties.clear()
-        meta = META[record.id]
-        pairs = [('Identity', record.id), ('Type', record.kind), ('Parent execution', execution or 'Unavailable'),
-                 ('Parent iteration', iteration or 'Unavailable'), ('Outcome', meta.outcome),
-                 ('Duration', meta.duration), ('Image artifact', meta.image or 'Unavailable'),
-                 ('Artifact type', record.artifact.value), *artifact_properties(record.id)]
-        for name, value in pairs:
-            item = QTreeWidgetItem(self.properties, [name, value])
-            item.setToolTip(1, value)
-            if value in META and name in ('Parent execution', 'Parent iteration', 'Image artifact'):
-                self._set_reference(item, value)
-        for label, refs in (('Inputs', meta.inputs), ('Outputs', meta.outputs)):
-            parent = QTreeWidgetItem(self.properties, [label, '' if refs else 'Unavailable'])
-            for ref in refs:
-                child = QTreeWidgetItem(parent, ['Record' if ref in META else 'Artifact', ref])
-                if ref in META:
-                    self._set_reference(child, ref)
-            parent.setExpanded(True)
-
-    def _set_reference(self, item, identity):
-        item.setData(0, Qt.ItemDataRole.UserRole, identity)
-        item.setForeground(1, self.properties.palette().brush(QPalette.ColorRole.Link))
-        font = item.font(1); font.setUnderline(True); item.setFont(1, font)
-        item.setToolTip(1, f'Double-click to navigate to record {identity}.')
+        def add(parent, name, value):
+            if is_dataclass(value): value = asdict(value)
+            if isinstance(value, dict):
+                item = QTreeWidgetItem(parent, [str(name), ''])
+                for key, child in value.items(): add(item, key, child)
+            else:
+                text = str(value) if value is not None else 'Unavailable'
+                item = QTreeWidgetItem(parent, [str(name), text])
+                item.setToolTip(1, text)
+            return item
+        add(self.properties, 'Identity', record.id)
+        add(self.properties, 'Type', type(record).__name__)
+        for field in ('name', 'source_type', 'source_description', 'created_at', 'status', 'outcome', 'duration_ns'):
+            if hasattr(record, field): add(self.properties, field, getattr(record, field))
+        execution = record if isinstance(record, Execution) else None
+        if isinstance(record, (Iteration, Operation)):
+            execution = self.repository.store.get(record.execution_id)
+            parent = add(self.properties, 'Parent execution', execution.id)
+            parent.setData(0, Qt.ItemDataRole.UserRole, execution.id)
+        if execution is not None:
+            add(self.properties, 'Configuration', dict(execution.configuration.values) if execution.configuration else None)
+        refs = artifacts(self.repository.store, record)
+        if not refs: add(self.properties, 'Artifacts', None)
+        present = {ref.artifact_type for ref in refs}
+        for kind in ('recognition_detection', 'recognition_geometry', 'recognition_cells',
+                     'recognition_numeric', 'solver_input', 'solver_result', 'gameplay_plan',
+                     'gameplay_execution_report'):
+            if kind not in present:
+                add(self.properties, kind, None)
+        for ref in refs:
+            try: payload = self.repository.payload(ref.id)
+            except (KeyError, ValueError): payload = None
+            if ref.artifact_type in ('image', 'gameplay_recapture'):
+                payload = 'Recorded image' if payload is not None else None
+            add(self.properties, f'{ref.artifact_type} · {ref.id}', payload)
 
     def _navigate(self, item, column):
         identity = item.data(0, Qt.ItemDataRole.UserRole)
