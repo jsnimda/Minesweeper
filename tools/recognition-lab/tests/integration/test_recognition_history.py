@@ -271,7 +271,7 @@ def test_detection_geometry_and_run_all_register_only_new_outputs(app, window, t
     image, = store.input_artifacts(first.id)
     artifact, = store.output_artifacts(first.id)
     assert store.artifact_producer(artifact.id) == first
-    assert artifact.artifact_type == 'recognition_grid'
+    assert artifact.artifact_type == 'recognition_detection'
     result.detections[0].confidence = .1
     assert recorder.repository.payload(artifact.id).detections[0].confidence == .9
     window.pipeline.phase = object()
@@ -359,9 +359,9 @@ def test_run_all_multiple_outputs_and_partial_failure(app, window, tmp_path):
     deliver(app, window.operations)
     execution, = store.children(context.id)
     artifacts = store.output_artifacts(execution.id)
-    assert [item.artifact_type for item in artifacts] == ['recognition_grid', 'recognition_cells', 'recognition_numeric']
+    assert [item.artifact_type for item in artifacts] == ['recognition_detection', 'recognition_geometry', 'recognition_cells', 'recognition_numeric_aggregate']
     assert all(store.artifact_producer(item.id) == execution for item in artifacts)
-    assert recorder.repository.payload(artifacts[2].id).text == '42'
+    assert recorder.repository.payload(artifacts[3].id).results[0].text == '42'
     assert execution.status == Lifecycle.COMPLETED
 
 
@@ -388,7 +388,7 @@ def test_result_reference_creation_failure_preserves_live_result(app, window, tm
     window.pipeline.detect = lambda *args: RecognitionResult([Detection('grid', .9, (1, 2, 5, 6))])
     original = store.create_artifact
     def create(context_id, artifact_type, **kwargs):
-        if artifact_type == 'recognition_grid':
+        if artifact_type == 'recognition_detection':
             raise ValueError('artifact creation failed')
         return original(context_id, artifact_type, **kwargs)
     monkeypatch.setattr(store, 'create_artifact', create)
@@ -641,7 +641,7 @@ def test_independent_trace_recording_and_missing_evidence(app, window, tmp_path)
     deliver(app, window.operations)
     second = store.children(context.id)[1]
     assert store.children(second.id) == ()
-    assert [a.artifact_type for a in store.output_artifacts(second.id)] == ['recognition_grid']
+    assert [a.artifact_type for a in store.output_artifacts(second.id)] == ['recognition_detection']
 
 
 def test_trace_registration_failure_does_not_block_execution(app, window, tmp_path, monkeypatch):
@@ -727,7 +727,7 @@ def test_trace_payload_failure_preserves_operation_outcome(app, window, tmp_path
     assert operation.status == Lifecycle.COMPLETED and operation.occurrence is not None
     assert execution.status == Lifecycle.COMPLETED and window.session.result is not None
     assert 'trace storage failed' in window.session_log.text()
-    assert [a.artifact_type for a in store.output_artifacts(execution.id)] == ['recognition_grid']
+    assert [a.artifact_type for a in store.execution_output_artifacts(execution.id)] == ['recognition_detection']
 
 
 def test_stage_start_transition_retry_preserves_actual_outcome(app, window, tmp_path, monkeypatch):

@@ -474,6 +474,15 @@ class ExecutionStore:
         self._artifact_work(work_id)
         return self._artifacts(self._outputs.get(work_id, ()))
 
+    def execution_output_artifacts(self, execution_id: str) -> tuple[ArtifactReference, ...]:
+        """Find outputs of an execution and its operations in creation order."""
+        self._parent(execution_id, Execution)
+        return tuple(item for item in self._entities.values()
+                     if isinstance(item, ArtifactReference) and item.producer_id is not None
+                     and (item.producer_id == execution_id or
+                          isinstance(self._entities.get(item.producer_id), Operation)
+                          and self._entities[item.producer_id].execution_id == execution_id))
+
     def artifact_producer(self, artifact_id: str) -> Execution | Operation | None:
         artifact = self._parent(artifact_id, ArtifactReference)
         return self._artifact_work(artifact.producer_id) if artifact.producer_id is not None else None

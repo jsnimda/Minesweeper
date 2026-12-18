@@ -1,9 +1,9 @@
 """GUI-thread lifecycle recording for independently scheduled recognition jobs."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ..execution import ConfigurationSnapshot, Lifecycle, Outcome
 from .result_snapshots import (cell_result_snapshot, dense_inspection_snapshot,
-                               grid_result_snapshot, numeric_result_snapshot)
+                               grid_result_snapshot, numeric_result_snapshot, NumericResultsSnapshot)
 from .stage_traces import stage_evidence
 from .trace_timing import occurrence_from_trace_span
 
@@ -22,6 +22,7 @@ class _Job:
     outcome: Outcome | None = None
     pending_operations: dict = field(default_factory=dict)
     trace_processed: bool = False
+    stage_operations: list = field(default_factory=list)
 
 
 class RecognitionExecutionRecorder:
@@ -119,6 +120,7 @@ class RecognitionExecutionRecorder:
             except Exception as exc:
                 self._log_failure(item.operation, exc)
                 continue
+            item.stage_operations.append((category, name, span, target, record.id))
             # Actual recognition outcome is independent of any History write.
             item.pending_operations[record.id] = (target, target_outcome)
             if span is not None:
@@ -150,29 +152,124 @@ class RecognitionExecutionRecorder:
 
         self._record_trace(item, kind, result, execution)
 
-        def record(artifact_type, build):
+        store = repository.store
+        stages = item.stage_operations
+
+        def find_operation(category, expected_name, *, producer=False):
+            statuses = (Lifecycle.COMPLETED,) if producer else (Lifecycle.COMPLETED, Lifecycle.FAILED)
+            candidates = [identity for cat, name, span, status, identity in stages
+                          if cat == category and name == expected_name and span is not None
+                          and status in statuses]
+            return candidates[0] if len(candidates) == 1 else None
+
+        def attempt(action):
             try:
-                payload = build()
-                repository.record_result_payload(execution.input_context_id, artifact_type, payload,
-                                                 producer_id=execution.id)
+                return action()
             except Exception as exc:
                 self._log_failure(operation, exc)
+                return None
+
+        def record(artifact_type, build, producer=None):
+            return attempt(lambda: repository.record_result_payload(
+                execution.input_context_id, artifact_type, build(), producer_id=producer or execution.id))
+
+        def consume(consumer, artifact, producer):
+            if consumer is None or consumer == producer:
+                return
+            if artifact is not None:
+                attempt(lambda: store.add_input(consumer, artifact.id))
+            if producer is not None:
+                attempt(lambda: store.add_dependency(producer, consumer))
+
+        def measured_image_consumer(category, name, span, status):
+            if span is None or status not in (Lifecycle.COMPLETED, Lifecycle.FAILED):
+                return False
+            if kind != 'all':
+                expected = {'yolo': ('detection', 'Detection API'), 'geometry': ('geometry', 'Geometry API'),
+                            'cell': ('cell', 'Cell recognition API'), 'numeric': ('numeric', 'Numeric recognition API'),
+                            'dense': ('dense_inspection', 'Dense diagnostic re-inference')}.get(kind)
+                # A delivered standalone result establishes a successful call.
+                return status == Lifecycle.COMPLETED and expected == (category, name)
+            grid = result.result
+            if (category, name) in (('detection', 'Detection stage'), ('geometry', 'Geometry stage')):
+                return True
+            if (category, name) == ('cell', 'Cell recognition stage'):
+                return grid.cell_target() is not None
+            if category == 'numeric':
+                return any(d.name in ('timer', 'mine_counter') and name == f'{d.name} (detection {i + 1})'
+                           for i, d in enumerate(grid.detections))
+            return False
+
+        # Record image consumption only for identifiable pipeline call sites.
+        try:
+            inputs = store.input_artifacts(execution.id)
+            if len(inputs) == 1:
+                for category, name, span, status, identity in stages:
+                    if measured_image_consumer(category, name, span, status):
+                        attempt(lambda identity=identity: store.add_input(identity, inputs[0].id))
+        except Exception as exc:
+            self._log_failure(operation, exc)
 
         if kind == 'all':
-            record('recognition_grid', lambda: grid_result_snapshot(result.result))
-            if result.cell is not None:
-                record('recognition_cells', lambda: cell_result_snapshot(result.cell))
-            for value in result.numeric_results.values():
-                record('recognition_numeric', lambda value=value: numeric_result_snapshot(value))
-        elif kind in ('yolo', 'geometry'):
-            record('recognition_grid', lambda: grid_result_snapshot(result, detections_reused=kind == 'geometry'))
-        elif kind == 'cell':
+            detected = find_operation('detection', 'Detection stage', producer=True)
+            geometry = find_operation('geometry', 'Geometry stage', producer=True)
+            geometry_consumer = find_operation('geometry', 'Geometry stage')
+            cells = find_operation('cell', 'Cell recognition stage', producer=True)
+            cell_consumer = find_operation('cell', 'Cell recognition stage')
+            grid = result.result
+            detection_ref = record('recognition_detection',
+                                   lambda: replace(grid_result_snapshot(grid, include_geometry=False), carried_geometry=False), detected)
+            geometry_ref = None
+            if grid.geometry_provenance is not None and not result.geometry_error:
+                geometry_ref = record('recognition_geometry',
+                                      lambda: grid_result_snapshot(grid, detections_reused=True), geometry)
+            # Run All passes the detected result to geometry and to each numeric
+            # attempt; cell recognition is invoked only with an accepted grid.
+            consume(geometry_consumer, detection_ref, detected)
+            if cell_consumer is not None and grid.cell_target() is not None:
+                consume(cell_consumer, detection_ref, detected)
+                consume(cell_consumer, geometry_ref, geometry)
+            if result.cell is not None and not result.cell.carried_forward:
+                record('recognition_cells', lambda: cell_result_snapshot(result.cell), cells)
+            for index, detection in enumerate(grid.detections):
+                if detection.name in ('timer', 'mine_counter'):
+                    consumer = find_operation('numeric', f'{detection.name} (detection {index + 1})')
+                    consume(consumer, detection_ref, detected)
+            unattributed = []
+            for index, value in result.numeric_results.items():
+                numeric = None
+                try:
+                    value_index = value.detection_index
+                    if (type(index) is int and 0 <= index < len(grid.detections)
+                            and type(value_index) is int and value_index == index):
+                        expected = f'{grid.detections[index].name} (detection {index + 1})'
+                        numeric = find_operation('numeric', expected, producer=True)
+                except Exception as exc:
+                    self._log_failure(operation, exc)
+                if numeric is None:
+                    snapshot = attempt(lambda value=value: numeric_result_snapshot(value))
+                    if snapshot is not None:
+                        unattributed.append(snapshot)
+                else:
+                    record('recognition_numeric', lambda value=value: numeric_result_snapshot(value), numeric)
+            if unattributed:
+                record('recognition_numeric_aggregate', lambda: NumericResultsSnapshot(tuple(unattributed)))
+        elif kind == 'yolo':
+            record('recognition_detection', lambda: replace(grid_result_snapshot(result, include_geometry=False), carried_geometry=False),
+                   find_operation('detection', 'Detection API', producer=True))
+        elif kind == 'geometry':
+            record('recognition_geometry', lambda: grid_result_snapshot(result, detections_reused=True),
+                   find_operation('geometry', 'Geometry API', producer=True))
+        elif kind == 'cell' and not result.carried_forward:
             record('recognition_cells', lambda: cell_result_snapshot(
-                result, incremental=execution.configuration.values['cell']['incremental']))
+                result, incremental=execution.configuration.values['cell']['incremental']),
+                find_operation('cell', 'Cell recognition API', producer=True))
         elif kind == 'numeric':
-            record('recognition_numeric', lambda: numeric_result_snapshot(result))
+            record('recognition_numeric', lambda: numeric_result_snapshot(result),
+                   find_operation('numeric', 'Numeric recognition API', producer=True))
         elif kind == 'dense':
-            record('dense_inspection', lambda: dense_inspection_snapshot(result))
+            record('dense_inspection', lambda: dense_inspection_snapshot(result),
+                   find_operation('dense_inspection', 'Dense diagnostic re-inference', producer=True))
 
     def succeeded(self, operation):
         self._finish(operation, Lifecycle.COMPLETED)

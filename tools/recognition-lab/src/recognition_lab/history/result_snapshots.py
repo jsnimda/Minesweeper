@@ -51,10 +51,10 @@ class GridResultSnapshot:
     detections_reused: bool = False
 
 
-def grid_result_snapshot(result, *, detections_reused=False):
+def grid_result_snapshot(result, *, detections_reused=False, include_geometry=True):
     detections = () if detections_reused else tuple(DetectionSnapshot(d.name, float(d.confidence), tuple(float(v) for v in d.box)) for d in result.detections)
     grids = []
-    for grid in result.grids:
+    for grid in result.grids if include_geometry else ():
         compact = grid.compact_result
         candidate = None if compact is None else compact.candidate_geometry
         grids.append(GeometrySnapshot(
@@ -108,13 +108,21 @@ class NumericResultSnapshot:
     crop_box: tuple[int, ...]
     crop_clipped: bool
     model_id: int
+    detection_name: str | None = None
 
 
 def numeric_result_snapshot(result):
     inference = result.inference
     return NumericResultSnapshot(result.detection_index, inference.text, tuple(inference.original_size),
                                  tuple(inference.input_size), tuple(inference.frame_path),
-                                 tuple(result.crop.box), result.crop.clipped, result.model_id)
+                                 tuple(result.crop.box), result.crop.clipped, result.model_id,
+                                 getattr(getattr(result, 'detection', None), 'name', None))
+
+
+@dataclass(frozen=True, slots=True)
+class NumericResultsSnapshot:
+    """Returned numeric values whose individual producing attempt is unknown."""
+    results: tuple[NumericResultSnapshot, ...]
 
 
 @dataclass(frozen=True, slots=True)
