@@ -280,3 +280,50 @@ def test_summary_refresh_on_result_replacement(monkeypatch):
     grid = next(group.child(i) for i in range(group.childCount()) if group.child(i).text(0) == 'Grid')
     assert grid.child(1).text(1) == '1 cells recognized'
     tree.close(); app.processEvents()
+
+
+def test_logical_group_fonts_survive_refresh_and_replacement(monkeypatch):
+    import numpy as np
+    from PySide6.QtWidgets import QTreeWidgetItemIterator
+
+    app = QApplication.instance() or QApplication([])
+    tree = QTreeWidget(); tree.setColumnCount(2)
+    ds = game(0) + game(200) + [d('timer', (500, 0, 510, 10))]
+    grid_index = next(i for i, item in enumerate(ds) if item.name == 'grid')
+    timer_index = next(i for i, item in enumerate(ds) if item.name == 'timer')
+    compact = SimpleNamespace(final_lattice=object(), candidate_geometry=None, accepted=False)
+    grid = GeometryResult(grid_index, Crop((0, 0, 1, 1), False), compact)
+    state = RecognitionSelection(); state.replace(RecognitionResult(ds, [grid]))
+    state.numeric_results[timer_index] = NumericFailure(ds[timer_index], 'error', '')
+    monkeypatch.setattr(state, '_eligible', lambda identity, value: True)
+    state.publish_cell_result(state.snapshot.geometry_id(0),
+                              SimpleNamespace(board=SimpleNamespace(extraction_valid=np.ones((1, 1), dtype=bool))))
+    controller = ResultTreeController(tree, state, lambda: None, lambda _: None)
+
+    def check_fonts():
+        assert [tree.topLevelItem(i).text(0) for i in range(3)] == ['Game 1', 'Game 2', 'Unassociated detections']
+        kinds = set()
+        iterator = QTreeWidgetItemIterator(tree)
+        while iterator.value() is not None:
+            item = iterator.value()
+            kind = item.data(0, Qt.ItemDataRole.UserRole).kind
+            kinds.add(kind)
+            assert item.font(0).bold() == (kind in ('game', 'unassociated'))
+            assert not item.font(1).bold()
+            iterator += 1
+        return kinds
+
+    controller.refresh()
+    assert {'game', 'unassociated', 'detection', 'geometry', 'lattice', 'validation', 'cell', 'numeric'} <= check_fonts()
+    group = tree.topLevelItem(0)
+    timer = next(group.child(i) for i in range(group.childCount()) if group.child(i).text(0) == 'Timer')
+    timer.setExpanded(True); tree.setCurrentItem(timer.child(0))
+    identity = state.selected
+    state.numeric_results[timer_index] = NumericFailure(ds[timer_index], 'replacement', '')
+    controller.refresh()
+    assert state.selected == identity and tree.currentItem().parent().isExpanded()
+    check_fonts()
+    state.replace(RecognitionResult(ds, [grid]), geometry_update=True)
+    controller.refresh()
+    check_fonts()
+    tree.close(); app.processEvents()

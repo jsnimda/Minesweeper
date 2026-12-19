@@ -1,6 +1,6 @@
 import pytest
 from PySide6.QtCore import QByteArray, QSettings, Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QTabBar, QTabWidget
 
 from recognition_lab.app.main_window import MainWindow
 
@@ -36,6 +36,10 @@ def assert_default_layout(window):
         assert not dock.isFloating() and dock.isVisible()
         assert window.dockWidgetArea(dock) == area
 
+    assert window.tabPosition(Qt.DockWidgetArea.RightDockWidgetArea) == QTabWidget.TabPosition.North
+    bars = [bar for bar in window.findChildren(QTabBar)
+            if bar.parent() is window and bar.isVisible() and [bar.tabText(i) for i in range(bar.count())] == ['Inspector', 'Layers', 'Solver']]
+    assert bars and all(bar.shape() == QTabBar.Shape.RoundedNorth for bar in bars)
     assert set(window.tabifiedDockWidgets(window.inspector_dock)) == {window.layers_dock, window.solver_dock}
     assert not window.inspector_dock.visibleRegion().isEmpty()
 

@@ -90,6 +90,10 @@ class ResultTreeController:
             nonlocal selected_item
             item = QTreeWidgetItem(parent, [data.label, data.summary])
             item.setData(0, Qt.ItemDataRole.UserRole, data.identity)
+            if data.identity.kind in ('game', 'unassociated'):
+                font = item.font(0)
+                font.setBold(True)
+                item.setFont(0, font)
             item.setToolTip(0, data.label)
             item.setToolTip(1, data.summary)
             if data.identity == (self.selection.selected or current_identity):

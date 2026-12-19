@@ -1,6 +1,6 @@
 """Dock layout, temporary focus mode and application-local workspace persistence."""
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QMainWindow
+from PySide6.QtWidgets import QMainWindow, QTabWidget
 
 
 _STATE_VERSION = 2
@@ -22,6 +22,7 @@ class WorkspaceController:
     def initialize_docks(window: QMainWindow, explorer, inspector, layers, solver, diagnostics):
         """Apply the initial sizing before the menus and main toolbar are built."""
         _set_bottom_corners(window)
+        window.setTabPosition(Qt.DockWidgetArea.RightDockWidgetArea, QTabWidget.TabPosition.North)
         window.tabifyDockWidget(inspector, layers)
         window.tabifyDockWidget(inspector, solver)
         inspector.raise_()
