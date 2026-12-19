@@ -335,6 +335,7 @@ def test_mouse_position_is_read_only_diagnostic(app, game, monkeypatch):
 def test_batch_has_one_delayed_capture_recognition_and_analysis(app, game, monkeypatch):
     from recognition_lab.app import gameplay_controller as gameplay
     window = game.window
+    window.visualization_mode.setCurrentText('Manual')
     recognition_calls, analysis_calls, delays = [], [], []
     recognize, analyze = window.pipeline.recognize_cells, gameplay._analyze_request
     def record_recognition(*args, **kwargs):
@@ -454,6 +455,7 @@ def test_capture_delay_is_configurable_without_invalidating_analysis(app, game, 
 def test_manual_refresh_without_solver_result_or_cell_recognition(app, game, monkeypatch):
     from recognition_lab.app import gameplay_controller as gameplay
     window = game.window
+    window.visualization_mode.setCurrentText('Manual')
     window.show()
     app.processEvents()
     window.canvas.set_transform(ViewportTransform(2, 8, -3))

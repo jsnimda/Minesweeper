@@ -490,7 +490,8 @@ class RecognitionSelection:
             matches = [i for i, detection in enumerate(result.detections) if detection is old_detection]
             if len(matches) == 1:
                 self.selected = self.snapshot.detection_id(matches[0])
-        if self.selected is None and fallback_to_first_grid:
+        if (self.selected is None and fallback_to_first_grid
+                and not (geometry_update and old is not None and old_index is None)):
             index = next((i for i, detection in enumerate(result.detections) if detection.name == 'grid'), None)
             if index is not None:
                 self.selected = self.snapshot.detection_id(index)

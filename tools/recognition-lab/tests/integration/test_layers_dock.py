@@ -14,6 +14,7 @@ pytestmark = pytest.mark.usefixtures('isolate_window_project_root')
 
 def test_group_hierarchy_and_independent_controls(app):
     window = MainWindow()
+    window.visualization_mode.setCurrentText('Manual')
     try:
         titles = ['Image', 'Detection', 'Geometry', 'Cell recognition', 'Solver',
                   'Recognition diagnostics', 'Vector appearance', 'Desktop overlay']
@@ -55,6 +56,7 @@ def test_group_hierarchy_and_independent_controls(app):
 
 def test_cell_settings_persist_independently_when_unavailable(app):
     first = MainWindow()
+    first.visualization_mode.setCurrentText('Manual')
     try:
         assert not first.cell_visible.isChecked()
         assert first.cell_overlay.currentText() == 'Predicted states'
@@ -87,6 +89,7 @@ def test_cell_settings_persist_independently_when_unavailable(app):
 
 def test_cell_visibility_changes_rendering_without_resetting_mode_or_opacity(app):
     window = MainWindow()
+    window.visualization_mode.setCurrentText('Manual')
     try:
         window.set_frame(Frame(np.zeros((32, 20, 3), dtype=np.uint8), None, 'test'))
         window.pipeline.yolo, window.pipeline.yolo_id = object(), 1

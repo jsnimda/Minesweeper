@@ -19,6 +19,7 @@ from tests.support.operations import deliver
 @pytest.fixture
 def window(app, isolate_window_project_root):
     window = MainWindow()
+    window.visualization_mode.setCurrentText('Manual')
     try:
         window.model_controls.device.setCurrentText('cpu')
         window.set_frame(Frame(np.array(Image.new('RGB', (32, 20))), None, 'test'))

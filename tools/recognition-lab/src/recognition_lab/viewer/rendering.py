@@ -86,7 +86,7 @@ def numeric_label_position(box, width, height, padding, image_size, occupied):
 
 
 def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=None,
-         numeric_labels=(), image_size=None):
+         numeric_labels=(), image_size=None, scope=None):
     if result is None:
         return
     dim = lambda size: style.dimension(size, magnification)
@@ -118,7 +118,9 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
         foreground = 0xff000000 if (299*r + 587*g + 114*b) >= 150000 else 0xffffffff
         canvas.drawString(text, x + pad, top + pad + font_size, font, skia.Paint(Color=color_with_opacity(foreground), AntiAlias=True))
     if layers.get('detections'):
-        for d in result.detections:
+        for index, d in enumerate(result.detections):
+            if scope is not None and scope.detections is not None and index not in scope.detections:
+                continue
             detection_color = DETECTION_COLORS.get(d.name.lower(), 0xff167d86) if interactive else DETECTION_COLORS.get(d.name.lower(), 0xff36cfff) if d.name.lower() in ('game_region', 'game_content') else 0xff36cfff
             stroke.setColor(color_with_opacity(detection_color))
             if interactive: stroke.setStrokeWidth(logical(2))
@@ -129,6 +131,8 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
         pad = logical(3) if interactive else dim(3)
         height = font_size + 2 * pad
         for index, text in numeric_labels:
+            if scope is not None and scope.detections is not None and index not in scope.detections:
+                continue
             if not 0 <= index < len(result.detections):
                 continue
             detection = result.detections[index]
@@ -140,17 +144,21 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
             canvas.drawRect(skia.Rect.MakeXYWH(x, top, width, height), skia.Paint(Color=color_with_opacity(color)))
             canvas.drawString(display, x + pad, top + pad + font_size, font,
                               skia.Paint(Color=color_with_opacity(0xffffffff), AntiAlias=True))
-    for grid in result.grids:
+    for grid_index, grid in enumerate(result.grids):
+        if scope is not None and scope.grids is not None and grid_index not in scope.grids:
+            continue
         compact = grid.compact_result
         status = compact.status if compact is not None else 'rejected'
         color = COLORS.get(status, 0xffffc34d)
         stroke.setColor(color_with_opacity(color))
-        if layers.get('crops'):
+        if layers.get('crops') and not (scope is not None and scope.diagnostic_boxes):
             canvas.drawRect(skia.Rect.MakeLTRB(*grid.crop.box), stroke)
         if layers.get("tiles") and compact is not None and compact.boundary_search is not None:
             search = compact.boundary_search
             initial = set(search.initial_indices)
             for index, observation in enumerate(search.observations):
+                if scope is not None and (not scope.allow_observations or (scope.observation is not None and scope.observation != index)):
+                    continue
                 is_initial = index in initial
                 if not layers.get('initial_tiles' if is_initial else 'retry_tiles', True):
                     continue
@@ -184,8 +192,18 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
             cx, cy = (xs[:-1]+xs[1:])/2, (ys[:-1]+ys[1:])/2
             points = [skia.Point(float(x), float(y)) for y in cy for x in cx]
             canvas.drawPoints(skia.Canvas.kPoints_PointMode, points, paint)
+        if scope is not None and not (layers.get('boundaries') or layers.get('centers')):
+            continue
         board_label = (' accepted board' if compact.accepted else ' candidate extent') if interactive else ''
         label(f'{len(ys)-1}×{len(xs)-1}{board_label} board: {status}', float(xs[0]), float(ys[0])-dim(4), color)
+    if scope is not None:
+        stroke.setColor(color_with_opacity(0xff72aaff))
+        if layers.get('crops'):
+            for box in scope.diagnostic_boxes:
+                canvas.drawRect(skia.Rect.MakeLTRB(*box), stroke)
+        if layers.get('tiles') and layers.get('initial_tiles'):
+            for box in scope.plan_boxes or ():
+                canvas.drawRect(skia.Rect.MakeLTRB(*box), stroke)
 
 
 def draw_selection(canvas, bounds, magnification, dpr, opacity):

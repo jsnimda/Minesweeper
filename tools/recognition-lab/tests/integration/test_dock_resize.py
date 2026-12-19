@@ -17,6 +17,7 @@ def resize_dock(app, window, dock, width):
 @pytest.mark.parametrize('selected_width', [220, 720])
 def test_solver_dock_resizes_through_analysis(app, game, monkeypatch, selected_width):
     window = game.window
+    window.visualization_mode.setCurrentText('Manual')
     window.show()
     window.solver_dock.raise_()
     app.processEvents()

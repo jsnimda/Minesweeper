@@ -21,12 +21,16 @@ def _expand_parents(item):
 
 class ResultTreeController:
     def __init__(self, tree: QTreeWidget, selection: RecognitionSelection,
-                 selection_changed: Callable[[], None], navigate: Callable[[ResultId], None]):
+                 selection_changed: Callable[[], None], navigate: Callable[[ResultId], None],
+                 preserve_overview: Callable[[], bool] = lambda: False):
         self.tree = tree
         self.selection = selection
         self.selection_changed = selection_changed
         self.navigate = navigate
+        self.preserve_overview = preserve_overview
+        self._snapshot = None
         self._derived_signature = None
+        self._detection_identity = None
         tree.currentItemChanged.connect(self._current_changed)
         tree.itemDoubleClicked.connect(self._double_clicked)
 
@@ -53,12 +57,28 @@ class ResultTreeController:
 
     def rebuild(self):
         self._derived_signature = self._signature()
+        previous_snapshot = self._snapshot
+        self._snapshot = self.selection.snapshot
+        previous_detection_identity = self._detection_identity
+        self._detection_identity = self.selection.detection_identity
         selected_item = None
         if (self.selection.selected is not None and
                 (self.selection.snapshot is None or self.selection.snapshot.node(self.selection.selected) is None)):
             self.selection.select(None)
         current = self.tree.currentItem()
         current_identity = _identity(current)
+        snapshot = self.selection.snapshot
+        if (current_identity is None and previous_snapshot is not None
+                and snapshot is not previous_snapshot and self.preserve_overview()
+                and self.selection.selected is not None and self.selection.selected.kind == 'detection'):
+            self.selection.select(None)
+        if (current_identity is not None and current_identity.kind in ('game', 'unassociated')
+                and snapshot is not None and snapshot.result.detections
+                and previous_detection_identity is not None
+                and previous_detection_identity is self.selection.detection_identity):
+            token = snapshot.detection_id(0).snapshot
+            current_identity = ResultId(token, current_identity.kind, current_identity.index)
+            self.selection.select(None)
         expanded = {}
         iterator = QTreeWidgetItemIterator(self.tree)
         while iterator.value() is not None:

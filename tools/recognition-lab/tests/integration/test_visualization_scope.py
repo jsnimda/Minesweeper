@@ -1,0 +1,225 @@
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QTreeWidgetItemIterator
+
+from recognition_lab.app.main_window import MainWindow
+from recognition_lab.capture.frame import Frame
+from recognition_lab.inspection.explorer import explorer_items
+from recognition_lab.recognition.results import Crop, Detection, GeometryResult, NumericFailure, RecognitionResult
+from recognition_lab.recognition.state import RecognitionSelection, ResultId
+from recognition_lab.viewer.rendering import draw
+from recognition_lab.viewer.visualization_scope import resolve_visualization
+from tests.support.observations import example, nodes
+
+
+pytestmark = pytest.mark.usefixtures('isolate_window_project_root')
+
+
+def fixture():
+    ds = [Detection('timer', .9, (180, 5, 195, 15)), Detection('grid', .9, (5, 30, 95, 90)),
+          Detection('game_region', .9, (100, 0, 200, 100)), Detection('game_region', .9, (0, 0, 100, 100)),
+          Detection('grid', .9, (105, 30, 195, 90)), Detection('mine_counter', .9, (5, 5, 20, 15)),
+          Detection('timer', .9, (250, 5, 260, 15))]
+    grids = [GeometryResult(1, Crop((5, 30, 95, 90), False), None),
+             GeometryResult(4, Crop((105, 30, 195, 90), False), None)]
+    return RecognitionResult(ds, grids)
+
+
+def find_item(tree, identity):
+    iterator = QTreeWidgetItemIterator(tree)
+    while iterator.value() is not None:
+        item = iterator.value()
+        if item.data(0, Qt.ItemDataRole.UserRole) == identity:
+            return item
+        iterator += 1
+    raise AssertionError(identity)
+
+
+def test_selection_mapping_and_scopes():
+    state = RecognitionSelection(); state.replace(fixture())
+    snapshot = state.snapshot
+    groups = explorer_items(snapshot)
+    assert [item.label for item in groups] == ['Game 1', 'Game 2', 'Unassociated detections']
+    assert resolve_visualization(snapshot, None).visible == {'detections', 'numeric'}
+    one, two, loose = (resolve_visualization(snapshot, item.identity) for item in groups)
+    assert one.scope.detections == {1, 3, 5} and one.scope.grids == {0}
+    assert two.scope.detections == {0, 2, 4} and two.scope.grids == {1}
+    assert loose.scope.detections == {6} and loose.visible == {'detections'}
+    assert resolve_visualization(snapshot, snapshot.detection_id(0)).visible == {'detections', 'numeric'}
+    assert resolve_visualization(snapshot, snapshot.detection_id(1)).visible == {'detections'}
+    assert resolve_visualization(snapshot, snapshot.geometry_id(0)).visible == {'boundaries', 'centers'}
+    assert resolve_visualization(snapshot, snapshot.geometry_id(1)).scope.grids == {1}
+    state.numeric_results[0] = NumericFailure(snapshot.result.detections[0], 'bad', '')
+    numeric = ResultId(snapshot.detection_id(0).snapshot, 'numeric', 0)
+    assert resolve_visualization(snapshot, numeric).scope.detections == {0}
+    assert resolve_visualization(snapshot, numeric).visible == {'detections', 'numeric'}
+    state._cells[snapshot.geometry_id(1)] = 'fake'
+    state._eligible = lambda identity, value: value == 'fake'
+    cell = ResultId(snapshot.detection_id(0).snapshot, 'cell', 1)
+    cell_view = resolve_visualization(snapshot, cell)
+    assert cell_view.scope.grids == {1} and cell_view.visible == {'cell', 'boundaries'}
+    stale = ResultId(object(), 'game', groups[0].identity.index)
+    assert resolve_visualization(snapshot, stale).scope.detections is None
+
+
+def test_diagnostic_scopes_and_individual_observations():
+    result, trials, boundary = example()
+    state = RecognitionSelection(); state.replace(result)
+    snapshot = state.snapshot; groups = nodes(snapshot)
+    preliminary = resolve_visualization(snapshot, groups['preliminary'].id)
+    assert preliminary.visible == {'detections', 'crops'} and preliminary.scope.diagnostic_boxes == (result.grids[0].compact_result.search.domain,)
+    trial = resolve_visualization(snapshot, groups['preliminary'].children[0].id)
+    assert trial.visible == {'crops'} and len(trial.scope.diagnostic_boxes) == 1
+    plan = resolve_visualization(snapshot, groups['plan'].id)
+    assert plan.visible == {'detections', 'tiles', 'initial_tiles'} and len(plan.scope.plan_boxes) == 1
+    obs = resolve_visualization(snapshot, groups['observations'].children[1].id)
+    assert obs.scope.observation == 1 and obs.scope.grids == {0}
+    validation = resolve_visualization(snapshot, groups['validation'].id)
+    assert validation.visible == {'boundaries', 'centers'}
+
+
+class Canvas:
+    def __init__(self): self.rectangles, self.labels = [], []
+    def drawRect(self, rect, paint): self.rectangles.append((rect.left(), rect.top(), rect.right(), rect.bottom()))
+    def drawString(self, text, *args): self.labels.append(text)
+    def drawLine(self, *args): pass
+    def drawPoints(self, *args): pass
+
+
+def test_render_filters_original_detection_and_numeric_indices():
+    result = fixture(); state = RecognitionSelection(); state.replace(result)
+    group = explorer_items(state.snapshot)[0]
+    view = resolve_visualization(state.snapshot, group.identity)
+    canvas = Canvas()
+    draw(canvas, result, {'detections': True, 'numeric': True}, numeric_labels=((0, 'right'), (5, 'left'), (6, 'outside')),
+         image_size=(300, 100), scope=view.scope)
+    assert any('game_region' in label for label in canvas.labels)
+    assert 'left' in canvas.labels and 'right' not in canvas.labels and 'outside' not in canvas.labels
+    assert (0, 0, 100, 100) in canvas.rectangles and (100, 0, 200, 100) not in canvas.rectangles
+    canvas = Canvas()
+    draw(canvas, result, {'detections': True, 'numeric': True}, numeric_labels=((0, 'right'), (5, 'left')),
+         image_size=(300, 100))
+    assert 'left' in canvas.labels and 'right' in canvas.labels
+
+
+def test_observation_renderer_excludes_other_tiles():
+    from recognition_lab.inspection.observation_view import canvas_bounds
+    result, _, boundary = example(); state = RecognitionSelection(); state.replace(result)
+    identity = nodes(state.snapshot)['observations'].children[1].id
+    view = resolve_visualization(state.snapshot, identity)
+    canvas = Canvas()
+    draw(canvas, result, {key: True for key in view.visible}, scope=view.scope)
+    assert canvas_bounds(boundary.observations[1].prepared) in canvas.rectangles
+    assert canvas_bounds(boundary.observations[0].prepared) not in canvas.rectangles
+    assert canvas_bounds(boundary.observations[2].prepared) not in canvas.rectangles
+
+
+def test_mode_preferences_context_and_refresh(app):
+    window = MainWindow()
+    try:
+        assert window.visualization_mode.currentText() == 'Follow selection'
+        window.set_frame(Frame(np.zeros((100, 300, 3), dtype=np.uint8), None, 'test'))
+        window.recognition_controller.accept_result(fixture())
+        tree = window.result_tree; snapshot = window.session.selection.snapshot
+        groups = explorer_items(snapshot)
+        first, second = (find_item(tree, groups[i].identity) for i in range(2))
+        tree.setCurrentItem(first)
+        assert window.visualization_state.scope.detections == {1, 3, 5}
+        assert window.layers()['detections'] and window.layers()['numeric'] and not window.layers()['boundaries']
+        window.layer_widgets['boundaries'].setChecked(True)
+        window.stroke_width.setValue(2)
+        first.setExpanded(False); first.setExpanded(True)
+        window.redraw(); window.result_tree_controller.rebuild(); window.redraw()
+        assert window.layers()['boundaries'] and window.visualization_state.scope.detections == {1, 3, 5}
+        second = find_item(tree, groups[1].identity); tree.setCurrentItem(second)
+        assert not window.layers()['boundaries'] and window.visualization_state.scope.detections == {0, 2, 4}
+        window.visualization_mode.setCurrentText('Manual')
+        assert window.visualization_state.scope.detections is None
+        window.layer_widgets['centers'].setChecked(False)
+        first = find_item(tree, groups[0].identity); tree.setCurrentItem(first)
+        assert not window.layers()['centers'] and window.visualization_state.scope.detections is None
+        window.visualization_mode.setCurrentText('Follow selection')
+        assert window.visualization_state.scope.detections == {1, 3, 5}
+        window.layer_widgets['centers'].setChecked(True)
+        window.visualization_mode.setCurrentText('Manual')
+        assert not window.layers()['centers']
+        assert window.stroke_width.value() == 2
+        window.app_settings.sync()
+    finally:
+        window.close(); app.processEvents()
+    restored = MainWindow()
+    try:
+        assert restored.visualization_mode.currentText() == 'Manual'
+        assert not restored.layer_widgets['centers'].isChecked()
+    finally:
+        restored.close(); app.processEvents()
+
+
+def test_snapshot_lifecycle_and_scoped_temporary_adjustments(app):
+    window = MainWindow()
+    try:
+        frame = Frame(np.zeros((100, 300, 3), dtype=np.uint8), None, 'test')
+        window.set_frame(frame)
+        result = fixture()
+        window.recognition_controller.accept_result(result)
+        state = window.session.selection; tree = window.result_tree
+        identity = state.snapshot.detection_id(1)
+        tree.setCurrentItem(find_item(tree, identity))
+        window.layer_widgets['centers'].setChecked(True)
+        transform = window.canvas.transform
+        replacement = RecognitionResult(result.detections, result.grids,
+                                        detection_provenance=result.detection_provenance)
+        state.replace(replacement, geometry_update=True)
+        window.refresh_snapshot()
+        assert state.detection() is result.detections[1]
+        assert window.layer_widgets['centers'].isChecked()
+        assert window.visualization_state.scope.detections == {1}
+        assert window.canvas.transform == transform
+        group = explorer_items(state.snapshot)[0]
+        tree.setCurrentItem(find_item(tree, group.identity))
+        assert not window.layer_widgets['centers'].isChecked()
+        old_identity = group.identity
+        window.set_frame(Frame(np.zeros((100, 300, 3), dtype=np.uint8), None, 'new'))
+        assert window.result_tree_controller.current_identity() is None
+        assert window.visualization_state.scope.detections is None
+        assert window.layers()['detections'] and window.layers()['numeric']
+        window.recognition_controller.accept_result(fixture())
+        assert old_identity.snapshot is not window.session.selection.snapshot.detection_id(0).snapshot
+    finally:
+        window.close(); app.processEvents()
+
+
+def test_derived_invalidation_returns_to_overview_and_preserves_desktop(app):
+    window = MainWindow()
+    try:
+        window.set_frame(Frame(np.zeros((100, 300, 3), dtype=np.uint8), None, 'test'))
+        window.recognition_controller.accept_result(fixture())
+        state = window.session.selection; snapshot = state.snapshot
+        index = 0
+        state.numeric_results[index] = NumericFailure(snapshot.result.detections[index], 'error', '')
+        window.refresh_derived_results()
+        identity = ResultId(snapshot.detection_id(index).snapshot, 'numeric', index)
+        window.result_tree.setCurrentItem(find_item(window.result_tree, identity))
+        assert window.visualization_state.scope.detections == {index}
+        window.overlay_layer_widgets['numeric'].setChecked(False)
+        window.opacity.setValue(.4)
+        state.clear_numeric()
+        window.refresh_derived_results()
+        assert window.result_tree_controller.current_identity() is None
+        assert window.visualization_state.scope.detections is None
+        assert not window.overlay_layer_widgets['numeric'].isChecked() and window.opacity.value() == .4
+    finally:
+        window.close(); app.processEvents()
+
+
+def test_scopes_exclude_invalid_geometry_ownership():
+    result = fixture()
+    result.grids.append(GeometryResult(0, Crop((0, 0, 1, 1), False), None))
+    state = RecognitionSelection(); state.replace(result)
+    scope = resolve_visualization(state.snapshot, state.snapshot.detection_id(0)).scope
+    assert scope.detections == {0} and scope.grids == set()
+    right = resolve_visualization(state.snapshot, explorer_items(state.snapshot)[1].identity)
+    assert right.scope.grids == {1}

@@ -2,7 +2,7 @@ import sys
 from pathlib import Path
 from PIL import Image
 import numpy as np
-from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QTimer, Slot
+from PySide6.QtCore import QEvent, QSettings, QSignalBlocker, QSize, Qt, QTimer, Slot
 from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QDockWidget, QFileDialog, QFormLayout,
@@ -51,6 +51,7 @@ from ..viewer.rendering import (RecognitionStyle, current_numeric_labels, draw,
                                 draw_boundary_diagnostics, draw_selection)
 from ..viewer.selection import hit_detection, image_point, selection_region
 from ..viewer.viewport import WHEEL_STEP_FACTOR
+from ..viewer.visualization_scope import VisualizationState
 from ..viewer.solver_visualization import (draw_solver_overlay, solver_overlay_description,
                                             visible_solver_result)
 from ..viewer.zoom_selector import ZoomSelector
@@ -278,7 +279,10 @@ class MainWindow(QMainWindow):
         self.result_tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.result_tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.result_tree_controller = ResultTreeController(
-            self.result_tree, self.session.selection, self.refresh_selection, self.navigate_result)
+            self.result_tree, self.session.selection, self.refresh_selection, self.navigate_result,
+            preserve_overview=lambda: (hasattr(self, 'visualization_state')
+                and self.visualization_state.mode == 'Follow selection'
+                and self.visualization_state.context == ('overview', self.session.generation)))
         self.results_empty = QLabel('No recognition results available.'); self.results_empty.setWordWrap(True)
         explorer_layout.addWidget(images_heading)
         explorer_layout.addWidget(self.images_empty)
@@ -381,7 +385,6 @@ class MainWindow(QMainWindow):
         cell_form.addRow('Opacity', self.cell_opacity)
         self.cell_legend = QLabel('Cell visualization off'); self.cell_legend.setWordWrap(True)
         cell_form.addRow('Legend', self.cell_legend)
-        self.cell_visible.toggled.connect(lambda value: self.app_settings.setValue('layers/cell_visible', value))
         self.cell_overlay.currentTextChanged.connect(lambda value: self.app_settings.setValue('layers/cell_mode', value))
         self.cell_opacity.valueChanged.connect(lambda value: self.app_settings.setValue('layers/cell_opacity', value))
         self.cell_visible.toggled.connect(self.redraw)
@@ -431,7 +434,24 @@ class MainWindow(QMainWindow):
         overlay_form.addRow('Overlay opacity', self.opacity)
         scroll = self.scroll_panel(panel)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.layers_dock = self.make_dock('Layers', scroll, Qt.DockWidgetArea.RightDockWidgetArea)
+        outer = QWidget()
+        outer_layout = QVBoxLayout(outer)
+        mode_row = QFormLayout()
+        mode_row.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.visualization_mode = WheelSafeComboBox()
+        self.visualization_mode.addItems(['Follow selection', 'Manual'])
+        saved_mode = self.app_settings.value('layers/visualization_mode', 'Follow selection', type=str)
+        self.visualization_mode.setCurrentText(saved_mode if saved_mode in ('Follow selection', 'Manual') else 'Follow selection')
+        mode_row.addRow('Visualization mode', self.visualization_mode)
+        outer_layout.addLayout(mode_row)
+        outer_layout.addWidget(scroll, 1)
+        self.layers_dock = self.make_dock('Layers', outer, Qt.DockWidgetArea.RightDockWidgetArea)
+        widgets = {**self.layer_widgets, 'cell': self.cell_visible, 'solver': self.solver_overlay}
+        self.visualization_state = VisualizationState(self.app_settings, widgets)
+        self.visualization_state.switch(self.visualization_mode.currentText(), self.session.selection.snapshot,
+                                        self.result_tree_controller.current_identity(), self.session.selection.detection_identity,
+                                        self.session.generation)
+        self.visualization_mode.currentTextChanged.connect(self.visualization_mode_changed)
 
     def _build_configuration_dialog(self):
         self.configuration_dialog = ConfigurationDialog(self, self.actions, self.open_solver_settings)
@@ -911,6 +931,13 @@ class MainWindow(QMainWindow):
         labels = current_numeric_labels(self.session.selection, frame.image, self.pipeline)
         return OverlayState(frame.mapping, self.session.result, layers, labels, frame.size, self.opacity.value())
 
+    def visualization_mode_changed(self, mode):
+        self.app_settings.setValue('layers/visualization_mode', mode)
+        self.visualization_state.switch(mode, self.session.selection.snapshot,
+                                        self.result_tree_controller.current_identity(), self.session.selection.detection_identity,
+                                        self.session.generation)
+        self.redraw()
+
     def stroke_mode_changed(self, *args):
         screen = self.stroke_mode.currentData() == 'screen'
         self.stroke_width.setSuffix(' physical px' if screen else ' source px')
@@ -925,6 +952,12 @@ class MainWindow(QMainWindow):
             return
         selection = self.session.selection
         result = self.session.result
+        self.visualization_state.sync(selection.snapshot, self.result_tree_controller.current_identity(),
+                                      selection.detection_identity, self.session.generation)
+        scope = self.visualization_state.scope
+        if self.actions['grid'].isChecked() != self.layer_widgets['boundaries'].isChecked():
+            with QSignalBlocker(self.actions['grid']):
+                self.actions['grid'].setChecked(self.layer_widgets['boundaries'].isChecked())
         layers = self.layers()
         bounds = selection_region(selection.snapshot, selection.selected, layers)
         style = RecognitionStyle(self.stroke_mode.currentData(), self.stroke_width.value(), self.vector_opacity.value() / 100)
@@ -934,8 +967,10 @@ class MainWindow(QMainWindow):
         refresh_cells = selection.refresh_cells
         self.refresh_selection_label.setText(f'{len(refresh_cells):,} selected')
         cell_mode = self.cell_overlay.currentText()
-        cell_results = selection.cell_results() if self.viewer_content.kind == 'source' else ()
-        cell_available = overlay_available(self.content_mode.currentText(), cell_results)
+        all_cell_results = selection.cell_results() if self.viewer_content.kind == 'source' else ()
+        cell_results = tuple((identity, value) for identity, value in all_cell_results
+                             if scope.grids is None or identity.index in scope.grids)
+        cell_available = overlay_available(self.content_mode.currentText(), all_cell_results)
         self.cell_visible.setEnabled(cell_available)
         self.cell_overlay.setEnabled(cell_available)
         self.cell_opacity.setEnabled(cell_available and self.cell_visible.isChecked())
@@ -945,6 +980,11 @@ class MainWindow(QMainWindow):
         cell_opacity = self.cell_opacity.value() / 100
         solver_mode = self.content_mode.currentText()
         solver_result = visible_solver_result(self.solver_controller, self.solver_overlay.isChecked(), solver_mode)
+        if solver_result is not None and scope.grids is not None:
+            solver_grid = solver_result.request.recognition.grid
+            if not any(selection.snapshot.result.grids[i] is solver_grid for i in scope.grids):
+                solver_result = None
+        solver_enabled = solver_result is not None
         carried_geometry = bool(selection.snapshot and selection.snapshot.result.carried_geometry)
         solver_note = solver_overlay_description(solver_result, carried_geometry=carried_geometry)
         self.solver_overlay_legend.setText(solver_note)
@@ -961,9 +1001,10 @@ class MainWindow(QMainWindow):
                     viewport = (*tr.to_image(0, 0), *tr.to_image(self.canvas.width(), self.canvas.height()))
                     for _, recognition in cell_results:
                         draw_cells(canvas, recognition.board, cell_mode, cell_opacity, magnification, viewport)
-                draw(canvas, result, layers, style, magnification, dpr, numeric_labels, image_size)
+                draw(canvas, result, layers, style, magnification, dpr, numeric_labels, image_size,
+                     scope if self.visualization_state.mode == 'Follow selection' else None)
                 draw_boundary_diagnostics(canvas, boundary_overlay, style, magnification, dpr)
-                draw_solver_overlay(canvas, self.solver_controller, self.solver_overlay.isChecked(), 'Source image',
+                draw_solver_overlay(canvas, self.solver_controller, solver_enabled, 'Source image',
                                        labels=self.solver_probability_labels.isChecked(), magnification=magnification, dpr=dpr)
                 draw_selection(canvas, bounds, magnification, dpr, style.opacity)
                 draw_refresh_cells(canvas, cell_result.board if cell_result else None, refresh_cells,
@@ -972,7 +1013,7 @@ class MainWindow(QMainWindow):
             self.canvas.set_visualization(visualize)
         elif self.viewer_content.kind == 'board':
             def visualize(canvas, magnification, dpr):
-                draw_solver_overlay(canvas, self.solver_controller, self.solver_overlay.isChecked(), 'Recognized board',
+                draw_solver_overlay(canvas, self.solver_controller, solver_enabled, 'Recognized board',
                                        labels=self.solver_probability_labels.isChecked(), magnification=magnification, dpr=dpr)
                 draw_refresh_cells(canvas, cell_result.board if cell_result else None, refresh_cells,
                                    'Recognized board', magnification, dpr)
