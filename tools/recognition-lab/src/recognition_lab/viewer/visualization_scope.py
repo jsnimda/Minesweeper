@@ -110,6 +110,7 @@ class VisualizationState:
         self.settings = settings
         self.widgets = widgets
         self.manual = {}
+        self.follow_inspection = settings.value('layers/follow/inspection', True, type=bool)
         for key, widget in widgets.items():
             setting = 'layers/cell_visible' if key == 'cell' else 'layers/manual/' + key
             self.manual[key] = settings.value(setting, widget.isChecked(), type=bool)
@@ -129,6 +130,10 @@ class VisualizationState:
             self.manual[key] = value
             setting = 'layers/cell_visible' if key == 'cell' else 'layers/manual/' + key
             self.settings.setValue(setting, value)
+        elif key == 'inspection':
+            self.follow_inspection = value
+            self.settings.setValue('layers/follow/inspection', value)
+            self.overrides.pop(key, None)
         elif value == (key in self.defaults):
             self.overrides.pop(key, None)
         else:
@@ -178,4 +183,8 @@ class VisualizationState:
         self.defaults = defaults.visible
         self.scope = defaults.scope
         self._resolved = resolution_key
-        self._set_visible({key: self.overrides.get(key, key in self.defaults) for key in self.widgets})
+        self._set_visible({
+            key: (self.follow_inspection if key == 'inspection'
+                  else self.overrides.get(key, key in self.defaults))
+            for key in self.widgets
+        })

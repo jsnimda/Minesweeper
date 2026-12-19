@@ -199,6 +199,40 @@ def test_mode_preferences_context_and_refresh(app):
         restored.close(); app.processEvents()
 
 
+def test_follow_inspection_preference_is_independent_and_persistent(app):
+    window = MainWindow()
+    try:
+        assert window.layer_widgets['inspection'].isChecked()
+        window.set_frame(Frame(np.zeros((100, 300, 3), dtype=np.uint8), None, 'first'))
+        window.recognition_controller.accept_result(fixture())
+        tree = window.result_tree
+        groups = explorer_items(window.session.selection.snapshot)
+        tree.setCurrentItem(find_item(tree, groups[0].identity))
+        window.layer_widgets['inspection'].setChecked(False)
+        tree.setCurrentItem(find_item(tree, groups[1].identity))
+        assert not window.layer_widgets['inspection'].isChecked()
+        tree.setCurrentItem(None)
+        assert not window.layer_widgets['inspection'].isChecked()
+        window.set_frame(Frame(np.zeros((100, 300, 3), dtype=np.uint8), None, 'second'))
+        assert not window.layer_widgets['inspection'].isChecked()
+        window.visualization_mode.setCurrentText('Manual')
+        assert not window.layer_widgets['inspection'].isChecked()
+        window.layer_widgets['inspection'].setChecked(True)
+        window.visualization_mode.setCurrentText('Follow selection')
+        assert not window.layer_widgets['inspection'].isChecked()
+        window.app_settings.sync()
+    finally:
+        window.close(); app.processEvents()
+
+    restored = MainWindow()
+    try:
+        assert restored.layer_widgets['inspection'].isChecked() is False
+        assert restored.visualization_state.manual['inspection'] is True
+        assert restored.visualization_state.follow_inspection is False
+    finally:
+        restored.close(); app.processEvents()
+
+
 def test_snapshot_lifecycle_and_scoped_temporary_adjustments(app):
     window = MainWindow()
     try:
