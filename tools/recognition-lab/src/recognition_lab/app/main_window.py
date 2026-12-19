@@ -382,11 +382,23 @@ class MainWindow(QMainWindow):
         tabs = self.inspector_pages
         current = tabs.currentWidget()
         widgets = {self._inspector_widgets[mode] for mode in available}
+        same_recognition_object = (
+            isinstance(key, tuple) and isinstance(self._inspector_context, tuple)
+            and key[:-1] == self._inspector_context[:-1]
+        )
         target = self._inspector_widgets[preferred]
         if restore in widgets:
             target = restore
         elif key == self._inspector_context and current in widgets:
             target = current
+        elif (restore is None and key != self._inspector_context
+              and (history is None or not history.active)
+              and self.explorer_tabs.currentWidget() is self.recognition_explorer
+              and selection.selected is not None
+              and not same_recognition_object):
+            remembered = self._inspector_widgets.get(self._recognition_inspector_preference)
+            if remembered in widgets:
+                target = remembered
         self._inspector_context = key
         for widget in widgets:
             tabs.setTabVisible(tabs.indexOf(widget), True)
@@ -407,6 +419,7 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(4, 4, 4, 4)
         self.inspector_pages = QTabWidget()
         self.inspector_pages.setUsesScrollButtons(True)
+        self._recognition_inspector_preference = None
         layout.addWidget(self.inspector_pages, 1)
 
         self._inspector_widgets = {}
@@ -421,7 +434,18 @@ class MainWindow(QMainWindow):
         ):
             self.inspector_pages.addTab(self._inspector_widgets[mode], label)
         self._inspector_context = None
+        self.inspector_pages.tabBarClicked.connect(self._remember_recognition_inspector_tab)
         return panel
+
+    def _remember_recognition_inspector_tab(self, index):
+        if (index < 0 or self.explorer_tabs.currentWidget() is not self.recognition_explorer
+                or (self.history_viewer is not None and self.history_viewer.active)):
+            return
+        self._recognition_inspector_preference = next(
+            (mode for mode, widget in self._inspector_widgets.items()
+             if self.inspector_pages.widget(index) is widget),
+            self._recognition_inspector_preference,
+        )
 
     def _build_layers_panel(self):
         panel = QWidget()

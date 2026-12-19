@@ -3,6 +3,7 @@ from concurrent.futures import CancelledError
 from dataclasses import replace
 from types import SimpleNamespace
 
+import numpy as np
 from PIL import Image
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
@@ -10,11 +11,12 @@ from PySide6.QtTest import QTest
 from recognition_lab.app import main_window as ui
 from recognition_lab.diagnostics.live_performance import OperationReference
 from recognition_lab.execution import Lifecycle
+from recognition_lab.capture.frame import Frame
 from recognition_lab.recognition.pipeline import CellGridError
 from recognition_lab.recognition.trace import trace_scope, traced_job
 from recognition_lab.recognition.state import ResultId
 from recognition_lab.viewer.viewport import ViewportTransform
-from tests.integration.test_capture_continuation import window
+from tests.integration.test_capture_continuation import initialized, window
 from tests.integration.test_recognition_history import prepare
 from tests.app.test_wheel_safe import wheel
 from tests.support.cells import board, grids_result, recognition
@@ -30,6 +32,85 @@ def roots(window):
 def performance_visible(window):
     tabs = window.inspector_pages
     return tabs.isTabVisible(tabs.indexOf(window.performance_panel.inspector))
+
+
+def test_recognition_inspector_tab_preference_survives_selection_and_temporary_fallback(app, window, monkeypatch):
+    initialized(window)
+    tabs, state = window.inspector_pages, window.session.selection
+    performance = window.performance_panel.inspector
+    properties = window._inspector_widgets['properties']
+    image = window.inspector_controller.image_inspector
+    # Reuse the existing traced run fixture to publish associations for both grids.
+    traced_fixture(window, monkeypatch)
+    run(app, window, 'all')
+    state = window.session.selection
+    first = state.snapshot.geometry_id(0)
+    second = state.snapshot.geometry_id(1)
+    state.select(first)
+    window.refresh_selection()
+    assert performance_visible(window)
+    window.show()
+    window.inspection_tabs.setCurrentWidget(window.inspector_panel)
+    app.processEvents()
+
+    bar = tabs.tabBar()
+    QTest.mouseClick(bar, Qt.MouseButton.LeftButton,
+                     pos=bar.tabRect(tabs.indexOf(performance)).center())
+    assert tabs.currentWidget() is performance
+    state.select(second)
+    window.refresh_selection()
+    assert tabs.currentWidget() is performance
+
+    # Image remains available without a selected result, so the preference falls back.
+    state.select(None)
+    window.refresh_selection()
+    assert tabs.currentWidget() is image
+    state.select(first)
+    window.refresh_selection()
+    assert tabs.currentWidget() is performance
+
+    # A manual choice replaces the preference for subsequent selections.
+    QTest.mouseClick(bar, Qt.MouseButton.LeftButton,
+                     pos=bar.tabRect(tabs.indexOf(properties)).center())
+    state.select(second)
+    window.refresh_selection()
+    assert tabs.currentWidget() is properties
+
+    # Explicit inspection navigation and the Performance Explorer do not change it.
+    window.select_inspector_page('performance')
+    window.select_inspector_page('image')
+    assert tabs.currentWidget() is image
+    window.select_inspector_page('properties')
+    state.select(first)
+    window.refresh_selection()
+    assert tabs.currentWidget() is properties
+    window.explorer_tabs.setCurrentWidget(window.performance_panel.explorer)
+    window.explorer_tabs.setCurrentWidget(window.recognition_explorer)
+    state.select(second)
+    window.refresh_selection()
+    assert tabs.currentWidget() is properties
+    window.explorer_tabs.setCurrentWidget(window.performance_panel.explorer)
+    window.explorer_tabs.setCurrentWidget(window.recognition_explorer)
+    state.select(first)
+    window.refresh_selection()
+    assert tabs.currentWidget() is properties
+    window.history_inspector.navigate.emit('history-test-record')
+    assert tabs.currentWidget() is properties
+
+    # Remember Performance, then replace the image and prove that preference returns.
+    QTest.mouseClick(bar, Qt.MouseButton.LeftButton,
+                     pos=bar.tabRect(tabs.indexOf(performance)).center())
+    assert tabs.currentWidget() is performance
+    window.set_frame(Frame(np.array(Image.new('RGB', (32, 20), 'white')), None, 'replacement'))
+    assert tabs.currentWidget() is image
+    result = grids_result(board(), board(offset=12))
+    window.recognition_controller.accept_result(result)
+    run(app, window, 'all')
+    state = window.session.selection
+    state.select(state.snapshot.geometry_id(0))
+    window.refresh_selection()
+    assert performance_visible(window)
+    assert tabs.currentWidget() is performance
 
 
 def measurement(window, name):
