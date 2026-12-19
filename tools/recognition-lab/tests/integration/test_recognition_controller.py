@@ -325,12 +325,12 @@ def test_numeric_worker_failure_delivery_and_cleanup(monkeypatch, change):
         window.pipeline.recognize_numeric = fail
         window.recognition_controller.accept_result(fixture.session.result)
         tree = window.result_tree
-        tree.setCurrentItem(tree.topLevelItem(0))
+        tree.setCurrentItem(tree.topLevelItem(1).child(1))
         window.actions['numeric'].trigger()
         assert window.operations.active
         if change == 'away_back':
-            tree.setCurrentItem(tree.topLevelItem(1))
-            tree.setCurrentItem(tree.topLevelItem(0))
+            tree.setCurrentItem(tree.topLevelItem(1).child(0))
+            tree.setCurrentItem(tree.topLevelItem(1).child(1))
         elif change == 'frame':
             window.set_frame(fixture.session.frame)
         deliver(app, window.operations)

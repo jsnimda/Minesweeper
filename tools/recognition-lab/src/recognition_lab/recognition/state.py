@@ -28,8 +28,9 @@ class ResultNode:
 
 class ResultSnapshot:
     """A read-only index over one result; prediction objects are not copied."""
-    def __init__(self, result: RecognitionResult):
+    def __init__(self, result: RecognitionResult, selection=None):
         self.result = result
+        self._selection = selection
         self._token = object()
         self._nodes = {}
         self._data = {}
@@ -76,11 +77,38 @@ class ResultSnapshot:
             self._detection_indices[identity] = detection_index
         return node
 
+    def _derived(self, identity):
+        """Resolve optional results from their owner, without a separate store."""
+        selection = self._selection
+        if (selection is None or selection.snapshot is not self
+                or not isinstance(identity, ResultId) or identity.snapshot is not self._token
+                or identity.subindex is not None):
+            return None
+        if identity.kind == 'numeric':
+            index = identity.index
+            if not isinstance(index, int) or not 0 <= index < len(self.result.detections):
+                return None
+            value = selection.numeric_results.get(index)
+            detection = self.result.detections[index]
+            if (isinstance(value, (NumericRecognition, NumericFailure))
+                    and value.detection is detection and detection.name in ('mine_counter', 'timer')
+                    and (not isinstance(value, NumericRecognition) or value.detection_index == index)):
+                return value
+        elif identity.kind == 'cell':
+            geometry = self.geometry_id(identity.index)
+            return selection.cell_result_for(geometry) if geometry is not None else None
+        return None
+
     def node(self, identity):
-        return self._nodes.get(identity) if isinstance(identity, ResultId) else None
+        if not isinstance(identity, ResultId):
+            return None
+        node = self._nodes.get(identity)
+        return node if node is not None else (ResultNode(identity) if self._derived(identity) is not None else None)
 
     def resolve(self, identity):
-        return self._data.get(identity) if isinstance(identity, ResultId) else None
+        if not isinstance(identity, ResultId):
+            return None
+        return self._data.get(identity) if identity in self._nodes else self._derived(identity)
 
     def prepared(self, identity):
         """Return the original model canvas owner for a live leaf selection only."""
@@ -98,7 +126,18 @@ class ResultSnapshot:
         return identity if identity in self._nodes else None
 
     def detection_index(self, identity):
-        return self._detection_indices.get(identity) if isinstance(identity, ResultId) else None
+        if not isinstance(identity, ResultId):
+            return None
+        index = self._detection_indices.get(identity)
+        if index is not None:
+            return index
+        if self._derived(identity) is None:
+            return None
+        if identity.kind == 'numeric':
+            return identity.index
+        if identity.kind == 'cell':
+            return self._detection_indices.get(self.geometry_id(identity.index))
+        return None
 
     def id_for_grid(self, grid):
         return next((self.geometry_id(i) for i, candidate in enumerate(self.result.grids) if candidate is grid), None)
@@ -110,6 +149,8 @@ class ResultSnapshot:
             return None
         if identity.kind == 'detection':
             return node.children[0].id if node.children else None
+        if identity.kind == 'numeric':
+            return None
         return self.geometry_id(identity.index)
 
     def grid(self, identity):
@@ -390,9 +431,10 @@ class RecognitionSelection:
     def clear_cell_result(self, identity):
         if self.snapshot is None or self.snapshot.node(identity) is None or identity.kind != 'geometry':
             return
+        was_selected_grid = identity == self.geometry_id()
         self._cells.pop(identity, None)
         self._cell_versions[identity] = self.cell_version(identity) + 1
-        if identity == self.geometry_id():
+        if was_selected_grid:
             self.clear_selected_cell()
             self.clear_refresh_cells()
         self.cell_notice = None
@@ -440,7 +482,7 @@ class RecognitionSelection:
         self.geometry_identity = object() if result is not None else None
         old_index = old.detection_index(self.selected) if old is not None else None
         old_detection = old.result.detections[old_index] if old_index is not None else None
-        self.snapshot = ResultSnapshot(result) if result is not None else None
+        self.snapshot = ResultSnapshot(result, self) if result is not None else None
         self.selected = None
         if self.snapshot is None:
             return

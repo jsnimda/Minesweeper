@@ -79,7 +79,7 @@ def test_run_all_captures_policy_and_draws_only_planned_tiles(app, isolate_windo
     assert f'Compact host output (accounted): {work.payload:,} B' in report
     assert 'Geometry wall' in report and 'Exact preliminary prediction reuses: 1' in report
     snapshot = window.session.selection.snapshot
-    groups = {item.identity.kind: item for item in explorer_items(snapshot)[0].children[0].children}
+    groups = {item.identity.kind: item for item in explorer_items(snapshot)[0].children[0].children[0].children}
     assert len(groups['preliminary'].children) == 1
     assert len(groups['observations'].children) == count
     plan = groups['plan']

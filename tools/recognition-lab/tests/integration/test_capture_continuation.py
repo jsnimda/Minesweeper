@@ -64,7 +64,7 @@ def test_capture_continue_preserves_selection_and_updates_from_new_frame(app, wi
     assert window.session.frame is frame and window.canvas.source_image.convert("RGB").tobytes() == frame.image.tobytes()
     assert state.selected_cell == (1, 2) and state.refresh_cells == ((0, 1),)
     assert state.cell_result.incremental_session is first.incremental_session
-    assert 'carried forward' in window.result_tree.topLevelItem(0).child(0).text(0)
+    assert 'carried forward' in window.result_tree.topLevelItem(0).child(0).child(0).text(0)
     assert 'Carried forward' in window.model_controls.cell_status.text()
     assert window.actions['incremental_cells'].isEnabled()
     window.actions['incremental_cells'].trigger()

@@ -51,10 +51,10 @@ def selection_region(snapshot, identity, layers=None):
     """Return screenshot bounds, optionally requiring a corresponding visible layer."""
     if snapshot is None or snapshot.node(identity) is None:
         return None
-    if identity.kind == 'detection':
+    if identity.kind in ('detection', 'numeric'):
         if layers is not None and not layers.get('detections'):
             return None
-        return valid_bounds(snapshot.resolve(identity).box)
+        return valid_bounds(snapshot.result.detections[snapshot.detection_index(identity)].box)
     tile = snapshot.prepared(identity)
     if tile is not None:
         # An explicit observation selection is visible even with layout layers off.

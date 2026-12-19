@@ -1,9 +1,11 @@
 """Presentation data and viewer selection policy for recognition results."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from collections import Counter
 
 from grid_geometry.recognition.inference_policy import INFERENCE_POLICIES, SPARSE_TILES
 
 from ..recognition.state import ResultId
+from ..recognition.game_association import associate_games
 
 
 @dataclass(frozen=True)
@@ -25,7 +27,7 @@ def _validation_status(validation):
     return 'Unavailable'
 
 
-def explorer_items(snapshot):
+def explorer_items(snapshot, selection=None):
     """Describe the snapshot's actual nodes, retaining each complete ID."""
     if snapshot is None:
         return ()
@@ -90,4 +92,41 @@ def explorer_items(snapshot):
             summary = _validation_status(data)
         return ExplorerItem(identity, label, summary, tuple(describe(child) for child in node.children))
 
-    return tuple(describe(node) for node in snapshot.roots)
+    association = associate_games(snapshot.result.detections)
+    detection_nodes = {node.id.index: node for node in snapshot.roots if node.id.kind == 'detection'}
+    order = {name: i for i, name in enumerate(
+        ('game_region', 'game_content', 'grid', 'mine_counter', 'timer', 'reset_button'))}
+
+    def group(indices, identity, label):
+        indices = sorted(indices, key=lambda i: (order.get(snapshot.result.detections[i].name, len(order)), i))
+        totals = Counter(snapshot.result.detections[i].name for i in indices)
+        seen = Counter()
+        children = []
+        for i in indices:
+            name = snapshot.result.detections[i].name
+            seen[name] += 1
+            text = name.replace('_', ' ').title()
+            if totals[name] > 1:
+                text += f' {seen[name]}'
+            item = replace(describe(detection_nodes[i]), label=text)
+            if selection is not None:
+                extra = []
+                numeric_id = ResultId(item.identity.snapshot, 'numeric', i)
+                if snapshot.node(numeric_id) is not None:
+                    extra.append(ExplorerItem(numeric_id, 'Numeric result', 'Recognition result'))
+                for geometry in item.children:
+                    cell_id = ResultId(item.identity.snapshot, 'cell', geometry.identity.index)
+                    if geometry.identity.kind == 'geometry' and snapshot.node(cell_id) is not None:
+                        extra.append(ExplorerItem(cell_id, 'Cell recognition', 'Recognition result'))
+                item = replace(item, children=item.children + tuple(extra))
+            children.append(item)
+        return ExplorerItem(identity, label, f'{len(indices)} detections', tuple(children))
+
+    token = next(iter(detection_nodes.values())).id.snapshot if detection_nodes else None
+    groups = [group(game.detection_indices, ResultId(token, 'game', game.anchor_index), f'Game {i + 1}')
+              for i, game in enumerate(association.games)]
+    if association.unassociated_indices:
+        groups.append(group(association.unassociated_indices, ResultId(token, 'unassociated', 0),
+                            'Unassociated detections'))
+    groups.extend(describe(node) for node in snapshot.roots if node.id.kind != 'detection')
+    return tuple(groups)

@@ -25,7 +25,7 @@ def test_observation_tree_references_original_data_and_selected_fallback():
     assert tuple(snapshot.resolve(n.id) for n in groups['preliminary'].children) == trials
     assert tuple(snapshot.resolve(n.id) for n in groups['observations'].children) == boundary.observations
     assert snapshot.prepared(groups['plan'].id) is None
-    tree = explorer_items(snapshot)[0].children[0].children
+    tree = explorer_items(snapshot)[0].children[0].children[0].children
     assert tree[0].children[0].summary == 'Scale 0.5 · Selected'
     assert tree[0].children[1].summary == 'Scale 0.5 · Fitted'
     assert [n.summary for n in tree[2].children] == [

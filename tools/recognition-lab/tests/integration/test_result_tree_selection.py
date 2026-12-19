@@ -76,7 +76,7 @@ def test_rebuild_expands_selected_ancestors_and_sync_does_not_reenter(monkeypatc
     monkeypatch.setattr(tree, 'scrollToItem', scrolled.append)
     controller = ResultTreeController(tree, state, lambda: changed.append(state.selected), navigated.append)
     controller.rebuild()
-    geometry = tree.topLevelItem(0).child(0)
+    geometry = tree.topLevelItem(0).child(0).child(0)
     trials, observations = geometry.child(0), geometry.child(2)
     item = observations.child(1)
     assert not changed and tree.currentItem() is item and scrolled == [item]
@@ -116,9 +116,9 @@ def test_window_synchronizes_hits_navigation_and_replacement(monkeypatch):
         result = RecognitionResult([Detection('grid', .99, (0, 0, 30, 30)), Detection('timer', .86, (2, 3, 9, 8))])
         window.recognition_controller.accept_result(result)
         state = window.session.selection
-        timer = window.result_tree.topLevelItem(1)
+        timer = window.result_tree.topLevelItem(0).child(1)
         identity = state.snapshot.detection_id(1)
-        assert window.result_tree.currentItem() is window.result_tree.topLevelItem(0)
+        assert window.result_tree.currentItem() is window.result_tree.topLevelItem(0).child(0)
         point = window.canvas.transform.to_viewport(4, 5)
         window.viewer_clicked(point)
         assert state.selected == identity and window.result_tree.currentItem() is timer

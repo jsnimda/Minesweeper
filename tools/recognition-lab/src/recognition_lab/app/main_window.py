@@ -939,6 +939,7 @@ class MainWindow(QMainWindow):
         self.overlay.update()
 
     def refresh_derived_results(self):
+        self.result_tree_controller.refresh()
         self.show_diagnostics()
         self.redraw()
 

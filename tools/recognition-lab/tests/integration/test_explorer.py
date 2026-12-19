@@ -31,18 +31,17 @@ def test_empty_and_repeated_detection_presentation():
     state.replace(RecognitionResult([detection('mine_counter', .9), detection('grid'),
                                      detection('mine_counter', .625), detection('grid')]))
     items = explorer_items(state.snapshot)
-    assert [item.label for item in items] == ['Mine Counter 1', 'Grid 1', 'Mine Counter 2', 'Grid 2']
-    assert [item.summary for item in items] == ['Confidence 0.900', 'Confidence 0.875',
-                                                'Confidence 0.625', 'Confidence 0.875']
-    assert [item.identity for item in items] == [node.id for node in state.snapshot.roots]
-    assert all(state.snapshot.resolve(item.identity) is data
-               for item, data in zip(items, state.snapshot.result.detections))
+    assert [item.label for item in items] == ['Game 1', 'Game 2', 'Unassociated detections']
+    detections = [item for item in flatten(items) if item.identity.kind == 'detection']
+    assert {item.identity.index for item in detections} == set(range(4))
+    assert all(state.snapshot.resolve(item.identity) is state.snapshot.result.detections[item.identity.index]
+               for item in detections)
 
 
 def test_rejected_result_without_extent():
     grid = geometry(0, validation(False, object()))
     state = RecognitionSelection(); state.replace(RecognitionResult([detection('grid')], [grid]))
-    summary = explorer_items(state.snapshot)[0].children[0].summary
+    summary = explorer_items(state.snapshot)[0].children[0].children[0].summary
     assert summary == 'Rejected · extent unavailable'
 
 
@@ -54,7 +53,7 @@ def test_geometry_status_children_and_unassociated_result():
     state = RecognitionSelection()
     state.replace(RecognitionResult([detection('grid'), detection('grid')], grids))
     items = explorer_items(state.snapshot)
-    accepted, rejected = items[0].children[0], items[1].children[0]
+    accepted, rejected = items[0].children[0].children[0], items[1].children[0].children[0]
     assert accepted.summary == 'Accepted'
     assert [(item.label, item.summary) for item in accepted.children] == [
         ('Fitted lattice', 'Board extent 16 × 30'), ('Validation', 'Accepted')]
@@ -65,8 +64,9 @@ def test_geometry_status_children_and_unassociated_result():
     assert orphan.label == 'Geometry result (unassociated)'
     assert orphan.summary == 'Incomplete · validation unavailable' and not orphan.children
     for item in flatten(items):
-        assert state.snapshot.node(item.identity) is not None
-        assert state.snapshot.resolve(item.identity) is not None
+        if item.identity.kind not in ('game', 'unassociated'):
+            assert state.snapshot.node(item.identity) is not None
+            assert state.snapshot.resolve(item.identity) is not None
 
 
 def test_selection_identity_on_rebuild_and_replacement():
@@ -74,14 +74,14 @@ def test_selection_identity_on_rebuild_and_replacement():
     state = RecognitionSelection()
     state.replace(RecognitionResult([first, second], [geometry(1, validation(False))]))
     old_items = explorer_items(state.snapshot)
-    child = old_items[1].children[0].children[0]
+    child = old_items[1].children[0].children[0].children[0]
     assert state.select(child.identity)
     assert next(item for item in flatten(explorer_items(state.snapshot)) if item.identity == state.selected) == child
     stale = state.selected
     state.replace(RecognitionResult([first, second], [geometry(1, validation(True))]), geometry_update=True)
     new_items = tuple(flatten(explorer_items(state.snapshot)))
     assert all(item.identity != stale for item in new_items)
-    assert next(item for item in new_items if item.identity == state.selected).label == 'Grid 2'
+    assert next(item for item in new_items if item.identity == state.selected).label == 'Grid'
     state.replace(RecognitionResult([detection('timer')]), fallback_to_first_grid=True)
     assert state.selected is None
     assert all(item.identity != stale for item in flatten(explorer_items(state.snapshot)))

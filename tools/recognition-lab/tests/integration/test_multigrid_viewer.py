@@ -97,12 +97,13 @@ def test_two_grid_interaction_and_worker_delivery(app, window):
     controller.accept_result(result)
     state, tree = window.session.selection, window.result_tree
     inspector = window.inspector_controller.cell_inspector
-    a, b = tree.topLevelItem(0).child(0), tree.topLevelItem(1).child(0)
+    a, b = tree.topLevelItem(0).child(0).child(0), tree.topLevelItem(1).child(0).child(0)
     window.actions['cells'].trigger()
     assert window.operations.active
     tree.setCurrentItem(b)
     window.content_mode.setCurrentText('Recognized board')
     deliver(app, window.operations)
+    a, b = tree.topLevelItem(0).child(0).child(0), tree.topLevelItem(1).child(0).child(0)
     assert tree.currentItem() is b and state.grid() is result.grids[1]
     assert state.cell_result is None and 'not been recognized' in window.model_controls.cell_status.text()
     assert window.canvas.image_size is None and 'unavailable' in window.content_label.text()
@@ -111,6 +112,7 @@ def test_two_grid_interaction_and_worker_delivery(app, window):
     assert window.canvas.image_size == (96, 64)
     image_a = window.canvas.source_image
     deliver(app, window.operations)
+    a, b = tree.topLevelItem(0).child(0).child(0), tree.topLevelItem(1).child(0).child(0)
     assert calls == [(0, False), (1, False)]
     assert tree.currentItem() is a and window.canvas.source_image is image_a
     assert state.cell_result.board is first and len(state.cell_results()) == 2
@@ -191,7 +193,7 @@ def test_overlap_uses_last_drawn_geometry_regardless_of_publication_order(window
     window.vector_opacity.setValue(100)
     QTest.mouseClick(window.canvas, Qt.MouseButton.LeftButton, pos=QPoint(6, 5))
     assert state.selected == state.snapshot.geometry_id(1) and state.selected_cell == (1, 0)
-    assert window.result_tree.currentItem() is window.result_tree.topLevelItem(0).child(1)
+    assert window.result_tree.currentItem() is window.result_tree.topLevelItem(0).child(0).child(1)
 
 
 def test_release_resolves_current_cells_after_replacement(window):
