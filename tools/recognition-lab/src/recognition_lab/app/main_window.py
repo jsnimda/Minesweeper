@@ -1,5 +1,5 @@
 import sys
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from PIL import Image
 import numpy as np
@@ -1410,47 +1410,98 @@ class MainWindow(QMainWindow):
                         and self.session.can_continue_frame() and not self.operations.active)
         monitor = self.monitor.currentData()
         if monitor is None: QMessageBox.warning(self, 'Capture', 'No monitor selected'); return
-        backend = self.backend.currentText(); highres = self.highres.isChecked()
-        if isinstance(monitor, dict):
-            monitor = dict(monitor)
-        self.capture_in_progress = True
-        self.update_action_states()
-        overlay_visible = self.overlay.isVisible()
-        hide_panel = self.hide_panel.isChecked()
-        visible_windows = ([self] if self.isVisible() else [])
-        visible_windows += [widget for widget in self.findChildren(QWidget)
-                            if widget.isWindow() and widget.isVisible()]
-        self.overlay.hide()
-        if hide_panel:
-            for widget in reversed(visible_windows):
-                widget.hide()
+        trace = TraceRecorder() if not region and not continuation else None
+        capture_timing = ExitStack()
+        root = (capture_timing.enter_context(trace.span('Capture Screen', detached=True))
+                if trace is not None else None)
+
+        def stage(name):
+            return trace.span(name, parent_id=root, detached=True) if trace is not None else nullcontext()
+
+        overlay_visible = False
+        hidden_windows = []
 
         def cleanup(restore_overlay):
-            if hide_panel:
-                for widget in visible_windows:
-                    widget.show()
-            if restore_overlay and overlay_visible:
-                self.overlay.show()
-            self.capture_in_progress = False
-            self.update_action_states()
+            failures = []
+
+            def attempt(action):
+                try:
+                    action()
+                except Exception as exc:
+                    failures.append(exc)
+
+            with stage('Restore application'):
+                for widget in reversed(hidden_windows):
+                    attempt(widget.show)
+                if restore_overlay and overlay_visible:
+                    attempt(self.overlay.show)
+                self.capture_in_progress = False
+                attempt(self.update_action_states)
+            return failures
+
+        def failed(exc, *, backend_failure=False):
+            self.log_event('error', 'capture', f'{type(exc).__name__}: {exc}')
+            detail = f'{exc}\nCheck screen recording permissions and backend support.' if backend_failure else str(exc)
+            QMessageBox.warning(self, 'Capture failed', detail)
+
+        def restore(error=None, *, cancelled=False):
+            try:
+                failures = cleanup(cancelled or error is not None)
+            finally:
+                capture_timing.close()
+            if failures and error is None:
+                error = failures.pop(0)
+            for exc in failures:
+                detail = f'Application restoration failed: {type(exc).__name__}: {exc}'
+                error.add_note(detail)
+                self.log_event('error', 'capture', detail)
+            return error
 
         rect = None
         try:
+            with stage('Prepare capture'):
+                backend = self.backend.currentText()
+                highres = self.highres.isChecked()
+                if isinstance(monitor, dict):
+                    monitor = dict(monitor)
+                self.capture_in_progress = True
+                self.update_action_states()
+                overlay_visible = self.overlay.isVisible()
+                hide_panel = self.hide_panel.isChecked()
+                visible_windows = ([self] if self.isVisible() else [])
+                visible_windows += [widget for widget in self.findChildren(QWidget)
+                                    if widget.isWindow() and widget.isVisible()]
+                self.overlay.hide()
+                if hide_panel:
+                    for widget in reversed(visible_windows):
+                        hidden_windows.append(widget)
+                        widget.hide()
             if region:
                 screen = screen_for_monitor(backend, monitor)
                 geometry = (screen.geometry().x(), screen.geometry().y(),
                             screen.geometry().width(), screen.geometry().height())
                 rect = select_region(backend, monitor)
-                if rect is None:
-                    cleanup(True)
-                    return
         except Exception as exc:
-            cleanup(True)
-            self.log_event('error', 'capture', f'{type(exc).__name__}: {exc}')
-            QMessageBox.warning(self, 'Capture failed', str(exc))
+            failed(restore(exc))
+            return
+        if region and rect is None:
+            error = restore(cancelled=True)
+            if error is not None:
+                failed(error)
             return
 
+        waiting = ExitStack()
+        waiting.enter_context(stage('Scheduled wait'))
+        callback_consumed = False
+
         def finish():
+            nonlocal callback_consumed
+            if callback_consumed:
+                return
+            callback_consumed = True
+            waiting.close()
+            error = None
+            frame = None
             try:
                 if continuation and not continuation_is_current():
                     raise ValueError('Capture request is obsolete; the frame, selected grid, or cell session changed.')
@@ -1462,22 +1513,41 @@ class MainWindow(QMainWindow):
                         raise ValueError('Monitor configuration changed during region capture')
                     if backend != 'Qt' and sum(candidate == monitor for _, candidate in monitors(backend)) != 1:
                         raise ValueError('Selected capture monitor is no longer uniquely available')
-                frame = capture_frame(backend, monitor, rect, highres)
+                with stage('Acquire screen'):
+                    frame = capture_frame(backend, monitor, rect, highres)
                 if continuation and not continuation_is_current():
                     raise ValueError('Capture request is obsolete; the frame, selected grid, or cell session changed.')
-                frame.capture = CaptureProvenance(backend, monitor, rect, highres)
-                self._accept_acquired_frame(frame, continuation=continuation)
-                if not continuation:
+                with stage('Prepare image'):
+                    frame.capture = CaptureProvenance(backend, monitor, rect, highres)
+                with stage('Publish image'):
+                    self._accept_acquired_frame(frame, continuation=continuation)
+                if trace is None and not continuation:
                     self._record_acquisition(lambda: self.history_recorder.record_capture(frame, region=region))
             except Exception as exc:
-                self.log_event('error', 'capture', f'{type(exc).__name__}: {exc}')
-                cleanup(True)
-                QMessageBox.warning(self, 'Capture failed', f'{exc}\nCheck screen recording permissions and backend support.')
-            else:
-                cleanup(False)
-                if not continuation:
-                    self._schedule_acquired_recognition(frame)
-        QTimer.singleShot(250, finish)
+                error = exc
+            finally:
+                restoration_error = restore(error)
+                if error is None and restoration_error is not None:
+                    if trace is not None and frame is not None and self.session.frame is frame:
+                        self.history_recorder.invalidate()
+                error = restoration_error
+            if error is not None:
+                failed(error, backend_failure=True)
+                return
+            if trace is not None:
+                self._record_acquisition(lambda: self.history_recorder.record_capture(
+                    frame, region=False, trace=trace.snapshot()))
+            if not continuation:
+                self._schedule_acquired_recognition(frame)
+
+        try:
+            QTimer.singleShot(250, finish)
+        except Exception as exc:
+            if callback_consumed:
+                raise
+            callback_consumed = True
+            waiting.close()
+            failed(restore(exc))
 
     def recapture_selected_geometry(self):
         """Refresh a stationary board using the original capture without prompting.

@@ -1,5 +1,6 @@
 """Measured trace semantics, independent of GUI and inference dependencies."""
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import Context
 from dataclasses import FrozenInstanceError
 from threading import Barrier
 from types import SimpleNamespace
@@ -10,6 +11,31 @@ from recognition_lab.diagnostics.performance_tree import trace_node
 from recognition_lab.recognition.pipeline import Pipeline, Settings
 from recognition_lab.recognition.results import Detection, RecognitionResult
 from recognition_lab.recognition.trace import TraceRecorder, trace_scope, traced_job
+
+
+def test_detached_span_crosses_contexts_without_changing_implicit_parent():
+    recorder = TraceRecorder()
+    with recorder.span('root') as root:
+        detached = recorder.span('scheduled work', parent_id=root, detached=True)
+        scheduled = detached.__enter__()
+        with recorder.span('before callback'):
+            pass
+
+        def callback():
+            with recorder.span('callback', parent_id=scheduled):
+                with recorder.span('callback child'):
+                    pass
+            detached.__exit__(None, None, None)
+
+        Context().run(callback)
+        with recorder.span('after callback'):
+            pass
+
+    spans = {span.name: span for span in recorder.snapshot().spans}
+    assert spans['scheduled work'].parent_id == root
+    assert spans['before callback'].parent_id == spans['after callback'].parent_id == root
+    assert spans['callback'].parent_id == scheduled
+    assert spans['callback child'].parent_id == spans['callback'].id
 
 
 def test_nested_timestamps_failure_and_immutable_snapshot(monkeypatch):

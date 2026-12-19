@@ -1,0 +1,200 @@
+from contextvars import Context
+
+import numpy as np
+import pytest
+
+from recognition_lab.app import main_window as ui
+from recognition_lab.capture.frame import Frame
+from recognition_lab.execution import Lifecycle
+from recognition_lab.recognition import trace
+from tests.integration.test_capture_continuation import window
+
+
+def test_screen_capture_execution_waits_and_restores(window, monkeypatch):
+    window.show()
+    window.configuration_dialog.show()
+    window.hide_panel.setChecked(True)
+    pending = []
+    ticks = iter((100, 110, 140, 150, 500, 510, 560, 570, 590, 600, 680, 690, 810, 820))
+    monkeypatch.setattr(trace, 'perf_counter_ns', lambda: next(ticks) * 1_000_000)
+    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, callback: pending.append((delay, callback)))
+    frame = Frame(np.zeros((20, 32, 3), dtype=np.uint8), None, 'mock')
+    recorder = window.history_recorder
+    store = recorder.repository.store
+
+    def capture(*args):
+        assert window.capture_in_progress
+        assert not window.isVisible() and not window.configuration_dialog.isVisible()
+        return frame
+
+    record_capture = recorder.record_capture
+
+    def record(*args, **kwargs):
+        assert window.session.frame is frame and not window.capture_in_progress
+        assert window.isVisible() and window.configuration_dialog.isVisible()
+        return record_capture(*args, **kwargs)
+
+    monkeypatch.setattr(ui, 'capture_frame', capture)
+    monkeypatch.setattr(recorder, 'record_capture', record)
+
+    window.capture(False)
+    assert recorder.current_context is None and window.capture_in_progress
+    assert not window.isVisible() and not window.configuration_dialog.isVisible()
+    (delay, finish), = pending
+    assert delay == 250
+    Context().run(finish)
+
+    context = recorder.current_context
+    execution, = store.children(context.id)
+    assert execution.name == 'Capture Screen' and execution.status == Lifecycle.COMPLETED
+    image, _ = store.initial_artifacts(context.id)
+    event, = store.events(execution.id)
+    assert event.event_type == 'image_acquired' and event.artifact_ids == (image.id,)
+
+    root, *stages = store.children(execution.id)
+    assert root.name == 'Capture Screen' and root.parent_operation_id is None
+    assert [stage.name for stage in stages] == [
+        'Prepare capture', 'Scheduled wait', 'Acquire screen', 'Prepare image',
+        'Publish image', 'Restore application',
+    ]
+    assert all(stage.parent_operation_id == root.id for stage in stages)
+    assert all(op.status == Lifecycle.COMPLETED for op in (root, *stages))
+    spans = [op.occurrence.occurrence for op in (root, *stages)]
+    assert [(span.start_ns // 1_000_000, span.end_ns // 1_000_000) for span in spans] == [
+        (100, 820), (110, 140), (150, 500), (510, 560), (570, 590), (600, 680), (690, 810),
+    ]
+
+
+@pytest.mark.parametrize('failure', ['no_monitor', 'timer', 'backend', 'publication', 'restoration'])
+def test_unsuccessful_screen_capture_restores_and_discards_timing(window, monkeypatch, failure):
+    window.show()
+    window.configuration_dialog.show()
+    window.overlay.show()
+    window.hide_panel.setChecked(True)
+    warnings, pending, traces = [], [], []
+    monkeypatch.setattr(ui.QMessageBox, 'warning', lambda *args: warnings.append(args))
+
+    def fail(*args):
+        raise RuntimeError(failure)
+
+    def recorder():
+        value = trace.TraceRecorder()
+        traces.append(value)
+        return value
+
+    def schedule(delay, callback):
+        pending.append(callback)
+        if failure == 'timer':
+            fail()
+
+    monkeypatch.setattr(ui, 'TraceRecorder', recorder)
+    monkeypatch.setattr(ui.QTimer, 'singleShot', schedule)
+    frame = Frame(np.zeros((20, 32, 3), dtype=np.uint8), None, 'mock')
+    monkeypatch.setattr(ui, 'capture_frame', fail if failure == 'backend' else lambda *args: frame)
+    if failure == 'no_monitor':
+        monkeypatch.setattr(window.monitor, 'currentData', lambda: None)
+    if failure == 'publication':
+        monkeypatch.setattr(window, '_accept_acquired_frame', fail)
+    if failure == 'restoration':
+        update = window.update_action_states
+
+        def update_then_fail():
+            update()
+            if not window.capture_in_progress and window.session.frame is frame and not warnings:
+                fail()
+
+        monkeypatch.setattr(window, 'update_action_states', update_then_fail)
+
+    history = window.history_recorder
+    old_frame = window.session.frame
+    context = history.record_capture(old_frame, region=False)
+    store = history.repository.store
+
+    window.capture(False)
+    if pending:
+        pending.pop()()
+
+    assert len(warnings) == 1
+    assert not window.capture_in_progress
+    assert window.isVisible() and window.configuration_dialog.isVisible()
+    if failure == 'restoration':
+        assert window.session.frame is frame and history.current_context is None
+    else:
+        assert window.overlay.isVisible()
+        assert window.session.frame is old_frame and history.current_context == context
+    assert store.children(history.repository.session.id) == (context,)
+    assert store.children(context.id) == ()
+    if failure == 'no_monitor':
+        assert traces == []
+    else:
+        recorded, = traces
+        assert recorded.snapshot().spans[-1].name == 'Restore application'
+
+
+@pytest.mark.parametrize('capture_failed', [False, True])
+def test_window_restoration_failure_still_restores_other_surfaces(window, monkeypatch, capture_failed):
+    window.show()
+    window.configuration_dialog.show()
+    window.overlay.show()
+    window.hide_panel.setChecked(True)
+    warnings = []
+    monkeypatch.setattr(ui.QMessageBox, 'warning', lambda *args: warnings.append(args[2]))
+
+    frame = Frame(np.zeros((20, 32, 3), dtype=np.uint8), None, 'mock')
+    capture_error = RuntimeError('screen backend failed')
+    window_error = RuntimeError('main window could not be shown')
+    update_error = RuntimeError('action states could not be refreshed')
+    attempts = []
+
+    def capture(*args):
+        if capture_failed:
+            raise capture_error
+        return frame
+
+    def show_main():
+        attempts.append('main')
+        raise window_error
+
+    show_configuration = window.configuration_dialog.show
+
+    def show_dialog():
+        attempts.append('configuration')
+        show_configuration()
+
+    show_overlay = window.overlay.show
+
+    def restore_overlay():
+        attempts.append('overlay')
+        show_overlay()
+
+    update_actions = window.update_action_states
+
+    def update_then_fail():
+        update_actions()
+        if attempts and not warnings:
+            assert not window.capture_in_progress
+            attempts.append('actions')
+            raise update_error
+
+    monkeypatch.setattr(ui, 'capture_frame', capture)
+    monkeypatch.setattr(window, 'show', show_main)
+    monkeypatch.setattr(window.configuration_dialog, 'show', show_dialog)
+    monkeypatch.setattr(window.overlay, 'show', restore_overlay)
+    monkeypatch.setattr(window, 'update_action_states', update_then_fail)
+
+    window.capture(False)
+
+    primary = capture_error if capture_failed else window_error
+    expected_attempts = ['main', 'configuration']
+    if capture_failed:
+        expected_attempts.append('overlay')
+    assert attempts == [*expected_attempts, 'actions']
+    assert not window.capture_in_progress
+    assert warnings[0].splitlines()[0] == str(primary)
+    secondary = [window_error, update_error] if capture_failed else [update_error]
+    for exc in secondary:
+        detail = f'Application restoration failed: RuntimeError: {exc}'
+        assert detail in primary.__notes__
+        assert detail in window.session_log.text()
+    history = window.history_recorder
+    assert history.repository.store.children(history.repository.session.id) == ()

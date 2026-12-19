@@ -103,10 +103,10 @@ class HistoryRecorder:
     def record_file(self, frame, path, *, trace=None) -> InputContext:
         context = self.record_acquisition(frame, source_type='image file', source_description=Path(path).name)
         if trace is not None:
-            self._record_file_execution(context, trace)
+            self._record_acquisition_execution(context, trace)
         return context
 
-    def _record_file_execution(self, context, trace):
+    def _record_acquisition_execution(self, context, trace):
         store = self.repository.store
         execution = store.create_execution(context.id, trace.root.name)
         operations = {}
@@ -139,7 +139,10 @@ class HistoryRecorder:
                 error.add_note(f'Acquisition execution cleanup failed: {cleanup_error}')
             raise
 
-    def record_capture(self, frame, *, region: bool) -> InputContext:
+    def record_capture(self, frame, *, region: bool, trace=None) -> InputContext:
         description = 'Region capture' if region else 'Screen capture'
-        return self.record_acquisition(frame, source_type='region capture' if region else 'screen capture',
-                                       source_description=description)
+        context = self.record_acquisition(frame, source_type='region capture' if region else 'screen capture',
+                                          source_description=description)
+        if trace is not None:
+            self._record_acquisition_execution(context, trace)
+        return context

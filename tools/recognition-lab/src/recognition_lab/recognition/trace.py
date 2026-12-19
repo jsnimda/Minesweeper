@@ -64,12 +64,13 @@ class TraceRecorder:
 
     @contextmanager
     def span(self, name, *, inputs=None, passes=None, device=None, parent_id=None,
-             logical_inputs=None, padded_inputs=None, batch_policy=None, bucket_size=None):
-        parent = self._parent.get() if parent_id is None else parent_id
+             logical_inputs=None, padded_inputs=None, batch_policy=None, bucket_size=None, detached=False):
+        """Detached spans use explicit parents and can close in a later callback."""
+        parent = self._parent.get() if parent_id is None and not detached else parent_id
         with self._lock:
             identity = next(self._ids)
             self._active.add(identity)
-        token = self._parent.set(identity)
+        token = None if detached else self._parent.set(identity)
         thread_id, thread_name = get_ident(), current_thread().name
         device = None if device is None else str(device)
         error = None
@@ -81,7 +82,8 @@ class TraceRecorder:
             raise
         finally:
             end = perf_counter_ns()
-            self._parent.reset(token)
+            if token is not None:
+                self._parent.reset(token)
             event = TraceSpan(identity, parent, name, start, end, thread_id, thread_name,
                               'failed' if error is not None else 'completed', error,
                               inputs, passes, device, logical_inputs, padded_inputs, batch_policy, bucket_size)

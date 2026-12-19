@@ -52,6 +52,8 @@ def test_independent_capture_and_cancel(window, monkeypatch, region):
     recorder = window.history_recorder
     context = recorder.current_context
     assert context.source_description == ('Region capture' if region else 'Screen capture')
+    if region:
+        assert recorder.repository.store.children(context.id) == ()
     refs = recorder.repository.store.initial_artifacts(context.id)
     metadata = recorder.repository.payload(refs[1].id)
     assert metadata['capture']['backend'] == 'Qt'
@@ -86,6 +88,7 @@ def test_continuation_capture_keeps_context_and_initial_artifacts(window, tmp_pa
     context = recorder.current_context
     contexts = store.children(recorder.repository.session.id)
     artifacts = store.initial_artifacts(context.id)
+    executions = store.children(context.id)
     frame = Frame(np.ones((20, 32, 3), dtype=np.uint8), None, 'continued')
     monkeypatch.setattr(ui, 'capture_frame', lambda *args: frame)
     monkeypatch.setattr(ui, 'select_region', lambda *args: (0, 0, 32, 20))
@@ -94,6 +97,7 @@ def test_continuation_capture_keeps_context_and_initial_artifacts(window, tmp_pa
     assert recorder.current_context == context
     assert store.children(recorder.repository.session.id) == contexts
     assert store.initial_artifacts(context.id) == artifacts
+    assert store.children(context.id) == executions
 
 
 def test_continuation_cancellation_failure_and_deleted_context(window, tmp_path, monkeypatch):
