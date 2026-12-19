@@ -91,7 +91,7 @@ def renderable_observations(search, scope=None):
 def rendering_availability(result, scope, numeric_labels, *, source_image):
     """Match source viewer control availability to primitives accepted by draw()."""
     if not source_image:
-        return {key: False for key in ('detections', 'numeric', 'inspection', 'boundaries',
+        return {key: False for key in ('detections', 'detection_labels', 'numeric', 'inspection', 'boundaries',
                                        'centers', 'crops', 'tiles', 'initial_tiles', 'retry_tiles')}
     detection_indices = scoped_detection_indices(result, scope)
     grids = tuple(grid for index, grid in enumerate(result.grids if result is not None else ())
@@ -107,6 +107,7 @@ def rendering_availability(result, scope, numeric_labels, *, source_image):
     has_diagnostic_boxes = bool(scope is not None and scope.diagnostic_boxes)
     return {
         'detections': bool(detection_indices),
+        'detection_labels': bool(detection_indices),
         'numeric': bool(scoped_numeric_labels(numeric_labels, result, scope)),
         'inspection': bool(result and result.detections),
         'boundaries': any(grid.candidate_edges is not None for grid in grids),
@@ -274,17 +275,24 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
             canvas.drawPoints(skia.Canvas.kPoints_PointMode, points, paint)
 
     draw_inspection_outlines(canvas, result, layers, style, magnification, dpr, scope)
-    if layers.get('detections'):
+    boxes_visible = layers.get('detections', False)
+    # Desktop and callers without a label setting retain the coupled default.
+    labels_visible = layers.get('detection_labels', boxes_visible) if interactive else boxes_visible
+    if boxes_visible or labels_visible:
+        if boxes_visible and interactive:
+            stroke.setStrokeWidth(logical(2))
         for index in sorted(scoped_detection_indices(result, scope)):
             d = result.detections[index]
             detection_color = DETECTION_COLORS.get(d.name.lower(), 0xff167d86) if interactive else DETECTION_COLORS.get(d.name.lower(), 0xff36cfff) if d.name.lower() in ('game_region', 'game_content') else 0xff36cfff
-            stroke.setColor(color_with_opacity(detection_color))
-            if interactive: stroke.setStrokeWidth(logical(2))
-            canvas.drawRect(skia.Rect.MakeLTRB(*d.box), stroke)
-            anchor_y = d.box[1] if interactive else d.box[1] - dim(3)
-            annotate(f'{d.name} {d.confidence:.2f}', d.box[0], anchor_y, detection_color,
-                     kind='detection', index=index)
-        if interactive: stroke.setStrokeWidth(dim(style.width))
+            if boxes_visible:
+                stroke.setColor(color_with_opacity(detection_color))
+                canvas.drawRect(skia.Rect.MakeLTRB(*d.box), stroke)
+            if labels_visible:
+                anchor_y = d.box[1] if interactive else d.box[1] - dim(3)
+                annotate(f'{d.name} {d.confidence:.2f}', d.box[0], anchor_y, detection_color,
+                         kind='detection', index=index)
+        if boxes_visible and interactive:
+            stroke.setStrokeWidth(dim(style.width))
     draw_numeric_labels()
     for grid_index, grid in enumerate(result.grids):
         if scope is not None and scope.grids is not None and grid_index not in scope.grids:

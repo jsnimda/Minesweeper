@@ -241,3 +241,50 @@ def test_raster_distant_labels_overlap_when_zoomed_out_without_displacement():
     logical_point = transform.to_viewport(*source_point)
     assert hit_annotation(hits[:1], snapshot, *source_point) == hits[0]
     assert hit_annotation(hits, snapshot, *transform.to_image(*logical_point)) == hits[1]
+
+
+@pytest.mark.parametrize('boxes', [False, True])
+@pytest.mark.parametrize('labels', [False, True])
+@pytest.mark.parametrize('numeric,inspection', [(False, False), (True, False), (False, True), (True, True)])
+def test_detection_vectors_and_annotations_render_independently(boxes, labels, numeric, inspection, monkeypatch):
+    from recognition_lab.viewer import rendering
+
+    box = (30, 60, 90, 90)
+    result = RecognitionResult([Detection('timer', .9, box)])
+    snapshot = ResultSnapshot(result)
+    hits = []
+    submitted = []
+    place = rendering.place_annotations
+
+    def capture_placement(items):
+        submitted.extend(items)
+        return place(items)
+
+    monkeypatch.setattr(rendering, 'place_annotations', capture_placement)
+    raster = RasterAnnotations(180, 140).render(
+        result, {'detections': boxes, 'detection_labels': labels, 'numeric': numeric, 'inspection': inspection},
+        ((0, '123'),), snapshot=snapshot, annotation_hits=hits,
+    )
+    expected = (['timer 0.90'] if labels else []) + (['123'] if numeric else [])
+    assert [item.text for item in submitted] == expected
+    assert list(raster.labels) == expected
+    raster.assert_labels_are_visible_and_disjoint()
+    pixels = raster.surface.makeImageSnapshot().toarray(colorType=skia.ColorType.kRGBA_8888_ColorType)
+    stroke_alpha = pixels[75, 30, 3]
+    if boxes:
+        assert stroke_alpha == 255
+    elif inspection:
+        assert 0 < stroke_alpha < 255
+    else:
+        assert stroke_alpha == 0
+
+    assert [hit.identity.kind for hit in hits] == (
+        (['detection'] if labels else []) + (['numeric'] if numeric else [])
+    )
+    # The label's source anchor and rendered origin remain the same in both box states.
+    if labels:
+        assert submitted[0].anchor_y == box[1]
+        assert raster.labels['timer 0.90'][0][:2] == (30, 41)
+        assert hit_annotation(hits, snapshot, 32, 43) == hits[0]
+    else:
+        assert hit_annotation(hits, snapshot, 32, 43) is None

@@ -373,6 +373,7 @@ class MainWindow(QMainWindow):
         self.layer_widgets = {}
         for key, label, group in [
             ('detections', 'Bounding boxes', 'Detection'),
+            ('detection_labels', 'Detection labels', 'Detection'),
             ('numeric', 'Numeric recognition', 'Detection'),
             ('inspection', 'Inspection outlines', 'Detection'),
             ('boundaries', 'Grid boundaries', 'Geometry'),

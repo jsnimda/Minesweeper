@@ -44,19 +44,19 @@ def test_selection_mapping_and_scopes():
     snapshot = state.snapshot
     groups = explorer_items(snapshot)
     assert [item.label for item in groups] == ['Game 1', 'Game 2', 'Unassociated detections']
-    assert resolve_visualization(snapshot, None).visible == {'detections', 'numeric', 'inspection'}
+    assert resolve_visualization(snapshot, None).visible == {'detections', 'detection_labels', 'numeric', 'inspection'}
     one, two, loose = (resolve_visualization(snapshot, item.identity) for item in groups)
     assert one.scope.detections == {1, 3, 5} and one.scope.grids == {0}
     assert two.scope.detections == {0, 2, 4} and two.scope.grids == {1}
-    assert loose.scope.detections == {6} and loose.visible == {'detections', 'inspection'}
-    assert resolve_visualization(snapshot, snapshot.detection_id(0)).visible == {'detections', 'numeric', 'inspection'}
-    assert resolve_visualization(snapshot, snapshot.detection_id(1)).visible == {'detections', 'inspection'}
+    assert loose.scope.detections == {6} and loose.visible == {'detections', 'detection_labels', 'inspection'}
+    assert resolve_visualization(snapshot, snapshot.detection_id(0)).visible == {'detections', 'detection_labels', 'numeric', 'inspection'}
+    assert resolve_visualization(snapshot, snapshot.detection_id(1)).visible == {'detections', 'detection_labels', 'inspection'}
     assert resolve_visualization(snapshot, snapshot.geometry_id(0)).visible == {'boundaries', 'centers', 'inspection'}
     assert resolve_visualization(snapshot, snapshot.geometry_id(1)).scope.grids == {1}
     state.numeric_results[0] = NumericFailure(snapshot.result.detections[0], 'bad', '')
     numeric = ResultId(snapshot.detection_id(0).snapshot, 'numeric', 0)
     assert resolve_visualization(snapshot, numeric).scope.detections == {0}
-    assert resolve_visualization(snapshot, numeric).visible == {'detections', 'numeric', 'inspection'}
+    assert resolve_visualization(snapshot, numeric).visible == {'detections', 'detection_labels', 'numeric', 'inspection'}
     state._cells[snapshot.geometry_id(1)] = 'fake'
     state._eligible = lambda identity, value: value == 'fake'
     cell = ResultId(snapshot.detection_id(0).snapshot, 'cell', 1)
@@ -65,7 +65,7 @@ def test_selection_mapping_and_scopes():
     stale = ResultId(object(), 'game', groups[0].identity.index)
     stale_view = resolve_visualization(snapshot, stale)
     assert stale_view.scope.detections is None
-    assert stale_view.visible == {'detections', 'numeric', 'inspection'}
+    assert stale_view.visible == {'detections', 'detection_labels', 'numeric', 'inspection'}
 
 
 def test_geometry_result_and_fitted_lattice_keep_cell_centers_enabled():
@@ -92,11 +92,11 @@ def test_diagnostic_scopes_and_individual_observations():
     state = RecognitionSelection(); state.replace(result)
     snapshot = state.snapshot; groups = nodes(snapshot)
     preliminary = resolve_visualization(snapshot, groups['preliminary'].id)
-    assert preliminary.visible == {'detections', 'crops', 'inspection'} and preliminary.scope.diagnostic_boxes == (result.grids[0].compact_result.search.domain,)
+    assert preliminary.visible == {'detections', 'detection_labels', 'crops', 'inspection'} and preliminary.scope.diagnostic_boxes == (result.grids[0].compact_result.search.domain,)
     trial = resolve_visualization(snapshot, groups['preliminary'].children[0].id)
     assert trial.visible == {'crops', 'inspection'} and len(trial.scope.diagnostic_boxes) == 1
     plan = resolve_visualization(snapshot, groups['plan'].id)
-    assert plan.visible == {'detections', 'tiles', 'initial_tiles', 'inspection'} and len(plan.scope.plan_boxes) == 1
+    assert plan.visible == {'detections', 'detection_labels', 'tiles', 'initial_tiles', 'inspection'} and len(plan.scope.plan_boxes) == 1
     obs = resolve_visualization(snapshot, groups['observations'].children[1].id)
     assert obs.scope.observation == 1 and obs.scope.grids == {0}
     validation = resolve_visualization(snapshot, groups['validation'].id)
@@ -127,6 +127,10 @@ def test_render_filters_original_detection_and_numeric_indices():
     draw(canvas, result, {'detections': True, 'numeric': True}, numeric_labels=((0, 'right'), (5, 'left')),
          image_size=(300, 100))
     assert 'left' in canvas.labels and 'right' in canvas.labels
+    canvas = Canvas()
+    draw(canvas, result, {'detection_labels': True}, RecognitionStyle(), 1, 1, scope=view.scope)
+    assert canvas.labels == ['grid 0.90', 'game_region 0.90', 'mine_counter 0.90']
+    assert all(style == skia.Paint.kFill_Style for _, _, style in canvas.paints)
 
 
 def test_inspection_outlines_scope_visibility_opacity_and_fixed_style():
@@ -194,6 +198,9 @@ def test_mode_preferences_context_and_refresh(app):
         assert not window.layers()['boundaries'] and window.visualization_state.scope.detections == {0, 2, 4}
         window.visualization_mode.setCurrentText('Manual')
         assert not window.layers()['inspection']
+        assert window.layers()['detection_labels']
+        window.layer_widgets['detection_labels'].setChecked(False)
+        assert window.layers()['detections']
         window.layer_widgets['inspection'].setChecked(True)
         assert window.visualization_state.scope.detections is None
         window.layer_widgets['centers'].setChecked(False)
@@ -214,6 +221,8 @@ def test_mode_preferences_context_and_refresh(app):
         assert restored.visualization_mode.currentText() == 'Manual'
         assert not restored.layer_widgets['centers'].isChecked()
         assert restored.layer_widgets['inspection'].isChecked()
+        assert restored.layer_widgets['detections'].isChecked()
+        assert not restored.layer_widgets['detection_labels'].isChecked()
     finally:
         restored.close(); app.processEvents()
 
@@ -263,18 +272,28 @@ def test_snapshot_lifecycle_and_scoped_temporary_adjustments(app):
         identity = state.snapshot.detection_id(1)
         tree.setCurrentItem(find_item(tree, identity))
         window.layer_widgets['centers'].setChecked(True)
+        window.layer_widgets['detection_labels'].setChecked(False)
+        assert window.layer_widgets['detections'].isChecked()
         transform = window.canvas.transform
         replacement = RecognitionResult(result.detections, result.grids,
                                         detection_provenance=result.detection_provenance)
         state.replace(replacement, geometry_update=True)
         window.refresh_snapshot()
         assert state.detection() is result.detections[1]
+        assert not window.layer_widgets['detection_labels'].isChecked()
+        assert window.layer_widgets['centers'].isChecked()
+        window.clear_run_all_result_selection()
+        window.redraw()
+        assert window.layer_widgets['detection_labels'].isChecked()
+        window.layer_widgets['detection_labels'].setChecked(False)
+        window.layer_widgets['centers'].setChecked(True)
         assert window.layer_widgets['centers'].isChecked()
         assert window.visualization_state.scope.detections == {1}
         assert window.canvas.transform == transform
         group = explorer_items(state.snapshot)[0]
         tree.setCurrentItem(find_item(tree, group.identity))
         assert not window.layer_widgets['centers'].isChecked()
+        assert window.layer_widgets['detection_labels'].isChecked()
         old_identity = group.identity
         window.set_frame(Frame(np.zeros((100, 300, 3), dtype=np.uint8), None, 'new'))
         assert window.result_tree_controller.current_identity() is None
@@ -330,7 +349,7 @@ def test_render_availability_matches_scope_and_actual_observation_prerequisites(
     )
     game_one = VisualizationScope(detections=frozenset((1, 3, 5)), grids=frozenset((0,)))
     available = rendering_availability(result, game_one, ((0, 'only other game'),), source_image=True)
-    assert available['detections'] and available['inspection']
+    assert available['detections'] and available['detection_labels'] and available['inspection']
     assert not available['numeric']  # globally present result belongs to the other game's scope
     assert available['boundaries'] and available['centers'] and available['crops']
     assert available['tiles'] and not available['initial_tiles'] and available['retry_tiles']
@@ -345,6 +364,8 @@ def test_render_availability_matches_scope_and_actual_observation_prerequisites(
     empty = VisualizationScope(detections=frozenset(), grids=frozenset())
     empty_availability = rendering_availability(result, empty, ((0, 'global'),), source_image=True)
     assert not empty_availability['detections'] and not empty_availability['numeric']
+    assert not empty_availability['detection_labels']
+    assert not rendering_availability(result, game_one, (), source_image=False)['detection_labels']
     assert empty_availability['inspection']
     canvas = Canvas()
     draw(canvas, result, {'detections': empty_availability['detections'],
@@ -435,6 +456,8 @@ def test_layer_availability_preserves_requests_and_restores_for_manual_scope(app
         assert window.visualization_state.effective('detections') is False
         assert window.visualization_state.effective('inspection')
         assert window.visualization_state.overrides['detections'] is False
+        assert window.layer_widgets['detection_labels'].isEnabled()
+        assert window.visualization_state.effective('detection_labels')
 
         # Manual is global and retains the user's state across the mode switch.
         window.visualization_mode.setCurrentText('Manual')

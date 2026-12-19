@@ -510,7 +510,8 @@ def test_source_overlay_paints_fills_outlines_geometry_labels_then_selection(win
     solver_result = SimpleNamespace(request=SimpleNamespace(recognition=value, identity=state.geometry_id()), analysis=analysis)
     monkeypatch.setattr(type(window.solver_controller), 'current_result', property(lambda _: solver_result))
     window.visualization_mode.setCurrentText('Follow selection')
-    for key in ('cell', 'solver', 'inspection', 'detections', 'numeric', 'boundaries', 'centers', 'tiles'):
+    for key in ('cell', 'solver', 'inspection', 'detections', 'detection_labels', 'numeric',
+                'boundaries', 'centers', 'tiles'):
         window.visualization_state.widgets[key].setChecked(True)
     window.cell_overlay.setCurrentText('Predicted states')
     window.cell_opacity.setValue(100)
@@ -582,6 +583,7 @@ def test_source_overlay_paints_fills_outlines_geometry_labels_then_selection(win
     window.solver_overlay.setChecked(False)
     window.cell_visible.setChecked(False)
     window.layer_widgets['detections'].setChecked(False)
+    window.layer_widgets['detection_labels'].setChecked(False)
     window.layer_widgets['centers'].setChecked(False)
     calls = paint()
     for call in (*ordered[:2], ordered[3], *ordered[7:11]):
@@ -625,7 +627,11 @@ def test_annotation_positions_and_hits_use_fixed_adaptive_placement(app, window)
     displaced = annotation_point(window, second)
     assert hit(displaced).identity == second
 
+    window.layer_widgets['detections'].setChecked(False)
+    assert annotation_point(window, second) == displaced
     assert hit(displaced).identity == second
+    click(window, *displaced)
+    assert window.session.selection.selected == second
     assert window.canvas.transform == transform
     assert window.session.selection.snapshot is snapshot
     assert window.session.result is result
@@ -665,6 +671,7 @@ def test_source_labels_select_displaced_detections_and_numeric_results(window):
 
     _, y = annotation_point(window, reset)
     window.layer_widgets['detections'].setChecked(False)
+    window.layer_widgets['detection_labels'].setChecked(False)
     assert window.canvas.annotation_at(state.snapshot, window.canvas.transform.to_viewport(x, y)) is None
     window.canvas.grab()
     click(window, x, y)
