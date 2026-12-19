@@ -24,7 +24,7 @@ def return_button(dock):
     return dock.widget().findChild(QToolButton, 'returnToDockButton')
 
 
-@pytest.mark.parametrize('name', ['explorer', 'inspector', 'layers', 'solver', 'diagnostics'])
+@pytest.mark.parametrize('name', ['explorer', 'inspection', 'diagnostics'])
 def test_return_to_previous_location_preserves_panel(window, name):
     dock = getattr(window, f'{name}_dock')
     dock.raise_()
@@ -48,8 +48,9 @@ def test_return_to_previous_location_preserves_panel(window, name):
     assert set(window.tabifiedDockWidgets(dock)) == tabs
 
 
-def test_programmatic_changes_and_view_action(window):
-    dock = window.explorer_dock
+@pytest.mark.parametrize('name', ['explorer', 'inspection', 'diagnostics'])
+def test_programmatic_changes_and_view_action(window, name):
+    dock = getattr(window, f'{name}_dock')
     button = return_button(dock)
     dock.setFloating(True)
     assert not button.isHidden()
@@ -62,27 +63,49 @@ def test_programmatic_changes_and_view_action(window):
 
 
 def test_workspace_restore_and_reset(window):
-    dock = window.layers_dock
-    dock.raise_()
+    dock = window.inspection_dock
+    window.inspection_tabs.setCurrentWidget(window.layers_panel)
     dock.setFloating(True)
     window.workspace_controller.save_workspace()
     other = MainWindow()
     try:
         other.show()
         QApplication.processEvents()
-        restored = other.layers_dock
+        restored = other.inspection_dock
         assert restored.isFloating()
+        assert other.inspection_tabs.currentWidget() is other.layers_panel
         assert not return_button(restored).isHidden()
         return_button(restored).click()
         QApplication.processEvents()
         assert not restored.isFloating()
         assert other.dockWidgetArea(restored) == Qt.DockWidgetArea.RightDockWidgetArea
-        assert set(other.tabifiedDockWidgets(restored)) == {other.inspector_dock, other.solver_dock}
+        assert not other.tabifiedDockWidgets(restored)
         restored.setFloating(True)
         other.actions['reset_layout'].trigger()
         QApplication.processEvents()
         assert not restored.isFloating()
         assert return_button(restored).isHidden()
-        assert set(other.tabifiedDockWidgets(restored)) == {other.inspector_dock, other.solver_dock}
+        assert other.inspection_tabs.currentWidget() is other.inspector_panel
     finally:
         other.close()
+
+
+@pytest.mark.parametrize('key', ['inspector', 'layers', 'solver'])
+def test_view_panel_actions_reopen_inspection_and_select_tab(window, key):
+    tabs = window.inspection_tabs
+    panel = getattr(window, f'{key}_panel')
+    tabs.setCurrentIndex((tabs.indexOf(panel) + 1) % tabs.count())
+    dock = window.inspection_dock
+    dock.close()
+    action = window.actions[f'show_{key}']
+    view_menu = window.menuBar().actions()[1].menu()
+    assert action in view_menu.actions() and not action.isCheckable()
+    action.trigger()
+    assert dock.isVisible() and dock.toggleViewAction().isChecked()
+    assert tabs.currentWidget() is panel and panel.isVisible()
+    action.trigger()
+    assert dock.isVisible()
+    dock.toggleViewAction().trigger()
+    assert dock.isHidden()
+    dock.toggleViewAction().trigger()
+    assert dock.isVisible() and tabs.currentWidget() is panel

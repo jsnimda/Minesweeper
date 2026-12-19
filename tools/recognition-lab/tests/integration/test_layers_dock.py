@@ -18,7 +18,7 @@ def test_group_hierarchy_and_independent_controls(app):
     try:
         titles = ['Image', 'Detection', 'Geometry', 'Cell recognition', 'Solver',
                   'Recognition diagnostics', 'Vector appearance', 'Desktop overlay']
-        scrolls = window.layers_dock.widget().findChildren(QScrollArea)
+        scrolls = window.layers_panel.findChildren(QScrollArea)
         assert len(scrolls) == 1
         scroll = scrolls[0]
         panel = scroll.widget()

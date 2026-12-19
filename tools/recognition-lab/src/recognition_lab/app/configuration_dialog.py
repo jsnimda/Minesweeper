@@ -54,12 +54,12 @@ class ConfigurationDialog(QDialog):
         self._note('Recognition', 'Full-board and selected-cell recognition are available. Frame continuation can reuse compatible geometry.')
         self._note('Validation', 'Geometry validation and solver consistency checks run where applicable; the policies below are not configurable.')
         for category in ('Solver', 'Gameplay'):
-            self._note(category, 'Current solver and gameplay settings remain in the Solver dock and take effect as before.')
-            button = QPushButton('Open Solver dock settings')
+            self._note(category, 'Current solver and gameplay settings are in the Solver tab of Inspection.')
+            button = QPushButton('Open Solver settings')
             button.clicked.connect(open_solver_settings)
             self.forms[category].addRow(button)
-        self._note('Solver', 'The current solver backend is Python. Analysis mode, mine count and node budget are in the Solver dock.')
-        self._note('Gameplay', 'Single-step play, auto-flag and click / capture delays are configured in the Solver dock.')
+        self._note('Solver', 'The current solver backend is Python. Analysis mode, mine count and node budget are in the Solver tab.')
+        self._note('Gameplay', 'Single-step play, auto-flag and click / capture delays are configured in the Solver tab.')
         self._note('History', 'History records and images currently shown in the Explorer are illustrative preview data.')
         self._note('Performance', 'Retained recognition and solver execution traces are recorded automatically when available.')
 

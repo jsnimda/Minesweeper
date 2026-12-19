@@ -1,6 +1,6 @@
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QToolButton
+from PySide6.QtWidgets import QApplication, QDockWidget, QToolButton
 
 from recognition_lab.app.main_window import MainWindow
 
@@ -22,16 +22,17 @@ def test_initial_window_structure_and_shared_actions(monkeypatch):
             'Inspect', 'Numeric CTC', 'Cell Inspector', 'Image Inspector', 'Performance', 'History']
         for dock, name, area in (
             (window.explorer_dock, 'explorerDock', Qt.DockWidgetArea.LeftDockWidgetArea),
-            (window.inspector_dock, 'inspectorDock', Qt.DockWidgetArea.RightDockWidgetArea),
-            (window.layers_dock, 'layersDock', Qt.DockWidgetArea.RightDockWidgetArea),
-            (window.solver_dock, 'solverDock', Qt.DockWidgetArea.RightDockWidgetArea),
+            (window.inspection_dock, 'inspectionDock', Qt.DockWidgetArea.RightDockWidgetArea),
             (window.diagnostics_dock, 'diagnosticsDock', Qt.DockWidgetArea.BottomDockWidgetArea),
         ):
             assert dock.objectName() == name and window.dockWidgetArea(dock) == area
-        assert set(window.tabifiedDockWidgets(window.inspector_dock)) == {window.layers_dock, window.solver_dock}
+        assert set(window.findChildren(QDockWidget, options=Qt.FindChildOption.FindDirectChildrenOnly)) == {
+            window.explorer_dock, window.inspection_dock, window.diagnostics_dock}
+        assert window.inspection_dock.windowTitle() == 'Inspection'
         view_menu = window.menuBar().actions()[1].menu()
-        assert window.layers_dock.toggleViewAction() in view_menu.actions()
-        assert window.solver_dock.toggleViewAction() in view_menu.actions()
+        assert [action.text() for action in view_menu.actions() if action.isCheckable()
+                and action in [dock.toggleViewAction() for dock in window.workspace_controller.docks]] == [
+            'Explorer', 'Inspection', 'Diagnostics']
         file_menu = window.menuBar().actions()[0].menu()
         assert window.actions['open_image'] in file_menu.actions()
         assert window.actions['open_image'] in window.bar.actions()

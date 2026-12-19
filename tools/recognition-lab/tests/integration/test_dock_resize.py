@@ -19,9 +19,9 @@ def test_solver_dock_resizes_through_analysis(app, game, monkeypatch, selected_w
     window = game.window
     window.visualization_mode.setCurrentText('Manual')
     window.show()
-    window.solver_dock.raise_()
+    window.inspection_tabs.setCurrentWidget(window.solver_panel)
     app.processEvents()
-    dock = window.solver_dock
+    dock = window.inspection_dock
     resize_dock(app, window, dock, selected_width)
     gate = Event()
     original = solver_module._analyze_request
@@ -53,26 +53,27 @@ def test_solver_dock_resizes_through_analysis(app, game, monkeypatch, selected_w
 def test_solver_text_wraps_and_other_docks_remain_resizable(app, game):
     window = game.window
     window.show()
-    window.solver_dock.raise_()
+    window.inspection_tabs.setCurrentWidget(window.solver_panel)
     app.processEvents()
     dashboard = window.solver_dashboard
     dashboard.update_summary(None, None, 'A long status ' + 'x' * 500,
                              ['a long readiness explanation ' + 'y' * 500], None)
-    resize_dock(app, window, window.solver_dock, 220)
-    scroll = window.solver_dock.widget().layout().itemAt(1).widget()
+    resize_dock(app, window, window.inspection_dock, 220)
+    scroll = window.solver_panel
     assert scroll.horizontalScrollBar().maximum() == 0
     narrow = dashboard.fields['readiness'].width()
-    resize_dock(app, window, window.solver_dock, 650)
+    resize_dock(app, window, window.inspection_dock, 650)
     assert dashboard.fields['readiness'].width() > narrow
     assert dashboard.fields['readiness'].wordWrap() and dashboard.status.wordWrap()
     assert scroll.horizontalScrollBar().maximum() == 0
-    resize_dock(app, window, window.solver_dock, 220)
-    for dock in (window.inspector_dock, window.layers_dock, window.explorer_dock):
-        dock.raise_()
-        app.processEvents()
-        resize_dock(app, window, dock, 220)
-        resize_dock(app, window, dock, 650)
-        resize_dock(app, window, dock, 220)
+    resize_dock(app, window, window.inspection_dock, 220)
+    for index in range(window.inspection_tabs.count()):
+        window.inspection_tabs.setCurrentIndex(index)
+        resize_dock(app, window, window.inspection_dock, 220)
+        resize_dock(app, window, window.inspection_dock, 650)
+        resize_dock(app, window, window.inspection_dock, 220)
+    resize_dock(app, window, window.explorer_dock, 650)
+    resize_dock(app, window, window.explorer_dock, 220)
 
 
 @pytest.mark.parametrize('width', [220, 650])
@@ -83,13 +84,13 @@ def test_solver_summary_labels_have_visible_text_geometry(app, game, width, avai
 
     window = game.window
     window.show()
-    window.solver_dock.raise_()
+    window.inspection_tabs.setCurrentWidget(window.solver_panel)
     app.processEvents()
     if not available:
         window.solver_controller.settings_changed()
-    resize_dock(app, window, window.solver_dock, width)
+    resize_dock(app, window, window.inspection_dock, width)
     dashboard = window.solver_dashboard
-    scroll = window.solver_dock.widget().layout().itemAt(1).widget()
+    scroll = window.solver_panel
     for key, label in dashboard.fields.items():
         scroll.ensureWidgetVisible(label)
         app.processEvents()

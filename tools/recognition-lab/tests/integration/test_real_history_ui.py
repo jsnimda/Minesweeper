@@ -39,7 +39,9 @@ def test_solver_gameplay_images_and_restore(app, game):
     assert solver.id in panel.items and gameplay.id in panel.items
     frame, cell, result = w.session.frame, w.session.selection.cell_result, w.solver_controller.current_result
     transform, inspector, timeline = w.canvas.transform, w.inspector_pages.currentWidget(), w.diagnostics_panel.currentWidget()
+    w.inspection_tabs.setCurrentWidget(w.layers_panel)
     assert panel.select_record(solver.id)
+    assert w.inspection_tabs.currentWidget() is w.inspector_panel
     assert w.canvas.source_image is None
     assert 'unavailable' in w.content_label.text().lower()
     assert 'safe' in w.solver_dashboard.fields['counts'].text()
@@ -52,6 +54,7 @@ def test_solver_gameplay_images_and_restore(app, game):
     assert w.session.frame is frame and w.session.selection.cell_result is cell
     assert w.solver_controller.current_result is result and w.canvas.transform == transform
     assert w.inspector_pages.currentWidget() is inspector and w.diagnostics_panel.currentWidget() is timeline
+    assert w.inspection_tabs.currentWidget() is w.layers_panel
 
 
 def test_clear_confirmation_and_record_again(app, window, tmp_path, monkeypatch):

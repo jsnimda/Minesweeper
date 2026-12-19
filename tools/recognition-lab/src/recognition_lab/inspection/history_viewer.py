@@ -23,7 +23,7 @@ class HistoryViewer:
     def active(self): return self.record is not None
 
     def _keep_inspector(self, *args):
-        if self.active: self.window.inspector_pages.setCurrentWidget(self.window.history_inspector)
+        if self.active: self.window.select_inspector_page(self.window.history_inspector)
 
     def select(self, identity):
         w = self.window
@@ -33,7 +33,8 @@ class HistoryViewer:
         except KeyError: return
         if not self.active:
             self.saved = (w.canvas.source_image, w.canvas.transform, w.canvas.mode,
-                          w.workspace.currentWidget(), w.canvas.visualization, w.inspector_pages.currentWidget())
+                          w.workspace.currentWidget(), w.canvas.visualization, w.inspector_pages.currentWidget(),
+                          w.inspection_tabs.currentWidget())
             w.content_mode.hide(); self.mode.show(); w.workspace.setCurrentWidget(w.viewer_container)
         self.record = record
         self._images = [ref for ref in artifacts(w.history_recorder.repository.store, record)
@@ -44,7 +45,7 @@ class HistoryViewer:
                 self.mode.addItem(('Recaptured image' if ref.artifact_type == 'gameplay_recapture' else 'Input image') + ' · ' + ref.id)
             if not self._images: self.mode.addItem('Image unavailable')
         w.history_inspector.set_record(record)
-        w.inspector_pages.setCurrentWidget(w.history_inspector)
+        w.select_inspector_page(w.history_inspector)
         self.draw(); w.update_action_states()
 
     def update_solver(self):
@@ -90,7 +91,7 @@ class HistoryViewer:
     def return_to_live(self):
         if not self.active: return
         w = self.window
-        image, transform, mode, workspace, visualization, inspector = self.saved
+        image, transform, mode, workspace, visualization, inspector, inspection_panel = self.saved
         self.record = self.capture = self.saved = None
         self._images = []
         self.mode.hide(); w.content_mode.show()
@@ -98,4 +99,5 @@ class HistoryViewer:
         if mode == 'manual': w.canvas.set_transform(transform)
         w.canvas.set_visualization(visualization)
         w.workspace.setCurrentWidget(workspace); w.inspector_pages.setCurrentWidget(inspector)
+        w.inspection_tabs.setCurrentWidget(inspection_panel)
         w.redraw(); w.viewer_content.clear_cursor_status(); w.update_action_states()

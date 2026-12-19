@@ -79,13 +79,10 @@ class MainWindow(QMainWindow):
         self.setup_viewer_toolbar()
         self._build_welcome_page()
         self._build_explorer_dock()
-        self._build_inspector_dock()
         self._build_configuration_dialog()
-        self._build_layers_dock()
-        self._build_solver_dock()
+        self._build_inspection_dock()
         self._build_diagnostics_dock()
-        docks = (self.explorer_dock, self.inspector_dock, self.layers_dock,
-                 self.solver_dock, self.diagnostics_dock)
+        docks = (self.explorer_dock, self.inspection_dock, self.diagnostics_dock)
         WorkspaceController.initialize_docks(self, *docks)
         self._build_menus()
         self._build_main_toolbar()
@@ -305,7 +302,28 @@ class MainWindow(QMainWindow):
         self.explorer_tabs.addTab(self.history_panel, 'History')
         self.explorer_dock = self.make_dock('Explorer', self.explorer_tabs, Qt.DockWidgetArea.LeftDockWidgetArea)
 
-    def _build_inspector_dock(self):
+    def _build_inspection_dock(self):
+        self.inspection_tabs = QTabWidget()
+        self.inspector_panel = self._build_inspector_panel()
+        self.layers_panel = self._build_layers_panel()
+        self.solver_panel = self._build_solver_panel()
+        self.inspection_tabs.addTab(self.inspector_panel, 'Inspector')
+        self.inspection_tabs.addTab(self.layers_panel, 'Layers')
+        self.inspection_tabs.addTab(self.solver_panel, 'Solver')
+        self.inspection_dock = self.make_dock('Inspection', self.inspection_tabs, Qt.DockWidgetArea.RightDockWidgetArea)
+        self.performance_panel.bind_navigation(self.explorer_tabs, self.inspector_pages, self.select_inspector_page)
+
+    def select_inspector_page(self, page):
+        self.inspector_pages.setCurrentWidget(page)
+        self.inspection_tabs.setCurrentWidget(self.inspector_panel)
+
+    def _show_inspection_panel(self, panel):
+        self.workspace_controller.exit_focus()
+        self.inspection_tabs.setCurrentWidget(panel)
+        self.inspection_dock.show()
+        self.inspection_dock.raise_()
+
+    def _build_inspector_panel(self):
         panel = QWidget()
         layout = QVBoxLayout(panel)
         self.inspector_selector = WheelSafeComboBox()
@@ -323,10 +341,9 @@ class MainWindow(QMainWindow):
         add_page(self.performance_panel.inspector, 'Performance')
         self.history_inspector = HistoryInspector(self.history_recorder.repository)
         add_page(self.history_inspector, 'History')
-        self.performance_panel.bind_navigation(self.explorer_tabs, self.inspector_pages)
-        self.inspector_dock = self.make_dock('Inspector', panel, Qt.DockWidgetArea.RightDockWidgetArea)
+        return panel
 
-    def _build_layers_dock(self):
+    def _build_layers_panel(self):
         panel = QWidget()
         layout = QVBoxLayout(panel)
         layout.setAlignment(Qt.AlignmentFlag.AlignTop)
@@ -448,13 +465,13 @@ class MainWindow(QMainWindow):
         mode_row.addRow('Visualization mode', self.visualization_mode)
         outer_layout.addLayout(mode_row)
         outer_layout.addWidget(scroll, 1)
-        self.layers_dock = self.make_dock('Layers', outer, Qt.DockWidgetArea.RightDockWidgetArea)
         widgets = {**self.layer_widgets, 'cell': self.cell_visible, 'solver': self.solver_overlay}
         self.visualization_state = VisualizationState(self.app_settings, widgets)
         self.visualization_state.switch(self.visualization_mode.currentText(), self.session.selection.snapshot,
                                         self.result_tree_controller.current_identity(), self.session.selection.detection_identity,
                                         self.session.generation)
         self.visualization_mode.currentTextChanged.connect(self.visualization_mode_changed)
+        return outer
 
     def _build_configuration_dialog(self):
         self.configuration_dialog = ConfigurationDialog(self, self.actions, self.open_solver_settings)
@@ -469,8 +486,7 @@ class MainWindow(QMainWindow):
         self.configuration_dialog.add_planned_settings()
 
     def open_solver_settings(self):
-        self.solver_dock.show()
-        self.solver_dock.raise_()
+        self._show_inspection_panel(self.solver_panel)
         self.solver_dashboard.settings_toggle.setChecked(True)
 
     def show_configuration(self):
@@ -482,14 +498,14 @@ class MainWindow(QMainWindow):
         self.configuration_dialog.raise_()
         self.configuration_dialog.activateWindow()
 
-    def _build_solver_dock(self):
+    def _build_solver_panel(self):
         self.solver_dashboard = SolverDashboard(self.actions, self.solver_controller)
         self.solver_dashboard.auto_flag.toggled.connect(self.update_action_states)
         self.solver_mode = self.solver_dashboard.mode
         self.solver_manual_mines = self.solver_dashboard.manual_mines
         self.solver_mines = self.solver_dashboard.mines
         self.solver_budget = self.solver_dashboard.budget
-        self.solver_dock = self.make_dock('Solver', self.scroll_panel(self.solver_dashboard), Qt.DockWidgetArea.RightDockWidgetArea)
+        return self.scroll_panel(self.solver_dashboard)
 
     def solver_settings(self):
         return SolverSettings(self.solver_mode.currentData(),
@@ -511,7 +527,14 @@ class MainWindow(QMainWindow):
         view_menu = menu_bar.addMenu('View')
         for key in ('fit', 'actual', 'grid', 'overlay', 'focus', 'reset_layout'): view_menu.addAction(self.actions[key])
         view_menu.addSeparator()
-        for dock in (self.explorer_dock, self.inspector_dock, self.layers_dock, self.solver_dock, self.diagnostics_dock): view_menu.addAction(dock.toggleViewAction())
+        for dock in (self.explorer_dock, self.inspection_dock, self.diagnostics_dock):
+            view_menu.addAction(dock.toggleViewAction())
+        view_menu.addSeparator()
+        for key, panel in (('show_inspector', self.inspector_panel), ('show_layers', self.layers_panel),
+                           ('show_solver', self.solver_panel)):
+            action = view_menu.addAction(self.inspection_tabs.tabText(self.inspection_tabs.indexOf(panel)))
+            action.triggered.connect(lambda checked, panel=panel: self._show_inspection_panel(panel))
+            self.actions[key] = action
         recognition_menu = menu_bar.addMenu('Recognition')
         for key in ('yolo', 'geometry', 'all', 'cells', 'incremental_cells', 'numeric', 'analyze_board'):
             recognition_menu.addAction(self.actions[key])
@@ -891,6 +914,8 @@ class MainWindow(QMainWindow):
         for widget in (self.zoom_out, self.zoom_in, self.zoom_selector): widget.setEnabled(image)
         self.lifecycle_controller.update_action_availability(idle)
         self.actions['exit_focus'].setEnabled(self.workspace_controller.focus_active)
+        for key in ('show_inspector', 'show_layers', 'show_solver'):
+            self.actions[key].setEnabled(not self.workspace_controller.focus_active)
         self.configuration_controller.update_profile_actions()
         if not hasattr(self, 'history_viewer'):
             return
@@ -1449,7 +1474,7 @@ class MainWindow(QMainWindow):
             if selecting:
                 selection.select_refresh_cell(*cell, extend=extend)
             selection.select_cell(*cell)
-            self.inspector_pages.setCurrentWidget(self.inspector_controller.cell_inspector)
+            self.select_inspector_page(self.inspector_controller.cell_inspector)
             self.refresh_selection()
             return
         if selecting:

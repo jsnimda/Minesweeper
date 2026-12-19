@@ -72,7 +72,9 @@ def test_explorer_tabs_and_inspector_do_not_change_recognition_selection(app, is
         window.inspector_pages.setCurrentWidget(recognition_inspector)
         panel = window.performance_panel
         assert [window.explorer_tabs.tabText(i) for i in range(window.explorer_tabs.count())] == ['Recognition', 'Performance', 'History']
+        window.inspection_tabs.setCurrentWidget(window.layers_panel)
         window.explorer_tabs.setCurrentWidget(panel.explorer)
+        assert window.inspection_tabs.currentWidget() is window.inspector_panel
         assert window.inspector_pages.currentWidget() is panel.inspector
         assert window.inspector_selector.currentText() == 'Performance'
         item = find(panel.tree, 'Grid 2 — cells')

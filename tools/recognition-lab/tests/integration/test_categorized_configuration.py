@@ -1,5 +1,5 @@
 """Offscreen behavior of the modeless categorized settings dialog."""
-from PySide6.QtWidgets import QCheckBox, QComboBox, QScrollArea, QSpinBox
+from PySide6.QtWidgets import QCheckBox, QComboBox, QPushButton, QScrollArea, QSpinBox
 
 from recognition_lab.app.configuration_dialog import CATEGORIES
 from recognition_lab.app.main_window import MainWindow
@@ -105,7 +105,14 @@ def test_existing_solver_controls_and_settings_restore(app, isolate_window_proje
     window = MainWindow()
     try:
         dialog = window.configuration_dialog
-        window.open_solver_settings()
+        window.show()
+        window.inspection_dock.close()
+        dialog.categories.setCurrentRow(CATEGORIES.index('Solver'))
+        button = next(button for button in dialog.pages.currentWidget().findChildren(QPushButton)
+                      if button.text() == 'Open Solver settings')
+        button.click()
+        assert window.inspection_dock.isVisible()
+        assert window.inspection_tabs.currentWidget() is window.solver_panel
         assert window.solver_dashboard.settings_toggle.isChecked()
         window.solver_dashboard.mode.setCurrentIndex(window.solver_dashboard.mode.findData('probability'))
         window.solver_dashboard.budget.setValue(1234)
