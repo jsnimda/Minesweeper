@@ -67,6 +67,55 @@ def current_numeric_labels(selection, image, pipeline):
     return tuple(labels)
 
 
+def scoped_detection_indices(result, scope=None):
+    if result is None:
+        return frozenset()
+    indices = frozenset(range(len(result.detections)))
+    return indices if scope is None or scope.detections is None else indices & scope.detections
+
+
+def scoped_numeric_labels(labels, result, scope=None):
+    allowed = scoped_detection_indices(result, scope)
+    return tuple((index, text) for index, text in labels if index in allowed)
+
+
+def renderable_observations(search, scope=None):
+    if search is None or (scope is not None and not scope.allow_observations):
+        return ()
+    return tuple((index, observation) for index, observation in enumerate(search.observations)
+                 if scope is None or scope.observation is None or scope.observation == index)
+
+
+def rendering_availability(result, scope, numeric_labels, *, source_image):
+    """Match source viewer control availability to primitives accepted by draw()."""
+    if not source_image:
+        return {key: False for key in ('detections', 'numeric', 'inspection', 'boundaries',
+                                       'centers', 'crops', 'tiles', 'initial_tiles', 'retry_tiles')}
+    detection_indices = scoped_detection_indices(result, scope)
+    grids = tuple(grid for index, grid in enumerate(result.grids if result is not None else ())
+                  if scope is None or scope.grids is None or index in scope.grids)
+    searches = tuple(grid.compact_result.boundary_search if grid.compact_result is not None else None
+                     for grid in grids)
+    observations = tuple((search, renderable_observations(search, scope)) for search in searches)
+    initial = any(index in search.initial_indices for search, items in observations
+                  if search is not None for index, _ in items)
+    retry = any(index not in search.initial_indices for search, items in observations
+                if search is not None for index, _ in items)
+    has_plan = bool(scope is not None and scope.plan_boxes)
+    has_diagnostic_boxes = bool(scope is not None and scope.diagnostic_boxes)
+    return {
+        'detections': bool(detection_indices),
+        'numeric': bool(scoped_numeric_labels(numeric_labels, result, scope)),
+        'inspection': bool(result and result.detections),
+        'boundaries': any(grid.candidate_edges is not None for grid in grids),
+        'centers': any(grid.candidate_edges is not None for grid in grids),
+        'crops': has_diagnostic_boxes or any(grid.crop is not None for grid in grids),
+        'tiles': has_plan or any(items for _, items in observations),
+        'initial_tiles': has_plan or initial,
+        'retry_tiles': retry,
+    }
+
+
 def draw_inspection_outlines(canvas, result, layers, style, magnification, dpr, scope=None):
     """Draw lightweight viewer affordances for detections lacking visible boxes."""
     if result is None or not layers.get('inspection') or dpr is None:
@@ -139,9 +188,8 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
         canvas.drawString(text, x + pad, top + pad + font_size, font, skia.Paint(Color=color_with_opacity(foreground), AntiAlias=True))
     draw_inspection_outlines(canvas, result, layers, style, magnification, dpr, scope)
     if layers.get('detections'):
-        for index, d in enumerate(result.detections):
-            if scope is not None and scope.detections is not None and index not in scope.detections:
-                continue
+        for index in sorted(scoped_detection_indices(result, scope)):
+            d = result.detections[index]
             detection_color = DETECTION_COLORS.get(d.name.lower(), 0xff167d86) if interactive else DETECTION_COLORS.get(d.name.lower(), 0xff36cfff) if d.name.lower() in ('game_region', 'game_content') else 0xff36cfff
             stroke.setColor(color_with_opacity(detection_color))
             if interactive: stroke.setStrokeWidth(logical(2))
@@ -151,11 +199,7 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
     if layers.get('numeric') and image_size is not None:
         pad = logical(3) if interactive else dim(3)
         height = font_size + 2 * pad
-        for index, text in numeric_labels:
-            if scope is not None and scope.detections is not None and index not in scope.detections:
-                continue
-            if not 0 <= index < len(result.detections):
-                continue
+        for index, text in scoped_numeric_labels(numeric_labels, result, scope):
             detection = result.detections[index]
             display = text if text else '(empty prediction)'
             width = font.measureText(display) + 2 * pad
@@ -172,14 +216,12 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
         status = compact.status if compact is not None else 'rejected'
         color = COLORS.get(status, 0xffffc34d)
         stroke.setColor(color_with_opacity(color))
-        if layers.get('crops') and not (scope is not None and scope.diagnostic_boxes):
+        if layers.get('crops') and grid.crop is not None and not (scope is not None and scope.diagnostic_boxes):
             canvas.drawRect(skia.Rect.MakeLTRB(*grid.crop.box), stroke)
         if layers.get("tiles") and compact is not None and compact.boundary_search is not None:
             search = compact.boundary_search
             initial = set(search.initial_indices)
-            for index, observation in enumerate(search.observations):
-                if scope is not None and (not scope.allow_observations or (scope.observation is not None and scope.observation != index)):
-                    continue
+            for index, observation in renderable_observations(search, scope):
                 is_initial = index in initial
                 if not layers.get('initial_tiles' if is_initial else 'retry_tiles', True):
                     continue

@@ -122,6 +122,7 @@ class VisualizationState:
         self._resolved = None
         self._association_token = None
         self._association = None
+        self.availability = {key: True for key in widgets}
         for key, widget in widgets.items():
             widget.toggled.connect(lambda value, key=key: self.changed(key, value))
 
@@ -143,6 +144,15 @@ class VisualizationState:
         for key, widget in self.widgets.items():
             with self._blocker(widget):
                 widget.setChecked(visible.get(key, False))
+
+    def set_availability(self, availability):
+        """Availability gates controls; it never changes requested visibility."""
+        self.availability = {key: bool(availability.get(key, False)) for key in self.widgets}
+        for key, widget in self.widgets.items():
+            widget.setEnabled(self.availability[key])
+
+    def effective(self, key):
+        return self.availability.get(key, False) and self.widgets[key].isChecked()
 
     def switch(self, mode, snapshot, identity, detection_token=None, image_token=None):
         self.mode = mode

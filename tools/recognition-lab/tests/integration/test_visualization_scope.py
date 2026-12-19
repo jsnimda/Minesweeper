@@ -11,8 +11,8 @@ from recognition_lab.capture.frame import Frame
 from recognition_lab.inspection.explorer import explorer_items
 from recognition_lab.recognition.results import Crop, Detection, GeometryResult, NumericFailure, RecognitionResult
 from recognition_lab.recognition.state import RecognitionSelection, ResultId
-from recognition_lab.viewer.rendering import RecognitionStyle, draw
-from recognition_lab.viewer.visualization_scope import resolve_visualization
+from recognition_lab.viewer.rendering import RecognitionStyle, draw, rendering_availability
+from recognition_lab.viewer.visualization_scope import VisualizationScope, resolve_visualization
 from tests.support.observations import example, nodes
 
 
@@ -317,3 +317,132 @@ def test_scopes_exclude_invalid_geometry_ownership():
     assert scope.detections == {0} and scope.grids == set()
     right = resolve_visualization(state.snapshot, explorer_items(state.snapshot)[1].identity)
     assert right.scope.grids == {1}
+
+
+def test_render_availability_matches_scope_and_actual_observation_prerequisites():
+    result = fixture()
+    # One stored observation, deliberately at a non-initial index: eligibility is index based.
+    search = SimpleNamespace(observations=(object(),), initial_indices=(1,))
+    result.grids[0].compact_result = SimpleNamespace(
+        boundary_search=search,
+        candidate_geometry=SimpleNamespace(x_edges=np.array([0, 1]), y_edges=np.array([0, 1])),
+        accepted=True,
+    )
+    game_one = VisualizationScope(detections=frozenset((1, 3, 5)), grids=frozenset((0,)))
+    available = rendering_availability(result, game_one, ((0, 'only other game'),), source_image=True)
+    assert available['detections'] and available['inspection']
+    assert not available['numeric']  # globally present result belongs to the other game's scope
+    assert available['boundaries'] and available['centers'] and available['crops']
+    assert available['tiles'] and not available['initial_tiles'] and available['retry_tiles']
+
+    observation = VisualizationScope(detections=frozenset((1,)), grids=frozenset((0,)),
+                                     observation=1)
+    unavailable = rendering_availability(result, observation, (), source_image=True)
+    assert unavailable['detections'] and unavailable['inspection']
+    assert not unavailable['tiles'] and not unavailable['retry_tiles']
+    assert not any(rendering_availability(result, game_one, ((0, 'x'),), source_image=False).values())
+
+    empty = VisualizationScope(detections=frozenset(), grids=frozenset())
+    empty_availability = rendering_availability(result, empty, ((0, 'global'),), source_image=True)
+    assert not empty_availability['detections'] and not empty_availability['numeric']
+    assert empty_availability['inspection']
+    canvas = Canvas()
+    draw(canvas, result, {'detections': empty_availability['detections'],
+                          'inspection': empty_availability['inspection']},
+         RecognitionStyle('image'), 2, 1, scope=empty)
+    assert len(canvas.rectangles) == len(result.detections) and not canvas.labels
+
+
+def test_scoped_cell_and_solver_availability_across_games(app, monkeypatch):
+    import recognition_lab.app.main_window as main_window
+
+    window = MainWindow()
+    try:
+        window.show_diagnostics = lambda: None
+        window.set_frame(Frame(np.zeros((100, 300, 3), dtype=np.uint8), None, 'scoped overlays'))
+        result = fixture()
+        window.recognition_controller.accept_result(result)
+        state = window.session.selection
+        groups = explorer_items(state.snapshot)
+        cell_values = ((SimpleNamespace(index=0), object()),)
+        state.cell_results = lambda: cell_values
+        solver_result = SimpleNamespace(request=SimpleNamespace(
+            recognition=SimpleNamespace(grid=result.grids[0])), analysis=object())
+        monkeypatch.setattr(main_window, 'visible_solver_result', lambda *args: solver_result)
+        monkeypatch.setattr(main_window, 'solver_overlay_description', lambda *args, **kwargs: 'solver')
+        window.content_mode.setCurrentText('Source image')
+        window.result_tree.setCurrentItem(find_item(window.result_tree, groups[0].identity))
+        assert window.visualization_state.availability['cell']
+        assert window.visualization_state.availability['solver']
+        window.result_tree.setCurrentItem(find_item(window.result_tree, groups[1].identity))
+        assert not window.visualization_state.availability['cell']
+        assert not window.visualization_state.availability['solver']
+    finally:
+        window.close(); app.processEvents()
+
+
+def test_pixel_grid_availability_tracks_zoom_without_clearing_request(app):
+    from recognition_lab.viewer.viewport import ViewportTransform
+
+    window = MainWindow()
+    try:
+        window.set_frame(Frame(np.zeros((100, 100, 3), dtype=np.uint8), None, 'pixel grid'))
+        window.pixel_grid.setChecked(True)
+        assert not window.pixel_grid.isEnabled()
+        assert window.pixel_grid.isChecked() and window.canvas.pixel_grid_visible
+        scope = window.visualization_state.scope
+        visualization = window.canvas.visualization
+        window.canvas.set_transform(ViewportTransform(8))
+        assert window.pixel_grid.isEnabled() and window.pixel_grid.isChecked()
+        assert window.visualization_state.scope is scope and window.canvas.visualization is visualization
+        window.canvas.set_transform(ViewportTransform(1))
+        assert not window.pixel_grid.isEnabled() and window.pixel_grid.isChecked()
+        assert window.canvas.pixel_grid_visible
+    finally:
+        window.close(); app.processEvents()
+
+
+def test_layer_availability_preserves_requests_and_restores_for_manual_scope(app):
+    window = MainWindow()
+    try:
+        window.set_frame(Frame(np.zeros((100, 300, 3), dtype=np.uint8), None, 'availability'))
+        result = fixture()
+        window.recognition_controller.accept_result(result)
+        state = window.session.selection
+        groups = explorer_items(state.snapshot)
+        first, second = (find_item(window.result_tree, groups[i].identity) for i in range(2))
+        # A numeric result exists globally but is outside the selected game's scope.
+        state.current_numeric_result = lambda index, image, pipeline: (
+            SimpleNamespace(inference=SimpleNamespace(text='other game')) if index == 0 else None)
+        window.show_diagnostics = lambda: None
+        window.redraw()
+        first = find_item(window.result_tree, groups[0].identity)
+        window.result_tree.setCurrentItem(first)
+        numeric = window.layer_widgets['numeric']
+        assert numeric.isChecked() and not numeric.isEnabled()
+        assert window.layer_widgets['inspection'].isEnabled()
+        window.layer_widgets['boundaries'].setChecked(True)
+        assert window.layer_widgets['boundaries'].isChecked() and not window.layer_widgets['boundaries'].isEnabled()
+        assert not window.actions['grid'].isEnabled()
+
+        # Adding an in-scope result restores availability without changing the request.
+        state.current_numeric_result = lambda index, image, pipeline: (
+            SimpleNamespace(inference=SimpleNamespace(text='in scope')) if index in (0, 5) else None)
+        window.redraw()
+        assert numeric.isChecked() and numeric.isEnabled()
+        window.layer_widgets['detections'].setChecked(False)
+        assert window.layer_widgets['inspection'].isEnabled()
+        assert window.visualization_state.effective('detections') is False
+        assert window.visualization_state.effective('inspection')
+        assert window.visualization_state.overrides['detections'] is False
+
+        # Manual is global and retains the user's state across the mode switch.
+        window.visualization_mode.setCurrentText('Manual')
+        assert window.visualization_state.scope.detections is None
+        assert numeric.isEnabled() and window.layer_widgets['detections'].isChecked()
+        window.layer_widgets['detections'].setChecked(False)
+        assert window.visualization_state.manual['detections'] is False
+        assert window.app_settings.value('layers/manual/detections', True, type=bool) is False
+        window.app_settings.sync()
+    finally:
+        window.close(); app.processEvents()

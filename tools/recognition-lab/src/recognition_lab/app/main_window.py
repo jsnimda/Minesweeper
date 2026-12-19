@@ -48,10 +48,10 @@ from ..viewer.cell_visualization import (CONFIDENCE_LEGEND, STATE_LEGEND, draw_c
 from ..viewer.content import ViewerContent
 from ..viewer.desktop_overlay import Overlay, OverlayState
 from ..viewer.image_viewer import ImageViewer
-from ..viewer.rendering import (RecognitionStyle, current_numeric_labels, draw,
+from ..viewer.rendering import (RecognitionStyle, current_numeric_labels, rendering_availability, draw,
                                 draw_boundary_diagnostics, draw_selection)
 from ..viewer.selection import hit_detection, image_point, selection_region
-from ..viewer.viewport import WHEEL_STEP_FACTOR
+from ..viewer.viewport import WHEEL_STEP_FACTOR, visible_pixel_grid
 from ..viewer.visualization_scope import VisualizationState
 from ..viewer.solver_visualization import (draw_solver_overlay, solver_overlay_description,
                                             visible_solver_result)
@@ -560,6 +560,7 @@ class MainWindow(QMainWindow):
         self.cursor_status = QLabel('Cursor: —'); self.device_status = QLabel('Device setting: auto')
         for label in (self.image_status, self.zoom_status, self.cursor_status, self.device_status): self.statusBar().addPermanentWidget(label)
         self.canvas.magnification_changed.connect(self.update_zoom_status)
+        self.canvas.transform_changed.connect(self.update_pixel_grid_availability)
         self.viewer_content = ViewerContent(
             self.session, self.canvas, self.content_mode, self.content_label, self.legend_label,
             self.image_status, self.cursor_status)
@@ -885,9 +886,8 @@ class MainWindow(QMainWindow):
         self.update_settings_status(settings)
         self.actions['overlay'].setEnabled(not capturing and ((result and mapped) or self.overlay.isVisible()))
         self.file_list.setEnabled(not capturing)
-        for key in ('fit', 'actual', 'grid'): self.actions[key].setEnabled(image)
+        for key in ('fit', 'actual'): self.actions[key].setEnabled(image)
         for widget in (self.zoom_out, self.zoom_in, self.zoom_selector): widget.setEnabled(image)
-        self.toolbar_pixel_grid.setEnabled(image)
         self.lifecycle_controller.update_action_availability(idle)
         self.actions['exit_focus'].setEnabled(self.workspace_controller.focus_active)
         self.configuration_controller.update_profile_actions()
@@ -960,8 +960,6 @@ class MainWindow(QMainWindow):
         if self.actions['grid'].isChecked() != self.layer_widgets['boundaries'].isChecked():
             with QSignalBlocker(self.actions['grid']):
                 self.actions['grid'].setChecked(self.layer_widgets['boundaries'].isChecked())
-        layers = self.layers()
-        bounds = selection_region(selection.snapshot, selection.selected, layers)
         style = RecognitionStyle(self.stroke_mode.currentData(), self.stroke_width.value(), self.vector_opacity.value() / 100)
         self.viewer_content.update()
         cell_result = selection.cell_result
@@ -972,29 +970,42 @@ class MainWindow(QMainWindow):
         all_cell_results = selection.cell_results() if self.viewer_content.kind == 'source' else ()
         cell_results = tuple((identity, value) for identity, value in all_cell_results
                              if scope.grids is None or identity.index in scope.grids)
-        cell_available = overlay_available(self.content_mode.currentText(), all_cell_results)
-        self.cell_visible.setEnabled(cell_available)
-        self.cell_overlay.setEnabled(cell_available)
-        self.cell_opacity.setEnabled(cell_available and self.cell_visible.isChecked())
-        self.cell_legend.setText(('Cell visualization unavailable for this content' if not cell_available else
-                                  'Cell visualization off' if not self.cell_visible.isChecked() else
-                                  STATE_LEGEND if cell_mode == 'Predicted states' else CONFIDENCE_LEGEND))
-        cell_opacity = self.cell_opacity.value() / 100
+        cell_available = overlay_available(self.content_mode.currentText(), cell_results)
+        source_image = self.viewer_content.kind == 'source' and self.session.frame is not None
+        numeric_labels = (current_numeric_labels(selection, self.session.frame.image, self.pipeline)
+                          if source_image else ())
+        availability = rendering_availability(result, scope, numeric_labels, source_image=source_image)
+        availability['cell'] = cell_available
         solver_mode = self.content_mode.currentText()
-        solver_result = visible_solver_result(self.solver_controller, self.solver_overlay.isChecked(), solver_mode)
+        solver_result = visible_solver_result(self.solver_controller, True, solver_mode)
         if solver_result is not None and scope.grids is not None:
             solver_grid = solver_result.request.recognition.grid
             if not any(selection.snapshot.result.grids[i] is solver_grid for i in scope.grids):
                 solver_result = None
-        solver_enabled = solver_result is not None
+        availability['solver'] = solver_result is not None
+        self.visualization_state.set_availability(availability)
+        self.update_pixel_grid_availability()
+        self.actions['grid'].setEnabled(self.session.frame is not None and availability['boundaries'])
+        cell_effective = self.visualization_state.effective('cell')
+        self.cell_overlay.setEnabled(cell_available)
+        self.cell_opacity.setEnabled(cell_effective)
+        self.cell_legend.setText(('Cell visualization unavailable for this content' if not cell_available else
+                                  'Cell visualization off' if not self.cell_visible.isChecked() else
+                                  STATE_LEGEND if cell_mode == 'Predicted states' else CONFIDENCE_LEGEND))
+        cell_opacity = self.cell_opacity.value() / 100
+        solver_enabled = self.visualization_state.effective('solver')
+        if not solver_enabled:
+            solver_result = None
+        self.solver_probability_labels.setEnabled(solver_enabled)
         carried_geometry = bool(selection.snapshot and selection.snapshot.result.carried_geometry)
         solver_note = solver_overlay_description(solver_result, carried_geometry=carried_geometry)
         self.solver_overlay_legend.setText(solver_note)
         if solver_result is not None:
             self.content_label.setText(self.content_label.text() + ' · ' + solver_note)
+        layers = {key: self.visualization_state.effective(key) for key in self.layer_widgets}
+        bounds = selection_region(selection.snapshot, selection.selected, layers)
         if self.viewer_content.kind == 'source':
             image = self.session.frame.image if self.session.frame is not None else None
-            numeric_labels = current_numeric_labels(selection, image, self.pipeline)
             image_size = self.session.frame.size if image is not None else None
             boundary_overlay = self.diagnostics_panel.boundary_overlay(selection.snapshot, selection.selected)
             def visualize(canvas, magnification, dpr):
@@ -1025,6 +1036,15 @@ class MainWindow(QMainWindow):
             self.canvas.set_visualization(None)
         self.canvas.refresh_cursor()
         self.overlay.update()
+
+    def update_pixel_grid_availability(self, *args):
+        source_image = (hasattr(self, 'viewer_content') and self.viewer_content.kind == 'source'
+                        and self.session.frame is not None)
+        available = bool(source_image and self.canvas.image_size and visible_pixel_grid(
+            self.canvas.transform, self.canvas.image_size, (self.canvas.width(), self.canvas.height()),
+            self.canvas.tracked_dpr) is not None)
+        self.pixel_grid.setEnabled(available)
+        self.toolbar_pixel_grid.setEnabled(available)
 
     def refresh_derived_results(self):
         self.result_tree_controller.refresh()
