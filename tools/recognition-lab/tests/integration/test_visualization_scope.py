@@ -117,22 +117,27 @@ def test_inspection_outlines_scope_visibility_opacity_and_fixed_style():
     canvas = Canvas()
     draw(canvas, result, {'inspection': True, 'detections': True},
          RecognitionStyle('screen', 7, .0), 4, 2, scope=scope)
-    outline_paints = [(color, width, style) for color, width, style in canvas.paints if color >> 24 == 76]
+    outline_paints = [(color, width, style) for color, width, style in canvas.paints if style == skia.Paint.kStroke_Style and width == .25]
     assert len(outline_paints) == len(result.detections)  # zero opacity makes every full box effectively hidden
+    assert all(color >> 24 == 255 for color, _, _ in outline_paints)
     assert (0, 0, 100, 100) in canvas.rectangles  # outside selected game's scope
     assert all(width == .25 and style == skia.Paint.kStroke_Style for _, width, style in outline_paints)
     for magnification, dpr, width, vector_width, opacity in ((1, 1, 1, .5, .2), (2, 2, .5, 8, 1), (4, 3, .25, 2, .7)):
         scaled = Canvas()
         draw(scaled, result, {'inspection': True, 'detections': True}, RecognitionStyle('image', vector_width, opacity),
              magnification, dpr, scope=scope)
-        outline_widths = [width_value for color, width_value, _ in scaled.paints if color >> 24 == 76]
+        outline_paints = [(color, width_value) for color, width_value, style in scaled.paints
+                          if style == skia.Paint.kStroke_Style and width_value == 1 / magnification]
+        outline_widths = [width_value for _, width_value in outline_paints]
         assert len(outline_widths) == len(result.detections) - len(scope.detections)
+        assert all(color >> 24 == 255 for color, _ in outline_paints)
         assert all(value == width for value in outline_widths)
     canvas = Canvas()
     draw(canvas, result, {'inspection': True, 'detections': False},
          RecognitionStyle('image', 6, 1), 4, 2, scope=scope)
-    outline_paints = [(color, width) for color, width, _ in canvas.paints if color >> 24 == 76]
+    outline_paints = [(color, width) for color, width, style in canvas.paints if style == skia.Paint.kStroke_Style and width == .25]
     assert len(outline_paints) == len(result.detections)
+    assert all(color >> 24 == 255 for color, _ in outline_paints)
     assert all(width == .25 for _, width in outline_paints)
 
 

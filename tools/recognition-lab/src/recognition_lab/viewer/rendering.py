@@ -76,13 +76,14 @@ def draw_inspection_outlines(canvas, result, layers, style, magnification, dpr, 
         scope.detections if scope is not None and scope.detections is not None
         else frozenset(range(len(result.detections)))
     ) if full_boxes else frozenset()
+    # magnification is physical_scale(logical_zoom, DPR), matching source canvas coordinates.
     width = 1.0 / magnification
     paint = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style, StrokeWidth=width)
     for index, detection in enumerate(result.detections):
         if index in rendered:
             continue
         color = DETECTION_COLORS.get(detection.name.lower(), 0xff167d86)
-        paint.setColor(round(((color >> 24) & 255) * .3) << 24 | (color & 0xffffff))
+        paint.setColor(color)
         canvas.drawRect(skia.Rect.MakeLTRB(*detection.box), paint)
 
 
