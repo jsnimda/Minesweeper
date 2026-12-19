@@ -2,7 +2,7 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPalette
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QTabWidget
+from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QPushButton, QTabWidget
 
 from recognition_lab.app import main_window as ui, preferences_controller
 
@@ -31,8 +31,13 @@ def test_preview_and_acceptance(window, monkeypatch):
         applied.append((widget, scheme))
         apply(widget, scheme, style)
     def interact(dialog):
+        select(dialog.toolbar, 'icons')
+        assert window.bar.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
         select(dialog.widget_style, 'fusion')
         select(dialog.color_scheme, 'dark')
+        assert window.bar.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
+        select(dialog.toolbar, 'text')
+        assert window.bar.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextOnly
         assert applied == [('fusion', 'system'), ('fusion', 'dark')]
         QApplication.processEvents()
         for widget in (QApplication.instance(), window, dialog, dialog.widget_style,
@@ -41,8 +46,10 @@ def test_preview_and_acceptance(window, monkeypatch):
             assert widget.palette().color(QPalette.ColorRole.Window).name() == '#353535'
             assert widget.palette().color(QPalette.ColorRole.WindowText).name() == '#f0f0f0'
         assert window.app_settings.value('preferences/color_scheme') is None
+        assert window.app_settings.value('preferences/toolbar') is None
         dialog.categories.setCurrentRow(2)
         assert dialog.values()['color_scheme'] == 'dark'
+        assert window.bar.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextOnly
         dialog.accept()
         return dialog.result()
     monkeypatch.setattr(preferences_controller, 'apply_appearance', record)
@@ -55,23 +62,29 @@ def test_preview_and_acceptance(window, monkeypatch):
     assert applied[-1] == ('fusion', 'dark')
     assert window.app_settings.value('preferences/widget_style') == 'fusion'
     assert window.app_settings.value('preferences/color_scheme') == 'dark'
+    assert window.bar.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextOnly
+    assert window.app_settings.value('preferences/toolbar') == 'text'
 
 
 @pytest.mark.parametrize('dismiss', ['cancel', 'close', 'escape'])
 def test_rejection_restores_original(window, monkeypatch, dismiss):
     controller = window.preferences_controller
-    controller.values.update(widget_style='fusion', color_scheme='light')
+    controller.values.update(widget_style='fusion', color_scheme='light', toolbar='icons')
     controller.apply_preferences()
+    window.app_settings.setValue('preferences/toolbar', 'icons')
     applied = []
     apply = preferences_controller.apply_appearance
     def record(widget, scheme, style):
         applied.append((widget, scheme))
         apply(widget, scheme, style)
     def interact(dialog):
+        select(dialog.toolbar, 'text')
+        assert window.bar.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextOnly
         select(dialog.color_scheme, 'dark')
         select(dialog.widget_style, 'system')
+        assert window.app_settings.value('preferences/toolbar') == 'icons'
         if dismiss == 'cancel':
-            dialog.reject()
+            dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Cancel).click()
         elif dismiss == 'close':
             dialog.close()
         else:
@@ -86,7 +99,29 @@ def test_rejection_restores_original(window, monkeypatch, dismiss):
     assert QApplication.palette().color(QPalette.ColorRole.Window).name() == '#efefef'
     assert window.palette().color(QPalette.ColorRole.Window).name() == '#efefef'
     assert controller.values['color_scheme'] == 'light'
+    assert controller.values['toolbar'] == 'icons'
+    assert window.bar.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
+    assert window.app_settings.value('preferences/toolbar') == 'icons'
     assert window.app_settings.value('preferences/color_scheme') is None
+
+
+def test_restore_defaults_previews_toolbar_without_persisting(window, monkeypatch):
+    controller = window.preferences_controller
+    controller.values['toolbar'] = 'icons'
+    controller.apply_preferences()
+    window.app_settings.setValue('preferences/toolbar', 'icons')
+
+    def interact(dialog):
+        dialog.restore_defaults()
+        assert window.bar.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextBesideIcon
+        assert window.app_settings.value('preferences/toolbar') == 'icons'
+        dialog.reject()
+        return dialog.result()
+
+    monkeypatch.setattr(preferences_controller.PreferencesDialog, 'exec', interact)
+    controller.edit_preferences()
+    assert window.bar.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
+    assert window.app_settings.value('preferences/toolbar') == 'icons'
 
 
 def test_saved_appearance_is_applied_on_startup(monkeypatch, tmp_path):

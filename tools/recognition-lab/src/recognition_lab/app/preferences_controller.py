@@ -78,6 +78,8 @@ class PreferencesController:
 
         dialog.widget_style.currentIndexChanged.connect(preview_appearance)
         dialog.color_scheme.currentIndexChanged.connect(preview_appearance)
+        dialog.toolbar.currentIndexChanged.connect(
+            lambda: self.set_toolbar_style(_TOOLBAR_STYLES[dialog.toolbar.currentData()]))
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.values = dialog.values()
             for key, value in self.values.items():
@@ -85,6 +87,7 @@ class PreferencesController:
             self.apply_preferences()
         else:
             apply_appearance(*original_appearance, self.system_style)
+            self.set_toolbar_style(_TOOLBAR_STYLES[self.values['toolbar']])
             self.refresh_icons()
 
     def sampling_config(self):
