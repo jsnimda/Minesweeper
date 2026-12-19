@@ -121,7 +121,8 @@ class LivePerformance:
             if job not in live and execution.status not in ('failed', 'cancelled'):
                 continue
             trace = execution.trace
-            label = f'#{execution.number} {execution.label}'
+            session_execution_id = f'#{execution.number}'
+            label = f'{session_execution_id} {execution.label}'
             if trace is not None:
                 traces.append(trace)
                 root = trace_node(trace, execution.measurements)
@@ -130,5 +131,6 @@ class LivePerformance:
                                        measurements=execution.measurements.get(None, ()))
             details = root.details + ((('Error', execution.error),) if execution.error is not None else ())
             roots.append(replace(root, key=f'execution:{execution.identity}', label=label,
-                                 status=execution.status, details=details, execution_id=execution.identity))
+                                 status=execution.status, details=details, execution_id=execution.identity,
+                                 session_execution_id=session_execution_id))
         return tuple(roots), tuple(traces)

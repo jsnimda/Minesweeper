@@ -28,7 +28,7 @@ from ..inspection.history_viewer import HistoryViewer
 from ..inspection.cell_inspection import hit_recognition, selected_bounds
 from ..inspection.dense_inspection import OVERVIEW_MODE, PREDICTION_MODES
 from ..inspection.inspector_controller import InspectorController, selected_numeric_result
-from ..inspection.performance_inspection import recognition_performance
+from ..inspection.performance_inspection import recognition_performance, viewer_producer
 from ..inspection.result_tree_controller import ResultTreeController
 from ..models.configuration import MODEL_KEYS, checkpoint_path, model_directory, stored_path
 from ..models.configuration_controller import ModelConfigurationController
@@ -343,12 +343,14 @@ class MainWindow(QMainWindow):
             key = ('history', history.record.id)
             available = {'history'}
             preferred = 'history'
-        elif (self.explorer_tabs.currentWidget() is self.performance_panel.explorer
-              and (operation := self.performance_panel.selected_key) is not None):
+        elif self.explorer_tabs.currentWidget() is self.performance_panel.explorer:
             self.performance_panel.show_selected_operation()
+            operation = self.performance_panel.selected_key
             key = ('performance', operation)
-            available = {'performance', 'image'} if frame is not None else {'performance'}
-            preferred = 'performance'
+            preferred = 'performance' if operation is not None else 'image'
+            available = {preferred}
+            if frame is not None:
+                available.add('image')
         else:
             identity = selection.selected
             if selection.snapshot is None or selection.snapshot.node(identity) is None:
@@ -1229,9 +1231,7 @@ class MainWindow(QMainWindow):
         self.result_tree_controller.rebuild()
         self.refresh_selection()
 
-    def refresh_selection(self, *, from_viewer=False):
-        if from_viewer and self.explorer_tabs.currentWidget() is self.performance_panel.explorer:
-            self.explorer_tabs.setCurrentWidget(self.recognition_explorer)
+    def refresh_selection(self):
         self.refresh_derived_results()
         self.update_empty_states()
         self.update_action_states()
@@ -1638,6 +1638,7 @@ class MainWindow(QMainWindow):
         annotation = self.canvas.annotation_at(selection.snapshot, point) if mode == 'Source image' else None
         action = self.actions['select_cells']
         selecting = action.isEnabled() and action.isChecked()
+        performance_active = self.explorer_tabs.currentWidget() is self.performance_panel.explorer
         hit = None
         if selecting:
             if annotation is not None and annotation.cell is not None:
@@ -1658,8 +1659,11 @@ class MainWindow(QMainWindow):
             if selecting:
                 selection.select_refresh_cell(*cell, extend=extend)
             selection.select_cell(*cell)
-            self.select_inspector_page('cell')
+            if not performance_active:
+                self.select_inspector_page('cell')
             self.refresh_selection()
+            if performance_active:
+                self.select_viewer_producer()
             return
         if selecting:
             return
@@ -1673,7 +1677,15 @@ class MainWindow(QMainWindow):
             selection.snapshot, self.canvas.transform, point, self.canvas.image_size, True)
         selection.select(identity)
         self.result_tree_controller.sync_selection()
-        self.refresh_selection(from_viewer=True)
+        self.refresh_selection()
+        if performance_active and identity is not None:
+            self.select_viewer_producer()
+
+    def select_viewer_producer(self):
+        frame = self.session.frame
+        reference = viewer_producer(self.session.selection, frame.image if frame is not None else None,
+                                    self.pipeline, self.live_performance)
+        self.performance_panel.select_operation(reference)
 
     def navigate_result(self, identity):
         bounds = selection_region(self.session.selection.snapshot, identity)

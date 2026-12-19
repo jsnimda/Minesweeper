@@ -13,6 +13,25 @@ _GEOMETRY_MEASUREMENTS = {
 }
 
 
+def _producer_owner(selection, kind, index, image, pipeline):
+    if kind == 'detection':
+        return selection.detection_identity
+    if kind == 'numeric':
+        return selection.current_numeric_result(index, image, pipeline)
+    if kind == 'cell':
+        return selection.cell_result_for(selection.snapshot.geometry_id(index))
+    if kind in _GEOMETRY_MEASUREMENTS or kind == 'trial':
+        return selection.geometry_identity
+
+
+def viewer_producer(selection, image, pipeline, live):
+    """Resolve only the producer of the actual viewer hit, without related results."""
+    identity = selection.selected
+    if selection.snapshot is None or selection.snapshot.node(identity) is None:
+        return None
+    return live.operation_for(_producer_owner(selection, identity.kind, identity.index, image, pipeline))
+
+
 def recognition_performance(selection, identity, image, pipeline, live, panel):
     snapshot = selection.snapshot
     if snapshot is None or identity is None:
@@ -26,12 +45,14 @@ def recognition_performance(selection, identity, image, pipeline, live, panel):
                 inspections[key] = value
 
     def numeric(index):
-        value = selection.current_numeric_result(index, image, pipeline)
+        value = _producer_owner(selection, 'numeric', index, image, pipeline)
         if value is not None:
             add(value, (f'numeric:{id(value)}',), 'Recognition of one numeric display.', ('numeric', index))
 
     def cell(geometry_id, *, individual=False):
-        value = selection.cell_result_for(geometry_id)
+        if geometry_id is None:
+            return
+        value = _producer_owner(selection, 'cell', geometry_id.index, image, pipeline)
         if value is not None:
             scope = ('Shared grid-level cell recognition, including batched work and any reused predictions.'
                      if individual else 'Cell recognition for one grid, including any batched work.')
@@ -44,7 +65,8 @@ def recognition_performance(selection, identity, image, pipeline, live, panel):
             scope = 'Recorded predictor and lattice fitting intervals for one preliminary trial.'
         else:
             path, scope = _GEOMETRY_MEASUREMENTS[identity.kind]
-        add(selection.geometry_identity, ('geometry', str(identity.index), *path), scope,
+        add(_producer_owner(selection, identity.kind, identity.index, image, pipeline),
+            ('geometry', str(identity.index), *path), scope,
             (identity.kind, identity.index, identity.subindex))
 
     if identity.kind in ('game', 'unassociated'):
@@ -72,7 +94,8 @@ def recognition_performance(selection, identity, image, pipeline, live, panel):
             return tuple(inspections.values())
 
     if indices:
-        add(selection.detection_identity, ('detection',), 'Shared screenshot-level detection across all results.',
+        add(_producer_owner(selection, 'detection', None, image, pipeline),
+            ('detection',), 'Shared screenshot-level detection across all results.',
             ('detection',))
     for index in indices:
         numeric(index)

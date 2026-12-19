@@ -4,6 +4,8 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 from PIL import Image
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
 
 from recognition_lab.app import main_window as ui
 from recognition_lab.diagnostics.live_performance import OperationReference
@@ -14,6 +16,7 @@ from recognition_lab.recognition.state import ResultId
 from recognition_lab.viewer.viewport import ViewportTransform
 from tests.integration.test_capture_continuation import window
 from tests.integration.test_recognition_history import prepare
+from tests.app.test_wheel_safe import wheel
 from tests.support.cells import board, grids_result, recognition
 from tests.support.observations import example, nodes
 from tests.support.operations import deliver
@@ -38,6 +41,27 @@ def measurement(window, name):
 def run(app, window, mode):
     window.recognition_controller.run(mode)
     deliver(app, window.operations)
+
+
+def viewer_point(window, x, y):
+    x, y = window.canvas.transform.to_viewport(x, y)
+    point = QPoint(round(x), round(y))
+    assert window.canvas.rect().contains(point)
+    return point
+
+
+def click_viewer(window, x, y, *, modifiers=Qt.KeyboardModifier.NoModifier):
+    QTest.mouseClick(window.canvas, Qt.MouseButton.LeftButton, modifiers, viewer_point(window, x, y))
+
+
+def click_annotation(window, identity):
+    canvas = window.canvas
+    canvas.repaint()
+    hit, = [hit for hit in canvas._painted_annotations if hit.identity == identity and hit.cell is None]
+    left, top, right, bottom = hit.bounds
+    point = viewer_point(window, (left + right) / 2, (top + bottom) / 2)
+    assert canvas.annotation_at(window.session.selection.snapshot, (point.x(), point.y())) == hit
+    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=point)
 
 
 def traced_fixture(window, monkeypatch):
@@ -104,7 +128,7 @@ def test_replacements_keep_complete_runs_and_history(app, window, tmp_path, monk
     state.select(state.snapshot.geometry_id(1))
     window.refresh_selection()
     assert performance_visible(window)
-    assert measurement(window, 'Execution ID') == store.children(context.id)[3].id
+    assert measurement(window, 'Execution ID') == '#4'
     assert measurement(window, 'Wall time') == '11.000 ms'
 
     run(app, window, 'all')
@@ -126,7 +150,7 @@ def test_replacements_keep_complete_runs_and_history(app, window, tmp_path, monk
 
 
 def test_recognition_group_and_cell_performance_keep_viewer_context(app, window, tmp_path, monkeypatch):
-    recorder, context = prepare(window, tmp_path)
+    prepare(window, tmp_path)
     traced_fixture(window, monkeypatch)
     original_detect = window.pipeline.detect
 
@@ -138,7 +162,6 @@ def test_recognition_group_and_cell_performance_keep_viewer_context(app, window,
 
     monkeypatch.setattr(window.pipeline, 'detect', detect)
     run(app, window, 'all')
-    execution, = recorder.repository.store.children(context.id)
     panel, tabs = window.performance_panel, window.inspector_pages
     state = window.session.selection
     window.result_tree.setCurrentItem(window.result_tree.topLevelItem(0))
@@ -159,7 +182,8 @@ def test_recognition_group_and_cell_performance_keep_viewer_context(app, window,
     operations = panel.inspector.operations
     assert not operations.isHidden() and operations.count() == 5
     assert operations.itemText(0) == 'Detection'
-    assert measurement(window, 'Execution ID') == execution.id
+    assert not wheel(operations, -120).isAccepted() and operations.currentIndex() == 0
+    assert measurement(window, 'Execution ID') == '#1'
     assert 'Shared screenshot-level detection' in measurement(window, 'Scope')
     operations.setCurrentIndex(operations.findText('Grid 2 (detection 2)'))
     assert measurement(window, 'Wall time') == '11.000 ms'
@@ -186,12 +210,114 @@ def test_recognition_group_and_cell_performance_keep_viewer_context(app, window,
     window.select_inspector_page('performance')
     assert 'Shared grid-level cell recognition' in measurement(window, 'Scope')
     assert measurement(window, 'Grid 2 — cells') == '25.000 ms'
-    assert measurement(window, 'Execution ID') == execution.id
+    assert measurement(window, 'Execution ID') == '#1'
     window.explorer_tabs.setCurrentWidget(panel.explorer)
     window.explorer_tabs.setCurrentWidget(window.recognition_explorer)
     assert tabs.currentWidget() is panel.inspector
     assert state.selected_cell == (0, 1)
     assert 'Shared grid-level cell recognition' in measurement(window, 'Scope')
+
+
+def test_viewer_routes_spatial_selection_through_the_active_explorer(app, window, tmp_path, monkeypatch):
+    recorder, context = prepare(window, tmp_path)
+    traced_fixture(window, monkeypatch)
+    run(app, window, 'all')
+    state, panel = window.session.selection, window.performance_panel
+    timeline = window.diagnostics_panel.timeline
+    tabs = window.inspector_pages
+    window.resize(1250, 840)
+    window.show()
+    app.processEvents()
+    window.visualization_mode.setCurrentText('Manual')
+    window.layer_widgets['boundaries'].setChecked(True)
+    window.layer_widgets['detection_labels'].setChecked(False)
+    transform = ViewportTransform(12, 20, 25)
+    window.canvas.set_transform(transform)
+    visual = window.visualization_state
+    manual = visual.manual.copy()
+
+    def assert_producer(owner):
+        reference = window.live_performance.operation_for(owner)
+        trace = next(root.trace_id for root in panel._roots if root.execution_id == reference.execution_id)
+        assert panel.selected_key == panel._trace_keys[trace, reference.span_id]
+        assert timeline.selected_identity == (trace, reference.span_id)
+        assert panel.inspector.title.text() == panel.tree.currentItem().text(0)
+        assert tabs.currentWidget() is panel.inspector
+        assert window.explorer_tabs.currentWidget() is panel.explorer
+        assert window.inspection_tabs.currentWidget() is window.layers_panel
+        assert window.canvas.transform == transform
+        assert visual.manual == manual and not visual.overrides
+
+    window.inspection_tabs.setCurrentWidget(window.layers_panel)
+    click_viewer(window, 5, 15)
+    assert state.selected == state.snapshot.detection_id(2)
+    assert tabs.currentWidget() is window.inspector_controller.inspect.parentWidget()
+    click_viewer(window, 30, 18)
+    assert state.selected is None and tabs.currentWidget() is window.inspector_controller.image_inspector
+    click_viewer(window, 6, 5)
+    assert state.selected_cell == (1, 1) and tabs.currentWidget() is window.inspector_controller.cell_inspector
+    assert window.explorer_tabs.currentWidget() is window.recognition_explorer
+    assert window.inspection_tabs.currentWidget() is window.inspector_panel
+
+    window.explorer_tabs.setCurrentWidget(panel.explorer)
+    window.inspection_tabs.setCurrentWidget(window.layers_panel)
+    panel.tree.collapseAll()
+    click_viewer(window, 5, 15)
+    assert state.selected == state.snapshot.detection_id(2) and state.selected_cell is None
+    assert_producer(state.detection_identity)
+    assert panel.tree.currentItem().parent().isExpanded()
+
+    click_annotation(window, state.snapshot.geometry_id(0))
+    assert state.selected == state.snapshot.geometry_id(0)
+    assert_producer(state.geometry_identity)
+
+    click_viewer(window, 6, 5)
+    assert state.selected.kind == 'cell' and state.selected_cell == (1, 1)
+    assert_producer(state.cell_result)
+    window.actions['select_cells'].setChecked(True)
+    click_viewer(window, 3, 2, modifiers=Qt.KeyboardModifier.ShiftModifier)
+    assert state.selected_cell == (0, 0) and state.refresh_cells == ((0, 0),)
+    assert_producer(state.cell_result)
+    window.actions['select_cells'].setChecked(False)
+
+    window.content_mode.setCurrentText('Recognized board')
+    transform = ViewportTransform(2, 20, 25)
+    window.canvas.set_transform(transform)
+    click_viewer(window, 80, 48)
+    assert state.selected_cell == (1, 2)
+    assert_producer(state.cell_result)
+    click_viewer(window, 100, 48)
+    assert state.selected.kind == 'cell' and state.selected_cell is None
+    assert_producer(state.cell_result)
+    window.content_mode.setCurrentText('Source image')
+    transform = ViewportTransform(12, 20, 25)
+    window.canvas.set_transform(transform)
+
+    item, span = panel.tree.currentItem(), timeline.selected_identity
+    tabs.setCurrentWidget(window.inspector_controller.image_inspector)
+    click_viewer(window, 30, 18)
+    assert state.selected is None and state.selected_cell is None
+    assert panel.tree.currentItem() is item and timeline.selected_identity == span
+    assert tabs.currentWidget() is window.inspector_controller.image_inspector
+
+    # The current geometry remains selectable even if its explicit reference cannot be resolved.
+    for invalid in (None, OperationReference('missing', 1)):
+        with monkeypatch.context() as missing:
+            missing.setattr(window.live_performance, 'operation_for', lambda owner: invalid)
+            click_annotation(window, state.snapshot.geometry_id(0))
+    assert state.selected == state.snapshot.geometry_id(0)
+    assert panel.tree.currentItem() is item and timeline.selected_identity == span
+    assert tabs.currentWidget() is window.inspector_controller.image_inspector
+    assert window.explorer_tabs.currentWidget() is panel.explorer
+    assert window.inspection_tabs.currentWidget() is window.layers_panel
+
+    execution, = recorder.repository.store.children(context.id)
+    window.history_panel.select_record(execution.id)
+    window.canvas.set_transform(transform)
+    click_viewer(window, 5, 15)
+    assert state.selected == state.snapshot.geometry_id(0)
+    assert panel.tree.currentItem() is item and timeline.selected_identity == span
+    assert tabs.currentWidget() is window.history_inspector
 
 
 def test_trials_and_observations_require_current_explicit_measurements(window, monkeypatch):
@@ -211,7 +337,7 @@ def test_trials_and_observations_require_current_explicit_measurements(window, m
     window.record_recognition_result(1, 'geometry', result)
     window.refresh_selection()
     assert performance_visible(window)
-    assert measurement(window, 'Execution ID') == 'geometry-original'
+    assert measurement(window, 'Execution ID') == '#1'
     assert measurement(window, 'Wall time') == 'Unavailable'
     assert measurement(window, 'Compact predictor') == '1.000 ms'
     assert measurement(window, 'Local lattice fitting') == '2.000 ms'
@@ -340,7 +466,7 @@ def test_numeric_replacement_preserves_other_producers_and_run_all_history(app, 
     operations = panel.inspector.operations
     assert operations.count() == 2
     operations.setCurrentIndex(1)
-    assert measurement(window, 'Execution ID') == original_record.id
+    assert measurement(window, 'Execution ID') == '#1'
     old_duration = measurement(window, 'Wall time')
     previous = original_values[selected_index]
     for number in (2, 3):
@@ -365,17 +491,17 @@ def test_numeric_replacement_preserves_other_producers_and_run_all_history(app, 
         assert window.performance_panel._traces == (original_trace, trace)
         assert window.inspector_pages.currentWidget() is panel.inspector
         assert operations.currentIndex() == 1
-        assert measurement(window, 'Execution ID') == ref.execution_id
+        assert measurement(window, 'Execution ID') == f'#{number}'
         previous = value
 
     panel.select_trace_span(original_trace.id, original_refs[selected_index].span_id)
     assert window.explorer_tabs.currentWidget() is panel.explorer
     assert operations.isHidden()
-    assert measurement(window, 'Execution ID') == original_record.id
+    assert measurement(window, 'Execution ID') == '#1'
     assert measurement(window, 'Wall time') == old_duration
     window.explorer_tabs.setCurrentWidget(window.recognition_explorer)
     assert window.inspector_pages.currentWidget() is panel.inspector
-    assert measurement(window, 'Execution ID') == live.operation_for(previous).execution_id
+    assert measurement(window, 'Execution ID') == '#3'
 
     state.select(ResultId(state.selected.snapshot, 'numeric', selected_index))
     window.refresh_selection()
@@ -388,7 +514,37 @@ def test_numeric_replacement_preserves_other_producers_and_run_all_history(app, 
     assert current(selected_index) is previous
     window.history_panel.return_to_live()
     assert window.inspector_pages.currentWidget() is panel.inspector
-    assert measurement(window, 'Execution ID') == live.operation_for(previous).execution_id
+    assert measurement(window, 'Execution ID') == '#3'
+
+    window.resize(1250, 840)
+    window.show()
+    app.processEvents()
+    window.visualization_mode.setCurrentText('Manual')
+    window.layer_widgets['numeric'].setChecked(True)
+    window.layer_widgets['detection_labels'].setChecked(False)
+    window.canvas.set_transform(ViewportTransform(12, 20, 25))
+    numeric = ResultId(state.snapshot.detection_id(selected_index).snapshot, 'numeric', selected_index)
+    click_viewer(window, 30, 18)
+    click_annotation(window, numeric)
+    assert state.selected == numeric and window.explorer_tabs.currentWidget() is window.recognition_explorer
+    assert window.inspector_pages.currentWidget() is window.inspector_controller.numeric_diagnostics
+
+    panel.select_trace_span(original_trace.id, original_refs[selected_index].span_id)
+    window.inspection_tabs.setCurrentWidget(window.solver_panel)
+    click_annotation(window, numeric)
+    timeline = window.diagnostics_panel.timeline
+    assert timeline.selected_identity == (previous.execution_trace.id, live.operation_for(previous).span_id)
+    assert panel.selected_key == panel._trace_keys[timeline.selected_identity]
+    assert measurement(window, 'Execution ID') == '#3'
+    assert window.explorer_tabs.currentWidget() is panel.explorer
+    assert window.inspection_tabs.currentWidget() is window.solver_panel
+
+    window.layer_widgets['numeric'].setChecked(False)
+    click_viewer(window, 4, 14)
+    assert state.selected == state.snapshot.detection_id(selected_index)
+    detector = live.operation_for(state.detection_identity)
+    assert timeline.selected_identity == (original_trace.id, detector.span_id)
+    assert measurement(window, 'Execution ID') == '#1'
 
     run(app, window, 'all')
     assert roots(window) == ('#4 Run All',)

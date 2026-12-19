@@ -99,6 +99,7 @@ def test_click_priority_modes_and_detection_fallback():
     content = SimpleNamespace(value='Source image')
     content.currentText = lambda: content.value
     window = SimpleNamespace(content_mode=content, canvas=SimpleNamespace(transform=ViewportTransform(), image_size=(10, 10), annotation_at=lambda *_: None),
+        explorer_tabs=SimpleNamespace(currentWidget=object), performance_panel=SimpleNamespace(explorer=object()),
         actions={'select_cells': SimpleNamespace(isEnabled=lambda: False, isChecked=lambda: False)},
         session=SimpleNamespace(selection=selection), select_inspector_page=lambda x: events.append('tab'),
         inspector_controller=SimpleNamespace(cell_inspector=object()), show_diagnostics=lambda: events.append('diagnostics'), redraw=lambda: events.append('redraw'),
@@ -129,6 +130,7 @@ def _inspection_window(selection, events):
     content = SimpleNamespace(currentText=lambda: 'Source image')
     return SimpleNamespace(
         content_mode=content,
+        explorer_tabs=SimpleNamespace(currentWidget=object), performance_panel=SimpleNamespace(explorer=object()),
         canvas=SimpleNamespace(transform=ViewportTransform(), image_size=(40, 20), annotation_at=lambda *_: None),
         actions={'select_cells': SimpleNamespace(isEnabled=lambda: False, isChecked=lambda: False)},
         session=SimpleNamespace(selection=selection),
@@ -252,6 +254,7 @@ def test_select_cells_ignores_non_cell_annotations(annotation_over_cell):
     action = SimpleNamespace(isEnabled=lambda: True, isChecked=lambda: True)
     window = SimpleNamespace(
         content_mode=SimpleNamespace(currentText=lambda: 'Source image'), canvas=canvas,
+        explorer_tabs=SimpleNamespace(currentWidget=object), performance_panel=SimpleNamespace(explorer=object()),
         actions={'select_cells': action}, session=SimpleNamespace(selection=selection),
         select_inspector_page=lambda value: events.append('inspector'),
         inspector_controller=SimpleNamespace(cell_inspector=object()),
