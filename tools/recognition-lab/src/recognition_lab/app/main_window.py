@@ -1010,8 +1010,10 @@ class MainWindow(QMainWindow):
             boundary_overlay = self.diagnostics_panel.boundary_overlay(selection.snapshot, selection.selected)
             recognition_scope = scope if self.visualization_state.mode == 'Follow selection' else None
             recognition_layers = layers | {'inspection': False}
+            snapshot = selection.snapshot
 
             def visualize(canvas, magnification, dpr):
+                annotation_hits = []
                 if cell_effective:
                     tr = self.canvas.transform
                     viewport = (*tr.to_image(0, 0), *tr.to_image(self.canvas.width(), self.canvas.height()))
@@ -1023,19 +1025,22 @@ class MainWindow(QMainWindow):
                 draw_inspection_outlines(canvas, result, layers, style, magnification, dpr, recognition_scope)
                 draw_solver_guess(canvas, self.solver_controller, solver_enabled, 'Source image', magnification, dpr)
                 draw(canvas, result, recognition_layers, style, magnification, dpr, numeric_labels, image_size,
-                     recognition_scope, boundary_overlay=boundary_overlay)
+                     recognition_scope, boundary_overlay=boundary_overlay, snapshot=snapshot,
+                     annotation_hits=annotation_hits)
                 if cell_effective:
-                    for _, recognition in cell_results:
+                    for identity, recognition in cell_results:
                         draw_cells(canvas, recognition.board, cell_mode, cell_opacity, magnification, viewport,
-                                   fills=False)
+                                   fills=False, annotation_hits=annotation_hits,
+                                   cell_identity=ResultId(identity.snapshot, 'cell', identity.index))
                 draw_solver_overlay(canvas, self.solver_controller, solver_enabled, 'Source image',
                                     labels=self.solver_probability_labels.isChecked(), magnification=magnification,
-                                    dpr=dpr, fills=False, guess_outline=False)
+                                    dpr=dpr, fills=False, guess_outline=False, annotation_hits=annotation_hits)
                 draw_boundary_selection(canvas, boundary_overlay, style, magnification, dpr)
                 draw_selection(canvas, bounds, magnification, dpr, style.opacity)
                 draw_refresh_cells(canvas, cell_result.board if cell_result else None, refresh_cells,
                                    'Source image', magnification, dpr)
                 draw_cell_outline(canvas, selected_bounds(cell_result.board if cell_result else None, cell_selection, 'Source image'), magnification, dpr)
+                return annotation_hits
             self.canvas.set_visualization(visualize)
         elif self.viewer_content.kind == 'board':
             def visualize(canvas, magnification, dpr):
@@ -1416,9 +1421,20 @@ class MainWindow(QMainWindow):
         # Resolve on release against the current snapshot, never an ID saved at press.
         position = image_point(self.canvas.transform, point, self.canvas.image_size)
         selection = self.session.selection
-        hit = hit_recognition(selection, mode, *position) if position is not None else None
+        annotation = self.canvas.annotation_at(selection.snapshot, point) if mode == 'Source image' else None
         action = self.actions['select_cells']
         selecting = action.isEnabled() and action.isChecked()
+        hit = None
+        if selecting:
+            if annotation is not None and annotation.cell is not None:
+                hit = annotation.identity, annotation.cell
+            elif position is not None:
+                hit = hit_recognition(selection, mode, *position)
+        elif annotation is not None:
+            if annotation.cell is not None:
+                hit = annotation.identity, annotation.cell
+        elif position is not None:
+            hit = hit_recognition(selection, mode, *position)
         if hit is not None:
             identity, cell = hit
             cell_identity = ResultId(identity.snapshot, 'cell', identity.index)
@@ -1439,8 +1455,8 @@ class MainWindow(QMainWindow):
             return
         # Detection selection is an inspection action, independent of whether
         # its vector overlay is currently drawn.
-        identity = hit_detection(selection.snapshot, self.canvas.transform, point,
-                                 self.canvas.image_size, True)
+        identity = annotation.identity if annotation is not None else hit_detection(
+            selection.snapshot, self.canvas.transform, point, self.canvas.image_size, True)
         selection.select(identity)
         self.result_tree_controller.sync_selection()
         self.refresh_selection()

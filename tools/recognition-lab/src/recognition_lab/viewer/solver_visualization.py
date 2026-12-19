@@ -7,6 +7,8 @@ from minesweeper.solver.analysis import AnalysisMethod, AnalysisStatus, Consiste
 from ..gameplay import select_guess
 from ..inspection.cell_inspection import recognition_is_carried, selected_bounds
 from .rendering import label_typeface
+from .selection import AnnotationHit
+from ..recognition.state import ResultId
 
 
 MINE_COLOR = 0x66dc2626
@@ -69,13 +71,14 @@ def probability_label(probability):
     return '<1%' if rounded == 0 else '>99%' if rounded == 100 else f'{rounded}%'
 
 
-def _draw_label(canvas, rect, probability, magnification, dpr):
+def _draw_label(canvas, rect, probability, magnification, dpr, *, measure_bounds=False):
     if magnification <= 0 or min(rect.width(), rect.height()) * magnification < 30 * dpr:
         return
     text = probability_label(probability)
     size = min(13 * dpr / magnification, rect.height() * .55)
     font = skia.Font(label_typeface(), size)
-    width = font.measureText(text)
+    ink = skia.Rect() if measure_bounds else None
+    width = font.measureText(text, bounds=ink) if measure_bounds else font.measureText(text)
     if width + 4 * dpr / magnification > rect.width():
         return
     x = (rect.left() + rect.right() - width) / 2
@@ -84,14 +87,23 @@ def _draw_label(canvas, rect, probability, magnification, dpr):
     background = skia.Rect.MakeLTRB(x - pad, baseline - size, x + width + pad, baseline + size * .25)
     canvas.drawRect(background, skia.Paint(Color=0xb8000000, AntiAlias=True))
     canvas.drawString(text, x, baseline, font, skia.Paint(Color=0xffffffff, AntiAlias=True))
+    if ink is not None:
+        ink.offset(x, baseline)
+        background.join(ink)
+        return tuple(background)
 
 
 def draw_solver_overlay(canvas, controller, enabled, mode, *, labels=False,
-                           magnification=1, dpr=1, fills=True, guess_outline=True):
+                           magnification=1, dpr=1, fills=True, guess_outline=True,
+                           annotation_hits=None):
     """Draw the live selected result according to its actual solving method."""
     result = visible_solver_result(controller, enabled, mode)
     if result is None:
         return
+    cell_identity = None
+    if annotation_hits is not None:
+        owner = result.request.identity
+        cell_identity = ResultId(owner.snapshot, 'cell', owner.index)
     board = result.request.recognition.board
     analysis = result.analysis
     probability_mode = analysis.method in (AnalysisMethod.LOCAL_PROBABILITY, AnalysisMethod.GLOBAL_PROBABILITY)
@@ -123,7 +135,10 @@ def draw_solver_overlay(canvas, controller, enabled, mode, *, labels=False,
             color = probability_color(probability) if probability_mode else probability
             canvas.drawRect(rect, skia.Paint(Color=color, AntiAlias=True))
         if probability_mode and labels:
-            _draw_label(canvas, rect, probability, magnification, dpr)
+            label_bounds = _draw_label(canvas, rect, probability, magnification, dpr,
+                                       measure_bounds=cell_identity is not None)
+            if label_bounds is not None:
+                annotation_hits.append(AnnotationHit(label_bounds, cell_identity, cell))
 
     if guess_outline:
         _draw_guess_outline(canvas, analysis, board, mode, magnification, dpr)

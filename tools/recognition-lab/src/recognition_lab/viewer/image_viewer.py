@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QWidget
 from .sampling import SamplingConfig, select_sampling
 from .sampling_image import SamplingImage
 from .pixel_inspection import inspect_pixel
-from .selection import is_drag
+from .selection import hit_annotation, is_drag
 from .minimap import Minimap, centered_transform
 from .viewport import (ViewportTransform, WHEEL_STEP_FACTOR, clamp_magnification,
                        logical_scale, physical_scale, reanchor_viewport,
@@ -50,6 +50,8 @@ class ImageViewer(QWidget):
         self.sampling_image = None
         self.source_image = None
         self.visualization = None
+        self._painted_annotations = ()
+        self._annotation_view = None
         self.sampling_config = SamplingConfig()
         self.pixel_grid_visible = False
         self.mode = 'fit'
@@ -75,6 +77,8 @@ class ImageViewer(QWidget):
         self.sampling_image = None if self.image is None else SamplingImage(self.image)
         self.image_size = None if image is None else image.size
         self.visualization = None
+        self._painted_annotations = ()
+        self._annotation_view = None
         self._clear_interaction()
         self.minimap.set_source(self.source_image)
         self.mode = 'fit'
@@ -92,11 +96,27 @@ class ImageViewer(QWidget):
         self.update()
 
     def set_visualization(self, render):
-        """Set a callback receiving the canvas, physical magnification and device pixel ratio."""
+        """Set a drawing callback that may return annotation hits in paint order."""
         self.visualization = render
+        self._painted_annotations = ()
+        self._annotation_view = None
         self.update()
 
+    def _annotation_view_key(self):
+        return self.transform, self.width(), self.height(), self.devicePixelRatioF()
+
+    def annotation_at(self, snapshot, point):
+        """Resolve a logical widget point against the last matching paint."""
+        # Source-space labels can extend past the image into the viewport margin.
+        x, y = point
+        if (self._annotation_view == self._annotation_view_key()
+                and 0 <= x < self.width() and 0 <= y < self.height()):
+            return hit_annotation(self._painted_annotations, snapshot, *self.transform.to_image(x, y))
+
     def _apply_transform(self, transform):
+        if self.transform != transform:
+            self._painted_annotations = ()
+            self._annotation_view = None
         self.transform = transform
         self.update()
         self.transform_changed.emit(transform)
@@ -276,6 +296,8 @@ class ImageViewer(QWidget):
                 self.minimap.refresh()
 
     def paintEvent(self, event):
+        self._painted_annotations = ()
+        self._annotation_view = None
         if self.width() <= 0 or self.height() <= 0: return
         dpr = self.devicePixelRatioF()
         surface = skia.Surface(max(1, round(self.width()*dpr)), max(1, round(self.height()*dpr)))
@@ -293,7 +315,8 @@ class ImageViewer(QWidget):
             if self.pixel_grid_visible:
                 self._draw_pixel_grid(canvas, dpr)
             if self.visualization is not None:
-                self.visualization(canvas, physical_scale(tr.scale, dpr), dpr)
+                self._painted_annotations = self.visualization(canvas, physical_scale(tr.scale, dpr), dpr) or ()
+                self._annotation_view = self._annotation_view_key()
         painter = QPainter(self)
         pixmap = surface_pixmap(surface); pixmap.setDevicePixelRatio(dpr)
         painter.drawPixmap(0, 0, pixmap)

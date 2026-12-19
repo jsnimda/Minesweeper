@@ -3,6 +3,9 @@ import skia
 
 from recognition_lab.viewer.rendering import RecognitionStyle, draw
 from recognition_lab.recognition.results import Detection, RecognitionResult
+from recognition_lab.recognition.state import ResultSnapshot
+from recognition_lab.viewer.selection import hit_annotation
+from recognition_lab.viewer.viewport import ViewportTransform
 
 
 @pytest.mark.parametrize('dpr,magnification', [(1., 2.), (2., 2.), (3., 6.)])
@@ -224,5 +227,17 @@ def test_raster_distant_labels_overlap_when_zoomed_out_without_displacement():
     x, y = (int(value * .25 + 1) for value in right_rect[:2])
     assert x < left_rect[2] * .25
     assert tuple(pixels[y, x]) == ((right_color >> 16) & 255, (right_color >> 8) & 255, right_color & 255, 255)
-    panned = render(.25, [left, right], width=70, height=55, dpr=2, offset=(-12, 4))
+    result = RecognitionResult([left, right])
+    snapshot = ResultSnapshot(result)
+    hits = []
+    transform = ViewportTransform(.25, -12, 4)
+    panned = RasterAnnotations(70, 55, scale=transform.scale, dpr=2, offset=(-12, 4))
+    panned.render(result, layers, snapshot=snapshot, annotation_hits=hits)
     assert panned.labels == far.labels
+    assert [hit.identity for hit in hits] == [snapshot.detection_id(i) for i in (0, 1)]
+
+    # The point verified against the painted background above is in both hit areas.
+    source_point = (x / .25, y / .25)
+    logical_point = transform.to_viewport(*source_point)
+    assert hit_annotation(hits[:1], snapshot, *source_point) == hits[0]
+    assert hit_annotation(hits, snapshot, *transform.to_image(*logical_point)) == hits[1]

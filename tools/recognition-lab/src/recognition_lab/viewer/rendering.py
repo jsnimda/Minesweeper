@@ -6,7 +6,8 @@ import math
 import skia
 
 from .annotation_placement import Annotation, place_annotations
-from .selection import bracket_dimensions, valid_bounds
+from .selection import AnnotationHit, bracket_dimensions, valid_bounds
+from ..recognition.state import ResultId
 from ..inspection.observation_view import canvas_bounds, INITIAL_COLOR, RETRY_COLOR
 
 DETECTION_COLORS = {'game_region': 0xffe75c32, 'game_content': 0xff21a878, 'grid': 0xff1683c7, 'mine counter': 0xffb84669, 'timer': 0xff8a5abd, 'reset button': 0xffad6200}
@@ -170,7 +171,8 @@ def numeric_label_position(box, width, height, padding, image_size, occupied):
 
 
 def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=None,
-         numeric_labels=(), image_size=None, scope=None, *, boundary_overlay=None):
+         numeric_labels=(), image_size=None, scope=None, *, boundary_overlay=None,
+         snapshot=None, annotation_hits=None):
     if result is None:
         if dpr is not None:
             draw_boundary_diagnostics(canvas, boundary_overlay, style, magnification, dpr)
@@ -193,7 +195,8 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
     if interactive and (font_size, pad) != (13, 3):
         reference_font = skia.Font(font.getTypeface(), 13)
 
-    def annotate(text, x, y, color, *, numeric_box=None, preferred_y_offset=0):
+    def annotate(text, x, y, color, *, numeric_box=None, preferred_y_offset=0,
+                 kind=None, index=None, subindex=None):
         if not interactive:
             baseline = max(dim(14), y + preferred_y_offset)
             occupied.append((x, baseline - font_size, x + font.measureText(text), baseline))
@@ -217,8 +220,15 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
         anchor_y = numeric_box[3] if numeric_box is not None else y
         r, g, b = (color >> 16) & 255, (color >> 8) & 255, color & 255
         foreground = 0xffffffff if numeric_box is not None or (299*r + 587*g + 114*b) < 150000 else 0xff000000
-        annotations.append(Annotation(text, color, foreground, bounds, (width, height),
-                                      preferred, anchor_y, reference_span))
+        identity = None
+        if annotation_hits is not None and snapshot is not None:
+            owner = (snapshot.detection_id(index) if kind in ('detection', 'numeric')
+                     else snapshot.geometry_id(index))
+            if owner is not None:
+                identity = ResultId(owner.snapshot, kind, index, subindex)
+        item = Annotation(text, color, foreground, bounds, (width, height),
+                          preferred, anchor_y, reference_span)
+        annotations.append((item, identity))
 
     def paint_label(text, x, top, width, height, color, foreground):
         canvas.drawRect(skia.Rect.MakeXYWH(x, top, width, height), skia.Paint(Color=color_with_opacity(color)))
@@ -232,7 +242,8 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
                 display = text if text else '(empty prediction)'
                 color = 0xffb84669 if detection.name == 'mine_counter' else 0xff8a5abd
                 if interactive:
-                    annotate(display, *detection.box[:2], color, numeric_box=detection.box)
+                    annotate(display, *detection.box[:2], color, numeric_box=detection.box,
+                             kind='numeric', index=index)
                 else:
                     width = font.measureText(display) + 2 * pad
                     x, top = numeric_label_position(detection.box, width, height, pad, image_size, occupied)
@@ -271,7 +282,8 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
             if interactive: stroke.setStrokeWidth(logical(2))
             canvas.drawRect(skia.Rect.MakeLTRB(*d.box), stroke)
             anchor_y = d.box[1] if interactive else d.box[1] - dim(3)
-            annotate(f'{d.name} {d.confidence:.2f}', d.box[0], anchor_y, detection_color)
+            annotate(f'{d.name} {d.confidence:.2f}', d.box[0], anchor_y, detection_color,
+                     kind='detection', index=index)
         if interactive: stroke.setStrokeWidth(dim(style.width))
     draw_numeric_labels()
     for grid_index, grid in enumerate(result.grids):
@@ -295,7 +307,8 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
                 box = canvas_bounds(observation.prepared)
                 canvas.drawRect(skia.Rect.MakeLTRB(*box), stroke)
                 if interactive:
-                    annotate(f'Obs {index} · {"initial" if is_initial else "retry"}', *box[:2], tile_color)
+                    annotate(f'Obs {index} · {"initial" if is_initial else "retry"}', *box[:2], tile_color,
+                             kind='observation', index=grid_index, subindex=index)
             stroke.setColor(color_with_opacity(color))
         edges = grid.candidate_edges
         if edges is None:
@@ -309,7 +322,8 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
             continue
         board_label = (' accepted board' if compact.accepted else ' candidate extent') if interactive else ''
         annotate(f'{len(ys)-1}×{len(xs)-1}{board_label} board: {status}',
-                 float(xs[0]), float(ys[0]), color, preferred_y_offset=-dim(4))
+                 float(xs[0]), float(ys[0]), color, preferred_y_offset=-dim(4),
+                 kind='geometry', index=grid_index)
     if scope is not None:
         stroke.setColor(color_with_opacity(0xff72aaff))
         if layers.get('crops'):
@@ -324,8 +338,14 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
         for edges, compact, color in grid_geometry:
             draw_grid_geometry(edges, compact, color)
         # Place in source anchor order and paint in the existing layer order.
-        for item, origin in zip(annotations, place_annotations(annotations)):
-            paint_label(item.text, *origin, *item.background_size, item.color, item.foreground)
+        origins = place_annotations([item for item, _ in annotations])
+        visible = color_with_opacity(0xffffffff) >> 24
+        for (item, identity), (x, y) in zip(annotations, origins):
+            paint_label(item.text, x, y, *item.background_size, item.color, item.foreground)
+            if identity is not None and visible:
+                left, top, right, bottom = item.bounds
+                bounds = (x + left, y + top, x + right, y + bottom)
+                annotation_hits.append(AnnotationHit(bounds, identity))
 
 
 def draw_selection(canvas, bounds, magnification, dpr, opacity):

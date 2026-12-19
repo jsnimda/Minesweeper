@@ -394,7 +394,7 @@ def test_source_overlay_paints_fills_outlines_geometry_labels_then_selection(win
     window.canvas.set_transform(ViewportTransform())
     click(window, 3, 2)
     state.select_refresh_cell(0, 0)
-    solver_result = SimpleNamespace(request=SimpleNamespace(recognition=value), analysis=analysis)
+    solver_result = SimpleNamespace(request=SimpleNamespace(recognition=value, identity=state.geometry_id()), analysis=analysis)
     monkeypatch.setattr(type(window.solver_controller), 'current_result', property(lambda _: solver_result))
     window.visualization_mode.setCurrentText('Follow selection')
     for key in ('cell', 'solver', 'inspection', 'detections', 'numeric', 'boundaries', 'centers', 'tiles'):
@@ -480,3 +480,162 @@ def test_source_overlay_paints_fills_outlines_geometry_labels_then_selection(win
     window.layer_widgets['numeric'].setChecked(True)
     calls = paint()
     assert calls.index(('text', '123', None)) < calls.index(ordered[-1])
+
+
+def annotation_point(window, identity, cell=None):
+    # QWidget.grab forces an actual paint, including when the test window is hidden.
+    window.canvas.grab()
+    target, = [hit for hit in window.canvas._painted_annotations
+               if hit.identity == identity and hit.cell == cell]
+    left, top, right, bottom = target.bounds
+    return (left + right) / 2, (top + bottom) / 2
+
+
+def test_source_labels_select_displaced_detections_and_numeric_results(window):
+    from recognition_lab.recognition.results import Detection
+    from tests.integration.test_numeric_inspection import result_for
+    from dataclasses import replace
+
+    prediction = board()
+    prediction.y_edges[-1] = 15
+    result = grids_result(prediction)
+    result.detections.append(Detection('reset_button', .9, (3.5, 6, 5, 7)))
+    window.recognition_controller.accept_result(result)
+    state = window.session.selection
+    publish(state, recognition(window.session.frame.image, result, result.grids[0], prediction))
+    crop = Image.new('RGB', (8, 4))
+    window.pipeline.numeric, window.pipeline.numeric_id = object(), 42
+    state.numeric_results[1] = replace(result_for(crop, result, 1, '123', crop),
+                                       source_image=window.session.frame.image)
+    window.layer_widgets['detections'].setChecked(True)
+    window.layer_widgets['numeric'].setChecked(True)
+    window.layer_widgets['boundaries'].setChecked(False)
+    window.layer_widgets['centers'].setChecked(False)
+    window.cell_visible.setChecked(False)
+    window.canvas.set_transform(ViewportTransform(10, 10, 24))
+    window.refresh_selection()
+
+    reset = state.snapshot.detection_id(2)
+    x, y = annotation_point(window, reset)
+    x = 4.25  # Left side of the displaced label, over a recognized cell.
+    assert 7 < y < 15
+    click(window, x, y)
+    assert state.selected == reset and state.selected_cell is None
+    assert window.result_tree_controller.current_identity() == reset
+
+    _, y = annotation_point(window, reset)
+    window.layer_widgets['detections'].setChecked(False)
+    assert window.canvas.annotation_at(state.snapshot, window.canvas.transform.to_viewport(x, y)) is None
+    window.canvas.grab()
+    click(window, x, y)
+    assert state.selected.kind == 'cell' and state.selected_cell[0] == 1
+    click(window, 1, 13)
+    timer = state.snapshot.detection_id(1)
+    assert state.selected == timer
+    numeric = ResultId(timer.snapshot, 'numeric', 1)
+    x, y = annotation_point(window, numeric)
+    assert y > result.detections[1].box[3]
+    click(window, x, y)
+    assert state.selected == numeric
+    assert window.result_tree_controller.current_identity() == numeric
+    assert state.resolve() is state.numeric_results[1]
+
+    geometry = state.snapshot.geometry_id(0)
+    x, y = annotation_point(window, geometry)
+    click(window, x, y)
+    assert state.selected == geometry
+    assert window.result_tree_controller.current_identity() == geometry
+    x, y = annotation_point(window, geometry)
+    window.vector_opacity.setValue(0)
+    window.canvas.grab()
+    assert window.canvas.annotation_at(state.snapshot, window.canvas.transform.to_viewport(x, y)) is None
+    click(window, x, y)
+    assert state.selected is None
+
+
+def test_observation_label_tracks_view_scope_and_snapshot(app, window):
+    from tests.support.observations import example, nodes
+
+    window.set_frame(Frame(np.zeros((200, 200, 3), np.uint8), None, 'test'))
+    result, _, _ = example()
+    window.recognition_controller.accept_result(result)
+    state = window.session.selection
+    observation = nodes(state.snapshot)['observations'].children[1].id
+    initial = nodes(state.snapshot)['observations'].children[0].id
+    window.show()
+    app.processEvents()
+    window.canvas.set_transform(ViewportTransform(1, 35, 20))
+    for key in ('tiles', 'initial_tiles', 'retry_tiles'):
+        window.layer_widgets[key].setChecked(True)
+    x, y = annotation_point(window, observation)
+    assert y < 80
+    click(window, x, y)
+    assert state.selected == observation
+    assert window.result_tree_controller.current_identity() == observation
+
+    window.visualization_mode.setCurrentText('Follow selection')
+    window.canvas.grab()
+    assert initial not in [item.identity for item in window.canvas._painted_annotations]
+    before = annotation_point(window, observation)
+    window.canvas.set_transform(ViewportTransform(1.75, -34, -36))
+    assert window.canvas.annotation_at(state.snapshot, window.canvas.transform.to_viewport(*before)) is None
+    old_size = window.canvas.size()
+    window.resize(window.width() + 70, window.height() + 50)
+    app.processEvents()
+    assert window.canvas.size() != old_size
+    after = annotation_point(window, observation)
+    assert after != before
+    point = window.canvas.transform.to_viewport(*after)
+    hit = window.canvas.annotation_at(state.snapshot, point)
+    assert hit is not None and hit.identity == observation
+
+    # Even a replacement between the last paint and redraw invalidates snapshot IDs.
+    state.replace(result)
+    assert window.canvas.annotation_at(state.snapshot, point) is None
+    window.refresh_snapshot()
+
+
+def test_cell_and_solver_annotations_follow_paint_order_on_overlapping_grids(window, monkeypatch):
+    from cell_recognition.labels import VISIBLE_CLASSES
+    from minesweeper.solver.analysis import AnalysisMethod, AnalysisStatus, Consistency
+
+    first, second = board(), board()
+    first.visible_predictions[1, 1] = second.visible_predictions[1, 1] = VISIBLE_CLASSES.index('hidden')
+    result = grids_result(first, second)
+    window.recognition_controller.accept_result(result)
+    state = window.session.selection
+    for grid, prediction in zip(result.grids, (first, second)):
+        publish(state, recognition(window.session.frame.image, result, grid, prediction))
+    owner = state.snapshot.geometry_id(0)
+    state.select(owner)
+    analysis = SimpleNamespace(
+        method=AnalysisMethod.LOCAL_PROBABILITY, status=AnalysisStatus.COMPLETE,
+        consistency=Consistency.CONSISTENT, safe=(), mines=(), unresolved=((1, 1),),
+        probabilities=(((1, 1), .5),), nodes=0, search_calls=0,
+    )
+    request = SimpleNamespace(identity=owner, recognition=state.cell_result)
+    solver = SimpleNamespace(request=request, analysis=analysis, duration_ms=1.)
+    monkeypatch.setattr(type(window.solver_controller), 'current_result', property(lambda _: solver))
+    window.cell_visible.setChecked(True)
+    window.cell_overlay.setCurrentText('Predicted states')
+    window.solver_overlay.setChecked(True)
+    window.solver_probability_labels.setChecked(True)
+    window.canvas.set_transform(ViewportTransform(20, 5, 5))
+    window.refresh_selection()
+
+    first_cell = ResultId(owner.snapshot, 'cell', 0)
+    second_cell = ResultId(owner.snapshot, 'cell', 1)
+    slot = (1, 1)
+    x, y = annotation_point(window, second_cell, slot)
+    point = window.canvas.transform.to_viewport(x, y)
+    assert window.canvas.annotation_at(state.snapshot, point).identity == first_cell
+    click(window, x, y)
+    assert state.selected == first_cell and state.selected_cell == slot
+    assert window.result_tree_controller.current_identity() == first_cell
+    assert window.inspector_pages.currentWidget() is window.inspector_controller.cell_inspector
+
+    window.solver_probability_labels.setChecked(False)
+    x, y = annotation_point(window, second_cell, slot)
+    assert window.canvas.annotation_at(state.snapshot, window.canvas.transform.to_viewport(x, y)).identity == second_cell
+    click(window, x, y)
+    assert state.selected == second_cell and state.selected_cell == slot

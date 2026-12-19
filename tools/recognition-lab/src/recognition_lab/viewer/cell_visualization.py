@@ -6,6 +6,7 @@ import skia
 from cell_recognition.labels import VISIBLE_CLASSES
 from ..inspection.cell_inspection import CELL_SIZE, selected_bounds
 from .rendering import label_typeface
+from .selection import AnnotationHit
 
 # Keys are canonical names, not a second mapping of class IDs.
 STATE_LABELS = {'revealed_empty': 'E', 'one': '1', 'two': '2', 'three': '3',
@@ -34,11 +35,17 @@ def _paint(color, opacity=1, **kwargs):
     return skia.Paint(Color=(round(255 * opacity) << 24) | (color & 0xffffff), AntiAlias=True, **kwargs)
 
 
-def _text(canvas, text, rect, color, opacity, size):
+def _text(canvas, text, rect, color, opacity, size, *, measure_bounds=False):
     font = skia.Font(label_typeface(), size)
-    x = (rect.left() + rect.right() - font.measureText(text)) / 2
+    ink = skia.Rect() if measure_bounds else None
+    width = font.measureText(text, bounds=ink) if measure_bounds else font.measureText(text)
+    x = (rect.left() + rect.right() - width) / 2
     y = (rect.top() + rect.bottom()) / 2 + size * .36
     canvas.drawString(text, x, y, font, _paint(color, opacity))
+    if ink is not None:
+        ink.offset(x, y)
+        if ink.intersect(rect):
+            return tuple(ink)
 
 
 def _invalid_mark(canvas, rect, opacity):
@@ -115,7 +122,8 @@ def visible_rectangles(board, viewport):
             yield row, col, (float(x[col]), float(y[row]), float(x[col+1]), float(y[row+1]))
 
 
-def draw_cells(canvas, board, mode, opacity, magnification, viewport, *, fills=True, annotations=True):
+def draw_cells(canvas, board, mode, opacity, magnification, viewport, *, fills=True, annotations=True,
+               annotation_hits=None, cell_identity=None):
     if board is None or mode == 'None' or opacity <= 0:
         return
     confidence = board.confidence if mode == 'Confidence' else None
@@ -140,7 +148,11 @@ def draw_cells(canvas, board, mode, opacity, magnification, viewport, *, fills=T
                 name = VISIBLE_CLASSES[int(board.visible_predictions[row, col])]
                 label = STATE_LABELS[name]
                 size = min(rect.height() * .62, rect.width() * (.42 if len(label) > 1 else .65), 20 / magnification)
-                _text(canvas, label, rect, 0xffffffff, opacity, size)
+                ink = _text(canvas, label, rect, 0xffffffff, opacity, size,
+                            measure_bounds=annotation_hits is not None and cell_identity is not None
+                            and round(255 * opacity) > 0)
+                if ink is not None:
+                    annotation_hits.append(AnnotationHit(ink, cell_identity, (row, col)))
         canvas.restore()
 
 

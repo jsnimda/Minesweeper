@@ -1,7 +1,25 @@
 """Source-space selection and logical-pointer policies, independent of Qt."""
+from dataclasses import dataclass
 import math
 
 from ..inspection.observation_view import canvas_bounds
+from ..recognition.state import ResultId
+
+
+@dataclass(frozen=True)
+class AnnotationHit:
+    """A selectable annotation in the source canvas, in painting order."""
+    bounds: tuple[float, float, float, float]
+    identity: ResultId
+    cell: tuple[int, int] | None = None
+
+
+def hit_annotation(annotations, snapshot, x, y):
+    if snapshot is not None:
+        for annotation in reversed(annotations):
+            left, top, right, bottom = annotation.bounds
+            if left <= x < right and top <= y < bottom and snapshot.node(annotation.identity) is not None:
+                return annotation
 
 
 def valid_bounds(bounds):
