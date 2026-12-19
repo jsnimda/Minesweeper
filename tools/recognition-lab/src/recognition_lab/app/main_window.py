@@ -1010,11 +1010,20 @@ class MainWindow(QMainWindow):
             boundary_overlay = self.diagnostics_panel.boundary_overlay(selection.snapshot, selection.selected)
             recognition_scope = scope if self.visualization_state.mode == 'Follow selection' else None
             recognition_layers = layers | {'inspection': False}
+            identity = selection.selected
+            selected_detection = selected_diagnostic = None
+            if selection.snapshot is not None and selection.snapshot.node(identity) is not None:
+                if identity.kind in ('detection', 'numeric'):
+                    selected_detection = selection.snapshot.detection_index(identity)
+                else:
+                    geometry = selection.snapshot.owning_geometry(identity)
+                    if geometry is not None:
+                        selected_diagnostic = (geometry.index, identity.subindex if identity.kind == 'observation' else None)
 
             def visualize(canvas, magnification, dpr):
+                tr = self.canvas.transform
+                viewport = (*tr.to_image(0, 0), *tr.to_image(self.canvas.width(), self.canvas.height()))
                 if cell_effective:
-                    tr = self.canvas.transform
-                    viewport = (*tr.to_image(0, 0), *tr.to_image(self.canvas.width(), self.canvas.height()))
                     for _, recognition in cell_results:
                         draw_cells(canvas, recognition.board, cell_mode, cell_opacity, magnification, viewport,
                                    annotations=False)
@@ -1023,7 +1032,8 @@ class MainWindow(QMainWindow):
                 draw_inspection_outlines(canvas, result, layers, style, magnification, dpr, recognition_scope)
                 draw_solver_guess(canvas, self.solver_controller, solver_enabled, 'Source image', magnification, dpr)
                 draw(canvas, result, recognition_layers, style, magnification, dpr, numeric_labels, image_size,
-                     recognition_scope, boundary_overlay=boundary_overlay)
+                     recognition_scope, boundary_overlay=boundary_overlay, viewport=viewport,
+                     selected_detection=selected_detection, selected_diagnostic=selected_diagnostic)
                 if cell_effective:
                     for _, recognition in cell_results:
                         draw_cells(canvas, recognition.board, cell_mode, cell_opacity, magnification, viewport,
