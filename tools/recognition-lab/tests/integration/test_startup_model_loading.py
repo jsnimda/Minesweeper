@@ -127,7 +127,7 @@ def test_restored_modified_profile_uses_working_configuration(project, monkeypat
         ident = first.configuration_controller.profiles.create('Saved', first.configuration_controller.model_configuration())
         first.configuration_controller.profiles.select(ident)
         first.model_controls.imgsz.setValue(640)
-        first.model_controls.yolo_path.setText('models/working.pt')
+        first.model_controls.yolo_path.setText('working.pt')
         first.app_settings.setValue('preferences/auto_load_models', True)
         first.app_settings.sync()
         saved = dict(first.configuration_controller.profiles.profiles[ident]['config'])
@@ -140,7 +140,7 @@ def test_restored_modified_profile_uses_working_configuration(project, monkeypat
         window.show(); QApplication.processEvents()
         assert len(calls) == 1
         config, modified = calls[0]
-        assert config['imgsz'] == 640 and config['yolo/path'] == 'models/working.pt'
+        assert config['imgsz'] == 640 and config['yolo/path'] == 'working.pt'
         assert modified and window.configuration_controller.profiles.selected == ident
         assert window.configuration_controller.profiles.profiles[ident]['config'] == saved
         assert all(getattr(window.pipeline, key) is None for key in ('yolo', 'phase', 'cell', 'numeric'))
@@ -193,13 +193,14 @@ def test_startup_runs_existing_worker_and_isolates_failures(project, monkeypatch
     values = {'preferences/auto_load_models': True, 'models/yolo/path': 'ok.pt',
               'models/phase/path': 'missing.pt', 'models/cell/path': '', 'models/numeric/path': ''}
     set_settings(project, values)
-    (project / 'ok.pt').write_bytes(b'checkpoint')
+    (project / 'models').mkdir()
+    (project / 'models' / 'ok.pt').write_bytes(b'checkpoint')
     window = ui.MainWindow()
     loaded = []
     def load_yolo(path):
         loaded.append(path)
         window.pipeline.yolo = object()
-        window.pipeline.yolo_path = project / 'ok.pt'
+        window.pipeline.yolo_path = project / 'models' / 'ok.pt'
         window.pipeline.yolo_id = 1
     monkeypatch.setattr(window.pipeline, 'load_yolo', load_yolo)
     try:
@@ -215,7 +216,7 @@ def test_startup_runs_existing_worker_and_isolates_failures(project, monkeypatch
         loop.exec()
         poll.stop()
         QApplication.processEvents()
-        assert loaded == [str(project / 'ok.pt')]
+        assert loaded == [str(project / 'models' / 'ok.pt')]
         assert window.pipeline.yolo_id == 1 and window.pipeline.phase is None
         assert 'phase' in window.lifecycle_controller.failures
         assert 'yolo: loaded' in window.session_log.text()
@@ -239,7 +240,7 @@ def test_fresh_default_configuration(project, monkeypatch, files, auto_load):
     try:
         names = ('detection.pt', 'geometry.pt', 'cell_recognition.pt', 'numeric_recognition.pt')
         assert [window.model_controls.checkpoint_field(key).text() for key in ('yolo', 'phase', 'cell', 'numeric')] == [
-            str(models / name) for name in names]
+            name for name in names]
         assert [window.configuration_controller.configured_path(key) is not None for key in ('yolo', 'phase', 'cell', 'numeric')] == [name in files for name in names]
         assert [window.actions['load_' + key].isEnabled() for key in ('yolo', 'phase', 'cell', 'numeric')] == [name in files for name in names]
         assert window.model_indicator() == ((None, 'Configured models not loaded', '') if files else
@@ -295,7 +296,7 @@ def test_checkpoint_browser_initial_directory_and_cancel(project, monkeypatch):
         assert initial[-1] == str(project / 'models') and field.text() == ''
         field.setText('custom/missing.pt')
         window.choose_path(field)
-        assert initial[-1] == 'custom/missing.pt' and field.text() == 'custom/missing.pt'
+        assert initial[-1] == str(project / 'models/custom/missing.pt') and field.text() == 'custom/missing.pt'
     finally:
         close(window)
 
@@ -323,7 +324,7 @@ def test_invalid_discovered_checkpoint_uses_normal_failure(project, monkeypatch)
 
 
 def test_default_added_between_launches_and_relative_paths(project):
-    set_settings(project, {'preferences/auto_load_models': False, 'models/yolo/path': 'models/../models/detection.pt'})
+    set_settings(project, {'preferences/auto_load_models': False, 'models/yolo/path': 'sub/../detection.pt'})
     first = ui.MainWindow()
     try:
         assert first.configuration_controller.configured_path('yolo') is None

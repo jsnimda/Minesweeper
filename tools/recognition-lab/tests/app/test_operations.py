@@ -145,6 +145,7 @@ def test_individual_load_failure_during_capture_reaches_window_before_cleanup(mo
 
     app = QApplication.instance() or QApplication([])
     window = MainWindow()
+    window.model_controls.yolo_path.setText('custom_detection.pt')
     calls = []
     def fail(pipeline, configurations, progress, **kwargs):
         calls.append(('load', QThread.currentThread() == app.thread()))

@@ -27,7 +27,7 @@ from ..inspection.cell_inspection import hit_recognition, selected_bounds
 from ..inspection.dense_inspection import OVERVIEW_MODE, PREDICTION_MODES
 from ..inspection.inspector_controller import InspectorController
 from ..inspection.result_tree_controller import ResultTreeController
-from ..models.configuration import MODEL_KEYS, model_directory
+from ..models.configuration import MODEL_KEYS, checkpoint_path, model_directory, stored_path
 from ..models.configuration_controller import ModelConfigurationController
 from ..models.controls import ModelControls
 from ..models.lifecycle_controller import ModelLifecycleController
@@ -951,14 +951,15 @@ class MainWindow(QMainWindow):
         self.update_action_states()
 
     def choose_path(self, field):
-        initial = field.text()
-        if not initial.strip():
+        resolved = checkpoint_path(field.text(), PROJECT_ROOT)
+        initial = str(resolved) if resolved is not None else ''
+        if not initial:
             directory = model_directory(PROJECT_ROOT)
             while not directory.is_dir() and directory != directory.parent:
                 directory = directory.parent
             initial = str(directory)
         path, _ = QFileDialog.getOpenFileName(self, 'Choose file', initial)
-        if path: field.setText(path)
+        if path: field.setText(stored_path(path, PROJECT_ROOT))
 
     def refresh_monitors(self, *args):
         self.monitor.clear()

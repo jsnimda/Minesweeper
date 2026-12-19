@@ -15,8 +15,11 @@ def test_model_controls_form_and_actions(tmp_path):
     browsed = []
     controls = ModelControls(form, actions, tmp_path, browsed.append)
     try:
-        assert [controls.checkpoint_field(key).text() for key in keys] == [str(tmp_path / 'models' / name) for name in
+        assert [controls.checkpoint_field(key).text() for key in keys] == [name for name in
                 ('detection.pt', 'geometry.pt', 'cell_recognition.pt', 'numeric_recognition.pt')]
+        for key, name in zip(keys, ('detection.pt', 'geometry.pt', 'cell_recognition.pt', 'numeric_recognition.pt')):
+            tooltip = controls.checkpoint_field(key).toolTip()
+            assert name in tooltip and 'models directory' in tooltip
         assert controls.device.currentText() == 'auto'
         assert (controls.imgsz.value(), controls.conf.value(), controls.padding.value(), controls.batch_size.value()) == (1280, .25, 0, 8)
         assert (controls.imgsz.minimum(), controls.imgsz.maximum()) == (32, 8192)
@@ -27,7 +30,20 @@ def test_model_controls_form_and_actions(tmp_path):
         buttons = container.findChildren(QToolButton)
         for key in keys:
             for verb in ('load', 'unload'):
-                assert any(button.defaultAction() is actions[f'{verb}_{key}'] for button in buttons)
+                button = next(button for button in buttons if button.defaultAction() is actions[f'{verb}_{key}'])
+                assert button.text() == verb.title()
+                assert button.accessibleName() == actions[f'{verb}_{key}'].text()
+        container.resize(900, 1000); container.show(); app.processEvents()
+        fields = [controls.checkpoint_field(key) for key in keys]
+        assert len({(field.x(), field.width()) for field in fields}) == 1
+        width = fields[0].width()
+        container.resize(1100, 1000); app.processEvents()
+        assert len({(field.x(), field.width()) for field in fields}) == 1
+        assert fields[0].width() > width
+        for key in keys:
+            button = next(button for button in buttons if button.defaultAction() is actions[f'load_{key}'])
+            actions[f'load_{key}'].setEnabled(False)
+            assert button.text() == 'Load' and button.accessibleName() == actions[f'load_{key}'].text()
         for key in ('load_all_models', 'unload_all_models'):
             assert any(button.defaultAction() is actions[key] for button in buttons)
         labels = [form.itemAt(i, QFormLayout.ItemRole.LabelRole).widget().text()

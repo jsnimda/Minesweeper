@@ -239,7 +239,7 @@ def test_run_all_action_enabled_without_cell_model():
     window = SimpleNamespace(operations=SimpleNamespace(active=False), capture_in_progress=False,
         session=recognition_session(np.zeros((20, 32, 3), dtype=np.uint8)),
         pipeline=pipeline, actions=actions, settings=lambda: Settings(device='cpu'),
-        update_command_tips=lambda *args: None,
+        update_command_tips=lambda *args: None, update_model_indicator=lambda: None,
         update_settings_status=lambda *args: None, overlay=SimpleNamespace(isVisible=lambda: False),
         file_list=Widget(), zoom_out=Widget(), zoom_in=Widget(), zoom_selector=Widget(),
         sampling_action=Widget(), toolbar_pixel_grid=Widget(), configuration_dialog=Widget(),

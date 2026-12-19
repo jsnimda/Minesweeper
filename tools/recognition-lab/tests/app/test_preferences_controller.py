@@ -31,6 +31,7 @@ def test_invalid_settings_fall_back_without_rewriting(tmp_path):
 def test_accepted_preferences_and_restore_defaults(monkeypatch, toolbar, style):
     app = QApplication.instance() or QApplication([])
     window = MainWindow()
+    window.model_controls.yolo_path.setText('custom_detection.pt')
     controller = window.preferences_controller
     calls = []
     monkeypatch.setattr(window.lifecycle_controller, 'load_all_models', lambda: calls.append('load'))

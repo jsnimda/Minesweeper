@@ -110,7 +110,7 @@ def checkpoint_path(value, root):
     if not value.strip():
         return None
     path = Path(value.strip()).expanduser()
-    return (path if path.is_absolute() else root / path).resolve()
+    return (path if path.is_absolute() else model_directory(root) / path).resolve()
 
 
 def effective_checkpoint_path(value, key, root):
@@ -124,7 +124,7 @@ def stored_path(value, root):
     if path is None:
         return ''
     try:
-        return str(path.relative_to(root.resolve()))
+        return str(path.relative_to(model_directory(root).resolve()))
     except ValueError:
         return str(path)
 

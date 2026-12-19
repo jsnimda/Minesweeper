@@ -1,10 +1,10 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QLineEdit,
-                               QMenu, QSpinBox, QToolButton, QWidget)
+                               QMenu, QSizePolicy, QSpinBox, QToolButton, QWidget)
 
 from grid_geometry.recognition.inference_policy import INFERENCE_POLICIES
 
-from .configuration import MODEL_KEYS, default_checkpoint_paths
+from .configuration import MODEL_KEYS, default_checkpoint_paths, stored_path
 
 
 class ModelControls:
@@ -23,19 +23,29 @@ class ModelControls:
         profile_layout.addWidget(self.profile_selector, 1); profile_layout.addWidget(self.profile_modified); profile_layout.addWidget(self.profile_menu_button)
         form.addRow('Profile', profile_row)
         for key, path in default_checkpoint_paths(project_root).items():
-            setattr(self, key + '_path', QLineEdit(str(path)))
+            setattr(self, key + '_path', QLineEdit(stored_path(str(path), project_root)))
         self.model_browse_buttons = []
-        self.cell_path.setToolTip('Choose a cell checkpoint in the models directory, such as '
-                                 'cell_independent_v1.pt, cell_dual_head_v1.pt, or cell_board_context_v1.pt. '
-                                 'Smoke checkpoints use the _smoke suffix before .pt.')
-        self.yolo_path.setMinimumWidth(0); self.phase_path.setMinimumWidth(0); self.cell_path.setMinimumWidth(0)
+        for key, filename in (('yolo', 'detection.pt'), ('phase', 'geometry.pt'),
+                              ('cell', 'cell_recognition.pt'), ('numeric', 'numeric_recognition.pt')):
+            guidance = (f'Default checkpoint: {filename}. Relative checkpoint paths are resolved '
+                        'against the models directory.')
+            if key == 'cell':
+                guidance += (' Other cell checkpoints include cell_independent_v1.pt, '
+                             'cell_dual_head_v1.pt and cell_board_context_v1.pt; '
+                             'smoke checkpoints use the _smoke suffix before .pt.')
+            self.checkpoint_field(key).setToolTip(guidance)
         for name, field, key in [('YOLO model', self.yolo_path, 'yolo'), ('PhaseGridUNet model', self.phase_path, 'phase'),
                                  ('Cell model', self.cell_path, 'cell'), ('Numeric model', self.numeric_path, 'numeric')]:
-            row = QWidget(); layout = QHBoxLayout(row); layout.setContentsMargins(0,0,0,0); layout.addWidget(field)
+            field.setMinimumWidth(0); field.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            row = QWidget(); layout = QHBoxLayout(row); layout.setContentsMargins(0,0,0,0); layout.addWidget(field, 1)
             browse = QToolButton(); browse.setText('…'); browse.clicked.connect(lambda checked=False, f=field: browse_checkpoint(f)); layout.addWidget(browse)
             self.model_browse_buttons.append(browse)
             for verb in ('load', 'unload'):
-                button = QToolButton(); button.setDefaultAction(actions[f'{verb}_{key}']); button.setText(verb.title()); layout.addWidget(button)
+                action = actions[f'{verb}_{key}']
+                button = QToolButton(); button.setDefaultAction(action); button.setText(verb.title())
+                button.setAccessibleName(action.text()); button.setToolTip(action.toolTip())
+                action.changed.connect(lambda b=button, label=verb.title(): b.setText(label))
+                layout.addWidget(button)
             form.addRow(name, row)
         self.loaded = QLabel('No models loaded'); self.loaded.setWordWrap(True)
         self.loaded.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)

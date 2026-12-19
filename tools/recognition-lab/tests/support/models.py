@@ -29,12 +29,16 @@ def lifecycle_for_test_window(window):
     """Build a lifecycle controller around a lightweight application test double."""
     from pathlib import Path
     from types import SimpleNamespace
+    from recognition_lab.models.configuration import effective_checkpoint_path
     from recognition_lab.models.lifecycle_controller import ModelLifecycleController
     from recognition_lab.recognition.pipeline import Settings
 
     controls = getattr(window, 'model_controls', SimpleNamespace())
+    root = Path.cwd()
+    configuration = SimpleNamespace(configured_path=lambda key: effective_checkpoint_path(
+        controls.checkpoint_field(key).text(), key, root))
     controller = ModelLifecycleController(
-        controls, None, window.pipeline, Path.cwd(), {}, lambda: Settings(device='cpu'),
+        controls, configuration, window.pipeline, root, {}, lambda: Settings(device='cpu'),
         lambda: False, window.operations, lambda: False,
         window.recognition_controller.model_changed, window.recognition_controller.invalidate_model_results,
         window.recognition_controller.models_unloaded,

@@ -21,6 +21,7 @@ class ModelConfigurationController:
         self.configuration_changed = configuration_changed
         self.show_status = show_status
         self.profiles: ModelProfiles | None = None
+        self._checkpoint_identities = {}
 
     def restore(self):
         self.restore_model_configuration()
@@ -36,7 +37,8 @@ class ModelConfigurationController:
             widget.valueChanged.connect(self.configuration_changed)
         for key in MODEL_KEYS:
             widget = self.controls.checkpoint_field(key)
-            widget.textChanged.connect(lambda _text, model=key: self.checkpoint_changed(model))
+            self._checkpoint_identities[key] = checkpoint_path(widget.text(), self.project_root)
+            widget.textChanged.connect(lambda _text, model=key: self._checkpoint_text_changed(model))
             widget.textChanged.connect(self.configuration_changed)
         for key in MODEL_KEYS:
             self.controls.checkpoint_field(key).textChanged.connect(self.save_model_configuration)
@@ -44,6 +46,19 @@ class ModelConfigurationController:
         self.controls.inference_policy.currentIndexChanged.connect(self.save_model_configuration)
         for widget in (self.controls.imgsz, self.controls.conf, self.controls.padding, self.controls.batch_size):
             widget.valueChanged.connect(self.save_model_configuration)
+
+    def _checkpoint_text_changed(self, key):
+        path = checkpoint_path(self.controls.checkpoint_field(key).text(), self.project_root)
+        if path != self._checkpoint_identities.get(key):
+            self._checkpoint_identities[key] = path
+            self.checkpoint_changed(key)
+
+    def normalized_configuration(self, config):
+        result = dict(config)
+        for key in MODEL_KEYS:
+            name = f'{key}/path'
+            result[name] = stored_path(result[name], self.project_root)
+        return result
 
     def configured_path(self, key):
         return effective_checkpoint_path(self.controls.checkpoint_field(key).text(), key, self.project_root)
@@ -61,6 +76,7 @@ class ModelConfigurationController:
 
     def apply_model_configuration(self, config):
         before = self.model_configuration()
+        config = self.normalized_configuration(config)
         widgets = [self.controls.checkpoint_field(key) for key in MODEL_KEYS] + [
             self.controls.device, self.controls.imgsz, self.controls.conf, self.controls.padding,
             self.controls.batch_size, self.controls.inference_policy,
@@ -68,8 +84,7 @@ class ModelConfigurationController:
         blockers = [QSignalBlocker(widget) for widget in widgets]
         try:
             for key in MODEL_KEYS:
-                path = checkpoint_path(config[f'{key}/path'], self.project_root)
-                self.controls.checkpoint_field(key).setText(str(path) if path is not None else '')
+                self.controls.checkpoint_field(key).setText(config[f'{key}/path'])
             self.controls.device.setCurrentText(config['device'])
             self._set_inference_policy(config.get('inference_policy'))
             for key, widget in (('imgsz', self.controls.imgsz), ('confidence', self.controls.conf),
@@ -78,6 +93,7 @@ class ModelConfigurationController:
         finally:
             del blockers
         for key in MODEL_KEYS:
+            self._checkpoint_identities[key] = checkpoint_path(config[f'{key}/path'], self.project_root)
             if before[f'{key}/path'] != config[f'{key}/path']:
                 self.checkpoint_changed(key)
         if before['device'] != config['device']: self.device_changed()
@@ -87,7 +103,7 @@ class ModelConfigurationController:
 
     def profile_is_modified(self):
         ident = self.profiles.selected
-        return bool(ident and self.model_configuration() != self.profiles.profiles[ident]['config'])
+        return bool(ident and self.model_configuration() != self.normalized_configuration(self.profiles.profiles[ident]['config']))
 
     def refresh_profile_selector(self):
         with QSignalBlocker(self.controls.profile_selector):
@@ -184,7 +200,7 @@ class ModelConfigurationController:
             self.refresh_profile_selector(); return
         current_config = self.model_configuration()
         needs_confirmation = bool(target and (self.profile_is_modified() if current else
-                                  current_config != self.profiles.profiles[target]['config']))
+                                  current_config != self.normalized_configuration(self.profiles.profiles[target]['config'])))
         if needs_confirmation:
             choice = self.confirm_profile_switch(not current)
             if choice == 'cancel':
@@ -202,8 +218,7 @@ class ModelConfigurationController:
         for key in MODEL_KEYS:
             value = self.settings.value(f'models/{key}/path')
             if value is not None:
-                path = checkpoint_path(str(value), self.project_root)
-                self.controls.checkpoint_field(key).setText(str(path) if path is not None else '')
+                self.controls.checkpoint_field(key).setText(stored_path(str(value), self.project_root))
         device = self.settings.value('models/device', 'auto', type=str)
         index = self.controls.device.findText(device)
         if index >= 0: self.controls.device.setCurrentIndex(index)

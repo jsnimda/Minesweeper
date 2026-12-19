@@ -19,9 +19,14 @@ def test_paths_are_portable_and_missing_paths_are_preserved(tmp_path, monkeypatc
     elsewhere = tmp_path / 'elsewhere'
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
-    assert checkpoint_path('models/missing.pt', project) == project / 'models/missing.pt'
-    assert stored_path(str(project / 'models/missing.pt'), project) == 'models/missing.pt'
+    assert checkpoint_path('missing.pt', project) == project / 'models/missing.pt'
+    assert stored_path(str(project / 'models/missing.pt'), project) == 'missing.pt'
     assert stored_path(str(elsewhere / 'external.pt'), project) == str(elsewhere / 'external.pt')
+    assert checkpoint_path('nested/checkpoint.pt', project) == project / 'models/nested/checkpoint.pt'
+    assert stored_path(str(project / 'models/nested/checkpoint.pt'), project) == 'nested/checkpoint.pt'
+    assert stored_path(str(project / 'elsewhere.pt'), project) == str(project / 'elsewhere.pt')
+    assert stored_path('../elsewhere.pt', project) == str(project / 'elsewhere.pt')
+    assert stored_path('', project) == ''
     assert checkpoint_path('', project) is None
 
 
@@ -40,13 +45,13 @@ def test_configuration_persists_without_loading(monkeypatch, tmp_path):
     window.model_controls.device.setCurrentText('cpu')
     window.model_controls.imgsz.setValue(640); window.model_controls.conf.setValue(.4)
     window.model_controls.padding.setValue(12); window.model_controls.batch_size.setValue(4)
-    assert window.app_settings.value('models/yolo/path') == 'models/a.pt'
+    assert window.app_settings.value('models/yolo/path') == 'a.pt'
     assert window.app_settings.value('models/cell/path') == str(external)
     window.close(); app.processEvents()
     other = tmp_path / 'cwd'; other.mkdir(); monkeypatch.chdir(other)
     restored = ui.MainWindow()
     try:
-        assert [restored.model_controls.checkpoint_field(key).text() for key in ('yolo', 'phase', 'cell', 'numeric')] == list(map(str, paths))
+        assert [restored.model_controls.checkpoint_field(key).text() for key in ('yolo', 'phase', 'cell', 'numeric')] == ['a.pt', 'b.pt', str(external), 'd.pt']
         assert (restored.model_controls.device.currentText(), restored.model_controls.imgsz.value(), restored.model_controls.conf.value(),
                 restored.model_controls.padding.value(), restored.model_controls.batch_size.value()) == ('cpu', 640, .4, 12, 4)
         assert all(getattr(restored.pipeline, key) is None for key in ('yolo', 'phase', 'cell', 'numeric'))
@@ -122,7 +127,7 @@ def test_bulk_ui_preserves_configuration_and_invalidates_only_replaced_models(mo
         assert window.pipeline.yolo is None and not window.session.selection.numeric_results
         assert window.session.result is None
         assert window.model_controls.yolo_path.text() == str(path)
-        assert window.app_settings.value('models/yolo/path') == 'model.pt'
+        assert window.app_settings.value('models/yolo/path') == str(path)
         assert 'Configured, not loaded' in window.model_controls.loaded.text()
     finally:
         window.close(); app.processEvents()
@@ -217,7 +222,7 @@ def test_failure_status_clears_only_for_relevant_changes(monkeypatch, tmp_path):
         window.close(); app.processEvents()
 
 
-def test_pending_summary_resolves_relative_paths_from_project(monkeypatch, tmp_path):
+def test_pending_summary_resolves_relative_paths_from_models_directory(monkeypatch, tmp_path):
     from recognition_lab.recognition.provenance import DetectionProvenance, GeometryProvenance
     app = QApplication.instance() or QApplication([])
     project = tmp_path / 'project'
@@ -228,8 +233,8 @@ def test_pending_summary_resolves_relative_paths_from_project(monkeypatch, tmp_p
     try:
         yolo = project / 'models' / 'det.pt'
         phase = project / 'models' / 'geo.pt'
-        window.model_controls.yolo_path.setText('models/det.pt')
-        window.model_controls.phase_path.setText('models/geo.pt')
+        window.model_controls.yolo_path.setText('det.pt')
+        window.model_controls.phase_path.setText('geo.pt')
         window.pipeline.yolo_path, window.pipeline.yolo_id = yolo, 1
         window.pipeline.phase_path, window.pipeline.phase_id = phase, 2
         result = RecognitionResult([], detection_provenance=DetectionProvenance('auto', 'cpu', str(yolo), 1, 1280, .25),
@@ -239,3 +244,35 @@ def test_pending_summary_resolves_relative_paths_from_project(monkeypatch, tmp_p
         assert window.model_controls.settings_status.text().count('Matches pending settings') == 2
     finally:
         window.close(); app.processEvents()
+
+
+def test_checkpoint_browser_paths_and_cancellation(monkeypatch, tmp_path):
+    from recognition_lab.app import main_window
+
+    root = main_window.PROJECT_ROOT
+    window = main_window.MainWindow()
+    try:
+        field = window.model_controls.yolo_path
+        calls = []
+        selected = [str(root / 'models' / 'nested' / 'chosen.pt')]
+        def choose(parent, title, initial):
+            calls.append(initial)
+            return selected[0], ''
+        monkeypatch.setattr(main_window.QFileDialog, 'getOpenFileName', choose)
+        field.setText('detection.pt')
+        window.choose_path(field)
+        assert calls[-1] == str(root / 'models' / 'detection.pt')
+        assert field.text() == 'nested/chosen.pt'
+        selected[0] = str(root / 'outside.pt')
+        window.choose_path(field)
+        assert calls[-1] == str(root / 'models' / 'nested' / 'chosen.pt')
+        assert field.text() == selected[0]
+        selected[0] = ''
+        window.choose_path(field)
+        assert field.text() == str(root / 'outside.pt')
+        field.clear()
+        window.choose_path(field)
+        assert field.text() == ''
+        assert main_window.Path(calls[-1]).is_dir()
+    finally:
+        window.close(); QApplication.processEvents()

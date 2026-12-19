@@ -92,10 +92,10 @@ def test_policy_profile_switch_revert_save_and_restart(make_profile_controller, 
 def test_profiles_round_trip_independent_snapshots_and_unicode(make_profile_controller, monkeypatch, tmp_path):
     controller = make_profile_controller()
     external = tmp_path / 'outside.pt'
-    controller.controls.yolo_path.setText('models/detection.pt')
-    controller.controls.phase_path.setText('models/geometry.pt')
+    controller.controls.yolo_path.setText('detection.pt')
+    controller.controls.phase_path.setText('geometry.pt')
     controller.controls.cell_path.setText(str(external))
-    controller.controls.numeric_path.setText('models/numeric.pt')
+    controller.controls.numeric_path.setText('nested/numeric.pt')
     controller.controls.device.setCurrentText('cpu')
     controller.controls.imgsz.setValue(640)
     controller.controls.conf.setValue(.4)
@@ -111,8 +111,9 @@ def test_profiles_round_trip_independent_snapshots_and_unicode(make_profile_cont
     settings = QSettings(controller.settings.fileName(), QSettings.Format.IniFormat)
     restored = ModelProfiles(settings)
     assert restored.selected == two and restored.profiles[one]['config'] == original
-    assert original['yolo/path'] == 'models/detection.pt'
+    assert original['yolo/path'] == 'detection.pt'
     assert original['cell/path'] == str(external)
+    assert original['numeric/path'] == 'nested/numeric.pt'
     for name in ('', '  ', '測試 model', 'OTHER'):
         with pytest.raises(ValueError): restored.create(name, original)
 
@@ -279,9 +280,9 @@ def test_profile_path_change_clears_only_its_preparation_failure(window, monkeyp
     from recognition_lab.models.preparation import preparation_key, preparation_request_key
 
     window.model_controls.device.setCurrentText('cpu')
-    window.model_controls.yolo_path.setText('models/first.pt')
+    window.model_controls.yolo_path.setText('first.pt')
     first = create(window.configuration_controller, monkeypatch, 'First')
-    window.model_controls.yolo_path.setText('models/second.pt')
+    window.model_controls.yolo_path.setText('second.pt')
     create(window.configuration_controller, monkeypatch, 'Second')
     for key in ('yolo', 'phase'):
         setattr(window.pipeline, key, object())

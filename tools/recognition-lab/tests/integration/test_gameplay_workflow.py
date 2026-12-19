@@ -455,6 +455,7 @@ def test_manual_refresh_without_solver_result_or_cell_recognition(app, game, mon
     from recognition_lab.app import gameplay_controller as gameplay
     window = game.window
     window.show()
+    app.processEvents()
     window.canvas.set_transform(ViewportTransform(2, 8, -3))
     window.layer_widgets['centers'].setChecked(False)
     selection = window.session.selection
@@ -476,13 +477,20 @@ def test_manual_refresh_without_solver_result_or_cell_recognition(app, game, mon
     monkeypatch.setattr(gameplay, '_analyze_request', record_analysis)
     monkeypatch.setattr(ui.QTimer, 'singleShot', lambda ms, callback: (delays.append(ms), callback()))
     window.solver_dashboard.capture_delay.setValue(0)
+    before_size = (window.canvas.width(), window.canvas.height())
+    before_center = window.canvas.transform.to_image(before_size[0] / 2, before_size[1] / 2)
+    assert window.canvas.image_size == (16, 12)
     window.actions['recapture_analyze'].trigger()
     drain(app, window)
     assert not game.mouse.clicks and len(game.capture) == 1
     assert calls == ['recognition', 'analysis'] and 0 in delays
     assert selection.cell_result is not None and window.solver_controller.current_result is not None
     assert window.session.result.carried_geometry and window.isVisible()
+    after_size = (window.canvas.width(), window.canvas.height())
+    assert after_size == before_size
     assert window.canvas.transform == ViewportTransform(2, 8, -3)
+    assert window.canvas.transform.to_image(after_size[0] / 2, after_size[1] / 2) == before_center
+    assert window.canvas.image_size == (16, 12)
     assert not window.layer_widgets['centers'].isChecked()
     assert game.mouse.moves == [((5, 6), {'duration': 0, '_pause': False})]
 

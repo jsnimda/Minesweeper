@@ -24,7 +24,7 @@ def test_indicator_configuration_failures_and_resolution(app, monkeypatch):
     action = window.actions['configuration']
     assert 'No models configured' in action.toolTip()
 
-    window.model_controls.checkpoint_field('yolo').setText('detection.pt')
+    window.model_controls.checkpoint_field('yolo').setText('custom_detection.pt')
     assert window.model_indicator() == (None, 'Configured models not loaded', '')
     assert window.pipeline.yolo is None
     assert window.model_indicator()[0] is None
@@ -32,7 +32,7 @@ def test_indicator_configuration_failures_and_resolution(app, monkeypatch):
     controller.record_failure('yolo', 'error detail')
     assert window.model_indicator() == ('#dc3545', 'Loading failed: detection', 'Model loading failed')
     assert 'error detail' not in action.toolTip()
-    window.model_controls.checkpoint_field('phase').setText('geometry.pt')
+    window.model_controls.checkpoint_field('phase').setText('custom_geometry.pt')
     request = preparation_request_key(window.pipeline, 'phase', window.settings())
     window.pipeline.preparation.record_failure('phase', PreparationFailure(request, None, 'detail'))
     controller.update_loaded()
@@ -112,7 +112,7 @@ def test_indicator_visibility_modes_and_navigation(app, monkeypatch):
     assert calls == [True, True]
     assert window.configuration_dialog.categories.currentItem().text() == 'Recognition'
     visible_width = button.sizeHint().width()
-    window.model_controls.checkpoint_field('yolo').setText('detection.pt')
+    window.model_controls.checkpoint_field('yolo').setText('custom_detection.pt')
     assert chip.isHidden()
     assert button.styleSheet() == ''
     assert button.sizeHint().width() < visible_width
@@ -133,8 +133,8 @@ def test_loading_suppresses_old_failures_until_finished(app, monkeypatch):
     window = MainWindow()
     for key in ('yolo', 'phase', 'cell', 'numeric'):
         window.model_controls.checkpoint_field(key).setText('')
-    window.model_controls.checkpoint_field('yolo').setText('detection.pt')
-    window.model_controls.checkpoint_field('phase').setText('geometry.pt')
+    window.model_controls.checkpoint_field('yolo').setText('custom_detection.pt')
+    window.model_controls.checkpoint_field('phase').setText('custom_geometry.pt')
     window.lifecycle_controller.failures.update(yolo='old', phase='old')
     window.operations.operation = SimpleNamespace(label='yolo model load')
     assert window.model_indicator() == ('#dc3545', 'Loading failed: geometry', 'Model loading failed')
@@ -150,8 +150,8 @@ def test_loaded_and_partial_status(app):
     window = MainWindow()
     for key in ('yolo', 'phase', 'cell', 'numeric'):
         window.model_controls.checkpoint_field(key).setText('')
-    window.model_controls.checkpoint_field('yolo').setText('detection.pt')
-    window.model_controls.checkpoint_field('phase').setText('geometry.pt')
+    window.model_controls.checkpoint_field('yolo').setText('custom_detection.pt')
+    window.model_controls.checkpoint_field('phase').setText('custom_geometry.pt')
     window.pipeline.yolo = object()
     window.pipeline.yolo_path = window.configuration_controller.configured_path('yolo')
     window.lifecycle_controller.update_loaded()
@@ -177,7 +177,7 @@ def test_chip_palette(app, dark, failure, background, foreground):
     for key in ('yolo', 'phase', 'cell', 'numeric'):
         window.model_controls.checkpoint_field(key).setText('')
     if failure:
-        window.model_controls.checkpoint_field('yolo').setText('detection.pt')
+        window.model_controls.checkpoint_field('yolo').setText('custom_detection.pt')
         window.lifecycle_controller.record_failure('yolo', 'error')
     original = app.palette()
     try:
