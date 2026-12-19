@@ -59,9 +59,9 @@ class OperationController(QObject):
     def start_worker(self, fn, done, guard_generation=True, operation='recognition'):
         self._start(fn, done, guard_generation, operation, with_progress=False)
 
-    def start_recognition_worker(self, fn, done, *, operation, configuration, reused_inputs=None):
+    def start_recognition_worker(self, fn, done, *, operation, configuration, reused_inputs=None, with_progress=False):
         """Schedule normally, carrying a GUI-thread History configuration supplier."""
-        self._start(fn, done, True, operation, with_progress=False, history_configuration=configuration,
+        self._start(fn, done, True, operation, with_progress=with_progress, history_configuration=configuration,
                     history_reused_inputs=reused_inputs)
 
     def start_with_progress(self, fn, done, *, guard_generation, operation):

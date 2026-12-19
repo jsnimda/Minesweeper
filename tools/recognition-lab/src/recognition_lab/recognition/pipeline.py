@@ -20,6 +20,22 @@ _MODEL_IDS = count(1)
 _PIPELINE_POLICY = object()
 
 
+class CellGridError(ValueError):
+    """A grid-specific input failure that does not invalidate the model."""
+
+
+def _validate_cell_grid(grid):
+    for values in grid.accepted_geometry:
+        try:
+            edges = np.asarray(values)
+            valid = (edges.ndim == 1 and edges.size >= 2 and edges.dtype.kind in 'iuf'
+                     and np.isfinite(edges).all() and (np.diff(edges.astype(np.float64)) > 0).all())
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise CellGridError('Invalid grid edge coordinates') from exc
+        if not valid:
+            raise CellGridError('Invalid grid edge coordinates')
+
+
 def _rgb_image(image):
     """Reuse RGB images; convert other modes with Pillow's normal semantics."""
     if isinstance(image, np.ndarray):
@@ -158,7 +174,7 @@ class Pipeline:
         return self.yolo_id, self.phase_id, self.cell_id
 
     @traced_job('Run All', _attach_complete)
-    def run_all(self, image, settings, model_ids, numeric_id=None):
+    def run_all(self, image, settings, model_ids, numeric_id=None, *, progress=None, check_cancel=None):
         """Measure sequential worker computation, excluding capture, loading and UI work.
 
         Successful accelerator stages materialize outputs on the host (cell inference
@@ -223,31 +239,52 @@ class Pipeline:
             numeric_ms = (perf_counter_ns() - stage_start) / 1e6
         numeric_status = 'completed' if numeric_id is not None else 'no_model'
         cell, error, details = None, None, None
+        cell_results, cell_errors, cell_attempts = {}, {}, []
         cell_ms = None
         if model_ids[2] is None:
             status = 'no_model'
         else:
-            grid = result.cell_target()
-            if grid is None:
+            targets = sorted((grid for grid in result.grids
+                              if 0 <= grid.detection_index < len(result.detections)
+                              and result.detections[grid.detection_index].name == 'grid'
+                              and grid.accepted_geometry is not None),
+                             key=lambda grid: grid.detection_index)
+            if not targets:
                 status = 'no_geometry'
             else:
                 stage_start = perf_counter_ns()
-                try:
-                    with trace_scope("Cell recognition stage"):
-                        cell = self.recognize_cells(image, result, grid)
-                    status = 'completed'
-                except Exception as exc:
-                    status = 'failed'
-                    error = f'{type(exc).__name__}: {exc}'
-                    details = traceback.format_exc()[-12000:]
+                with trace_scope("Cell recognition stage"):
+                    for ordinal, grid in enumerate(targets, 1):
+                        if check_cancel is not None:
+                            check_cancel()
+                        require_models()
+                        if progress is not None:
+                            progress('cell recognition', f'Grid {grid.detection_index + 1} ({ordinal}/{len(targets)})')
+                        attempt_start = perf_counter_ns()
+                        try:
+                            with trace_scope(f"Grid (detection {grid.detection_index + 1})"):
+                                _validate_cell_grid(grid)
+                                value = self.recognize_cells(image, result, grid)
+                        except CellGridError as exc:
+                            require_models()
+                            error_text = f'{type(exc).__name__}: {exc}'
+                            cell_errors[grid.detection_index] = (error_text, traceback.format_exc()[-12000:])
+                            cell_attempts.append((grid.detection_index, 'failed', (perf_counter_ns() - attempt_start) / 1e6))
+                        else:
+                            cell_results[grid.detection_index] = value
+                            cell_attempts.append((grid.detection_index, 'completed', (perf_counter_ns() - attempt_start) / 1e6))
                 cell_ms = (perf_counter_ns() - stage_start) / 1e6
+                cell = cell_results.get(targets[0].detection_index)
+                status = 'failed' if cell_errors else 'completed'
+                if cell_errors:
+                    error, details = next(iter(cell_errors.values()))
         require_models()
         total_ms = (perf_counter_ns() - run_start) / 1e6
         keys = ('yolo', 'phase', 'cell', 'numeric')
         identities = tuple(getattr(self, key + '_identity') for key in keys)
         paths = tuple(str(path) if path is not None else None for path in
                       (getattr(self, key + '_path') for key in keys))
-        board = cell.board if cell is not None else None
+        board = cell.board if cell is not None and len(cell_attempts) == 1 else None
         valid = getattr(board, 'extraction_valid', None)
         cell_shape = getattr(getattr(board, 'cell_images', None), 'shape', ())
         cell_input_size = (int(cell_shape[-2]), int(cell_shape[-3])) if len(cell_shape) >= 3 else None
@@ -259,12 +296,15 @@ class Pipeline:
             eligible, tuple(attempts), ((image.shape[1], image.shape[0]) if isinstance(image, np.ndarray) else getattr(image, 'size', None)), (*model_ids, numeric_id), paths,
             tuple(getattr(identity, 'sha256', None) for identity in identities),
             int(valid.size) if valid is not None else None, int(valid.sum()) if valid is not None else None,
-            getattr(cell, 'execution_device', None), cell_input_size)
+            getattr(cell, 'execution_device', None) if len(cell_attempts) == 1 else None, cell_input_size, tuple(cell_attempts))
         result.timings['job wall ms'] = (perf_counter() - started) * 1000
         result.job_scope = 'all'
         result.job_cell_status = status
-        return CompleteRecognition(result, cell, status, error, details, numeric_results, numeric_errors,
-                                   numeric_status, geometry_error, geometry_details)
+        return CompleteRecognition(result, status, error=error, error_details=details,
+                                   numeric_results=numeric_results, numeric_errors=numeric_errors,
+                                   numeric_status=numeric_status, geometry_error=geometry_error,
+                                   geometry_error_details=geometry_details, cell_results=cell_results,
+                                   cell_errors=cell_errors)
 
     @traced_job('Cell recognition API', _attach_value)
     def recognize_cells(self, image, result, grid, *, session=None, cells=None,

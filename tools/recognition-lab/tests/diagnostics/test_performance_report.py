@@ -8,7 +8,7 @@ from grid_geometry.recognition.adaptive_search import SearchResult, SearchTrial
 from grid_geometry.recognition.boundary_recognition import BoundaryAdaptiveResult
 from grid_geometry.recognition.boundary_search import BoundarySearchObservation, BoundarySearchResult
 from recognition_lab.diagnostics.performance_report import grid_workload, performance_report
-from recognition_lab.recognition.pipeline import Pipeline, Settings
+from recognition_lab.recognition.pipeline import CellGridError, Pipeline, Settings
 from recognition_lab.recognition.results import CellRecognition, Crop, GeometryResult, RecognitionResult
 
 
@@ -133,7 +133,7 @@ def test_run_all_retains_job_scope_and_cell_outcome(monkeypatch, fail):
         result.detections = [Detection('grid', 1., (0, 0, 1, 1))]
         result.grids = [GeometryResult(0, Crop((0, 0, 1, 1), False), NS(accepted=True, candidate_geometry=NS(x_edges=[0,1], y_edges=[0,1])))]
         def fail_cells(*args):
-            raise RuntimeError('failure')
+            raise CellGridError('failure')
         pipeline.recognize_cells = fail_cells
     outcome = pipeline.run_all(object(), Settings(), pipeline.model_ids())
     assert result.job_scope == 'all'

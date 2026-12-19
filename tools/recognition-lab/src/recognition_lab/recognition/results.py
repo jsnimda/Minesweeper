@@ -118,6 +118,7 @@ class RunPerformance:
     cell_valid: int | None = None
     cell_device: str | None = None
     cell_input_size: tuple[int, int] | None = None
+    cell_attempts: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -182,17 +183,24 @@ class NumericFailure:
 
 @dataclass(frozen=True)
 class CompleteRecognition:
-    """A complete job's upstream result and optional cell-stage outcome."""
+    """One Run All outcome; successful cells are keyed by detection index."""
     result: RecognitionResult
-    cell: CellRecognition | None
     cell_status: str
     error: str | None = None
     error_details: str | None = None
     numeric_results: dict = field(default_factory=dict)
     numeric_errors: dict = field(default_factory=dict)
-    numeric_status: str = "not_attempted"
+    numeric_status: str = 'not_attempted'
     geometry_error: str | None = None
     geometry_error_details: str | None = None
+    cell_results: dict = field(default_factory=dict)
+    cell_errors: dict = field(default_factory=dict)
+
+    @property
+    def cell(self):
+        """The old Run All target, if recognition of that grid succeeded."""
+        grid = self.result.cell_target()
+        return None if grid is None else self.cell_results.get(grid.detection_index)
 
 
 def validate_region(region, width, height):

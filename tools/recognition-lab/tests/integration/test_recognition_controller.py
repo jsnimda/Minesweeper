@@ -162,13 +162,13 @@ def test_complete_rejects_mismatched_identities_before_replacement(mismatch):
     cell = outcome.cell
     numeric = outcome.numeric_results[1]
     if mismatch == 'cell image':
-        outcome = replace(outcome, cell=replace(cell, source_image=object()))
+        outcome = replace(outcome, cell_results={cell.grid.detection_index: replace(cell, source_image=object())})
     elif mismatch == 'cell result':
-        outcome = replace(outcome, cell=replace(cell, source_result=replace(outcome.result)))
+        outcome = replace(outcome, cell_results={cell.grid.detection_index: replace(cell, source_result=replace(outcome.result))})
     elif mismatch == 'cell grid':
-        outcome = replace(outcome, cell=replace(cell, grid=replace(cell.grid)))
+        outcome = replace(outcome, cell_results={cell.grid.detection_index: replace(cell, grid=replace(cell.grid))})
     elif mismatch == 'cell model':
-        outcome = replace(outcome, cell=replace(cell, model_id=42))
+        outcome = replace(outcome, cell_results={cell.grid.detection_index: replace(cell, model_id=42)})
     elif mismatch == 'numeric image':
         numeric.source_image = object()
     elif mismatch == 'numeric result':
@@ -287,7 +287,7 @@ def test_completed_log_follows_rejected_publication():
     try:
         window.set_frame(Frame(np.array(Image.new('RGB', (20, 20))), None, 'test'))
         controller = window.recognition_controller
-        outcome = CompleteRecognition(RecognitionResult(), None, 'no_model')
+        outcome = CompleteRecognition(RecognitionResult(), 'no_model')
         window.operations.start_worker(lambda: outcome, lambda value: controller.publish_complete(
             value, object(), window.pipeline.model_ids()), operation='all recognition')
         deliver(app, window.operations)

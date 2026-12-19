@@ -92,6 +92,11 @@ def performance_report(result, grid=None, cell=None, dense=None, current_model_i
             value('Cells', f'{run.cell_count} slots; {run.cell_valid} extraction-valid')
         if run.cell_input_size is not None:
             value('Cell model input', f'{run.cell_input_size[0]} × {run.cell_input_size[1]} px per cell')
+        if len(run.cell_attempts) > 1:
+            value('Cell grids attempted', len(run.cell_attempts))
+            for index, status, duration in run.cell_attempts:
+                value(f'Grid {index + 1}', status)
+                timing('Cell attempt wall', duration, 2)
         heading('RUN ALL — NUMERIC DISPLAYS')
         successful = sum(attempt.status == 'completed' for attempt in run.numeric_attempts)
         value('Eligible detections', run.numeric_eligible)

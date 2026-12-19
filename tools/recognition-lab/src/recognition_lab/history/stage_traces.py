@@ -47,6 +47,15 @@ def stage_evidence(kind, value, trace):
             if stage.parent_id != root_id:
                 continue
             category = _STAGES.get(stage.name)
+            if category == 'cell':
+                attempts = [s for s in trace.spans if s.parent_id == stage.id and s.name.startswith('Grid (detection ')]
+                if attempts:
+                    seen.add('cell')
+                    for attempt in attempts:
+                        terminal = _status(attempt.status)
+                        if terminal:
+                            yield attempt.name, 'cell', attempt, terminal, None
+                    continue
             if category:
                 raw, terminal = metadata[category]
                 terminal = terminal or _status(stage.status)

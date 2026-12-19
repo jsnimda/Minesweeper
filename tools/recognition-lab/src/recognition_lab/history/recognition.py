@@ -265,6 +265,8 @@ class RecognitionExecutionRecorder:
             grid = result.result
             if (category, name) in (('detection', 'Detection stage'), ('geometry', 'Geometry stage')):
                 return True
+            if category == 'cell' and name.startswith('Grid (detection '):
+                return True
             if (category, name) == ('cell', 'Cell recognition stage'):
                 return grid.cell_target() is not None
             if category == 'numeric':
@@ -317,11 +319,23 @@ class RecognitionExecutionRecorder:
             # Run All passes the detected result to geometry and to each numeric
             # attempt; cell recognition is invoked only with an accepted grid.
             consume(geometry_consumer, detection_ref, detected)
+            values = result.cell_results
             if cell_consumer is not None and grid.cell_target() is not None:
                 consume(cell_consumer, detection_ref, detected)
                 consume(cell_consumer, geometry_ref, geometry)
-            if result.cell is not None and not result.cell.carried_forward:
-                record('recognition_cells', lambda: cell_result_snapshot(result.cell), cells)
+            indices = set(values) | set(result.cell_errors)
+            for index in sorted(indices):
+                name = f'Grid (detection {index + 1})'
+                consumer = find_operation('cell', name)
+                producer = find_operation('cell', name, producer=True)
+                if consumer is None and len(indices) == 1:
+                    consumer, producer = cell_consumer, cells
+                if consumer != cell_consumer:
+                    consume(consumer, detection_ref, detected)
+                    consume(consumer, geometry_ref, geometry)
+                value = values.get(index)
+                if value is not None and not value.carried_forward:
+                    record('recognition_cells', lambda value=value: cell_result_snapshot(value), producer)
             for index, detection in enumerate(grid.detections):
                 if detection.name in ('timer', 'mine_counter'):
                     consumer = find_operation('numeric', f'{detection.name} (detection {index + 1})')

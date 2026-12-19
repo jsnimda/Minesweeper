@@ -46,7 +46,7 @@ def test_run_all_producers_data_flow_and_numeric_identity():
         span(0, None, 'Run All'), span(1, 0, 'Detection stage'), span(2, 0, 'Geometry stage'),
         span(3, 0, 'Numeric recognition stage'), span(4, 3, 'timer (detection 2)'),
         span(5, 3, 'mine_counter (detection 3)'), span(6, 0, 'Cell recognition stage')))
-    outcome = CompleteRecognition(result, cell, 'completed', numeric_results={2: numeric(2, '9'), 1: numeric(1, '8')})
+    outcome = CompleteRecognition(result, 'completed', cell_results={cell.grid.detection_index: cell}, numeric_results={2: numeric(2, '9'), 1: numeric(1, '8')})
     tracker.record_result(1, 'all', outcome)
     tracker.succeeded(op)
     execution, = store.children(context.id)
@@ -87,7 +87,7 @@ def test_fallback_and_trace_failure_leave_execution_producers():
     op = NS(job=1, label='all recognition', history_configuration=lambda: {})
     tracker.started(op, frame)
     result = RecognitionResult([Detection('timer', .9, (0., 0., 2., 2.))])
-    outcome = CompleteRecognition(result, None, 'no_model', numeric_results={0: numeric(0, '7')})
+    outcome = CompleteRecognition(result, 'no_model', numeric_results={0: numeric(0, '7')})
     tracker.record_result(1, 'all', outcome)
     tracker.succeeded(op)
     execution, = store.children(context.id)
@@ -167,8 +167,8 @@ def test_carried_cell_not_registered_and_ambiguous_numeric_is_aggregated():
     result.execution_trace = ExecutionTrace('trace', (span(0, None, 'Run All'),
         span(1, 0, 'Detection stage'), span(2, 0, 'Numeric recognition stage'),
         span(3, 2, 'timer (detection 1)'), span(4, 2, 'timer (detection 1)')))
-    cell = NS(carried_forward=True)
-    tracker.record_result(1, 'all', CompleteRecognition(result, cell, 'completed', numeric_results={0: numeric(0, '5')}))
+    cell = NS(carried_forward=True, grid=NS(detection_index=0))
+    tracker.record_result(1, 'all', CompleteRecognition(result, 'completed', cell_results={cell.grid.detection_index: cell}, numeric_results={0: numeric(0, '5')}))
     tracker.succeeded(op)
     execution, = store.children(context.id)
     artifacts = store.execution_output_artifacts(execution.id)
@@ -185,7 +185,7 @@ def test_relationship_failure_does_not_change_work_outcomes(monkeypatch):
     result.execution_trace = ExecutionTrace('trace', (span(0, None, 'Run All'), span(1, 0, 'Detection stage'),
         span(2, 0, 'Numeric recognition stage'), span(3, 2, 'timer (detection 1)')))
     monkeypatch.setattr(store, 'add_dependency', lambda *args: (_ for _ in ()).throw(ValueError('dependency failed')))
-    tracker.record_result(1, 'all', CompleteRecognition(result, None, 'no_model', numeric_results={0: numeric(0, '5')}))
+    tracker.record_result(1, 'all', CompleteRecognition(result, 'no_model', numeric_results={0: numeric(0, '5')}))
     tracker.succeeded(op)
     execution, = store.children(context.id)
     assert execution.status == Lifecycle.COMPLETED
@@ -235,7 +235,7 @@ def test_failed_stages_consume_known_inputs_without_producing_results():
         span(1, 0, 'Detection stage'), span(2, 0, 'Geometry stage'),
         span(3, 0, 'Numeric recognition stage'), span(4, 3, 'timer (detection 2)', 'failed'),
         span(5, 0, 'Cell recognition stage', 'failed')))
-    tracker.record_result(1, 'all', CompleteRecognition(result, None, 'failed', error='cell failed',
+    tracker.record_result(1, 'all', CompleteRecognition(result, 'failed', error='cell failed',
                                                            numeric_errors={1: ('failed', 'detail')}))
     tracker.succeeded(job)
     execution, = store.children(context.id)
@@ -262,7 +262,7 @@ def test_failed_geometry_consumes_detection_and_skipped_work_has_no_inputs():
     result.execution_trace = ExecutionTrace('trace', (span(0, None, 'Run All'), span(1, 0, 'Detection stage'),
                                                        span(2, 0, 'Geometry stage', 'failed')))
     result.run_performance = NS(geometry=NS(status='failed'), cell=NS(status='skipped (no geometry)'))
-    tracker.record_result(1, 'all', CompleteRecognition(result, None, 'no_geometry', geometry_error='failure'))
+    tracker.record_result(1, 'all', CompleteRecognition(result, 'no_geometry', geometry_error='failure'))
     tracker.succeeded(job)
     execution, = store.children(context.id)
     stages = {stage.name: stage for stage in store.children(execution.id)}
@@ -288,7 +288,7 @@ def test_dependency_survives_detection_payload_failure(monkeypatch):
             raise ValueError('detection snapshot unavailable')
         return original(context_id, artifact_type, payload, producer_id=producer_id)
     monkeypatch.setattr(recorder.repository, 'record_result_payload', record)
-    tracker.record_result(1, 'all', CompleteRecognition(result, None, 'no_geometry', geometry_error='failure'))
+    tracker.record_result(1, 'all', CompleteRecognition(result, 'no_geometry', geometry_error='failure'))
     tracker.succeeded(job)
     execution, = store.children(context.id)
     detection, geometry = store.children(execution.id)
@@ -311,7 +311,7 @@ def test_input_failure_does_not_prevent_dependency(monkeypatch):
             raise ValueError('input failed')
         return original(work_id, artifact_id)
     monkeypatch.setattr(store, 'add_input', add_input)
-    tracker.record_result(1, 'all', CompleteRecognition(result, None, 'no_geometry'))
+    tracker.record_result(1, 'all', CompleteRecognition(result, 'no_geometry'))
     tracker.succeeded(job)
     execution, = store.children(context.id)
     detection, geometry = store.children(execution.id)
@@ -329,7 +329,7 @@ def test_numeric_aggregate_preserves_identity_and_invalid_attribution():
     bad_index = numeric(12, 'first')
     bad_index.detection = Detection('mine_counter', .8, (0., 0., 1., 1.))
     second = numeric(0, 'second')
-    tracker.record_result(1, 'all', CompleteRecognition(result, None, 'no_model', numeric_results={12: bad_index, 'unknown': second}))
+    tracker.record_result(1, 'all', CompleteRecognition(result, 'no_model', numeric_results={12: bad_index, 'unknown': second}))
     tracker.succeeded(job)
     execution, = store.children(context.id)
     artifacts = store.execution_output_artifacts(execution.id)
@@ -350,8 +350,46 @@ def test_numeric_conflicting_detection_name_is_not_attributed():
         span(3, 2, 'timer (detection 1)')))
     value = numeric(0, '1')
     value.detection = Detection('mine_counter', .8, (0., 0., 1., 1.))
-    tracker.record_result(1, 'all', CompleteRecognition(result, None, 'no_model', numeric_results={0: value}))
+    tracker.record_result(1, 'all', CompleteRecognition(result, 'no_model', numeric_results={0: value}))
     execution, = store.children(context.id)
     artifacts = store.execution_output_artifacts(execution.id)
     assert any(a.artifact_type == 'recognition_numeric_aggregate' for a in artifacts)
     assert not any(a.artifact_type == 'recognition_numeric' for a in artifacts)
+
+
+def test_run_all_multigrid_attempt_artifact_associations():
+    from recognition_lab.recognition.pipeline import CellGridError, Settings
+    from tests.integration.test_run_all_cells import setup_pipeline
+
+    recorder, frame, context, tracker, logs = setup()
+    store = recorder.repository.store
+    op = NS(job=1, label='all recognition', history_configuration=lambda: {})
+    tracker.started(op, frame)
+    pipeline, _, _, result = setup_pipeline([True, True, True])
+    prediction = board()
+    from tests.support.cells import geometry
+    result.grids = [geometry(i, prediction) for i in range(3)]
+    for grid in result.grids:
+        grid.compact_result.candidate_geometry.x_indices = (0, 3)
+        grid.compact_result.candidate_geometry.y_indices = (0, 2)
+    def recognize(image, result, grid):
+        if grid.detection_index == 1:
+            raise CellGridError('bad grid')
+        return recognition(image, result, grid, prediction)
+    pipeline.recognize_cells = recognize
+    outcome = pipeline.run_all(frame.image, Settings(), pipeline.model_ids())
+    tracker.record_result(1, 'all', outcome)
+    tracker.succeeded(op)
+    execution, = store.children(context.id)
+    operations = {item.name: item for item in store.children(execution.id)}
+    artifacts = store.execution_output_artifacts(execution.id)
+    cells = [a for a in artifacts if a.artifact_type == 'recognition_cells']
+    assert {recorder.repository.payload(a.id).detection_index for a in cells} == {0, 2}
+    for artifact in cells:
+        index = recorder.repository.payload(artifact.id).detection_index
+        assert store.artifact_producer(artifact.id) == operations[f'Grid (detection {index + 1})']
+    failed = operations['Grid (detection 2)']
+    assert failed.status == Lifecycle.FAILED
+    inputs = store.input_artifacts(failed.id)
+    assert {a.artifact_type for a in inputs} == {'image', 'recognition_detection', 'recognition_geometry'}
+    assert not logs

@@ -1362,7 +1362,7 @@ class MainWindow(QMainWindow):
     @Slot(str, str, int)
     def model_load_progress(self, key, message, job):
         self.statusBar().showMessage(f'{key}: {message}')
-        self.log_event('info', 'load all models', f'{key}: {message}', job)
+        self.log_event('info', 'cell recognition' if key == 'cell recognition' else 'load all models', f'{key}: {message}', job)
 
     def clear_refresh_selection(self):
         self.session.selection.clear_refresh_cells()

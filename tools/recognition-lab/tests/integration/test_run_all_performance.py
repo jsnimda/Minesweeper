@@ -6,7 +6,7 @@ import pytest
 from PIL import Image
 
 from recognition_lab.diagnostics.performance_report import performance_report
-from recognition_lab.recognition.pipeline import Settings
+from recognition_lab.recognition.pipeline import CellGridError, Settings
 from tests.integration.test_run_all_cells import setup_pipeline, publication_controller
 from tests.integration.test_run_all_numeric import configure
 
@@ -37,7 +37,7 @@ def test_complete_run_has_operation_scoped_stage_and_numeric_timings(clock):
     image = np.array(Image.new('RGB', (200, 100)))
     outcome = pipeline.run_all(image, Settings(), pipeline.model_ids(), 4)
     result, run = outcome.result, outcome.result.run_performance
-    assert run.detection.duration_ms == 1 and run.geometry.duration_ms == 1 and run.cell.duration_ms == 1
+    assert run.detection.duration_ms == 1 and run.geometry.duration_ms == 1 and run.cell.duration_ms == 3
     assert run.numeric.duration_ms > 0 and run.total_ms >= sum((run.detection.duration_ms, run.geometry.duration_ms, run.numeric.duration_ms, run.cell.duration_ms))
     assert run.numeric_eligible == len(run.numeric_attempts) == 3
     assert [a.detection_index for a in run.numeric_attempts] == [1, 2, 3]
@@ -104,12 +104,12 @@ def test_partial_failures_keep_wall_time_and_report_error(clock):
 
 def test_cell_failure_timing_and_stale_completion(clock):
     pipeline, _, _, _ = setup_pipeline([True])
-    def fail(*args): raise RuntimeError('cell problem')
+    def fail(*args): raise CellGridError('cell problem')
     pipeline.recognize_cells = fail
     image = np.zeros((20, 32, 3), dtype=np.uint8); ids = pipeline.model_ids()
     outcome = pipeline.run_all(image, Settings(), ids)
     assert outcome.result.run_performance.cell.status == 'failed'
-    assert outcome.result.run_performance.cell.duration_ms == 1
+    assert outcome.result.run_performance.cell.duration_ms == 3
     controller, _, _ = publication_controller(image, pipeline)
     controller.session.frame.image = np.zeros((20, 32, 3), dtype=np.uint8)
     controller.publish_complete(outcome, image, ids)

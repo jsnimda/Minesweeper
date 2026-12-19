@@ -6,7 +6,7 @@ from tests.support.recognition import recognition_controller, recognition_sessio
 import numpy as np
 import pytest
 
-from recognition_lab.recognition.pipeline import Pipeline, Settings
+from recognition_lab.recognition.pipeline import CellGridError, Pipeline, Settings
 from recognition_lab.recognition.provenance import DetectionProvenance, GeometryProvenance
 from tests.support.cells import board, grids_result, publish, recognition
 from recognition_lab.recognition.results import CellRecognition, CompleteRecognition, Crop, Detection, GeometryResult, RecognitionResult
@@ -55,7 +55,7 @@ def test_run_all_stage_order_and_grid_choice(monkeypatch, accepted, has_cell, st
     image, settings = np.zeros((20, 32, 3), dtype=np.uint8), Settings(device='cpu')
     outcome = pipeline.run_all(image, settings, pipeline.model_ids())
     assert outcome.result is result and outcome.cell_status == status
-    assert [call[0] for call in calls] == ['detect', 'geometry'] + (['cells'] if chosen is not None else [])
+    assert [call[0] for call in calls] == ['detect', 'geometry'] + ['cells'] * (sum(accepted) if has_cell else 0)
     assert calls[1][2] is detected and result.timings['job wall ms'] == 2500.
     if chosen is not None:
         assert calls[2][1] is image and calls[2][2] is result and calls[2][3] is result.grids[chosen]
@@ -75,11 +75,11 @@ def test_cell_failure_returns_upstream_and_inclusive_timing(monkeypatch):
     pipeline, _, _, result = setup_pipeline([True])
     ticks = iter([1., 4.])
     monkeypatch.setattr('recognition_lab.recognition.pipeline.perf_counter', lambda: next(ticks))
-    def fail(*args): raise RuntimeError('cell failed')
+    def fail(*args): raise CellGridError('cell failed')
     pipeline.recognize_cells = fail
     outcome = pipeline.run_all(object(), Settings(), pipeline.model_ids())
     assert outcome.result is result and outcome.cell is None and outcome.cell_status == 'failed'
-    assert outcome.error == 'RuntimeError: cell failed' and 'Traceback' in outcome.error_details
+    assert outcome.error == 'CellGridError: cell failed' and 'Traceback' in outcome.error_details
     assert result.timings['job wall ms'] == 3000.
 
 
@@ -185,11 +185,14 @@ def test_accept_result_selects_exact_geometry_node():
 
 @pytest.mark.parametrize('status', ['failed', 'no_model', 'no_geometry'])
 def test_skipped_or_failed_publication_preserves_upstream_and_clears_cells(status):
-    pipeline, _, _, result = setup_pipeline([True])
+    pipeline, _, _, result = setup_pipeline([status != 'no_geometry'])
     image = np.zeros((20, 32, 3), dtype=np.uint8); controller, logs, refresh = publication_controller(image, pipeline)
     previous_recognition(controller)
-    outcome = CompleteRecognition(result, None, status, 'RuntimeError: problem' if status == 'failed' else None,
-                                  'traceback details' if status == 'failed' else None)
+    if status == 'no_model':
+        pipeline.cell, pipeline.cell_id = None, None
+    outcome = CompleteRecognition(result, status, 'RuntimeError: problem' if status == 'failed' else None,
+                                  'traceback details' if status == 'failed' else None,
+                                  cell_errors={0: ('RuntimeError: problem', 'traceback details')} if status == 'failed' else {})
     controller.publish_complete(outcome, image, pipeline.model_ids())
     assert controller.session.selection.snapshot.result is result and controller.session.selection.cell_result is None
     assert ('failed' if status == 'failed' else 'skipped') in controller.session.selection.cell_status
@@ -284,14 +287,14 @@ def test_run_all_then_standalone_keeps_both_grids_and_original_job_timing():
     controller.publish_complete(outcome, image, pipeline.model_ids())
     state = controller.session.selection
     a, b = state.snapshot.geometry_id(0), state.snapshot.geometry_id(1)
-    assert state.selected == a and state.cell_results() == ((a, outcome.cell),)
-    assert [call[0] for call in calls] == ['detect', 'geometry', 'cells']
+    assert state.selected == a and state.cell_results() == ((a, outcome.cell), (b, outcome.cell_results[1]))
+    assert [call[0] for call in calls] == ['detect', 'geometry', 'cells', 'cells']
     controller.operations = SimpleNamespace(active=False, start_worker=lambda fn, done, **kw: done(fn()))
     state.select(b)
     controller.run_cells()
     assert state.cell_result.grid is result.grids[1] and state.cell_result_for(a) is outcome.cell
-    assert [call[0] for call in calls] == ['detect', 'geometry', 'cells', 'cells']
-    assert result.run_performance is performance and performance.cell_count == 4
+    assert [call[0] for call in calls] == ['detect', 'geometry', 'cells', 'cells', 'cells']
+    assert result.run_performance is performance and performance.cell_count is None
 
 
 @pytest.mark.parametrize('change', ['missing provenance', 'rejected', 'wrong grid', 'non-grid', 'unloaded'])
@@ -310,7 +313,7 @@ def test_ineligible_cell_prevents_entire_run_all_publication(change):
     elif change == 'rejected':
         result.grids[0].compact_result.accepted = False
     elif change == 'wrong grid':
-        outcome = replace(outcome, cell=replace(outcome.cell, grid=result.grids[1]))
+        outcome = replace(outcome, cell_results={0: replace(outcome.cell, grid=result.grids[1]), 1: outcome.cell_results[1]})
     elif change == 'non-grid':
         result.detections[0].name = 'timer'
     else:
@@ -324,7 +327,7 @@ def test_run_all_failure_on_later_grid_preserves_fallback_selection():
     image = np.zeros((20, 32, 3), dtype=np.uint8)
 
     def failed(*args):
-        raise RuntimeError('target failed')
+        raise CellGridError('target failed')
 
     pipeline.recognize_cells = failed
     outcome = pipeline.run_all(image, Settings(), pipeline.model_ids())
@@ -333,6 +336,116 @@ def test_run_all_failure_on_later_grid_preserves_fallback_selection():
     state = controller.session.selection
     assert state.selected == state.snapshot.detection_id(0) and 'Grid 2' in state.cell_status
     state.select(state.snapshot.geometry_id(2))
-    assert 'failed' not in state.cell_status
+    assert 'target failed' in state.cell_status
     state.select(state.snapshot.geometry_id(1))
     assert 'target failed' in state.cell_status
+
+
+def test_multigrid_partial_failure_and_publication():
+    pipeline, calls, _, result = setup_pipeline([True, False, True])
+    result.grids.reverse()
+    original = pipeline.recognize_cells
+    def recognize(image, result, grid):
+        if grid.detection_index == 2:
+            raise CellGridError('bad crop')
+        return original(image, result, grid)
+    pipeline.recognize_cells = recognize
+    image = np.zeros((20, 32, 3), dtype=np.uint8)
+    outcome = pipeline.run_all(image, Settings(), pipeline.model_ids())
+    assert list(outcome.cell_results) == [0]
+    assert list(outcome.cell_errors) == [2]
+    assert outcome.cell_status == 'failed'
+    assert [(i, status) for i, status, _ in result.run_performance.cell_attempts] == [(0, 'completed'), (2, 'failed')]
+    controller, _, _ = publication_controller(image, pipeline)
+    controller.publish_complete(outcome, image, pipeline.model_ids())
+    state = controller.session.selection
+    assert state.cell_result is outcome.cell_results[0]
+    assert state.cell_result.grid.detection_index == 0
+
+
+def test_multigrid_fatal_error_stops_later_attempts():
+    pipeline, calls, _, _ = setup_pipeline([True, True])
+    def fail(*args):
+        raise RuntimeError('device out of memory')
+    pipeline.recognize_cells = fail
+    with pytest.raises(RuntimeError, match='out of memory'):
+        pipeline.run_all(object(), Settings(), pipeline.model_ids())
+
+@pytest.mark.parametrize('failed_index', [0, 1])
+def test_recoverable_failure_keeps_later_results_and_original_target(failed_index):
+    pipeline, _, _, result = setup_pipeline([True, True, True])
+    original = pipeline.recognize_cells
+    def recognize(image, result, grid):
+        if grid.detection_index == failed_index:
+            raise CellGridError('invalid grid')
+        return original(image, result, grid)
+    pipeline.recognize_cells = recognize
+    image = np.zeros((20, 32, 3), dtype=np.uint8)
+    outcome = pipeline.run_all(image, Settings(), pipeline.model_ids())
+    assert set(outcome.cell_results) == {0, 1, 2} - {failed_index}
+    controller, _, _ = publication_controller(image, pipeline)
+    controller.publish_complete(outcome, image, pipeline.model_ids())
+    state = controller.session.selection
+    if failed_index == 0:
+        assert state.selected == state.snapshot.detection_id(0)
+    else:
+        assert state.selected == state.snapshot.geometry_id(0)
+    assert len(state.cell_results()) == 2
+
+
+def test_cancellation_between_grids_and_progress():
+    from concurrent.futures import CancelledError
+    pipeline, calls, _, _ = setup_pipeline([True, True, True])
+    progress = []
+    def check():
+        if progress:
+            raise CancelledError()
+    with pytest.raises(CancelledError):
+        pipeline.run_all(object(), Settings(), pipeline.model_ids(), progress=lambda *args: progress.append(args), check_cancel=check)
+    assert [call[0] for call in calls].count('cells') == 1
+    assert progress == [('cell recognition', 'Grid 1 (1/3)')]
+
+
+@pytest.mark.parametrize('change', ['overlap', 'missing', 'status', 'wrong_identity'])
+def test_inconsistent_multi_grid_outcome_is_rejected(change):
+    from dataclasses import replace
+    pipeline, _, _, _ = setup_pipeline([True, True])
+    image = np.zeros((20, 32, 3), dtype=np.uint8)
+    outcome = pipeline.run_all(image, Settings(), pipeline.model_ids())
+    if change == 'overlap':
+        outcome = replace(outcome, cell_errors={0: ('bad', 'details')})
+    elif change == 'missing':
+        outcome = replace(outcome, cell_results={0: outcome.cell_results[0]})
+    elif change == 'status':
+        outcome = replace(outcome, cell_status='failed')
+    else:
+        outcome = replace(outcome, cell_results={0: outcome.cell_results[1], 1: outcome.cell_results[0]})
+    controller, logs, _ = publication_controller(image, pipeline)
+    previous_recognition(controller)
+    previous = controller.session.selection.snapshot
+    controller.publish_complete(outcome, image, pipeline.model_ids())
+    assert controller.session.selection.snapshot is previous
+    assert 'completion ignored' in logs[-1][2]
+
+
+def test_multi_grid_progress_and_performance():
+    pipeline, _, _, result = setup_pipeline([True, False, True])
+    progress = []
+    pipeline.run_all(object(), Settings(), pipeline.model_ids(), progress=lambda *args: progress.append(args))
+    assert progress == [('cell recognition', 'Grid 1 (1/2)'), ('cell recognition', 'Grid 3 (2/2)')]
+    assert [a[:2] for a in result.run_performance.cell_attempts] == [(0, 'completed'), (2, 'completed')]
+    assert result.run_performance.cell_count is None
+
+
+def test_invalid_grid_edges_fail_independently_and_unclassified_value_error_aborts():
+    pipeline, calls, _, result = setup_pipeline([True, True])
+    result.grids[0].compact_result.candidate_geometry.x_edges = [0., 0., 10.]
+    outcome = pipeline.run_all(object(), Settings(), pipeline.model_ids())
+    assert set(outcome.cell_errors) == {0} and set(outcome.cell_results) == {1}
+    assert [call[3].detection_index for call in calls if call[0] == 'cells'] == [1]
+    result.grids[0].compact_result.candidate_geometry.x_edges = [0., 5., 10.]
+    def fail(*args):
+        raise ValueError('invalid model output')
+    pipeline.recognize_cells = fail
+    with pytest.raises(ValueError, match='invalid model output'):
+        pipeline.run_all(object(), Settings(), pipeline.model_ids())

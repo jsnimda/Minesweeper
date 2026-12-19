@@ -21,7 +21,9 @@ def prepare(window, tmp_path):
 def test_run_all_and_independent_repeated_actions(app, window, tmp_path):
     recorder, context = prepare(window, tmp_path)
     result = lambda: RecognitionResult([Detection('grid', .9, (1, 2, 10, 12))])
-    window.pipeline.run_all = lambda *args: CompleteRecognition(result(), None, 'no_model')
+    previous_cell_id = window.pipeline.cell_id
+    window.pipeline.cell_id = None
+    window.pipeline.run_all = lambda *args, **kwargs: CompleteRecognition(result(), 'no_model')
     window.pipeline.detect = lambda *args: result()
     store = recorder.repository.store
     image = store.initial_artifacts(context.id)[0]
@@ -29,6 +31,7 @@ def test_run_all_and_independent_repeated_actions(app, window, tmp_path):
     running, = store.children(context.id)
     assert running.status == Lifecycle.RUNNING and store.input_artifacts(running.id) == (image,)
     deliver(app, window.operations)
+    window.pipeline.cell_id = previous_cell_id
     assert store.get(running.id).status == Lifecycle.COMPLETED
     for _ in range(2):
         window.recognition_controller.run('yolo')
@@ -196,7 +199,9 @@ def test_effective_configuration_snapshots_for_run_all_and_repeated_detection(ap
     window.model_controls.conf.setValue(.31)
     window.model_controls.imgsz.setValue(640)
     window.model_controls.padding.setValue(11)
-    window.pipeline.run_all = lambda *args: CompleteRecognition(RecognitionResult(), None, 'no_model')
+    previous_cell_id = window.pipeline.cell_id
+    window.pipeline.cell_id = None
+    window.pipeline.run_all = lambda *args, **kwargs: CompleteRecognition(RecognitionResult(), 'no_model')
     window.pipeline.detect = lambda *args: RecognitionResult()
     window.recognition_controller.run('all')
     all_run, = store.children(context.id)
@@ -208,6 +213,7 @@ def test_effective_configuration_snapshots_for_run_all_and_repeated_detection(ap
     assert config['geometry']['padding'] == 11
     assert config['detection']['device'] == 'cpu'
     deliver(app, window.operations)
+    window.pipeline.cell_id = previous_cell_id
     window.model_controls.conf.setValue(.52)
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
@@ -283,9 +289,12 @@ def test_detection_geometry_and_run_all_register_only_new_outputs(app, window, t
     value = recorder.repository.payload(geometry_ref.id)
     assert value.detections_reused and value.detections == ()
     assert store.input_artifacts(geometry.id) == (image, artifact)
-    window.pipeline.run_all = lambda *args: CompleteRecognition(RecognitionResult([Detection('grid', .8, (1, 2, 5, 6))]), None, 'no_model')
+    previous_cell_id = window.pipeline.cell_id
+    window.pipeline.cell_id = None
+    window.pipeline.run_all = lambda *args, **kwargs: CompleteRecognition(RecognitionResult([Detection('grid', .8, (1, 2, 5, 6))]), 'no_model')
     window.recognition_controller.run('all')
     deliver(app, window.operations)
+    window.pipeline.cell_id = previous_cell_id
     run = store.children(context.id)[2]
     output, = store.output_artifacts(run.id)
     assert output.id != artifact.id and store.artifact_producer(output.id) == run
@@ -375,9 +384,12 @@ def test_cross_execution_geometry_and_full_cell_reuse(app, window, tmp_path, mon
         return TraceSpan(i, parent, name, start, end, 1, 'worker', 'completed')
     result.execution_trace = ExecutionTrace('all', (span(0, None, 'Run All', 1, 100),
         span(1, 0, 'Detection stage', 2, 40), span(2, 0, 'Geometry stage', 41, 90)))
-    window.pipeline.run_all = lambda *args: CompleteRecognition(result, None, 'no_model')
+    previous_cell_id = window.pipeline.cell_id
+    window.pipeline.cell_id = None
+    window.pipeline.run_all = lambda *args, **kwargs: CompleteRecognition(result, 'no_model')
     window.recognition_controller.run('all')
     deliver(app, window.operations)
+    window.pipeline.cell_id = previous_cell_id
     all_execution, = store.children(context.id)
     detection = history.live_artifact('detection')
     original_geometry = history.live_artifact('geometry')
@@ -460,9 +472,12 @@ def test_reused_input_failure_does_not_block_other_history_or_recognition(app, w
     candidate = result.grids[0].compact_result.candidate_geometry
     candidate.x_indices, candidate.y_indices = (0, 1, 2, 3), (0, 1, 2)
     # No measured stages: both artifacts are produced by the Run All execution.
-    window.pipeline.run_all = lambda *args: CompleteRecognition(result, None, 'no_model')
+    previous_cell_id = window.pipeline.cell_id
+    window.pipeline.cell_id = None
+    window.pipeline.run_all = lambda *args, **kwargs: CompleteRecognition(result, 'no_model')
     window.recognition_controller.run('all')
     deliver(app, window.operations)
+    window.pipeline.cell_id = previous_cell_id
     producer, = store.children(context.id)
     detection, geometry = history.live_artifact('detection'), history.live_artifact('geometry')
     assert store.artifact_producer(detection.id) == store.artifact_producer(geometry.id) == producer
@@ -539,7 +554,7 @@ def test_run_all_multiple_outputs_and_partial_failure(app, window, tmp_path):
     window.pipeline.cell, window.pipeline.cell_id = object(), 3
     window.pipeline.numeric, window.pipeline.numeric_id = object(), 4
     image = window.session.frame.image
-    def run_all(*args):
+    def run_all(*args, **kwargs):
         prediction = board()
         result = grids_result(prediction)
         candidate = result.grids[0].compact_result.candidate_geometry
@@ -549,7 +564,7 @@ def test_run_all_multiple_outputs_and_partial_failure(app, window, tmp_path):
         inference = SimpleNamespace(text='42', original_size=(8, 8), input_size=(16, 16), frame_path=(4, 2))
         numeric = NumericRecognition(inference, image, result, 1, result.detections[1], Crop((0, 12, 8, 16), False),
                                      None, 4, 'numeric.pt', None, 'unavailable', 'cpu', 1.)
-        return CompleteRecognition(result, cell, 'completed', numeric_results={1: numeric},
+        return CompleteRecognition(result, 'completed', cell_results={cell.grid.detection_index: cell}, numeric_results={1: numeric},
                                    numeric_errors={2: ('partial numeric failure', 'detail')}, numeric_status='completed')
     window.pipeline.run_all = run_all
     window.recognition_controller.run('all')
@@ -790,7 +805,9 @@ def test_recorded_trace_stages_outcomes_and_terminal_retry(app, window, tmp_path
     window.recognition_controller.snapshot_changed = lambda: None
     window.recognition_controller.derived_changed = lambda: None
     window.recognition_controller.status_changed = lambda: None
-    window.pipeline.run_all = lambda *args: CompleteRecognition(result, None, 'no_model')
+    previous_cell_id = window.pipeline.cell_id
+    window.pipeline.cell_id = None
+    window.pipeline.run_all = lambda *args, **kwargs: CompleteRecognition(result, 'no_model')
     original = store.transition
     failures = []
     def transition(identity, status, *, outcome=None):
@@ -801,6 +818,7 @@ def test_recorded_trace_stages_outcomes_and_terminal_retry(app, window, tmp_path
     monkeypatch.setattr(store, 'transition', transition)
     window.recognition_controller.run('all')
     deliver(app, window.operations)
+    window.pipeline.cell_id = previous_cell_id
     execution, = store.children(context.id)
     operations = store.children(execution.id)
     assert [(value.category, value.status) for value in operations] == [
@@ -895,10 +913,13 @@ def test_failed_stage_with_timing_failure_retains_failure(app, window, tmp_path,
     result.run_performance = SimpleNamespace(geometry=SimpleNamespace(status='failed'))
     window.recognition_controller.snapshot_changed = lambda: None
     window.recognition_controller.derived_changed = lambda: None
-    window.pipeline.run_all = lambda *args: CompleteRecognition(result, None, 'no_model', geometry_error='failed')
+    previous_cell_id = window.pipeline.cell_id
+    window.pipeline.cell_id = None
+    window.pipeline.run_all = lambda *args, **kwargs: CompleteRecognition(result, 'no_model', geometry_error='failed')
     monkeypatch.setattr(store, 'record_operation_occurrence', lambda *args, **kwargs: (_ for _ in ()).throw(ValueError('timing failure')))
     window.recognition_controller.run('all')
     deliver(app, window.operations)
+    window.pipeline.cell_id = previous_cell_id
     execution, = store.children(context.id)
     operation, = store.children(execution.id)
     assert operation.status == Lifecycle.FAILED and operation.occurrence is None

@@ -120,7 +120,7 @@ def test_window_publishes_before_partial_failure_and_grid_logs(monkeypatch):
     monkeypatch.setattr(window, 'log_event', lambda *args: events.append(args))
     compact = SimpleNamespace(status='invalid', accepted=False, reasons=('bounds',))
     grid = GeometryResult(0, Crop((0, 0, 24, 24), False), compact)
-    outcome = CompleteRecognition(RecognitionResult(grids=[grid]), None, 'failed',
+    outcome = CompleteRecognition(RecognitionResult(grids=[grid]), 'failed',
                                   numeric_errors={0: ('error', 'details')}, geometry_error='unavailable')
     try:
         window.operations.finished.connect(lambda: events.append(('finished', window.statusBar().currentMessage())))
