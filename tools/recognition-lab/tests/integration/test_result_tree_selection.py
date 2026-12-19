@@ -124,11 +124,11 @@ def test_window_synchronizes_hits_navigation_and_replacement(monkeypatch):
         assert state.selected == identity and window.result_tree.currentItem() is timer
         window.vector_opacity.setValue(0)
         window.viewer_clicked(point)
-        assert state.selected is None and window.result_tree.currentItem() is None
+        assert state.selected == identity and window.result_tree.currentItem() is timer
         window.vector_opacity.setValue(100)
         window.layer_widgets['detections'].setChecked(False)
         window.viewer_clicked(point)
-        assert state.selected is None
+        assert state.selected == identity
         window.content_mode.setCurrentText('Known mask')
         regions = []
         monkeypatch.setattr(window.canvas, 'fit_region', regions.append)

@@ -1397,8 +1397,10 @@ class MainWindow(QMainWindow):
         if mode == 'Recognized board':
             self.show_diagnostics(); self.redraw()
             return
+        # Detection selection is an inspection action, independent of whether
+        # its vector overlay is currently drawn.
         identity = hit_detection(selection.snapshot, self.canvas.transform, point,
-                                 self.canvas.image_size, self.layers().get('detections') and self.vector_opacity.value() > 0)
+                                 self.canvas.image_size, True)
         selection.select(identity)
         self.result_tree_controller.sync_selection()
         self.refresh_selection()

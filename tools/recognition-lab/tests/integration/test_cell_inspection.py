@@ -8,7 +8,7 @@ import pytest
 from cell_recognition.labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES
 from recognition_lab.inspection.cell_inspection import cell_details, hit_cell, probability_rows, selected_bounds
 from recognition_lab.viewer.cell_visualization import CellVisualizationCache, draw_cell_outline
-from tests.support.cells import board, publish, recognized_selection
+from tests.support.cells import board, geometry, publish, recognized_selection
 from recognition_lab.app.main_window import MainWindow
 from recognition_lab.viewer.viewport import ViewportTransform
 
@@ -120,6 +120,62 @@ def test_click_priority_modes_and_detection_fallback():
     selection.clear_cells()
     MainWindow.viewer_clicked(window, (2.1, 1.1))
     assert selection.selected == selected_detection
+
+
+def _inspection_window(selection, events):
+    content = SimpleNamespace(currentText=lambda: 'Source image')
+    return SimpleNamespace(
+        content_mode=content,
+        canvas=SimpleNamespace(transform=ViewportTransform(), image_size=(40, 20)),
+        actions={'select_cells': SimpleNamespace(isEnabled=lambda: False, isChecked=lambda: False)},
+        session=SimpleNamespace(selection=selection),
+        inspector_pages=SimpleNamespace(setCurrentWidget=lambda value: events.append('inspector')),
+        inspector_controller=SimpleNamespace(cell_inspector=object()),
+        result_tree_controller=SimpleNamespace(sync_selection=lambda: events.append(('tree', selection.selected))),
+        layers=lambda: {'detections': False}, vector_opacity=SimpleNamespace(value=lambda: 0),
+        refresh_selection=lambda: events.append(('follow', selection.selected)),
+        show_diagnostics=lambda: events.append('diagnostics'), redraw=lambda: events.append('redraw'),
+    )
+
+
+@pytest.mark.parametrize('target,point', [
+    ('timer', (4, 14)),
+    ('reset', (21, 1)),
+    ('other_game', (14, 2)),
+])
+def test_cell_inspection_transitions_to_detection_in_one_click(target, point):
+    """Timer, Reset and another game's boxes remain selectable when hidden."""
+    from recognition_lab.recognition.results import Detection
+
+    selection = recognized_selection(board())
+    result = selection.snapshot.result
+    # Add a second game's grid and one Reset Button after the existing Timer.
+    other_game_index = len(result.detections)
+    result.detections.append(Detection('grid', .9, (12, 0, 20, 8)))
+    result.grids.append(geometry(len(result.grids), board(offset=12)))
+    result.detections.append(Detection('reset_button', .9, (20, 0, 24, 4)))
+    detection_index = {'timer': 1, 'other_game': other_game_index, 'reset': len(result.detections) - 1}[target]
+    events = []
+    window = _inspection_window(selection, events)
+    selection.select_cell(0, 0)
+    MainWindow.viewer_clicked(window, point)
+    assert selection.selected == selection.snapshot.detection_id(detection_index)
+    assert selection.selected_cell is None
+    assert events == [('tree', selection.selected), ('follow', selection.selected)]
+
+
+def test_valid_cell_and_empty_background_keep_existing_selection_behavior():
+    selection = recognized_selection(board())
+    events = []
+    window = _inspection_window(selection, events)
+    original_detection = selection.selected
+    MainWindow.viewer_clicked(window, (3, 2))
+    assert selection.selected_cell == (0, 0) and selection.selected == original_detection
+    assert events[:1] == ['inspector'] and not any(isinstance(e, tuple) and e[0] == 'tree' for e in events)
+    events.clear()
+    MainWindow.viewer_clicked(window, (39, 19))
+    assert selection.selected is None and selection.selected_cell is None
+    assert events == [('tree', None), ('follow', None)]
 
 
 def test_inspector_empty_valid_and_invalid_states_without_rebuilding(monkeypatch):

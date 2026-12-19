@@ -216,7 +216,7 @@ def test_release_resolves_current_cells_after_replacement(window):
     publish(state, recognition(image, result, result.grids[1], second))
     window.refresh_derived_results()
     QTest.mouseRelease(window.canvas, Qt.MouseButton.LeftButton, pos=position)
-    assert state.selected is state.selected_cell is None
+    assert state.selected == state.snapshot.detection_id(0) and state.selected_cell is None
     assert len(state.cell_results()) == 1
     QTest.mousePress(window.canvas, Qt.MouseButton.LeftButton, pos=QPoint(15, 5))
     controller.accept_result(grids_result(first))
