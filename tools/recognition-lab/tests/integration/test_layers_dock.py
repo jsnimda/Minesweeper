@@ -17,7 +17,7 @@ def test_group_hierarchy_and_independent_controls(app):
     window.visualization_mode.setCurrentText('Manual')
     try:
         titles = ['Image', 'Detection', 'Geometry', 'Cell recognition', 'Solver',
-                  'Recognition diagnostics', 'Vector appearance', 'Desktop overlay']
+                  'Recognition diagnostics', 'Annotation appearance', 'Vector appearance', 'Desktop overlay']
         scrolls = window.layers_panel.findChildren(QScrollArea)
         assert len(scrolls) == 1
         scroll = scrolls[0]
@@ -34,6 +34,7 @@ def test_group_hierarchy_and_independent_controls(app):
             'Cell recognition': [window.cell_visible, window.cell_overlay, window.cell_opacity, window.cell_legend],
             'Solver': [window.solver_overlay, window.solver_probability_labels, window.solver_overlay_legend],
             'Recognition diagnostics': [window.layer_widgets[k] for k in ('crops', 'tiles', 'initial_tiles', 'retry_tiles')],
+            'Annotation appearance': [window.annotation_opacity, window.annotation_overlap_opacity],
             'Vector appearance': [window.stroke_mode, window.stroke_width, window.vector_opacity],
             'Desktop overlay': [*window.overlay_layer_widgets.values(), window.opacity],
         }.items():
@@ -93,6 +94,32 @@ def test_cell_settings_persist_independently_when_unavailable(app):
         third.close(); app.processEvents()
 
 
+def test_annotation_appearance_persists_across_visualization_modes(app):
+    first = MainWindow()
+    try:
+        for control, value in ((first.annotation_opacity, 100), (first.annotation_overlap_opacity, 60)):
+            assert isinstance(control, WheelSafeSpinBox)
+            assert (control.minimum(), control.maximum(), control.value(), control.suffix()) == (0, 100, value, '%')
+        first.annotation_opacity.setValue(37)
+        first.visualization_mode.setCurrentText('Manual')
+        first.annotation_overlap_opacity.setValue(12)
+        first.vector_opacity.setValue(22)
+        first.visualization_mode.setCurrentText('Follow selection')
+        first.app_settings.sync()
+    finally:
+        first.close(); app.processEvents()
+
+    second = MainWindow()
+    try:
+        assert second.visualization_mode.currentText() == 'Follow selection'
+        assert second.vector_opacity.value() == 100
+        for mode in ('Follow selection', 'Manual'):
+            second.visualization_mode.setCurrentText(mode)
+            assert (second.annotation_opacity.value(), second.annotation_overlap_opacity.value()) == (37, 12)
+    finally:
+        second.close(); app.processEvents()
+
+
 def test_cell_visibility_changes_rendering_without_resetting_mode_or_opacity(app):
     window = MainWindow()
     window.visualization_mode.setCurrentText('Manual')
@@ -106,6 +133,7 @@ def test_cell_visibility_changes_rendering_without_resetting_mode_or_opacity(app
         window.recognition_controller.accept_result(result)
         publish(window.session.selection, recognition(window.session.frame.image, result, result.grids[0], prediction))
         window.vector_opacity.setValue(0)
+        window.annotation_opacity.setValue(0)
         window.redraw()
         assert window.cell_visible.isEnabled() and not window.cell_visible.isChecked()
         def render():

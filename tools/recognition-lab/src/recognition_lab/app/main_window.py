@@ -354,7 +354,7 @@ class MainWindow(QMainWindow):
         self.layer_groups = {}
         forms = {}
         for title in ('Image', 'Detection', 'Geometry', 'Cell recognition', 'Solver',
-                      'Recognition diagnostics', 'Vector appearance', 'Desktop overlay'):
+                      'Recognition diagnostics', 'Annotation appearance', 'Vector appearance', 'Desktop overlay'):
             group = QGroupBox(title)
             form = QFormLayout(group)
             form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
@@ -426,6 +426,24 @@ class MainWindow(QMainWindow):
         solver_form.addRow(self.solver_probability_labels)
         self.solver_overlay_legend = QLabel(); self.solver_overlay_legend.setWordWrap(True)
         solver_form.addRow('Legend', self.solver_overlay_legend)
+
+        annotation_form = forms['Annotation appearance']
+        self.annotation_opacity = WheelSafeSpinBox()
+        self.annotation_overlap_opacity = WheelSafeSpinBox()
+        for label, control, key, default in (
+            ('Opacity', self.annotation_opacity, 'layers/annotation_opacity', 100),
+            ('Overlap opacity', self.annotation_overlap_opacity, 'layers/annotation_overlap_opacity', 60),
+        ):
+            control.setRange(0, 100)
+            try:
+                value = self.app_settings.value(key, default, type=int)
+            except (TypeError, ValueError):
+                value = default
+            control.setValue(value)
+            control.setSuffix('%')
+            annotation_form.addRow(label, control)
+            control.valueChanged.connect(lambda value, setting=key: self.app_settings.setValue(setting, value))
+            control.valueChanged.connect(self.redraw_annotation_appearance)
 
         vector_form = forms['Vector appearance']
         self.stroke_mode = WheelSafeComboBox()
@@ -981,6 +999,10 @@ class MainWindow(QMainWindow):
         self.stroke_width.blockSignals(False)
         self.redraw()
 
+    def redraw_annotation_appearance(self, *args):
+        if not self.history_viewer.active:
+            self.redraw()
+
     def redraw(self, *args):
         if hasattr(self, 'history_viewer') and self.history_viewer.active:
             self.history_viewer.draw()
@@ -1044,6 +1066,8 @@ class MainWindow(QMainWindow):
             recognition_scope = scope if self.visualization_state.mode == 'Follow selection' else None
             recognition_layers = layers | {'inspection': False}
             snapshot = selection.snapshot
+            annotation_opacity = self.annotation_opacity.value() / 100
+            overlap_opacity = self.annotation_overlap_opacity.value() / 100
 
             def visualize(canvas, magnification, dpr):
                 annotation_hits = []
@@ -1059,7 +1083,8 @@ class MainWindow(QMainWindow):
                 draw_solver_guess(canvas, self.solver_controller, solver_enabled, 'Source image', magnification, dpr)
                 draw(canvas, result, recognition_layers, style, magnification, dpr, numeric_labels, image_size,
                      recognition_scope, boundary_overlay=boundary_overlay, snapshot=snapshot,
-                     annotation_hits=annotation_hits)
+                     annotation_hits=annotation_hits, annotation_opacity=annotation_opacity,
+                     overlap_opacity=overlap_opacity)
                 if cell_effective:
                     for identity, recognition in cell_results:
                         draw_cells(canvas, recognition.board, cell_mode, cell_opacity, magnification, viewport,

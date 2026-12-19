@@ -5,7 +5,7 @@ import math
 
 import skia
 
-from .annotation_placement import Annotation, place_annotations
+from .annotation_placement import Annotation, overlapping_annotations, place_annotations
 from .selection import AnnotationHit, bracket_dimensions, valid_bounds
 from ..recognition.state import ResultId
 from ..inspection.observation_view import canvas_bounds, INITIAL_COLOR, RETRY_COLOR
@@ -173,7 +173,7 @@ def numeric_label_position(box, width, height, padding, image_size, occupied):
 
 def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=None,
          numeric_labels=(), image_size=None, scope=None, *, boundary_overlay=None,
-         snapshot=None, annotation_hits=None):
+         snapshot=None, annotation_hits=None, annotation_opacity=1.0, overlap_opacity=0.6):
     if result is None:
         if dpr is not None:
             draw_boundary_diagnostics(canvas, boundary_overlay, style, magnification, dpr)
@@ -232,9 +232,9 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
         annotations.append((item, identity))
 
     def paint_label(text, x, top, width, height, color, foreground):
-        canvas.drawRect(skia.Rect.MakeXYWH(x, top, width, height), skia.Paint(Color=color_with_opacity(color)))
+        canvas.drawRect(skia.Rect.MakeXYWH(x, top, width, height), skia.Paint(Color=color))
         canvas.drawString(text, x + pad, top + pad + font_size, font,
-                          skia.Paint(Color=color_with_opacity(foreground), AntiAlias=True))
+                          skia.Paint(Color=foreground, AntiAlias=True))
 
     def draw_numeric_labels():
         if layers.get('numeric') and image_size is not None:
@@ -249,7 +249,8 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
                     width = font.measureText(display) + 2 * pad
                     x, top = numeric_label_position(detection.box, width, height, pad, image_size, occupied)
                     occupied.append((x, top, x + width, top + height))
-                    paint_label(display, x, top, width, height, color, 0xffffffff)
+                    paint_label(display, x, top, width, height,
+                                color_with_opacity(color), color_with_opacity(0xffffffff))
 
     def draw_grid_geometry(edges, compact, color):
         stroke.setColor(color_with_opacity(color))
@@ -348,12 +349,23 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
         # Place in source anchor order and paint in the existing layer order.
         items = [item for item, _ in annotations]
         origins = place_annotations(items)
-        visible = color_with_opacity(0xffffffff) >> 24
-        for (item, identity), (x, y) in zip(annotations, origins):
+        painted_bounds = []
+        for item, (x, y) in zip(items, origins):
+            left, top, right, bottom = item.bounds
+            painted_bounds.append((x + left, y + top, x + right, y + bottom))
+        overlapping = overlapping_annotations(painted_bounds)
+        for index, ((item, identity), (x, y), bounds) in enumerate(zip(annotations, origins, painted_bounds)):
+            opacity = annotation_opacity * (overlap_opacity if index in overlapping else 1)
+            alpha = round(255 * opacity)
+            if not alpha:
+                continue
+            # Composite the text and background together before applying opacity.
+            if alpha < 255:
+                saved = canvas.saveLayerAlpha(skia.Rect.MakeLTRB(*bounds), alpha)
             paint_label(item.text, x, y, *item.background_size, item.color, item.foreground)
-            if identity is not None and visible:
-                left, top, right, bottom = item.bounds
-                bounds = (x + left, y + top, x + right, y + bottom)
+            if alpha < 255:
+                canvas.restoreToCount(saved)
+            if identity is not None:
                 annotation_hits.append(AnnotationHit(bounds, identity))
 
 

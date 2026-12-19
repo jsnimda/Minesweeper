@@ -246,6 +246,7 @@ def test_two_grid_interaction_and_worker_delivery(app, window):
     window.content_mode.setCurrentText('Source image')
     window.canvas.set_transform(ViewportTransform())
     window.vector_opacity.setValue(0)
+    window.annotation_opacity.setValue(0)
     window.cell_visible.setChecked(True)
     window.cell_overlay.setCurrentText('Confidence')
     window.cell_opacity.setValue(100)
@@ -381,12 +382,14 @@ def test_overlap_uses_last_drawn_geometry_regardless_of_publication_order(window
         publish(state, recognition(window.session.frame.image, result, result.grids[index], prediction))
     window.canvas.set_transform(ViewportTransform())
     window.vector_opacity.setValue(0)
+    window.annotation_opacity.setValue(0)
     window.cell_visible.setChecked(True)
     window.cell_overlay.setCurrentText('Confidence')
     window.cell_opacity.setValue(100)
     assert tuple(render(window)[5, 6, :3]) == (0, 255, 0)
     assert 'row 1, column 0 · Geometry 2' in inspect(window, 6, 5)
     window.vector_opacity.setValue(100)
+    window.annotation_opacity.setValue(100)
     QTest.mouseClick(window.canvas, Qt.MouseButton.LeftButton, pos=QPoint(6, 5))
     assert state.selected == ResultId(state.snapshot.detection_id(0).snapshot, 'cell', 1)
     assert state.grid() is result.grids[1] and state.selected_cell == (1, 0)
@@ -403,6 +406,7 @@ def test_release_resolves_current_cells_after_replacement(window):
     publish(state, recognition(image, result, result.grids[0], first))
     window.canvas.set_transform(ViewportTransform())
     window.vector_opacity.setValue(0)
+    window.annotation_opacity.setValue(0)
     position = QPoint(3, 5)
     QTest.mousePress(window.canvas, Qt.MouseButton.LeftButton, pos=position)
     state.clear_cell_result(state.snapshot.geometry_id(0))
@@ -637,6 +641,41 @@ def test_annotation_positions_and_hits_use_fixed_adaptive_placement(app, window)
     assert window.session.result is result
 
 
+def test_zoom_rebuilds_hits_for_annotations_hidden_by_overlap_opacity(app, window):
+    window.set_frame(Frame(np.zeros((200, 280, 3), dtype=np.uint8), None, 'test'))
+    result = RecognitionResult([
+        Detection('grid', .9, (20, 140, 80, 160)),
+        Detection('timer', .8, (120, 140, 180, 160)),
+    ])
+    window.recognition_controller.accept_result(result)
+    window.layer_widgets['detection_labels'].setChecked(True)
+    window.show()
+    app.processEvents()
+    snapshot = window.session.selection.snapshot
+    first = snapshot.detection_id(0)
+    near = ViewportTransform(1, 8, 8)
+    far = ViewportTransform(.25, 8, 8)
+
+    window.canvas.set_transform(far)
+    _, y = annotation_point(window, first)
+    point = far.to_viewport(24, y)
+    assert window.canvas.annotation_at(snapshot, point).identity == first
+    window.annotation_overlap_opacity.setValue(0)
+    window.canvas.grab()
+    assert window.canvas.transform == far
+    assert window.canvas.annotation_at(snapshot, point) is None
+
+    window.canvas.set_transform(near)
+    for index in (0, 1):
+        identity = snapshot.detection_id(index)
+        point = near.to_viewport(*annotation_point(window, identity))
+        assert window.canvas.annotation_at(snapshot, point).identity == identity
+
+    window.canvas.set_transform(far)
+    window.canvas.grab()
+    assert not window.canvas._painted_annotations
+
+
 def test_source_labels_select_displaced_detections_and_numeric_results(window):
     from recognition_lab.recognition.results import Detection
     from tests.integration.test_numeric_inspection import result_for
@@ -693,8 +732,12 @@ def test_source_labels_select_displaced_detections_and_numeric_results(window):
     assert state.selected == geometry
     assert window.result_tree_controller.current_identity() == geometry
     x, y = annotation_point(window, geometry)
-    window.vector_opacity.setValue(0)
+    transform = window.canvas.transform
+    snapshot = state.snapshot
+    window.annotation_opacity.setValue(0)
     window.canvas.grab()
+    assert window.canvas.transform == transform
+    assert window.session.selection.snapshot is snapshot and not window.operations.active
     assert window.canvas.annotation_at(state.snapshot, window.canvas.transform.to_viewport(x, y)) is None
     click(window, x, y)
     assert state.selected is None
@@ -769,6 +812,8 @@ def test_cell_and_solver_annotations_follow_paint_order_on_overlapping_grids(win
     window.solver_probability_labels.setChecked(True)
     window.canvas.set_transform(ViewportTransform(20, 5, 5))
     window.refresh_selection()
+    window.annotation_opacity.setValue(0)
+    window.annotation_overlap_opacity.setValue(0)
 
     first_cell = ResultId(owner.snapshot, 'cell', 0)
     second_cell = ResultId(owner.snapshot, 'cell', 1)

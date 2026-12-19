@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 import skia
 
@@ -58,8 +59,14 @@ class RasterAnnotations:
     def drawPoints(self, *args):
         self.canvas.drawPoints(*args)
 
-    def render(self, result, layers, numeric=(), **kwargs):
-        draw(self, result, layers, RecognitionStyle(), self.scale * self.dpr, self.dpr,
+    def saveLayerAlpha(self, *args):
+        return self.canvas.saveLayerAlpha(*args)
+
+    def restoreToCount(self, count):
+        self.canvas.restoreToCount(count)
+
+    def render(self, result, layers, numeric=(), *, style=RecognitionStyle(), **kwargs):
+        draw(self, result, layers, style, self.scale * self.dpr, self.dpr,
              numeric, (600, 600), **kwargs)
         return self
 
@@ -80,8 +87,6 @@ class RasterAnnotations:
 
 def test_mixed_annotation_raster_preserves_preferred_positions_and_paint_order():
     from types import SimpleNamespace
-
-    import numpy as np
 
     from recognition_lab.recognition.results import GeometryResult
     from recognition_lab.viewer.visualization_scope import VisualizationScope
@@ -111,6 +116,16 @@ def test_mixed_annotation_raster_preserves_preferred_positions_and_paint_order()
     assert ordinary.events[-4:] == ['timer 0.90', detection, '001', diagnostic]
     assert 'line' in ordinary.events[:-4]
     assert ordinary.labels == render().labels
+    translucent = RasterAnnotations(**params).render(
+        result, layers, numeric, scope=scope, style=RecognitionStyle(opacity=0), annotation_opacity=.5,
+    )
+    assert translucent.labels == ordinary.labels
+    pixels = translucent.surface.makeImageSnapshot().toarray()
+    for name in ('timer 0.90', detection, '001', diagnostic):
+        (left, top, _, _), _ = translucent.labels[name]
+        x = int((left + params['offset'][0] + 5) * params['dpr'])
+        y = int((top + params['offset'][1] + 1) * params['dpr'])
+        assert pixels[y, x, 3] == 128
 
 
 def test_raster_zoom_restores_preferred_vertical_spacing():
@@ -155,8 +170,6 @@ def test_raster_pan_and_resize_keep_source_positions_and_clip_at_surface_edge():
 
 @pytest.mark.usefixtures('isolate_window_project_root')
 def test_source_raster_placement_is_independent_of_selection_in_manual_scope():
-    import numpy as np
-
     from recognition_lab.app.main_window import MainWindow
     from recognition_lab.capture.frame import Frame
 
@@ -219,14 +232,14 @@ def test_raster_distant_labels_overlap_when_zoomed_out_without_displacement():
     assert reference.labels['grid 0.90'][0][2] <= reference.labels['timer 0.80'][0][0]
     far = render(.25, [left, right], width=130, height=100)
     left_rect, _ = far.labels['grid 0.90']
-    right_rect, right_color = far.labels['timer 0.80']
+    right_rect, _ = far.labels['timer 0.80']
     assert left_rect[0] < right_rect[0] < left_rect[2]
     assert left_rect[1] == right_rect[1]
     assert far.labels['timer 0.80'] == render(.25, [right], width=130, height=100).labels['timer 0.80']
     pixels = far.surface.makeImageSnapshot().toarray(colorType=skia.ColorType.kRGBA_8888_ColorType)
     x, y = (int(value * .25 + 1) for value in right_rect[:2])
     assert x < left_rect[2] * .25
-    assert tuple(pixels[y, x]) == ((right_color >> 16) & 255, (right_color >> 8) & 255, right_color & 255, 255)
+    assert pixels[y, x, 3] == pytest.approx(214, abs=1)
     result = RecognitionResult([left, right])
     snapshot = ResultSnapshot(result)
     hits = []
@@ -241,6 +254,93 @@ def test_raster_distant_labels_overlap_when_zoomed_out_without_displacement():
     logical_point = transform.to_viewport(*source_point)
     assert hit_annotation(hits[:1], snapshot, *source_point) == hits[0]
     assert hit_annotation(hits, snapshot, *transform.to_image(*logical_point)) == hits[1]
+
+
+@pytest.mark.parametrize('count', [1, 2, 3])
+def test_raster_annotation_opacity_multiplies_once_per_overlap_and_composites_as_a_group(count):
+    detections = [Detection('timer', .9 - i / 10, (20 + 80*i, 140, 80 + 80*i, 160))
+                  for i in range(count)]
+    result = RecognitionResult(detections)
+    layers = {'detection_labels': True}
+
+    def raster(scale, overlap_opacity):
+        return RasterAnnotations(340, 180, scale=scale).render(
+            result, layers, annotation_opacity=.5, overlap_opacity=overlap_opacity,
+        )
+
+    far = raster(.25, .5)
+    assert far.labels == raster(.25, 1).labels
+    # The scanline crosses only solid padding. Each annotation contributes one layer.
+    pixels = far.surface.makeImageSnapshot().toarray()
+    rects = [rect for rect, _ in far.labels.values()]
+    for x in range(7, 58):
+        if any(abs(x - edge * .25) < 2 for left, _, right, _ in rects for edge in (left, right)):
+            continue
+        covering = sum(left * .25 < x < right * .25 for left, _, right, _ in rects)
+        alpha = 128 if count == 1 else 64
+        assert pixels[17, x, 3] == pytest.approx(255 * (1 - (1 - alpha / 255)**covering), abs=1)
+    # Glyphs and their antialiasing must leave the same alpha as the background.
+    assert np.all(pixels[18:32, 7:22, 3] == (128 if count == 1 else 64))
+
+    near = raster(1, 0)
+    assert len(near.labels) == count
+    for (x, y, _, _), _ in near.labels.values():
+        assert near.surface.makeImageSnapshot().toarray()[int(y) + 1, int(x) + 1, 3] == 128
+
+
+@pytest.mark.parametrize('opacity,overlap', [(0, 1), (1, 0)])
+def test_transparent_annotations_leave_no_pixels_or_hits(opacity, overlap):
+    result = RecognitionResult([Detection('grid', .9, (20, 140, 80, 160)),
+                                Detection('timer', .8, (120, 140, 180, 160))])
+    snapshot = ResultSnapshot(result)
+    hits = []
+    raster = RasterAnnotations(130, 100, scale=.25).render(
+        result, {'detection_labels': True}, snapshot=snapshot, annotation_hits=hits,
+        annotation_opacity=opacity, overlap_opacity=overlap,
+    )
+    assert not raster.surface.makeImageSnapshot().toarray().any()
+    assert hits == []
+    assert hit_annotation(hits, snapshot, 125, 75) is None
+
+
+def test_hidden_detection_labels_do_not_fade_overlapping_numeric_annotation():
+    result = RecognitionResult([Detection('grid', .9, (20, 178, 80, 198)),
+                                Detection('timer', .8, (120, 10, 180, 90))])
+
+    def render(labels):
+        return RasterAnnotations(130, 100, scale=.25).render(
+            result, {'detection_labels': labels, 'numeric': True}, ((1, '12345678'),),
+        )
+
+    visible, hidden = render(True), render(False)
+    assert list(hidden.labels) == ['12345678']
+    assert visible.labels['12345678'] == hidden.labels['12345678']
+    # The numeric label extends right of the detection label at reduced zoom.
+    (left, top, right, _), _ = hidden.labels['12345678']
+    assert left < visible.labels['grid 0.90'][0][2] < right - 8
+    x, y = int(right * .25) - 2, int(top * .25) + 1
+    assert visible.surface.makeImageSnapshot().toarray()[y, x, 3] == 153
+    assert hidden.surface.makeImageSnapshot().toarray()[y, x, 3] == 255
+
+
+def test_annotation_opacity_leaves_vector_and_desktop_rendering_independent():
+    result = RecognitionResult([Detection('timer', .9, (20, 45, 80, 65))])
+    layers = {'detections': True, 'numeric': True}
+
+    def raster(*, dpr=None, opacity=1):
+        surface = skia.Surface(140, 100)
+        canvas = surface.getCanvas()
+        canvas.clear(skia.ColorTRANSPARENT)
+        draw(canvas, result, layers, RecognitionStyle(opacity=.5), dpr=dpr,
+             numeric_labels=((0, '123'),), image_size=(140, 100),
+             annotation_opacity=opacity, overlap_opacity=opacity)
+        return surface.makeImageSnapshot().toarray()
+
+    assert np.array_equal(raster(opacity=0), raster())
+    visible, hidden = raster(dpr=1), raster(dpr=1, opacity=0)
+    assert visible[27, 21, 3] == 255 and hidden[27, 21, 3] == 0
+    assert np.array_equal(visible[45:67], hidden[45:67])
+    assert hidden[55, 20, 3] > 0
 
 
 @pytest.mark.parametrize('boxes', [False, True])

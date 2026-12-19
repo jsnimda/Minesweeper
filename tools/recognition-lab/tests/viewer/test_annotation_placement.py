@@ -1,6 +1,6 @@
 from itertools import combinations
 
-from recognition_lab.viewer.annotation_placement import Annotation, place_annotations
+from recognition_lab.viewer.annotation_placement import Annotation, overlapping_annotations, place_annotations
 
 
 def annotation(name, origin, bounds=(0, 0, 8, 4), *, anchor_y=None, reference_span=None):
@@ -80,3 +80,10 @@ def test_collision_requires_overlap_in_both_spans():
         annotation('currently clear', (12, 0), reference_span=(1, 5)),
     ]
     assert place_annotations(annotations) == [(0, 0), (4, 0), (1, 4), (12, 0)]
+
+
+def test_overlap_marks_both_participants_and_excludes_edges_and_empty_bounds():
+    bounds = [(0, 0, 4, 4), (3, 3, 6, 6), (5, 5, 8, 8),
+              (4, 0, 6, 3), (0, 4, 3, 6), (2, 1, 2, 3), (10, 10, 11, 11)]
+    assert overlapping_annotations(bounds) == {0, 1, 2}
+    assert overlapping_annotations(bounds[::-1]) == {4, 5, 6}

@@ -6,6 +6,7 @@ from tests.integration.test_gameplay_workflow import game, drain
 from tests.integration.test_recognition_history import prepare
 from tests.support.operations import deliver
 from recognition_lab.recognition.results import RecognitionResult
+from recognition_lab.viewer.viewport import ViewportTransform
 
 
 def test_empty_open_and_real_recognition_record(app, window, tmp_path):
@@ -21,6 +22,13 @@ def test_empty_open_and_real_recognition_record(app, window, tmp_path):
     assert execution.id in panel.items and context.id in panel.items
     assert panel.select_record(execution.id)
     assert np.array_equal(np.asarray(window.canvas.source_image.convert('RGB')), window.session.frame.image)
+    transform = ViewportTransform(2, 17, 23)
+    window.canvas.set_transform(transform)
+    image = window.canvas.source_image
+    window.annotation_opacity.setValue(0)
+    window.annotation_overlap_opacity.setValue(0)
+    assert window.canvas.transform == transform and window.canvas.source_image is image
+    assert window.canvas.visualization is None
     assert not window.actions['analyze_board'].isEnabled()
     assert window.history_timeline.panel.canvas.trace is not None
     assert 'recording lifecycle' in window.history_timeline.summary.text()

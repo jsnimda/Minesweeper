@@ -35,3 +35,15 @@ def place_annotations(annotations):
         origins[index] = x, y
         placed.append((span, item.reference_span, y + bottom))
     return origins
+
+
+def overlapping_annotations(bounds):
+    """Return the indices of both participants in each positive-area intersection."""
+    overlapping = set()
+    for index, (left, top, right, bottom) in enumerate(bounds):
+        for earlier in range(index):
+            other_left, other_top, other_right, other_bottom = bounds[earlier]
+            if (max(left, other_left) < min(right, other_right)
+                    and max(top, other_top) < min(bottom, other_bottom)):
+                overlapping.update((index, earlier))
+    return overlapping
