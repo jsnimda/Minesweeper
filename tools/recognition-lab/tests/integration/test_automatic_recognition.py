@@ -45,8 +45,15 @@ def test_acquisition(app, window, requests, tmp_path, monkeypatch, source, enabl
     assert context.source_type == {'open': 'image file', 'folder': 'image file',
                                    'screen': 'screen capture', 'region': 'region capture'}[source]
     assert len(requests) == int(enabled)
+    store = recorder.repository.store
+    acquisitions = store.children(context.id)
+    if source in ('open', 'folder'):
+        acquisition, = acquisitions
+        assert acquisition.name == 'Open Image'
+        assert acquisition.status == Lifecycle.COMPLETED
+    else:
+        assert acquisitions == ()
     if not enabled:
-        assert not recorder.repository.store.children(context.id)
         return
 
     initialized(window)
@@ -66,8 +73,8 @@ def test_acquisition(app, window, requests, tmp_path, monkeypatch, source, enabl
     deliver(app, window.operations)
     request()
     assert len(calls) == 1 and calls[0] is frame.image
-    store = recorder.repository.store
-    execution, = store.children(context.id)
+    execution, = store.children(context.id)[len(acquisitions):]
+    assert store.children(context.id)[:len(acquisitions)] == acquisitions
     assert execution.status == Lifecycle.COMPLETED
     assert store.input_artifacts(execution.id) == store.initial_artifacts(context.id)[:1]
     assert window.session.result is result

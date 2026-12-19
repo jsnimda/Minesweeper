@@ -1,4 +1,5 @@
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 from PIL import Image
 import numpy as np
@@ -35,6 +36,7 @@ from ..models.configuration_controller import ModelConfigurationController
 from ..models.controls import ModelControls
 from ..models.lifecycle_controller import ModelLifecycleController
 from ..paths import PROJECT_ROOT
+from ..recognition.trace import TraceRecorder
 from ..recognition.controller import RecognitionController
 from ..recognition.pipeline import Pipeline, Settings
 from ..recognition.provenance import stage_summary
@@ -1353,10 +1355,19 @@ class MainWindow(QMainWindow):
         if path: self.load_image(path)
     def load_image(self, path):
         try:
-            with Image.open(path) as image:
-                frame = Frame(np.array(image.convert('RGB'), dtype=np.uint8), None, f'File: {path}\nDesktop mapping unavailable', metadata=FrameMetadata('image file', file_path=str(path)))
-            self._accept_acquired_frame(frame)
-            self._record_acquisition(lambda: self.history_recorder.record_file(frame, path))
+            trace = TraceRecorder()
+            with trace.span('Open Image'):
+                with ExitStack() as resources:
+                    with trace.span('Load image file'):
+                        image = resources.enter_context(Image.open(path))
+                        image.load()
+                    with trace.span('Prepare image'):
+                        pixels = np.array(image.convert('RGB'), dtype=np.uint8)
+                        frame = Frame(pixels, None, f'File: {path}\nDesktop mapping unavailable',
+                                      metadata=FrameMetadata('image file', file_path=str(path)))
+                with trace.span('Publish image'):
+                    self._accept_acquired_frame(frame)
+            self._record_acquisition(lambda: self.history_recorder.record_file(frame, path, trace=trace.snapshot()))
         except Exception as exc:
             self.log_event('error', 'image loading', f'{path}: {type(exc).__name__}: {exc}')
             QMessageBox.warning(self, 'Image error', str(exc))

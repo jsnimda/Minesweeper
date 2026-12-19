@@ -18,6 +18,13 @@ def prepare(window, tmp_path):
     return window.history_recorder, window.history_recorder.current_context
 
 
+def recognition_executions(store, context):
+    acquisition, *executions = store.children(context.id)
+    assert acquisition.name == 'Open Image'
+    assert acquisition.status == Lifecycle.COMPLETED
+    return tuple(executions)
+
+
 def test_run_all_and_independent_repeated_actions(app, window, tmp_path):
     recorder, context = prepare(window, tmp_path)
     result = lambda: RecognitionResult([Detection('grid', .9, (1, 2, 10, 12))])
@@ -28,7 +35,7 @@ def test_run_all_and_independent_repeated_actions(app, window, tmp_path):
     store = recorder.repository.store
     image = store.initial_artifacts(context.id)[0]
     window.recognition_controller.run('all')
-    running, = store.children(context.id)
+    running, = recognition_executions(store, context)
     assert running.status == Lifecycle.RUNNING and store.input_artifacts(running.id) == (image,)
     deliver(app, window.operations)
     window.pipeline.cell_id = previous_cell_id
@@ -36,7 +43,7 @@ def test_run_all_and_independent_repeated_actions(app, window, tmp_path):
     for _ in range(2):
         window.recognition_controller.run('yolo')
         deliver(app, window.operations)
-    executions = store.children(context.id)
+    executions = recognition_executions(store, context)
     assert len(executions) == 3 and len({item.id for item in executions}) == 3
     assert all(item.status == Lifecycle.COMPLETED for item in executions)
     assert all(store.input_artifacts(item.id) == (image,) for item in executions)
@@ -51,13 +58,13 @@ def test_failure_and_obsolete_result_finish_history(app, window, tmp_path, monke
     window.pipeline.detect = fail
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
-    failed, = store.children(context.id)
+    failed, = recognition_executions(store, context)
     assert failed.status == Lifecycle.FAILED and failed.outcome.code == 'worker_failure'
     window.pipeline.detect = lambda *args: RecognitionResult()
     window.recognition_controller.run('yolo')
     window.set_frame(Frame(np.ones((20, 32, 3), dtype=np.uint8), None, 'replacement'))
     deliver(app, window.operations)
-    assert store.children(context.id)[1].status == Lifecycle.CANCELLED
+    assert recognition_executions(store, context)[1].status == Lifecycle.CANCELLED
 
 
 def test_missing_context_rejected_request_and_recording_failure(app, window, tmp_path, monkeypatch):
@@ -67,11 +74,11 @@ def test_missing_context_rejected_request_and_recording_failure(app, window, tmp
     monkeypatch.setattr(ui.QMessageBox, 'warning', lambda *args: None)
     window.recognition_controller.run('geometry')
     # Geometry without a grid is rejected before the worker is scheduled.
-    assert store.children(context.id) == ()
+    assert recognition_executions(store, context) == ()
     monkeypatch.setattr(recorder, 'image_for_frame', lambda frame: (_ for _ in ()).throw(ValueError('storage failed')))
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
-    assert window.session.result is not None and store.children(context.id) == ()
+    assert window.session.result is not None and recognition_executions(store, context) == ()
     assert 'Recognition recording failed' in window.session_log.text()
     recorder.repository.clear()
     window.recognition_controller.run('yolo')
@@ -95,7 +102,7 @@ def test_continued_frame_becomes_execution_input(app, window, tmp_path, monkeypa
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
     store = recorder.repository.store
-    execution, = store.children(context.id)
+    execution, = recognition_executions(store, context)
     image, = store.input_artifacts(execution.id)
     assert image.id != store.initial_artifacts(context.id)[0].id
     assert image.producer_id is None
@@ -109,7 +116,7 @@ def test_failed_association_cancels_pending_record_without_affecting_live_result
     window.pipeline.detect = lambda *args: RecognitionResult()
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
-    execution, = store.children(context.id)
+    execution, = recognition_executions(store, context)
     assert execution.status == Lifecycle.CANCELLED
     assert execution.outcome.code == 'recording_failed'
     assert window.session.result is not None
@@ -136,7 +143,7 @@ def test_terminal_transition_retries_preserve_success_and_failure(app, window, t
     window.pipeline.detect = fail
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
-    success, failure = store.children(context.id)
+    success, failure = recognition_executions(store, context)
     assert success.status == Lifecycle.COMPLETED
     assert failure.status == Lifecycle.FAILED
     assert failure.outcome.code == 'worker_failure' and failure.outcome.detail == 'RuntimeError: inference failed'
@@ -158,12 +165,12 @@ def test_persistent_failure_then_later_job_preserves_intended_status(app, window
     window.pipeline.detect = lambda *args: RecognitionResult()
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
-    first, = store.children(context.id)
+    first, = recognition_executions(store, context)
     assert first.status == Lifecycle.RUNNING and window.session.result is not None
     assert 'persistent failure' in window.session_log.text()
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
-    first, second = store.children(context.id)
+    first, second = recognition_executions(store, context)
     assert first.status == Lifecycle.RUNNING and second.status == Lifecycle.COMPLETED
     blocked.clear()
     monkeypatch.setattr(store, 'transition', original)
@@ -187,7 +194,7 @@ def test_failed_registration_cleanup_is_retained_and_retried(app, window, tmp_pa
     window.pipeline.detect = lambda *args: RecognitionResult()
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
-    execution, = store.children(context.id)
+    execution, = recognition_executions(store, context)
     assert execution.status == Lifecycle.CANCELLED and execution.outcome.code == 'recording_failed'
     assert len(cancelled) == 2 and cancelled[0][1] == cancelled[1][1]
     assert window.session.result is not None
@@ -204,7 +211,7 @@ def test_effective_configuration_snapshots_for_run_all_and_repeated_detection(ap
     window.pipeline.run_all = lambda *args, **kwargs: CompleteRecognition(RecognitionResult(), 'no_model')
     window.pipeline.detect = lambda *args: RecognitionResult()
     window.recognition_controller.run('all')
-    all_run, = store.children(context.id)
+    all_run, = recognition_executions(store, context)
     config = all_run.configuration.values
     assert config['workflow'] == 'all'
     assert config['models']['yolo']['id'] == 1
@@ -220,7 +227,7 @@ def test_effective_configuration_snapshots_for_run_all_and_repeated_detection(ap
     window.model_controls.conf.setValue(.76)
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
-    _, first, second = store.children(context.id)
+    _, first, second = recognition_executions(store, context)
     assert first.configuration.values['detection']['confidence'] == .52
     assert second.configuration.values['detection']['confidence'] == .76
     assert 'geometry' not in first.configuration.values
@@ -237,7 +244,7 @@ def test_configuration_failure_does_not_record_misleading_execution(app, window,
     monkeypatch.setattr(window.recognition_controller, '_history_configuration', fail)
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
-    assert store.children(context.id) == ()
+    assert recognition_executions(store, context) == ()
     assert window.session.result is not None
     assert 'configuration unavailable' in window.session_log.text()
 
@@ -273,7 +280,7 @@ def test_detection_geometry_and_run_all_register_only_new_outputs(app, window, t
     window.pipeline.detect = lambda *args: result
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
-    first, = store.children(context.id)
+    first, = recognition_executions(store, context)
     image, = store.input_artifacts(first.id)
     artifact, = store.output_artifacts(first.id)
     assert store.artifact_producer(artifact.id) == first
@@ -284,7 +291,7 @@ def test_detection_geometry_and_run_all_register_only_new_outputs(app, window, t
     window.pipeline.geometry = lambda image, previous, settings: RecognitionResult(list(previous.detections))
     window.recognition_controller.run('geometry')
     deliver(app, window.operations)
-    geometry = store.children(context.id)[1]
+    geometry = recognition_executions(store, context)[1]
     geometry_ref, = store.output_artifacts(geometry.id)
     value = recorder.repository.payload(geometry_ref.id)
     assert value.detections_reused and value.detections == ()
@@ -295,7 +302,7 @@ def test_detection_geometry_and_run_all_register_only_new_outputs(app, window, t
     window.recognition_controller.run('all')
     deliver(app, window.operations)
     window.pipeline.cell_id = previous_cell_id
-    run = store.children(context.id)[2]
+    run = recognition_executions(store, context)[2]
     output, = store.output_artifacts(run.id)
     assert output.id != artifact.id and store.artifact_producer(output.id) == run
     assert not recorder.repository.payload(output.id).detections_reused
@@ -313,7 +320,7 @@ def test_live_artifact_associations_follow_accepted_results(app, window, tmp_pat
 
     run('yolo')
     first = history.live_artifact('detection')
-    assert first == store.output_artifacts(store.children(context.id)[-1].id)[0]
+    assert first == store.output_artifacts(recognition_executions(store, context)[-1].id)[0]
     run('yolo')
     second = history.live_artifact('detection')
     assert second != first
@@ -323,7 +330,7 @@ def test_live_artifact_associations_follow_accepted_results(app, window, tmp_pat
     window.pipeline.geometry = lambda image, previous, settings: RecognitionResult(list(previous.detections))
     run('geometry')
     geometry = history.live_artifact('geometry')
-    assert geometry == store.output_artifacts(store.children(context.id)[-1].id)[0]
+    assert geometry == store.output_artifacts(recognition_executions(store, context)[-1].id)[0]
     assert history.live_artifact('detection') == second
     run('geometry')
     assert history.live_artifact('geometry') != geometry
@@ -390,7 +397,7 @@ def test_cross_execution_geometry_and_full_cell_reuse(app, window, tmp_path, mon
     window.recognition_controller.run('all')
     deliver(app, window.operations)
     window.pipeline.cell_id = previous_cell_id
-    all_execution, = store.children(context.id)
+    all_execution, = recognition_executions(store, context)
     detection = history.live_artifact('detection')
     original_geometry = history.live_artifact('geometry')
     detection_producer = store.artifact_producer(detection.id)
@@ -402,7 +409,7 @@ def test_cross_execution_geometry_and_full_cell_reuse(app, window, tmp_path, mon
                        detection_provenance=previous.detection_provenance, execution_trace=geometry_trace)
     window.pipeline.geometry = compute_geometry
     window.recognition_controller.run('geometry')
-    geometry_execution = store.children(context.id)[1]
+    geometry_execution = recognition_executions(store, context)[1]
     assert detection in store.input_artifacts(geometry_execution.id)
     # The recorded request remains authoritative even if the live association changes before delivery.
     original_lookup = history.live_artifact
@@ -423,7 +430,7 @@ def test_cross_execution_geometry_and_full_cell_reuse(app, window, tmp_path, mon
     window.pipeline.recognize_cells = lambda image, source, grid: replace(
         recognition(image, source, grid, prediction), execution_trace=cell_trace)
     window.recognition_controller.run_cells()
-    cell_execution = store.children(context.id)[2]
+    cell_execution = recognition_executions(store, context)[2]
     assert set(store.input_artifacts(cell_execution.id)) == {store.initial_artifacts(context.id)[0], detection, replacement}
     transition = store.transition
     failed = []
@@ -445,7 +452,7 @@ def test_cross_execution_geometry_and_full_cell_reuse(app, window, tmp_path, mon
     # A missing detection association must not hide the available geometry.
     monkeypatch.setattr(history, 'live_artifact', lambda kind: None if kind == 'detection' else original_lookup(kind))
     window.recognition_controller.run_cells()
-    missing_execution = store.children(context.id)[3]
+    missing_execution = recognition_executions(store, context)[3]
     deliver(app, window.operations)
     missing_op, = store.children(missing_execution.id)
     assert replacement in store.input_artifacts(missing_execution.id)
@@ -478,7 +485,7 @@ def test_reused_input_failure_does_not_block_other_history_or_recognition(app, w
     window.recognition_controller.run('all')
     deliver(app, window.operations)
     window.pipeline.cell_id = previous_cell_id
-    producer, = store.children(context.id)
+    producer, = recognition_executions(store, context)
     detection, geometry = history.live_artifact('detection'), history.live_artifact('geometry')
     assert store.artifact_producer(detection.id) == store.artifact_producer(geometry.id) == producer
     selection = window.session.selection
@@ -494,7 +501,7 @@ def test_reused_input_failure_does_not_block_other_history_or_recognition(app, w
     monkeypatch.setattr(store, 'add_input', add_input)
     window.recognition_controller.run_cells()
     deliver(app, window.operations)
-    execution = store.children(context.id)[1]
+    execution = recognition_executions(store, context)[1]
     operation, = store.children(execution.id)
     assert geometry in store.input_artifacts(execution.id)
     assert geometry in store.input_artifacts(operation.id)
@@ -514,7 +521,7 @@ def test_snapshot_failure_and_terminal_retry_do_not_change_live_result_or_duplic
     monkeypatch.setattr(history, 'grid_result_snapshot', lambda *args, **kwargs: (_ for _ in ()).throw(ValueError('snapshot failed')))
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
-    first, = store.children(context.id)
+    first, = recognition_executions(store, context)
     assert first.status == Lifecycle.COMPLETED and store.output_artifacts(first.id) == ()
     assert window.session.result is result and 'snapshot failed' in window.session_log.text()
     monkeypatch.setattr(history, 'grid_result_snapshot', original)
@@ -528,7 +535,7 @@ def test_snapshot_failure_and_terminal_retry_do_not_change_live_result_or_duplic
     monkeypatch.setattr(store, 'transition', retry)
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
-    second = store.children(context.id)[1]
+    second = recognition_executions(store, context)[1]
     assert second.status == Lifecycle.COMPLETED and len(store.output_artifacts(second.id)) == 1
 
 
@@ -539,7 +546,7 @@ def test_obsolete_result_has_no_output(app, window, tmp_path):
     window.recognition_controller.run('yolo')
     window.set_frame(Frame(np.ones((20, 32, 3), dtype=np.uint8), None, 'replacement'))
     deliver(app, window.operations)
-    execution, = store.children(context.id)
+    execution, = recognition_executions(store, context)
     assert execution.status == Lifecycle.CANCELLED and store.output_artifacts(execution.id) == ()
 
 
@@ -569,7 +576,7 @@ def test_run_all_multiple_outputs_and_partial_failure(app, window, tmp_path):
     window.pipeline.run_all = run_all
     window.recognition_controller.run('all')
     deliver(app, window.operations)
-    execution, = store.children(context.id)
+    execution, = recognition_executions(store, context)
     artifacts = store.output_artifacts(execution.id)
     assert [item.artifact_type for item in artifacts] == ['recognition_detection', 'recognition_geometry', 'recognition_cells', 'recognition_numeric_aggregate']
     assert all(store.artifact_producer(item.id) == execution for item in artifacts)
@@ -587,7 +594,7 @@ def test_result_registration_failure_preserves_live_and_has_no_orphan(app, windo
     monkeypatch.setattr(repository_module, '_validate_payload', fail)
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
-    execution, = store.children(context.id)
+    execution, = recognition_executions(store, context)
     assert execution.status == Lifecycle.COMPLETED
     assert store.output_artifacts(execution.id) == ()
     assert window.session.result is not None
@@ -606,7 +613,7 @@ def test_result_reference_creation_failure_preserves_live_result(app, window, tm
     monkeypatch.setattr(store, 'create_artifact', create)
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
-    execution, = store.children(context.id)
+    execution, = recognition_executions(store, context)
     assert execution.status == Lifecycle.COMPLETED and store.output_artifacts(execution.id) == ()
     assert window.session.result is not None
     assert 'artifact creation failed' in window.session_log.text()
@@ -640,7 +647,7 @@ def test_dense_accepted_delivery_records_independent_values(app, window, tmp_pat
     window.recognition_controller.run_dense_inspection()
     deliver(app, window.operations)
     store = recorder.repository.store
-    execution, = store.children(context.id)
+    execution, = recognition_executions(store, context)
     output, = store.output_artifacts(execution.id)
     value = recorder.repository.payload(output.id)
     assert execution.status == Lifecycle.COMPLETED and output.artifact_type == 'dense_inspection'
@@ -669,7 +676,7 @@ def test_dense_failure_and_obsolete_delivery_are_isolated(app, window, tmp_path,
     window.recognition_controller.run_dense_inspection()
     deliver(app, window.operations)
     store = recorder.repository.store
-    first, = store.children(context.id)
+    first, = recognition_executions(store, context)
     assert first.status == Lifecycle.COMPLETED and store.output_artifacts(first.id) == ()
     assert window.session.selection.dense_prediction is not None
     assert 'dense snapshot failed' in window.session_log.text()
@@ -681,7 +688,7 @@ def test_dense_failure_and_obsolete_delivery_are_isolated(app, window, tmp_path,
     window.recognition_controller.run_dense_inspection()
     window.session.selection.select(None)
     deliver(app, window.operations)
-    second = store.children(context.id)[1]
+    second = recognition_executions(store, context)[1]
     assert store.output_artifacts(second.id) == () and attempts == []
 
 
@@ -708,7 +715,7 @@ def test_independent_and_incremental_cell_delivery(app, window, tmp_path):
     window.pipeline.recognize_cells = recognize
     window.recognition_controller.run_cells()
     deliver(app, window.operations)
-    first, = store.children(context.id)
+    first, = recognition_executions(store, context)
     first_ref, = store.output_artifacts(first.id)
     assert first.status == Lifecycle.COMPLETED and first_ref.artifact_type == 'recognition_cells'
     assert not first.configuration.values['cell']['incremental']
@@ -720,7 +727,7 @@ def test_independent_and_incremental_cell_delivery(app, window, tmp_path):
     selection.select_refresh_cell(0, 0)
     window.recognition_controller.run_incremental_cells()
     deliver(app, window.operations)
-    second = store.children(context.id)[1]
+    second = recognition_executions(store, context)[1]
     second_ref, = store.output_artifacts(second.id)
     payload = recorder.repository.payload(second_ref.id)
     assert second.status == Lifecycle.COMPLETED and second.configuration.values['cell']['incremental']
@@ -747,7 +754,7 @@ def test_independent_numeric_delivery(app, window, tmp_path):
     window.recognition_controller.derived_changed = lambda: None
     window.recognition_controller.run_numeric()
     deliver(app, window.operations)
-    execution, = store.children(context.id)
+    execution, = recognition_executions(store, context)
     output, = store.output_artifacts(execution.id)
     assert execution.status == Lifecycle.COMPLETED and output.artifact_type == 'recognition_numeric'
     assert execution.configuration.values['numeric']['detection_index'] == 1
@@ -774,7 +781,7 @@ def test_dense_terminal_retry_does_not_duplicate_artifact(app, window, tmp_path,
     monkeypatch.setattr(store, 'transition', transition)
     window.recognition_controller.run_dense_inspection()
     deliver(app, window.operations)
-    execution, = store.children(context.id)
+    execution, = recognition_executions(store, context)
     assert execution.status == Lifecycle.COMPLETED
     assert len(store.output_artifacts(execution.id)) == 1
 
@@ -811,7 +818,7 @@ def test_recorded_trace_stages_outcomes_and_terminal_retry(app, window, tmp_path
     original = store.transition
     failures = []
     def transition(identity, status, *, outcome=None):
-        if status == Lifecycle.COMPLETED and identity == store.children(context.id)[0].id and not failures:
+        if status == Lifecycle.COMPLETED and identity == recognition_executions(store, context)[0].id and not failures:
             failures.append(identity)
             raise ValueError('temporary failure')
         return original(identity, status, outcome=outcome)
@@ -819,7 +826,7 @@ def test_recorded_trace_stages_outcomes_and_terminal_retry(app, window, tmp_path
     window.recognition_controller.run('all')
     deliver(app, window.operations)
     window.pipeline.cell_id = previous_cell_id
-    execution, = store.children(context.id)
+    execution, = recognition_executions(store, context)
     operations = store.children(execution.id)
     assert [(value.category, value.status) for value in operations] == [
         ('detection', Lifecycle.COMPLETED), ('geometry', Lifecycle.FAILED),
@@ -848,13 +855,13 @@ def test_independent_trace_recording_and_missing_evidence(app, window, tmp_path)
     window.pipeline.detect = lambda *args: RecognitionResult(execution_trace=trace)
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
-    first, = store.children(context.id)
+    first, = recognition_executions(store, context)
     op, = store.children(first.id)
     assert op.category == 'detection' and op.occurrence.occurrence.duration_ns == 14
     window.pipeline.detect = lambda *args: RecognitionResult()
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
-    second = store.children(context.id)[1]
+    second = recognition_executions(store, context)[1]
     assert store.children(second.id) == ()
     assert [a.artifact_type for a in store.output_artifacts(second.id)] == ['recognition_detection']
 
@@ -871,7 +878,7 @@ def test_trace_registration_failure_does_not_block_execution(app, window, tmp_pa
     monkeypatch.setattr(store, 'record_operation_occurrence', fail)
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
-    execution, = store.children(context.id)
+    execution, = recognition_executions(store, context)
     operation, = store.children(execution.id)
     assert execution.status == Lifecycle.COMPLETED and operation.status == Lifecycle.COMPLETED
     assert operation.occurrence is None
@@ -888,14 +895,14 @@ def test_stage_terminal_failure_retries_before_parent_completion(app, window, tm
     original = store.transition
     attempts = []
     def flaky(identity, status, *, outcome=None):
-        if status == Lifecycle.COMPLETED and identity != store.children(context.id)[0].id and len(attempts) < 2:
+        if status == Lifecycle.COMPLETED and identity != recognition_executions(store, context)[0].id and len(attempts) < 2:
             attempts.append(identity)
             raise ValueError('stage transition failed')
         return original(identity, status, outcome=outcome)
     monkeypatch.setattr(store, 'transition', flaky)
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
-    execution, = store.children(context.id)
+    execution, = recognition_executions(store, context)
     operation, = store.children(execution.id)
     assert operation.status == Lifecycle.COMPLETED and execution.status == Lifecycle.COMPLETED
     assert len(attempts) == 2
@@ -920,7 +927,7 @@ def test_failed_stage_with_timing_failure_retains_failure(app, window, tmp_path,
     window.recognition_controller.run('all')
     deliver(app, window.operations)
     window.pipeline.cell_id = previous_cell_id
-    execution, = store.children(context.id)
+    execution, = recognition_executions(store, context)
     operation, = store.children(execution.id)
     assert operation.status == Lifecycle.FAILED and operation.occurrence is None
     assert execution.status == Lifecycle.COMPLETED and 'timing failure' in window.session_log.text()
@@ -940,7 +947,7 @@ def test_trace_payload_failure_preserves_operation_outcome(app, window, tmp_path
     monkeypatch.setattr(repository, 'record_result_payload', save)
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
-    execution, = store.children(context.id)
+    execution, = recognition_executions(store, context)
     operation, = store.children(execution.id)
     assert operation.status == Lifecycle.COMPLETED and operation.occurrence is not None
     assert execution.status == Lifecycle.COMPLETED and window.session.result is not None
@@ -956,14 +963,14 @@ def test_stage_start_transition_retry_preserves_actual_outcome(app, window, tmp_
     window.pipeline.detect = lambda *args: RecognitionResult(execution_trace=trace)
     original, attempts = store.transition, []
     def transition(identity, status, *, outcome=None):
-        if status == Lifecycle.RUNNING and identity != store.children(context.id)[0].id and not attempts:
+        if status == Lifecycle.RUNNING and identity != recognition_executions(store, context)[0].id and not attempts:
             attempts.append(identity)
             raise ValueError('stage start failed')
         return original(identity, status, outcome=outcome)
     monkeypatch.setattr(store, 'transition', transition)
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
-    execution, = store.children(context.id)
+    execution, = recognition_executions(store, context)
     operation, = store.children(execution.id)
     assert attempts and operation.status == Lifecycle.COMPLETED and operation.occurrence is not None
     assert execution.status == Lifecycle.COMPLETED

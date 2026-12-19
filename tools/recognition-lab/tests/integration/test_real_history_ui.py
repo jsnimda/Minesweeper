@@ -5,7 +5,7 @@ from PySide6.QtWidgets import QMessageBox
 from recognition_lab.execution import Lifecycle
 from tests.integration.test_capture_continuation import window
 from tests.integration.test_gameplay_workflow import game, drain
-from tests.integration.test_recognition_history import prepare
+from tests.integration.test_recognition_history import prepare, recognition_executions
 from tests.support.operations import deliver
 from recognition_lab.recognition.results import RecognitionResult
 from recognition_lab.viewer.viewport import ViewportTransform
@@ -20,7 +20,7 @@ def test_empty_open_and_real_recognition_record(app, window, tmp_path):
     window.pipeline.detect = lambda *args: RecognitionResult()
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
-    execution, = recorder.repository.store.children(context.id)
+    execution, = recognition_executions(recorder.repository.store, context)
     assert execution.id in panel.items and context.id in panel.items
     assert panel.select_record(execution.id)
     assert np.array_equal(np.asarray(window.canvas.source_image.convert('RGB')), window.session.frame.image)
@@ -78,7 +78,7 @@ def test_clear_confirmation_and_record_again(app, window, tmp_path, monkeypatch)
     recorder, context = prepare(window, tmp_path)
     window.pipeline.detect = lambda *args: RecognitionResult()
     window.recognition_controller.run('yolo'); deliver(app, window.operations)
-    execution, = recorder.repository.store.children(context.id)
+    execution, = recognition_executions(recorder.repository.store, context)
     window.history_panel.select_record(execution.id)
     monkeypatch.setattr(QMessageBox, 'question', lambda *args: QMessageBox.StandardButton.No)
     window.history_panel.clear_button.click()

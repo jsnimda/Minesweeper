@@ -120,3 +120,59 @@ def test_continuation_cancellation_failure_and_deleted_context(window, tmp_path,
     window.capture(False, continuation=True)
     assert recorder.current_context is None
     assert store.children(recorder.repository.session.id) == ()
+
+
+@pytest.mark.parametrize('source', ['file', 'folder'])
+def test_open_image_execution(window, tmp_path, monkeypatch, source):
+    from recognition_lab.execution import Lifecycle
+    from recognition_lab.recognition import trace
+
+    path = tmp_path / 'board.png'
+    Image.new('RGB', (8, 6)).save(path)
+    ticks = iter((100, 110, 140, 150, 200, 210, 280, 290))
+    monkeypatch.setattr(trace, 'perf_counter_ns', lambda: next(ticks))
+    if source == 'folder':
+        window.folder_files = [path]
+        window.folder_selected(0)
+    else:
+        window.load_image(path)
+
+    recorder = window.history_recorder
+    context = recorder.current_context
+    store = recorder.repository.store
+    execution, = store.children(context.id)
+    assert execution.name == 'Open Image'
+    assert execution.status == Lifecycle.COMPLETED
+    image, _ = store.initial_artifacts(context.id)
+    event, = store.events(execution.id)
+    assert event.event_type == 'image_acquired'
+    assert event.artifact_ids == (image.id,)
+
+    root, *stages = store.children(execution.id)
+    assert root.parent_operation_id is None
+    assert all(stage.parent_operation_id == root.id for stage in stages)
+    assert [stage.name for stage in stages] == ['Load image file', 'Prepare image', 'Publish image']
+    assert all(op.status == Lifecycle.COMPLETED for op in (root, *stages))
+    spans = [op.occurrence.occurrence for op in (root, *stages)]
+    assert [(span.start_ns, span.end_ns) for span in spans] == [
+        (100, 290), (110, 140), (150, 200), (210, 280)]
+    assert all(span.trace_id == spans[0].trace_id and span.parent_span_id == spans[0].span_id
+               for span in spans[1:])
+
+
+def test_invalid_image_does_not_record_execution(window, tmp_path, monkeypatch):
+    path = tmp_path / 'invalid.png'
+    path.write_text('invalid image')
+    warnings = []
+    monkeypatch.setattr(ui.QMessageBox, 'warning', lambda *args: warnings.append(args))
+    recorder = window.history_recorder
+    store = recorder.repository.store
+    contexts = store.children(recorder.repository.session.id)
+    frame, context = window.session.frame, recorder.current_context
+
+    window.load_image(path)
+
+    assert len(warnings) == 1
+    assert window.session.frame is frame
+    assert recorder.current_context == context
+    assert store.children(recorder.repository.session.id) == contexts

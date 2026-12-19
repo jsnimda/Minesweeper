@@ -17,7 +17,7 @@ from recognition_lab.recognition.trace import trace_scope, traced_job
 from recognition_lab.recognition.state import ResultId
 from recognition_lab.viewer.viewport import ViewportTransform
 from tests.integration.test_capture_continuation import initialized, window
-from tests.integration.test_recognition_history import prepare
+from tests.integration.test_recognition_history import prepare, recognition_executions
 from tests.app.test_wheel_safe import wheel
 from tests.support.cells import board, grids_result, recognition
 from tests.support.observations import example, nodes
@@ -181,7 +181,7 @@ def test_replacements_keep_complete_runs_and_history(app, window, tmp_path, monk
     store = recorder.repository.store
     run(app, window, 'all')
     state = window.session.selection
-    execution, = store.children(context.id)
+    execution, = recognition_executions(store, context)
     original_trace, = window.performance_panel._traces
     first, second = (value for _, value in state.cell_results())
     live = window.live_performance
@@ -205,7 +205,7 @@ def test_replacements_keep_complete_runs_and_history(app, window, tmp_path, monk
     run(app, window, 'geometry')
     assert roots(window) == ('#1 Run All', '#4 Geometry')
     assert live.operation_for(state.detection_identity).execution_id == execution.id
-    assert live.operation_for(state.geometry_identity).execution_id == store.children(context.id)[3].id
+    assert live.operation_for(state.geometry_identity).execution_id == recognition_executions(store, context)[3].id
     state.select(state.snapshot.geometry_id(1))
     window.refresh_selection()
     assert performance_visible(window)
@@ -217,7 +217,8 @@ def test_replacements_keep_complete_runs_and_history(app, window, tmp_path, monk
     run(app, window, 'yolo')
     assert roots(window) == ('#6 Detection',)
     history = store.children(context.id)
-    assert len(history) == 6 and all(item.status == Lifecycle.COMPLETED for item in history)
+    assert len(recognition_executions(store, context)) == 6
+    assert all(item.status == Lifecycle.COMPLETED for item in history)
     trace_ref, = [ref for ref in store.output_artifacts(execution.id) if ref.artifact_type == 'recognition_trace']
     assert recorder.repository.payload(trace_ref.id) == original_trace
 
@@ -392,7 +393,7 @@ def test_viewer_routes_spatial_selection_through_the_active_explorer(app, window
     assert window.explorer_tabs.currentWidget() is panel.explorer
     assert window.inspection_tabs.currentWidget() is window.layers_panel
 
-    execution, = recorder.repository.store.children(context.id)
+    execution, = recognition_executions(recorder.repository.store, context)
     window.history_panel.select_record(execution.id)
     window.canvas.set_transform(transform)
     click_viewer(window, 5, 15)
@@ -481,7 +482,7 @@ def test_partial_failed_and_cancelled_attempts(app, window, tmp_path, monkeypatc
     run(app, window, 'yolo')
     assert roots(window) == ('#4 Detection',)
     store = recorder.repository.store
-    executions = store.children(context.id)
+    executions = recognition_executions(store, context)
     assert [item.status for item in executions] == [
         Lifecycle.COMPLETED, Lifecycle.FAILED, Lifecycle.CANCELLED, Lifecycle.COMPLETED]
     for execution in executions[1:3]:
@@ -512,7 +513,7 @@ def test_numeric_replacement_preserves_other_producers_and_run_all_history(app, 
     state, live = window.session.selection, window.live_performance
     repo = recorder.repository
     store = repo.store
-    original_record, = store.children(context.id)
+    original_record, = recognition_executions(store, context)
     original_operations = store.children(original_record.id)
     original_artifacts = store.execution_output_artifacts(original_record.id)
     original_root, = window.performance_panel._roots
@@ -558,7 +559,7 @@ def test_numeric_replacement_preserves_other_producers_and_run_all_history(app, 
         assert value is not None and value is not previous
         assert live.operation_for(previous) is None
         ref = live.operation_for(value)
-        assert ref.execution_id == store.children(context.id)[number - 1].id
+        assert ref.execution_id == recognition_executions(store, context)[number - 1].id
         trace = value.execution_trace
         assert resolve(ref, trace) == trace.root
         assert trace.root.name == 'Numeric recognition API'
@@ -631,7 +632,7 @@ def test_numeric_replacement_preserves_other_producers_and_run_all_history(app, 
     assert roots(window) == ('#4 Run All',)
     assert live.operation_for(previous) is None
     assert all(live.operation_for(value) is None for value in original_values.values())
-    assert len(store.children(context.id)) == 4
+    assert len(recognition_executions(store, context)) == 4
     assert store.get(original_record.id) == original_record
     assert store.children(original_record.id) == original_operations
     assert store.execution_output_artifacts(original_record.id) == original_artifacts

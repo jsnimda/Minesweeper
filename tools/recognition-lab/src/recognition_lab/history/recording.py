@@ -5,8 +5,9 @@ from weakref import ref
 
 import numpy as np
 
-from ..execution import InputContext
+from ..execution import InputContext, Lifecycle, Outcome
 from .repository import HistoryRepository
+from .trace_timing import occurrence_from_trace_span
 
 
 class HistoryRecorder:
@@ -99,8 +100,44 @@ class HistoryRecorder:
         self._image_artifact_id = artifact.id
         return artifact
 
-    def record_file(self, frame, path) -> InputContext:
-        return self.record_acquisition(frame, source_type='image file', source_description=Path(path).name)
+    def record_file(self, frame, path, *, trace=None) -> InputContext:
+        context = self.record_acquisition(frame, source_type='image file', source_description=Path(path).name)
+        if trace is not None:
+            self._record_file_execution(context, trace)
+        return context
+
+    def _record_file_execution(self, context, trace):
+        store = self.repository.store
+        execution = store.create_execution(context.id, trace.root.name)
+        operations = {}
+        try:
+            store.transition(execution.id, Lifecycle.RUNNING)
+            for span in trace.spans:
+                operation = store.create_operation(execution.id, span.name, category='acquisition',
+                                                   parent_operation_id=operations.get(span.parent_id),
+                                                   thread_id=span.thread_id)
+                operations[span.id] = operation.id
+                store.record_operation_occurrence(
+                    operation.id, occurrence_from_trace_span(trace, span, category='acquisition'))
+            for operation_id in operations.values():
+                store.transition(operation_id, Lifecycle.RUNNING)
+            store.record_event(execution.id, 'image_acquired', artifact_ids=(self._image_artifact_id,))
+            for operation_id in reversed(operations.values()):
+                store.transition(operation_id, Lifecycle.COMPLETED)
+            store.transition(execution.id, Lifecycle.COMPLETED)
+        except Exception as error:
+            try:
+                # Close children before their parents and leave completed work intact.
+                for operation_id in reversed(operations.values()):
+                    if store.get(operation_id).status in (Lifecycle.PENDING, Lifecycle.RUNNING):
+                        store.transition(operation_id, Lifecycle.CANCELLED)
+                status = store.get(execution.id).status
+                if status in (Lifecycle.PENDING, Lifecycle.RUNNING):
+                    target = Lifecycle.CANCELLED if status == Lifecycle.PENDING else Lifecycle.FAILED
+                    store.transition(execution.id, target, outcome=Outcome('recording_failed'))
+            except Exception as cleanup_error:
+                error.add_note(f'Acquisition execution cleanup failed: {cleanup_error}')
+            raise
 
     def record_capture(self, frame, *, region: bool) -> InputContext:
         description = 'Region capture' if region else 'Screen capture'

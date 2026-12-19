@@ -4,7 +4,7 @@ from recognition_lab.execution import Lifecycle
 from recognition_lab.recognition.results import RecognitionResult
 from tests.integration.test_gameplay_workflow import game, drain
 from tests.integration.test_capture_continuation import window
-from tests.integration.test_recognition_history import prepare
+from tests.integration.test_recognition_history import prepare, recognition_executions
 from tests.support.operations import deliver
 
 
@@ -44,7 +44,7 @@ def test_recognition_resumes_after_clear(app, window, tmp_path):
     window.pipeline.detect = lambda *args: RecognitionResult()
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
-    old_execution, = recorder.repository.store.children(context.id)
+    old_execution, = recognition_executions(recorder.repository.store, context)
     window.clear_history()
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
@@ -95,7 +95,7 @@ def test_failed_cancelled_and_rejected_recognition_can_clear(app, window, tmp_pa
     recorder, context = prepare(window, tmp_path)
     monkeypatch.setattr(ui.QMessageBox, 'warning', lambda *args: None)
     window.recognition_controller.run('geometry')
-    assert recorder.repository.store.children(context.id) == ()
+    assert recognition_executions(recorder.repository.store, context) == ()
     def fail(*args):
         raise ValueError('failure')
     window.pipeline.detect = fail
@@ -105,5 +105,5 @@ def test_failed_cancelled_and_rejected_recognition_can_clear(app, window, tmp_pa
     window.recognition_controller.run('yolo')
     window.set_frame(Frame(np.ones((20, 32, 3), dtype=np.uint8), None, 'replacement'))
     deliver(app, window.operations)
-    assert [item.status for item in recorder.repository.store.children(context.id)] == [Lifecycle.FAILED, Lifecycle.CANCELLED]
+    assert [item.status for item in recognition_executions(recorder.repository.store, context)] == [Lifecycle.FAILED, Lifecycle.CANCELLED]
     window.clear_history()
