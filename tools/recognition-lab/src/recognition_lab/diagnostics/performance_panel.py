@@ -1,7 +1,28 @@
 """Performance explorer and contextual inspector, separate from recognition selection."""
+from dataclasses import dataclass, replace
+
 from PySide6.QtCore import QSignalBlocker, Qt
-from PySide6.QtWidgets import (QHeaderView, QLabel, QMenu, QTreeWidget, QTreeWidgetItem,
+from PySide6.QtWidgets import (QComboBox, QHeaderView, QLabel, QMenu, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
+
+from .performance_data import valid_ms
+from .performance_tree import PerformanceNode
+
+
+@dataclass(frozen=True)
+class PerformanceInspection:
+    key: tuple
+    label: str
+    execution_id: str | int
+    scope: str
+    node: PerformanceNode
+    parent: PerformanceNode | None
+
+
+def _has_timing(node):
+    return (valid_ms(node.duration_ms) is not None
+            or any(_has_timing(child) for child in node.children + node.measurements))
+
 
 def _number(value, digits=None):
     if value is None:
@@ -14,6 +35,14 @@ class PerformanceInspector(QWidget):
         super().__init__()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        self.operations = QComboBox()
+        self.operations.setAccessibleName('Associated operation')
+        self.operations.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.operations.currentIndexChanged.connect(self._show_operation)
+        layout.addWidget(self.operations)
+        self._context = None
+        self._inspections = ()
+        self._shown = None
         self.title = QLabel(); self.title.setWordWrap(True)
         font = self.title.font(); font.setBold(True); self.title.setFont(font)
         self.description = QLabel(); self.description.setWordWrap(True)
@@ -30,7 +59,36 @@ class PerformanceInspector(QWidget):
         layout.addWidget(self.properties, 1)
         self.set_node(None)
 
-    def set_node(self, node, parent=None):
+    def set_node(self, node, parent=None, execution_id=None):
+        self.operations.hide()
+        self._show_node(node, parent, execution_id=execution_id)
+
+    def set_context(self, context, inspections):
+        if self._context != context or self._inspections != inspections:
+            index = self.operations.currentIndex()
+            previous = self._inspections[index].key if self._context == context and index >= 0 else None
+            self._context, self._inspections = context, inspections
+            with QSignalBlocker(self.operations):
+                self.operations.clear()
+                self.operations.addItems([value.label for value in inspections])
+                index = next((i for i, value in enumerate(inspections) if value.key == previous), 0)
+                self.operations.setCurrentIndex(index if inspections else -1)
+        self.operations.setVisible(len(inspections) > 1)
+        self._show_operation(self.operations.currentIndex())
+
+    def _show_operation(self, index):
+        if index < 0:
+            self._show_node(None)
+            return
+        value = self._inspections[index]
+        self._show_node(value.node, value.parent, execution_id=value.execution_id, scope=value.scope,
+                        show_children=value.node.span_id is None)
+
+    def _show_node(self, node, parent=None, *, execution_id=None, scope=None, show_children=False):
+        shown = (node, parent, execution_id, scope, show_children)
+        if shown == self._shown:
+            return
+        self._shown = shown
         self.properties.clear()
         self.title.setText(node.label if node is not None else 'Performance')
         self.description.setText(node.description if node is not None else 'Select an operation in the Performance explorer.')
@@ -43,6 +101,10 @@ class PerformanceInspector(QWidget):
                   ('Model inputs', _number(node.inputs)), ('Forward passes', _number(node.passes))]
         if node.status is not None:
             fields.append(('Status', node.status))
+        if execution_id is not None:
+            fields.insert(0, ('Execution ID', str(execution_id)))
+        if scope is not None:
+            fields.insert(1, ('Scope', scope))
         def add_fields(parent_item, values):
             for name, value in values:
                 item = QTreeWidgetItem(parent_item, [name, value])
@@ -66,6 +128,9 @@ class PerformanceInspector(QWidget):
         add_fields(self.properties, (*fields, *node.details))
         for measurement in node.measurements:
             add_measurement(self.properties, measurement)
+        if show_children:
+            for child in node.children:
+                add_measurement(self.properties, child, node)
 
 
 class PerformancePanel:
@@ -98,6 +163,7 @@ class PerformancePanel:
         self._nodes = {}
         self._items = {}
         self._roots = ()
+        self._execution_roots = {}
         self._trace_keys = {}
         self._traces = ()
         self._timeline = None
@@ -140,9 +206,7 @@ class PerformancePanel:
 
     def _explorer_changed(self, index):
         if self._explorer_tabs.currentWidget() is self.explorer:
-            current = self._inspector_pages.currentWidget()
-            if current is not self.inspector:
-                self._previous_inspector = current
+            self._previous_inspector = self._inspector_pages.currentWidget()
             self._refresh_inspector()
         else:
             previous = self._previous_inspector if self._inspector_pages.currentWidget() is self.inspector else None
@@ -150,7 +214,7 @@ class PerformancePanel:
 
     def _item_clicked(self, item, column):
         if self._timeline is not None:
-            node, _ = self._nodes.get(self._key(item), (None, None))
+            node, _, _ = self._nodes.get(self._key(item), (None, None, None))
             if node is not None and node.trace_id is not None:
                 self._timeline.select_span(node.trace_id, node.span_id, reveal=True)
         if self._inspector_pages is not None:
@@ -180,13 +244,46 @@ class PerformancePanel:
             self._refresh_inspector()
 
     def _display_selection(self, current, *, reveal=False):
-        node, parent = self._nodes.get(self._key(current), (None, None))
-        self.inspector.set_node(node, parent)
+        node, parent, execution_id = self._nodes.get(self._key(current), (None, None, None))
+        if self._inspector_pages is None or self._explorer_tabs.currentWidget() is self.explorer:
+            self.inspector.set_node(node, parent, execution_id)
         if self._timeline is not None:
             if node is not None:
                 self._timeline.select_span(node.trace_id, node.span_id, reveal=reveal)
             else:
                 self._timeline.select_span()
+
+    def show_selected_operation(self):
+        self.inspector.set_node(*self._nodes.get(self.selected_key, (None, None, None)))
+
+    def inspection_for(self, reference, path, scope, selection_key):
+        """Project a retained operation or one of its explicitly keyed measurements."""
+        root = self._execution_roots.get(reference.execution_id)
+        if root is None:
+            return None
+        if root.trace_id is None and reference.span_id is None:
+            operation, parent = root, None
+        else:
+            key = self._trace_keys.get((root.trace_id, reference.span_id))
+            operation, parent, execution_id = self._nodes.get(key, (None, None, None))
+            if operation is None or execution_id != reference.execution_id:
+                return None
+        measurement = next((node for node in operation.measurements if node.key == path[0]), None)
+        if measurement is None:
+            return None
+        label = measurement.label
+        if len(path) == 1 and operation.span_id is not None:
+            node = replace(operation, measurements=(measurement,))
+        else:
+            node, parent = measurement, None
+            for key in path[1:]:
+                parent = node
+                node = next((child for child in parent.children if child.key == key), None)
+                if node is None:
+                    return None
+            label = node.label
+        if _has_timing(node):
+            return PerformanceInspection(selection_key, label, reference.execution_id, scope, node, parent)
 
     def set_executions(self, roots, traces):
         self._traces = traces
@@ -201,8 +298,9 @@ class PerformancePanel:
         scroll = self.tree.verticalScrollBar().value()
         self._nodes.clear(); self._items.clear(); self._trace_keys.clear()
         self._roots = roots
+        self._execution_roots = {root.execution_id: root for root in roots if root.execution_id is not None}
 
-        def add(parent_item, parent_node, prefix, node, depth):
+        def add(parent_item, parent_node, prefix, node, depth, execution_id):
             key = f'{prefix}/{node.key}'
             share = node.share(parent_node)
             item = QTreeWidgetItem(parent_item, [node.label, _number(node.duration_ms, 3),
@@ -214,18 +312,18 @@ class PerformancePanel:
                 item.setTextAlignment(column, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             if node.status and node.status != 'completed':
                 item.setText(0, f'{node.label} [{node.status}]')
-            self._nodes[key] = node, parent_node
+            self._nodes[key] = node, parent_node, execution_id
             self._items[key] = item
             if node.trace_id is not None and node.span_id is not None:
                 self._trace_keys[node.trace_id, node.span_id] = key
             for child in node.children:
-                add(item, node, key, child, depth + 1)
+                add(item, node, key, child, depth + 1, execution_id)
             item.setExpanded(expansion.get(key, depth == 0))
 
         with QSignalBlocker(self.tree):
             self.tree.clear()
             for root in roots:
-                add(self.tree, None, '', root, 0)
+                add(self.tree, None, '', root, 0, root.execution_id)
             item = self._items.get(selected)
             if item is None and roots:
                 active_trace = self._timeline.active_trace_id if self._timeline is not None else None

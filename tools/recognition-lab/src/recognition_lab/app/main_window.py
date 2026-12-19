@@ -28,6 +28,7 @@ from ..inspection.history_viewer import HistoryViewer
 from ..inspection.cell_inspection import hit_recognition, selected_bounds
 from ..inspection.dense_inspection import OVERVIEW_MODE, PREDICTION_MODES
 from ..inspection.inspector_controller import InspectorController, selected_numeric_result
+from ..inspection.performance_inspection import recognition_performance
 from ..inspection.result_tree_controller import ResultTreeController
 from ..models.configuration import MODEL_KEYS, checkpoint_path, model_directory, stored_path
 from ..models.configuration_controller import ModelConfigurationController
@@ -344,6 +345,7 @@ class MainWindow(QMainWindow):
             preferred = 'history'
         elif (self.explorer_tabs.currentWidget() is self.performance_panel.explorer
               and (operation := self.performance_panel.selected_key) is not None):
+            self.performance_panel.show_selected_operation()
             key = ('performance', operation)
             available = {'performance', 'image'} if frame is not None else {'performance'}
             preferred = 'performance'
@@ -368,6 +370,12 @@ class MainWindow(QMainWindow):
                 if cell is not None:
                     available.add('cell')
                     preferred = 'cell'
+            if self.explorer_tabs.currentWidget() is self.recognition_explorer:
+                measurements = recognition_performance(selection, identity, frame.image if frame is not None else None,
+                                                       self.pipeline, self.live_performance, self.performance_panel)
+                self.performance_panel.inspector.set_context(key, measurements)
+                if measurements:
+                    available.add('performance')
 
         tabs = self.inspector_pages
         current = tabs.currentWidget()

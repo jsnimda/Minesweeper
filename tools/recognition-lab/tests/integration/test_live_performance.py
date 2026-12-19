@@ -6,18 +6,33 @@ from types import SimpleNamespace
 from PIL import Image
 
 from recognition_lab.app import main_window as ui
+from recognition_lab.diagnostics.live_performance import OperationReference
 from recognition_lab.execution import Lifecycle
 from recognition_lab.recognition.pipeline import CellGridError
 from recognition_lab.recognition.trace import trace_scope, traced_job
+from recognition_lab.recognition.state import ResultId
+from recognition_lab.viewer.viewport import ViewportTransform
 from tests.integration.test_capture_continuation import window
 from tests.integration.test_recognition_history import prepare
 from tests.support.cells import board, grids_result, recognition
+from tests.support.observations import example, nodes
 from tests.support.operations import deliver
 
 
 def roots(window):
     tree = window.performance_panel.tree
     return tuple(tree.topLevelItem(i).text(0) for i in range(tree.topLevelItemCount()))
+
+
+def performance_visible(window):
+    tabs = window.inspector_pages
+    return tabs.isTabVisible(tabs.indexOf(window.performance_panel.inspector))
+
+
+def measurement(window, name):
+    properties = window.performance_panel.inspector.properties
+    return next((item.text(1) for index in range(properties.topLevelItemCount())
+                 if (item := properties.topLevelItem(index)).text(0) == name), None)
 
 
 def run(app, window, mode):
@@ -41,7 +56,8 @@ def traced_fixture(window, monkeypatch):
     @traced_job('Geometry API', lambda value, trace: replace(value, execution_trace=trace))
     def locate(image, result, settings):
         return replace(geometry, detections=result.detections, detection_provenance=result.detection_provenance,
-                       grids=[replace(g) for g in geometry.grids], timings={})
+                       grids=[replace(g, timings={'total grid geometry ms': 10. + g.detection_index})
+                              for g in geometry.grids], timings={})
 
     @traced_job('Cell recognition API', lambda value, trace: replace(value, execution_trace=trace))
     def cells(image, result, grid):
@@ -85,6 +101,11 @@ def test_replacements_keep_complete_runs_and_history(app, window, tmp_path, monk
     assert roots(window) == ('#1 Run All', '#4 Geometry')
     assert live.operation_for(state.detection_identity).execution_id == execution.id
     assert live.operation_for(state.geometry_identity).execution_id == store.children(context.id)[3].id
+    state.select(state.snapshot.geometry_id(1))
+    window.refresh_selection()
+    assert performance_visible(window)
+    assert measurement(window, 'Execution ID') == store.children(context.id)[3].id
+    assert measurement(window, 'Wall time') == '11.000 ms'
 
     run(app, window, 'all')
     assert roots(window) == ('#5 Run All',)
@@ -102,6 +123,123 @@ def test_replacements_keep_complete_runs_and_history(app, window, tmp_path, monk
     run(app, window, 'yolo')
     assert roots(window) == ('#7 Detection',)
     assert store.children(context.id) == history
+
+
+def test_recognition_group_and_cell_performance_keep_viewer_context(app, window, tmp_path, monkeypatch):
+    recorder, context = prepare(window, tmp_path)
+    traced_fixture(window, monkeypatch)
+    original_detect = window.pipeline.detect
+
+    def detect(*args):
+        from recognition_lab.recognition.results import Detection
+
+        value = original_detect(*args)
+        return replace(value, detections=[*value.detections, Detection('game_region', .9, (0, 0, 30, 11))])
+
+    monkeypatch.setattr(window.pipeline, 'detect', detect)
+    run(app, window, 'all')
+    execution, = recorder.repository.store.children(context.id)
+    panel, tabs = window.performance_panel, window.inspector_pages
+    state = window.session.selection
+    window.result_tree.setCurrentItem(window.result_tree.topLevelItem(0))
+    assert window.result_tree_controller.current_identity().kind == 'game'
+    assert state.selected is None and performance_visible(window)
+    assert tabs.currentWidget() is window._inspector_widgets['properties']
+    window.select_inspector_page('image')
+    window.refresh_performance()
+    assert tabs.currentWidget() is window.inspector_controller.image_inspector
+
+    window.canvas.set_transform(ViewportTransform(2, 13, 17))
+    visual = window.visualization_state
+    timeline = window.diagnostics_panel.timeline
+    before = (window.canvas.transform, visual.scope, visual.context, visual.manual.copy(), visual.overrides.copy(),
+              panel.selected_key, timeline.selected_identity, window.diagnostics_panel.performance.toPlainText())
+    window.select_inspector_page('performance')
+    assert tabs.currentWidget() is panel.inspector
+    operations = panel.inspector.operations
+    assert not operations.isHidden() and operations.count() == 5
+    assert operations.itemText(0) == 'Detection'
+    assert measurement(window, 'Execution ID') == execution.id
+    assert 'Shared screenshot-level detection' in measurement(window, 'Scope')
+    operations.setCurrentIndex(operations.findText('Grid 2 (detection 2)'))
+    assert measurement(window, 'Wall time') == '11.000 ms'
+    window.refresh_performance()
+    assert tabs.currentWidget() is panel.inspector
+    assert operations.currentText() == 'Grid 2 (detection 2)'
+    assert window.explorer_tabs.currentWidget() is window.recognition_explorer
+    assert state.selected is None and window.result_tree.currentItem() is window.result_tree.topLevelItem(0)
+    assert before == (window.canvas.transform, visual.scope, visual.context, visual.manual, visual.overrides,
+                      panel.selected_key, timeline.selected_identity, window.diagnostics_panel.performance.toPlainText())
+
+    # The out-of-region timer has only the screenshot-wide detector measurement.
+    window.result_tree.setCurrentItem(window.result_tree.topLevelItem(1))
+    assert window.result_tree_controller.current_identity().kind == 'unassociated'
+    assert performance_visible(window) and operations.isHidden() and operations.count() == 1
+
+    state.select(ResultId(state.snapshot.geometry_id(1).snapshot, 'cell', 1))
+    window.refresh_selection()
+    assert performance_visible(window)
+    assert 'one grid' in measurement(window, 'Scope')
+    assert state.select_cell(0, 1)
+    window.refresh_selection()
+    assert tabs.currentWidget() is window.inspector_controller.cell_inspector
+    window.select_inspector_page('performance')
+    assert 'Shared grid-level cell recognition' in measurement(window, 'Scope')
+    assert measurement(window, 'Grid 2 — cells') == '25.000 ms'
+    assert measurement(window, 'Execution ID') == execution.id
+    window.explorer_tabs.setCurrentWidget(panel.explorer)
+    window.explorer_tabs.setCurrentWidget(window.recognition_explorer)
+    assert tabs.currentWidget() is panel.inspector
+    assert state.selected_cell == (0, 1)
+    assert 'Shared grid-level cell recognition' in measurement(window, 'Scope')
+
+
+def test_trials_and_observations_require_current_explicit_measurements(window, monkeypatch):
+    result, _, _ = example()
+    result.grids[0].timings.update({'total grid geometry ms': 30., 'preliminary search ms': 8.,
+                                   'final inference and search ms': 12.})
+    window.recognition_controller.accept_result(result)
+    state, live = window.session.selection, window.live_performance
+    groups = nodes(state.snapshot)
+    trial = groups['preliminary'].children[1].id
+    observation = groups['observations'].children[2].id
+    state.select(trial)
+    window.refresh_selection()
+    assert not performance_visible(window)
+
+    live.started(1, 'geometry recognition', window.session.generation, 'geometry-original')
+    window.record_recognition_result(1, 'geometry', result)
+    window.refresh_selection()
+    assert performance_visible(window)
+    assert measurement(window, 'Execution ID') == 'geometry-original'
+    assert measurement(window, 'Wall time') == 'Unavailable'
+    assert measurement(window, 'Compact predictor') == '1.000 ms'
+    assert measurement(window, 'Local lattice fitting') == '2.000 ms'
+
+    # An unpredicted observation still belongs to the measured search phase.
+    state.select(observation)
+    window.refresh_selection()
+    assert performance_visible(window)
+    assert 'Shared final inference and boundary search' in measurement(window, 'Scope')
+    assert measurement(window, 'Wall time') == '12.000 ms'
+    window.select_inspector_page('performance')
+
+    for invalid in (OperationReference('geometry-original', 99), OperationReference('pruned', None)):
+        with monkeypatch.context() as stale:
+            stale.setattr(live, 'operation_for', lambda owner: invalid)
+            window.refresh_inspector_tabs()
+            assert not performance_visible(window)
+            assert window.inspector_pages.currentWidget() is window._inspector_widgets['properties']
+
+    replacement = replace(result, grids=[replace(result.grids[0], timings={})])
+    window.recognition_controller.accept_result(replacement, geometry_update=True)
+    live.started(2, 'geometry recognition', window.session.generation, 'geometry-replacement')
+    window.record_recognition_result(2, 'geometry', replacement)
+    assert not state.select(observation)
+    state.select(nodes(state.snapshot)['observations'].children[2].id)
+    window.refresh_selection()
+    assert not performance_visible(window)
+    assert live.operation_for(state.geometry_identity).execution_id == 'geometry-replacement'
 
 
 def test_partial_failed_and_cancelled_attempts(app, window, tmp_path, monkeypatch):
@@ -196,6 +334,14 @@ def test_numeric_replacement_preserves_other_producers_and_run_all_history(app, 
                    for span in original_trace.spans)
 
     state.select(state.snapshot.detection_id(selected_index))
+    window.refresh_selection()
+    window.select_inspector_page('performance')
+    panel = window.performance_panel
+    operations = panel.inspector.operations
+    assert operations.count() == 2
+    operations.setCurrentIndex(1)
+    assert measurement(window, 'Execution ID') == original_record.id
+    old_duration = measurement(window, 'Wall time')
     previous = original_values[selected_index]
     for number in (2, 3):
         window.recognition_controller.run_numeric()
@@ -217,7 +363,32 @@ def test_numeric_replacement_preserves_other_producers_and_run_all_history(app, 
             resolve(original_refs[index], original_trace)
         assert window.performance_panel._roots[0] == original_root
         assert window.performance_panel._traces == (original_trace, trace)
+        assert window.inspector_pages.currentWidget() is panel.inspector
+        assert operations.currentIndex() == 1
+        assert measurement(window, 'Execution ID') == ref.execution_id
         previous = value
+
+    panel.select_trace_span(original_trace.id, original_refs[selected_index].span_id)
+    assert window.explorer_tabs.currentWidget() is panel.explorer
+    assert operations.isHidden()
+    assert measurement(window, 'Execution ID') == original_record.id
+    assert measurement(window, 'Wall time') == old_duration
+    window.explorer_tabs.setCurrentWidget(window.recognition_explorer)
+    assert window.inspector_pages.currentWidget() is panel.inspector
+    assert measurement(window, 'Execution ID') == live.operation_for(previous).execution_id
+
+    state.select(ResultId(state.selected.snapshot, 'numeric', selected_index))
+    window.refresh_selection()
+    assert performance_visible(window) and operations.isHidden()
+    assert window.inspector_pages.currentWidget() is window.inspector_controller.numeric_diagnostics
+    window.select_inspector_page('performance')
+    window.history_panel.select_record(original_record.id)
+    assert not performance_visible(window)
+    assert window.inspector_pages.currentWidget() is window.history_inspector
+    assert current(selected_index) is previous
+    window.history_panel.return_to_live()
+    assert window.inspector_pages.currentWidget() is panel.inspector
+    assert measurement(window, 'Execution ID') == live.operation_for(previous).execution_id
 
     run(app, window, 'all')
     assert roots(window) == ('#4 Run All',)

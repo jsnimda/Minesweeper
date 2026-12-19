@@ -22,6 +22,7 @@ class PerformanceNode:
     trace_id: str | None = None
     span_id: int | None = None
     measurements: tuple['PerformanceNode', ...] = ()
+    execution_id: str | int | None = None
 
     def share(self, parent):
         """A percentage of a measured enclosing scope, not of an unrelated job."""

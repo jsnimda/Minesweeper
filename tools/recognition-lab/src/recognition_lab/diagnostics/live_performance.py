@@ -130,5 +130,5 @@ class LivePerformance:
                                        measurements=execution.measurements.get(None, ()))
             details = root.details + ((('Error', execution.error),) if execution.error is not None else ())
             roots.append(replace(root, key=f'execution:{execution.identity}', label=label,
-                                 status=execution.status, details=details))
+                                 status=execution.status, details=details, execution_id=execution.identity))
         return tuple(roots), tuple(traces)
