@@ -7,6 +7,7 @@ import pytest
 
 from cell_recognition.labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES
 from recognition_lab.inspection.cell_inspection import cell_details, hit_cell, probability_rows, selected_bounds
+from recognition_lab.recognition.state import ResultId
 from recognition_lab.viewer.cell_visualization import CellVisualizationCache, draw_cell_outline
 from tests.support.cells import board, geometry, publish, recognized_selection
 from recognition_lab.app.main_window import MainWindow
@@ -92,6 +93,7 @@ def test_highlight_uses_exact_bounds_and_screen_consistent_strokes():
 
 def test_click_priority_modes_and_detection_fallback():
     selection = recognized_selection(board())
+    cell_identity = ResultId(selection.snapshot.detection_id(0).snapshot, 'cell', 0)
     selected_detection = selection.selected
     events = []
     content = SimpleNamespace(value='Source image')
@@ -104,15 +106,16 @@ def test_click_priority_modes_and_detection_fallback():
         refresh_selection=lambda: events.extend(['diagnostics', 'redraw']), layers=lambda: {'detections': True},
         vector_opacity=SimpleNamespace(value=lambda: 100))
     MainWindow.viewer_clicked(window, (4.5, 2))
-    assert selection.selected_cell == (0, 1) and selection.selected == selected_detection and 'tree' not in events
-    assert events[:3] == ['tab', 'diagnostics', 'redraw']
+    assert selection.selected_cell == (0, 1) and selection.selected == cell_identity and 'tree' in events
+    assert events[:2] == ['tree', 'tab']
+    assert events[2:] == ['diagnostics', 'redraw']
     content.value = 'Model input'
     MainWindow.viewer_clicked(window, (0, 0))
     assert selection.selected_cell == (0, 1)
     content.value = 'Recognized board'; window.canvas.image_size = (96, 64)
     window.canvas.transform = ViewportTransform(2, 3, 5)
     MainWindow.viewer_clicked(window, (131, 69))
-    assert selection.selected_cell == (1, 2) and selection.selected == selected_detection
+    assert selection.selected_cell == (1, 2) and selection.selected == cell_identity
     content.value = 'Source image'; window.canvas.image_size = (10, 10)
     window.canvas.transform = ViewportTransform()
     MainWindow.viewer_clicked(window, (2.1, 1.1))
@@ -168,10 +171,10 @@ def test_valid_cell_and_empty_background_keep_existing_selection_behavior():
     selection = recognized_selection(board())
     events = []
     window = _inspection_window(selection, events)
-    original_detection = selection.selected
+    cell_identity = ResultId(selection.snapshot.detection_id(0).snapshot, 'cell', 0)
     MainWindow.viewer_clicked(window, (3, 2))
-    assert selection.selected_cell == (0, 0) and selection.selected == original_detection
-    assert events[:1] == ['inspector'] and not any(isinstance(e, tuple) and e[0] == 'tree' for e in events)
+    assert selection.selected_cell == (0, 0) and selection.selected == cell_identity
+    assert events[:2] == [('tree', selection.selected), 'inspector']
     events.clear()
     MainWindow.viewer_clicked(window, (39, 19))
     assert selection.selected is None and selection.selected_cell is None

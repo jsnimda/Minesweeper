@@ -11,6 +11,7 @@ from PySide6.QtTest import QTest
 from recognition_lab.app.main_window import MainWindow
 from recognition_lab.capture.frame import Frame
 from recognition_lab.models.preparation import preparation_key, preparation_request_key
+from recognition_lab.recognition.state import ResultId
 from recognition_lab.viewer.viewport import ViewportTransform
 from tests.support.cells import board, grids_result, publish, recognition
 from tests.support.operations import deliver
@@ -143,12 +144,14 @@ def test_two_grid_interaction_and_worker_delivery(app, window):
     assert 'row 0, column 1 · Geometry 2' in inspect(window, 16.5, 2)
     window.cell_opacity.setValue(0)
     click(window, 16.5, 2)
-    assert tree.currentItem() is b and state.selected_cell == (0, 1)
+    assert tree.currentItem().data(0, Qt.ItemDataRole.UserRole) == state.selected
+    assert state.selected_cell == (0, 1)
     assert window.inspector_pages.currentWidget() is inspector and 'invalid extraction' in inspector.summary.text()
     assert window.actions['cells'].isEnabled()
     window.cell_visible.setChecked(False)
     click(window, 3, 5)
-    assert tree.currentItem() is a and state.selected_cell == (1, 0)
+    assert tree.currentItem().data(0, Qt.ItemDataRole.UserRole) == state.selected
+    assert state.selected_cell == (1, 0)
     assert 'Row 1, column 0' in inspector.summary.text()
     tree.setCurrentItem(a.child(1))
     assert state.selected_cell == (1, 0)
@@ -177,6 +180,82 @@ def test_two_grid_interaction_and_worker_delivery(app, window):
     assert 'Recognition cell' not in inspect(window, 3, 5)
 
 
+def test_follow_cell_inspection_defaults_and_same_grid_override_scope(window):
+    first, second = board(), board(offset=12)
+    result = grids_result(first, second)
+    window.recognition_controller.accept_result(result)
+    state, tree = window.session.selection, window.result_tree
+    for grid, prediction in zip(result.grids, (first, second)):
+        publish(state, recognition(window.session.frame.image, result, grid, prediction))
+    window.refresh_derived_results()
+    window.content_mode.setCurrentText('Source image')
+    window.visualization_mode.setCurrentText('Follow selection')
+    a = tree.topLevelItem(0).child(0).child(1)
+
+    tree.setCurrentItem(a)
+    assert state.selected == ResultId(state.snapshot.detection_id(0).snapshot, 'cell', 0)
+    assert state.grid() is result.grids[0]
+    assert window.visualization_state.scope.grids == {0}
+    assert window.layer_widgets['boundaries'].isChecked()
+    assert window.cell_visible.isChecked()
+    assert not window.layer_widgets['centers'].isChecked()
+
+    window.cell_overlay.setCurrentText('Confidence')
+    window.cell_opacity.setValue(73)
+    window.layer_widgets['boundaries'].setChecked(False)
+    click(window, 3, 2)
+    assert state.selected_cell == (0, 0)
+    assert not window.layer_widgets['boundaries'].isChecked()
+    click(window, 6, 2)
+    assert state.selected_cell == (0, 1)
+    assert not window.layer_widgets['boundaries'].isChecked()
+
+    click(window, 15, 2)
+    assert state.selected == ResultId(state.snapshot.detection_id(0).snapshot, 'cell', 1)
+    assert state.grid() is result.grids[1]
+    assert state.selected_cell == (0, 0)
+    assert window.visualization_state.scope.grids == {1}
+    assert window.layer_widgets['boundaries'].isChecked()
+    assert window.cell_visible.isChecked() and not window.layer_widgets['centers'].isChecked()
+    assert window.cell_overlay.currentText() == 'Confidence' and window.cell_opacity.value() == 73
+
+    window.visualization_mode.setCurrentText('Manual')
+    assert window.visualization_state.scope.grids is None
+    assert window.layer_widgets['centers'].isChecked()
+    window.layer_widgets['centers'].setChecked(False)
+    window.visualization_mode.setCurrentText('Follow selection')
+    assert window.visualization_state.scope.grids == {1}
+    assert not window.layer_widgets['centers'].isChecked()
+    window.visualization_mode.setCurrentText('Manual')
+    assert not window.layer_widgets['centers'].isChecked()
+
+
+def test_manual_cell_clicks_preserve_layer_preferences(window):
+    first, second = board(), board(offset=12)
+    result = grids_result(first, second)
+    window.recognition_controller.accept_result(result)
+    state = window.session.selection
+    for grid, prediction in zip(result.grids, (first, second)):
+        publish(state, recognition(window.session.frame.image, result, grid, prediction))
+    window.refresh_derived_results()
+    window.content_mode.setCurrentText('Source image')
+    window.visualization_mode.setCurrentText('Manual')
+    window.layer_widgets['boundaries'].setChecked(False)
+    window.layer_widgets['centers'].setChecked(True)
+    window.cell_visible.setChecked(False)
+    manual_layers = window.layers()
+    manual_cell_visibility = window.cell_visible.isChecked()
+
+    click(window, 3, 2)
+    assert state.selected == ResultId(state.snapshot.detection_id(0).snapshot, 'cell', 0)
+    assert state.grid() is result.grids[0]
+    assert window.layers() == manual_layers and window.cell_visible.isChecked() == manual_cell_visibility
+    click(window, 15, 2)
+    assert state.selected == ResultId(state.snapshot.detection_id(0).snapshot, 'cell', 1)
+    assert state.grid() is result.grids[1]
+    assert window.layers() == manual_layers and window.cell_visible.isChecked() == manual_cell_visibility
+
+
 def test_overlap_uses_last_drawn_geometry_regardless_of_publication_order(window):
     lower, upper = board(), board(offset=3)
     lower.confidence.fill(0.)
@@ -196,8 +275,9 @@ def test_overlap_uses_last_drawn_geometry_regardless_of_publication_order(window
     assert 'row 1, column 0 · Geometry 2' in inspect(window, 6, 5)
     window.vector_opacity.setValue(100)
     QTest.mouseClick(window.canvas, Qt.MouseButton.LeftButton, pos=QPoint(6, 5))
-    assert state.selected == state.snapshot.geometry_id(1) and state.selected_cell == (1, 0)
-    assert window.result_tree.currentItem() is window.result_tree.topLevelItem(0).child(0).child(1)
+    assert state.selected == ResultId(state.snapshot.detection_id(0).snapshot, 'cell', 1)
+    assert state.grid() is result.grids[1] and state.selected_cell == (1, 0)
+    assert window.result_tree.currentItem().data(0, Qt.ItemDataRole.UserRole) == state.selected
 
 
 def test_release_resolves_current_cells_after_replacement(window):
@@ -239,10 +319,13 @@ def test_refresh_selection_gestures_and_independent_inspection(window):
     QTest.mouseClick(window.canvas, Qt.MouseButton.LeftButton, pos=QPoint(3, 2))
     QTest.mouseClick(window.canvas, Qt.MouseButton.LeftButton,
                      Qt.KeyboardModifier.ShiftModifier, QPoint(6, 5))
+    cell_identity = ResultId(state.snapshot.detection_id(0).snapshot, 'cell', 0)
+    assert state.selected == cell_identity and state.grid() is result.grids[0]
     assert state.refresh_cells == ((0, 0), (0, 1), (1, 0), (1, 1))
     assert state.selected_cell == (1, 1) and state.cell_result is value
     assert window.refresh_selection_label.text() == '4 selected'
     QTest.mouseClick(window.canvas, Qt.MouseButton.LeftButton, pos=QPoint(3, 2))
+    assert state.selected == cell_identity and state.grid() is result.grids[0]
     assert state.refresh_cells == ((0, 1), (1, 0), (1, 1))
     action.trigger()
     QTest.mouseClick(window.canvas, Qt.MouseButton.LeftButton, pos=QPoint(9, 5))

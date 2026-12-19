@@ -38,6 +38,7 @@ from ..recognition.pipeline import Pipeline, Settings
 from ..recognition.provenance import stage_summary
 from ..recognition.reporting import completion_summary, grid_validation_messages
 from ..recognition.session import RecognitionSession
+from ..recognition.state import ResultId
 from ..history.recording import HistoryRecorder
 from ..history.recognition import RecognitionExecutionRecorder
 from ..history.solver import SolverExecutionRecorder
@@ -1383,8 +1384,9 @@ class MainWindow(QMainWindow):
         selecting = action.isEnabled() and action.isChecked()
         if hit is not None:
             identity, cell = hit
-            if identity != selection.geometry_id():
-                selection.select(identity)
+            cell_identity = ResultId(identity.snapshot, 'cell', identity.index)
+            if selection.selected != cell_identity:
+                selection.select(cell_identity)
                 self.result_tree_controller.sync_selection()
             if selecting:
                 selection.select_refresh_cell(*cell, extend=extend)

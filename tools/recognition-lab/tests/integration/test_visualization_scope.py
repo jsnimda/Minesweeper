@@ -68,6 +68,25 @@ def test_selection_mapping_and_scopes():
     assert stale_view.visible == {'detections', 'numeric', 'inspection'}
 
 
+def test_geometry_result_and_fitted_lattice_keep_cell_centers_enabled():
+    compact = SimpleNamespace(final_lattice=object(), candidate_geometry=None,
+                              accepted=False, status='incomplete', reasons=())
+    result = RecognitionResult(
+        [Detection('grid', .9, (0, 0, 10, 10))],
+        [GeometryResult(0, Crop((0, 0, 10, 10), False), compact)],
+    )
+    state = RecognitionSelection(); state.replace(result)
+    geometry = state.snapshot.geometry_id(0)
+    lattice = ResultId(geometry.snapshot, 'lattice', 0)
+
+    assert resolve_visualization(state.snapshot, geometry).visible == {
+        'boundaries', 'centers', 'inspection'
+    }
+    assert resolve_visualization(state.snapshot, lattice).visible == {
+        'boundaries', 'centers', 'inspection'
+    }
+
+
 def test_diagnostic_scopes_and_individual_observations():
     result, trials, boundary = example()
     state = RecognitionSelection(); state.replace(result)
