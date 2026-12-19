@@ -23,7 +23,7 @@ class HistoryViewer:
     def active(self): return self.record is not None
 
     def _keep_inspector(self, *args):
-        if self.active: self.window.select_inspector_page(self.window.history_inspector)
+        if self.active: self.window.select_inspector_page('history')
 
     def select(self, identity):
         w = self.window
@@ -45,7 +45,7 @@ class HistoryViewer:
                 self.mode.addItem(('Recaptured image' if ref.artifact_type == 'gameplay_recapture' else 'Input image') + ' · ' + ref.id)
             if not self._images: self.mode.addItem('Image unavailable')
         w.history_inspector.set_record(record)
-        w.select_inspector_page(w.history_inspector)
+        w.select_inspector_page('history')
         self.draw(); w.update_action_states()
 
     def update_solver(self):

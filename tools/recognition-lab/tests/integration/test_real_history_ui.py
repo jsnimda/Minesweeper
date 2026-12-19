@@ -1,4 +1,6 @@
 import numpy as np
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMessageBox
 from recognition_lab.execution import Lifecycle
 from tests.integration.test_capture_continuation import window
@@ -50,6 +52,11 @@ def test_solver_gameplay_images_and_restore(app, game):
     w.inspection_tabs.setCurrentWidget(w.layers_panel)
     assert panel.select_record(solver.id)
     assert w.inspection_tabs.currentWidget() is w.inspector_panel
+    tabs = w.inspector_pages
+    assert tabs.currentWidget() is w.history_inspector
+    assert not tabs.tabBar().isEnabled() and w.history_inspector.isEnabled()
+    QTest.keyClick(w.history_inspector.properties, Qt.Key.Key_Tab, Qt.KeyboardModifier.ControlModifier)
+    assert tabs.currentWidget() is w.history_inspector
     assert w.canvas.source_image is None
     assert 'unavailable' in w.content_label.text().lower()
     assert 'safe' in w.solver_dashboard.fields['counts'].text()
@@ -63,6 +70,7 @@ def test_solver_gameplay_images_and_restore(app, game):
     assert w.solver_controller.current_result is result and w.canvas.transform == transform
     assert w.inspector_pages.currentWidget() is inspector and w.diagnostics_panel.currentWidget() is timeline
     assert w.inspection_tabs.currentWidget() is w.layers_panel
+    assert tabs.tabBar().isEnabled()
 
 
 def test_clear_confirmation_and_record_again(app, window, tmp_path, monkeypatch):

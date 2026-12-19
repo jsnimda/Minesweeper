@@ -313,10 +313,12 @@ class MainWindow(QMainWindow):
         self.inspection_tabs.addTab(self.layers_panel, 'Layers')
         self.inspection_tabs.addTab(self.solver_panel, 'Solver')
         self.inspection_dock = self.make_dock('Inspection', self.inspection_tabs, Qt.DockWidgetArea.RightDockWidgetArea)
-        self.performance_panel.bind_navigation(self.explorer_tabs, self.inspector_pages, self.select_inspector_page)
+        self.performance_panel.bind_navigation(
+            self.explorer_tabs, self.inspector_pages, self._inspector_widgets['properties'],
+            lambda: self.select_inspector_page('performance'))
 
-    def select_inspector_page(self, page):
-        self.inspector_pages.setCurrentWidget(page)
+    def select_inspector_page(self, mode):
+        self.inspector_pages.setCurrentWidget(self._inspector_widgets[mode])
         self.inspection_tabs.setCurrentWidget(self.inspector_panel)
 
     def _show_inspection_panel(self, panel):
@@ -329,21 +331,20 @@ class MainWindow(QMainWindow):
         panel = QWidget()
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(4, 4, 4, 4)
-        self.inspector_selector = WheelSafeComboBox()
-        self.inspector_pages = QStackedWidget()
-        layout.addWidget(self.inspector_selector)
+        self.inspector_pages = QTabWidget()
+        self.inspector_pages.setUsesScrollButtons(True)
         layout.addWidget(self.inspector_pages, 1)
-        self.inspector_selector.currentIndexChanged.connect(self.inspector_pages.setCurrentIndex)
-        self.inspector_pages.currentChanged.connect(self.inspector_selector.setCurrentIndex)
 
-        def add_page(widget, label):
-            self.inspector_pages.addWidget(widget)
-            self.inspector_selector.addItem(label)
-
-        self.inspector_controller = InspectorController(add_page, self.session, self.pipeline, self.solver_controller)
-        add_page(self.performance_panel.inspector, 'Performance')
+        self._inspector_widgets = {}
+        self.inspector_controller = InspectorController(
+            self._inspector_widgets.__setitem__, self.session, self.pipeline, self.solver_controller)
         self.history_inspector = HistoryInspector(self.history_recorder.repository)
-        add_page(self.history_inspector, 'History')
+        self._inspector_widgets.update(performance=self.performance_panel.inspector, history=self.history_inspector)
+        for mode, label in (
+            ('properties', 'Properties'), ('numeric_ctc', 'Numeric CTC'), ('cell', 'Cell'),
+            ('performance', 'Performance'), ('history', 'History'), ('image', 'Image'),
+        ):
+            self.inspector_pages.addTab(self._inspector_widgets[mode], label)
         return panel
 
     def _build_layers_panel(self):
@@ -958,7 +959,11 @@ class MainWindow(QMainWindow):
                 widget.setEnabled(True)
         self.file_list.setEnabled(not historical and not capturing)
         self.result_tree.setEnabled(not historical)
-        self.inspector_selector.setEnabled(not historical)
+        tab_bar = self.inspector_pages.tabBar()
+        tab_bar.setEnabled(not historical)
+        # QTabWidget handles Ctrl+Tab even when the tab bar is disabled.
+        for index in range(tab_bar.count()):
+            tab_bar.setTabEnabled(index, not historical or self.inspector_pages.widget(index) is self.history_inspector)
         self.solver_dashboard.settings_panel.setEnabled(not historical)
         self.solver_dashboard.settings_toggle.setEnabled(not historical)
         if historical:
@@ -1551,7 +1556,7 @@ class MainWindow(QMainWindow):
             if selecting:
                 selection.select_refresh_cell(*cell, extend=extend)
             selection.select_cell(*cell)
-            self.select_inspector_page(self.inspector_controller.cell_inspector)
+            self.select_inspector_page('cell')
             self.refresh_selection()
             return
         if selecting:

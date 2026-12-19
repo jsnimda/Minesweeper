@@ -76,7 +76,6 @@ def test_explorer_tabs_and_inspector_do_not_change_recognition_selection(app, is
         window.explorer_tabs.setCurrentWidget(panel.explorer)
         assert window.inspection_tabs.currentWidget() is window.inspector_panel
         assert window.inspector_pages.currentWidget() is panel.inspector
-        assert window.inspector_selector.currentText() == 'Performance'
         item = find(panel.tree, 'Grid 2 — cells')
         assert item is not None
         panel.tree.setCurrentItem(item)
@@ -86,7 +85,6 @@ def test_explorer_tabs_and_inspector_do_not_change_recognition_selection(app, is
         assert panel.tree.currentItem() is item
         window.explorer_tabs.setCurrentIndex(0)
         assert window.inspector_pages.currentWidget() is recognition_inspector
-        assert window.inspector_selector.currentText() == 'Cell Inspector'
         assert state.selected == selected and state.selected_cell == cell
         window.set_frame(Frame(np.array(Image.new('RGB', (20, 20))), None, 'new'))
         assert panel.tree.topLevelItemCount() == 0 and panel.selected_key is None

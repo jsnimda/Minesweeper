@@ -88,15 +88,15 @@ class PerformancePanel:
         self._timeline = None
         self._context = ()  # Retain identity owners while their keys are displayed.
         self._inspector_pages = None
-        self._previous_inspector = None
         self.tree.currentItemChanged.connect(self._current_changed)
         self.tree.itemClicked.connect(self._item_clicked)
         self.tree.hide()
 
-    def bind_navigation(self, explorer_tabs, inspector_pages, select_inspector_page):
+    def bind_navigation(self, explorer_tabs, inspector_pages, properties_page, show_inspector):
         self._explorer_tabs = explorer_tabs
         self._inspector_pages = inspector_pages
-        self._select_inspector_page = select_inspector_page
+        self._previous_inspector = properties_page
+        self._show_inspector = show_inspector
         explorer_tabs.currentChanged.connect(self._explorer_changed)
 
     def bind_timeline(self, timeline):
@@ -118,7 +118,7 @@ class PerformancePanel:
         self.tree.setCurrentItem(item)
         if self._inspector_pages is not None:
             self._explorer_tabs.setCurrentWidget(self.explorer)
-            self._select_inspector_page(self.inspector)
+            self._show_inspector()
         self.tree.scrollToItem(item)
         if already_selected:
             self._display_selection(item, reveal=True)
@@ -128,13 +128,9 @@ class PerformancePanel:
             current = self._inspector_pages.currentWidget()
             if current is not self.inspector:
                 self._previous_inspector = current
-            self._select_inspector_page(self.inspector)
+            self._show_inspector()
         elif self._inspector_pages.currentWidget() is self.inspector:
-            previous = self._previous_inspector
-            if previous is not None and self._inspector_pages.indexOf(previous) >= 0:
-                self._inspector_pages.setCurrentWidget(previous)
-            else:
-                self._inspector_pages.setCurrentIndex(0)
+            self._inspector_pages.setCurrentWidget(self._previous_inspector)
 
     def _item_clicked(self, item, column):
         if self._timeline is not None:
@@ -142,7 +138,7 @@ class PerformancePanel:
             if node is not None and node.trace_id is not None:
                 self._timeline.select_span(node.trace_id, node.span_id, reveal=True)
         if self._inspector_pages is not None:
-            self._select_inspector_page(self.inspector)
+            self._show_inspector()
 
     def _column_menu(self, position):
         menu = QMenu(self.tree)
@@ -165,7 +161,7 @@ class PerformancePanel:
     def _current_changed(self, current, previous):
         self._display_selection(current)
         if current is not None and self._inspector_pages is not None and self._explorer_tabs.currentWidget() is self.explorer:
-            self._select_inspector_page(self.inspector)
+            self._show_inspector()
 
     def _display_selection(self, current, *, reveal=False):
         node, parent = self._nodes.get(self._key(current), (None, None))

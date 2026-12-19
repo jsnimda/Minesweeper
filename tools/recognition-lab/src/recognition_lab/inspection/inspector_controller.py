@@ -69,13 +69,13 @@ class InspectorController:
         inspect_layout.addWidget(self.numeric_previews)
         inspect_layout.addWidget(self.inspect, 1)
         inspect_layout.addWidget(self.copy_report_button)
-        add_page(inspect_panel, 'Inspect')
+        add_page('properties', inspect_panel)
         self.numeric_diagnostics = NumericDiagnostics()
-        add_page(self.numeric_diagnostics, 'Numeric CTC')
+        add_page('numeric_ctc', self.numeric_diagnostics)
         self.cell_inspector = CellInspector()
-        add_page(self.cell_inspector, 'Cell Inspector')
+        add_page('cell', self.cell_inspector)
         self.image_inspector = ImageInspector(session)
-        add_page(self.image_inspector, 'Image Inspector')
+        add_page('image', self.image_inspector)
 
     def refresh(self):
         self.image_inspector.refresh()

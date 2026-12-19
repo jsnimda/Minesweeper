@@ -128,12 +128,10 @@ def test_timeline_in_dock_selects_performance_without_touching_recognition(app, 
         click_span(timeline.canvas, 2)
         assert window.explorer_tabs.currentWidget() is window.performance_panel.explorer
         assert window.inspector_pages.currentWidget() is window.performance_panel.inspector
-        assert window.inspector_selector.currentText() == 'Performance'
         assert timeline.selected_identity == ('run', 2)
         assert (state.selected, state.selected_cell) == (selected, cell)
         window.explorer_tabs.setCurrentIndex(0)
         assert window.inspector_pages.currentWidget() is previous
-        assert window.inspector_selector.currentText() == 'Cell Inspector'
         assert (state.selected, state.selected_cell) == (selected, cell)
         window.set_frame(Frame(np.array(Image.new('RGB', (20, 20))), None, 'new'))
         assert timeline.active_trace_id is None and timeline.selected_identity is None

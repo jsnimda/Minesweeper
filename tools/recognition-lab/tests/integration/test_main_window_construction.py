@@ -1,8 +1,10 @@
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QDockWidget, QToolButton
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QDockWidget, QTabWidget, QToolButton
 
 from recognition_lab.app.main_window import MainWindow
+from tests.integration.test_capture_continuation import initialized, window
 
 
 pytestmark = pytest.mark.usefixtures('isolate_window_project_root')
@@ -18,8 +20,8 @@ def test_initial_window_structure_and_shared_actions(monkeypatch):
         assert window.workspace.count() == 2
         assert window.workspace.currentWidget() is not window.viewer_container
         assert window.canvas.parent() is window.viewer_container
-        assert [window.inspector_selector.itemText(i) for i in range(window.inspector_selector.count())] == [
-            'Inspect', 'Numeric CTC', 'Cell Inspector', 'Image Inspector', 'Performance', 'History']
+        assert [window.inspection_tabs.tabText(i) for i in range(window.inspection_tabs.count())] == [
+            'Inspector', 'Layers', 'Solver']
         for dock, name, area in (
             (window.explorer_dock, 'explorerDock', Qt.DockWidgetArea.LeftDockWidgetArea),
             (window.inspection_dock, 'inspectionDock', Qt.DockWidgetArea.RightDockWidgetArea),
@@ -89,23 +91,46 @@ def test_monitor_selection_and_offscreen_capture(app, widget_parent):
         window.close()
 
 
-def test_inspector_dropdown_and_pages_stay_synchronized(app):
-    window = MainWindow()
-    try:
-        selector, pages = window.inspector_selector, window.inspector_pages
-        assert selector.count() == pages.count() == 6
-        assert selector.currentIndex() == pages.currentIndex() == 0
-        for index in range(selector.count()):
-            selector.setCurrentIndex(index)
-            assert pages.currentIndex() == index
-            assert pages.currentWidget() is pages.widget(index)
-        for index in reversed(range(pages.count())):
-            pages.setCurrentWidget(pages.widget(index))
-            assert selector.currentIndex() == index
-            assert selector.currentText() == selector.itemText(index)
-    finally:
-        window.close()
-        app.processEvents()
+def test_inspector_tabs_reuse_pages_and_support_manual_and_programmatic_navigation(app, window):
+    initialized(window)
+    state = window.session.selection
+    selected = state.selected, state.selected_cell, state.refresh_cells
+    window.show()
+    window.resizeDocks([window.inspection_dock], [650], Qt.Orientation.Horizontal)
+    app.processEvents()
+    tabs = window.inspector_pages
+    inspector = window.inspector_controller
+    pages = (
+        ('properties', 'Properties', inspector.inspect.parentWidget()),
+        ('numeric_ctc', 'Numeric CTC', inspector.numeric_diagnostics),
+        ('cell', 'Cell', inspector.cell_inspector),
+        ('performance', 'Performance', window.performance_panel.inspector),
+        ('history', 'History', window.history_inspector),
+        ('image', 'Image', inspector.image_inspector),
+    )
+    assert isinstance(tabs, QTabWidget)
+    assert tabs.count() == len(pages)
+    assert tabs.currentWidget() is pages[0][2]
+    bar = tabs.tabBar()
+    for index, (_, label, page) in enumerate(pages):
+        assert tabs.tabText(index) == label and tabs.isTabVisible(index)
+        QTest.mouseClick(bar, Qt.MouseButton.LeftButton, pos=bar.tabRect(index).center())
+        assert tabs.currentWidget() is page and page.isVisible()
+        assert (state.selected, state.selected_cell, state.refresh_cells) == selected
+
+    # Programmatic navigation still targets the same widget after tab reordering.
+    bar.moveTab(0, tabs.count() - 1)
+    for mode, _, page in reversed(pages):
+        window.actions['show_layers'].trigger()
+        assert window.inspection_tabs.currentWidget() is window.layers_panel
+        window.select_inspector_page(mode)
+        assert window.inspection_tabs.currentWidget() is window.inspector_panel
+        assert tabs.currentWidget() is page
+        window.actions['show_solver'].trigger()
+        assert window.inspection_tabs.currentWidget() is window.solver_panel
+        window.actions['show_inspector'].trigger()
+        assert tabs.currentWidget() is page
+        assert (state.selected, state.selected_cell, state.refresh_cells) == selected
 
 
 def test_dock_page_content_margins_are_compact_and_non_cumulative(app):

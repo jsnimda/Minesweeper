@@ -17,7 +17,6 @@ def test_file_inspector_copy_and_independence(window, tmp_path):
     assert frame.metadata == FrameMetadata('image file', file_path=str(path))
     inspector = window.inspector_controller.image_inspector
     window.inspector_pages.setCurrentWidget(inspector)
-    assert window.inspector_selector.currentText() == 'Image Inspector'
     assert inspector.tree.topLevelItemCount() == 4
     inspector.copy_report_button.click()
     assert str(path) in QApplication.clipboard().text()
