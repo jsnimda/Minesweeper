@@ -604,9 +604,7 @@ def annotation_point(window, identity, cell=None):
     return (left + right) / 2, (top + bottom) / 2
 
 
-def test_annotation_preference_previews_positions_and_restores_hits(app, window, monkeypatch):
-    from recognition_lab.app.preferences import PreferencesDialog
-
+def test_annotation_positions_and_hits_use_fixed_adaptive_placement(app, window):
     window.set_frame(Frame(np.zeros((200, 200, 3), np.uint8), None, 'test'))
     result = RecognitionResult([
         Detection('grid', .9, (20, 60, 50, 80)),
@@ -627,28 +625,6 @@ def test_annotation_preference_previews_positions_and_restores_hits(app, window,
     displaced = annotation_point(window, second)
     assert hit(displaced).identity == second
 
-    def interact(dialog):
-        assert dialog.annotation_overlap_mode.currentData() == 'source_relative'
-        dialog.annotation_overlap_mode.setCurrentIndex(dialog.annotation_overlap_mode.findData('none'))
-        assert hit(displaced) is None
-        preferred = annotation_point(window, second)
-        assert preferred[1] < displaced[1]
-        assert preferred[1] == annotation_point(window, snapshot.detection_id(0))[1]
-        assert hit(preferred).identity == second
-        assert hit(displaced) is None
-        dialog.restore_defaults()
-        assert annotation_point(window, second) == displaced
-        assert hit(displaced).identity == second
-        dialog.annotation_overlap_mode.setCurrentIndex(dialog.annotation_overlap_mode.findData('none'))
-        assert annotation_point(window, second) == preferred
-        assert window.app_settings.value('preferences/annotation_overlap_mode') is None
-        dialog.reject()
-        return dialog.result()
-
-    monkeypatch.setattr(PreferencesDialog, 'exec', interact)
-    window.preferences_controller.edit_preferences()
-    assert hit(displaced) is None
-    assert annotation_point(window, second) == displaced
     assert hit(displaced).identity == second
     assert window.canvas.transform == transform
     assert window.session.selection.snapshot is snapshot

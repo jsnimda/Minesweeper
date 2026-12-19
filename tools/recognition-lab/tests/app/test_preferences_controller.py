@@ -46,7 +46,9 @@ def test_accepted_preferences_and_restore_defaults(monkeypatch, toolbar, style):
             dialog.toolbar.setCurrentIndex(dialog.toolbar.findData(toolbar))
             dialog.tooltips.setChecked(False)
             assert dialog.auto_run_recognition.isChecked()
-            assert dialog.auto_run_recognition.parentWidget().title() == 'Automatic recognition'
+            assert dialog.categories.item(0).text() == 'General'
+            assert dialog.auto_run_recognition.parentWidget() is dialog.pages.widget(0).widget()
+            assert dialog.warm_up_models.parentWidget() is dialog.pages.widget(0).widget()
             dialog.auto_run_recognition.setChecked(False)
             dialog.auto_load_models.setChecked(True)
             dialog.warm_up_models.setChecked(False)
