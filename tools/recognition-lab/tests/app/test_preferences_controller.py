@@ -60,7 +60,7 @@ def test_accepted_preferences_and_restore_defaults(monkeypatch, toolbar, style):
         assert controller.auto_load_models()
         window.show()
         app.processEvents()
-        assert not calls and not window._startup_load_enabled
+        assert calls == ['load'] and window._startup_load_enabled
         for key, value in controller.values.items():
             assert window.app_settings.value('preferences/' + key, type=type(value)) == value
 

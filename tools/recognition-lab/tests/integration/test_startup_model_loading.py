@@ -36,8 +36,8 @@ def close(window):
 def test_preference_defaults_accept_cancel_and_restore(project, monkeypatch):
     window = ui.MainWindow()
     try:
-        assert DEFAULTS['auto_load_models'] is False
-        assert window.preferences_controller.values['auto_load_models'] is False
+        assert DEFAULTS['auto_load_models'] is True
+        assert window.preferences_controller.values['auto_load_models'] is True
         calls = []
         monkeypatch.setattr(window.lifecycle_controller, 'load_all_models', lambda: calls.append(True))
         def accept(dialog):
@@ -60,7 +60,9 @@ def test_preference_defaults_accept_cancel_and_restore(project, monkeypatch):
         assert window.app_settings.value('preferences/auto_load_models', type=bool) is True
         dialog = PreferencesDialog(window.preferences_controller.values)
         assert dialog.auto_load_models.isChecked()
+        dialog.auto_load_models.setChecked(False)
         dialog.restore_defaults()
+        assert dialog.auto_load_models.isChecked()
         assert dialog.values() == DEFAULTS
         assert dialog.result() == QDialog.DialogCode.Rejected
         restored = ui.MainWindow()
@@ -73,6 +75,7 @@ def test_preference_defaults_accept_cancel_and_restore(project, monkeypatch):
 
 
 def test_disabled_never_schedules_even_if_preference_changes(project, monkeypatch):
+    set_settings(project, {'preferences/auto_load_models': False})
     window = ui.MainWindow()
     calls = []
     monkeypatch.setattr(window.lifecycle_controller, 'load_all_models', lambda: calls.append(True))
@@ -86,7 +89,6 @@ def test_disabled_never_schedules_even_if_preference_changes(project, monkeypatc
 
 
 def test_enabled_is_deferred_until_show_and_runs_once(project, monkeypatch):
-    set_settings(project, {'preferences/auto_load_models': True})
     window = ui.MainWindow()
     calls = []
     monkeypatch.setattr(window.lifecycle_controller, 'load_all_models', lambda: calls.append(window.isVisible()))

@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
 
 
 DEFAULTS = {'widget_style': 'system', 'color_scheme': 'system', 'toolbar': 'both',
-            'restore_workspace': True, 'tooltips': True, 'auto_load_models': False, 'warm_up_models': True}
+            'restore_workspace': True, 'tooltips': True, 'auto_load_models': True, 'warm_up_models': True}
 DEFAULTS.update({f'sampling_{field.name}': getattr(SamplingConfig(), field.name)
                  for field in fields(SamplingConfig)})
 WIDGET_STYLES = (('System', 'system'), ('Fusion', 'fusion'))
