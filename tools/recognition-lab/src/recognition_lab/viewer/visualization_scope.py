@@ -151,6 +151,11 @@ class VisualizationState:
         for key, widget in self.widgets.items():
             widget.setEnabled(self.availability[key])
 
+    def clear_temporary_overrides(self):
+        """Discard Follow selection layer overrides and resolve current defaults again."""
+        self.overrides.clear()
+        self._resolved = None
+
     def effective(self, key):
         return self.availability.get(key, False) and self.widgets[key].isChecked()
 

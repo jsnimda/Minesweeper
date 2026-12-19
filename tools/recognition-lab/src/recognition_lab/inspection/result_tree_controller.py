@@ -12,6 +12,10 @@ def _identity(item):
     return item.data(0, Qt.ItemDataRole.UserRole) if item is not None else None
 
 
+def _expansion_key(identity):
+    return None if identity is None else (identity.kind, identity.index, identity.subindex)
+
+
 def _expand_parents(item):
     parent = item.parent()
     while parent is not None:
@@ -83,7 +87,7 @@ class ResultTreeController:
         iterator = QTreeWidgetItemIterator(self.tree)
         while iterator.value() is not None:
             item = iterator.value()
-            expanded[_identity(item)] = item.isExpanded()
+            expanded[_expansion_key(_identity(item))] = item.isExpanded()
             iterator += 1
 
         def add_item(parent, data):
@@ -100,7 +104,8 @@ class ResultTreeController:
                 selected_item = item
             for child in data.children:
                 add_item(item, child)
-            item.setExpanded(expanded.get(data.identity, data.identity.kind in ('game', 'unassociated')))
+            item.setExpanded(expanded.get(_expansion_key(data.identity),
+                                          data.identity.kind in ('game', 'unassociated')))
 
         with QSignalBlocker(self.tree):
             self.tree.clear()

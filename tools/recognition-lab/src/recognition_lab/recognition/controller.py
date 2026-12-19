@@ -53,7 +53,8 @@ class RecognitionController:
                  before_replace: Callable[[], None], snapshot_changed: Callable[[], None],
                  derived_changed: Callable[[], None], status_changed: Callable[[], None],
                  show_prediction: Callable[[], None], record_result: Callable | None = None,
-                 capture_reused: Callable | None = None):
+                 capture_reused: Callable | None = None,
+                 clear_result_selection: Callable[[], None] | None = None):
         self.session = session
         self.pipeline = pipeline
         self.operations = operations
@@ -65,6 +66,7 @@ class RecognitionController:
         self.show_prediction = show_prediction
         self.record_result = record_result or (lambda *args: None)
         self.capture_reused = capture_reused or (lambda *args: None)
+        self.clear_result_selection = clear_result_selection or (lambda: None)
         self.before_replace = before_replace
         self.snapshot_changed = snapshot_changed
         self.status_changed = status_changed
@@ -473,7 +475,11 @@ class RecognitionController:
         if not self._can_publish_complete(outcome, image, model_ids, numeric_id):
             return
         cell = outcome.cell
-        self.accept_result(outcome.result, selected_grid=cell.grid if cell is not None else None)
+        failures = run_failures(outcome, include_cells=True)
+        reset_to_overview = (outcome.cell_status == 'completed' and not failures
+                             and outcome.geometry_error is None and not outcome.numeric_errors)
+        self.accept_result(outcome.result, selected_grid=cell.grid if cell is not None else None,
+                           clear_selection=reset_to_overview)
         selection = self.session.selection
         selection.numeric_results.update(outcome.numeric_results)
         selection.numeric_status = outcome.numeric_status
@@ -484,7 +490,6 @@ class RecognitionController:
             self.log_event('error', 'geometry recognition', outcome.geometry_error_details or outcome.geometry_error,
                            self.operations.current_job)
         self.record_result(getattr(self.operations, 'current_job', None), 'all', outcome)
-        failures = run_failures(outcome, include_cells=True)
         cells = outcome.cell_results
         for value in cells.values():
             selection.publish_cell_result(selection.snapshot.id_for_grid(value.grid), value)
@@ -506,16 +511,25 @@ class RecognitionController:
         if not cells and not outcome.cell_errors:
             self.log_event('error' if outcome.cell_status == 'failed' else 'info', 'cell recognition',
                            outcome.error_details or selection.cell_notice, self.operations.current_job)
+        # A fully successful Run All returns to the overview. Partial or skipped
+        # recognition keeps its existing inspection behavior.
+        if reset_to_overview:
+            selection.select(None)
+            self.clear_result_selection()
         self.derived_changed()
         if failures and cells:
             selection.cell_notice = notice
             self.status_changed()
 
-    def accept_result(self, result: RecognitionResult, *, geometry_update=False, selected_grid=None):
+    def accept_result(self, result: RecognitionResult, *, geometry_update=False, selected_grid=None,
+                      clear_selection=False):
         self.before_replace()
         selection = self.session.selection
         selection.replace(result, geometry_update=geometry_update, fallback_to_first_grid=True)
-        if selected_grid is not None:
+        if clear_selection:
+            selection.select(None)
+            self.clear_result_selection()
+        elif selected_grid is not None:
             identity = selection.snapshot.id_for_grid(selected_grid)
             if identity is not None:
                 selection.select(identity)

@@ -130,6 +130,7 @@ class MainWindow(QMainWindow):
             show_prediction=lambda: self.content_mode.setCurrentText(OVERVIEW_MODE),
             before_replace=lambda: self.canvas.cancel_pointer(),
             snapshot_changed=self.refresh_snapshot, status_changed=self.show_diagnostics,
+            clear_result_selection=self.clear_run_all_result_selection,
             record_result=self.recognition_history.record_result,
             capture_reused=self.recognition_history.capture_reused)
 
@@ -1081,6 +1082,10 @@ class MainWindow(QMainWindow):
         self.refresh_derived_results()
         self.update_empty_states()
         self.update_action_states()
+
+    def clear_run_all_result_selection(self):
+        self.result_tree_controller.sync_selection()
+        self.visualization_state.clear_temporary_overrides()
 
     def choose_path(self, field):
         resolved = checkpoint_path(field.text(), PROJECT_ROOT)

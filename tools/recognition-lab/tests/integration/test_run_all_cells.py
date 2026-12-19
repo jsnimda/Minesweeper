@@ -123,7 +123,7 @@ def previous_recognition(controller):
     publish(state, recognition(controller.session.frame.image, previous, previous.grids[0], prediction))
 
 
-def test_publish_selected_recognized_grid_and_exact_result_identity():
+def test_successful_run_all_clears_inspection_selection_and_retains_cell_result():
     pipeline, _, _, result = setup_pipeline([False, True])
     image = np.zeros((20, 32, 3), dtype=np.uint8); outcome = pipeline.run_all(image, Settings(), pipeline.model_ids())
     controller, _, refresh = publication_controller(image, pipeline)
@@ -131,10 +131,9 @@ def test_publish_selected_recognized_grid_and_exact_result_identity():
     assert controller.session.selection.select_cell(0, 0)
     controller.publish_complete(outcome, image, pipeline.model_ids())
     state = controller.session.selection
-    assert state.snapshot.result is result and state.grid() is result.grids[1]
-    assert state.cell_result is outcome.cell and state.cell_result.source_result is state.snapshot.result
-    assert state.cell_result.grid is state.grid() and state.selected_cell is None
-    assert '3 valid, 1 invalid' in state.cell_status and 'device: cpu' in state.cell_status
+    assert state.snapshot.result is result and state.selected is None and state.grid() is None
+    assert state.cell_result_for(state.snapshot.geometry_id(1)) is outcome.cell
+    assert 'No grid selected' in state.cell_status
     assert refresh == ['diagnostics', 'redraw']
 
 
@@ -152,7 +151,7 @@ def test_protonet_run_all_publishes_full_board():
     assert result.run_performance.cell.status == 'completed'
     controller, _, _ = publication_controller(image, pipeline)
     controller.publish_complete(outcome, image, pipeline.model_ids())
-    assert controller.session.selection.cell_result is outcome.cell
+    assert controller.session.selection.selected is None
     assert not controller.session.can_continue_frame()
 
 
@@ -170,7 +169,7 @@ def test_film_context_bypass_applies_to_run_all():
     assert outcome.cell.film_surface_context_enabled is False and outcome.cell.incremental_session is None
     controller, _, _ = publication_controller(image, pipeline)
     controller.publish_complete(outcome, image, pipeline.model_ids())
-    assert controller.session.selection.cell_result is outcome.cell
+    assert controller.session.selection.selected is None
 
 
 def test_accept_result_selects_exact_geometry_node():
@@ -287,7 +286,7 @@ def test_run_all_then_standalone_keeps_both_grids_and_original_job_timing():
     controller.publish_complete(outcome, image, pipeline.model_ids())
     state = controller.session.selection
     a, b = state.snapshot.geometry_id(0), state.snapshot.geometry_id(1)
-    assert state.selected == a and state.cell_results() == ((a, outcome.cell), (b, outcome.cell_results[1]))
+    assert state.selected is None and state.cell_results() == ((a, outcome.cell), (b, outcome.cell_results[1]))
     assert [call[0] for call in calls] == ['detect', 'geometry', 'cells', 'cells']
     controller.operations = SimpleNamespace(active=False, start_worker=lambda fn, done, **kw: done(fn()))
     state.select(b)

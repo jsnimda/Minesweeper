@@ -7,11 +7,13 @@ import skia
 from PIL import Image
 from PySide6.QtCore import QPoint, QThread, Qt
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QTreeWidgetItemIterator
 
 from recognition_lab.app.main_window import MainWindow
 from recognition_lab.capture.frame import Frame
 from recognition_lab.models.preparation import preparation_key, preparation_request_key
 from recognition_lab.recognition.state import ResultId
+from recognition_lab.recognition.results import CompleteRecognition, Detection, RecognitionResult
 from recognition_lab.viewer.viewport import ViewportTransform
 from tests.support.cells import board, grids_result, publish, recognition
 from tests.support.operations import deliver
@@ -51,6 +53,117 @@ def render(window):
     canvas.clear(0xffffffff)
     window.canvas.visualization(canvas, 1, 1)
     return surface.makeImageSnapshot().toarray(colorType=skia.ColorType.kRGBA_8888_ColorType)
+
+
+def find_result_item(tree, identity):
+    iterator = QTreeWidgetItemIterator(tree)
+    while iterator.value() is not None:
+        item = iterator.value()
+        if item.data(0, Qt.ItemDataRole.UserRole) == identity:
+            return item
+        iterator += 1
+    raise AssertionError(identity)
+
+
+def result_tree_expansion(tree):
+    iterator = QTreeWidgetItemIterator(tree)
+    expanded = {}
+    while iterator.value() is not None:
+        item = iterator.value()
+        identity = item.data(0, Qt.ItemDataRole.UserRole)
+        expanded[(identity.kind, identity.index, identity.subindex)] = item.isExpanded()
+        iterator += 1
+    return expanded
+
+
+@pytest.mark.parametrize('previous_selection', [False, True])
+@pytest.mark.parametrize('mode', ['Follow selection', 'Manual'])
+def test_successful_run_all_returns_multiple_games_to_overview(window, previous_selection, mode):
+    first, second = board(), board(offset=12)
+    base = grids_result(first, second)
+    detections = [*base.detections,
+                  Detection('game_region', .9, (0, 0, 11, 20)),
+                  Detection('game_region', .9, (12, 0, 31, 20))]
+    result = RecognitionResult(detections, base.grids,
+                               detection_provenance=base.detection_provenance,
+                               geometry_provenance=base.geometry_provenance)
+    window.recognition_controller.accept_result(result)
+    state, tree = window.session.selection, window.result_tree
+    cell_results = {
+        grid.detection_index: recognition(window.session.frame.image, result, grid, prediction)
+        for grid, prediction in zip(result.grids, (first, second))
+    }
+    outcome = CompleteRecognition(result, 'completed', cell_results=cell_results)
+    window.recognition_controller._can_publish_complete = lambda *args: True
+
+    if previous_selection:
+        previous = state.snapshot.geometry_id(1)
+        tree.setCurrentItem(find_result_item(tree, previous))
+    else:
+        state.select(None)
+        window.result_tree_controller.sync_selection()
+
+    window.content_mode.setCurrentText('Source image')
+    window.visualization_mode.setCurrentText(mode)
+    if mode == 'Follow selection':
+        override_key = 'centers'
+        window.layer_widgets[override_key].setChecked(not window.layer_widgets[override_key].isChecked())
+        assert window.visualization_state.overrides == {override_key: window.layer_widgets[override_key].isChecked()}
+    else:
+        window.layer_widgets['boundaries'].setChecked(False)
+        window.layer_widgets['centers'].setChecked(True)
+        window.cell_visible.setChecked(False)
+    window.visualization_state.follow_inspection = False
+    window.app_settings.setValue('layers/follow/inspection', False)
+
+    expanded_before = result_tree_expansion(tree)
+    transform_before = window.canvas.transform
+    window.recognition_controller.publish_complete(outcome, window.session.frame.image,
+                                                   window.pipeline.model_ids(), window.pipeline.numeric_id)
+
+    assert state.selected is None and tree.currentItem() is None
+    assert window.visualization_state.scope.detections is None
+    assert window.visualization_state.scope.grids is None
+    assert tree.currentItem() is None
+    if mode == 'Follow selection':
+        assert window.visualization_state.overrides == {}
+        assert window.layer_widgets['detections'].isChecked()
+        assert window.layer_widgets['numeric'].isChecked()
+        assert not window.layer_widgets['inspection'].isChecked()
+    else:
+        assert window.layers()['boundaries'] is False
+        assert window.layers()['centers'] is True
+        assert window.cell_visible.isChecked() is False
+    assert window.visualization_state.follow_inspection is False
+    published_cells = {identity.index: value for identity, value in state.cell_results()}
+    assert len(published_cells) == 2
+    assert all(published_cells[index] is value for index, value in enumerate(cell_results.values()))
+    assert window.canvas.transform == transform_before
+    expanded_after = result_tree_expansion(tree)
+    assert {key: expanded_after[key] for key in expanded_before} == expanded_before
+
+    window.refresh_derived_results()
+    window.refresh_snapshot()
+    assert state.selected is None and tree.currentItem() is None
+    assert window.visualization_state.scope.detections is None
+    assert window.visualization_state.scope.grids is None
+
+
+@pytest.mark.parametrize('status', ['failed', 'no_model', 'no_geometry'])
+def test_partial_or_skipped_run_all_retains_existing_selection(window, status):
+    first, second = board(), board(offset=12)
+    result = grids_result(first, second)
+    window.recognition_controller.accept_result(result)
+    state, tree = window.session.selection, window.result_tree
+    prior = state.snapshot.geometry_id(1)
+    tree.setCurrentItem(find_result_item(tree, prior))
+    outcome = CompleteRecognition(result, status, error='failed' if status == 'failed' else None)
+    window.recognition_controller._can_publish_complete = lambda *args: True
+    window.recognition_controller.publish_complete(outcome, window.session.frame.image,
+                                                   window.pipeline.model_ids(), window.pipeline.numeric_id)
+    fallback = state.snapshot.detection_id(0)
+    assert state.selected == fallback
+    assert window.result_tree_controller.current_identity() == fallback
 
 
 def test_pending_policy_keeps_geometry_models_and_both_cell_results(window):
