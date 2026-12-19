@@ -14,6 +14,7 @@ from recognition_lab.capture.frame import Frame
 from recognition_lab.models.preparation import preparation_key, preparation_request_key
 from recognition_lab.recognition.state import ResultId
 from recognition_lab.recognition.results import CompleteRecognition, Detection, RecognitionResult
+from recognition_lab.recognition.provenance import DetectionProvenance
 from recognition_lab.viewer.viewport import ViewportTransform
 from tests.support.cells import board, grids_result, publish, recognition
 from tests.support.operations import deliver
@@ -690,8 +691,10 @@ def test_source_labels_select_displaced_detections_and_numeric_results(window):
     publish(state, recognition(window.session.frame.image, result, result.grids[0], prediction))
     crop = Image.new('RGB', (8, 4))
     window.pipeline.numeric, window.pipeline.numeric_id = object(), 42
+    result.detection_provenance = DetectionProvenance('auto', 'cpu', None, window.pipeline.yolo_id, 640, .25)
     state.numeric_results[1] = replace(result_for(crop, result, 1, '123', crop),
-                                       source_image=window.session.frame.image)
+                                       source_image=window.session.frame.image,
+                                       source_result=result, model_id=window.pipeline.numeric_id)
     window.layer_widgets['detections'].setChecked(True)
     window.layer_widgets['numeric'].setChecked(True)
     window.layer_widgets['boundaries'].setChecked(False)
@@ -720,7 +723,8 @@ def test_source_labels_select_displaced_detections_and_numeric_results(window):
     assert state.selected == timer
     numeric = ResultId(timer.snapshot, 'numeric', 1)
     x, y = annotation_point(window, numeric)
-    assert y > result.detections[1].box[3]
+    numeric_hit = next(hit for hit in window.canvas._painted_annotations if hit.identity == numeric)
+    assert numeric_hit.bounds[1] <= result.detections[1].box[1] <= numeric_hit.bounds[3]
     click(window, x, y)
     assert state.selected == numeric
     assert window.result_tree_controller.current_identity() == numeric
@@ -741,6 +745,78 @@ def test_source_labels_select_displaced_detections_and_numeric_results(window):
     assert window.canvas.annotation_at(state.snapshot, window.canvas.transform.to_viewport(x, y)) is None
     click(window, x, y)
     assert state.selected is None
+
+
+def test_numeric_anchor_switch_preserves_attachment_zoom_and_hit_testing(app, window):
+    from dataclasses import replace
+    from tests.integration.test_numeric_inspection import result_for
+
+    image = np.zeros((160, 200, 3), np.uint8)
+    window.set_frame(Frame(image, None, 'test'))
+    result = RecognitionResult([Detection('timer', .9, (40, 50, 80, 70))])
+    window.recognition_controller.accept_result(result)
+    state = window.session.selection
+    crop = Image.new('RGB', (8, 4))
+    window.pipeline.numeric, window.pipeline.numeric_id = object(), 42
+    result.detection_provenance = DetectionProvenance('auto', 'cpu', None, window.pipeline.yolo_id, 640, .25)
+    state.numeric_results[0] = replace(result_for(crop, result, 0, '001', crop),
+                                       source_image=window.session.frame.image,
+                                       source_result=result, model_id=window.pipeline.numeric_id)
+    window.layer_widgets['numeric'].setChecked(True)
+    window.layer_widgets['detections'].setChecked(False)
+    window.layer_widgets['detection_labels'].setChecked(True)
+    window.show()
+    app.processEvents()
+    snapshot = state.snapshot
+    identity = ResultId(snapshot.detection_id(0).snapshot, 'numeric', 0)
+
+    def hit_and_bounds(transform):
+        window.canvas.set_transform(transform)
+        point = annotation_point(window, identity)
+        annotation = next(hit for hit in window.canvas._painted_annotations if hit.identity == identity)
+        assert window.canvas.annotation_at(snapshot, transform.to_viewport(*point)).identity == identity
+        return point, annotation.bounds
+
+    _, bottom_hit_bounds = hit_and_bounds(ViewportTransform(1, 8, 8))
+    assert bottom_hit_bounds[1] <= 70
+    assert bottom_hit_bounds[3] >= 70
+    _, zoomed_hit_bounds = hit_and_bounds(ViewportTransform(2, 8, 8))
+    assert zoomed_hit_bounds[1] <= 70 <= zoomed_hit_bounds[3]
+    window.layer_widgets['detection_labels'].setChecked(False)
+    _, top_hit_bounds = hit_and_bounds(ViewportTransform(2, 8, 8))
+    assert top_hit_bounds[1] <= 50 <= top_hit_bounds[3]
+    window.layer_widgets['detections'].setChecked(True)
+    hit_and_bounds(ViewportTransform(2, 8, 8))
+
+
+def test_numeric_source_collision_displaces_down_from_preferred_edge(app, window):
+    from dataclasses import replace
+    from tests.integration.test_numeric_inspection import result_for
+
+    window.set_frame(Frame(np.zeros((140, 200, 3), np.uint8), None, 'test'))
+    result = RecognitionResult([Detection('timer', .9, (40, 50, 80, 70)),
+                               Detection('timer', .8, (40, 50, 80, 70))])
+    window.recognition_controller.accept_result(result)
+    state = window.session.selection
+    crop = Image.new('RGB', (8, 4))
+    window.pipeline.numeric, window.pipeline.numeric_id = object(), 42
+    result.detection_provenance = DetectionProvenance('auto', 'cpu', None, window.pipeline.yolo_id, 640, .25)
+    for index in range(2):
+        numeric = replace(result_for(crop, result, index, f'00{index}', crop),
+                          source_image=window.session.frame.image, source_result=result,
+                          model_id=window.pipeline.numeric_id)
+        state.numeric_results[index] = numeric
+    window.layer_widgets['numeric'].setChecked(True)
+    window.layer_widgets['detection_labels'].setChecked(False)
+    window.show()
+    app.processEvents()
+    window.canvas.grab()
+    first = next(hit for hit in window.canvas._painted_annotations
+                 if hit.identity.kind == 'numeric' and hit.identity.index == 0)
+    second = next(hit for hit in window.canvas._painted_annotations
+                  if hit.identity.kind == 'numeric' and hit.identity.index == 1)
+    assert first.bounds[1] <= 50 <= first.bounds[3]
+    assert second.bounds[1] >= first.bounds[3]
 
 
 def test_observation_label_tracks_view_scope_and_snapshot(app, window):

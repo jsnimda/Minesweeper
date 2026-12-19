@@ -153,11 +153,13 @@ def numeric_label_x(box, width, image_width):
     return min(max(0., box[0]), max(0., image_width - width))
 
 
-def numeric_label_position(box, width, height, padding, image_size, occupied):
-    """Place a label below or above a detection, staying in the image when possible."""
+def numeric_label_position(box, width, height, image_size, occupied, *, bottom=True):
+    """Place a label flush to a detection edge, staying in the image when possible."""
     image_width, image_height = image_size
     x = numeric_label_x(box, width, image_width)
-    candidates = (box[3] + padding, box[1] - padding - height)
+    preferred = box[3] if bottom else box[1] - height
+    alternate = box[1] - height if bottom else box[3]
+    candidates = (preferred, alternate)
     def overlaps(top):
         return any(x < right and x + width > left and top < bottom and top + height > upper
                    for left, upper, right, bottom in occupied)
@@ -210,15 +212,23 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
         if reference_font is not font:
             reference_width, reference_bounds = annotation_metrics(text, reference_font, 13, 3)
         reference_x = x
+        anchor_y = y
         if numeric_box is not None:
             reference_x = numeric_label_x(numeric_box, reference_width, image_size[0])
-            preferred = numeric_label_position(numeric_box, width, height, pad, image_size, ())
+            if interactive:
+                prefer_bottom = bool(layers.get('detection_labels', layers.get('detections', False)))
+                preferred = numeric_label_position(numeric_box, width, height, image_size, (),
+                                                   bottom=prefer_bottom)
+                anchor_y = numeric_box[3] if prefer_bottom else numeric_box[1]
+            else:
+                preferred = numeric_label_position(numeric_box, width, height, image_size, occupied,
+                                                   bottom=True)
+                anchor_y = numeric_box[3]
         else:
             drawing_y = y + preferred_y_offset
             top = drawing_y - height
             preferred = (x, drawing_y + pad if top < 0 else top)
         reference_span = (reference_x + reference_bounds[0], reference_x + reference_bounds[2])
-        anchor_y = numeric_box[3] if numeric_box is not None else y
         r, g, b = (color >> 16) & 255, (color >> 8) & 255, color & 255
         foreground = 0xffffffff if numeric_box is not None or (299*r + 587*g + 114*b) < 150000 else 0xff000000
         identity = None
@@ -247,7 +257,7 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
                              kind='numeric', index=index)
                 else:
                     width = font.measureText(display) + 2 * pad
-                    x, top = numeric_label_position(detection.box, width, height, pad, image_size, occupied)
+                    x, top = numeric_label_position(detection.box, width, height, image_size, occupied)
                     occupied.append((x, top, x + width, top + height))
                     paint_label(display, x, top, width, height,
                                 color_with_opacity(color), color_with_opacity(0xffffffff))

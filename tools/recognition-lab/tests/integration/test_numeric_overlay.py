@@ -10,6 +10,7 @@ from recognition_lab.viewer.rendering import (RecognitionStyle, current_numeric_
 from recognition_lab.recognition.results import Detection, NumericFailure, RecognitionResult
 from recognition_lab.app.main_window import MainWindow
 from recognition_lab.viewer.viewport import ViewportTransform
+from recognition_lab.recognition.state import ResultId, ResultSnapshot
 from tests.support.numeric import make_window, value
 
 
@@ -27,6 +28,12 @@ class Canvas:
 
     def drawString(self, text, x, y, font, paint):
         self.strings.append((text, self.transform.to_viewport(x, y)))
+
+    def saveLayerAlpha(self, *args):
+        return 0
+
+    def restoreToCount(self, *args):
+        pass
 
 
 def labels(window):
@@ -81,9 +88,9 @@ def test_selection_geometry_update_and_replacement_lifecycle():
 
 
 def test_label_boundary_and_existing_detection_label_avoidance():
-    assert numeric_label_position((95, 0, 100, 10), 30, 12, 2, (100, 80), ()) == (70, 12)
-    assert numeric_label_position((5, 70, 20, 80), 30, 12, 2, (100, 80), ()) == (5, 56)
-    assert numeric_label_position((5, 20, 20, 30), 30, 10, 2, (100, 80), ((5, 32, 35, 42),)) == (5, 8)
+    assert numeric_label_position((95, 0, 100, 10), 30, 12, (100, 80), ()) == (70, 10)
+    assert numeric_label_position((5, 70, 20, 80), 30, 12, (100, 80), ()) == (5, 58)
+    assert numeric_label_position((5, 20, 20, 30), 30, 10, (100, 80), ((5, 30, 35, 40),)) == (5, 10)
 
 
 @pytest.mark.parametrize('transform', [ViewportTransform(1, 0, 0), ViewportTransform(2, 17, -11),
@@ -93,7 +100,7 @@ def test_labels_follow_viewport_transform(transform):
     canvas = Canvas(transform)
     draw(canvas, result, {'numeric': True}, RecognitionStyle('image'), transform.scale, 1,
          ((0, '00:01'),), (400, 200))
-    assert canvas.strings[0] == ('00:01', transform.to_viewport(43, 59))
+    assert canvas.strings[0] == ('00:01', transform.to_viewport(43, 27))
 
 
 def test_detection_layer_and_numeric_layer_are_independent():
@@ -103,11 +110,66 @@ def test_detection_layer_and_numeric_layer_are_independent():
          ((0, '001'),), (400, 200))
     assert [item[0] for item in canvas.strings] == ['timer 0.90', '001']
     detection_label, numeric_label = canvas.rectangles[1], canvas.rectangles[2]
-    assert numeric_label[1] >= 40 and detection_label[3] <= 30
+    assert numeric_label[1] == 40 and detection_label[3] <= 30
     canvas = Canvas()
     draw(canvas, result, {'detections': True, 'numeric': False}, RecognitionStyle(), 1, 1,
          ((0, '001'),), (400, 200))
     assert [item[0] for item in canvas.strings] == ['timer 0.90']
+
+
+def test_source_numeric_anchor_tracks_effective_detection_label_visibility():
+    result = RecognitionResult([Detection('timer', .9, (40, 30, 80, 40))])
+    labels = ((0, '001'),)
+    for layers, expected_top in (
+            ({'numeric': True, 'detection_labels': True, 'detections': False}, 40),
+            ({'numeric': True, 'detection_labels': False, 'detections': True}, 30 - 19),
+            ({'numeric': True, 'detection_labels': False, 'detections': False}, 30 - 19)):
+        canvas = Canvas()
+        draw(canvas, result, layers, RecognitionStyle(), 1, 1, labels, (400, 200))
+        numeric_background = canvas.rectangles[-1]
+        assert numeric_background[1] == expected_top
+        if expected_top == 40:
+            assert numeric_background[1] == result.detections[0].box[3]
+        else:
+            assert numeric_background[3] == result.detections[0].box[1]
+
+
+def test_interactive_anchor_choice_ignores_annotation_opacity_and_overlap():
+    grid = Detection('grid', .9, (20, 216, 80, 236))
+    timer = Detection('timer', .8, (120, 100, 180, 180))
+    result = RecognitionResult([grid, timer])
+    snapshot = ResultSnapshot(result)
+    grid_id = snapshot.detection_id(0)
+    numeric_id = ResultId(grid_id.snapshot, 'numeric', 1)
+    numeric_text = '12345678'
+
+    def render(annotation_opacity, overlap_opacity):
+        canvas = Canvas()
+        hits = []
+        draw(canvas, result, {'numeric': True, 'detection_labels': True},
+             RecognitionStyle(), .25, 1, ((1, numeric_text),), (600, 600),
+             snapshot=snapshot, annotation_hits=hits, annotation_opacity=annotation_opacity,
+             overlap_opacity=overlap_opacity)
+        backgrounds = {text: rect for (text, _), rect in zip(canvas.strings, canvas.rectangles, strict=True)}
+        return backgrounds, {hit.identity: hit.bounds for hit in hits}
+
+    backgrounds, hits = render(1, 1)
+    numeric_background = backgrounds[numeric_text]
+    assert numeric_background[1] == timer.box[3]
+    left, top, right, bottom = hits[numeric_id]
+    grid_left, grid_top, grid_right, grid_bottom = hits[grid_id]
+    assert max(left, grid_left) < min(right, grid_right)
+    assert max(top, grid_top) < min(bottom, grid_bottom)
+
+    for annotation_opacity, overlap_opacity in ((1, .2), (.35, 1), (.35, .8)):
+        changed_backgrounds, changed_hits = render(annotation_opacity, overlap_opacity)
+        assert changed_backgrounds[numeric_text] == numeric_background
+        assert changed_hits[numeric_id] == hits[numeric_id]
+
+    overlap_hidden, overlap_hits = render(1, 0)
+    assert numeric_text not in overlap_hidden and numeric_id not in overlap_hits
+    assert snapshot.detection_id(1) in overlap_hits
+    assert render(0, 1) == ({}, {})
 
 
 def test_numeric_controls_are_independent_and_default_on(monkeypatch, tmp_path):

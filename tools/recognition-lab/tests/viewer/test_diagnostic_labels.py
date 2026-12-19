@@ -4,7 +4,7 @@ import skia
 
 from recognition_lab.viewer.rendering import RecognitionStyle, draw
 from recognition_lab.recognition.results import Detection, RecognitionResult
-from recognition_lab.recognition.state import ResultSnapshot
+from recognition_lab.recognition.state import ResultId, ResultSnapshot
 from recognition_lab.viewer.selection import hit_annotation
 from recognition_lab.viewer.viewport import ViewportTransform
 
@@ -109,7 +109,7 @@ def test_mixed_annotation_raster_preserves_preferred_positions_and_paint_order()
     ordinary = render()
     ordinary.assert_labels_are_visible_and_disjoint()
     assert ordinary.labels['timer 0.90'][0][:2] == (20, 16)
-    assert ordinary.labels['001'][0][:2] == (20, 59)
+    assert ordinary.labels['001'][0][:2] == (20, 56)
     assert ordinary.labels[detection][0][0] == ordinary.labels[diagnostic][0][0] == 20
     assert ordinary.labels[detection][0][1] >= ordinary.labels['001'][0][3]
     assert ordinary.labels[diagnostic][0][1] >= ordinary.labels[detection][0][3]
@@ -304,22 +304,50 @@ def test_transparent_annotations_leave_no_pixels_or_hits(opacity, overlap):
 
 
 def test_hidden_detection_labels_do_not_fade_overlapping_numeric_annotation():
-    result = RecognitionResult([Detection('grid', .9, (20, 178, 80, 198)),
-                                Detection('timer', .8, (120, 10, 180, 90))])
+    grid = Detection('grid', .9, (20, 216, 80, 236))
+    timer = Detection('timer', .8, (120, 100, 180, 180))
+    result = RecognitionResult([grid, timer])
+    snapshot = ResultSnapshot(result)
+    grid_id = snapshot.detection_id(0)
+    numeric_id = ResultId(grid_id.snapshot, 'numeric', 1)
+    numeric_text = '12345678'
 
-    def render(labels):
-        return RasterAnnotations(130, 100, scale=.25).render(
-            result, {'detection_labels': labels, 'numeric': True}, ((1, '12345678'),),
+    def render(scale, labels):
+        hits = []
+        raster = RasterAnnotations(400, 270, scale=scale).render(
+            result, {'detection_labels': labels, 'numeric': True}, ((1, numeric_text),),
+            snapshot=snapshot, annotation_hits=hits,
         )
+        return raster, {hit.identity: hit.bounds for hit in hits}
 
-    visible, hidden = render(True), render(False)
-    assert list(hidden.labels) == ['12345678']
-    assert visible.labels['12345678'] == hidden.labels['12345678']
-    # The numeric label extends right of the detection label at reduced zoom.
-    (left, top, right, _), _ = hidden.labels['12345678']
-    assert left < visible.labels['grid 0.90'][0][2] < right - 8
-    x, y = int(right * .25) - 2, int(top * .25) + 1
-    assert visible.surface.makeImageSnapshot().toarray()[y, x, 3] == 153
+    _, reference = render(1, True)
+    assert reference[grid_id][2] <= reference[numeric_id][0]
+
+    scale = .25
+    visible, visible_hits = render(scale, True)
+    hidden, hidden_hits = render(scale, False)
+    assert set(hidden_hits) == {numeric_id}
+    assert list(hidden.labels) == [numeric_text]
+
+    grid_left, grid_top, grid_right, grid_bottom = visible.labels['grid 0.90'][0]
+    left, top, right, bottom = visible.labels[numeric_text][0]
+    assert max(left, grid_left) < min(right, grid_right)
+    assert max(top, grid_top) < min(bottom, grid_bottom)
+    assert top == timer.box[3]
+
+    # Sample the numeric background to the right of the grid's entire painted label.
+    x = int((max(left, visible_hits[grid_id][2]) + right) * scale / 2)
+    y = int(top * scale) + 1
+    point = ((x + .5) / scale, (y + .5) / scale)
+    assert left < point[0] < right and top < point[1] < bottom
+    assert all(not (l <= point[0] < r and t <= point[1] < b)
+               for identity, (l, t, r, b) in visible_hits.items() if identity != numeric_id)
+    assert visible.surface.makeImageSnapshot().toarray()[y, x, 3] == round(255 * .6)
+
+    left, top, right, bottom = hidden.labels[numeric_text][0]
+    assert bottom == timer.box[1]
+    x = int((left + right) * scale / 2)
+    y = int(top * scale) + 1
     assert hidden.surface.makeImageSnapshot().toarray()[y, x, 3] == 255
 
 
@@ -339,8 +367,8 @@ def test_annotation_opacity_leaves_vector_and_desktop_rendering_independent():
     assert np.array_equal(raster(opacity=0), raster())
     visible, hidden = raster(dpr=1), raster(dpr=1, opacity=0)
     assert visible[27, 21, 3] == 255 and hidden[27, 21, 3] == 0
-    assert np.array_equal(visible[45:67], hidden[45:67])
-    assert hidden[55, 20, 3] > 0
+    assert np.array_equal(visible[45:65], hidden[45:65])
+    assert hidden[45, 20, 3] > 0
 
 
 @pytest.mark.parametrize('boxes', [False, True])
