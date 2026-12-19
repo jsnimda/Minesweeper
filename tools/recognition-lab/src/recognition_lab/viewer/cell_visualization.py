@@ -41,8 +41,7 @@ def _text(canvas, text, rect, color, opacity, size):
     canvas.drawString(text, x, y, font, _paint(color, opacity))
 
 
-def _invalid(canvas, rect, opacity):
-    canvas.drawRect(rect, _paint(0xff702a83, opacity))
+def _invalid_mark(canvas, rect, opacity):
     stroke = _paint(0xffffe8ff, opacity, StrokeWidth=max(.5, min(rect.width(), rect.height()) * .09))
     pad = min(rect.width(), rect.height()) * .2
     canvas.drawLine(rect.left()+pad, rect.top()+pad, rect.right()-pad, rect.bottom()-pad, stroke)
@@ -79,7 +78,8 @@ def render_board(board):
             rect = skia.Rect.MakeXYWH(column * CELL_SIZE, row * CELL_SIZE, CELL_SIZE, CELL_SIZE)
             canvas.save(); canvas.clipRect(rect)
             if not board.extraction_valid[row, column]:
-                _invalid(canvas, rect, 1)
+                canvas.drawRect(rect, _paint(0xff702a83))
+                _invalid_mark(canvas, rect, 1)
             else:
                 name = VISIBLE_CLASSES[int(board.visible_predictions[row, column])]
                 hidden = name in ('hidden', 'flag', 'question_mark')
@@ -115,20 +115,28 @@ def visible_rectangles(board, viewport):
             yield row, col, (float(x[col]), float(y[row]), float(x[col+1]), float(y[row+1]))
 
 
-def draw_cells(canvas, board, mode, opacity, magnification, viewport):
+def draw_cells(canvas, board, mode, opacity, magnification, viewport, *, fills=True, annotations=True):
     if board is None or mode == 'None' or opacity <= 0:
         return
     confidence = board.confidence if mode == 'Confidence' else None
     for row, col, bounds in visible_rectangles(board, viewport):
         rect = skia.Rect.MakeLTRB(*bounds)
+        valid = board.extraction_valid[row, col]
+        if not fills and valid and mode != 'Predicted states':
+            continue
         canvas.save(); canvas.clipRect(rect)
-        if not board.extraction_valid[row, col]:
-            _invalid(canvas, rect, opacity)
+        if not valid:
+            if fills:
+                canvas.drawRect(rect, _paint(0xff702a83, opacity))
+            if annotations:
+                _invalid_mark(canvas, rect, opacity)
         elif mode == 'Confidence':
-            canvas.drawRect(rect, _paint(confidence_color(confidence[row, col]), opacity))
+            if fills:
+                canvas.drawRect(rect, _paint(confidence_color(confidence[row, col]), opacity))
         elif mode == 'Predicted states':
-            canvas.drawRect(rect, _paint(0xff202329, opacity))
-            if min(rect.width(), rect.height()) * magnification >= 12:
+            if fills:
+                canvas.drawRect(rect, _paint(0xff202329, opacity))
+            if annotations and min(rect.width(), rect.height()) * magnification >= 12:
                 name = VISIBLE_CLASSES[int(board.visible_predictions[row, col])]
                 label = STATE_LABELS[name]
                 size = min(rect.height() * .62, rect.width() * (.42 if len(label) > 1 else .65), 20 / magnification)

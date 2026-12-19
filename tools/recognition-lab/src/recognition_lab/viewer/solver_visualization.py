@@ -87,7 +87,7 @@ def _draw_label(canvas, rect, probability, magnification, dpr):
 
 
 def draw_solver_overlay(canvas, controller, enabled, mode, *, labels=False,
-                           magnification=1, dpr=1):
+                           magnification=1, dpr=1, fills=True, guess_outline=True):
     """Draw the live selected result according to its actual solving method."""
     result = visible_solver_result(controller, enabled, mode)
     if result is None:
@@ -95,7 +95,9 @@ def draw_solver_overlay(canvas, controller, enabled, mode, *, labels=False,
     board = result.request.recognition.board
     analysis = result.analysis
     probability_mode = analysis.method in (AnalysisMethod.LOCAL_PROBABILITY, AnalysisMethod.GLOBAL_PROBABILITY)
-    if probability_mode:
+    if not fills and not (probability_mode and labels):
+        cells = ()
+    elif probability_mode:
         cells = analysis.probabilities or ()
     else:
         cells = (tuple((cell, SAFE_COLOR) for cell in analysis.safe)
@@ -117,17 +119,31 @@ def draw_solver_overlay(canvas, controller, enabled, mode, *, labels=False,
         if bounds is None:
             continue
         rect = skia.Rect.MakeLTRB(*bounds)
-        color = probability_color(probability) if probability_mode else probability
-        canvas.drawRect(rect, skia.Paint(Color=color, AntiAlias=True))
+        if fills:
+            color = probability_color(probability) if probability_mode else probability
+            canvas.drawRect(rect, skia.Paint(Color=color, AntiAlias=True))
         if probability_mode and labels:
             _draw_label(canvas, rect, probability, magnification, dpr)
 
-    if getattr(analysis, 'probabilities', None) and magnification > 0:
-        guess = select_guess(analysis, board)
-        if guess is not None:
-            bounds = selected_bounds(board, guess[1], mode)
-            if bounds is not None:
-                paint = skia.Paint(Color=GUESS_COLOR, AntiAlias=True,
-                                   Style=skia.Paint.kStroke_Style,
-                                   StrokeWidth=2 * dpr / magnification)
-                canvas.drawRect(skia.Rect.MakeLTRB(*bounds), paint)
+    if guess_outline:
+        _draw_guess_outline(canvas, analysis, board, mode, magnification, dpr)
+
+
+def draw_solver_guess(canvas, controller, enabled, mode, magnification, dpr):
+    result = visible_solver_result(controller, enabled, mode)
+    if result is not None:
+        _draw_guess_outline(canvas, result.analysis, result.request.recognition.board, mode, magnification, dpr)
+
+
+def _draw_guess_outline(canvas, analysis, board, mode, magnification, dpr):
+    if not getattr(analysis, 'probabilities', None) or magnification <= 0:
+        return
+    guess = select_guess(analysis, board)
+    if guess is None:
+        return
+    bounds = selected_bounds(board, guess[1], mode)
+    if bounds is not None:
+        paint = skia.Paint(Color=GUESS_COLOR, AntiAlias=True,
+                           Style=skia.Paint.kStroke_Style,
+                           StrokeWidth=2 * dpr / magnification)
+        canvas.drawRect(skia.Rect.MakeLTRB(*bounds), paint)

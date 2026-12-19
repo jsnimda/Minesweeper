@@ -365,3 +365,118 @@ def test_update_selected_action_requires_full_result_and_selection(window, app):
     assert state.refresh_cells == ((0, 1),)
     window.actions['clear_refresh_cells'].trigger()
     assert not action.isEnabled()
+
+
+def test_source_overlay_paints_fills_outlines_geometry_labels_then_selection(window, monkeypatch):
+    from cell_recognition.labels import VISIBLE_CLASSES
+    from minesweeper.solver.analysis import AnalysisMethod, AnalysisStatus, Consistency
+    from recognition_lab.inspection.boundary_inspection import BoundaryOverlay
+    from recognition_lab.viewer.rendering import COLORS, DETECTION_COLORS
+    from recognition_lab.viewer.solver_visualization import GUESS_COLOR, probability_color
+
+    prediction = board()
+    prediction.visible_predictions[0, (0, 2)] = VISIBLE_CLASSES.index('hidden')
+    result = grids_result(prediction)
+    window.recognition_controller.accept_result(result)
+    state = window.session.selection
+    value = publish(state, recognition(window.session.frame.image, result, result.grids[0], prediction))
+    analysis = SimpleNamespace(
+        method=AnalysisMethod.LOCAL_PROBABILITY, status=AnalysisStatus.COMPLETE,
+        consistency=Consistency.CONSISTENT, safe=(), mines=(), unresolved=((0, 0), (0, 2)),
+        probabilities=(((0, 0), .2), ((0, 2), .3)),
+    )
+    state.current_numeric_result = lambda index, *_: (
+        SimpleNamespace(inference=SimpleNamespace(text='123')) if index == 1 else None)
+    diagnostic_box, selected_box = (1, 2, 9, 10), (2, 2, 9, 9)
+    overlay = BoundaryOverlay(((diagnostic_box, False), (selected_box, True)),
+                              (((1, 2, 9, 2), 'consensus'),))
+    monkeypatch.setattr(window.diagnostics_panel, 'boundary_overlay', lambda *_: overlay)
+    window.canvas.set_transform(ViewportTransform())
+    click(window, 3, 2)
+    state.select_refresh_cell(0, 0)
+    solver_result = SimpleNamespace(request=SimpleNamespace(recognition=value), analysis=analysis)
+    monkeypatch.setattr(type(window.solver_controller), 'current_result', property(lambda _: solver_result))
+    window.visualization_mode.setCurrentText('Follow selection')
+    for key in ('cell', 'solver', 'inspection', 'detections', 'numeric', 'boundaries', 'centers', 'tiles'):
+        window.visualization_state.widgets[key].setChecked(True)
+    window.cell_overlay.setCurrentText('Predicted states')
+    window.cell_opacity.setValue(100)
+    window.solver_probability_labels.setChecked(True)
+    window.redraw()
+
+    class Canvas:
+        def __init__(self):
+            self.surface = skia.Surface(32, 20)
+            self.target = self.surface.getCanvas()
+            self.calls = []
+
+        def __getattr__(self, name):
+            return getattr(self.target, name)
+
+        def drawRect(self, rect, paint):
+            kind = 'stroke' if paint.getStyle() == skia.Paint.kStroke_Style else 'fill'
+            self.calls.append((kind, paint.getColor(), tuple(rect)))
+            self.target.drawRect(rect, paint)
+
+        def drawLine(self, x1, y1, x2, y2, paint):
+            self.calls.append(('line', paint.getColor(), (x1, y1, x2, y2)))
+            self.target.drawLine(x1, y1, x2, y2, paint)
+
+        def drawPoints(self, mode, points, paint):
+            self.calls.append(('points', paint.getColor(), None))
+            self.target.drawPoints(mode, points, paint)
+
+        def drawString(self, text, *args):
+            self.calls.append(('text', text, None))
+            self.target.drawString(text, *args)
+
+    def paint():
+        canvas = Canvas()
+        window.canvas.visualization(canvas, 40, 1)
+        return canvas.calls
+
+    calls = paint()
+    inspection = ('stroke', DETECTION_COLORS['timer'], result.detections[1].box)
+    detection = ('stroke', DETECTION_COLORS['grid'], result.detections[0].box)
+    assert calls.count(detection) == 1
+    ordered = (
+        ('fill', 0xff202329, (2.25, 1.5, 4.5, 3.25)),
+        ('fill', probability_color(.2), (2.25, 1.5, 4.5, 3.25)),
+        inspection,
+        ('stroke', GUESS_COLOR, (2.25, 1.5, 4.5, 3.25)),
+        detection,
+        ('stroke', 0xff72aaff, diagnostic_box),
+        ('line', 0xff38d9ed, (1, 2, 9, 2)),
+        ('points', COLORS['accepted'], None),
+        ('text', 'grid 0.90', None),
+        ('text', 'H', None),
+        ('text', '20%', None),
+        ('line', 0xffffffff, (2, 2, 2.25, 2)),
+        ('stroke', 0xffffffff, (2.25, 1.5, 4.5, 3.25)),
+    )
+    indices = [calls.index(call) for call in ordered]
+    assert indices == sorted(indices)
+    cell_fills = [i for i, (kind, color, _) in enumerate(calls)
+                  if kind == 'fill' and color in (0xff202329, 0xff702a83)]
+    solver_fills = [i for i, (kind, color, _) in enumerate(calls)
+                    if kind == 'fill' and color in (probability_color(.2), probability_color(.3))]
+    assert max(cell_fills) < min(solver_fills) <= max(solver_fills) < indices[2]
+
+    assert not window.layer_widgets['numeric'].isEnabled()
+    assert not window.layer_widgets['tiles'].isEnabled()
+    assert ('text', '123', None) not in calls
+    assert not any(kind == 'text' and text.startswith('Obs ') for kind, text, _ in calls)
+    window.solver_overlay.setChecked(False)
+    window.cell_visible.setChecked(False)
+    window.layer_widgets['detections'].setChecked(False)
+    window.layer_widgets['centers'].setChecked(False)
+    calls = paint()
+    for call in (*ordered[:2], ordered[3], *ordered[7:11]):
+        assert call not in calls
+    assert inspection in calls
+    assert ordered[-1] in calls
+
+    window.visualization_mode.setCurrentText('Manual')
+    window.layer_widgets['numeric'].setChecked(True)
+    calls = paint()
+    assert calls.index(('text', '123', None)) < calls.index(ordered[-1])

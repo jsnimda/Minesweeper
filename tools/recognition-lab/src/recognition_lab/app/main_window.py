@@ -49,11 +49,11 @@ from ..viewer.content import ViewerContent
 from ..viewer.desktop_overlay import Overlay, OverlayState
 from ..viewer.image_viewer import ImageViewer
 from ..viewer.rendering import (RecognitionStyle, current_numeric_labels, rendering_availability, draw,
-                                draw_boundary_diagnostics, draw_selection)
+                                draw_boundary_selection, draw_inspection_outlines, draw_selection)
 from ..viewer.selection import hit_detection, image_point, selection_region
 from ..viewer.viewport import WHEEL_STEP_FACTOR, visible_pixel_grid
 from ..viewer.visualization_scope import VisualizationState
-from ..viewer.solver_visualization import (draw_solver_overlay, solver_overlay_description,
+from ..viewer.solver_visualization import (draw_solver_guess, draw_solver_overlay, solver_overlay_description,
                                             visible_solver_result)
 from ..viewer.zoom_selector import ZoomSelector
 from ..viewer.zoom_text import format_percent
@@ -1008,17 +1008,30 @@ class MainWindow(QMainWindow):
             image = self.session.frame.image if self.session.frame is not None else None
             image_size = self.session.frame.size if image is not None else None
             boundary_overlay = self.diagnostics_panel.boundary_overlay(selection.snapshot, selection.selected)
+            recognition_scope = scope if self.visualization_state.mode == 'Follow selection' else None
+            recognition_layers = layers | {'inspection': False}
+
             def visualize(canvas, magnification, dpr):
-                if cell_results and self.cell_visible.isChecked():
+                if cell_effective:
                     tr = self.canvas.transform
                     viewport = (*tr.to_image(0, 0), *tr.to_image(self.canvas.width(), self.canvas.height()))
                     for _, recognition in cell_results:
-                        draw_cells(canvas, recognition.board, cell_mode, cell_opacity, magnification, viewport)
-                draw(canvas, result, layers, style, magnification, dpr, numeric_labels, image_size,
-                     scope if self.visualization_state.mode == 'Follow selection' else None)
-                draw_boundary_diagnostics(canvas, boundary_overlay, style, magnification, dpr)
+                        draw_cells(canvas, recognition.board, cell_mode, cell_opacity, magnification, viewport,
+                                   annotations=False)
                 draw_solver_overlay(canvas, self.solver_controller, solver_enabled, 'Source image',
-                                       labels=self.solver_probability_labels.isChecked(), magnification=magnification, dpr=dpr)
+                                    magnification=magnification, dpr=dpr, guess_outline=False)
+                draw_inspection_outlines(canvas, result, layers, style, magnification, dpr, recognition_scope)
+                draw_solver_guess(canvas, self.solver_controller, solver_enabled, 'Source image', magnification, dpr)
+                draw(canvas, result, recognition_layers, style, magnification, dpr, numeric_labels, image_size,
+                     recognition_scope, boundary_overlay=boundary_overlay)
+                if cell_effective:
+                    for _, recognition in cell_results:
+                        draw_cells(canvas, recognition.board, cell_mode, cell_opacity, magnification, viewport,
+                                   fills=False)
+                draw_solver_overlay(canvas, self.solver_controller, solver_enabled, 'Source image',
+                                    labels=self.solver_probability_labels.isChecked(), magnification=magnification,
+                                    dpr=dpr, fills=False, guess_outline=False)
+                draw_boundary_selection(canvas, boundary_overlay, style, magnification, dpr)
                 draw_selection(canvas, bounds, magnification, dpr, style.opacity)
                 draw_refresh_cells(canvas, cell_result.board if cell_result else None, refresh_cells,
                                    'Source image', magnification, dpr)
@@ -1027,7 +1040,11 @@ class MainWindow(QMainWindow):
         elif self.viewer_content.kind == 'board':
             def visualize(canvas, magnification, dpr):
                 draw_solver_overlay(canvas, self.solver_controller, solver_enabled, 'Recognized board',
-                                       labels=self.solver_probability_labels.isChecked(), magnification=magnification, dpr=dpr)
+                                    magnification=magnification, dpr=dpr, guess_outline=False)
+                draw_solver_guess(canvas, self.solver_controller, solver_enabled, 'Recognized board', magnification, dpr)
+                draw_solver_overlay(canvas, self.solver_controller, solver_enabled, 'Recognized board',
+                                    labels=self.solver_probability_labels.isChecked(), magnification=magnification,
+                                    dpr=dpr, fills=False, guess_outline=False)
                 draw_refresh_cells(canvas, cell_result.board if cell_result else None, refresh_cells,
                                    'Recognized board', magnification, dpr)
                 draw_cell_outline(canvas, selected_bounds(cell_result.board if cell_result else None, cell_selection, 'Recognized board'), magnification, dpr)

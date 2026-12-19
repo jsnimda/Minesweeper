@@ -1,6 +1,6 @@
 """Skia drawing shared by the image viewer and desktop overlay."""
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import lru_cache, partial
 import math
 
 import skia
@@ -155,8 +155,10 @@ def numeric_label_position(box, width, height, padding, image_size, occupied):
 
 
 def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=None,
-         numeric_labels=(), image_size=None, scope=None):
+         numeric_labels=(), image_size=None, scope=None, *, boundary_overlay=None):
     if result is None:
+        if dpr is not None:
+            draw_boundary_diagnostics(canvas, boundary_overlay, style, magnification, dpr)
         return
     dim = lambda size: style.dimension(size, magnification)
     color_with_opacity = style.color
@@ -167,6 +169,9 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
     font_size = logical(13) if interactive else dim(14)
     font = skia.Font(label_typeface(), font_size)
     occupied = []
+    grid_geometry = []
+    annotations = []
+
     def label(text, x, y, color):
         if not interactive:
             baseline = max(dim(14), y)
@@ -186,6 +191,52 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
         r, g, b = (color >> 16) & 255, (color >> 8) & 255, color & 255
         foreground = 0xff000000 if (299*r + 587*g + 114*b) >= 150000 else 0xffffffff
         canvas.drawString(text, x + pad, top + pad + font_size, font, skia.Paint(Color=color_with_opacity(foreground), AntiAlias=True))
+
+    def draw_numeric_labels():
+        if layers.get('numeric') and image_size is not None:
+            pad = logical(3) if interactive else dim(3)
+            height = font_size + 2 * pad
+            for index, text in scoped_numeric_labels(numeric_labels, result, scope):
+                detection = result.detections[index]
+                display = text if text else '(empty prediction)'
+                width = font.measureText(display) + 2 * pad
+                x, top = numeric_label_position(detection.box, width, height, pad, image_size, occupied)
+                occupied.append((x, top, x + width, top + height))
+                color = 0xffb84669 if detection.name == 'mine_counter' else 0xff8a5abd
+                canvas.drawRect(skia.Rect.MakeXYWH(x, top, width, height), skia.Paint(Color=color_with_opacity(color)))
+                canvas.drawString(display, x + pad, top + pad + font_size, font,
+                                  skia.Paint(Color=color_with_opacity(0xffffffff), AntiAlias=True))
+
+    def draw_grid_geometry(edges, compact, color):
+        stroke.setColor(color_with_opacity(color))
+        xs, ys = edges
+        if layers.get('boundaries'):
+            rejected = not compact.accepted
+            boundary_stroke = stroke
+            if interactive and rejected:
+                unit = dim(1)
+                boundary_stroke = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style,
+                                             StrokeWidth=dim(style.width), Color=color_with_opacity(color))
+                boundary_stroke.setPathEffect(skia.DashPathEffect.Make([7*unit, 4*unit], 0))
+            if interactive:
+                boundary_stroke.setStrokeWidth(logical(1.5))
+                canvas.drawRect(skia.Rect.MakeLTRB(float(xs[0]), float(ys[0]), float(xs[-1]), float(ys[-1])), boundary_stroke)
+                boundary_stroke.setStrokeWidth(dim(style.width))
+            for x in xs: canvas.drawLine(float(x), float(ys[0]), float(x), float(ys[-1]), stroke)
+            for y in ys: canvas.drawLine(float(xs[0]), float(y), float(xs[-1]), float(y), stroke)
+        if layers.get('centers'):
+            paint = skia.Paint(Color=color_with_opacity(color), AntiAlias=True, StrokeWidth=dim(3), StrokeCap=skia.Paint.kRound_Cap)
+            cx, cy = (xs[:-1]+xs[1:])/2, (ys[:-1]+ys[1:])/2
+            points = [skia.Point(float(x), float(y)) for y in cy for x in cx]
+            canvas.drawPoints(skia.Canvas.kPoints_PointMode, points, paint)
+
+    # Keep label layout in its original order while painting above every grid.
+    def annotate(*args):
+        if interactive:
+            annotations.append(partial(label, *args))
+        else:
+            label(*args)
+
     draw_inspection_outlines(canvas, result, layers, style, magnification, dpr, scope)
     if layers.get('detections'):
         for index in sorted(scoped_detection_indices(result, scope)):
@@ -194,21 +245,12 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
             stroke.setColor(color_with_opacity(detection_color))
             if interactive: stroke.setStrokeWidth(logical(2))
             canvas.drawRect(skia.Rect.MakeLTRB(*d.box), stroke)
-            label(f'{d.name} {d.confidence:.2f}', d.box[0], d.box[1] if interactive else d.box[1]-dim(3), detection_color)
+            annotate(f'{d.name} {d.confidence:.2f}', d.box[0], d.box[1] if interactive else d.box[1]-dim(3), detection_color)
         if interactive: stroke.setStrokeWidth(dim(style.width))
-    if layers.get('numeric') and image_size is not None:
-        pad = logical(3) if interactive else dim(3)
-        height = font_size + 2 * pad
-        for index, text in scoped_numeric_labels(numeric_labels, result, scope):
-            detection = result.detections[index]
-            display = text if text else '(empty prediction)'
-            width = font.measureText(display) + 2 * pad
-            x, top = numeric_label_position(detection.box, width, height, pad, image_size, occupied)
-            occupied.append((x, top, x + width, top + height))
-            color = 0xffb84669 if detection.name == 'mine_counter' else 0xff8a5abd
-            canvas.drawRect(skia.Rect.MakeXYWH(x, top, width, height), skia.Paint(Color=color_with_opacity(color)))
-            canvas.drawString(display, x + pad, top + pad + font_size, font,
-                              skia.Paint(Color=color_with_opacity(0xffffffff), AntiAlias=True))
+    if interactive:
+        annotations.append(draw_numeric_labels)
+    else:
+        draw_numeric_labels()
     for grid_index, grid in enumerate(result.grids):
         if scope is not None and scope.grids is not None and grid_index not in scope.grids:
             continue
@@ -230,35 +272,20 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
                 box = canvas_bounds(observation.prepared)
                 canvas.drawRect(skia.Rect.MakeLTRB(*box), stroke)
                 if interactive:
-                    label(f'Obs {index} · {"initial" if is_initial else "retry"}', box[0], box[1], tile_color)
+                    annotate(f'Obs {index} · {"initial" if is_initial else "retry"}', box[0], box[1], tile_color)
             stroke.setColor(color_with_opacity(color))
         edges = grid.candidate_edges
         if edges is None:
             continue
         xs, ys = edges
-        if layers.get('boundaries'):
-            rejected = not compact.accepted
-            boundary_stroke = stroke
-            if interactive and rejected:
-                unit = dim(1)
-                boundary_stroke = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style,
-                                             StrokeWidth=dim(style.width), Color=color_with_opacity(color))
-                boundary_stroke.setPathEffect(skia.DashPathEffect.Make([7*unit, 4*unit], 0))
-            if interactive:
-                boundary_stroke.setStrokeWidth(logical(1.5))
-                canvas.drawRect(skia.Rect.MakeLTRB(float(xs[0]), float(ys[0]), float(xs[-1]), float(ys[-1])), boundary_stroke)
-                boundary_stroke.setStrokeWidth(dim(style.width))
-            for x in xs: canvas.drawLine(float(x), float(ys[0]), float(x), float(ys[-1]), stroke)
-            for y in ys: canvas.drawLine(float(xs[0]), float(y), float(xs[-1]), float(y), stroke)
-        if layers.get('centers'):
-            paint = skia.Paint(Color=color_with_opacity(color), AntiAlias=True, StrokeWidth=dim(3), StrokeCap=skia.Paint.kRound_Cap)
-            cx, cy = (xs[:-1]+xs[1:])/2, (ys[:-1]+ys[1:])/2
-            points = [skia.Point(float(x), float(y)) for y in cy for x in cx]
-            canvas.drawPoints(skia.Canvas.kPoints_PointMode, points, paint)
+        if interactive:
+            grid_geometry.append((edges, compact, color))
+        else:
+            draw_grid_geometry(edges, compact, color)
         if scope is not None and not (layers.get('boundaries') or layers.get('centers')):
             continue
         board_label = (' accepted board' if compact.accepted else ' candidate extent') if interactive else ''
-        label(f'{len(ys)-1}×{len(xs)-1}{board_label} board: {status}', float(xs[0]), float(ys[0])-dim(4), color)
+        annotate(f'{len(ys)-1}×{len(xs)-1}{board_label} board: {status}', float(xs[0]), float(ys[0])-dim(4), color)
     if scope is not None:
         stroke.setColor(color_with_opacity(0xff72aaff))
         if layers.get('crops'):
@@ -267,6 +294,13 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
         if layers.get('tiles') and layers.get('initial_tiles'):
             for box in scope.plan_boxes or ():
                 canvas.drawRect(skia.Rect.MakeLTRB(*box), stroke)
+
+    if interactive:
+        draw_boundary_diagnostics(canvas, boundary_overlay, style, magnification, dpr)
+        for edges, compact, color in grid_geometry:
+            draw_grid_geometry(edges, compact, color)
+        for annotation in annotations:
+            annotation()
 
 
 def draw_selection(canvas, bounds, magnification, dpr, opacity):
@@ -307,6 +341,11 @@ def draw_boundary_diagnostics(canvas, overlay, style, magnification, dpr):
         paint = skia.Paint(Color=style.color(colors[kind]), AntiAlias=True,
                            StrokeWidth=width*(1.5 if kind == 'consensus' else 1.0))
         canvas.drawLine(*segment, paint)
+
+
+def draw_boundary_selection(canvas, overlay, style, magnification, dpr):
+    if overlay is None or style.opacity <= 0:
+        return
     for bounds, selected in overlay.boxes:
         if selected:
             draw_selection(canvas, bounds, magnification, dpr, style.opacity)
