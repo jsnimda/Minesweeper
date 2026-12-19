@@ -20,6 +20,7 @@ class HistoryInspector(QWidget):
         super().__init__()
         self.repository = repository
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(QLabel('Historical record · read-only'))
         self.properties = QTreeWidget()
         self.properties.setHeaderLabels(['Property', 'Value'])

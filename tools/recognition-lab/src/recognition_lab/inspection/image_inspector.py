@@ -47,6 +47,7 @@ class ImageInspector(QWidget):
         super().__init__()
         self.session = session
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
         self.empty = QLabel('No source image available.')
         self.tree = QTreeWidget()
         self.tree.setColumnCount(2)

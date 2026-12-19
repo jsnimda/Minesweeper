@@ -265,6 +265,7 @@ class MainWindow(QMainWindow):
 
     def _build_explorer_dock(self):
         explorer = QWidget(); explorer_layout = QVBoxLayout(explorer)
+        explorer_layout.setContentsMargins(4, 4, 4, 4)
         explorer_layout.setSpacing(8)
         images_heading = QLabel('Images')
         results_heading = QLabel('Recognition results')
@@ -328,6 +329,7 @@ class MainWindow(QMainWindow):
     def _build_inspector_panel(self):
         panel = QWidget()
         layout = QVBoxLayout(panel)
+        layout.setContentsMargins(4, 4, 4, 4)
         self.inspector_selector = WheelSafeComboBox()
         self.inspector_pages = QStackedWidget()
         layout.addWidget(self.inspector_selector)
@@ -348,6 +350,7 @@ class MainWindow(QMainWindow):
     def _build_layers_panel(self):
         panel = QWidget()
         layout = QVBoxLayout(panel)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.layer_groups = {}
         forms = {}
@@ -458,6 +461,7 @@ class MainWindow(QMainWindow):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         outer = QWidget()
         outer_layout = QVBoxLayout(outer)
+        outer_layout.setContentsMargins(4, 4, 4, 4)
         mode_row = QFormLayout()
         mode_row.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.visualization_mode = WheelSafeComboBox()
@@ -502,6 +506,7 @@ class MainWindow(QMainWindow):
 
     def _build_solver_panel(self):
         self.solver_dashboard = SolverDashboard(self.actions, self.solver_controller)
+        self.solver_dashboard.layout().setContentsMargins(4, 4, 4, 4)
         self.solver_dashboard.auto_flag.toggled.connect(self.update_action_states)
         self.solver_mode = self.solver_dashboard.mode
         self.solver_manual_mines = self.solver_dashboard.manual_mines

@@ -108,6 +108,35 @@ def test_inspector_dropdown_and_pages_stay_synchronized(app):
         app.processEvents()
 
 
+def test_dock_page_content_margins_are_compact_and_non_cumulative(app):
+    window = MainWindow()
+    try:
+        def margins(widget):
+            value = widget.layout().contentsMargins()
+            return value.left(), value.top(), value.right(), value.bottom()
+
+        compact = (4, 4, 4, 4)
+        assert margins(window.performance_panel.explorer) == compact
+        assert margins(window.explorer_tabs.widget(0)) == compact
+        assert margins(window.history_panel) == compact
+        assert margins(window.inspector_panel) == compact
+        assert margins(window.layers_panel) == compact
+        assert margins(window.solver_dashboard) == compact
+
+        # Inspector subpages sit inside the 4 px Inspector page without an
+        # additional default Qt layout inset.
+        assert margins(window.inspector_controller.inspect.parentWidget()) == (0, 0, 0, 0)
+        assert margins(window.performance_panel.inspector) == (0, 0, 0, 0)
+        assert margins(window.history_inspector) == (0, 0, 0, 0)
+        assert margins(window.inspector_controller.numeric_diagnostics) == (0, 0, 0, 0)
+        assert margins(window.inspector_controller.image_inspector) == (0, 0, 0, 0)
+        assert margins(window.inspector_controller.cell_inspector) == (0, 0, 0, 0)
+        assert margins(window.inspector_controller.cell_inspector.content.parentWidget()) == compact
+    finally:
+        window.close()
+        app.processEvents()
+
+
 def test_configuration_dialog_reuses_controls_and_shared_action(app):
     window = MainWindow()
     try:

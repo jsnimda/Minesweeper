@@ -17,6 +17,7 @@ class PerformanceInspector(QWidget):
     def __init__(self):
         super().__init__()
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
         self.title = QLabel(); self.title.setWordWrap(True)
         font = self.title.font(); font.setBold(True); self.title.setFont(font)
         self.description = QLabel(); self.description.setWordWrap(True)

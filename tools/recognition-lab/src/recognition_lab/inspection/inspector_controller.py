@@ -44,6 +44,7 @@ class InspectorController:
         self.solver_controller = solver_controller
         inspect_panel = QWidget()
         inspect_layout = QVBoxLayout(inspect_panel)
+        inspect_layout.setContentsMargins(0, 0, 0, 0)
         self.inspect_empty = QLabel('Select a recognition result to inspect it.')
         self.inspect_empty.setWordWrap(True)
         self.inspect = QTreeWidget()

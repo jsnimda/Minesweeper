@@ -14,6 +14,7 @@ class HistoryPanel(QWidget):
         super().__init__(parent)
         self.repository = repository
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(4, 4, 4, 4)
         controls = QHBoxLayout()
         controls.addWidget(QLabel('Execution'))
         self.filter = QComboBox()

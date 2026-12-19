@@ -15,8 +15,9 @@ class CellInspector(QWidget):
         self._selected = None
         self._initialized = False
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea(); scroll.setWidgetResizable(True); layout.addWidget(scroll)
-        body = QWidget(); self.content = QVBoxLayout(body); scroll.setWidget(body)
+        body = QWidget(); self.content = QVBoxLayout(body); self.content.setContentsMargins(4, 4, 4, 4); scroll.setWidget(body)
         self.summary = QLabel(); self.summary.setWordWrap(True)
         self.summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.content.addWidget(self.summary)
