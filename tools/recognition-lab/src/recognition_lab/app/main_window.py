@@ -351,6 +351,7 @@ class MainWindow(QMainWindow):
         for key, label, group in [
             ('detections', 'Bounding boxes', 'Detection'),
             ('numeric', 'Numeric recognition', 'Detection'),
+            ('inspection', 'Inspection outlines', 'Detection'),
             ('boundaries', 'Grid boundaries', 'Geometry'),
             ('centers', 'Cell centers', 'Geometry'),
             ('crops', 'Initial observation region', 'Recognition diagnostics'),
@@ -358,7 +359,7 @@ class MainWindow(QMainWindow):
             ('initial_tiles', 'Initial tiles (blue)', 'Recognition diagnostics'),
             ('retry_tiles', 'Retry tiles (orange)', 'Recognition diagnostics'),
         ]:
-            check = QCheckBox(label); check.setChecked(key != 'tiles')
+            check = QCheckBox(label); check.setChecked(key not in ('tiles', 'inspection'))
             check.toggled.connect(self.redraw)
             self.layer_widgets[key] = check
             forms[group].addRow(check)

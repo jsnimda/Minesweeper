@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+import skia
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QTreeWidgetItemIterator
 
@@ -10,7 +11,7 @@ from recognition_lab.capture.frame import Frame
 from recognition_lab.inspection.explorer import explorer_items
 from recognition_lab.recognition.results import Crop, Detection, GeometryResult, NumericFailure, RecognitionResult
 from recognition_lab.recognition.state import RecognitionSelection, ResultId
-from recognition_lab.viewer.rendering import draw
+from recognition_lab.viewer.rendering import RecognitionStyle, draw
 from recognition_lab.viewer.visualization_scope import resolve_visualization
 from tests.support.observations import example, nodes
 
@@ -43,26 +44,28 @@ def test_selection_mapping_and_scopes():
     snapshot = state.snapshot
     groups = explorer_items(snapshot)
     assert [item.label for item in groups] == ['Game 1', 'Game 2', 'Unassociated detections']
-    assert resolve_visualization(snapshot, None).visible == {'detections', 'numeric'}
+    assert resolve_visualization(snapshot, None).visible == {'detections', 'numeric', 'inspection'}
     one, two, loose = (resolve_visualization(snapshot, item.identity) for item in groups)
     assert one.scope.detections == {1, 3, 5} and one.scope.grids == {0}
     assert two.scope.detections == {0, 2, 4} and two.scope.grids == {1}
-    assert loose.scope.detections == {6} and loose.visible == {'detections'}
-    assert resolve_visualization(snapshot, snapshot.detection_id(0)).visible == {'detections', 'numeric'}
-    assert resolve_visualization(snapshot, snapshot.detection_id(1)).visible == {'detections'}
-    assert resolve_visualization(snapshot, snapshot.geometry_id(0)).visible == {'boundaries', 'centers'}
+    assert loose.scope.detections == {6} and loose.visible == {'detections', 'inspection'}
+    assert resolve_visualization(snapshot, snapshot.detection_id(0)).visible == {'detections', 'numeric', 'inspection'}
+    assert resolve_visualization(snapshot, snapshot.detection_id(1)).visible == {'detections', 'inspection'}
+    assert resolve_visualization(snapshot, snapshot.geometry_id(0)).visible == {'boundaries', 'centers', 'inspection'}
     assert resolve_visualization(snapshot, snapshot.geometry_id(1)).scope.grids == {1}
     state.numeric_results[0] = NumericFailure(snapshot.result.detections[0], 'bad', '')
     numeric = ResultId(snapshot.detection_id(0).snapshot, 'numeric', 0)
     assert resolve_visualization(snapshot, numeric).scope.detections == {0}
-    assert resolve_visualization(snapshot, numeric).visible == {'detections', 'numeric'}
+    assert resolve_visualization(snapshot, numeric).visible == {'detections', 'numeric', 'inspection'}
     state._cells[snapshot.geometry_id(1)] = 'fake'
     state._eligible = lambda identity, value: value == 'fake'
     cell = ResultId(snapshot.detection_id(0).snapshot, 'cell', 1)
     cell_view = resolve_visualization(snapshot, cell)
-    assert cell_view.scope.grids == {1} and cell_view.visible == {'cell', 'boundaries'}
+    assert cell_view.scope.grids == {1} and cell_view.visible == {'cell', 'boundaries', 'inspection'}
     stale = ResultId(object(), 'game', groups[0].identity.index)
-    assert resolve_visualization(snapshot, stale).scope.detections is None
+    stale_view = resolve_visualization(snapshot, stale)
+    assert stale_view.scope.detections is None
+    assert stale_view.visible == {'detections', 'numeric', 'inspection'}
 
 
 def test_diagnostic_scopes_and_individual_observations():
@@ -70,20 +73,22 @@ def test_diagnostic_scopes_and_individual_observations():
     state = RecognitionSelection(); state.replace(result)
     snapshot = state.snapshot; groups = nodes(snapshot)
     preliminary = resolve_visualization(snapshot, groups['preliminary'].id)
-    assert preliminary.visible == {'detections', 'crops'} and preliminary.scope.diagnostic_boxes == (result.grids[0].compact_result.search.domain,)
+    assert preliminary.visible == {'detections', 'crops', 'inspection'} and preliminary.scope.diagnostic_boxes == (result.grids[0].compact_result.search.domain,)
     trial = resolve_visualization(snapshot, groups['preliminary'].children[0].id)
-    assert trial.visible == {'crops'} and len(trial.scope.diagnostic_boxes) == 1
+    assert trial.visible == {'crops', 'inspection'} and len(trial.scope.diagnostic_boxes) == 1
     plan = resolve_visualization(snapshot, groups['plan'].id)
-    assert plan.visible == {'detections', 'tiles', 'initial_tiles'} and len(plan.scope.plan_boxes) == 1
+    assert plan.visible == {'detections', 'tiles', 'initial_tiles', 'inspection'} and len(plan.scope.plan_boxes) == 1
     obs = resolve_visualization(snapshot, groups['observations'].children[1].id)
     assert obs.scope.observation == 1 and obs.scope.grids == {0}
     validation = resolve_visualization(snapshot, groups['validation'].id)
-    assert validation.visible == {'boundaries', 'centers'}
+    assert validation.visible == {'boundaries', 'centers', 'inspection'}
 
 
 class Canvas:
-    def __init__(self): self.rectangles, self.labels = [], []
-    def drawRect(self, rect, paint): self.rectangles.append((rect.left(), rect.top(), rect.right(), rect.bottom()))
+    def __init__(self): self.rectangles, self.labels, self.paints = [], [], []
+    def drawRect(self, rect, paint):
+        self.rectangles.append((rect.left(), rect.top(), rect.right(), rect.bottom()))
+        self.paints.append((paint.getColor(), paint.getStrokeWidth(), paint.getStyle()))
     def drawString(self, text, *args): self.labels.append(text)
     def drawLine(self, *args): pass
     def drawPoints(self, *args): pass
@@ -103,6 +108,32 @@ def test_render_filters_original_detection_and_numeric_indices():
     draw(canvas, result, {'detections': True, 'numeric': True}, numeric_labels=((0, 'right'), (5, 'left')),
          image_size=(300, 100))
     assert 'left' in canvas.labels and 'right' in canvas.labels
+
+
+def test_inspection_outlines_scope_visibility_opacity_and_fixed_style():
+    result = fixture()
+    state = RecognitionSelection(); state.replace(result)
+    scope = resolve_visualization(state.snapshot, explorer_items(state.snapshot)[0].identity).scope
+    canvas = Canvas()
+    draw(canvas, result, {'inspection': True, 'detections': True},
+         RecognitionStyle('screen', 7, .0), 4, 2, scope=scope)
+    outline_paints = [(color, width, style) for color, width, style in canvas.paints if color >> 24 == 76]
+    assert len(outline_paints) == len(result.detections)  # zero opacity makes every full box effectively hidden
+    assert (0, 0, 100, 100) in canvas.rectangles  # outside selected game's scope
+    assert all(width == .25 and style == skia.Paint.kStroke_Style for _, width, style in outline_paints)
+    for magnification, dpr, width, vector_width, opacity in ((1, 1, 1, .5, .2), (2, 2, .5, 8, 1), (4, 3, .25, 2, .7)):
+        scaled = Canvas()
+        draw(scaled, result, {'inspection': True, 'detections': True}, RecognitionStyle('image', vector_width, opacity),
+             magnification, dpr, scope=scope)
+        outline_widths = [width_value for color, width_value, _ in scaled.paints if color >> 24 == 76]
+        assert len(outline_widths) == len(result.detections) - len(scope.detections)
+        assert all(value == width for value in outline_widths)
+    canvas = Canvas()
+    draw(canvas, result, {'inspection': True, 'detections': False},
+         RecognitionStyle('image', 6, 1), 4, 2, scope=scope)
+    outline_paints = [(color, width) for color, width, _ in canvas.paints if color >> 24 == 76]
+    assert len(outline_paints) == len(result.detections)
+    assert all(width == .25 for _, width in outline_paints)
 
 
 def test_observation_renderer_excludes_other_tiles():
@@ -129,6 +160,7 @@ def test_mode_preferences_context_and_refresh(app):
         tree.setCurrentItem(first)
         assert window.visualization_state.scope.detections == {1, 3, 5}
         assert window.layers()['detections'] and window.layers()['numeric'] and not window.layers()['boundaries']
+        assert window.layers()['inspection']
         window.layer_widgets['boundaries'].setChecked(True)
         window.stroke_width.setValue(2)
         first.setExpanded(False); first.setExpanded(True)
@@ -137,6 +169,8 @@ def test_mode_preferences_context_and_refresh(app):
         second = find_item(tree, groups[1].identity); tree.setCurrentItem(second)
         assert not window.layers()['boundaries'] and window.visualization_state.scope.detections == {0, 2, 4}
         window.visualization_mode.setCurrentText('Manual')
+        assert not window.layers()['inspection']
+        window.layer_widgets['inspection'].setChecked(True)
         assert window.visualization_state.scope.detections is None
         window.layer_widgets['centers'].setChecked(False)
         first = find_item(tree, groups[0].identity); tree.setCurrentItem(first)
@@ -144,6 +178,7 @@ def test_mode_preferences_context_and_refresh(app):
         window.visualization_mode.setCurrentText('Follow selection')
         assert window.visualization_state.scope.detections == {1, 3, 5}
         window.layer_widgets['centers'].setChecked(True)
+        window.layer_widgets['inspection'].setChecked(False)
         window.visualization_mode.setCurrentText('Manual')
         assert not window.layers()['centers']
         assert window.stroke_width.value() == 2
@@ -154,6 +189,7 @@ def test_mode_preferences_context_and_refresh(app):
     try:
         assert restored.visualization_mode.currentText() == 'Manual'
         assert not restored.layer_widgets['centers'].isChecked()
+        assert restored.layer_widgets['inspection'].isChecked()
     finally:
         restored.close(); app.processEvents()
 

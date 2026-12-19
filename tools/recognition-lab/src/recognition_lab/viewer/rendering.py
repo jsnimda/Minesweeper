@@ -67,6 +67,25 @@ def current_numeric_labels(selection, image, pipeline):
     return tuple(labels)
 
 
+def draw_inspection_outlines(canvas, result, layers, style, magnification, dpr, scope=None):
+    """Draw lightweight viewer affordances for detections lacking visible boxes."""
+    if result is None or not layers.get('inspection') or dpr is None:
+        return
+    full_boxes = layers.get('detections') and style.opacity > 0
+    rendered = (
+        scope.detections if scope is not None and scope.detections is not None
+        else frozenset(range(len(result.detections)))
+    ) if full_boxes else frozenset()
+    width = 1.0 / magnification
+    paint = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style, StrokeWidth=width)
+    for index, detection in enumerate(result.detections):
+        if index in rendered:
+            continue
+        color = DETECTION_COLORS.get(detection.name.lower(), 0xff167d86)
+        paint.setColor(round(((color >> 24) & 255) * .3) << 24 | (color & 0xffffff))
+        canvas.drawRect(skia.Rect.MakeLTRB(*detection.box), paint)
+
+
 def numeric_label_position(box, width, height, padding, image_size, occupied):
     """Place a label below or above a detection, staying in the image when possible."""
     image_width, image_height = image_size
@@ -117,6 +136,7 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
         r, g, b = (color >> 16) & 255, (color >> 8) & 255, color & 255
         foreground = 0xff000000 if (299*r + 587*g + 114*b) >= 150000 else 0xffffffff
         canvas.drawString(text, x + pad, top + pad + font_size, font, skia.Paint(Color=color_with_opacity(foreground), AntiAlias=True))
+    draw_inspection_outlines(canvas, result, layers, style, magnification, dpr, scope)
     if layers.get('detections'):
         for index, d in enumerate(result.detections):
             if scope is not None and scope.detections is not None and index not in scope.detections:
