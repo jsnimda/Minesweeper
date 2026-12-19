@@ -89,6 +89,8 @@ def test_disabled_never_schedules_even_if_preference_changes(project, monkeypatc
 
 
 def test_enabled_is_deferred_until_show_and_runs_once(project, monkeypatch):
+    (project / 'models').mkdir()
+    (project / 'models' / 'detection.pt').touch()
     window = ui.MainWindow()
     calls = []
     monkeypatch.setattr(window.lifecycle_controller, 'load_all_models', lambda: calls.append(window.isVisible()))
@@ -175,6 +177,7 @@ def test_pending_startup_skips_busy_or_closed_window(project, monkeypatch, block
 
 
 def test_manual_load_all_remains_available_when_disabled(project, monkeypatch):
+    set_settings(project, {'preferences/auto_load_models': False, 'models/yolo/path': 'missing.pt'})
     window = ui.MainWindow()
     calls = []
     monkeypatch.setattr(window.operations, 'start_with_progress', lambda fn, done, **kwargs: calls.append(kwargs))
@@ -219,3 +222,122 @@ def test_startup_runs_existing_worker_and_isolates_failures(project, monkeypatch
         assert 'phase: failed' in window.session_log.text()
     finally:
         close(window)
+
+
+@pytest.mark.parametrize('files', [(), ('detection.pt', 'cell_recognition.pt'),
+                                   ('detection.pt', 'geometry.pt', 'cell_recognition.pt', 'numeric_recognition.pt')])
+@pytest.mark.parametrize('auto_load', [False, True])
+def test_fresh_default_configuration(project, monkeypatch, files, auto_load):
+    models = project / 'models'
+    models.mkdir()
+    for name in files:
+        (models / name).write_bytes(b'not validated during discovery')
+    set_settings(project, {'preferences/auto_load_models': auto_load})
+    window = ui.MainWindow()
+    calls = []
+    monkeypatch.setattr(window.lifecycle_controller, 'load_all_models', lambda: calls.append(True))
+    try:
+        names = ('detection.pt', 'geometry.pt', 'cell_recognition.pt', 'numeric_recognition.pt')
+        assert [window.model_controls.checkpoint_field(key).text() for key in ('yolo', 'phase', 'cell', 'numeric')] == [
+            str(models / name) for name in names]
+        assert [window.configuration_controller.configured_path(key) is not None for key in ('yolo', 'phase', 'cell', 'numeric')] == [name in files for name in names]
+        assert [window.actions['load_' + key].isEnabled() for key in ('yolo', 'phase', 'cell', 'numeric')] == [name in files for name in names]
+        assert window.model_indicator() == ((None, 'Configured models not loaded', '') if files else
+                                            ('#d38a00', 'No models configured', 'Models not configured'))
+        window.show(); QApplication.processEvents()
+        assert calls == ([True] if auto_load and files else [])
+    finally:
+        close(window)
+
+
+def test_no_model_directory_and_directory_checkpoint(project):
+    window = ui.MainWindow()
+    try:
+        assert window.model_status_text.text() == 'Models not configured'
+        assert all(window.configuration_controller.configured_path(key) is None for key in ('yolo', 'phase', 'cell', 'numeric'))
+        assert window.model_controls.loaded.text().count('No checkpoint configured') == 4
+    finally:
+        close(window)
+    (project / 'models' / 'detection.pt').mkdir(parents=True)
+    window = ui.MainWindow()
+    try:
+        assert window.configuration_controller.configured_path('yolo') is None
+    finally:
+        close(window)
+
+
+def test_saved_empty_paths_override_discovery(project):
+    models = project / 'models'; models.mkdir()
+    (models / 'detection.pt').touch()
+    set_settings(project, {'models/yolo/path': '', 'preferences/auto_load_models': False})
+    window = ui.MainWindow()
+    try:
+        assert window.model_controls.yolo_path.text() == ''
+        assert window.model_status_text.text() == 'Models not configured'
+    finally:
+        close(window)
+
+
+def test_checkpoint_browser_initial_directory_and_cancel(project, monkeypatch):
+    set_settings(project, {'preferences/auto_load_models': False})
+    window = ui.MainWindow()
+    initial = []
+    monkeypatch.setattr(ui.QFileDialog, 'getOpenFileName', lambda parent, title, path: (initial.append(path) or '', ''))
+    try:
+        field = window.model_controls.yolo_path
+        window.choose_path(field)
+        assert initial[-1] == str(project / 'models' / 'detection.pt')
+        field.clear()
+        window.choose_path(field)
+        assert initial[-1] == str(project) and field.text() == ''
+        (project / 'models').mkdir()
+        window.choose_path(field)
+        assert initial[-1] == str(project / 'models') and field.text() == ''
+        field.setText('custom/missing.pt')
+        window.choose_path(field)
+        assert initial[-1] == 'custom/missing.pt' and field.text() == 'custom/missing.pt'
+    finally:
+        close(window)
+
+
+def test_invalid_discovered_checkpoint_uses_normal_failure(project, monkeypatch):
+    models = project / 'models'; models.mkdir()
+    checkpoint = models / 'detection.pt'; checkpoint.write_bytes(b'invalid')
+    window = ui.MainWindow()
+    attempted = []
+    def fail_load(path):
+        attempted.append(path)
+        raise ValueError('invalid checkpoint')
+    monkeypatch.setattr(window.pipeline, 'load_yolo', fail_load)
+    try:
+        window.show(); QApplication.processEvents()
+        loop = QEventLoop(); poll = QTimer()
+        poll.timeout.connect(lambda: loop.quit() if window.operations.worker is None else None)
+        poll.start(10); QTimer.singleShot(5000, loop.quit); loop.exec(); poll.stop()
+        QApplication.processEvents()
+        assert attempted == [str(checkpoint)]
+        assert 'yolo' in window.lifecycle_controller.failures
+        assert window.model_status_text.text() == 'Model loading failed'
+    finally:
+        close(window)
+
+
+def test_default_added_between_launches_and_relative_paths(project):
+    set_settings(project, {'preferences/auto_load_models': False, 'models/yolo/path': 'models/../models/detection.pt'})
+    first = ui.MainWindow()
+    try:
+        assert first.configuration_controller.configured_path('yolo') is None
+        assert not first.actions['load_yolo'].isEnabled()
+        first.lifecycle_controller.model_action('yolo', True)
+        assert first.operations.worker is None
+    finally:
+        close(first)
+    (project / 'models').mkdir()
+    (project / 'models' / 'detection.pt').touch()
+    second = ui.MainWindow()
+    try:
+        assert second.configuration_controller.configured_path('yolo') == (project / 'models' / 'detection.pt').resolve()
+        assert second.actions['load_yolo'].isEnabled()
+        assert 'YOLO: Configured, not loaded' in second.model_controls.loaded.text()
+    finally:
+        close(second)

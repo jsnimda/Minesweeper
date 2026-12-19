@@ -1,7 +1,7 @@
 from PySide6.QtCore import QSettings, QSignalBlocker
 from PySide6.QtWidgets import QInputDialog, QMessageBox
 
-from .configuration import MODEL_KEYS, checkpoint_path, stored_path
+from .configuration import MODEL_KEYS, checkpoint_path, effective_checkpoint_path, stored_path
 from .profiles import ModelProfiles, stored_inference_policy
 
 
@@ -46,9 +46,7 @@ class ModelConfigurationController:
             widget.valueChanged.connect(self.save_model_configuration)
 
     def configured_path(self, key):
-        path = checkpoint_path(self.controls.checkpoint_field(key).text(), self.project_root)
-        # The existing cell and numeric defaults point to the browse directory.
-        return None if key in ('cell', 'numeric') and path == (self.project_root / 'models').resolve() else path
+        return effective_checkpoint_path(self.controls.checkpoint_field(key).text(), key, self.project_root)
 
     def model_configuration(self):
         config = {f'{key}/path': stored_path(self.controls.checkpoint_field(key).text(), self.project_root) for key in MODEL_KEYS}

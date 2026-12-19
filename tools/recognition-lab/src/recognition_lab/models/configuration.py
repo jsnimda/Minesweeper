@@ -6,6 +6,21 @@ from time import perf_counter
 from .identity import fingerprint_before_load
 
 MODEL_KEYS = ('yolo', 'phase', 'cell', 'numeric')
+DEFAULT_CHECKPOINT_FILENAMES = {
+    'yolo': 'detection.pt',
+    'phase': 'geometry.pt',
+    'cell': 'cell_recognition.pt',
+    'numeric': 'numeric_recognition.pt',
+}
+
+
+def model_directory(root):
+    return root / 'models'
+
+
+def default_checkpoint_paths(root):
+    return {key: model_directory(root) / filename for key, filename in DEFAULT_CHECKPOINT_FILENAMES.items()}
+
 
 
 @dataclass(frozen=True)
@@ -96,6 +111,12 @@ def checkpoint_path(value, root):
         return None
     path = Path(value.strip()).expanduser()
     return (path if path.is_absolute() else root / path).resolve()
+
+
+def effective_checkpoint_path(value, key, root):
+    path = checkpoint_path(value, root)
+    default = default_checkpoint_paths(root)[key].resolve()
+    return None if path is None or (path == default and not path.is_file()) else path
 
 
 def stored_path(value, root):

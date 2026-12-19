@@ -18,6 +18,7 @@ def test_worker_progress_completion_and_summary_are_delivered_on_gui_thread(monk
     try:
         for key in ('phase', 'cell', 'numeric'):
             window.model_controls.checkpoint_field(key).clear()
+        window.model_controls.yolo_path.setText('custom.pt')
         controller = window.lifecycle_controller
         def load(pipeline, configurations, progress, **kwargs):
             observed.append(('load', QThread.currentThread() == gui))

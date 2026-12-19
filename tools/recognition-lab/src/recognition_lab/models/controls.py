@@ -4,7 +4,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout
 
 from grid_geometry.recognition.inference_policy import INFERENCE_POLICIES
 
-from .configuration import MODEL_KEYS
+from .configuration import MODEL_KEYS, default_checkpoint_paths
 
 
 class ModelControls:
@@ -22,10 +22,8 @@ class ModelControls:
         self.profile_menu_button.setMenu(menu); self.profile_menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         profile_layout.addWidget(self.profile_selector, 1); profile_layout.addWidget(self.profile_modified); profile_layout.addWidget(self.profile_menu_button)
         form.addRow('Profile', profile_row)
-        self.yolo_path = QLineEdit(str(project_root/'models/yolo.pt'))
-        self.phase_path = QLineEdit(str(project_root / 'models/phase_grid_unet.pt'))
-        self.cell_path = QLineEdit(str(project_root / 'models'))
-        self.numeric_path = QLineEdit(str(project_root / 'models'))
+        for key, path in default_checkpoint_paths(project_root).items():
+            setattr(self, key + '_path', QLineEdit(str(path)))
         self.model_browse_buttons = []
         self.cell_path.setToolTip('Choose a cell checkpoint in the models directory, such as '
                                  'cell_independent_v1.pt, cell_dual_head_v1.pt, or cell_board_context_v1.pt. '

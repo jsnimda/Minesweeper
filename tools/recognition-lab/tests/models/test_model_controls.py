@@ -15,9 +15,8 @@ def test_model_controls_form_and_actions(tmp_path):
     browsed = []
     controls = ModelControls(form, actions, tmp_path, browsed.append)
     try:
-        assert [controls.checkpoint_field(key).text() for key in keys] == [
-            str(tmp_path / 'models/yolo.pt'), str(tmp_path / 'models/phase_grid_unet.pt'),
-            str(tmp_path / 'models'), str(tmp_path / 'models')]
+        assert [controls.checkpoint_field(key).text() for key in keys] == [str(tmp_path / 'models' / name) for name in
+                ('detection.pt', 'geometry.pt', 'cell_recognition.pt', 'numeric_recognition.pt')]
         assert controls.device.currentText() == 'auto'
         assert (controls.imgsz.value(), controls.conf.value(), controls.padding.value(), controls.batch_size.value()) == (1280, .25, 0, 8)
         assert (controls.imgsz.minimum(), controls.imgsz.maximum()) == (32, 8192)

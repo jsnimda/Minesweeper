@@ -1,6 +1,4 @@
-from pathlib import Path
-
-from .configuration import MODEL_KEYS, checkpoint_path, load_configured, summary
+from .configuration import MODEL_KEYS, load_configured, summary
 
 
 class ModelLifecycleController:
@@ -43,7 +41,7 @@ class ModelLifecycleController:
 
     def update_action_availability(self, idle):
         for key in MODEL_KEYS:
-            self.actions['load_' + key].setEnabled(idle)
+            self.actions['load_' + key].setEnabled(idle and self.configuration_controller.configured_path(key) is not None)
             self.actions['unload_' + key].setEnabled(idle and getattr(self.pipeline, key) is not None)
         self.actions['load_all_models'].setEnabled(idle and any(self.configuration_controller.configured_path(key) is not None for key in MODEL_KEYS))
         self.actions['unload_all_models'].setEnabled(idle and any(getattr(self.pipeline, key) is not None for key in MODEL_KEYS))
@@ -55,13 +53,14 @@ class ModelLifecycleController:
             self.failures.pop(key, None)
             self.model_unloaded(key)
             self.log_event('info', f'{key} model', 'Unloaded'); self.update_loaded(); return
-        path = str(checkpoint_path(self.model_controls.checkpoint_field(key).text(), self.project_root) or '')
+        path = self.configuration_controller.configured_path(key)
+        if path is None: return
         device = self.model_controls.device.currentText()
         settings = self.settings()
         warm_up = self.warm_up()
         outcomes = []
         def action(progress):
-            outcomes.extend(load_configured(self.pipeline, [(key, Path(path), device)], progress,
+            outcomes.extend(load_configured(self.pipeline, [(key, path, device)], progress,
                                             settings=settings, warm_up=warm_up, force=True, raise_load=True))
         verb = 'replacement' if getattr(self.pipeline, key) is not None else 'load'
         def loaded(_):
@@ -151,7 +150,7 @@ class ModelLifecycleController:
             failure = self.failures.get(key)
             changed = path is not None and (configured != path or
                 (key in ('cell', 'numeric') and getattr(self.pipeline, key + '_requested_device', None) != self.model_controls.device.currentText()))
-            status = ('Loading failed: ' + failure if failure else 'No checkpoint configured' if configured is None else
+            status = ('No checkpoint configured' if configured is None else 'Loading failed: ' + failure if failure else
                       'Configured, not loaded' if path is None else 'Configuration changed since loading' if changed else 'Configured checkpoint loaded')
             if path is None:
                 if self.pipeline.preparation.failure(key) is not None:
