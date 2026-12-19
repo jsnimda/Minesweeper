@@ -291,7 +291,8 @@ def test_two_grid_interaction_and_worker_delivery(app, window):
     window.content_mode.setCurrentText('Source image')
     assert window.cell_overlay.isEnabled()
     window.set_frame(Frame(np.array(Image.new('RGB', (32, 20))), None, 'next'))
-    assert not window.cell_overlay.isEnabled() and not state.cell_results()
+    assert window.cell_overlay.isEnabled() and not state.cell_results()
+    assert not window.visualization_state.effective('cell')
     assert 'Recognition cell' not in inspect(window, 3, 5)
 
 
@@ -581,8 +582,10 @@ def test_source_overlay_paints_fills_outlines_geometry_labels_then_selection(win
                     if kind == 'fill' and color in (probability_color(.2), probability_color(.3))]
     assert max(cell_fills) < min(solver_fills) <= max(solver_fills) < indices[2]
 
-    assert not window.layer_widgets['numeric'].isEnabled()
-    assert not window.layer_widgets['tiles'].isEnabled()
+    assert window.layer_widgets['numeric'].isEnabled()
+    assert window.layer_widgets['tiles'].isEnabled()
+    assert not window.visualization_state.effective('numeric')
+    assert not window.visualization_state.effective('tiles')
     assert ('text', '123', None) not in calls
     assert not any(kind == 'text' and text.startswith('Obs ') for kind, text, _ in calls)
     window.solver_overlay.setChecked(False)

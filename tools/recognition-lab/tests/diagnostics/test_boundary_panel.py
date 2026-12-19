@@ -15,7 +15,11 @@ def test_boundary_panel_navigation_and_snapshot_lifecycle():
         state, groups, boundary = fixture(); identity = groups['observations'].id
         panel.set_context(state.snapshot, identity)
         assert panel.inspect.isEnabled() and panel.data is None
+        assert panel.show_overlay.isEnabled() and panel.show_overlay.toolTip()
+        panel.show_overlay.click()
+        assert not panel.active and panel.overlay_for(state.snapshot, identity) is None
         panel.inspect.click(); panel.side.setCurrentText('Bottom')
+        assert panel.overlay_for(state.snapshot, identity) is panel.overlay
         assert panel.chain.count() == 6
         assert panel.data.attempt is boundary.chains[0].attempts[1]
         panel.attempt.setCurrentIndex(0)
@@ -26,9 +30,6 @@ def test_boundary_panel_navigation_and_snapshot_lifecycle():
         assert panel.response.series[0][1][0] == 21.
         panel.response.resize(500, 180)
         assert not panel.response.grab().isNull()
-        assert panel.overlay_for(state.snapshot, identity) is None
-        panel.show_overlay.setChecked(True)
-        assert panel.overlay_for(state.snapshot, identity) is panel.overlay
         panel.set_context(state.snapshot, identity)
         assert panel.active
         panel.chain.setCurrentIndex(4)

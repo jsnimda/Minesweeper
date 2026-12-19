@@ -64,7 +64,9 @@ class BoundaryPanel(QWidget):
         for widget in (self.side, self.space, self.chain):
             widget.setEnabled(self.active)
         self.attempt.setEnabled(self.active and self.attempt.count() > 0)
-        self.show_overlay.setEnabled(self.active and self.data is not None)
+        self.show_overlay.setToolTip(
+            'Show inspected boundaries on the source image.' if self.data is not None
+            else 'Requires inspected boundary data.')
 
     def _clear_plots(self):
         self.response.set_data('Boundary response sum', '', ())

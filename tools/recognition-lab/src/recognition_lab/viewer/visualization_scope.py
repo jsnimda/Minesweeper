@@ -147,10 +147,8 @@ class VisualizationState:
                 widget.setChecked(visible.get(key, False))
 
     def set_availability(self, availability):
-        """Availability gates controls; it never changes requested visibility."""
+        """Update rendering prerequisites independently of requested visibility."""
         self.availability = {key: bool(availability.get(key, False)) for key in self.widgets}
-        for key, widget in self.widgets.items():
-            widget.setEnabled(self.availability[key])
 
     def clear_temporary_overrides(self):
         """Discard Follow selection layer overrides and resolve current defaults again."""

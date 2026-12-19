@@ -189,13 +189,16 @@ def test_mode_preferences_context_and_refresh(app):
         assert window.visualization_state.scope.detections == {1, 3, 5}
         assert window.layers()['detections'] and window.layers()['numeric'] and not window.layers()['boundaries']
         assert window.layers()['inspection']
-        window.layer_widgets['boundaries'].setChecked(True)
+        window.actions['grid'].trigger()
+        assert window.visualization_state.overrides['boundaries']
+        assert not window.visualization_state.effective('boundaries')
         window.stroke_width.setValue(2)
         first.setExpanded(False); first.setExpanded(True)
         window.redraw(); window.result_tree_controller.rebuild(); window.redraw()
         assert window.layers()['boundaries'] and window.visualization_state.scope.detections == {1, 3, 5}
         second = find_item(tree, groups[1].identity); tree.setCurrentItem(second)
         assert not window.layers()['boundaries'] and window.visualization_state.scope.detections == {0, 2, 4}
+        assert not window.actions['grid'].isChecked()
         window.visualization_mode.setCurrentText('Manual')
         assert not window.layers()['inspection']
         assert window.layers()['detection_labels']
@@ -203,7 +206,7 @@ def test_mode_preferences_context_and_refresh(app):
         assert window.layers()['detections']
         window.layer_widgets['inspection'].setChecked(True)
         assert window.visualization_state.scope.detections is None
-        window.layer_widgets['centers'].setChecked(False)
+        window.layer_widgets['centers'].click()
         first = find_item(tree, groups[0].identity); tree.setCurrentItem(first)
         assert not window.layers()['centers'] and window.visualization_state.scope.detections is None
         window.visualization_mode.setCurrentText('Follow selection')
@@ -407,18 +410,34 @@ def test_pixel_grid_availability_tracks_zoom_without_clearing_request(app):
 
     window = MainWindow()
     try:
+        assert window.pixel_grid.isEnabled() and window.toolbar_pixel_grid.isEnabled()
+        window.toolbar_pixel_grid.trigger()
+        assert window.pixel_grid.isChecked()
         window.set_frame(Frame(np.zeros((100, 100, 3), dtype=np.uint8), None, 'pixel grid'))
-        window.pixel_grid.setChecked(True)
-        assert not window.pixel_grid.isEnabled()
-        assert window.pixel_grid.isChecked() and window.canvas.pixel_grid_visible
+        window.show()
+        app.processEvents()
+        window.canvas.set_transform(ViewportTransform(1))
+        low_zoom = window.canvas.grab().toImage()
+        window.pixel_grid.click()
+        assert not window.toolbar_pixel_grid.isChecked()
+        assert low_zoom == window.canvas.grab().toImage()
+        window.pixel_grid.click()
+        assert window.toolbar_pixel_grid.isChecked() and window.canvas.pixel_grid_visible
         scope = window.visualization_state.scope
         visualization = window.canvas.visualization
         window.canvas.set_transform(ViewportTransform(8))
         assert window.pixel_grid.isEnabled() and window.pixel_grid.isChecked()
         assert window.visualization_state.scope is scope and window.canvas.visualization is visualization
+        with_grid = window.canvas.grab().toImage()
+        window.toolbar_pixel_grid.trigger()
+        assert not window.pixel_grid.isChecked()
+        assert with_grid != window.canvas.grab().toImage()
+        window.toolbar_pixel_grid.trigger()
+        assert with_grid == window.canvas.grab().toImage()
         window.canvas.set_transform(ViewportTransform(1))
-        assert not window.pixel_grid.isEnabled() and window.pixel_grid.isChecked()
+        assert window.pixel_grid.isEnabled() and window.pixel_grid.isChecked()
         assert window.canvas.pixel_grid_visible
+        assert low_zoom == window.canvas.grab().toImage()
     finally:
         window.close(); app.processEvents()
 
@@ -431,7 +450,6 @@ def test_layer_availability_preserves_requests_and_restores_for_manual_scope(app
         window.recognition_controller.accept_result(result)
         state = window.session.selection
         groups = explorer_items(state.snapshot)
-        first, second = (find_item(window.result_tree, groups[i].identity) for i in range(2))
         # A numeric result exists globally but is outside the selected game's scope.
         state.current_numeric_result = lambda index, image, pipeline: (
             SimpleNamespace(inference=SimpleNamespace(text='other game')) if index == 0 else None)
@@ -440,17 +458,25 @@ def test_layer_availability_preserves_requests_and_restores_for_manual_scope(app
         first = find_item(window.result_tree, groups[0].identity)
         window.result_tree.setCurrentItem(first)
         numeric = window.layer_widgets['numeric']
-        assert numeric.isChecked() and not numeric.isEnabled()
-        assert window.layer_widgets['inspection'].isEnabled()
-        window.layer_widgets['boundaries'].setChecked(True)
-        assert window.layer_widgets['boundaries'].isChecked() and not window.layer_widgets['boundaries'].isEnabled()
-        assert not window.actions['grid'].isEnabled()
+        assert numeric.isChecked() and numeric.isEnabled()
+        assert 'current scope' in numeric.toolTip()
+        assert not window.visualization_state.effective('numeric')
+        scope = window.visualization_state.scope
+        boundaries = window.layer_widgets['boundaries']
+        assert boundaries.isEnabled() and window.actions['grid'].isEnabled()
+        assert boundaries.toolTip() in window.actions['grid'].toolTip()
+        window.actions['grid'].trigger()
+        assert boundaries.isChecked() and window.actions['grid'].isChecked()
+        assert not window.visualization_state.effective('boundaries')
+        assert window.visualization_state.scope is scope
+        assert window.session.result is result and not window.operations.active
 
         # Adding an in-scope result restores availability without changing the request.
         state.current_numeric_result = lambda index, image, pipeline: (
             SimpleNamespace(inference=SimpleNamespace(text='in scope')) if index in (0, 5) else None)
         window.redraw()
-        assert numeric.isChecked() and numeric.isEnabled()
+        assert numeric.isChecked() and window.visualization_state.effective('numeric')
+        assert not numeric.toolTip()
         window.layer_widgets['detections'].setChecked(False)
         assert window.layer_widgets['inspection'].isEnabled()
         assert window.visualization_state.effective('detections') is False

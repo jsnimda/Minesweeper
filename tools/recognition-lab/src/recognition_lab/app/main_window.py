@@ -51,7 +51,7 @@ from ..viewer.image_viewer import ImageViewer
 from ..viewer.rendering import (RecognitionStyle, current_numeric_labels, rendering_availability, draw,
                                 draw_boundary_selection, draw_inspection_outlines, draw_selection)
 from ..viewer.selection import hit_detection, image_point, selection_region
-from ..viewer.viewport import WHEEL_STEP_FACTOR, visible_pixel_grid
+from ..viewer.viewport import WHEEL_STEP_FACTOR
 from ..viewer.visualization_scope import VisualizationState
 from ..viewer.solver_visualization import (draw_solver_guess, draw_solver_overlay, solver_overlay_description,
                                             visible_solver_result)
@@ -365,6 +365,7 @@ class MainWindow(QMainWindow):
         layout.addStretch(1)
 
         self.pixel_grid = QCheckBox('Show source pixel grid')
+        self.pixel_grid.setToolTip(self.toolbar_pixel_grid.toolTip())
         self.pixel_grid.toggled.connect(self.canvas.set_pixel_grid_visible)
         forms['Image'].addRow(self.pixel_grid)
         self.toolbar_pixel_grid.toggled.connect(self.pixel_grid.setChecked)
@@ -609,7 +610,6 @@ class MainWindow(QMainWindow):
         self.cursor_status = QLabel('Cursor: —'); self.device_status = QLabel('Device setting: auto')
         for label in (self.image_status, self.zoom_status, self.cursor_status, self.device_status): self.statusBar().addPermanentWidget(label)
         self.canvas.magnification_changed.connect(self.update_zoom_status)
-        self.canvas.transform_changed.connect(self.update_pixel_grid_availability)
         self.viewer_content = ViewerContent(
             self.session, self.canvas, self.content_mode, self.content_label, self.legend_label,
             self.image_status, self.cursor_status)
@@ -1039,11 +1039,8 @@ class MainWindow(QMainWindow):
                 solver_result = None
         availability['solver'] = solver_result is not None
         self.visualization_state.set_availability(availability)
-        self.update_pixel_grid_availability()
-        self.actions['grid'].setEnabled(self.session.frame is not None and availability['boundaries'])
+        self.update_layer_tips(source_image=source_image, solver_mode=solver_mode)
         cell_effective = self.visualization_state.effective('cell')
-        self.cell_overlay.setEnabled(cell_available)
-        self.cell_opacity.setEnabled(cell_effective)
         self.cell_legend.setText(('Cell visualization unavailable for this content' if not cell_available else
                                   'Cell visualization off' if not self.cell_visible.isChecked() else
                                   STATE_LEGEND if cell_mode == 'Predicted states' else CONFIDENCE_LEGEND))
@@ -1051,7 +1048,6 @@ class MainWindow(QMainWindow):
         solver_enabled = self.visualization_state.effective('solver')
         if not solver_enabled:
             solver_result = None
-        self.solver_probability_labels.setEnabled(solver_enabled)
         carried_geometry = bool(selection.snapshot and selection.snapshot.result.carried_geometry)
         solver_note = solver_overlay_description(solver_result, carried_geometry=carried_geometry)
         self.solver_overlay_legend.setText(solver_note)
@@ -1117,14 +1113,36 @@ class MainWindow(QMainWindow):
         self.canvas.refresh_cursor()
         self.overlay.update()
 
-    def update_pixel_grid_availability(self, *args):
-        source_image = (hasattr(self, 'viewer_content') and self.viewer_content.kind == 'source'
-                        and self.session.frame is not None)
-        available = bool(source_image and self.canvas.image_size and visible_pixel_grid(
-            self.canvas.transform, self.canvas.image_size, (self.canvas.width(), self.canvas.height()),
-            self.canvas.tracked_dpr) is not None)
-        self.pixel_grid.setEnabled(available)
-        self.toolbar_pixel_grid.setEnabled(available)
+    def update_layer_tips(self, *, source_image, solver_mode):
+        missing_result = {
+            'detections': 'No detections in the current scope.',
+            'detection_labels': 'No detections in the current scope.',
+            'numeric': 'No numeric results in the current scope.',
+            'inspection': 'No detections to outline.',
+            'boundaries': 'No grid boundaries in the current scope.',
+            'centers': 'No cell centers in the current scope.',
+            'crops': 'No initial observation regions in the current scope.',
+            'tiles': 'No observation layout in the current scope.',
+            'initial_tiles': 'No initial tiles in the current scope.',
+            'retry_tiles': 'No retry tiles in the current scope.',
+            'cell': 'No cell recognition results in the current scope.',
+        }
+        availability = self.visualization_state.availability
+        for key, reason in missing_result.items():
+            tip = (reason if source_image else 'Requires a source image.') if not availability[key] else ''
+            self.visualization_state.widgets[key].setToolTip(tip)
+        boundary_tip = self.layer_widgets['boundaries'].toolTip()
+        self.actions['grid'].setToolTip('Show grid boundaries' + (f'. {boundary_tip}' if boundary_tip else ''))
+        cell_tip = self.cell_visible.toolTip()
+        self.cell_overlay.setToolTip(cell_tip)
+        self.cell_opacity.setToolTip(cell_tip)
+        solver_tip = ''
+        if not availability['solver']:
+            solver_tip = ('No solver results in the current scope.'
+                          if solver_mode in ('Source image', 'Recognized board')
+                          else 'Requires a source image or recognized board.')
+        self.solver_overlay.setToolTip(solver_tip)
+        self.solver_probability_labels.setToolTip(solver_tip or 'Shown with the solver visualization.')
 
     def refresh_derived_results(self):
         self.result_tree_controller.refresh()
