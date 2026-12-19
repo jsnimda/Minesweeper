@@ -101,10 +101,10 @@ def test_mixed_annotation_raster_preserves_preferred_positions_and_paint_order()
     ordinary = render()
     ordinary.assert_labels_are_visible_and_disjoint()
     assert ordinary.labels['timer 0.90'][0][:2] == (20, 16)
-    assert ordinary.labels[detection][0][:2] == (20, 59)
-    assert ordinary.labels['001'][0][0] == ordinary.labels[diagnostic][0][0] == 20
-    assert ordinary.labels['001'][0][1] >= ordinary.labels[detection][0][3]
-    assert ordinary.labels[diagnostic][0][1] >= ordinary.labels['001'][0][3]
+    assert ordinary.labels['001'][0][:2] == (20, 59)
+    assert ordinary.labels[detection][0][0] == ordinary.labels[diagnostic][0][0] == 20
+    assert ordinary.labels[detection][0][1] >= ordinary.labels['001'][0][3]
+    assert ordinary.labels[diagnostic][0][1] >= ordinary.labels[detection][0][3]
     assert ordinary.events[-4:] == ['timer 0.90', detection, '001', diagnostic]
     assert 'line' in ordinary.events[:-4]
     assert ordinary.labels == render().labels
@@ -178,3 +178,51 @@ def test_source_raster_placement_is_independent_of_selection_in_manual_scope():
     assert first.labels == second.labels
     assert not np.array_equal(first.surface.makeImageSnapshot().toarray(),
                               second.surface.makeImageSnapshot().toarray())
+
+
+def test_raster_crossing_preferred_origins_keep_source_anchor_order():
+    upper = Detection('grid', .9, (20, 15, 80, 40))
+    lower = Detection('grid', .8, (20, 30, 80, 60))
+    layers = {'detections': True}
+
+    def render(scale, detections):
+        return RasterAnnotations(200, 160, scale=scale).render(RecognitionResult(detections), layers)
+
+    for scale in (1, 2):
+        upper_preferred = render(scale, [upper]).labels['grid 0.90'][0]
+        lower_preferred = render(scale, [lower]).labels['grid 0.80'][0]
+        assert (upper_preferred[1] > lower_preferred[1]) == (scale == 1)
+        combined = render(scale, [lower, upper])
+        combined.assert_labels_are_visible_and_disjoint()
+        assert combined.labels['grid 0.90'][0] == upper_preferred
+        lower_placed = combined.labels['grid 0.80'][0]
+        assert lower_placed[1] >= upper_preferred[3]
+        if scale == 2:
+            assert lower_placed == lower_preferred
+        panned = RasterAnnotations(80, 50, scale=scale, dpr=2, offset=(-20, 0))
+        assert panned.render(RecognitionResult([lower, upper]), layers).labels == combined.labels
+
+
+def test_raster_distant_labels_overlap_when_zoomed_out_without_displacement():
+    left = Detection('grid', .9, (20, 140, 80, 160))
+    right = Detection('timer', .8, (120, 140, 180, 160))
+    layers = {'detections': True}
+
+    def render(scale, detections, **kwargs):
+        return RasterAnnotations(scale=scale, **kwargs).render(RecognitionResult(detections), layers)
+
+    reference = render(1, [left, right], width=260, height=180)
+    reference.assert_labels_are_visible_and_disjoint()
+    assert reference.labels['grid 0.90'][0][2] <= reference.labels['timer 0.80'][0][0]
+    far = render(.25, [left, right], width=130, height=100)
+    left_rect, _ = far.labels['grid 0.90']
+    right_rect, right_color = far.labels['timer 0.80']
+    assert left_rect[0] < right_rect[0] < left_rect[2]
+    assert left_rect[1] == right_rect[1]
+    assert far.labels['timer 0.80'] == render(.25, [right], width=130, height=100).labels['timer 0.80']
+    pixels = far.surface.makeImageSnapshot().toarray(colorType=skia.ColorType.kRGBA_8888_ColorType)
+    x, y = (int(value * .25 + 1) for value in right_rect[:2])
+    assert x < left_rect[2] * .25
+    assert tuple(pixels[y, x]) == ((right_color >> 16) & 255, (right_color >> 8) & 255, right_color & 255, 255)
+    panned = render(.25, [left, right], width=70, height=55, dpr=2, offset=(-12, 4))
+    assert panned.labels == far.labels

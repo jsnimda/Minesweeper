@@ -10,18 +10,29 @@ class Annotation:
     bounds: tuple  # Background and glyph ink union relative to the preferred origin.
     background_size: tuple
     preferred_origin: tuple
+    anchor_y: float  # Source y before any text offset or fallback.
+    reference_span: tuple  # Absolute source x interval at 100% logical zoom.
+
+
+def spans_overlap(first, second):
+    return first[0] < second[1] and second[0] < first[1]
 
 
 def place_annotations(annotations):
-    """Keep preferred x and move each label down only as far as earlier overlapping spans require."""
+    """Keep preferred x and space eligible labels in source anchor order."""
     origins = [item.preferred_origin for item in annotations]
     placed = []
-    for index in sorted(range(len(annotations)), key=lambda i: origins[i][1]):
-        x, preferred_y = origins[index]
-        left, top, right, bottom = annotations[index].bounds
-        left, right = x + left, x + right
-        y = max(preferred_y, max((lower - top for l, r, lower in placed
-                                  if left < r and l < right), default=preferred_y))
+    # Python's stable sort keeps submission order for equal source anchors.
+    for index in sorted(range(len(annotations)), key=lambda i: annotations[i].anchor_y):
+        item = annotations[index]
+        x, preferred_y = item.preferred_origin
+        left, top, right, bottom = item.bounds
+        span = (x + left, x + right)
+        y = preferred_y
+        for earlier_span, earlier_reference, earlier_bottom in placed:
+            if (spans_overlap(span, earlier_span)
+                    and spans_overlap(item.reference_span, earlier_reference)):
+                y = max(y, earlier_bottom - top)
         origins[index] = x, y
-        placed.append((left, right, y + bottom))
+        placed.append((span, item.reference_span, y + bottom))
     return origins

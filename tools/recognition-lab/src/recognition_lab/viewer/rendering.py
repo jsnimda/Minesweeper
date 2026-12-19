@@ -137,10 +137,24 @@ def draw_inspection_outlines(canvas, result, layers, style, magnification, dpr, 
         canvas.drawRect(skia.Rect.MakeLTRB(*detection.box), paint)
 
 
+def annotation_metrics(text, font, font_size, pad):
+    ink = skia.Rect()
+    width = font.measureText(text, bounds=ink) + 2 * pad
+    height = font_size + 2 * pad
+    baseline = pad + font_size
+    bounds = (min(0, pad + ink.left()), min(0, baseline + ink.top()),
+              max(width, pad + ink.right()), max(height, baseline + ink.bottom()))
+    return width, bounds
+
+
+def numeric_label_x(box, width, image_width):
+    return min(max(0., box[0]), max(0., image_width - width))
+
+
 def numeric_label_position(box, width, height, padding, image_size, occupied):
     """Place a label below or above a detection, staying in the image when possible."""
     image_width, image_height = image_size
-    x = min(max(0., box[0]), max(0., image_width - width))
+    x = numeric_label_x(box, width, image_width)
     candidates = (box[3] + padding, box[1] - padding - height)
     def overlaps(top):
         return any(x < right and x + width > left and top < bottom and top + height > upper
@@ -175,27 +189,36 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
 
     pad = logical(3) if interactive else dim(3)
     height = font_size + 2 * pad
+    reference_font = font
+    if interactive and (font_size, pad) != (13, 3):
+        reference_font = skia.Font(font.getTypeface(), 13)
 
-    def annotate(text, x, y, color, *, numeric_box=None):
+    def annotate(text, x, y, color, *, numeric_box=None, preferred_y_offset=0):
         if not interactive:
-            baseline = max(dim(14), y)
+            baseline = max(dim(14), y + preferred_y_offset)
             occupied.append((x, baseline - font_size, x + font.measureText(text), baseline))
             canvas.drawString(text, x, baseline, font, skia.Paint(Color=color_with_opacity(color), AntiAlias=True))
             return
 
-        ink = skia.Rect()
-        width = font.measureText(text, bounds=ink) + 2 * pad
-        baseline = pad + font_size
-        bounds = (min(0, pad + ink.left()), min(0, baseline + ink.top()),
-                  max(width, pad + ink.right()), max(height, baseline + ink.bottom()))
+        width, bounds = annotation_metrics(text, font, font_size, pad)
+        # At 100% logical zoom each logical pixel spans one source pixel.
+        reference_width, reference_bounds = width, bounds
+        if reference_font is not font:
+            reference_width, reference_bounds = annotation_metrics(text, reference_font, 13, 3)
+        reference_x = x
         if numeric_box is not None:
+            reference_x = numeric_label_x(numeric_box, reference_width, image_size[0])
             preferred = numeric_label_position(numeric_box, width, height, pad, image_size, ())
         else:
-            top = y - height
-            preferred = (x, y + pad if top < 0 else top)
+            drawing_y = y + preferred_y_offset
+            top = drawing_y - height
+            preferred = (x, drawing_y + pad if top < 0 else top)
+        reference_span = (reference_x + reference_bounds[0], reference_x + reference_bounds[2])
+        anchor_y = numeric_box[3] if numeric_box is not None else y
         r, g, b = (color >> 16) & 255, (color >> 8) & 255, color & 255
         foreground = 0xffffffff if numeric_box is not None or (299*r + 587*g + 114*b) < 150000 else 0xff000000
-        annotations.append(Annotation(text, color, foreground, bounds, (width, height), preferred))
+        annotations.append(Annotation(text, color, foreground, bounds, (width, height),
+                                      preferred, anchor_y, reference_span))
 
     def paint_label(text, x, top, width, height, color, foreground):
         canvas.drawRect(skia.Rect.MakeXYWH(x, top, width, height), skia.Paint(Color=color_with_opacity(color)))
@@ -286,7 +309,7 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
             continue
         board_label = (' accepted board' if compact.accepted else ' candidate extent') if interactive else ''
         annotate(f'{len(ys)-1}×{len(xs)-1}{board_label} board: {status}',
-                 float(xs[0]), float(ys[0])-dim(4), color)
+                 float(xs[0]), float(ys[0]), color, preferred_y_offset=-dim(4))
     if scope is not None:
         stroke.setColor(color_with_opacity(0xff72aaff))
         if layers.get('crops'):
@@ -300,7 +323,7 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
         draw_boundary_diagnostics(canvas, boundary_overlay, style, magnification, dpr)
         for edges, compact, color in grid_geometry:
             draw_grid_geometry(edges, compact, color)
-        # Place in preferred vertical order and paint in the existing layer order.
+        # Place in source anchor order and paint in the existing layer order.
         for item, origin in zip(annotations, place_annotations(annotations)):
             paint_label(item.text, *origin, *item.background_size, item.color, item.foreground)
 
