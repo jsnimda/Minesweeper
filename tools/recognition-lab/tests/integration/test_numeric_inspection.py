@@ -11,6 +11,7 @@ from recognition_lab.recognition.pipeline import Pipeline
 from recognition_lab.recognition.provenance import DetectionProvenance
 from recognition_lab.viewer.rendering import current_numeric_labels
 from tests.support.recognition import recognition_session
+from tests.integration.test_capture_continuation import window
 from recognition_lab.recognition.results import Crop, Detection, NumericRecognition, RecognitionResult
 from recognition_lab.inspection.inspector_controller import InspectorController, inspection_content, selected_numeric_result
 
@@ -196,3 +197,67 @@ def test_inspector_controller_properties_copy_and_empty_state(module_app, monkey
     inspector.refresh()
     assert not inspector.inspect.topLevelItemCount() and not inspector.copy_report_button.isEnabled()
     tabs.close()
+
+
+@pytest.mark.parametrize('name', ['timer', 'mine_counter'])
+def test_contextual_numeric_tabs_follow_selection_and_freshness(window, name):
+    import torch
+    from numeric_recognition.labels import NUM_CLASSES
+    from recognition_lab.recognition.state import ResultId
+
+    pipeline = window.pipeline
+    pipeline.numeric, pipeline.numeric_id = object(), 42
+    source = RecognitionResult(
+        [Detection(name, .9, (1, 2, 3, 3)), Detection('reset_button', .8, (4, 2, 6, 3))],
+        detection_provenance=DetectionProvenance('cpu', 'cpu', 'detector.pt', pipeline.yolo_id, 1280, .25))
+    window.recognition_controller.accept_result(source)
+    state = window.session.selection
+    tabs = window.inspector_pages
+    inspector = window.inspector_controller
+
+    def visible():
+        return [tabs.tabText(i) for i in range(tabs.count()) if tabs.isTabVisible(i)]
+
+    group = window.result_tree.topLevelItem(0)
+    window.result_tree.setCurrentItem(group)
+    assert visible() == ['Properties', 'Image']
+    assert inspector.inspect.topLevelItem(0).text(0) == 'Unassociated detections'
+
+    detection = state.snapshot.detection_id(0)
+    state.select(detection)
+    window.result_tree_controller.sync_selection()
+    window.refresh_selection()
+    properties = inspector.inspect.parentWidget()
+    assert tabs.currentWidget() is properties
+    tabs.setCurrentWidget(inspector.image_inspector)
+    window.inspection_tabs.setCurrentWidget(window.layers_panel)
+
+    crop = Image.new('RGB', (2, 1))
+    result = replace(result_for(crop, source, 0, '007', crop), source_image=window.session.frame.image)
+    result.inference.frame_logits = torch.zeros(2, NUM_CLASSES)
+    result.inference.frame_path = (0, 0)
+    state.numeric_results[0] = result
+    window.refresh_selection()
+    assert visible() == ['Properties', 'Numeric CTC', 'Image']
+    assert tabs.currentWidget() is inspector.image_inspector
+
+    window.recognition_controller.accept_result(replace(source), geometry_update=True)
+    assert tabs.currentWidget() is inspector.image_inspector
+    detection = state.snapshot.detection_id(0)
+    window.result_tree.setCurrentItem(window.result_tree.currentItem().child(0))
+    assert state.selected == ResultId(detection.snapshot, 'numeric', 0)
+    assert tabs.currentWidget() is inspector.numeric_diagnostics
+    assert inspector.numeric_diagnostics.canvas.data.text == '007'
+    assert window.inspection_tabs.currentWidget() is window.layers_panel
+
+    pipeline.numeric_id += 1
+    window.refresh_selection()
+    assert visible() == ['Properties', 'Image']
+    assert tabs.currentWidget() is properties
+
+    state.clear_numeric()
+    window.refresh_selection()
+    assert state.selected is None
+    assert visible() == ['Image']
+    assert tabs.currentWidget() is inspector.image_inspector
+    assert window.inspection_tabs.currentWidget() is window.layers_panel

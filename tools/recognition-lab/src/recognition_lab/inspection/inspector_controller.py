@@ -5,10 +5,11 @@ from PySide6.QtWidgets import (QApplication, QHeaderView, QLabel, QMenu, QPushBu
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ..diagnostics.numeric_diagnostics import NumericDiagnostics
+from ..recognition.game_association import associate_games
 from ..recognition.pipeline import Pipeline
 from ..recognition.session import RecognitionSession
 from .cell_inspector import CellInspector
-from .inspector import inspector_sections, property_report
+from .inspector import _section, inspector_sections, property_report
 from .image_inspector import ImageInspector
 from .numeric_inspection import NumericPreviews, numeric_section, numeric_status_section
 from .solver_inspection import solver_cell_details
@@ -20,10 +21,21 @@ def selected_numeric_result(session: RecognitionSession, pipeline: Pipeline):
     return selection.current_numeric_result(selection.detection_index(), image, pipeline)
 
 
-def inspection_content(session: RecognitionSession, pipeline: Pipeline):
+def inspection_content(session: RecognitionSession, pipeline: Pipeline, group=None):
     """Resolve properties, previews and CTC diagnostics from the same selection."""
     selection = session.selection
     sections = inspector_sections(selection.snapshot, selection.selected)
+    if group is not None and selection.snapshot is not None:
+        association = associate_games(selection.snapshot.result.detections)
+        if group.kind == 'game':
+            indices = next((game.detection_indices for game in association.games
+                            if game.anchor_index == group.index), ())
+            label = 'Game'
+        else:
+            indices = association.unassociated_indices
+            label = 'Unassociated detections'
+        if indices:
+            sections = (_section(label, [('Detections', len(indices))]),)
     numeric = selected_numeric_result(session, pipeline)
     if numeric is not None:
         sections += (numeric_section(numeric),)
@@ -42,6 +54,7 @@ class InspectorController:
         self.session = session
         self.pipeline = pipeline
         self.solver_controller = solver_controller
+        self.current_group = lambda: None
         inspect_panel = QWidget()
         inspect_layout = QVBoxLayout(inspect_panel)
         inspect_layout.setContentsMargins(0, 0, 0, 0)
@@ -88,7 +101,7 @@ class InspectorController:
             selection.cell_result, selection.selected_cell, solver, carried_geometry=carried))
 
     def refresh_properties(self):
-        sections, numeric = inspection_content(self.session, self.pipeline)
+        sections, numeric = inspection_content(self.session, self.pipeline, self.current_group())
         self.numeric_previews.set_result(numeric)
         self.numeric_diagnostics.set_result(numeric)
         self.inspect.clear()
@@ -114,7 +127,7 @@ class InspectorController:
             QApplication.clipboard().setText(value)
 
     def copy_inspect_report(self):
-        sections, _ = inspection_content(self.session, self.pipeline)
+        sections, _ = inspection_content(self.session, self.pipeline, self.current_group())
         if sections:
             QApplication.clipboard().setText(property_report(sections))
 

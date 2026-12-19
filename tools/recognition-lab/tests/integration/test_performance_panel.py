@@ -74,12 +74,21 @@ def test_explorer_tabs_and_inspector_do_not_change_recognition_selection(app, is
         assert [window.explorer_tabs.tabText(i) for i in range(window.explorer_tabs.count())] == ['Recognition', 'Performance', 'History']
         window.inspection_tabs.setCurrentWidget(window.layers_panel)
         window.explorer_tabs.setCurrentWidget(panel.explorer)
-        assert window.inspection_tabs.currentWidget() is window.inspector_panel
+        assert window.inspection_tabs.currentWidget() is window.layers_panel
         assert window.inspector_pages.currentWidget() is panel.inspector
         item = find(panel.tree, 'Grid 2 — cells')
         assert item is not None
         panel.tree.setCurrentItem(item)
         assert panel.inspector.title.text() == 'Grid 2 — cells'
+        assert window.inspection_tabs.currentWidget() is window.layers_panel
+        tabs = window.inspector_pages
+        assert [tabs.tabText(i) for i in range(tabs.count()) if tabs.isTabVisible(i)] == ['Performance', 'Image']
+        tabs.setCurrentWidget(window.inspector_controller.image_inspector)
+        window.refresh_selection()
+        assert tabs.currentWidget() is window.inspector_controller.image_inspector
+        panel.tree.itemClicked.emit(item, 0)
+        assert tabs.currentWidget() is panel.inspector
+        assert window.inspection_tabs.currentWidget() is window.inspector_panel
         assert state.selected == selected and state.selected_cell == cell
         window.refresh_selection()
         assert panel.tree.currentItem() is item

@@ -54,6 +54,7 @@ def test_solver_gameplay_images_and_restore(app, game):
     assert w.inspection_tabs.currentWidget() is w.inspector_panel
     tabs = w.inspector_pages
     assert tabs.currentWidget() is w.history_inspector
+    assert [tabs.tabText(i) for i in range(tabs.count()) if tabs.isTabVisible(i)] == ['History']
     assert not tabs.tabBar().isEnabled() and w.history_inspector.isEnabled()
     QTest.keyClick(w.history_inspector.properties, Qt.Key.Key_Tab, Qt.KeyboardModifier.ControlModifier)
     assert tabs.currentWidget() is w.history_inspector

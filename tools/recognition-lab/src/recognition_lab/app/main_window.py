@@ -26,7 +26,7 @@ from ..inspection.history_panel import HistoryPanel
 from ..inspection.history_viewer import HistoryViewer
 from ..inspection.cell_inspection import hit_recognition, selected_bounds
 from ..inspection.dense_inspection import OVERVIEW_MODE, PREDICTION_MODES
-from ..inspection.inspector_controller import InspectorController
+from ..inspection.inspector_controller import InspectorController, selected_numeric_result
 from ..inspection.result_tree_controller import ResultTreeController
 from ..models.configuration import MODEL_KEYS, checkpoint_path, model_directory, stored_path
 from ..models.configuration_controller import ModelConfigurationController
@@ -297,6 +297,7 @@ class MainWindow(QMainWindow):
         self.explorer_layout = explorer_layout
         self.performance_panel = PerformancePanel()
         self.explorer_tabs = QTabWidget()
+        self.recognition_explorer = explorer
         self.explorer_tabs.addTab(explorer, 'Recognition')
         self.explorer_tabs.addTab(self.performance_panel.explorer, 'Performance')
         self.history_panel = HistoryPanel(self.history_recorder.repository)
@@ -314,12 +315,72 @@ class MainWindow(QMainWindow):
         self.inspection_tabs.addTab(self.solver_panel, 'Solver')
         self.inspection_dock = self.make_dock('Inspection', self.inspection_tabs, Qt.DockWidgetArea.RightDockWidgetArea)
         self.performance_panel.bind_navigation(
-            self.explorer_tabs, self.inspector_pages, self._inspector_widgets['properties'],
+            self.explorer_tabs, self.inspector_pages, self.refresh_inspector_tabs,
             lambda: self.select_inspector_page('performance'))
 
     def select_inspector_page(self, mode):
-        self.inspector_pages.setCurrentWidget(self._inspector_widgets[mode])
+        if mode == 'cell' and self.explorer_tabs.currentWidget() is self.performance_panel.explorer:
+            self.explorer_tabs.setCurrentWidget(self.recognition_explorer)
+        self.refresh_inspector_tabs(restore=self._inspector_widgets[mode])
         self.inspection_tabs.setCurrentWidget(self.inspector_panel)
+
+    def _inspector_group(self):
+        identity = self.result_tree_controller.current_identity()
+        if (self.session.selection.selected is None and identity is not None
+                and identity.kind in ('game', 'unassociated')):
+            return identity
+        return None
+
+    def refresh_inspector_tabs(self, *, restore=None):
+        selection = self.session.selection
+        history = getattr(self, 'history_viewer', None)
+        frame = self.session.frame
+        if history is not None and history.active:
+            key = ('history', history.record.id)
+            available = {'history'}
+            preferred = 'history'
+        elif (self.explorer_tabs.currentWidget() is self.performance_panel.explorer
+              and (operation := self.performance_panel.selected_key) is not None):
+            key = ('performance', operation)
+            available = {'performance', 'image'} if frame is not None else {'performance'}
+            preferred = 'performance'
+        else:
+            identity = selection.selected
+            if selection.snapshot is None or selection.snapshot.node(identity) is None:
+                identity = self._inspector_group()
+            cell = selection.selected_cell
+            # A retained detection or group can receive a fresh snapshot ID during a geometry update.
+            role = (identity.kind, identity.index, identity.subindex) if identity is not None else None
+            key = (selection.detection_identity if role is not None else None,
+                   selection.selection_revision, role, cell)
+            available = {'image'} if frame is not None or identity is None else set()
+            preferred = 'image'
+            if identity is not None:
+                available.add('properties')
+                preferred = 'properties'
+                if selected_numeric_result(self.session, self.pipeline) is not None:
+                    available.add('numeric_ctc')
+                    if identity.kind == 'numeric':
+                        preferred = 'numeric_ctc'
+                if cell is not None:
+                    available.add('cell')
+                    preferred = 'cell'
+
+        tabs = self.inspector_pages
+        current = tabs.currentWidget()
+        widgets = {self._inspector_widgets[mode] for mode in available}
+        target = self._inspector_widgets[preferred]
+        if restore in widgets:
+            target = restore
+        elif key == self._inspector_context and current in widgets:
+            target = current
+        self._inspector_context = key
+        for widget in widgets:
+            tabs.setTabVisible(tabs.indexOf(widget), True)
+        tabs.setCurrentWidget(target)
+        for mode, widget in self._inspector_widgets.items():
+            if mode not in available:
+                tabs.setTabVisible(tabs.indexOf(widget), False)
 
     def _show_inspection_panel(self, panel):
         self.workspace_controller.exit_focus()
@@ -338,6 +399,7 @@ class MainWindow(QMainWindow):
         self._inspector_widgets = {}
         self.inspector_controller = InspectorController(
             self._inspector_widgets.__setitem__, self.session, self.pipeline, self.solver_controller)
+        self.inspector_controller.current_group = self._inspector_group
         self.history_inspector = HistoryInspector(self.history_recorder.repository)
         self._inspector_widgets.update(performance=self.performance_panel.inspector, history=self.history_inspector)
         for mode, label in (
@@ -345,6 +407,7 @@ class MainWindow(QMainWindow):
             ('performance', 'Performance'), ('history', 'History'), ('image', 'Image'),
         ):
             self.inspector_pages.addTab(self._inspector_widgets[mode], label)
+        self._inspector_context = None
         return panel
 
     def _build_layers_panel(self):
@@ -653,6 +716,7 @@ class MainWindow(QMainWindow):
         self.update_empty_states()
         self.lifecycle_controller.update_loaded()
         self.inspector_controller.refresh_properties()
+        self.refresh_inspector_tabs()
         self.redraw()
         QApplication.instance().paletteChanged.connect(self.update_action_icons)
         QApplication.instance().installEventFilter(self)
@@ -959,11 +1023,7 @@ class MainWindow(QMainWindow):
                 widget.setEnabled(True)
         self.file_list.setEnabled(not historical and not capturing)
         self.result_tree.setEnabled(not historical)
-        tab_bar = self.inspector_pages.tabBar()
-        tab_bar.setEnabled(not historical)
-        # QTabWidget handles Ctrl+Tab even when the tab bar is disabled.
-        for index in range(tab_bar.count()):
-            tab_bar.setTabEnabled(index, not historical or self.inspector_pages.widget(index) is self.history_inspector)
+        self.inspector_pages.tabBar().setEnabled(not historical)
         self.solver_dashboard.settings_panel.setEnabled(not historical)
         self.solver_dashboard.settings_toggle.setEnabled(not historical)
         if historical:
@@ -1158,7 +1218,9 @@ class MainWindow(QMainWindow):
         self.result_tree_controller.rebuild()
         self.refresh_selection()
 
-    def refresh_selection(self):
+    def refresh_selection(self, *, from_viewer=False):
+        if from_viewer and self.explorer_tabs.currentWidget() is self.performance_panel.explorer:
+            self.explorer_tabs.setCurrentWidget(self.recognition_explorer)
         self.refresh_derived_results()
         self.update_empty_states()
         self.update_action_states()
@@ -1571,7 +1633,7 @@ class MainWindow(QMainWindow):
             selection.snapshot, self.canvas.transform, point, self.canvas.image_size, True)
         selection.select(identity)
         self.result_tree_controller.sync_selection()
-        self.refresh_selection()
+        self.refresh_selection(from_viewer=True)
 
     def navigate_result(self, identity):
         bounds = selection_region(self.session.selection.snapshot, identity)
@@ -1593,6 +1655,7 @@ class MainWindow(QMainWindow):
                              index, frame.image if frame is not None else None, self.pipeline)) is not None)
         self.performance_panel.set_context(result, cells, numerics, selection.dense_prediction, model_ids,
                                            solvers=(value for _, value in self.solver_controller.results()))
+        self.refresh_inspector_tabs()
         if frame is None:
             return
         self.diagnostics_panel.update_reports(

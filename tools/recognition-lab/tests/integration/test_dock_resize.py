@@ -2,10 +2,9 @@ from threading import Event
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QToolButton
 from recognition_lab import solver_controller as solver_module
 from tests.integration.test_gameplay_workflow import game
-from tests.integration.test_capture_continuation import window
+from tests.integration.test_capture_continuation import initialized, window
 from tests.support.operations import deliver
 
 
@@ -77,16 +76,16 @@ def test_solver_text_wraps_and_other_docks_remain_resizable(app, game):
     resize_dock(app, window, window.explorer_dock, 220)
 
 
-def test_inspector_tabs_allow_narrow_dock_with_native_overflow(app, window):
+def test_contextual_inspector_tabs_keep_dock_resizable(app, window):
+    initialized(window)
     window.show()
     tabs = window.inspector_pages
     assert tabs.usesScrollButtons()
-    scroll_buttons = tabs.tabBar().findChildren(QToolButton, options=Qt.FindChildOption.FindDirectChildrenOnly)
     for index in range(tabs.count()):
-        tabs.setCurrentIndex(index)
-        resize_dock(app, window, window.inspection_dock, 220)
-        assert any(button.isVisible() for button in scroll_buttons)
-        resize_dock(app, window, window.inspection_dock, 650)
+        if tabs.isTabVisible(index):
+            tabs.setCurrentIndex(index)
+            resize_dock(app, window, window.inspection_dock, 220)
+            resize_dock(app, window, window.inspection_dock, 650)
 
 
 @pytest.mark.parametrize('width', [220, 650])

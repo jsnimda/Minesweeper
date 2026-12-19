@@ -103,7 +103,7 @@ def test_click_priority_modes_and_detection_fallback():
         session=SimpleNamespace(selection=selection), select_inspector_page=lambda x: events.append('tab'),
         inspector_controller=SimpleNamespace(cell_inspector=object()), show_diagnostics=lambda: events.append('diagnostics'), redraw=lambda: events.append('redraw'),
         result_tree_controller=SimpleNamespace(sync_selection=lambda: events.append('tree')),
-        refresh_selection=lambda: events.extend(['diagnostics', 'redraw']), layers=lambda: {'detections': True},
+        refresh_selection=lambda **kwargs: events.extend(['diagnostics', 'redraw']), layers=lambda: {'detections': True},
         vector_opacity=SimpleNamespace(value=lambda: 100))
     MainWindow.viewer_clicked(window, (4.5, 2))
     assert selection.selected_cell == (0, 1) and selection.selected == cell_identity and 'tree' in events
@@ -136,7 +136,7 @@ def _inspection_window(selection, events):
         inspector_controller=SimpleNamespace(cell_inspector=object()),
         result_tree_controller=SimpleNamespace(sync_selection=lambda: events.append(('tree', selection.selected))),
         layers=lambda: {'detections': False}, vector_opacity=SimpleNamespace(value=lambda: 0),
-        refresh_selection=lambda: events.append(('follow', selection.selected)),
+        refresh_selection=lambda **kwargs: events.append(('follow', selection.selected)),
         show_diagnostics=lambda: events.append('diagnostics'), redraw=lambda: events.append('redraw'),
     )
 
@@ -256,7 +256,7 @@ def test_select_cells_ignores_non_cell_annotations(annotation_over_cell):
         select_inspector_page=lambda value: events.append('inspector'),
         inspector_controller=SimpleNamespace(cell_inspector=object()),
         result_tree_controller=SimpleNamespace(sync_selection=lambda: events.append('tree')),
-        refresh_selection=lambda: events.append('refresh'),
+        refresh_selection=lambda **kwargs: events.append('refresh'),
         show_diagnostics=lambda: events.append('diagnostics'), redraw=lambda: events.append('redraw'),
     )
     if annotation_over_cell:

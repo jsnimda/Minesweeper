@@ -167,6 +167,13 @@ def inspector_sections(snapshot, identity):
     sections = _inspector_sections(snapshot, identity)
     if not sections:
         return sections
+    if identity.kind == 'cell':
+        result = snapshot.resolve(identity)
+        sections = (_section('Cell recognition', [
+            ('Rows', result.board.rows), ('Columns', result.board.columns),
+            ('Valid extractions', int(result.board.extraction_valid.sum())),
+            ('Result', result.summary()),
+        ]),) + sections
     provenance = (snapshot.result.detection_provenance if identity.kind == 'detection'
                   else snapshot.result.geometry_provenance)
     if provenance is None:

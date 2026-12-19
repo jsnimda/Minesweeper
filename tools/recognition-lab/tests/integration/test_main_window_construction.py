@@ -30,6 +30,13 @@ def test_initial_window_structure_and_shared_actions(monkeypatch):
             assert dock.objectName() == name and window.dockWidgetArea(dock) == area
         assert set(window.findChildren(QDockWidget, options=Qt.FindChildOption.FindDirectChildrenOnly)) == {
             window.explorer_dock, window.inspection_dock, window.diagnostics_dock}
+        tabs = window.inspector_pages
+        assert isinstance(tabs, QTabWidget)
+        assert [tabs.tabText(i) for i in range(tabs.count())] == [
+            'Properties', 'Numeric CTC', 'Cell', 'Performance', 'History', 'Image']
+        assert [tabs.tabText(i) for i in range(tabs.count()) if tabs.isTabVisible(i)] == ['Image']
+        assert tabs.currentWidget() is window.inspector_controller.image_inspector
+        assert not window.inspector_controller.image_inspector.empty.isHidden()
         assert window.inspection_dock.windowTitle() == 'Inspection'
         view_menu = window.menuBar().actions()[1].menu()
         assert [action.text() for action in view_menu.actions() if action.isCheckable()
@@ -101,26 +108,29 @@ def test_inspector_tabs_reuse_pages_and_support_manual_and_programmatic_navigati
     tabs = window.inspector_pages
     inspector = window.inspector_controller
     pages = (
-        ('properties', 'Properties', inspector.inspect.parentWidget()),
-        ('numeric_ctc', 'Numeric CTC', inspector.numeric_diagnostics),
-        ('cell', 'Cell', inspector.cell_inspector),
-        ('performance', 'Performance', window.performance_panel.inspector),
-        ('history', 'History', window.history_inspector),
-        ('image', 'Image', inspector.image_inspector),
+        ('properties', inspector.inspect.parentWidget()),
+        ('cell', inspector.cell_inspector),
+        ('image', inspector.image_inspector),
     )
-    assert isinstance(tabs, QTabWidget)
-    assert tabs.count() == len(pages)
-    assert tabs.currentWidget() is pages[0][2]
+    assert tabs.currentWidget() is inspector.cell_inspector
+    assert [tabs.widget(i) for i in range(tabs.count()) if tabs.isTabVisible(i)] == [
+        page for _, page in pages]
     bar = tabs.tabBar()
-    for index, (_, label, page) in enumerate(pages):
-        assert tabs.tabText(index) == label and tabs.isTabVisible(index)
+    transform = window.canvas.transform
+    layers = window.layers()
+    scope = window.visualization_mode.currentText()
+    for _, page in pages:
+        index = tabs.indexOf(page)
         QTest.mouseClick(bar, Qt.MouseButton.LeftButton, pos=bar.tabRect(index).center())
+        window.refresh_selection()
         assert tabs.currentWidget() is page and page.isVisible()
         assert (state.selected, state.selected_cell, state.refresh_cells) == selected
+        assert (window.canvas.transform, window.layers(), window.visualization_mode.currentText()) == (
+            transform, layers, scope)
 
     # Programmatic navigation still targets the same widget after tab reordering.
     bar.moveTab(0, tabs.count() - 1)
-    for mode, _, page in reversed(pages):
+    for mode, page in reversed(pages):
         window.actions['show_layers'].trigger()
         assert window.inspection_tabs.currentWidget() is window.layers_panel
         window.select_inspector_page(mode)
@@ -131,6 +141,41 @@ def test_inspector_tabs_reuse_pages_and_support_manual_and_programmatic_navigati
         window.actions['show_inspector'].trigger()
         assert tabs.currentWidget() is page
         assert (state.selected, state.selected_cell, state.refresh_cells) == selected
+
+    window.actions['show_solver'].trigger()
+    state.select_cell(0, 0)
+    window.refresh_selection()
+    assert tabs.currentWidget() is inspector.cell_inspector
+    state.clear_selected_cell()
+    window.refresh_selection()
+    assert tabs.currentWidget() is inspector.inspect.parentWidget()
+    assert not tabs.isTabVisible(tabs.indexOf(inspector.cell_inspector))
+    assert window.inspection_tabs.currentWidget() is window.solver_panel
+
+
+def test_geometry_evidence_uses_properties_and_image_without_revealing_inspector(window):
+    from tests.support.observations import example, nodes
+
+    result, _, _ = example()
+    window.recognition_controller.accept_result(result)
+    state = window.session.selection
+    groups = nodes(state.snapshot)
+    tabs = window.inspector_pages
+    inspector = window.inspector_controller
+    window.inspection_tabs.setCurrentWidget(window.solver_panel)
+    for identity, heading in (
+        (state.snapshot.geometry_id(0), 'Compact geometry'),
+        (groups['preliminary'].children[0].id, 'Preliminary trial'),
+        (groups['observations'].children[0].id, 'Boundary-search observation'),
+    ):
+        tabs.setCurrentWidget(inspector.image_inspector)
+        state.select(identity)
+        window.result_tree_controller.sync_selection()
+        window.refresh_selection()
+        assert [tabs.tabText(i) for i in range(tabs.count()) if tabs.isTabVisible(i)] == ['Properties', 'Image']
+        assert tabs.currentWidget() is inspector.inspect.parentWidget()
+        assert inspector.inspect.topLevelItem(0).text(0) == heading
+        assert window.inspection_tabs.currentWidget() is window.solver_panel
 
 
 def test_dock_page_content_margins_are_compact_and_non_cumulative(app):

@@ -23,7 +23,7 @@ class HistoryViewer:
     def active(self): return self.record is not None
 
     def _keep_inspector(self, *args):
-        if self.active: self.window.select_inspector_page('history')
+        if self.active: self.window.refresh_inspector_tabs()
 
     def select(self, identity):
         w = self.window
@@ -98,6 +98,6 @@ class HistoryViewer:
         w.canvas.set_image(image)
         if mode == 'manual': w.canvas.set_transform(transform)
         w.canvas.set_visualization(visualization)
-        w.workspace.setCurrentWidget(workspace); w.inspector_pages.setCurrentWidget(inspector)
+        w.workspace.setCurrentWidget(workspace); w.refresh_inspector_tabs(restore=inspector)
         w.inspection_tabs.setCurrentWidget(inspection_panel)
         w.redraw(); w.viewer_content.clear_cursor_status(); w.update_action_states()
