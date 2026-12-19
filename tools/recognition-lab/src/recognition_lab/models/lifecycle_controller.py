@@ -110,9 +110,8 @@ class ModelLifecycleController:
         if had_models:
             self.bulk_unloaded()
 
-    def model_preparation_status(self, key):
-        from .preparation import preparation_key, preparation_request_key, still_on_device
-        prepared = self.pipeline.preparation.signature(key)
+    def preparation_failure(self, key):
+        from .preparation import preparation_key, preparation_request_key
         settings = self.settings()
         try:
             signature = preparation_key(self.pipeline, key, settings)
@@ -124,7 +123,18 @@ class ModelLifecycleController:
                         failure.signature is not None and failure.signature != signature):
             self.pipeline.preparation.clear_failure(key)
             failure = None
+        return failure
+
+    def model_preparation_status(self, key):
+        from .preparation import preparation_key, still_on_device
+        failure = self.preparation_failure(key)
         if failure: return 'Failed — ' + failure.error
+        prepared = self.pipeline.preparation.signature(key)
+        settings = self.settings()
+        try:
+            signature = preparation_key(self.pipeline, key, settings)
+        except Exception:
+            signature = None
         if prepared is None: return 'Loaded, not prepared'
         if signature != prepared: return 'Outdated'
         try:

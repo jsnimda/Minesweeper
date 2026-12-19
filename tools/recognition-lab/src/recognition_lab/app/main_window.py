@@ -3,7 +3,7 @@ from pathlib import Path
 from PIL import Image
 import numpy as np
 from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QTimer, Slot
-from PySide6.QtGui import QAction, QActionGroup, QColor, QKeySequence, QPalette
+from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDockWidget, QDoubleSpinBox, QFileDialog, QFormLayout,
     QHBoxLayout, QHeaderView, QLabel, QListWidget, QMainWindow, QMenu, QMessageBox,
@@ -406,6 +406,8 @@ class MainWindow(QMainWindow):
     def show_configuration(self):
         if self.operations.active or self.capture_in_progress:
             return
+        if self.model_indicator()[0] is not None:
+            self.configuration_dialog.categories.setCurrentRow(1)
         self.configuration_dialog.show()
         self.configuration_dialog.raise_()
         self.configuration_dialog.activateWindow()
@@ -464,7 +466,25 @@ class MainWindow(QMainWindow):
         for group in (('open_image', 'open_folder', 'capture_screen', 'capture_continue', 'capture_region'),
                       ('yolo', 'geometry', 'all', 'numeric'), ('configuration', 'preferences')):
             if self.bar.actions(): self.bar.addSeparator()
-            for key in group: self.bar.addAction(self.actions[key])
+            for key in group:
+                self.bar.addAction(self.actions[key])
+        self.configuration_button = self.bar.widgetForAction(self.actions['configuration'])
+        self.model_status_chip = QWidget(self.configuration_button)
+        self.model_status_chip.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.model_status_chip.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        chip_layout = QHBoxLayout(self.model_status_chip)
+        chip_layout.setContentsMargins(5, 1, 5, 1)
+        chip_layout.setSpacing(3)
+        self.model_status_icon = QLabel(self.model_status_chip)
+        self.model_status_text = QLabel(self.model_status_chip)
+        chip_layout.addWidget(self.model_status_icon)
+        chip_layout.addWidget(self.model_status_text)
+        layout = QHBoxLayout(self.configuration_button)
+        layout.setContentsMargins(0, 0, 3, 0)
+        layout.addStretch()
+        layout.addWidget(self.model_status_chip, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.bar.iconSizeChanged.connect(lambda _: self.update_model_indicator())
+        self.bar.toolButtonStyleChanged.connect(lambda _: self.update_model_indicator())
 
     def _build_status_bar(self):
         self.image_status = QLabel('Image: —'); self.zoom_status = QLabel('Zoom: —')
@@ -618,6 +638,79 @@ class MainWindow(QMainWindow):
             self.actions[key].setIcon(icon(name, palette))
         self.update_action_states()
 
+    def model_indicator(self):
+        """Derive attention from the current configuration and lifecycle state."""
+        controller = self.lifecycle_controller
+        configured = [key for key in MODEL_KEYS if self.configuration_controller.configured_path(key) is not None]
+        if not configured:
+            return '#d38a00', 'No models configured', 'Models not configured'
+        operation = self.operations.operation
+        label = operation.label if operation else ''
+        loading = set(configured) if label == 'load all models' else {
+            key for key in configured if label in (f'{key} model load', f'{key} model replacement')
+        }
+        labels = {'yolo': 'detection', 'phase': 'geometry', 'cell': 'cell recognition', 'numeric': 'numeric recognition'}
+        failed = [labels[key] for key in configured if key not in loading and key in controller.failures]
+        if failed:
+            return '#dc3545', 'Loading failed: ' + ', '.join(failed), 'Model loading failed'
+        warm_failed = [labels[key] for key in configured if key not in loading
+                       and controller.preparation_failure(key) is not None]
+        if warm_failed:
+            return '#d38a00', 'Warm-up failed: ' + ', '.join(warm_failed), 'Model warm-up failed'
+        if loading:
+            return None, 'Models loading', ''
+        loaded = sum(getattr(self.pipeline, key) is not None
+                     and getattr(self.pipeline, key + '_path') == self.configuration_controller.configured_path(key)
+                     and (key not in ('cell', 'numeric') or getattr(self.pipeline, key + '_requested_device', None) == self.model_controls.device.currentText())
+                     for key in configured)
+        if loaded == len(configured):
+            from ..models.preparation import preparation_key, still_on_device
+            try:
+                prepared = all(self.pipeline.preparation.signature(key) is not None
+                               and self.pipeline.preparation.signature(key) == preparation_key(self.pipeline, key, self.settings())
+                               and still_on_device(self.pipeline, key, self.settings()) for key in configured)
+            except Exception:
+                prepared = False
+            return None, 'Configured models ready' if prepared else 'Configured models loaded', ''
+        if loaded:
+            return None, f'{loaded}/{len(configured)} configured models loaded', ''
+        return None, 'Configured models not loaded', ''
+
+    def update_model_indicator(self):
+        badge, status, chip_text = self.model_indicator()
+        action = self.actions['configuration']
+        self.model_status_chip.setVisible(badge is not None)
+        self.configuration_button.setAccessibleDescription(status)
+        if badge:
+            name = 'circle-alert' if badge == '#dc3545' else 'triangle-alert'
+            font = QFont(self.configuration_button.font())
+            if font.pixelSize() > 0:
+                font.setPixelSize(max(1, round(font.pixelSize() * 0.9)))
+            elif font.pointSizeF() > 0:
+                font.setPointSizeF(font.pointSizeF() * 0.9)
+            font.setWeight(QFont.Weight.Normal)
+            self.model_status_text.setFont(font)
+            self.model_status_text.setText(chip_text)
+            dark = QApplication.palette().color(QPalette.ColorRole.Window).lightness() < 128
+            background, foreground = (('#49252B', '#FF9AA5') if dark else ('#FCE8E8', '#B42332')) if badge == '#dc3545' else (('#45391C', '#FFD666') if dark else ('#FFF3CD', '#795500'))
+            icon_palette = QPalette(QApplication.palette())
+            icon_palette.setColor(QPalette.ColorGroup.Active, QPalette.ColorRole.ButtonText, QColor(foreground))
+            icon_size = self.configuration_button.iconSize()
+            chip_icon_size = QSize(max(1, round(icon_size.width() * 0.75)), max(1, round(icon_size.height() * 0.75)))
+            self.model_status_icon.setPixmap(icon(name, icon_palette).pixmap(chip_icon_size))
+            color = QColor(background)
+            self.model_status_chip.setStyleSheet(
+                f'background: rgba({color.red()}, {color.green()}, {color.blue()}, 179); border-radius: 4px;')
+            self.model_status_text.setStyleSheet(f'color: {foreground}; background: transparent;')
+            self.model_status_icon.setStyleSheet('background: transparent;')
+            width = self.model_status_chip.sizeHint().width()
+            self.configuration_button.setStyleSheet(f'QToolButton {{ padding-right: {width}px; }}')
+        else:
+            self.configuration_button.setStyleSheet('')
+        tip = 'Run Configuration — Change execution settings. ' + status
+        action.setToolTip(tip)
+        action.setStatusTip(tip)
+
     def update_command_tips(self, prerequisites=None):
         from cell_recognition.models.architecture import ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
         proto = getattr(getattr(self.pipeline.cell, 'spec', None), 'architecture', None) == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
@@ -658,6 +751,8 @@ class MainWindow(QMainWindow):
             action.setStatusTip(tip)
 
     def eventFilter(self, watched, event):
+        if watched is getattr(self, 'configuration_button', None) and event.type() == QEvent.Type.FontChange:
+            QTimer.singleShot(0, self.update_model_indicator)
         if (event.type() == QEvent.Type.ToolTip and not self.preferences_controller.tooltips_enabled()
                 and isinstance(watched, (QToolButton, QPushButton)) and self.isAncestorOf(watched)):
             return True
@@ -702,6 +797,7 @@ class MainWindow(QMainWindow):
         self.actions['select_cells'].setEnabled(idle and selection.cell_result is not None)
         self.actions['clear_refresh_cells'].setEnabled(idle and bool(selection.refresh_cells))
         self.update_command_tips(prerequisites)
+        self.update_model_indicator()
         errors, plan = gameplay_readiness(self.session, self.solver_controller, self.pipeline, busy=not idle,
                                           auto_flag=self.solver_dashboard.auto_flag.isChecked())
         if not errors:

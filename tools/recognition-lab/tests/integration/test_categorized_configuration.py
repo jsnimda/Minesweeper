@@ -208,7 +208,7 @@ def test_run_configuration_naming_and_preference_ownership(app, isolate_window_p
         assert action.iconText() == 'Run Configuration'
         assert 'execution' in action.toolTip().lower()
         models_menu = next(item.menu() for item in window.menuBar().actions() if item.text() == 'Models')
-        assert action in models_menu.actions() and action in window.bar.actions()
+        assert action in models_menu.actions() and window.configuration_button.defaultAction() is action
         assert window.configuration_dialog.windowTitle() == 'Run Configuration'
         assert tuple(window.configuration_dialog.forms) == (
             'Capture', 'Recognition', 'Validation', 'Solver', 'Gameplay', 'History', 'Performance')
