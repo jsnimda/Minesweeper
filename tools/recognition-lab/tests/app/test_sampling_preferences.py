@@ -21,21 +21,19 @@ def test_controls_and_retention():
     app.processEvents()
     group = dialog.adaptive_group
     controls = (dialog.sampling_moderate_filter, dialog.sampling_high_filter,
-                dialog.sampling_transition_percent, dialog.sampling_prefer_integer_nearest)
+                dialog.sampling_transition_percent)
     assert group.title() == 'Adaptive upsampling' and not group.isCheckable()
     assert group.isVisible() and group.isEnabled()
     assert all(control.parentWidget() is group for control in controls)
     dialog.sampling_moderate_filter.setCurrentIndex(dialog.sampling_moderate_filter.findData('nearest'))
     dialog.sampling_high_filter.setCurrentIndex(dialog.sampling_high_filter.findData('bilinear'))
     dialog.sampling_transition_percent.setValue(550.25)
-    dialog.sampling_prefer_integer_nearest.setChecked(True)
     for mode in ('nearest', 'bilinear'):
         dialog.sampling_upsampling.setCurrentIndex(dialog.sampling_upsampling.findData(mode))
         assert group.isVisible() and not group.isEnabled()
         assert all(not control.isEnabled() for control in controls)
         assert (dialog.sampling_moderate_filter.currentData(), dialog.sampling_high_filter.currentData(),
-                dialog.sampling_transition_percent.value(), dialog.sampling_prefer_integer_nearest.isChecked()) == (
-                    'nearest', 'bilinear', 550.25, True)
+                dialog.sampling_transition_percent.value()) == ('nearest', 'bilinear', 550.25)
     dialog.sampling_upsampling.setCurrentIndex(dialog.sampling_upsampling.findData('adaptive'))
     assert group.isEnabled() and all(control.isEnabled() for control in controls)
     dialog.sampling_upsampling.setCurrentIndex(dialog.sampling_upsampling.findData('nearest'))
@@ -157,4 +155,5 @@ def test_removed_filter_preferences_migrate_on_load(tmp_path):
     controller = PreferencesController(settings, None, 'Fusion', lambda _: None, lambda: None)
     config = controller.sampling_config()
     assert (config.upsampling, config.moderate_filter, config.high_filter) == ('bilinear',) * 3
-    assert config.transition_percent == 550.25 and config.prefer_integer_nearest
+    assert config.transition_percent == 550.25
+    assert 'sampling_prefer_integer_nearest' not in controller.values

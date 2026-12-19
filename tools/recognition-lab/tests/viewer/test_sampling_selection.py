@@ -1,5 +1,3 @@
-from dataclasses import replace
-
 import pytest
 
 from recognition_lab.viewer.sampling import SamplingConfig, select_sampling
@@ -29,26 +27,22 @@ def test_explicit_upsampling(mode):
     assert select_sampling(config, 1, 1) == 'nearest'
 
 
-def test_adaptive_threshold_and_integer_preference():
-    config = SamplingConfig(moderate_filter='bilinear', high_filter='nearest',
-                            transition_percent=350, prefer_integer_nearest=True)
-    assert select_sampling(config, 3.49, 1) == 'bilinear'
-    assert select_sampling(config, 3.5, 1) == 'nearest'
-    assert select_sampling(config, 3.51, 1) == 'nearest'
-    assert select_sampling(config, 3, 1) == 'nearest'
-    config = replace(config, prefer_integer_nearest=False)
-    assert select_sampling(config, 3, 1) == 'bilinear'
-    assert select_sampling(config, 4, 1) == 'nearest'
+def test_adaptive_threshold_and_alternative_filters():
+    config = SamplingConfig(moderate_filter='nearest', high_filter='bilinear',
+                            transition_percent=350.25)
+    for magnification in (2.999, 3, 3.001, 3.5024):
+        assert select_sampling(config, magnification, 1) == 'nearest'
+    for magnification in (3.5025, 3.5026, 4, 4.001):
+        assert select_sampling(config, magnification, 1) == 'bilinear'
 
 
-
-def test_tolerance_and_device_pixel_ratio():
-    config = SamplingConfig(moderate_filter='bilinear', prefer_integer_nearest=True)
-    assert select_sampling(config, 1 + 2e-7, 2) == 'nearest'
-    assert select_sampling(config, 1 + 2e-6, 2) == 'bilinear'
+def test_device_pixel_ratio():
+    config = SamplingConfig()
     assert select_sampling(config, .75, 1) == 'mipmap'
-    assert select_sampling(config, .75, 2) == 'bilinear'
     assert select_sampling(config, .5, 2) == 'nearest'
+    for zoom in (.999, 1, 1.001):
+        assert select_sampling(config, zoom, 2) == 'bilinear'
+    assert select_sampling(config, 2, 2) == 'nearest'
 
 
 @pytest.mark.parametrize('kwargs', [
@@ -57,7 +51,6 @@ def test_tolerance_and_device_pixel_ratio():
     {'transition_percent': 100}, {'transition_percent': 100000.01},
     {'transition_percent': 100.001}, {'transition_percent': float('nan')},
     {'transition_percent': float('inf')}, {'transition_percent': True},
-    {'prefer_integer_nearest': 1},
 ])
 def test_invalid_configuration(kwargs):
     with pytest.raises(ValueError):

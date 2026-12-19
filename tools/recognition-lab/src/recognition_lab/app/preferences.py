@@ -90,7 +90,6 @@ class PreferencesDialog(QDialog):
         self.sampling_transition_percent.setDecimals(2)
         self.sampling_transition_percent.setRange(100.01, 100000)
         self.sampling_transition_percent.setSuffix('%')
-        self.sampling_prefer_integer_nearest = QCheckBox('Prefer nearest at integer magnification')
         sampling_form.addRow('Downsampling', self.sampling_downsampling)
         sampling_form.addRow('Upsampling', self.sampling_upsampling)
         self.adaptive_group = QGroupBox('Adaptive upsampling')
@@ -100,12 +99,10 @@ class PreferencesDialog(QDialog):
         adaptive_form.addRow('Moderate magnification filter', self.sampling_moderate_filter)
         adaptive_form.addRow('High magnification filter', self.sampling_high_filter)
         adaptive_form.addRow('Transition threshold', self.sampling_transition_percent)
-        adaptive_form.addRow(self.sampling_prefer_integer_nearest)
         sampling_form.addRow(self.adaptive_group)
         self.pages.widget(CATEGORIES.index('Image Viewer')).widget().setToolTip(
             'Display-only sampling; magnification is measured in physical display pixels per source pixel.')
         self.sampling_downsampling.setToolTip('Mipmap (Trilinear) blends filtered mipmap levels when shrinking.')
-        self.sampling_prefer_integer_nearest.setToolTip('Use nearest at integer physical magnifications of 2× or greater.')
         self.sampling_upsampling.currentIndexChanged.connect(self._update_adaptive_controls)
         planned = QGroupBox('Planned preferences · illustrative values, not production defaults')
         planned_form = QFormLayout(planned)
@@ -145,7 +142,6 @@ class PreferencesDialog(QDialog):
             combo = getattr(self, 'sampling_' + name)
             combo.setCurrentIndex(combo.findData(preferences.get('sampling_' + name, DEFAULTS['sampling_' + name])))
         self.sampling_transition_percent.setValue(preferences.get('sampling_transition_percent', 400))
-        self.sampling_prefer_integer_nearest.setChecked(preferences.get('sampling_prefer_integer_nearest', False))
         self._update_adaptive_controls()
 
     def restore_defaults(self):
@@ -157,5 +153,4 @@ class PreferencesDialog(QDialog):
                 'auto_load_models': self.auto_load_models.isChecked(), 'warm_up_models': self.warm_up_models.isChecked(),
                 **{'sampling_' + name: getattr(self, 'sampling_' + name).currentData()
                    for name in ('downsampling', 'upsampling', 'moderate_filter', 'high_filter')},
-                'sampling_transition_percent': self.sampling_transition_percent.value(),
-                'sampling_prefer_integer_nearest': self.sampling_prefer_integer_nearest.isChecked()}
+                'sampling_transition_percent': self.sampling_transition_percent.value()}

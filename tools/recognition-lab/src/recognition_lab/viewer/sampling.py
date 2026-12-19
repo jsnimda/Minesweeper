@@ -19,7 +19,6 @@ class SamplingConfig:
     moderate_filter: str = 'bilinear'
     high_filter: str = 'nearest'
     transition_percent: float = 400.0
-    prefer_integer_nearest: bool = False
 
     def __post_init__(self):
         if self.downsampling not in DOWNSAMPLING_FILTERS:
@@ -32,8 +31,6 @@ class SamplingConfig:
                 or not math.isfinite(self.transition_percent) or not 100.01 <= self.transition_percent <= 100000
                 or round(self.transition_percent, 2) != self.transition_percent):
             raise ValueError('transition percentage must be 100.01–100000 with at most two decimal places')
-        if not isinstance(self.prefer_integer_nearest, bool):
-            raise ValueError('integer preference must be boolean')
 
 
 def select_sampling(config: SamplingConfig, logical_zoom: float, dpr: float) -> str:
@@ -45,10 +42,6 @@ def select_sampling(config: SamplingConfig, logical_zoom: float, dpr: float) -> 
         return 'nearest'
     if config.upsampling != 'adaptive':
         return config.upsampling
-    nearest_integer = round(magnification)
-    if (config.prefer_integer_nearest and nearest_integer >= 2
-            and math.isclose(magnification, nearest_integer, rel_tol=0, abs_tol=1e-6)):
-        return 'nearest'
     if magnification < config.transition_percent / 100:
         return config.moderate_filter
     return config.high_filter
