@@ -102,6 +102,12 @@ class ImageViewer(QWidget):
         self._annotation_view = None
         self.update()
 
+    def invalidate_annotation_hits(self):
+        """Discard hit targets from a visualization rendered with old settings."""
+        self._painted_annotations = ()
+        self._annotation_view = None
+        self.update()
+
     def _annotation_view_key(self):
         return self.transform, self.width(), self.height(), self.devicePixelRatioF()
 

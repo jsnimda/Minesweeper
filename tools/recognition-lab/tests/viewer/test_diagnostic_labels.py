@@ -223,6 +223,16 @@ def test_raster_distant_labels_overlap_when_zoomed_out_without_displacement():
     assert left_rect[0] < right_rect[0] < left_rect[2]
     assert left_rect[1] == right_rect[1]
     assert far.labels['timer 0.80'] == render(.25, [right], width=130, height=100).labels['timer 0.80']
+    for mode in ('none', 'source_relative', 'strict'):
+        rendered = RasterAnnotations(130, 100, scale=.25).render(
+            RecognitionResult([left, right]), layers, annotation_overlap_mode=mode)
+        assert rendered.labels['grid 0.90'][0] == left_rect
+        placed_right = rendered.labels['timer 0.80'][0]
+        assert placed_right[0] == right_rect[0]
+        if mode == 'strict':
+            assert placed_right[1] >= left_rect[3]
+        else:
+            assert placed_right == right_rect
     pixels = far.surface.makeImageSnapshot().toarray(colorType=skia.ColorType.kRGBA_8888_ColorType)
     x, y = (int(value * .25 + 1) for value in right_rect[:2])
     assert x < left_rect[2] * .25

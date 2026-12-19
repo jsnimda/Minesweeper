@@ -124,6 +124,34 @@ def test_restore_defaults_previews_toolbar_without_persisting(window, monkeypatc
     assert window.app_settings.value('preferences/toolbar') == 'icons'
 
 
+def test_annotation_placement_preference_persists_and_loads(window):
+    from PySide6.QtCore import QTimer
+
+    controller = window.preferences_controller
+    assert controller.annotation_overlap_mode == 'source_relative'
+
+    def accept_dialog():
+        dialog = QApplication.activeModalWidget()
+        select(dialog.annotation_overlap_mode, 'strict')
+        dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
+
+    QTimer.singleShot(0, accept_dialog)
+    controller.edit_preferences()
+    window.app_settings.sync()
+    assert window.app_settings.value('preferences/annotation_overlap_mode') == 'strict'
+    restored = preferences_controller.PreferencesController(
+        window.app_settings, window, controller.system_style, lambda value: None, lambda: None)
+    assert restored.annotation_overlap_mode == 'strict'
+
+
+def test_annotation_placement_setting_rejects_invalid_saved_value(window):
+    window.app_settings.setValue('preferences/annotation_overlap_mode', 'invalid')
+    restored = preferences_controller.PreferencesController(
+        window.app_settings, window, window.preferences_controller.system_style,
+        lambda value: None, lambda: None)
+    assert restored.annotation_overlap_mode == 'source_relative'
+
+
 def test_saved_appearance_is_applied_on_startup(monkeypatch, tmp_path):
     app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(ui, 'PROJECT_ROOT', tmp_path)

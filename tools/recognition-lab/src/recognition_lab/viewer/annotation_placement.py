@@ -18,9 +18,11 @@ def spans_overlap(first, second):
     return first[0] < second[1] and second[0] < first[1]
 
 
-def place_annotations(annotations):
+def place_annotations(annotations, mode='source_relative'):
     """Keep preferred x and space eligible labels in source anchor order."""
     origins = [item.preferred_origin for item in annotations]
+    if mode == 'none':
+        return origins
     placed = []
     # Python's stable sort keeps submission order for equal source anchors.
     for index in sorted(range(len(annotations)), key=lambda i: annotations[i].anchor_y):
@@ -31,7 +33,7 @@ def place_annotations(annotations):
         y = preferred_y
         for earlier_span, earlier_reference, earlier_bottom in placed:
             if (spans_overlap(span, earlier_span)
-                    and spans_overlap(item.reference_span, earlier_reference)):
+                    and (mode == 'strict' or spans_overlap(item.reference_span, earlier_reference))):
                 y = max(y, earlier_bottom - top)
         origins[index] = x, y
         placed.append((span, item.reference_span, y + bottom))

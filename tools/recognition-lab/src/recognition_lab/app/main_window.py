@@ -146,7 +146,8 @@ class MainWindow(QMainWindow):
         # The toolbar exists by the time preferences are applied in _restore_session.
         self.preferences_controller = PreferencesController(
             self.app_settings, self, QApplication.style().objectName(),
-            lambda style: self.bar.setToolButtonStyle(style), self.update_action_icons)
+            lambda style: self.bar.setToolButtonStyle(style), self.update_action_icons,
+            lambda: self.canvas.invalidate_annotation_hits())
         self._startup_load_enabled = self.preferences_controller.auto_load_models()
         self._startup_load_scheduled = False
         self._closing = False
@@ -1052,7 +1053,8 @@ class MainWindow(QMainWindow):
                 draw_solver_guess(canvas, self.solver_controller, solver_enabled, 'Source image', magnification, dpr)
                 draw(canvas, result, recognition_layers, style, magnification, dpr, numeric_labels, image_size,
                      recognition_scope, boundary_overlay=boundary_overlay, snapshot=snapshot,
-                     annotation_hits=annotation_hits)
+                     annotation_hits=annotation_hits,
+                     annotation_overlap_mode=self.preferences_controller.annotation_overlap_mode)
                 if cell_effective:
                     for identity, recognition in cell_results:
                         draw_cells(canvas, recognition.board, cell_mode, cell_opacity, magnification, viewport,

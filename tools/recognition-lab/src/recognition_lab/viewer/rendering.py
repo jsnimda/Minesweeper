@@ -172,7 +172,7 @@ def numeric_label_position(box, width, height, padding, image_size, occupied):
 
 def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=None,
          numeric_labels=(), image_size=None, scope=None, *, boundary_overlay=None,
-         snapshot=None, annotation_hits=None):
+         snapshot=None, annotation_hits=None, annotation_overlap_mode='source_relative'):
     if result is None:
         if dpr is not None:
             draw_boundary_diagnostics(canvas, boundary_overlay, style, magnification, dpr)
@@ -338,7 +338,8 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
         for edges, compact, color in grid_geometry:
             draw_grid_geometry(edges, compact, color)
         # Place in source anchor order and paint in the existing layer order.
-        origins = place_annotations([item for item, _ in annotations])
+        items = [item for item, _ in annotations]
+        origins = place_annotations(items, annotation_overlap_mode)
         visible = color_with_opacity(0xffffffff) >> 24
         for (item, identity), (x, y) in zip(annotations, origins):
             paint_label(item.text, x, y, *item.background_size, item.color, item.foreground)

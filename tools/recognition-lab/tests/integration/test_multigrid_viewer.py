@@ -604,6 +604,57 @@ def annotation_point(window, identity, cell=None):
     return (left + right) / 2, (top + bottom) / 2
 
 
+def test_annotation_preference_previews_positions_and_restores_hits(app, window, monkeypatch):
+    from recognition_lab.app.preferences import PreferencesDialog
+
+    window.set_frame(Frame(np.zeros((200, 200, 3), np.uint8), None, 'test'))
+    result = RecognitionResult([
+        Detection('grid', .9, (20, 60, 50, 80)),
+        Detection('grid', .8, (20, 60, 50, 80)),
+    ])
+    window.recognition_controller.accept_result(result)
+    window.layer_widgets['detections'].setChecked(True)
+    window.show()
+    app.processEvents()
+    transform = ViewportTransform(1, 8, 8)
+    window.canvas.set_transform(transform)
+    snapshot = window.session.selection.snapshot
+    second = snapshot.detection_id(1)
+
+    def hit(point):
+        return window.canvas.annotation_at(snapshot, transform.to_viewport(*point))
+
+    displaced = annotation_point(window, second)
+    assert hit(displaced).identity == second
+
+    def interact(dialog):
+        assert dialog.annotation_overlap_mode.currentData() == 'source_relative'
+        dialog.annotation_overlap_mode.setCurrentIndex(dialog.annotation_overlap_mode.findData('none'))
+        assert hit(displaced) is None
+        preferred = annotation_point(window, second)
+        assert preferred[1] < displaced[1]
+        assert preferred[1] == annotation_point(window, snapshot.detection_id(0))[1]
+        assert hit(preferred).identity == second
+        assert hit(displaced) is None
+        dialog.restore_defaults()
+        assert annotation_point(window, second) == displaced
+        assert hit(displaced).identity == second
+        dialog.annotation_overlap_mode.setCurrentIndex(dialog.annotation_overlap_mode.findData('none'))
+        assert annotation_point(window, second) == preferred
+        assert window.app_settings.value('preferences/annotation_overlap_mode') is None
+        dialog.reject()
+        return dialog.result()
+
+    monkeypatch.setattr(PreferencesDialog, 'exec', interact)
+    window.preferences_controller.edit_preferences()
+    assert hit(displaced) is None
+    assert annotation_point(window, second) == displaced
+    assert hit(displaced).identity == second
+    assert window.canvas.transform == transform
+    assert window.session.selection.snapshot is snapshot
+    assert window.session.result is result
+
+
 def test_source_labels_select_displaced_detections_and_numeric_results(window):
     from recognition_lab.recognition.results import Detection
     from tests.integration.test_numeric_inspection import result_for
