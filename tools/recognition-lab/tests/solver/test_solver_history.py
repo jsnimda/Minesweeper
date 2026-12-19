@@ -30,6 +30,9 @@ def test_solver_history_snapshots(setup):
     board = repo.payload(repo.store.input_artifacts(record.id)[0].id)
     snapshot = repo.payload(repo.store.output_artifacts(record.id)[0].id)
     assert board['cells'][0][0] == 1
+    trace, = [artifact for artifact in repo.store.output_artifacts(record.id)
+              if artifact.artifact_type == 'solver_trace']
+    assert repo.payload(trace.id) == result.execution_trace
     assert snapshot['analysis']['safe'] == result.analysis.safe
     assert snapshot['analysis']['status'] == result.analysis.status
     for (cell, probability), (_, saved) in zip(result.analysis.probabilities, snapshot['analysis']['probabilities']):

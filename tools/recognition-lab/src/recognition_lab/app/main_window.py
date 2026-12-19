@@ -16,6 +16,7 @@ from ..capture.frame import CaptureProvenance, Frame, FrameMetadata
 from ..capture.coordinate_verification import DisplayConfiguration, ScreenInfo, validate_primary_mapping
 from ..capture.screen import capture_frame, monitors
 from ..capture.region_selection import screen_for_monitor, select_region
+from ..diagnostics.live_performance import LivePerformance
 from ..diagnostics.panel import DiagnosticsPanel
 from ..diagnostics.performance_panel import PerformancePanel
 from ..diagnostics.session_log import SessionLog
@@ -101,6 +102,7 @@ class MainWindow(QMainWindow):
     def _initialize_state(self):
         self.pipeline = Pipeline()
         self.session = RecognitionSession()
+        self.live_performance = LivePerformance()
         self.history_recorder = HistoryRecorder()
         self.recognition_history = RecognitionExecutionRecorder(self.history_recorder, self.log_event, self.session)
         self.solver_history = SolverExecutionRecorder(self.history_recorder, self.log_event)
@@ -118,6 +120,7 @@ class MainWindow(QMainWindow):
         self.operations.progress.connect(self.model_load_progress)
         self.operations.succeeded.connect(self.operation_succeeded)
         self.operations.failed.connect(self.operation_failed)
+        self.operations.settled.connect(self.operation_settled)
         self.operations.finished.connect(self.operation_finished)
         self.recognition_controller = RecognitionController(
             self.session, self.pipeline, self.operations, settings=self.settings,
@@ -128,7 +131,7 @@ class MainWindow(QMainWindow):
             before_replace=lambda: self.canvas.cancel_pointer(),
             snapshot_changed=self.refresh_snapshot, status_changed=self.show_diagnostics,
             clear_result_selection=self.clear_run_all_result_selection,
-            record_result=self.recognition_history.record_result,
+            record_result=self.record_recognition_result,
             capture_reused=self.recognition_history.capture_reused)
 
         self.solver_controller = SolverController(
@@ -136,7 +139,7 @@ class MainWindow(QMainWindow):
             capture_in_progress=lambda: self.capture_in_progress,
             changed=self.refresh_selection,
             warn=lambda title, message: QMessageBox.warning(self, title, message),
-            log_event=self.log_event, history=self.solver_history)
+            log_event=self.log_event, history=self.solver_history, record_result=self.record_recognition_result)
         self.gameplay_controller = GameplayController(self)
 
     def _initialize_settings(self):
@@ -1532,9 +1535,29 @@ class MainWindow(QMainWindow):
                         controls.padding.value(), controls.batch_size.value(),
                         inference_policy=controls.inference_policy.currentData())
 
+    def record_recognition_result(self, job, kind, value):
+        self.recognition_history.record_result(job, kind, value)
+        self.live_performance.published(job, kind, value, self.session.selection)
+
+    def record_attempt_trace(self, operation, trace):
+        if operation.label == 'solver analysis':
+            self.solver_history.record_attempt_trace(trace)
+        else:
+            self.recognition_history.record_attempt_trace(operation.job, trace)
+
+    @Slot(object, object)
+    def operation_settled(self, operation, trace):
+        self.live_performance.settled(operation.job, trace)
+        self.record_attempt_trace(operation, trace)
+        self.refresh_performance()
+
     @Slot(object)
     def operation_started(self, operation):
         self.recognition_history.started(operation, self.session.frame)
+        identity = (self.solver_history.execution_id if operation.label == 'solver analysis'
+                    else self.recognition_history.execution_id(operation.job))
+        self.live_performance.started(operation.job, operation.label, self.session.generation, identity)
+        self.refresh_performance()
         self.lifecycle_controller.consume_preparation_summary()
         self.statusBar().showMessage('Processing…')
         self.log_event('info', operation.label, 'Started', operation.job)
@@ -1543,6 +1566,8 @@ class MainWindow(QMainWindow):
 
     @Slot(object, object)
     def operation_succeeded(self, operation, result):
+        worker = self.operations.worker
+        self.recognition_history.record_attempt_trace(operation.job, worker.trace if worker is not None else None)
         self.recognition_history.succeeded(operation)
         severity, summary = completion_summary(result)
         self.log_event(severity, operation.label, summary, operation.job)
@@ -1553,7 +1578,14 @@ class MainWindow(QMainWindow):
     @Slot(object, str, str)
     def operation_failed(self, operation, error, details):
         if getattr(self, 'recognition_history', None) is not None:
-            self.recognition_history.failed(operation, error)
+            worker = self.operations.worker
+            cancelled = worker is not None and worker.cancelled
+            trace = worker.trace if worker is not None else None
+            self.live_performance.failed(operation.job, error, cancelled=cancelled)
+            self.live_performance.settled(operation.job, trace)
+            self.record_attempt_trace(operation, trace)
+            self.recognition_history.failed(operation, error, cancelled=cancelled)
+            self.refresh_performance()
         if getattr(self, 'gameplay_controller', None) is not None and self.gameplay_controller.handle_failure(operation, error, details):
             return
         if getattr(self, 'solver_controller', None) is not None and self.solver_controller.handle_failure(operation, error, details):
@@ -1649,17 +1681,24 @@ class MainWindow(QMainWindow):
         self.model_controls.cell_status.setText(selection.cell_status)
         frame, result = self.session.frame, self.session.result
         model_ids = (*self.pipeline.model_ids(), self.pipeline.numeric_id)
-        cells = tuple(value for _, value in selection.cell_results())
-        numerics = tuple(value for index in range(len(result.detections) if result is not None else 0)
-                         if (value := selection.current_numeric_result(
-                             index, frame.image if frame is not None else None, self.pipeline)) is not None)
-        self.performance_panel.set_context(result, cells, numerics, selection.dense_prediction, model_ids,
-                                           solvers=(value for _, value in self.solver_controller.results()))
-        self.refresh_inspector_tabs()
+        self.refresh_performance()
         if frame is None:
             return
         self.diagnostics_panel.update_reports(
             frame, result, selection.grid(), selection.cell_result, selection.dense_prediction, model_ids)
+
+    def refresh_performance(self):
+        selection = self.session.selection
+        frame, result = self.session.frame, self.session.result
+        cells = tuple(value for _, value in selection.cell_results())
+        numerics = tuple(value for index in range(len(result.detections) if result is not None else 0)
+                         if (value := selection.current_numeric_result(
+                             index, frame.image if frame is not None else None, self.pipeline)) is not None)
+        solvers = tuple(value for _, value in self.solver_controller.results())
+        roots, traces = self.live_performance.view(self.session.generation, selection, cells, numerics,
+                                                   selection.dense_prediction, solvers)
+        self.performance_panel.set_executions(roots, traces)
+        self.refresh_inspector_tabs()
 
     def toggle_overlay(self):
         if self.overlay.isVisible():

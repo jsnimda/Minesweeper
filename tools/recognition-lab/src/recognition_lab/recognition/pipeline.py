@@ -53,6 +53,11 @@ def _attach_upstream(result, trace):
     return result
 
 
+def _attach_detection(result, trace):
+    result.detection_trace = trace
+    return _attach_upstream(result, trace)
+
+
 def _attach_complete(outcome, trace):
     outcome.result.execution_trace = trace
     return outcome
@@ -188,8 +193,10 @@ class Pipeline:
         started = perf_counter()
         run_start = perf_counter_ns()
         stage_start = perf_counter_ns()
-        with trace_scope("Detection stage"):
+        operation_spans = {}
+        with trace_scope("Detection stage") as span:
             detected = self.detect(image, settings)
+        operation_spans["yolo", None] = span
         detection_ms = (perf_counter_ns() - stage_start) / 1e6
         require_models()
         result = detected
@@ -200,8 +207,9 @@ class Pipeline:
             stage_start = perf_counter_ns()
             geometry_status = 'completed'
             try:
-                with trace_scope("Geometry stage"):
+                with trace_scope("Geometry stage") as span:
                     result = self.geometry(image, detected, settings)
+                operation_spans["geometry", None] = span
             except Exception as exc:
                 if numeric_id is None:
                     raise
@@ -221,7 +229,7 @@ class Pipeline:
                         continue
                     attempt_start = perf_counter_ns()
                     try:
-                        with trace_scope(f"{detection.name} (detection {index + 1})"):
+                        with trace_scope(f"{detection.name} (detection {index + 1})") as span:
                             numeric_results[index] = self.recognize_numeric(image, result, index)
                     except Exception as exc:
                         error_text = f'{type(exc).__name__}: {exc}'
@@ -230,6 +238,7 @@ class Pipeline:
                                                                    (perf_counter_ns() - attempt_start) / 1e6,
                                                                    error=error_text))
                     else:
+                        operation_spans["numeric", index] = span
                         value = numeric_results[index]
                         attempts.append(NumericAttemptPerformance(
                             index, detection.name, 'completed', (perf_counter_ns() - attempt_start) / 1e6,
@@ -262,7 +271,7 @@ class Pipeline:
                             progress('cell recognition', f'Grid {grid.detection_index + 1} ({ordinal}/{len(targets)})')
                         attempt_start = perf_counter_ns()
                         try:
-                            with trace_scope(f"Grid (detection {grid.detection_index + 1})"):
+                            with trace_scope(f"Grid (detection {grid.detection_index + 1})") as span:
                                 _validate_cell_grid(grid)
                                 value = self.recognize_cells(image, result, grid)
                         except CellGridError as exc:
@@ -271,6 +280,7 @@ class Pipeline:
                             cell_errors[grid.detection_index] = (error_text, traceback.format_exc()[-12000:])
                             cell_attempts.append((grid.detection_index, 'failed', (perf_counter_ns() - attempt_start) / 1e6))
                         else:
+                            operation_spans["cell", grid.detection_index] = span
                             cell_results[grid.detection_index] = value
                             cell_attempts.append((grid.detection_index, 'completed', (perf_counter_ns() - attempt_start) / 1e6))
                 cell_ms = (perf_counter_ns() - stage_start) / 1e6
@@ -304,7 +314,7 @@ class Pipeline:
                                    numeric_results=numeric_results, numeric_errors=numeric_errors,
                                    numeric_status=numeric_status, geometry_error=geometry_error,
                                    geometry_error_details=geometry_details, cell_results=cell_results,
-                                   cell_errors=cell_errors)
+                                   cell_errors=cell_errors, operation_spans=operation_spans)
 
     @traced_job('Cell recognition API', _attach_value)
     def recognize_cells(self, image, result, grid, *, session=None, cells=None,
@@ -398,7 +408,7 @@ class Pipeline:
         self.preparation.reset('yolo')
         self.yolo = self.yolo_path = self.yolo_id = self.yolo_identity = None
 
-    @traced_job('Detection API', _attach_upstream)
+    @traced_job('Detection API', _attach_detection)
     def detect(self, image, settings):
         if self.yolo is None:
             raise RuntimeError('Load a YOLO model first')
@@ -434,12 +444,8 @@ class Pipeline:
             checkpoint_sha256=self.phase_identity.sha256 if self.phase_identity else None,
             fingerprint_status=self.phase_identity.fingerprint_status if self.phase_identity else "unavailable",
         )
-        detection_trace = result.detection_trace
-        if (detection_trace is None and result.execution_trace is not None
-                and result.execution_trace.root.name == 'Detection API'):
-            detection_trace = result.execution_trace
         return RecognitionResult(list(result.detections), [], result.detection_timings(),
-                                 result.detection_provenance, provenance, detection_trace=detection_trace)
+                                 result.detection_provenance, provenance, detection_trace=result.detection_trace)
 
     @traced_job('Geometry API', _attach_upstream)
     def geometry(self, image, result, settings):

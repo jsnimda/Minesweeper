@@ -400,8 +400,8 @@ class RecognitionController:
                 return
             selection.numeric_results[index] = value
             selection.numeric_status = 'completed'
-            self.derived_changed()
             self.record_result(getattr(self.operations, 'current_job', None), 'numeric', value)
+            self.derived_changed()
 
         self._start_recognition(lambda: pipeline.recognize_numeric(image, result, index), completed,
                                 operation='numeric recognition',
@@ -489,7 +489,6 @@ class RecognitionController:
         if outcome.geometry_error:
             self.log_event('error', 'geometry recognition', outcome.geometry_error_details or outcome.geometry_error,
                            self.operations.current_job)
-        self.record_result(getattr(self.operations, 'current_job', None), 'all', outcome)
         cells = outcome.cell_results
         for value in cells.values():
             selection.publish_cell_result(selection.snapshot.id_for_grid(value.grid), value)
@@ -498,6 +497,7 @@ class RecognitionController:
             if grid is not None:
                 selection.fail_cells(selection.snapshot.id_for_grid(grid), error)
             self.log_event('error', 'cell recognition', f'Grid {index + 1}: {error}\n{details}', self.operations.current_job)
+        self.record_result(getattr(self.operations, 'current_job', None), 'all', outcome)
         if failures:
             grid_names = ', '.join(f'Grid {index + 1}' for index in outcome.cell_errors)
             notice = 'Run All: ' + (grid_names + ': ' if grid_names else '') + '; '.join(failures)

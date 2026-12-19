@@ -59,9 +59,10 @@ def describe_analysis(result: SolverResult) -> str:
 
 class SolverController:
     """Dispatch analysis through the shared worker and guard every publication."""
-    def __init__(self, session, operations, *, settings, capture_in_progress, changed, warn, log_event, history=None):
+    def __init__(self, session, operations, *, settings, capture_in_progress, changed, warn, log_event, history=None, record_result=None):
         self.session = session
         self.history = history
+        self.record_result = record_result
         self.operations = operations
         self.settings = settings
         self.capture_in_progress = capture_in_progress
@@ -153,6 +154,8 @@ class SolverController:
                 self.log_event('info', 'solver analysis', 'Obsolete completion ignored', self.operations.current_job)
                 return
             self._results[request.identity] = value
+            if self.record_result is not None:
+                self.record_result(self.operations.current_job, 'solver', value)
             self.changed()
             self._record_history('succeeded', value)
 

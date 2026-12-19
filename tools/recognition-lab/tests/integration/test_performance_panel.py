@@ -1,11 +1,13 @@
 import numpy as np
 """Real offscreen Qt integration for the new explorer and inspector."""
 from PIL import Image
-import pytest
+from dataclasses import replace
 
 from recognition_lab.app.main_window import MainWindow
 from recognition_lab.capture.frame import Frame
 from recognition_lab.diagnostics.performance_panel import PerformancePanel
+from recognition_lab.diagnostics.performance_tree import execution_measurements, trace_node
+from recognition_lab.recognition.trace import TraceRecorder
 from recognition_lab.recognition.results import RecognitionResult
 from tests.support.cells import board, grids_result, publish, recognition
 from tests.support.qt import delete_widget
@@ -28,23 +30,34 @@ def test_tree_details_and_refresh_preserve_expansion_and_selection(app):
     try:
         grid = example()
         result = RecognitionResult(grids=[grid], timings={'geometry wall ms': 33.})
-        panel.set_context(result)
-        geometry = find(panel.tree, 'Geometry')
-        geometry.setExpanded(True)
+        recorder = TraceRecorder()
+        with recorder.span('Geometry API'):
+            with recorder.span('Grid 1'):
+                pass
+        trace = recorder.snapshot()
+
+        def refresh():
+            _, measurement = next(execution_measurements('geometry', result))
+            panel.set_executions((trace_node(trace, {1: (measurement,)}),), (trace,))
+
+        refresh()
+        root = panel.tree.topLevelItem(0)
+        root.setExpanded(False)
         grid_item = find(panel.tree, 'Grid 1')
-        grid_item.setExpanded(True)
-        predictor = find(panel.tree, 'Predictor interval')
-        panel.tree.setCurrentItem(predictor)
-        assert predictor.text(3) == '4' and predictor.text(4) == '3'
-        assert 'not additive' in panel.inspector.description.text()
+        panel.tree.setCurrentItem(grid_item)
+        properties = panel.inspector.properties
+        measurement = find(properties, 'Geometry')
+        assert measurement.text(1) == '33.000 ms'
+        assert find(properties, 'Predictor interval').text(1) != 'Unavailable'
         key = panel.selected_key
-        panel.set_context(result)
-        assert panel.tree.currentItem() is predictor
+        refresh()
+        assert panel.tree.currentItem() is grid_item
         grid.timings['total grid geometry ms'] = 31.
-        panel.set_context(result)
-        assert panel.selected_key == key and find(panel.tree, 'Grid 1').isExpanded()
-        assert find(panel.tree, 'Geometry').isExpanded()
-        panel.set_context(None)
+        refresh()
+        assert panel.selected_key == key
+        assert not panel.tree.topLevelItem(0).isExpanded()
+        assert find(properties, 'Grid 1').text(1) == '31.000 ms'
+        panel.set_executions((), ())
         assert panel.selected_key is None and panel.tree.topLevelItemCount() == 0
         assert panel.inspector.properties.topLevelItemCount() == 0
     finally:
@@ -64,7 +77,16 @@ def test_explorer_tabs_and_inspector_do_not_change_recognition_selection(app, is
         window.recognition_controller.accept_result(result, selected_grid=result.grids[0])
         state = window.session.selection
         for grid, prediction in zip(result.grids, (a,b)):
-            publish(state, recognition(window.session.frame.image, result, grid, prediction))
+            record = TraceRecorder()
+            with record.span('Cell recognition API'):
+                with record.span('Forward'):
+                    pass
+            value = replace(recognition(window.session.frame.image, result, grid, prediction),
+                            execution_trace=record.snapshot())
+            publish(state, value)
+            job = grid.detection_index + 1
+            window.live_performance.started(job, 'cell recognition', window.session.generation)
+            window.record_recognition_result(job, 'cell', value)
         state.select_cell(0, 0)
         window.refresh_selection()
         selected, cell = state.selected, state.selected_cell
@@ -76,10 +98,10 @@ def test_explorer_tabs_and_inspector_do_not_change_recognition_selection(app, is
         window.explorer_tabs.setCurrentWidget(panel.explorer)
         assert window.inspection_tabs.currentWidget() is window.layers_panel
         assert window.inspector_pages.currentWidget() is panel.inspector
-        item = find(panel.tree, 'Grid 2 — cells')
+        item = find(panel.tree, '#2 Cell recognition')
         assert item is not None
         panel.tree.setCurrentItem(item)
-        assert panel.inspector.title.text() == 'Grid 2 — cells'
+        assert panel.inspector.title.text() == '#2 Cell recognition'
         assert window.inspection_tabs.currentWidget() is window.layers_panel
         tabs = window.inspector_pages
         assert [tabs.tabText(i) for i in range(tabs.count()) if tabs.isTabVisible(i)] == ['Performance', 'Image']
@@ -109,10 +131,10 @@ def test_measured_trace_tree_exposes_timestamps_and_thread(app):
     with recorder.span('Geometry API'):
         with recorder.span('Geometry model forward (host call)', inputs=5, passes=1, device='cpu'):
             pass
-    result = RecognitionResult(execution_trace=recorder.snapshot())
+    trace = recorder.snapshot()
     panel = PerformancePanel()
     try:
-        panel.set_context(result)
+        panel.set_executions((trace_node(trace),), (trace,))
         item = find(panel.tree, 'Geometry model forward (host call)')
         panel.tree.setCurrentItem(item)
         assert item.text(3) == '5' and item.text(4) == '1'
@@ -123,9 +145,9 @@ def test_measured_trace_tree_exposes_timestamps_and_thread(app):
         assert fields['Device'] == 'cpu' and fields['Thread ID'].isdigit()
         assert 'not GPU kernel time' in panel.inspector.description.text()
         key = panel.selected_key
-        panel.set_context(result)
+        panel.set_executions((trace_node(trace),), (trace,))
         assert panel.selected_key == key and panel.tree.currentItem() is item
-        panel.set_context(None)
+        panel.set_executions((), ())
         assert panel.selected_key is None and props.topLevelItemCount() == 0
     finally:
         delete_widget(panel.explorer)

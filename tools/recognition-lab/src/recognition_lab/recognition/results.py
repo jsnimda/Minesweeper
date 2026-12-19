@@ -196,6 +196,8 @@ class CompleteRecognition:
     cell_results: dict = field(default_factory=dict)
     cell_errors: dict = field(default_factory=dict)
 
+    operation_spans: dict[tuple[str, int | None], int] = field(default_factory=dict)
+
     @property
     def cell(self):
         """The old Run All target, if recognition of that grid succeeded."""

@@ -106,6 +106,16 @@ class TraceRecorder:
 
 
 _current = ContextVar('recognition_trace', default=None)
+_observer = ContextVar('recognition_trace_observer', default=None)
+
+
+@contextmanager
+def observe_trace(callback):
+    token = _observer.set(callback)
+    try:
+        yield
+    finally:
+        _observer.reset(token)
 
 
 def trace_scope(name, **metadata):
@@ -116,9 +126,8 @@ def trace_scope(name, **metadata):
 def traced_job(name, attach):
     """Record a top-level successful job; nested calls use the active recorder.
 
-    Attach only after the root closes, so published results contain immutable
-    complete traces. Exceptions propagate unchanged. A failed top-level job
-    has no retained result in the current recognition lifecycle.
+    Attach only after the root closes. The worker can observe the completed
+    trace even when the call raises or its result is discarded.
     """
     def decorate(function):
         @wraps(function)
@@ -129,27 +138,16 @@ def traced_job(name, attach):
             recorder = TraceRecorder()
             token = _current.set(recorder)
             try:
-                with recorder.span(name):
-                    result = function(*args, **kwargs)
-                return attach(result, recorder.snapshot())
+                try:
+                    with recorder.span(name):
+                        result = function(*args, **kwargs)
+                finally:
+                    trace = recorder.snapshot()
+                    observer = _observer.get()
+                    if observer is not None:
+                        observer(trace)
+                return attach(result, trace)
             finally:
                 _current.reset(token)
         return wrapped
     return decorate
-
-
-def retained_traces(result, cells=(), numerics=(), dense=None, solvers=()):
-    """Separate retained jobs, never concatenate unrelated time origins.
-
-    Run All owns its nested spans, not each of its returned values. Standalone
-    jobs own their own traces. A detection-only trace can survive geometry reruns.
-    The caller supplies currently eligible derived results.
-    """
-    if result is None:
-        return ()
-    traces = {}
-    for trace in (getattr(result, 'detection_trace', None), getattr(result, 'execution_trace', None),
-                  *(getattr(value, 'execution_trace', None) for value in (*cells, *numerics, dense, *solvers))):
-        if trace is not None:
-            traces[trace.id] = trace
-    return tuple(sorted(traces.values(), key=lambda trace: trace.root.start_ns))

@@ -12,7 +12,8 @@ from cell_recognition.models import ModelSpec, create_model
 from cell_recognition.models.architecture import ADAPTIVE_SURFACE_FILM_ARCHITECTURE
 from recognition_lab.capture.frame import Frame
 from recognition_lab.diagnostics.performance_report import performance_report
-from recognition_lab.diagnostics.performance_tree import performance_nodes, trace_nodes
+from recognition_lab.diagnostics.performance_tree import execution_measurements, trace_node
+from recognition_lab.diagnostics.live_performance import LivePerformance
 from tests.support.cells import board, cell_pipeline, grids_result, publish, recognition
 from tests.support.recognition import recognition_controller, recognition_session
 
@@ -93,7 +94,7 @@ def test_bucketed_operation_reports_physical_forward_and_retains_logical_counts(
     assert all(label in report for label in ('Batch policy: bucketed', 'Selected bucket: 4',
                'Logical encoder inputs: 1', 'Physical encoder inputs: 4', 'Padded encoder inputs: 3',
                'Batch utilization: 25.00%', 'Normalized inputs: 1', 'Content classified slots: 1'))
-    cell = next(n for n in performance_nodes(result, (refreshed,)) if n.key == 'cells').children[0]
+    cell = next(execution_measurements('cell', refreshed))[1]
     forward = next(n for n in cell.children if n.key == 'forward')
     assert (cell.inputs, forward.inputs, forward.passes) == (1, 4, 1)
     assert sum(n.duration_ms for n in cell.children) == pytest.approx(cell.duration_ms)
@@ -104,7 +105,7 @@ def test_bucketed_operation_reports_physical_forward_and_retains_logical_counts(
     assert encoder.batch_policy == 'bucketed' and encoder.bucket_size == 4
     pad, = [s for s in trace.spans if s.name == 'Pad cell encoder inputs']
     assert pad.inputs == 3 and pad.parent_id == encoder.parent_id and pad.end_ns <= encoder.start_ns
-    root = trace_nodes([trace]).children[0]
+    root = trace_node(trace)
     node = next(n for n in root.children if n.label == 'Forward (synchronized)')
     call = next(n for n in node.children if n.label == encoder.name)
     assert dict(call.details)['Padded encoder inputs'] == '3'
@@ -137,7 +138,7 @@ def test_incremental_jobs_capture_selection_reuse_session_and_report_workload():
     assert state.cell_result is first
     assert first.board.incremental_workload.encoded_slots == 6
     assert first.incremental_session is not None
-    initial = next(n for n in performance_nodes(result, (first,)) if n.key == 'cells').children[0]
+    initial = next(execution_measurements('cell', first))[1]
     setup_stage = next(n for n in initial.children if n.key == 'change_detection')
     assert setup_stage.inputs == 0 and setup_stage.status == 'skipped'
     assert not any(s.name == 'Compare selected inputs' for s in first.execution_trace.spans)
@@ -163,7 +164,7 @@ def test_incremental_jobs_capture_selection_reuse_session_and_report_workload():
     assert spans['Extraction'].inputs == spans['Compare selected inputs'].inputs == 4
     assert not any(s.passes for s in spans.values())
     assert {'Decoding', 'Forward (synchronized)', 'Input preparation'}.isdisjoint(spans)
-    cell = next(n for n in performance_nodes(result, (second,)) if n.key == 'cells').children[0]
+    cell = next(execution_measurements('cell', second))[1]
     assert (cell.inputs, cell.passes) == (0, 0)
     stages = {node.key: node for node in cell.children}
     assert (stages['extraction'].inputs, stages['change_detection'].inputs, stages['input_preparation'].inputs) == (4, 4, 0)
@@ -226,6 +227,10 @@ def test_continue_frame_retains_only_selected_session_and_updates_new_image():
     state.dense_prediction = object()
     frame = Frame(np.array(Image.new('RGB', (32, 20), 'white')), None, 'continued')
     generation = controller.session.generation
+    live = LivePerformance()
+    live.started(1, 'cell recognition', generation)
+    live.published(1, 'cell', first, state)
+    assert live.view(generation, state, (first,), (), None, ())[0]
     controller.session.continue_frame(frame)
     carried = state.cell_result
     assert controller.session.generation == generation + 1
@@ -235,7 +240,7 @@ def test_continue_frame_retains_only_selected_session_and_updates_new_image():
     assert len(state.snapshot.result.grids) == len(state.snapshot.result.detections) == 1
     assert len(state.cell_results()) == 1 and not state.numeric_results
     assert state.numeric_status == 'not_attempted' and state.dense_prediction is None
-    assert not performance_nodes(state.snapshot.result, (carried,))
+    assert live.view(controller.session.generation, state, (carried,), (), None, ()) == ((), ())
     assert 'CELL RECOGNITION' not in performance_report(state.snapshot.result, carried.grid, carried)
     state.select_refresh_cell(0, 1)
     controller.run_incremental_cells()

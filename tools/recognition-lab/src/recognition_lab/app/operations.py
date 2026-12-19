@@ -1,9 +1,12 @@
 """Single-worker operation lifecycle and GUI-thread delivery."""
 import traceback
+from concurrent.futures import CancelledError
 from collections.abc import Callable
 from dataclasses import dataclass
 
 from PySide6.QtCore import QObject, QThread, Signal, Slot
+
+from ..recognition.trace import observe_trace
 
 
 class Worker(QThread):
@@ -18,11 +21,21 @@ class Worker(QThread):
         self.job = job
         self.with_progress = with_progress
 
+        self._traces = []
+        self.cancelled = False
+
+    @property
+    def trace(self):
+        """A worker attempt can supply its trace when it recorded one root."""
+        return self._traces[0] if len(self._traces) == 1 else None
+
     def run(self):
         try:
-            result = self.fn(self.progress.emit) if self.with_progress else self.fn()
+            with observe_trace(self._traces.append):
+                result = self.fn(self.progress.emit) if self.with_progress else self.fn()
             self.succeeded.emit(result, self.generation, self.job)
         except Exception as exc:
+            self.cancelled = isinstance(exc, CancelledError)
             self.failed.emit(f'{type(exc).__name__}: {exc}', traceback.format_exc()[-12000:],
                              self.generation, self.job)
 
@@ -43,6 +56,7 @@ class OperationController(QObject):
     succeeded = Signal(object, object)
     failed = Signal(object, str, str)
     finished = Signal()
+    settled = Signal(object, object)
 
     def __init__(self, current_generation, log_event, parent=None):
         super().__init__(parent)
@@ -115,6 +129,8 @@ class OperationController(QObject):
     def _worker_finished(self):
         if self.worker is None or self.sender() is not self.worker:
             return
+        worker, operation = self.worker, self.operation
         self.worker = None
         self.operation = None
+        self.settled.emit(operation, worker.trace)
         self.finished.emit()

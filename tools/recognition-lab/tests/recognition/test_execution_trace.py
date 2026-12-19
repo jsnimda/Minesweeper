@@ -6,10 +6,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from recognition_lab.diagnostics.performance_tree import performance_nodes
+from recognition_lab.diagnostics.performance_tree import trace_node
 from recognition_lab.recognition.pipeline import Pipeline, Settings
 from recognition_lab.recognition.results import Detection, RecognitionResult
-from recognition_lab.recognition.trace import TraceRecorder, retained_traces, trace_scope, traced_job
+from recognition_lab.recognition.trace import TraceRecorder, trace_scope, traced_job
 
 
 def test_nested_timestamps_failure_and_immutable_snapshot(monkeypatch):
@@ -96,26 +96,20 @@ def test_partial_run_all_trace_and_skipped_stage_accounting():
     assert trace.root.duration_ms >= output.result.run_performance.total_ms
 
 
-def test_separate_retained_jobs_and_tree_identity():
+def test_operation_tree_preserves_trace_identity():
     def make(name):
         recorder = TraceRecorder()
         with recorder.span(name):
             with recorder.span('model (host call)', inputs=3, passes=1):
                 pass
         return recorder.snapshot()
-    a, b = make('Detection API'), make('Cell recognition API')
-    result = RecognitionResult(execution_trace=a, detection_trace=a)
-    value = SimpleNamespace(execution_trace=b)
-    assert retained_traces(result, (value, value)) == (a, b)
-    roots = performance_nodes(result)
-    node = roots[-1].children[0]
-    assert roots[-1].key == 'traces' and roots[-1].duration_ms is None
+    a = make('Detection API')
+    node = trace_node(a)
     assert node.trace_id == a.id and node.span_id == a.root.id
     child = node.children[0]
     assert child.span_id == a.spans[1].id and child.inputs == 3 and child.passes == 1
     assert dict(child.details)['Start offset'].endswith(' ms')
     assert 'not GPU kernel time' in child.description
-    assert retained_traces(None, (value,)) == ()
 
 
 def test_geometry_output_retains_detection_only_trace_not_prior_run_all():
@@ -125,7 +119,8 @@ def test_geometry_output_retains_detection_only_trace_not_prior_run_all():
             pass
         return recorder.snapshot()
     pipeline = Pipeline()
-    detected = RecognitionResult(execution_trace=make('Detection API'))
+    trace = make('Detection API')
+    detected = RecognitionResult(execution_trace=trace, detection_trace=trace)
     geometry = pipeline._geometry_output(detected, Settings(), 'cpu')
     assert geometry.detection_trace is detected.execution_trace
     geometry.execution_trace = make('Geometry API')

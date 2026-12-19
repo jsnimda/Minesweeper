@@ -1,13 +1,9 @@
-"""Structured, read-only views of recorded wall times and workload.
-
-A tree is not an execution trace: nested/derived measurements have no recorded
-start or end positions. Run All summaries and retained results are separate.
-"""
+"""Measured operation trees and supplemental Inspector measurements."""
 from dataclasses import dataclass
 
 from grid_geometry.recognition.inference_policy import INFERENCE_POLICIES
 
-from ..recognition.trace import retained_traces
+from ..recognition.results import RunPerformance
 from .performance_data import combined_workload, grid_workload, timing_remainder, valid_count, valid_ms
 
 
@@ -25,6 +21,7 @@ class PerformanceNode:
     children: tuple['PerformanceNode', ...] = ()
     trace_id: str | None = None
     span_id: int | None = None
+    measurements: tuple['PerformanceNode', ...] = ()
 
     def share(self, parent):
         """A percentage of a measured enclosing scope, not of an unrelated job."""
@@ -88,7 +85,7 @@ def _provenance(value):
                     SHA256=value.checkpoint_sha256 or value.fingerprint_status)
 
 
-def _run_node(result, model_ids, work):
+def _run_node(result, work):
     run = result.run_performance
     numeric = []
     for i, attempt in enumerate(run.numeric_attempts):
@@ -108,7 +105,7 @@ def _run_node(result, model_ids, work):
     children = (
         _node('detection', 'Detection', 'Run All detection stage, including model wrapper overhead.',
               run.detection.duration_ms, status=run.detection.status),
-        _node('geometry', 'Geometry', 'Run All geometry stage across all grids. See Retained geometry for detailed timings.',
+        _node('geometry', 'Geometry', 'Run All geometry stage across all grids.',
               run.geometry.duration_ms, status=run.geometry.status,
               inputs=work.inputs if work is not None else None, passes=work.passes if work is not None else None,
               details=_work_details(work) if work is not None else ()),
@@ -117,21 +114,19 @@ def _run_node(result, model_ids, work):
               details=_details(Eligible_detections=run.numeric_eligible, Attempted=len(numeric),
                                Successful=sum(a.status == 'completed' for a in run.numeric_attempts),
                                Failed=sum(a.status != 'completed' for a in run.numeric_attempts))),
-        _node('cells', 'Cell recognition', 'Run All recognizes one accepted grid. Detailed retained cell results can be replaced later.',
+        _node('cells', 'Cell recognition', 'Run All cell recognition across accepted grids.',
               run.cell.duration_ms, status=run.cell.status, inputs=run.cell_count,
               details=_details(Cell_slots=run.cell_count, Extraction_valid=run.cell_valid,
                                Input_size=_size(run.cell_input_size), Device=run.cell_device)),
         _remainder('other', run.total_ms, intervals, 'Other orchestration'),
     )
-    metadata = _details(Screenshot=_size(run.screenshot_size), Model_load_IDs=run.model_ids,
-                        Model_identity=('Current loaded IDs match' if tuple(model_ids) == run.model_ids else
-                                        'Historical operation; loaded IDs differ') if model_ids is not None else None)
+    metadata = _details(Screenshot=_size(run.screenshot_size), Model_load_IDs=run.model_ids)
     for name, model_id, path, digest in zip(('Detection', 'Geometry', 'Cell', 'Numeric'),
                                             run.model_ids, run.model_paths, run.model_hashes):
         if model_id is not None:
             metadata += ((name + ' checkpoint', _text(path)), (name + ' SHA-256', _text(digest)))
-    return _node(f'run:{id(run)}', 'Run All — pipeline', 'Historical worker computation, detection through final recognition. '
-                 'Excludes capture, loading, scheduling and UI publication. Retained stages below are not necessarily from this job.',
+    return _node(f'run:{id(run)}', 'Run All — pipeline', 'Worker computation from detection through final recognition. '
+                 'Excludes capture, loading, scheduling and UI publication.',
                  run.total_ms, details=metadata, children=children)
 
 
@@ -377,12 +372,12 @@ _TRACE_DESCRIPTIONS = {
 }
 
 
-def _trace_node(trace, span, children_by_parent):
+def _trace_node(trace, span, children_by_parent, measurements):
     description = _TRACE_DESCRIPTIONS.get(span.name, 'Recorded host wall-clock operation.')
     if span.name.endswith('(host call)') and span.name not in _TRACE_DESCRIPTIONS:
         description = ('One actual model invocation on the host. The accelerator may continue executing after this call returns; '
                        'this is not GPU kernel time.')
-    children = tuple(_trace_node(trace, child, children_by_parent)
+    children = tuple(_trace_node(trace, child, children_by_parent, measurements)
                      for child in children_by_parent.get(span.id, ()))
     details = _details(Start_offset=f'{trace.offset_ms(span):.3f} ms',
                        End_offset=f'{(span.end_ns - trace.root.start_ns) / 1e6:.3f} ms',
@@ -394,27 +389,14 @@ def _trace_node(trace, span, children_by_parent):
                             Selected_bucket=span.bucket_size or 'None')
     return PerformanceNode(f'span:{span.id}', span.name, description, span.duration_ms,
                            span.inputs, span.passes, span.status, 'Measured host span (inclusive)',
-                           details, children, trace.id, span.id)
+                           details, children, trace.id, span.id, measurements.get(span.id, ()))
 
 
-def trace_nodes(traces):
-    """Stable trace/span identities shared with the timeline."""
-    nodes = []
-    for trace in traces:
-        children_by_parent = {}
-        for span in trace.spans:
-            children_by_parent.setdefault(span.parent_id, []).append(span)
-        root = _trace_node(trace, trace.root, children_by_parent)
-        nodes.append(PerformanceNode(f'trace:{trace.id}', root.label, root.description,
-                                     root.duration_ms, root.inputs, root.passes, root.status,
-                                     root.measurement, root.details, root.children, trace.id, trace.root.id))
-    if not nodes:
-        return None
-    return _node('traces', 'Execution traces (measured)',
-                 'Actual host timestamps, grouped by independent jobs. Nested workloads are not additive. '
-                 'A completed span exited normally; child failures may still exist. Model-call counters count attempted '
-                 'calls. Host overlap does not establish accelerator overlap.',
-                 measurement='Grouping only', children=nodes)
+def trace_node(trace, measurements=None):
+    children_by_parent = {}
+    for span in trace.spans:
+        children_by_parent.setdefault(span.parent_id, []).append(span)
+    return _trace_node(trace, trace.root, children_by_parent, measurements or {})
 
 
 def _solver_node(index, solver):
@@ -452,52 +434,33 @@ def _solver_node(index, solver):
                  children=components)
 
 
-def performance_nodes(result, cells=(), numerics=(), dense=None, current_model_ids=None, solvers=()):
-    """Build independent measurement scopes from retained, eligible recognition data.
-
-    `cells` and `numerics` contain eligible results supplied by RecognitionSelection;
-    no current recognition selection or model execution is required here.
-    """
-    if result is None:
-        return ()
-    cells, numerics, solvers = tuple(cells), tuple(numerics), tuple(solvers)
-    roots = []
-    works = tuple(grid_workload(grid) for grid in result.grids)
-    combined = combined_workload(works)
-    if result.run_performance is not None:
-        # Geometry reruns construct a new result without the old RunPerformance.
-        work = combined if result.run_performance.geometry.status == 'completed' else None
-        roots.append(_run_node(result, current_model_ids, work))
-    if result.job_scope is not None or 'job wall ms' in result.timings:
-        roots.append(_node(f'job:{id(result)}', 'Latest detection / geometry job',
-                           'Recorded job wall time. Not the sum of currently retained stage results.',
-                           result.timings.get('job wall ms'), details=_details(Scope=result.job_scope,
-                                                                              Cell_outcome=result.job_cell_status)))
-    children = []
-    if not result.carried_geometry and (result.detection_provenance is not None or any(k.startswith('YOLO ') for k in result.timings)):
-        children.append(_detection_node(result))
-    if not result.carried_geometry and (result.grids or result.geometry_provenance is not None or 'geometry wall ms' in result.timings):
-        children.append(_geometry_node(result, works, combined))
-    if children:
-        roots.append(_node(f'retained:{id(result)}', 'Retained detection / geometry', 'Current retained stage measurements; '
-                           'may originate from different jobs. No combined duration is implied.', measurement='Grouping only', children=children))
-    cell_nodes = [_cell_node(i, cell) for i, grid in enumerate(result.grids) for cell in cells
-                  if cell.source_result is result and cell.grid is grid and not cell.carried_forward]
-    if cell_nodes:
-        roots.append(_node('cells', 'Retained cell results', 'Eligible cell results in snapshot geometry order. '
-                           'Each can come from a different recognition job.', measurement='Grouping only', children=cell_nodes))
-    if numerics:
-        roots.append(_node('numerics', 'Retained numeric results', 'Eligible numeric results; may originate from separate jobs.',
-                           measurement='Grouping only', children=[_numeric_node(value) for value in numerics]))
-    if dense is not None:
-        roots.append(_node(f'dense:{id(dense)}', 'Dense diagnostic re-inference', 'Separate diagnostic inference, not the original compact prediction.',
-                           dense.duration_ms, inputs=1, passes=1, details=_details(Dense_host_output=_bytes(dense.payload_bytes))))
-    solver_nodes = [_solver_node(i, solver) for i, grid in enumerate(result.grids) for solver in solvers
-                    if solver.request.recognition.source_result is result and solver.request.recognition.grid is grid]
-    if solver_nodes:
-        roots.append(_node('solvers', 'Retained solver results', 'Eligible per-grid solver jobs; no combined duration is implied.',
-                           measurement='Grouping only', children=solver_nodes))
-    traces = trace_nodes(retained_traces(result, cells, numerics, dense, solvers))
-    if traces is not None:
-        roots.append(traces)
-    return tuple(roots)
+def execution_measurements(kind, value):
+    """Snapshot inspector measurements while all of an execution's outputs are available."""
+    if kind in ('all', 'yolo', 'geometry'):
+        result = value.result if kind == 'all' else value
+        works = tuple(grid_workload(grid) for grid in result.grids)
+        combined = combined_workload(works)
+        if 'job wall ms' in result.timings:
+            yield None, _node('job', 'Worker computation', 'Recorded worker computation wall time.',
+                              result.timings['job wall ms'])
+        if kind == 'all' and isinstance(result.run_performance, RunPerformance):
+            yield None, _run_node(result, combined if result.run_performance.geometry.status == 'completed' else None)
+        if kind in ('all', 'yolo'):
+            yield ('yolo', None), _detection_node(result)
+        if kind == 'geometry' or (kind == 'all' and result.geometry_provenance is not None):
+            yield ('geometry', None), _geometry_node(result, works, combined)
+        if kind == 'all':
+            for index, cell in value.cell_results.items():
+                yield ('cell', index), _cell_node(index, cell)
+            for index, numeric in value.numeric_results.items():
+                yield ('numeric', index), _numeric_node(numeric)
+    elif kind == 'cell':
+        yield None, _cell_node(value.grid.detection_index, value)
+    elif kind == 'numeric':
+        yield None, _numeric_node(value)
+    elif kind == 'dense':
+        yield None, _node('dense', 'Dense output', 'Diagnostic inference and host output.',
+                          value.duration_ms, inputs=1, passes=1,
+                          details=_details(Dense_host_output=_bytes(value.payload_bytes)))
+    elif kind == 'solver':
+        yield None, _solver_node(value.request.identity.index, value)

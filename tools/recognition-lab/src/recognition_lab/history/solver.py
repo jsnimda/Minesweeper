@@ -44,6 +44,20 @@ class SolverExecutionRecorder:
             if execution is not None:
                 self._finish(Lifecycle.CANCELLED, Outcome('recording_failed'))
 
+    @property
+    def execution_id(self):
+        return self._job[0] if self._job is not None else None
+
+    def record_attempt_trace(self, trace):
+        if self._job is None or trace is None:
+            return
+        execution_id, context_id, _ = self._job
+        try:
+            self.recorder.repository.record_result_payload(context_id, 'solver_trace', trace,
+                                                           producer_id=execution_id)
+        except Exception as exc:
+            self._error(exc)
+
     def _finish(self, status, outcome=None, result=None):
         job, self._job = self._job, None
         if job is None:
@@ -62,6 +76,11 @@ class SolverExecutionRecorder:
                     producer_id=execution_id)
         except Exception as exc:
             self._error(exc)
+        if result is not None and result.execution_trace is not None:
+            try:
+                repo.record_result_payload(context_id, 'solver_trace', result.execution_trace, producer_id=execution_id)
+            except Exception as exc:
+                self._error(exc)
         try:
             repo.store.transition(execution_id, status, outcome=outcome)
         except Exception as exc:

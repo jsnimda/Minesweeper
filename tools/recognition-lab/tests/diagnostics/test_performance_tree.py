@@ -5,8 +5,8 @@ from types import SimpleNamespace as NS
 import pytest
 from PIL import Image
 
-from recognition_lab.diagnostics.performance_tree import performance_nodes
-from recognition_lab.recognition.results import (NumericAttemptPerformance, NumericRecognition,
+from recognition_lab.diagnostics.performance_tree import execution_measurements
+from recognition_lab.recognition.results import (CompleteRecognition, NumericAttemptPerformance, NumericRecognition,
                                                 RecognitionResult, RunPerformance, StagePerformance, Crop)
 from tests.diagnostics.test_performance_report import example
 from tests.support.cells import board, grids_result, recognition
@@ -25,22 +25,24 @@ def run_record():
                           6, 5, 'cpu', (32, 32))
 
 
-def test_run_all_is_historical_and_retained_jobs_are_not_summed():
+def measurements(kind, value):
+    return [node for _, node in execution_measurements(kind, value)]
+
+
+def test_run_all_measurement_boundaries_remain_distinct():
     b = board()
     result = grids_result(b)
     result.run_performance = run_record()
     result.job_scope = 'all'
     result.timings = {'job wall ms': 101., 'YOLO wall ms': 18., 'YOLO reported inference ms': 6.}
     value = recognition(object(), result, result.grids[0], b, duration=42.)
-    run, job, retained, cells = performance_nodes(result, [value], current_model_ids=(1, 2, 3, 9))
+    job, run, detection, geometry, cells = measurements('all', CompleteRecognition(result, 'completed', cell_results={0: value}))
     assert run.duration_ms == 100. and job.duration_ms == 101.
     assert child(run, 'cells').duration_ms == 14.
     assert child(run, 'cells').inputs == 6
     assert child(run, 'other').duration_ms == 1.
-    assert cells.duration_ms is None and cells.children[0].duration_ms == 42.
-    assert cells.children[0].share(cells) is None
-    assert retained.duration_ms is None and child(retained, 'detection').duration_ms == 18.
-    assert dict(run.details)['Model identity'] == 'Historical operation; loaded IDs differ'
+    assert cells.duration_ms == 42. and detection.duration_ms == 18.
+    assert dict(run.details)['Model load IDs'] == '(1, 2, 3, 4)'
     numeric = child(run, 'numeric')
     assert numeric.status == 'failed' and numeric.children[1].status == 'failed'
     assert dict(numeric.children[1].details)['Failure'] == 'bad crop'
@@ -50,7 +52,7 @@ def test_run_all_is_historical_and_retained_jobs_are_not_summed():
 def test_geometry_workload_and_nested_timing_are_not_double_counted():
     a, b = example(), example(0)
     result = RecognitionResult(grids=[a, b], timings={'geometry wall ms': 65.})
-    geometry = child(performance_nodes(result)[0], 'geometry')
+    geometry, = measurements('geometry', result)
     assert (geometry.inputs, geometry.passes) == (8, 6)
     assert child(geometry, 'other').duration_ms == 5.
     grid = child(geometry, '0')
@@ -72,15 +74,14 @@ def test_missing_and_skipped_measurements_are_not_zero():
     result = RecognitionResult(grids=[g], timings={'geometry wall ms': 20.})
     result.run_performance = replace(run_record(), geometry=StagePerformance('failed', None),
                                      cell=StagePerformance('skipped (no geometry)', None))
-    run, retained = performance_nodes(result)
+    run = measurements('all', CompleteRecognition(result, 'no_geometry'))[0]
     assert child(run, 'other').duration_ms is None
     assert child(run, 'cells').duration_ms is None and child(run, 'cells').status.startswith('skipped')
-    geometry = child(retained, 'geometry')
+    geometry, = measurements('geometry', result)
     assert geometry.inputs is None and child(geometry, 'other').duration_ms is None
     grid = child(geometry, '0')
     assert child(grid, 'preliminary').children[-1].duration_ms is None
     assert dict(grid.details)['Effective inputs per second'] == 'Unavailable'
-    assert performance_nodes(None) == ()
 
 
 def test_retained_cells_and_numeric_are_independent_and_units_are_correct():
@@ -93,15 +94,14 @@ def test_retained_cells_and_numeric_are_independent_and_units_are_correct():
     numeric = NumericRecognition(NS(original_size=crop.size, input_size=(8, 4)), image, result, 2,
                                  result.detections[2], Crop((0, 0, 4, 2), False), crop, 4, 'p', 'h', 'available', 'cpu', 2.)
     dense = NS(duration_ms=9., payload_bytes=128)
-    roots = performance_nodes(result, (second, first), (numeric,), dense)
-    cells = next(n for n in roots if n.key == 'cells')
-    one, two = cells.children
+    one, = measurements('cell', first)
+    two, = measurements('cell', second)
     assert one.key != two.key and one.label.startswith('Grid 1') and two.label.startswith('Grid 2')
     assert one.inputs == 6 and dict(one.details)['Extraction valid'] == '5'
     assert child(one, 'forward').duration_ms == 3. and child(one, 'other').duration_ms == 5.
     assert child(one, 'forward').passes is None
     assert dict(child(one, 'forward').details)['Outputs'] == 'Visible logits or surface/content logits'
     assert two.children == ()
-    assert next(n for n in roots if n.key == 'numerics').children[0].duration_ms == 2.
-    assert roots[-1].passes == 1 and roots[-1].duration_ms == 9.
-    assert not any(n.key == 'cells' for n in performance_nodes(RecognitionResult(), (first, second)))
+    assert measurements('numeric', numeric)[0].duration_ms == 2.
+    diagnostic, = measurements('dense', dense)
+    assert diagnostic.passes == 1 and diagnostic.duration_ms == 9.

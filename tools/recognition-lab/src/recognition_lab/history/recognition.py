@@ -138,6 +138,23 @@ class RecognitionExecutionRecorder:
             if execution is not None:
                 self._finish(operation, Lifecycle.CANCELLED, Outcome('recording_failed'))
 
+    def execution_id(self, job):
+        item = self._jobs.get(job)
+        return item.execution_id if item is not None else None
+
+    def record_attempt_trace(self, job, trace):
+        item = self._jobs.get(job)
+        if item is None or item.trace_processed or trace is None:
+            return
+        item.trace_processed = True
+        repository = self.recorder.repository
+        try:
+            execution = repository.store.get(item.execution_id)
+            repository.record_result_payload(execution.input_context_id, 'recognition_trace', trace,
+                                              producer_id=execution.id)
+        except Exception as exc:
+            self._log_failure(item.operation, exc)
+
     def _finish(self, operation, status, outcome=None):
         item = self._jobs.get(operation.job)
         if item is None:
@@ -383,8 +400,9 @@ class RecognitionExecutionRecorder:
     def succeeded(self, operation):
         self._finish(operation, Lifecycle.COMPLETED)
 
-    def failed(self, operation, error):
-        self._finish(operation, Lifecycle.FAILED, Outcome('worker_failure', error))
+    def failed(self, operation, error, *, cancelled=False):
+        status = Lifecycle.CANCELLED if cancelled else Lifecycle.FAILED
+        self._finish(operation, status, Outcome('worker_cancelled' if cancelled else 'worker_failure', error))
 
     def finished(self):
         for item in tuple(self._jobs.values()):

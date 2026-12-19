@@ -8,7 +8,7 @@ from PySide6.QtTest import QTest
 from recognition_lab.app.main_window import MainWindow
 from recognition_lab.inspection.history_preview import META
 from recognition_lab.inspection.history_timing import RECORDS, TIMINGS, make_trace
-from recognition_lab.recognition.results import RecognitionResult
+from recognition_lab.diagnostics.performance_tree import trace_node
 from tests.integration.test_timeline_panel import trace
 
 
@@ -47,8 +47,8 @@ def test_history_timeline_scope_navigation_missing_and_live_restore(app, isolate
     window = MainWindow()
     try:
         live = window.diagnostics_panel.timeline
-        result = RecognitionResult(execution_trace=trace('live', 'Run All'))
-        window.performance_panel.set_context(result)
+        measured = trace('live', 'Run All')
+        window.performance_panel.set_executions((trace_node(measured),), (measured,))
         window.performance_panel.select_trace_span('live', 2)
         live.canvas.zoom(2)
         live_view = live.canvas.time_range

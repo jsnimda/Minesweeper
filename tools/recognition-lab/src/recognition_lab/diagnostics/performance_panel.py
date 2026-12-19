@@ -3,10 +3,6 @@ from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import (QHeaderView, QLabel, QMenu, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
-from ..recognition.trace import retained_traces
-from .performance_tree import performance_nodes
-
-
 def _number(value, digits=None):
     if value is None:
         return '—'
@@ -28,7 +24,6 @@ class PerformanceInspector(QWidget):
         self.properties = QTreeWidget()
         self.properties.setColumnCount(2)
         self.properties.setHeaderLabels(['Property', 'Value'])
-        self.properties.setRootIsDecorated(False)
         self.properties.header().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.properties.setColumnWidth(0, 180)
         self.properties.setColumnWidth(1, 220)
@@ -48,9 +43,29 @@ class PerformanceInspector(QWidget):
                   ('Model inputs', _number(node.inputs)), ('Forward passes', _number(node.passes))]
         if node.status is not None:
             fields.append(('Status', node.status))
-        for name, value in (*fields, *node.details):
-            item = QTreeWidgetItem(self.properties, [name, value])
-            item.setToolTip(0, name); item.setToolTip(1, value)
+        def add_fields(parent_item, values):
+            for name, value in values:
+                item = QTreeWidgetItem(parent_item, [name, value])
+                item.setToolTip(0, name)
+                item.setToolTip(1, value)
+
+        def add_measurement(parent_item, measurement, parent_measurement=None):
+            time = 'Unavailable' if measurement.duration_ms is None else f'{measurement.duration_ms:,.3f} ms'
+            item = QTreeWidgetItem(parent_item, [measurement.label, time])
+            item.setToolTip(0, measurement.description)
+            share = measurement.share(parent_measurement)
+            fields = [('Description', measurement.description), ('Measurement', measurement.measurement),
+                      ('Share of parent', 'Unavailable' if share is None else f'{share:.1f}%'),
+                      ('Model inputs', _number(measurement.inputs)), ('Forward passes', _number(measurement.passes))]
+            if measurement.status is not None:
+                fields.append(('Status', measurement.status))
+            add_fields(item, (*fields, *measurement.details))
+            for child in measurement.children:
+                add_measurement(item, child, measurement)
+
+        add_fields(self.properties, (*fields, *node.details))
+        for measurement in node.measurements:
+            add_measurement(self.properties, measurement)
 
 
 class PerformancePanel:
@@ -86,7 +101,6 @@ class PerformancePanel:
         self._trace_keys = {}
         self._traces = ()
         self._timeline = None
-        self._context = ()  # Retain identity owners while their keys are displayed.
         self._inspector_pages = None
         self.tree.currentItemChanged.connect(self._current_changed)
         self.tree.itemClicked.connect(self._item_clicked)
@@ -174,15 +188,12 @@ class PerformancePanel:
             else:
                 self._timeline.select_span()
 
-    def set_context(self, result, cells=(), numerics=(), dense=None, model_ids=None, solvers=()):
-        cells, numerics, solvers = tuple(cells), tuple(numerics), tuple(solvers)
-        roots = performance_nodes(result, cells, numerics, dense, model_ids, solvers)
-        self._traces = retained_traces(result, cells, numerics, dense, solvers)
+    def set_executions(self, roots, traces):
+        self._traces = traces
         if self._timeline is not None:
             self._timeline.set_traces(self._traces)
         if roots != self._roots:
             self._rebuild(roots)
-        self._context = (result, cells, numerics, dense, solvers)
 
     def _rebuild(self, roots):
         selected = self.selected_key
@@ -201,8 +212,7 @@ class PerformancePanel:
             item.setToolTip(1, node.measurement)
             for column in range(1, 5):
                 item.setTextAlignment(column, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            if node.status:
-                # The status remains visible even if the numeric columns are hidden.
+            if node.status and node.status != 'completed':
                 item.setText(0, f'{node.label} [{node.status}]')
             self._nodes[key] = node, parent_node
             self._items[key] = item
@@ -218,7 +228,10 @@ class PerformancePanel:
                 add(self.tree, None, '', root, 0)
             item = self._items.get(selected)
             if item is None and roots:
-                item = self.tree.topLevelItem(0)
+                active_trace = self._timeline.active_trace_id if self._timeline is not None else None
+                root = next((root for root in roots if active_trace is not None and root.trace_id == active_trace),
+                            roots[0])
+                item = self._items[f'/{root.key}']
             self.tree.setCurrentItem(item)
             self.tree.verticalScrollBar().setValue(scroll)
         self.empty.setVisible(not roots)

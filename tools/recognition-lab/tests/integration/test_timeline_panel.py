@@ -8,8 +8,8 @@ from PySide6.QtTest import QTest
 from recognition_lab.app.main_window import MainWindow
 from recognition_lab.capture.frame import Frame
 from recognition_lab.diagnostics.performance_panel import PerformancePanel
+from recognition_lab.diagnostics.performance_tree import PerformanceNode, trace_node
 from recognition_lab.diagnostics.timeline_panel import TimelinePanel
-from recognition_lab.recognition.results import RecognitionResult
 from recognition_lab.recognition.trace import ExecutionTrace, TraceSpan
 from tests.integration.test_performance_panel import find
 from tests.support.cells import board, grids_result, publish, recognition
@@ -44,8 +44,11 @@ def test_timeline_jobs_zoom_filter_paint_and_tree_selection(app):
         panel.bind_timeline(timeline)
         assert timeline.jobs.currentText() == 'No recorded jobs' and not timeline.jobs.isEnabled()
         old, new = trace('older', 'Detection API'), trace('newer', 'Run All', 2_000_000_000)
-        result = RecognitionResult(detection_trace=old, execution_trace=new)
-        panel.set_context(result)
+        roots = trace_node(old), trace_node(new), PerformanceNode('unmeasured', 'Failed attempt', '')
+        # Give independent standalone trace roots distinct keys.
+        from dataclasses import replace
+        roots = (replace(roots[0], key=old.id), replace(roots[1], key=new.id), roots[2])
+        panel.set_executions(roots, (old, new))
         timeline.resize(850, 260); timeline.show(); app.processEvents()
         assert timeline.jobs.count() == 2 and timeline.active_trace_id == new.id
         assert timeline.canvas.time_range.start_ms == 0 and timeline.canvas.time_range.end_ms == 100
@@ -72,7 +75,7 @@ def test_timeline_jobs_zoom_filter_paint_and_tree_selection(app):
         bar.setValue(bar.maximum())
         assert timeline.canvas.time_range.end_ms == pytest.approx(100, abs=.0001)
         view = timeline.canvas.time_range
-        panel.set_context(result)
+        panel.set_executions(roots, (old, new))
         assert timeline.canvas.time_range == view and timeline.selected_identity == (new.id, 2)
         timeline.fit_button.click(); app.processEvents()
         assert timeline.canvas.time_range.zoom_factor == 1
@@ -90,11 +93,11 @@ def test_timeline_jobs_zoom_filter_paint_and_tree_selection(app):
         image = canvas.viewport().grab().toImage()
         assert image.pixelColor(x, y).getRgb()[:3] == canvas._color(event).getRgb()[:3]
         # Selecting an untimestamped grouping is not a fabricated timeline event.
-        panel.tree.setCurrentItem(find(panel.tree, 'Execution traces (measured)'))
+        panel.tree.setCurrentItem(find(panel.tree, 'Failed attempt'))
         assert timeline.selected_identity is None and timeline.active_trace_id == new.id
-        panel.set_context(RecognitionResult(execution_trace=old))
+        panel.set_executions(roots[:1], (old,))
         assert timeline.active_trace_id == old.id and timeline.jobs.count() == 1
-        panel.set_context(None)
+        panel.set_executions((), ())
         assert timeline.active_trace_id is None and timeline.selected_identity is None
         assert not timeline.jobs.isEnabled() and not timeline.zoom_in.isEnabled()
     finally:
@@ -115,6 +118,9 @@ def test_timeline_in_dock_selects_performance_without_touching_recognition(app, 
         window.pipeline.cell, window.pipeline.cell_id = object(), 3
         window.recognition_controller.accept_result(result, selected_grid=result.grids[0])
         state = window.session.selection
+        from recognition_lab.recognition.results import CompleteRecognition
+        window.live_performance.started(1, 'all recognition', window.session.generation)
+        window.record_recognition_result(1, 'all', CompleteRecognition(result, 'no_model'))
         publish(state, recognition(window.session.frame.image, result, result.grids[0], prediction))
         state.select_cell(0, 0); window.refresh_selection()
         selected, cell = state.selected, state.selected_cell
