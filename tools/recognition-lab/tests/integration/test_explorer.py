@@ -54,7 +54,7 @@ def test_geometry_status_children_and_unassociated_result():
     state.replace(RecognitionResult([detection('grid'), detection('grid')], grids))
     items = explorer_items(state.snapshot)
     accepted, rejected = items[0].children[0].children[0], items[1].children[0].children[0]
-    assert accepted.summary == 'Accepted'
+    assert accepted.summary == '16 × 30 · Accepted'
     assert [(item.label, item.summary) for item in accepted.children] == [
         ('Fitted lattice', 'Board extent 16 × 30'), ('Validation', 'Accepted')]
     assert rejected.summary == 'Rejected · extent unavailable'

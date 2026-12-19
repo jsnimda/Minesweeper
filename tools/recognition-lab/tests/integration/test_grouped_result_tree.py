@@ -103,7 +103,8 @@ def test_cell_result_uses_exact_geometry_identity(monkeypatch):
     indices = [i for i, value in enumerate(ds) if value.name == 'grid']
     grids = [GeometryResult(i, Crop((0, 0, 1, 1), False), None) for i in indices]
     state = RecognitionSelection(); state.replace(RecognitionResult(ds, grids))
-    value = object()
+    import numpy as np
+    value = SimpleNamespace(board=SimpleNamespace(extraction_valid=np.ones((1, 1), dtype=bool)))
     monkeypatch.setattr(state, 'cell_results', lambda: ((state.snapshot.geometry_id(1), value),))
     monkeypatch.setattr(state, 'cell_result_for', lambda identity: value if identity == state.snapshot.geometry_id(1) else None)
     controller = ResultTreeController(tree, state, lambda: None, lambda _: None)
@@ -214,4 +215,68 @@ def test_refresh_skips_unchanged_and_clears_unavailable_selection(monkeypatch):
     assert state.snapshot.node(identity) is None
     controller.refresh()
     assert len(calls) == 2 and state.selected is None and controller.current_identity() is None
+    tree.close(); app.processEvents()
+
+
+def test_result_summaries_multiple_games_and_unassociated():
+    import numpy as np
+    from recognition_lab.recognition.results import NumericRecognition
+
+    ds = game(0) + game(200) + [d('timer', (500, 0, 510, 10))]
+    grid_indices = [i for i, item in enumerate(ds) if item.name == 'grid']
+    grids = [GeometryResult(i, Crop((0, 0, 1, 1), False),
+             SimpleNamespace(final_lattice=None, candidate_geometry=SimpleNamespace(rows=r, columns=c), accepted=accepted))
+             for i, r, c, accepted in zip(grid_indices, (16, 9), (30, 9), (True, False))]
+    state = RecognitionSelection(); state.replace(RecognitionResult(ds, grids))
+    indices = [i for i, item in enumerate(ds) if item.name in ('mine_counter', 'timer')]
+    for i, text in zip(indices, ('099', '042', '000', '-01', '')):
+        state.numeric_results[i] = NumericRecognition(SimpleNamespace(text=text), None, state.snapshot.result,
+            i, ds[i], Crop((0, 0, 1, 1), False), None, 1, '', None, '', '', 0)
+    values = [SimpleNamespace(board=SimpleNamespace(extraction_valid=np.ones((16, 30), dtype=bool))),
+              SimpleNamespace(board=SimpleNamespace(extraction_valid=np.array([[True, False], [True, True]])))]
+    state.cell_result_for = lambda identity: values[identity.index]
+    groups = explorer_items(state.snapshot, state)
+    summaries = {item.identity: item.summary for item in flatten(groups)}
+    assert [summaries[state.snapshot.geometry_id(i)] for i in range(2)] == ['16 × 30 · Accepted', '9 × 9 · Rejected']
+    assert [item.summary for item in flatten(groups) if item.identity.kind == 'numeric'] == ['099', '042', '000', '-01', 'Empty prediction']
+    assert [item.summary for item in flatten(groups) if item.identity.kind == 'cell'] == ['480 cells recognized', '3 cells recognized']
+    assert [group.summary for group in groups] == ['6 detections', '6 detections', '1 detections']
+    assert all(item.summary == 'Confidence 0.900' for item in flatten(groups) if item.identity.kind == 'detection')
+    state.numeric_results[indices[0]] = NumericFailure(ds[indices[0]], 'error', '')
+    del state.numeric_results[indices[1]]
+    numeric = [item for item in flatten(explorer_items(state.snapshot, state)) if item.identity.kind == 'numeric']
+    assert numeric[0].summary == 'Failed' and all(item.identity.index != indices[1] for item in numeric)
+
+
+def test_summary_refresh_on_result_replacement(monkeypatch):
+    import numpy as np
+    from dataclasses import replace
+    from recognition_lab.recognition.results import NumericRecognition
+
+    app = QApplication.instance() or QApplication([])
+    tree = QTreeWidget(); tree.setColumnCount(2)
+    ds = game(0); index = next(i for i, item in enumerate(ds) if item.name == 'timer')
+    grid_index = next(i for i, item in enumerate(ds) if item.name == 'grid')
+    state = RecognitionSelection(); state.replace(RecognitionResult(ds, [GeometryResult(grid_index, Crop((0, 0, 1, 1), False), None)]))
+    numeric = NumericRecognition(SimpleNamespace(text='099'), None, state.snapshot.result, index, ds[index],
+                                 Crop((0, 0, 1, 1), False), None, 1, '', None, '', '', 0)
+    state.numeric_results[index] = numeric
+    geom = state.snapshot.geometry_id(0)
+    monkeypatch.setattr(state, '_eligible', lambda identity, value: True)
+    first = SimpleNamespace(board=SimpleNamespace(extraction_valid=np.ones((2, 2), dtype=bool)))
+    state.publish_cell_result(geom, first)
+    controller = ResultTreeController(tree, state, lambda: None, lambda _: None); controller.refresh()
+    group = tree.topLevelItem(0)
+    timer = next(group.child(i) for i in range(group.childCount()) if group.child(i).text(0) == 'Timer')
+    timer.setExpanded(True); tree.setCurrentItem(timer.child(0))
+    identity = state.selected
+    controller.refresh()
+    assert tree.currentItem() is timer.child(0)
+    state.numeric_results[index] = replace(numeric, inference=SimpleNamespace(text='000'))
+    state.publish_cell_result(geom, SimpleNamespace(board=SimpleNamespace(extraction_valid=np.array([[True, False]]))))
+    controller.refresh()
+    assert state.selected == identity and tree.currentItem().text(1) == '000' and tree.currentItem().parent().isExpanded()
+    group = tree.topLevelItem(0)
+    grid = next(group.child(i) for i in range(group.childCount()) if group.child(i).text(0) == 'Grid')
+    assert grid.child(1).text(1) == '1 cells recognized'
     tree.close(); app.processEvents()

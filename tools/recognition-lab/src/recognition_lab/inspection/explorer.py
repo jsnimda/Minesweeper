@@ -5,6 +5,7 @@ from collections import Counter
 from grid_geometry.recognition.inference_policy import INFERENCE_POLICIES, SPARSE_TILES
 
 from ..recognition.state import ResultId
+from ..recognition.results import NumericFailure
 from ..recognition.game_association import associate_games
 
 
@@ -50,6 +51,9 @@ def explorer_items(snapshot, selection=None):
             summary = 'Incomplete · validation unavailable' if compact is None else _validation_status(compact)
             if compact is not None and compact.candidate_geometry is None:
                 summary += ' · extent unavailable'
+            elif compact is not None:
+                extent = compact.candidate_geometry
+                summary = f'{extent.rows} × {extent.columns} · {summary}'
         elif identity.kind == 'preliminary':
             label = 'Preliminary search'
             summary = f'{len(data.trials)} trials · {data.termination}'
@@ -113,11 +117,16 @@ def explorer_items(snapshot, selection=None):
                 extra = []
                 numeric_id = ResultId(item.identity.snapshot, 'numeric', i)
                 if snapshot.node(numeric_id) is not None:
-                    extra.append(ExplorerItem(numeric_id, 'Numeric result', 'Recognition result'))
+                    numeric = snapshot.resolve(numeric_id)
+                    summary = ('Failed' if isinstance(numeric, NumericFailure) else
+                               numeric.inference.text or 'Empty prediction')
+                    extra.append(ExplorerItem(numeric_id, 'Numeric result', summary))
                 for geometry in item.children:
                     cell_id = ResultId(item.identity.snapshot, 'cell', geometry.identity.index)
                     if geometry.identity.kind == 'geometry' and snapshot.node(cell_id) is not None:
-                        extra.append(ExplorerItem(cell_id, 'Cell recognition', 'Recognition result'))
+                        cell = snapshot.resolve(cell_id)
+                        count = int(cell.board.extraction_valid.sum())
+                        extra.append(ExplorerItem(cell_id, 'Cell recognition', f'{count} cells recognized'))
                 item = replace(item, children=item.children + tuple(extra))
             children.append(item)
         return ExplorerItem(identity, label, f'{len(indices)} detections', tuple(children))
