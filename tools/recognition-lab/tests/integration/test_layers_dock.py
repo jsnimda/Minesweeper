@@ -1,0 +1,125 @@
+import numpy as np
+import pytest
+import skia
+
+from PySide6.QtWidgets import QGroupBox, QScrollArea
+from recognition_lab.app.main_window import MainWindow
+from recognition_lab.capture.frame import Frame
+from recognition_lab.wheel_safe import WheelSafeComboBox, WheelSafeDoubleSpinBox, WheelSafeSpinBox
+from tests.support.cells import board, grids_result, publish, recognition
+
+
+pytestmark = pytest.mark.usefixtures('isolate_window_project_root')
+
+
+def test_group_hierarchy_and_independent_controls(app):
+    window = MainWindow()
+    try:
+        titles = ['Image', 'Detection', 'Geometry', 'Cell recognition', 'Solver',
+                  'Recognition diagnostics', 'Vector appearance', 'Desktop overlay']
+        scrolls = window.layers_dock.widget().findChildren(QScrollArea)
+        assert len(scrolls) == 1
+        scroll = scrolls[0]
+        panel = scroll.widget()
+        groups = [panel.layout().itemAt(i).widget() for i in range(panel.layout().count() - 1)]
+        assert [group.title() for group in groups] == titles
+        assert all(isinstance(group, QGroupBox) and not group.isCheckable() for group in groups)
+        assert len(panel.findChildren(QScrollArea)) == 0
+        for group, controls in {
+            'Image': [window.pixel_grid],
+            'Detection': [window.layer_widgets['detections'], window.layer_widgets['numeric']],
+            'Geometry': [window.layer_widgets['boundaries'], window.layer_widgets['centers']],
+            'Cell recognition': [window.cell_visible, window.cell_overlay, window.cell_opacity, window.cell_legend],
+            'Solver': [window.solver_overlay, window.solver_probability_labels, window.solver_overlay_legend],
+            'Recognition diagnostics': [window.layer_widgets[k] for k in ('crops', 'tiles', 'initial_tiles', 'retry_tiles')],
+            'Vector appearance': [window.stroke_mode, window.stroke_width, window.vector_opacity],
+            'Desktop overlay': [*window.overlay_layer_widgets.values(), window.opacity],
+        }.items():
+            assert all(window.layer_groups[group].isAncestorOf(widget) for widget in controls)
+        assert not hasattr(window, 'history_boundaries') and not hasattr(window, 'history_focus_opacity')
+        assert isinstance(window.cell_overlay, WheelSafeComboBox)
+        assert isinstance(window.stroke_width, WheelSafeDoubleSpinBox)
+        assert isinstance(window.cell_opacity, WheelSafeSpinBox)
+        window.layer_widgets['numeric'].setChecked(False)
+        assert window.overlay_layer_widgets['numeric'].isChecked()
+        window.overlay_layer_widgets['detections'].setChecked(False)
+        assert window.layer_widgets['detections'].isChecked()
+        window.solver_probability_labels.setChecked(True)
+        window.solver_overlay.setChecked(False)
+        assert window.solver_probability_labels.isChecked()
+        window.layer_widgets['tiles'].setChecked(True)
+        assert window.layers()['tiles'] and window.layers()['crops']
+    finally:
+        window.close(); app.processEvents()
+
+
+def test_cell_settings_persist_independently_when_unavailable(app):
+    first = MainWindow()
+    try:
+        assert not first.cell_visible.isChecked()
+        assert first.cell_overlay.currentText() == 'Predicted states'
+        assert [first.cell_overlay.itemText(i) for i in range(first.cell_overlay.count())] == ['Predicted states', 'Confidence']
+        assert not first.cell_visible.isEnabled()
+        first.cell_overlay.setCurrentText('Confidence')
+        assert not first.cell_visible.isChecked()
+        first.cell_opacity.setValue(42)
+        first.cell_visible.setChecked(True)
+        first.cell_visible.setChecked(False)
+        assert first.cell_overlay.currentText() == 'Confidence' and first.cell_opacity.value() == 42
+        first.app_settings.sync()
+    finally:
+        first.close(); app.processEvents()
+    second = MainWindow()
+    try:
+        assert not second.cell_visible.isChecked() and second.cell_overlay.currentText() == 'Confidence'
+        assert second.cell_opacity.value() == 42
+        second.cell_visible.setChecked(True)
+        second.app_settings.sync()
+    finally:
+        second.close(); app.processEvents()
+    third = MainWindow()
+    try:
+        assert third.cell_visible.isChecked() and third.cell_overlay.currentText() == 'Confidence'
+        assert not third.cell_visible.isEnabled() and third.cell_opacity.value() == 42
+    finally:
+        third.close(); app.processEvents()
+
+
+def test_cell_visibility_changes_rendering_without_resetting_mode_or_opacity(app):
+    window = MainWindow()
+    try:
+        window.set_frame(Frame(np.zeros((32, 20, 3), dtype=np.uint8), None, 'test'))
+        window.pipeline.yolo, window.pipeline.yolo_id = object(), 1
+        window.pipeline.phase, window.pipeline.phase_id = object(), 2
+        window.pipeline.cell, window.pipeline.cell_id = object(), 3
+        prediction = board()
+        result = grids_result(prediction)
+        window.recognition_controller.accept_result(result)
+        publish(window.session.selection, recognition(window.session.frame.image, result, result.grids[0], prediction))
+        window.vector_opacity.setValue(0)
+        window.redraw()
+        assert window.cell_visible.isEnabled() and not window.cell_visible.isChecked()
+        def render():
+            surface = skia.Surface(32, 20); canvas = surface.getCanvas(); canvas.clear(0xffffffff)
+            window.canvas.visualization(canvas, 1, 1)
+            return surface.makeImageSnapshot().toarray().copy()
+        hidden = render()
+        window.cell_overlay.setCurrentText('Confidence')
+        assert not window.cell_visible.isChecked()
+        assert np.array_equal(hidden, render())
+        window.cell_opacity.setValue(73)
+        window.cell_visible.setChecked(True)
+        confidence = render()
+        assert not np.array_equal(hidden, confidence)
+        window.cell_visible.setChecked(False)
+        assert np.array_equal(hidden, render())
+        assert window.cell_overlay.currentText() == 'Confidence' and window.cell_opacity.value() == 73
+        window.cell_visible.setChecked(True)
+        assert np.array_equal(confidence, render())
+        window.cell_overlay.setCurrentText('Predicted states')
+        assert not np.array_equal(confidence, render())
+        window.recognition_controller.invalidate_cells()
+        assert not window.cell_visible.isEnabled() and window.cell_visible.isChecked()
+        assert window.cell_overlay.currentText() == 'Predicted states' and window.cell_opacity.value() == 73
+    finally:
+        window.close(); app.processEvents()

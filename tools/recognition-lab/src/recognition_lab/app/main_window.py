@@ -6,7 +6,7 @@ from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QTimer, Slot
 from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialog, QDockWidget, QFileDialog, QFormLayout,
-    QHBoxLayout, QHeaderView, QLabel, QListWidget, QMainWindow, QMenu, QMessageBox,
+    QGroupBox, QHBoxLayout, QHeaderView, QLabel, QListWidget, QMainWindow, QMenu, QMessageBox,
     QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QTabWidget, QToolBar,
     QToolButton, QTreeWidget, QVBoxLayout, QWidget,
 )
@@ -321,71 +321,117 @@ class MainWindow(QMainWindow):
         self.inspector_dock = self.make_dock('Inspector', panel, Qt.DockWidgetArea.RightDockWidgetArea)
 
     def _build_layers_dock(self):
-        layers_panel = QWidget(); layers_form = QFormLayout(layers_panel)
-        layers_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        self.history_boundaries = QCheckBox('Capture boundaries unavailable')
-        self.history_boundaries.setChecked(True)
-        self.history_boundaries.toggled.connect(lambda *_: self.history_viewer.update_visualization() if hasattr(self, 'history_viewer') else None)
-        layers_form.addRow(self.history_boundaries)
-        self.history_focus_opacity = WheelSafeSpinBox()
-        self.history_focus_opacity.setRange(0, 100); self.history_focus_opacity.setValue(65); self.history_focus_opacity.setSuffix('%')
-        self.history_focus_opacity.valueChanged.connect(lambda *_: self.history_viewer.draw() if hasattr(self, 'history_viewer') else None)
-        layers_form.addRow('Capture focus unavailable', self.history_focus_opacity)
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.layer_groups = {}
+        forms = {}
+        for title in ('Image', 'Detection', 'Geometry', 'Cell recognition', 'Solver',
+                      'Recognition diagnostics', 'Vector appearance', 'Desktop overlay'):
+            group = QGroupBox(title)
+            form = QFormLayout(group)
+            form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+            form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
+            self.layer_groups[title] = group
+            forms[title] = form
+            layout.addWidget(group)
+        layout.addStretch(1)
+
         self.pixel_grid = QCheckBox('Show source pixel grid')
         self.pixel_grid.toggled.connect(self.canvas.set_pixel_grid_visible)
-        layers_form.addRow(self.pixel_grid)
+        forms['Image'].addRow(self.pixel_grid)
         self.toolbar_pixel_grid.toggled.connect(self.pixel_grid.setChecked)
         self.pixel_grid.toggled.connect(self.toolbar_pixel_grid.setChecked)
-        self.stroke_mode = WheelSafeComboBox()
-        self.stroke_mode.addItem('Screen space', 'screen')
-        self.stroke_mode.addItem('Image space', 'image')
-        layers_form.addRow('Recognition stroke mode', self.stroke_mode)
-        self.stroke_width = WheelSafeDoubleSpinBox()
-        self.stroke_width.setRange(.5, 8); self.stroke_width.setSingleStep(.5); self.stroke_width.setValue(1)
-        self.stroke_width.setSuffix(' physical px')
-        layers_form.addRow('Geometry stroke width', self.stroke_width)
-        self.vector_opacity = WheelSafeSpinBox()
-        self.vector_opacity.setRange(0, 100); self.vector_opacity.setValue(100); self.vector_opacity.setSuffix('%')
-        layers_form.addRow('Recognition vector opacity', self.vector_opacity)
-        self.cell_overlay = WheelSafeComboBox(); self.cell_overlay.addItems(['None', 'Predicted states', 'Confidence'])
-        self.cell_overlay.currentIndexChanged.connect(self.redraw); layers_form.addRow('Cell visualization', self.cell_overlay)
-        self.cell_opacity = WheelSafeSpinBox(); self.cell_opacity.setRange(0, 100); self.cell_opacity.setValue(65)
-        self.cell_opacity.setSuffix('%'); self.cell_opacity.valueChanged.connect(self.redraw)
-        layers_form.addRow('Cell visualization opacity', self.cell_opacity)
-        self.cell_legend = QLabel('Cell visualization off'); self.cell_legend.setWordWrap(True)
-        layers_form.addRow('Cell visualization legend', self.cell_legend)
-        self.solver_overlay = QCheckBox('Show solver visualization')
-        self.solver_overlay.setChecked(True)
-        self.solver_overlay.toggled.connect(self.redraw)
-        layers_form.addRow(self.solver_overlay)
-        self.solver_probability_labels = QCheckBox('Show mine probability percentages')
-        self.solver_probability_labels.toggled.connect(self.redraw)
-        layers_form.addRow(self.solver_probability_labels)
-        self.solver_overlay_legend = QLabel(); self.solver_overlay_legend.setWordWrap(True)
-        layers_form.addRow('Solver overlay', self.solver_overlay_legend)
-        self.stroke_mode.currentIndexChanged.connect(self.stroke_mode_changed)
-        self.stroke_width.valueChanged.connect(self.redraw)
-        self.vector_opacity.valueChanged.connect(self.redraw)
+
         self.layer_widgets = {}
-        for key, label in [('detections', 'Detections'), ('numeric', 'Numeric recognition'), ('crops', 'Initial observation region'),
-                           ('boundaries', 'Grid boundaries'), ('centers', 'Cell centers'),
-                           ('tiles', 'Observation layout'), ('initial_tiles', 'Initial tiles (blue)'),
-                           ('retry_tiles', 'Retry tiles (orange)')]:
+        for key, label, group in [
+            ('detections', 'Bounding boxes', 'Detection'),
+            ('numeric', 'Numeric recognition', 'Detection'),
+            ('boundaries', 'Grid boundaries', 'Geometry'),
+            ('centers', 'Cell centers', 'Geometry'),
+            ('crops', 'Initial observation region', 'Recognition diagnostics'),
+            ('tiles', 'Observation layout', 'Recognition diagnostics'),
+            ('initial_tiles', 'Initial tiles (blue)', 'Recognition diagnostics'),
+            ('retry_tiles', 'Retry tiles (orange)', 'Recognition diagnostics'),
+        ]:
             check = QCheckBox(label); check.setChecked(key != 'tiles')
-            check.toggled.connect(self.redraw); self.layer_widgets[key] = check; layers_form.addRow(check)
+            check.toggled.connect(self.redraw)
+            self.layer_widgets[key] = check
+            forms[group].addRow(check)
         self.actions['grid'].triggered[bool].connect(self.layer_widgets['boundaries'].setChecked)
         self.actions['grid'].setChecked(self.layer_widgets['boundaries'].isChecked())
         self.layer_widgets['boundaries'].toggled.connect(self.actions['grid'].setChecked)
+
+        cell_form = forms['Cell recognition']
+        self.cell_visible = QCheckBox('Show visualization')
+        self.cell_visible.setChecked(self.app_settings.value('layers/cell_visible', False, type=bool))
+        cell_form.addRow(self.cell_visible)
+        self.cell_overlay = WheelSafeComboBox()
+        self.cell_overlay.addItems(['Predicted states', 'Confidence'])
+        mode = self.app_settings.value('layers/cell_mode', 'Predicted states', type=str)
+        self.cell_overlay.setCurrentText(mode if mode in ('Predicted states', 'Confidence') else 'Predicted states')
+        cell_form.addRow('Mode', self.cell_overlay)
+        self.cell_opacity = WheelSafeSpinBox(); self.cell_opacity.setRange(0, 100)
+        try:
+            cell_opacity = self.app_settings.value('layers/cell_opacity', 65, type=int)
+        except (TypeError, ValueError):
+            cell_opacity = 65
+        self.cell_opacity.setValue(cell_opacity)
+        self.cell_opacity.setSuffix('%')
+        cell_form.addRow('Opacity', self.cell_opacity)
+        self.cell_legend = QLabel('Cell visualization off'); self.cell_legend.setWordWrap(True)
+        cell_form.addRow('Legend', self.cell_legend)
+        self.cell_visible.toggled.connect(lambda value: self.app_settings.setValue('layers/cell_visible', value))
+        self.cell_overlay.currentTextChanged.connect(lambda value: self.app_settings.setValue('layers/cell_mode', value))
+        self.cell_opacity.valueChanged.connect(lambda value: self.app_settings.setValue('layers/cell_opacity', value))
+        self.cell_visible.toggled.connect(self.redraw)
+        self.cell_overlay.currentIndexChanged.connect(self.redraw)
+        self.cell_opacity.valueChanged.connect(self.redraw)
+
+        solver_form = forms['Solver']
+        self.solver_overlay = QCheckBox('Show visualization')
+        self.solver_overlay.setChecked(True)
+        self.solver_overlay.toggled.connect(self.redraw)
+        solver_form.addRow(self.solver_overlay)
+        self.solver_probability_labels = QCheckBox('Show mine probability percentages')
+        self.solver_probability_labels.toggled.connect(self.redraw)
+        solver_form.addRow(self.solver_probability_labels)
+        self.solver_overlay_legend = QLabel(); self.solver_overlay_legend.setWordWrap(True)
+        solver_form.addRow('Legend', self.solver_overlay_legend)
+
+        vector_form = forms['Vector appearance']
+        self.stroke_mode = WheelSafeComboBox()
+        self.stroke_mode.addItem('Screen space', 'screen'); self.stroke_mode.addItem('Image space', 'image')
+        vector_form.addRow('Stroke mode', self.stroke_mode)
+        self.stroke_width = WheelSafeDoubleSpinBox()
+        self.stroke_width.setRange(.5, 8); self.stroke_width.setSingleStep(.5); self.stroke_width.setValue(1)
+        self.stroke_width.setSuffix(' physical px')
+        vector_form.addRow('Stroke width', self.stroke_width)
+        self.vector_opacity = WheelSafeSpinBox()
+        self.vector_opacity.setRange(0, 100); self.vector_opacity.setValue(100); self.vector_opacity.setSuffix('%')
+        vector_form.addRow('Opacity', self.vector_opacity)
+        self.stroke_mode.currentIndexChanged.connect(self.stroke_mode_changed)
+        self.stroke_width.valueChanged.connect(self.redraw)
+        self.vector_opacity.valueChanged.connect(self.redraw)
+
+        overlay_form = forms['Desktop overlay']
+        overlay_button = QToolButton(); overlay_button.setDefaultAction(self.actions['overlay'])
+        overlay_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        overlay_form.addRow(overlay_button)
         self.overlay_layer_widgets = {}
-        for key, label in [('detections','Overlay detections'),('numeric','Overlay numeric recognition'),('crops','Overlay crop boundaries'),('boundaries','Overlay grid boundaries'),('centers','Overlay cell centers')]:
-            check = QCheckBox(label); check.setChecked(True); check.toggled.connect(self.redraw); self.overlay_layer_widgets[key] = check; layers_form.addRow(check)
+        for key, label in [('detections', 'Overlay detections'), ('numeric', 'Overlay numeric recognition'),
+                           ('crops', 'Overlay crop boundaries'), ('boundaries', 'Overlay grid boundaries'),
+                           ('centers', 'Overlay cell centers')]:
+            check = QCheckBox(label); check.setChecked(True); check.toggled.connect(self.redraw)
+            self.overlay_layer_widgets[key] = check
+            overlay_form.addRow(check)
         self.opacity = WheelSafeDoubleSpinBox()
-        self.opacity.setRange(.1, 1)
-        self.opacity.setSingleStep(.1)
-        self.opacity.setValue(.8)
+        self.opacity.setRange(.1, 1); self.opacity.setSingleStep(.1); self.opacity.setValue(.8)
         self.opacity.valueChanged.connect(self.overlay.setWindowOpacity)
-        layers_form.addRow('Overlay opacity', self.opacity)
-        self.layers_dock = self.make_dock('Layers', self.scroll_panel(layers_panel), Qt.DockWidgetArea.RightDockWidgetArea)
+        overlay_form.addRow('Overlay opacity', self.opacity)
+        scroll = self.scroll_panel(panel)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.layers_dock = self.make_dock('Layers', scroll, Qt.DockWidgetArea.RightDockWidgetArea)
 
     def _build_configuration_dialog(self):
         self.configuration_dialog = ConfigurationDialog(self, self.actions, self.open_solver_settings)
@@ -827,8 +873,6 @@ class MainWindow(QMainWindow):
             return
         historical = self.history_viewer.active
         self.configuration_dialog.setEnabled(idle and not historical)
-        self.history_boundaries.setEnabled(False)
-        self.history_focus_opacity.setEnabled(False)
         self.history_panel.refresh()
         self.history_panel.clear_button.setEnabled(bool(self.history_panel.items) and not busy and not capturing and not self.gameplay_controller.active)
         if historical:
@@ -892,11 +936,12 @@ class MainWindow(QMainWindow):
         cell_mode = self.cell_overlay.currentText()
         cell_results = selection.cell_results() if self.viewer_content.kind == 'source' else ()
         cell_available = overlay_available(self.content_mode.currentText(), cell_results)
+        self.cell_visible.setEnabled(cell_available)
         self.cell_overlay.setEnabled(cell_available)
-        self.cell_opacity.setEnabled(cell_available and cell_mode != 'None')
+        self.cell_opacity.setEnabled(cell_available and self.cell_visible.isChecked())
         self.cell_legend.setText(('Cell visualization unavailable for this content' if not cell_available else
-                                  STATE_LEGEND if cell_mode == 'Predicted states' else
-                                  CONFIDENCE_LEGEND if cell_mode == 'Confidence' else 'Cell visualization off'))
+                                  'Cell visualization off' if not self.cell_visible.isChecked() else
+                                  STATE_LEGEND if cell_mode == 'Predicted states' else CONFIDENCE_LEGEND))
         cell_opacity = self.cell_opacity.value() / 100
         solver_mode = self.content_mode.currentText()
         solver_result = visible_solver_result(self.solver_controller, self.solver_overlay.isChecked(), solver_mode)
@@ -911,7 +956,7 @@ class MainWindow(QMainWindow):
             image_size = self.session.frame.size if image is not None else None
             boundary_overlay = self.diagnostics_panel.boundary_overlay(selection.snapshot, selection.selected)
             def visualize(canvas, magnification, dpr):
-                if cell_results:
+                if cell_results and self.cell_visible.isChecked():
                     tr = self.canvas.transform
                     viewport = (*tr.to_image(0, 0), *tr.to_image(self.canvas.width(), self.canvas.height()))
                     for _, recognition in cell_results:

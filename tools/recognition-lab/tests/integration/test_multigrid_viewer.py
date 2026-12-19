@@ -131,6 +131,7 @@ def test_two_grid_interaction_and_worker_delivery(app, window):
     window.content_mode.setCurrentText('Source image')
     window.canvas.set_transform(ViewportTransform())
     window.vector_opacity.setValue(0)
+    window.cell_visible.setChecked(True)
     window.cell_overlay.setCurrentText('Confidence')
     window.cell_opacity.setValue(100)
     assert window.cell_overlay.isEnabled() and window.cell_opacity.isEnabled()
@@ -144,7 +145,7 @@ def test_two_grid_interaction_and_worker_delivery(app, window):
     assert tree.currentItem() is b and state.selected_cell == (0, 1)
     assert window.inspector_pages.currentWidget() is inspector and 'invalid extraction' in inspector.summary.text()
     assert window.actions['cells'].isEnabled()
-    window.cell_overlay.setCurrentText('None')
+    window.cell_visible.setChecked(False)
     click(window, 3, 5)
     assert tree.currentItem() is a and state.selected_cell == (1, 0)
     assert 'Row 1, column 0' in inspector.summary.text()
@@ -154,6 +155,7 @@ def test_two_grid_interaction_and_worker_delivery(app, window):
     assert state.selected is state.selected_cell is tree.currentItem() is None
     assert 'No cell recognition' in inspector.summary.text() and not window.actions['cells'].isEnabled()
     assert window.cell_overlay.isEnabled() and len(state.cell_results()) == 2
+    window.cell_visible.setChecked(True)
     window.cell_overlay.setCurrentText('Confidence')
     window.cell_opacity.setValue(100)
     assert (render(window) == pixels).all()
@@ -186,6 +188,7 @@ def test_overlap_uses_last_drawn_geometry_regardless_of_publication_order(window
         publish(state, recognition(window.session.frame.image, result, result.grids[index], prediction))
     window.canvas.set_transform(ViewportTransform())
     window.vector_opacity.setValue(0)
+    window.cell_visible.setChecked(True)
     window.cell_overlay.setCurrentText('Confidence')
     window.cell_opacity.setValue(100)
     assert tuple(render(window)[5, 6, :3]) == (0, 255, 0)
