@@ -151,6 +151,7 @@ class MainWindow(QMainWindow):
         self._startup_load_enabled = self.preferences_controller.auto_load_models()
         self._startup_load_scheduled = False
         self._closing = False
+        self._auto_recognition_generation = None
         self._startup_load_timer = QTimer(self)
         self._startup_load_timer.setSingleShot(True)
         self._startup_load_timer.timeout.connect(self.startup_load_models)
@@ -1175,6 +1176,29 @@ class MainWindow(QMainWindow):
             self.history_recorder.invalidate()
             self.log_event('error', 'history', f'Acquisition recording failed: {type(exc).__name__}: {exc}')
 
+    def _schedule_acquired_recognition(self, frame):
+        def eligible():
+            return (not self._closing and self.preferences_controller.values['auto_run_recognition']
+                    and not self.capture_in_progress and not self.operations.active
+                    and self.actions['all'].isEnabled())
+
+        generation = self.session.generation
+        context = self.history_recorder.current_context
+        if (frame is not self.session.frame or context is None or not eligible()
+                or generation == self._auto_recognition_generation):
+            return
+        self._auto_recognition_generation = generation
+        job = self.operations.current_job
+
+        def recognize():
+            # Any intervening operation takes precedence, even if it already finished.
+            if (self.session.generation == generation and self.session.frame is frame
+                    and self.history_recorder.current_context == context
+                    and self.operations.current_job == job and eligible()):
+                self.actions['all'].trigger()
+
+        QTimer.singleShot(0, recognize)
+
     def open_image(self):
         path, _ = QFileDialog.getOpenFileName(self, 'Open image', '', 'Images (*.png *.jpg *.jpeg *.bmp *.webp)')
         if path: self.load_image(path)
@@ -1187,6 +1211,8 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             self.log_event('error', 'image loading', f'{path}: {type(exc).__name__}: {exc}')
             QMessageBox.warning(self, 'Image error', str(exc))
+        else:
+            self._schedule_acquired_recognition(frame)
     def open_folder(self):
         folder = QFileDialog.getExistingDirectory(self, 'Open folder')
         if folder:
@@ -1289,6 +1315,8 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, 'Capture failed', f'{exc}\nCheck screen recording permissions and backend support.')
             else:
                 cleanup(False)
+                if not continuation:
+                    self._schedule_acquired_recognition(frame)
         QTimer.singleShot(250, finish)
 
     def recapture_selected_geometry(self):

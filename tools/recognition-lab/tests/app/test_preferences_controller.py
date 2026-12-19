@@ -45,6 +45,9 @@ def test_accepted_preferences_and_restore_defaults(monkeypatch, toolbar, style):
         def change(dialog):
             dialog.toolbar.setCurrentIndex(dialog.toolbar.findData(toolbar))
             dialog.tooltips.setChecked(False)
+            assert dialog.auto_run_recognition.isChecked()
+            assert dialog.auto_run_recognition.parentWidget().title() == 'Automatic recognition'
+            dialog.auto_run_recognition.setChecked(False)
             dialog.auto_load_models.setChecked(True)
             dialog.warm_up_models.setChecked(False)
             dialog.restore.setChecked(False)
@@ -59,6 +62,19 @@ def test_accepted_preferences_and_restore_defaults(monkeypatch, toolbar, style):
         assert not controller.restore_workspace_enabled()
         assert not window.lifecycle_controller.warm_up()
         assert controller.auto_load_models()
+        assert controller._read_preferences()['auto_run_recognition'] is False
+        assert window.operations.current_job == 0
+
+        def cancel(dialog):
+            dialog.restore_defaults()
+            assert dialog.auto_run_recognition.isChecked()
+            dialog.reject()
+            return dialog.result()
+
+        monkeypatch.setattr(PreferencesDialog, 'exec', cancel)
+        controller.edit_preferences()
+        assert controller.values['auto_run_recognition'] is False
+        assert controller._read_preferences()['auto_run_recognition'] is False
         window.show()
         app.processEvents()
         assert calls == ['load'] and window._startup_load_enabled

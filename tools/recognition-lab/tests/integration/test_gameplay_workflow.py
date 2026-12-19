@@ -98,7 +98,10 @@ def drain(app, window):
     pytest.fail('gameplay did not finish')
 
 
-def test_complete_gameplay_refreshes_and_analyzes_once(app, game):
+def test_complete_gameplay_refreshes_and_analyzes_once(app, game, monkeypatch):
+    game.window.preferences_controller.values['auto_run_recognition'] = True
+    automatic_requests = []
+    monkeypatch.setattr(game.window, '_schedule_acquired_recognition', automatic_requests.append)
     window = game.window
     window.canvas.set_transform(ViewportTransform(2, 8, -3))
     assert window.actions['play_next_step'].isEnabled()
@@ -124,6 +127,7 @@ def test_complete_gameplay_refreshes_and_analyzes_once(app, game):
     for text in ('Screen capture: 1 /', 'Mouse execution: 1 /',
                  'Final recapture: 1 /', 'Final recognition: 1 /', 'Final solver analysis: 1 /', 'total: 1 /'):
         assert text in log
+    assert not automatic_requests
 
 
 def test_changed_mapping_rejected_before_click(app, game, monkeypatch):
@@ -453,6 +457,9 @@ def test_capture_delay_is_configurable_without_invalidating_analysis(app, game, 
 
 
 def test_manual_refresh_without_solver_result_or_cell_recognition(app, game, monkeypatch):
+    game.window.preferences_controller.values['auto_run_recognition'] = True
+    automatic_requests = []
+    monkeypatch.setattr(game.window, '_schedule_acquired_recognition', automatic_requests.append)
     from recognition_lab.app import gameplay_controller as gameplay
     window = game.window
     window.visualization_mode.setCurrentText('Manual')
@@ -495,6 +502,7 @@ def test_manual_refresh_without_solver_result_or_cell_recognition(app, game, mon
     assert window.canvas.image_size == (16, 12)
     assert not window.layer_widgets['centers'].isChecked()
     assert game.mouse.moves == [((5, 6), {'duration': 0, '_pause': False})]
+    assert not automatic_requests
 
 
 def test_manual_refresh_prerequisites_and_cancellation(app, game, monkeypatch):

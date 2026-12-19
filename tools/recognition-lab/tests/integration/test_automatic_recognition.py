@@ -1,0 +1,170 @@
+import numpy as np
+import pytest
+from PIL import Image
+
+from recognition_lab.app import main_window as ui
+from recognition_lab.capture.frame import Frame
+from recognition_lab.execution import Lifecycle
+from recognition_lab.recognition.results import CompleteRecognition
+from tests.integration.test_capture_continuation import initialized, window
+from tests.support.cells import board, grids_result, recognition
+from tests.support.operations import deliver
+
+
+@pytest.fixture
+def requests(window, monkeypatch):
+    window.preferences_controller.values['auto_run_recognition'] = True
+    pending = []
+    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, fn: pending.append(fn) if delay == 0 else fn())
+    return pending
+
+
+@pytest.mark.parametrize('source', ['open', 'folder', 'screen', 'region'])
+@pytest.mark.parametrize('enabled', [True, False])
+def test_acquisition(app, window, requests, tmp_path, monkeypatch, source, enabled):
+    window.preferences_controller.values['auto_run_recognition'] = enabled
+    pixels = np.full((20, 32, 3), 42, dtype=np.uint8)
+    path = tmp_path / 'board.png'
+    Image.fromarray(pixels).save(path)
+    if source == 'folder':
+        window.folder_files = [path]
+        window.folder_selected(0)
+    elif source == 'open':
+        monkeypatch.setattr(ui.QFileDialog, 'getOpenFileName', lambda *args: (str(path), ''))
+        window.open_image()
+    else:
+        monkeypatch.setattr(ui, 'select_region', lambda *args: (0, 0, 32, 20))
+        monkeypatch.setattr(ui, 'capture_frame', lambda *args: Frame(pixels, None, 'capture'))
+        window.capture(source == 'region')
+
+    frame = window.session.frame
+    assert np.array_equal(frame.image, pixels)
+    assert not window.capture_in_progress
+    recorder = window.history_recorder
+    context = recorder.current_context
+    assert context.source_type == {'open': 'image file', 'folder': 'image file',
+                                   'screen': 'screen capture', 'region': 'region capture'}[source]
+    assert len(requests) == int(enabled)
+    if not enabled:
+        assert not recorder.repository.store.children(context.id)
+        return
+
+    initialized(window)
+    prediction = board()
+    result = grids_result(prediction)
+    cell = recognition(frame.image, result, result.grids[0], prediction)
+    calls = []
+
+    def run(image, *args, **kwargs):
+        calls.append(image)
+        return CompleteRecognition(result, 'completed', cell_results={0: cell})
+
+    monkeypatch.setattr(window.pipeline, 'run_all', run)
+    window._schedule_acquired_recognition(frame)
+    request, = requests
+    request()
+    deliver(app, window.operations)
+    request()
+    assert len(calls) == 1 and calls[0] is frame.image
+    store = recorder.repository.store
+    execution, = store.children(context.id)
+    assert execution.status == Lifecycle.COMPLETED
+    assert store.input_artifacts(execution.id) == store.initial_artifacts(context.id)[:1]
+    assert window.session.result is result
+    assert window.session.selection.grid() is None
+    assert not window.result_tree.selectedItems()
+    window.history_panel.select_record(execution.id)
+    window.history_panel.return_to_live()
+    assert requests == [request]
+
+
+@pytest.mark.parametrize('blocked', ['no_model', 'busy', 'failed_file', 'failed_capture'])
+def test_unavailable_acquisition(window, requests, tmp_path, monkeypatch, blocked):
+    monkeypatch.setattr(ui.QMessageBox, 'warning', lambda *args: None)
+    path = tmp_path / 'board.png'
+    original = window.session.frame
+    if blocked != 'failed_file':
+        Image.new('RGB', (32, 20)).save(path)
+    if blocked == 'no_model':
+        window.pipeline.yolo = None
+    elif blocked == 'busy':
+        window.operations.worker = object()
+    try:
+        if blocked == 'failed_capture':
+            def fail(*args):
+                raise ValueError('capture failed')
+            monkeypatch.setattr(ui, 'capture_frame', fail)
+            window.capture(False)
+        else:
+            window.load_image(path)
+    finally:
+        window.operations.worker = None
+    assert (window.session.frame is original) == blocked.startswith('failed')
+    window.pipeline.yolo = object()
+    window.update_action_states()
+    assert not requests
+
+
+@pytest.mark.parametrize('interruption', ['replacement', 'operation', 'shutdown', 'capture', 'disabled', 'no_model', 'busy', 'context_invalidated', 'context_replaced'])
+def test_stale_request(window, requests, tmp_path, monkeypatch, interruption):
+    path = tmp_path / 'board.png'
+    Image.new('RGB', (32, 20)).save(path)
+    window.load_image(path)
+    request, = requests
+    frame = window.session.frame
+    recorder = window.history_recorder
+    context = recorder.current_context
+    if interruption == 'replacement':
+        window.load_image(path)
+    elif interruption == 'operation':
+        window.operations.current_job += 1
+    elif interruption == 'shutdown':
+        window._closing = True
+    elif interruption == 'capture':
+        window.capture_in_progress = True
+    elif interruption == 'disabled':
+        window.preferences_controller.values['auto_run_recognition'] = False
+    elif interruption == 'no_model':
+        window.pipeline.yolo = None
+        window.update_action_states()
+        assert not window.actions['all'].isEnabled()
+    elif interruption == 'busy':
+        window.operations.worker = object()
+        window.update_action_states()
+    elif interruption == 'context_invalidated':
+        recorder.invalidate()
+    else:
+        Image.new('RGB', (32, 20), 'white').save(tmp_path / 'replacement.png')
+        window.load_image(tmp_path / 'replacement.png')
+    calls = []
+    monkeypatch.setattr(window.recognition_controller, 'run', calls.append)
+    request()
+    window.capture_in_progress = False
+    window.operations.worker = None
+    assert not calls
+    if interruption not in ('replacement', 'context_replaced'):
+        assert window.session.frame is frame
+    if interruption == 'replacement':
+        assert window.session.frame is not frame
+    if interruption == 'context_replaced':
+        assert window.history_recorder.current_context != context
+    if interruption == 'context_invalidated':
+        assert window.history_recorder.current_context is None
+
+
+def test_continuation_and_visual_changes_do_not_schedule(window, requests, monkeypatch):
+    initialized(window)
+    monkeypatch.setattr(ui, 'capture_frame', lambda *args: Frame(np.zeros((20, 32, 3), dtype=np.uint8), None, 'continued'))
+    window.capture(False, continuation=True)
+    window.content_mode.setCurrentText('Source image')
+    window.model_controls.device.setCurrentText('cpu')
+    assert not requests
+
+
+
+def test_enabling_automatic_recognition_does_not_schedule_existing_image(window, requests):
+    frame = window.session.frame
+    window.preferences_controller.values['auto_run_recognition'] = False
+    window.preferences_controller.values['auto_run_recognition'] = True
+    assert window.session.frame is frame
+    assert not requests

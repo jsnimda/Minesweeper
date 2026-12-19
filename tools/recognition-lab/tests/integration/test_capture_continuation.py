@@ -19,6 +19,7 @@ real_single_shot = ui.QTimer.singleShot
 @pytest.fixture
 def window(app, isolate_window_project_root, monkeypatch):
     window = ui.MainWindow()
+    window.preferences_controller.values["auto_run_recognition"] = False
     window.backend.setCurrentText('Qt')
     window.hide_panel.setChecked(False)
     window.set_frame(Frame(np.array(Image.new('RGB', (32, 20))), None, 'old'))

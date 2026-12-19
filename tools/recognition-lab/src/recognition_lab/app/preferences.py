@@ -14,13 +14,13 @@ from ..wheel_safe import WheelSafeComboBox, WheelSafeDoubleSpinBox, WheelSafeSpi
 
 DEFAULTS = {'widget_style': 'system', 'color_scheme': 'system', 'toolbar': 'both',
             'restore_workspace': True, 'tooltips': True, 'auto_load_models': True, 'warm_up_models': True,
-            'annotation_overlap_mode': 'source_relative'}
+            'auto_run_recognition': True, 'annotation_overlap_mode': 'source_relative'}
 DEFAULTS.update({f'sampling_{field.name}': getattr(SamplingConfig(), field.name)
                  for field in fields(SamplingConfig)})
 WIDGET_STYLES = (('System', 'system'), ('Fusion', 'fusion'))
 COLOR_SCHEMES = (('System', 'system'), ('Light', 'light'), ('Dark', 'dark'))
 ANNOTATION_OVERLAP_MODES = (('None', 'none'), ('Adaptive', 'source_relative'), ('Strict', 'strict'))
-CATEGORIES = ('General', 'Appearance', 'Image Viewer', 'Workspace')
+CATEGORIES = ('General', 'Appearance', 'Image Viewer', 'Workspace', 'Recognition')
 
 
 class PreferencesDialog(QDialog):
@@ -77,6 +77,10 @@ class PreferencesDialog(QDialog):
         forms['General'].addRow(self.tooltips)
         forms['General'].addRow(self.auto_load_models)
         forms['General'].addRow(self.warm_up_models)
+        self.auto_run_recognition = QCheckBox('Automatically run recognition on new images')
+        automatic_group = QGroupBox('Automatic recognition')
+        QFormLayout(automatic_group).addRow(self.auto_run_recognition)
+        forms['Recognition'].addRow(automatic_group)
         sampling_form = forms['Image Viewer']
         self.annotation_overlap_mode = WheelSafeComboBox()
         for label, value in ANNOTATION_OVERLAP_MODES:
@@ -148,6 +152,7 @@ class PreferencesDialog(QDialog):
         self.restore.setChecked(preferences['restore_workspace'])
         self.tooltips.setChecked(preferences['tooltips'])
         self.auto_load_models.setChecked(preferences['auto_load_models'])
+        self.auto_run_recognition.setChecked(preferences.get('auto_run_recognition', DEFAULTS['auto_run_recognition']))
         self.warm_up_models.setChecked(preferences.get('warm_up_models', True))
         self.annotation_overlap_mode.setCurrentIndex(self.annotation_overlap_mode.findData(
             preferences.get('annotation_overlap_mode', DEFAULTS['annotation_overlap_mode'])))
@@ -164,6 +169,7 @@ class PreferencesDialog(QDialog):
         return {'widget_style': self.widget_style.currentData(), 'color_scheme': self.color_scheme.currentData(), 'toolbar': self.toolbar.currentData(),
                 'restore_workspace': self.restore.isChecked(), 'tooltips': self.tooltips.isChecked(),
                 'auto_load_models': self.auto_load_models.isChecked(), 'warm_up_models': self.warm_up_models.isChecked(),
+                'auto_run_recognition': self.auto_run_recognition.isChecked(),
                 'annotation_overlap_mode': self.annotation_overlap_mode.currentData(),
                 **{'sampling_' + name: getattr(self, 'sampling_' + name).currentData()
                    for name in ('downsampling', 'upsampling', 'moderate_filter', 'high_filter')},
