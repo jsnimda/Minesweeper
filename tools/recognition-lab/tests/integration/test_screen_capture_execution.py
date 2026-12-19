@@ -10,12 +10,17 @@ from recognition_lab.recognition import trace
 from tests.integration.test_capture_continuation import window
 
 
-def test_screen_capture_execution_waits_and_restores(window, monkeypatch):
+@pytest.mark.parametrize('region', [False, True])
+def test_capture_execution_waits_and_restores(window, monkeypatch, region):
     window.show()
     window.configuration_dialog.show()
     window.hide_panel.setChecked(True)
     pending = []
-    ticks = iter((100, 110, 140, 150, 500, 510, 560, 570, 590, 600, 680, 690, 810, 820))
+    selection_ticks = (145, 1145) if region else ()
+    wait_ticks = (1150, 1500, 1501, 1509) if region else (150, 500)
+    offset = 1000 if region else 0
+    ticks = iter((100, 110, 140, *selection_ticks, *wait_ticks,
+                  *(tick + offset for tick in (510, 560, 570, 590, 600, 680, 690, 810, 820))))
     monkeypatch.setattr(trace, 'perf_counter_ns', lambda: next(ticks) * 1_000_000)
     monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, callback: pending.append((delay, callback)))
     frame = Frame(np.zeros((20, 32, 3), dtype=np.uint8), None, 'mock')
@@ -37,7 +42,14 @@ def test_screen_capture_execution_waits_and_restores(window, monkeypatch):
     monkeypatch.setattr(ui, 'capture_frame', capture)
     monkeypatch.setattr(recorder, 'record_capture', record)
 
-    window.capture(False)
+    def select(*args):
+        assert window.capture_in_progress
+        assert not window.isVisible() and not window.configuration_dialog.isVisible()
+        assert not pending
+        return (0, 0, 32, 20)
+
+    monkeypatch.setattr(ui, 'select_region', select)
+    window.capture(region)
     assert recorder.current_context is None and window.capture_in_progress
     assert not window.isVisible() and not window.configuration_dialog.isVisible()
     (delay, finish), = pending
@@ -46,27 +58,38 @@ def test_screen_capture_execution_waits_and_restores(window, monkeypatch):
 
     context = recorder.current_context
     execution, = store.children(context.id)
-    assert execution.name == 'Capture Screen' and execution.status == Lifecycle.COMPLETED
+    name = 'Capture Region' if region else 'Capture Screen'
+    assert execution.name == name and execution.status == Lifecycle.COMPLETED
     image, _ = store.initial_artifacts(context.id)
     event, = store.events(execution.id)
     assert event.event_type == 'image_acquired' and event.artifact_ids == (image.id,)
 
     root, *stages = store.children(execution.id)
-    assert root.name == 'Capture Screen' and root.parent_operation_id is None
+    assert root.name == name and root.parent_operation_id is None
     assert [stage.name for stage in stages] == [
-        'Prepare capture', 'Scheduled wait', 'Acquire screen', 'Prepare image',
+        'Prepare capture', *(['Select region'] if region else []), 'Scheduled wait',
+        *(['Validate capture monitor'] if region else []), 'Acquire screen', 'Prepare image',
         'Publish image', 'Restore application',
     ]
     assert all(stage.parent_operation_id == root.id for stage in stages)
     assert all(op.status == Lifecycle.COMPLETED for op in (root, *stages))
     spans = [op.occurrence.occurrence for op in (root, *stages)]
-    assert [(span.start_ns // 1_000_000, span.end_ns // 1_000_000) for span in spans] == [
-        (100, 820), (110, 140), (150, 500), (510, 560), (570, 590), (600, 680), (690, 810),
-    ]
+    expected = [(100, 820 + offset), (110, 140)]
+    if region:
+        expected.extend([(145, 1145), (1150, 1500), (1501, 1509)])
+    else:
+        expected.append((150, 500))
+    expected.extend((start + offset, end + offset)
+                    for start, end in [(510, 560), (570, 590), (600, 680), (690, 810)])
+    assert [(span.start_ns // 1_000_000, span.end_ns // 1_000_000) for span in spans] == expected
 
 
-@pytest.mark.parametrize('failure', ['no_monitor', 'timer', 'backend', 'publication', 'restoration'])
-def test_unsuccessful_screen_capture_restores_and_discards_timing(window, monkeypatch, failure):
+@pytest.mark.parametrize(('region', 'failure'), [
+    (region, failure)
+    for region in (False, True)
+    for failure in ('no_monitor', 'timer', 'backend', 'publication', 'restoration')
+] + [(True, 'cancel'), (True, 'selection')])
+def test_unsuccessful_capture_restores_and_discards_timing(window, monkeypatch, region, failure):
     window.show()
     window.configuration_dialog.show()
     window.overlay.show()
@@ -81,6 +104,13 @@ def test_unsuccessful_screen_capture_restores_and_discards_timing(window, monkey
         value = trace.TraceRecorder()
         traces.append(value)
         return value
+
+    def select(*args):
+        if failure == 'selection':
+            fail()
+        return None if failure == 'cancel' else (0, 0, 32, 20)
+
+    monkeypatch.setattr(ui, 'select_region', select)
 
     def schedule(delay, callback):
         pending.append(callback)
@@ -110,11 +140,11 @@ def test_unsuccessful_screen_capture_restores_and_discards_timing(window, monkey
     context = history.record_capture(old_frame, region=False)
     store = history.repository.store
 
-    window.capture(False)
+    window.capture(region)
     if pending:
         pending.pop()()
 
-    assert len(warnings) == 1
+    assert len(warnings) == int(failure != 'cancel')
     assert not window.capture_in_progress
     assert window.isVisible() and window.configuration_dialog.isVisible()
     if failure == 'restoration':
@@ -128,7 +158,13 @@ def test_unsuccessful_screen_capture_restores_and_discards_timing(window, monkey
         assert traces == []
     else:
         recorded, = traces
-        assert recorded.snapshot().spans[-1].name == 'Restore application'
+        spans = recorded.snapshot().spans
+        assert spans[-1].name == 'Restore application'
+        if failure in ('cancel', 'selection'):
+            assert [span.name for span in spans[1:]] == [
+                'Prepare capture', 'Select region', 'Restore application',
+            ]
+            assert not pending
 
 
 @pytest.mark.parametrize('capture_failed', [False, True])

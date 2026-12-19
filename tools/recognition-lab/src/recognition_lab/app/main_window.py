@@ -1410,9 +1410,10 @@ class MainWindow(QMainWindow):
                         and self.session.can_continue_frame() and not self.operations.active)
         monitor = self.monitor.currentData()
         if monitor is None: QMessageBox.warning(self, 'Capture', 'No monitor selected'); return
-        trace = TraceRecorder() if not region and not continuation else None
+        trace = TraceRecorder() if not continuation else None
+        capture_name = 'Capture Region' if region else 'Capture Screen'
         capture_timing = ExitStack()
-        root = (capture_timing.enter_context(trace.span('Capture Screen', detached=True))
+        root = (capture_timing.enter_context(trace.span(capture_name, detached=True))
                 if trace is not None else None)
 
         def stage(name):
@@ -1476,11 +1477,13 @@ class MainWindow(QMainWindow):
                     for widget in reversed(visible_windows):
                         hidden_windows.append(widget)
                         widget.hide()
+                if region:
+                    screen = screen_for_monitor(backend, monitor)
+                    geometry = (screen.geometry().x(), screen.geometry().y(),
+                                screen.geometry().width(), screen.geometry().height())
             if region:
-                screen = screen_for_monitor(backend, monitor)
-                geometry = (screen.geometry().x(), screen.geometry().y(),
-                            screen.geometry().width(), screen.geometry().height())
-                rect = select_region(backend, monitor)
+                with stage('Select region'):
+                    rect = select_region(backend, monitor)
         except Exception as exc:
             failed(restore(exc))
             return
@@ -1506,13 +1509,14 @@ class MainWindow(QMainWindow):
                 if continuation and not continuation_is_current():
                     raise ValueError('Capture request is obsolete; the frame, selected grid, or cell session changed.')
                 if region:
-                    current_screen = screen_for_monitor(backend, monitor)
-                    current_geometry = (current_screen.geometry().x(), current_screen.geometry().y(),
-                                        current_screen.geometry().width(), current_screen.geometry().height())
-                    if current_screen is not screen or current_geometry != geometry:
-                        raise ValueError('Monitor configuration changed during region capture')
-                    if backend != 'Qt' and sum(candidate == monitor for _, candidate in monitors(backend)) != 1:
-                        raise ValueError('Selected capture monitor is no longer uniquely available')
+                    with stage('Validate capture monitor'):
+                        current_screen = screen_for_monitor(backend, monitor)
+                        current_geometry = (current_screen.geometry().x(), current_screen.geometry().y(),
+                                            current_screen.geometry().width(), current_screen.geometry().height())
+                        if current_screen is not screen or current_geometry != geometry:
+                            raise ValueError('Monitor configuration changed during region capture')
+                        if backend != 'Qt' and sum(candidate == monitor for _, candidate in monitors(backend)) != 1:
+                            raise ValueError('Selected capture monitor is no longer uniquely available')
                 with stage('Acquire screen'):
                     frame = capture_frame(backend, monitor, rect, highres)
                 if continuation and not continuation_is_current():
@@ -1521,8 +1525,6 @@ class MainWindow(QMainWindow):
                     frame.capture = CaptureProvenance(backend, monitor, rect, highres)
                 with stage('Publish image'):
                     self._accept_acquired_frame(frame, continuation=continuation)
-                if trace is None and not continuation:
-                    self._record_acquisition(lambda: self.history_recorder.record_capture(frame, region=region))
             except Exception as exc:
                 error = exc
             finally:
@@ -1536,7 +1538,7 @@ class MainWindow(QMainWindow):
                 return
             if trace is not None:
                 self._record_acquisition(lambda: self.history_recorder.record_capture(
-                    frame, region=False, trace=trace.snapshot()))
+                    frame, region=region, trace=trace.snapshot()))
             if not continuation:
                 self._schedule_acquired_recognition(frame)
 

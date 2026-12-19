@@ -52,8 +52,8 @@ def test_independent_capture_and_cancel(window, monkeypatch, region):
     recorder = window.history_recorder
     context = recorder.current_context
     assert context.source_description == ('Region capture' if region else 'Screen capture')
-    if region:
-        assert recorder.repository.store.children(context.id) == ()
+    execution, = recorder.repository.store.children(context.id)
+    assert execution.name == ('Capture Region' if region else 'Capture Screen')
     refs = recorder.repository.store.initial_artifacts(context.id)
     metadata = recorder.repository.payload(refs[1].id)
     assert metadata['capture']['backend'] == 'Qt'

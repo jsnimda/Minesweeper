@@ -47,12 +47,12 @@ def test_acquisition(app, window, requests, tmp_path, monkeypatch, source, enabl
     assert len(requests) == int(enabled)
     store = recorder.repository.store
     acquisitions = store.children(context.id)
-    if source != 'region':
-        acquisition, = acquisitions
-        assert acquisition.name == ('Capture Screen' if source == 'screen' else 'Open Image')
-        assert acquisition.status == Lifecycle.COMPLETED
-    else:
-        assert acquisitions == ()
+    acquisition, = acquisitions
+    assert acquisition.name == {
+        'screen': 'Capture Screen', 'region': 'Capture Region',
+        'open': 'Open Image', 'folder': 'Open Image',
+    }[source]
+    assert acquisition.status == Lifecycle.COMPLETED
     if not enabled:
         return
 
