@@ -1,23 +1,36 @@
 """Native system appearance and controlled explicit Qt palettes."""
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
 
-def apply_appearance(appearance, system_style):
+def apply_appearance(widget_style, color_scheme, system_style):
     app = QApplication.instance()
-    if appearance == 'system':
-        # Clear our palette override and let Qt follow the platform color scheme.
-        unset_scheme = getattr(app.styleHints(), 'unsetColorScheme', None)
-        if unset_scheme is not None:
-            unset_scheme()
-        app.setStyle(system_style)
-        app.setPalette(QPalette())
+    native = widget_style == 'system'
+    # Avoid a transient platform palette and its notifications when OK reapplies
+    # the explicit Fusion palette already installed by live preview.
+    previous = getattr(app, '_recognition_lab_fusion_palette', None)
+    if (not native and color_scheme in ('light', 'dark') and previous is not None
+            and previous[0] == color_scheme and app.style().objectName().lower() == 'fusion'
+            and app.palette() == previous[1]):
+        return
+    app._recognition_lab_fusion_palette = None
+    style = system_style if native else 'Fusion'
+    # Clear our palette before changing the style or requesting a scheme.
+    app.setPalette(QPalette())
+    hints = app.styleHints()
+    if native and color_scheme in ('light', 'dark'):
+        hints.setColorScheme(Qt.ColorScheme.Light if color_scheme == 'light'
+                             else Qt.ColorScheme.Dark)
+    else:
+        hints.unsetColorScheme()
+    if app.style().objectName().lower() != style.lower():
+        app.setStyle(style)
+    if native or color_scheme == 'system':
         return
 
-    # Fusion has predictable palette support across platforms, unlike some native styles.
-    app.setStyle('Fusion')
     palette = app.style().standardPalette()
-    if appearance == 'dark':
+    if color_scheme == 'dark':
         colors = {'Window': '#353535', 'WindowText': '#f0f0f0', 'Base': '#232323',
                   'AlternateBase': '#353535', 'Text': '#f0f0f0', 'PlaceholderText': '#aaaaaa',
                   'Button': '#454545', 'ButtonText': '#f0f0f0', 'BrightText': '#ffffff',
@@ -37,3 +50,4 @@ def apply_appearance(appearance, system_style):
                  QPalette.ColorRole.ButtonText, QPalette.ColorRole.PlaceholderText):
         palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(disabled))
     app.setPalette(palette)
+    app._recognition_lab_fusion_palette = (color_scheme, QPalette(app.palette()))

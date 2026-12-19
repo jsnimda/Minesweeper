@@ -80,3 +80,21 @@ def test_accepted_preferences_and_restore_defaults(monkeypatch, toolbar, style):
     finally:
         window.close()
         app.processEvents()
+
+
+@pytest.mark.parametrize(('old', 'widget', 'scheme'), [
+    ('system', 'system', 'system'), ('system_light', 'system', 'light'),
+    ('system_dark', 'system', 'dark'), ('fusion', 'fusion', 'system'),
+    ('light', 'fusion', 'light'), ('dark', 'fusion', 'dark'),
+])
+def test_legacy_appearance_migration_and_independent_loading(tmp_path, old, widget, scheme):
+    settings = QSettings(str(tmp_path / 'settings.ini'), QSettings.Format.IniFormat)
+    settings.setValue('preferences/appearance', old)
+    settings.setValue('preferences/tooltips', False)
+    controller = PreferencesController(settings, None, 'Fusion', lambda style: None, lambda: None)
+    assert (controller.values['widget_style'], controller.values['color_scheme']) == (widget, scheme)
+    assert controller.values['tooltips'] is False
+    settings.setValue('preferences/widget_style', 'fusion')
+    settings.setValue('preferences/color_scheme', 'light')
+    reloaded = PreferencesController(settings, None, 'Fusion', lambda style: None, lambda: None)
+    assert (reloaded.values['widget_style'], reloaded.values['color_scheme']) == ('fusion', 'light')

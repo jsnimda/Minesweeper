@@ -7,7 +7,7 @@ from dataclasses import fields
 from recognition_lab.viewer.sampling import SamplingConfig
 
 from .appearance import apply_appearance
-from .preferences import DEFAULTS, PreferencesDialog
+from .preferences import COLOR_SCHEMES, WIDGET_STYLES, DEFAULTS, PreferencesDialog
 
 
 _TOOLBAR_STYLES = {
@@ -28,12 +28,18 @@ class PreferencesController:
 
     def _read_preferences(self):
         values = {}
+        legacy = {
+            'system': ('system', 'system'), 'system_light': ('system', 'light'),
+            'system_dark': ('system', 'dark'), 'fusion': ('fusion', 'system'),
+            'light': ('fusion', 'light'), 'dark': ('fusion', 'dark'),
+        }.get(self.settings.value('preferences/appearance'), ('system', 'system'))
         for key, default in DEFAULTS.items():
             try:
-                value = self.settings.value('preferences/' + key, default, type=type(default))
+                fallback = dict(zip(('widget_style', 'color_scheme'), legacy)).get(key, default)
+                value = self.settings.value('preferences/' + key, fallback, type=type(default))
             except (TypeError, ValueError):
                 value = default
-            if key == 'appearance' and value not in ('system', 'light', 'dark'):
+            if key in ('widget_style', 'color_scheme') and value not in {item[1] for item in (WIDGET_STYLES if key == 'widget_style' else COLOR_SCHEMES)}:
                 value = default
             if key == 'toolbar' and value not in _TOOLBAR_STYLES:
                 value = default
@@ -64,20 +70,21 @@ class PreferencesController:
 
     def edit_preferences(self):
         dialog = PreferencesDialog(self.values, self.dialog_parent)
-        original_appearance = self.values['appearance']
+        original_appearance = (self.values['widget_style'], self.values['color_scheme'])
 
         def preview_appearance():
-            apply_appearance(dialog.appearance.currentData(), self.system_style)
+            apply_appearance(dialog.widget_style.currentData(), dialog.color_scheme.currentData(), self.system_style)
             self.refresh_icons()
 
-        dialog.appearance.currentIndexChanged.connect(preview_appearance)
+        dialog.widget_style.currentIndexChanged.connect(preview_appearance)
+        dialog.color_scheme.currentIndexChanged.connect(preview_appearance)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.values = dialog.values()
             for key, value in self.values.items():
                 self.settings.setValue('preferences/' + key, value)
             self.apply_preferences()
         else:
-            apply_appearance(original_appearance, self.system_style)
+            apply_appearance(*original_appearance, self.system_style)
             self.refresh_icons()
 
     def sampling_config(self):
@@ -85,7 +92,7 @@ class PreferencesController:
                                  for field in fields(SamplingConfig)})
 
     def apply_preferences(self):
-        apply_appearance(self.values['appearance'], self.system_style)
+        apply_appearance(self.values['widget_style'], self.values['color_scheme'], self.system_style)
         self.set_toolbar_style(_TOOLBAR_STYLES[self.values['toolbar']])
         if hasattr(self.dialog_parent, 'canvas'):
             self.dialog_parent.canvas.set_sampling_config(self.sampling_config())

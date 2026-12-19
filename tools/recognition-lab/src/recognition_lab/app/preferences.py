@@ -10,10 +10,12 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QVBoxLayout, QWidget)
 
 
-DEFAULTS = {'appearance': 'system', 'toolbar': 'both',
+DEFAULTS = {'widget_style': 'system', 'color_scheme': 'system', 'toolbar': 'both',
             'restore_workspace': True, 'tooltips': True, 'auto_load_models': False, 'warm_up_models': True}
 DEFAULTS.update({f'sampling_{field.name}': getattr(SamplingConfig(), field.name)
                  for field in fields(SamplingConfig)})
+WIDGET_STYLES = (('System', 'system'), ('Fusion', 'fusion'))
+COLOR_SCHEMES = (('System', 'system'), ('Light', 'light'), ('Dark', 'dark'))
 CATEGORIES = ('General', 'Appearance', 'Image Viewer', 'Workspace')
 
 
@@ -51,9 +53,12 @@ class PreferencesDialog(QDialog):
             forms[category] = form
         self.categories.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.categories.setCurrentRow(0)
-        self.appearance = QComboBox()
-        for label, value in [('System', 'system'), ('Light', 'light'), ('Dark', 'dark')]:
-            self.appearance.addItem(label, value)
+        self.widget_style = QComboBox()
+        for label, value in WIDGET_STYLES:
+            self.widget_style.addItem(label, value)
+        self.color_scheme = QComboBox()
+        for label, value in COLOR_SCHEMES:
+            self.color_scheme.addItem(label, value)
         self.toolbar = QComboBox()
         for label, value in [('Icons and text', 'both'), ('Icons only', 'icons'), ('Text only', 'text')]:
             self.toolbar.addItem(label, value)
@@ -61,7 +66,8 @@ class PreferencesDialog(QDialog):
         self.tooltips = QCheckBox('Show command tooltips')
         self.auto_load_models = QCheckBox('Automatically load models on startup')
         self.warm_up_models = QCheckBox('Warm up models after loading')
-        forms['Appearance'].addRow('Appearance', self.appearance)
+        forms['Appearance'].addRow('Widget style', self.widget_style)
+        forms['Appearance'].addRow('Color scheme', self.color_scheme)
         forms['Appearance'].addRow('Toolbar', self.toolbar)
         forms['Workspace'].addRow(self.restore)
         forms['General'].addRow(self.tooltips)
@@ -128,7 +134,8 @@ class PreferencesDialog(QDialog):
         self.adaptive_group.setEnabled(self.sampling_upsampling.currentData() == 'adaptive')
 
     def set_preferences(self, preferences):
-        self.appearance.setCurrentIndex(self.appearance.findData(preferences['appearance']))
+        self.widget_style.setCurrentIndex(self.widget_style.findData(preferences['widget_style']))
+        self.color_scheme.setCurrentIndex(self.color_scheme.findData(preferences['color_scheme']))
         self.toolbar.setCurrentIndex(self.toolbar.findData(preferences['toolbar']))
         self.restore.setChecked(preferences['restore_workspace'])
         self.tooltips.setChecked(preferences['tooltips'])
@@ -145,7 +152,7 @@ class PreferencesDialog(QDialog):
         self.set_preferences(DEFAULTS)
 
     def values(self):
-        return {'appearance': self.appearance.currentData(), 'toolbar': self.toolbar.currentData(),
+        return {'widget_style': self.widget_style.currentData(), 'color_scheme': self.color_scheme.currentData(), 'toolbar': self.toolbar.currentData(),
                 'restore_workspace': self.restore.isChecked(), 'tooltips': self.tooltips.isChecked(),
                 'auto_load_models': self.auto_load_models.isChecked(), 'warm_up_models': self.warm_up_models.isChecked(),
                 **{'sampling_' + name: getattr(self, 'sampling_' + name).currentData()
