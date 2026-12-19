@@ -1,13 +1,15 @@
 """Application appearance and workspace preferences."""
 from dataclasses import fields
 
-from recognition_lab.viewer.sampling import SamplingConfig
-
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-                               QDoubleSpinBox, QFormLayout, QGroupBox, QLabel, QListWidget,
-                               QScrollArea, QSizePolicy, QSpinBox, QSplitter, QStackedWidget,
+from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox,
+                               QFormLayout, QGroupBox, QLabel, QListWidget,
+                               QScrollArea, QSizePolicy, QSplitter, QStackedWidget,
                                QVBoxLayout, QWidget)
+
+
+from recognition_lab.viewer.sampling import SamplingConfig
+from ..wheel_safe import WheelSafeComboBox, WheelSafeDoubleSpinBox, WheelSafeSpinBox
 
 
 DEFAULTS = {'widget_style': 'system', 'color_scheme': 'system', 'toolbar': 'both',
@@ -53,13 +55,13 @@ class PreferencesDialog(QDialog):
             forms[category] = form
         self.categories.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.categories.setCurrentRow(0)
-        self.widget_style = QComboBox()
+        self.widget_style = WheelSafeComboBox()
         for label, value in WIDGET_STYLES:
             self.widget_style.addItem(label, value)
-        self.color_scheme = QComboBox()
+        self.color_scheme = WheelSafeComboBox()
         for label, value in COLOR_SCHEMES:
             self.color_scheme.addItem(label, value)
-        self.toolbar = QComboBox()
+        self.toolbar = WheelSafeComboBox()
         for label, value in [('Icons and text', 'both'), ('Icons only', 'icons'), ('Text only', 'text')]:
             self.toolbar.addItem(label, value)
         self.restore = QCheckBox('Restore window and dock arrangement on startup')
@@ -74,10 +76,10 @@ class PreferencesDialog(QDialog):
         forms['General'].addRow(self.auto_load_models)
         forms['General'].addRow(self.warm_up_models)
         sampling_form = forms['Image Viewer']
-        self.sampling_downsampling = QComboBox()
-        self.sampling_upsampling = QComboBox()
-        self.sampling_moderate_filter = QComboBox()
-        self.sampling_high_filter = QComboBox()
+        self.sampling_downsampling = WheelSafeComboBox()
+        self.sampling_upsampling = WheelSafeComboBox()
+        self.sampling_moderate_filter = WheelSafeComboBox()
+        self.sampling_high_filter = WheelSafeComboBox()
         filters = [('Nearest neighbour', 'nearest'), ('Bilinear', 'bilinear')]
         for label, value in filters[:2] + [('Mipmap (Trilinear)', 'mipmap')]:
             self.sampling_downsampling.addItem(label, value)
@@ -86,7 +88,7 @@ class PreferencesDialog(QDialog):
         for combo in (self.sampling_moderate_filter, self.sampling_high_filter):
             for label, value in filters:
                 combo.addItem(label, value)
-        self.sampling_transition_percent = QDoubleSpinBox()
+        self.sampling_transition_percent = WheelSafeDoubleSpinBox()
         self.sampling_transition_percent.setDecimals(2)
         self.sampling_transition_percent.setRange(100.01, 100000)
         self.sampling_transition_percent.setSuffix('%')
@@ -106,8 +108,8 @@ class PreferencesDialog(QDialog):
         self.sampling_upsampling.currentIndexChanged.connect(self._update_adaptive_controls)
         planned = QGroupBox('Planned preferences · illustrative values, not production defaults')
         planned_form = QFormLayout(planned)
-        self.workspace_mode = QComboBox(); self.workspace_mode.addItems(['Recognition', 'Solver'])
-        self.history_memory_budget = QSpinBox(); self.history_memory_budget.setRange(1, 1048576)
+        self.workspace_mode = WheelSafeComboBox(); self.workspace_mode.addItems(['Recognition', 'Solver'])
+        self.history_memory_budget = WheelSafeSpinBox(); self.history_memory_budget.setRange(1, 1048576)
         self.history_memory_budget.setValue(512); self.history_memory_budget.setSuffix(' MiB')
         self.planned_controls = {'Workspace mode': self.workspace_mode,
                                  'History memory budget': self.history_memory_budget}

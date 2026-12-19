@@ -1,8 +1,9 @@
 """Solver and gameplay readiness presentation for the selected grid."""
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QLabel, QSizePolicy,
-                               QSpinBox, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QFormLayout, QLabel, QSizePolicy,
+                               QToolButton, QVBoxLayout, QWidget)
 
+from ..wheel_safe import WheelSafeComboBox, WheelSafeSpinBox
 from ..gameplay import select_guess
 
 
@@ -48,29 +49,29 @@ class SolverDashboard(QWidget):
         self.settings_panel = QWidget()
         form = QFormLayout(self.settings_panel)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        self.mode = QComboBox()
+        self.mode = WheelSafeComboBox()
         for label, value in [('Deduction', 'deduction'), ('Probability', 'probability'), ('Auto', 'auto')]:
             self.mode.addItem(label, value)
         self.mode.setCurrentIndex(self.mode.findData('auto'))
         form.addRow('Mode', self.mode)
         self.manual_mines = QCheckBox('Manual total mine count')
-        self.mines = QSpinBox(); self.mines.setRange(0, 1_000_000); self.mines.setEnabled(False)
+        self.mines = WheelSafeSpinBox(); self.mines.setRange(0, 1_000_000); self.mines.setEnabled(False)
         form.addRow(self.manual_mines); form.addRow('Total mines', self.mines)
-        self.budget = QSpinBox(); self.budget.setRange(0, 1_000_000_000); self.budget.setValue(10_000)
+        self.budget = WheelSafeSpinBox(); self.budget.setRange(0, 1_000_000_000); self.budget.setValue(10_000)
         self.budget.setToolTip('Maximum search nodes for each component and solver stage.')
         form.addRow('Nodes per component', self.budget)
         self.auto_flag = QCheckBox('Auto flag mines'); self.auto_flag.setChecked(True)
         form.addRow(self.auto_flag)
-        self.initial_delay = QSpinBox(); self.initial_delay.setRange(0, 10_000)
+        self.initial_delay = WheelSafeSpinBox(); self.initial_delay.setRange(0, 10_000)
         self.initial_delay.setValue(250); self.initial_delay.setSuffix(' ms')
         form.addRow('Initial delay', self.initial_delay)
-        self.capture_delay = QSpinBox(); self.capture_delay.setRange(0, 10_000)
+        self.capture_delay = WheelSafeSpinBox(); self.capture_delay.setRange(0, 10_000)
         self.capture_delay.setValue(100); self.capture_delay.setSuffix(' ms')
         form.addRow('Capture delay', self.capture_delay)
-        self.mouse_hold = QSpinBox(); self.mouse_hold.setRange(0, 1_000)
+        self.mouse_hold = WheelSafeSpinBox(); self.mouse_hold.setRange(0, 1_000)
         self.mouse_hold.setValue(20); self.mouse_hold.setSuffix(' ms')
         form.addRow('Mouse hold duration', self.mouse_hold)
-        self.pre_click_delay = QSpinBox(); self.pre_click_delay.setRange(0, 1_000)
+        self.pre_click_delay = WheelSafeSpinBox(); self.pre_click_delay.setRange(0, 1_000)
         self.pre_click_delay.setValue(0); self.pre_click_delay.setSuffix(' ms')
         form.addRow('Pre-click delay', self.pre_click_delay)
         self.manual_mines.toggled.connect(self.mines.setEnabled)

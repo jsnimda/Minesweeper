@@ -1,9 +1,10 @@
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-                               QMenu, QSizePolicy, QSpinBox, QToolButton, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+                               QMenu, QSizePolicy, QToolButton, QWidget)
 
 from grid_geometry.recognition.inference_policy import INFERENCE_POLICIES
 
+from ..wheel_safe import WheelSafeComboBox, WheelSafeDoubleSpinBox, WheelSafeSpinBox
 from .configuration import MODEL_KEYS, default_checkpoint_paths, stored_path
 
 
@@ -17,7 +18,7 @@ class ModelControls:
         form.addRow(models_group)
         profile_row = QWidget(); profile_layout = QHBoxLayout(profile_row)
         profile_layout.setContentsMargins(0, 0, 0, 0)
-        self.profile_selector = QComboBox(); self.profile_selector.setToolTip('Select a saved model configuration')
+        self.profile_selector = WheelSafeComboBox(); self.profile_selector.setToolTip('Select a saved model configuration')
         self.profile_modified = QLabel(); self.profile_modified.setToolTip('Working configuration differs from the saved profile')
         self.profile_menu_button = QToolButton(); self.profile_menu_button.setText('⋯')
         self.profile_menu_button.setToolTip('Manage model profiles')
@@ -62,12 +63,12 @@ class ModelControls:
         inference_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         inference_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         form.addRow(inference_group)
-        self.device = QComboBox(); self.device.addItems(['auto','cpu','mps','cuda']); inference_form.addRow('Device', self.device)
+        self.device = WheelSafeComboBox(); self.device.addItems(['auto','cpu','mps','cuda']); inference_form.addRow('Device', self.device)
         self.imgsz = self.spin(1280, 32, 8192); inference_form.addRow('YOLO image size', self.imgsz)
-        self.conf = QDoubleSpinBox(); self.conf.setRange(0,1); self.conf.setSingleStep(.05); self.conf.setValue(.25); inference_form.addRow('Confidence', self.conf)
+        self.conf = WheelSafeDoubleSpinBox(); self.conf.setRange(0,1); self.conf.setSingleStep(.05); self.conf.setValue(.25); inference_form.addRow('Confidence', self.conf)
         self.padding = self.spin(0, 0, 2000); inference_form.addRow('Initial search padding (px)', self.padding)
         self.batch_size = self.spin(8, 1, 128); inference_form.addRow('Geometry inference batch size', self.batch_size)
-        self.inference_policy = QComboBox()
+        self.inference_policy = WheelSafeComboBox()
         for policy, label in INFERENCE_POLICIES.items():
             self.inference_policy.addItem(label, policy)
         self.inference_policy.setToolTip(
@@ -99,7 +100,7 @@ class ModelControls:
 
     @staticmethod
     def spin(value, low, high):
-        widget = QSpinBox(); widget.setRange(low, high); widget.setValue(value); return widget
+        widget = WheelSafeSpinBox(); widget.setRange(low, high); widget.setValue(value); return widget
 
     @staticmethod
     def action_button(action):

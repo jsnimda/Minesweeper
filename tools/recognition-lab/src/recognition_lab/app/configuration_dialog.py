@@ -1,9 +1,12 @@
 """Categorized configuration shell and nonfunctional planned-setting previews."""
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFormLayout, QGroupBox,
+from PySide6.QtWidgets import (QCheckBox, QDialog, QFormLayout, QGroupBox,
                                QLabel, QListWidget, QPushButton, QScrollArea,
-                               QSizePolicy, QSpinBox, QSplitter, QStackedWidget,
+                               QSizePolicy, QSplitter, QStackedWidget,
                                QVBoxLayout, QWidget)
+
+
+from ..wheel_safe import WheelSafeComboBox, WheelSafeSpinBox
 
 
 CATEGORIES = ('Capture', 'Recognition', 'Validation', 'Solver', 'Gameplay', 'History', 'Performance')
@@ -100,10 +103,10 @@ class ConfigurationDialog(QDialog):
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         for label, kind, values in settings:
             if kind == 'combo':
-                widget = QComboBox(); widget.addItems(values)
+                widget = WheelSafeComboBox(); widget.addItems(values)
             elif kind == 'spin':
                 minimum, maximum, example, suffix = values
-                widget = QSpinBox(); widget.setRange(minimum, maximum)
+                widget = WheelSafeSpinBox(); widget.setRange(minimum, maximum)
                 widget.setValue(example); widget.setSuffix(suffix)
             else:
                 widget = QCheckBox()

@@ -5,12 +5,13 @@ import numpy as np
 from PySide6.QtCore import QEvent, QSettings, QSize, Qt, QTimer, Slot
 from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QKeySequence, QPalette
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDialog, QDockWidget, QDoubleSpinBox, QFileDialog, QFormLayout,
+    QApplication, QCheckBox, QDialog, QDockWidget, QFileDialog, QFormLayout,
     QHBoxLayout, QHeaderView, QLabel, QListWidget, QMainWindow, QMenu, QMessageBox,
-    QPushButton, QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QTabWidget, QToolBar,
+    QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QTabWidget, QToolBar,
     QToolButton, QTreeWidget, QVBoxLayout, QWidget,
 )
 
+from ..wheel_safe import WheelSafeComboBox, WheelSafeDoubleSpinBox, WheelSafeSpinBox
 from ..capture.frame import CaptureProvenance, Frame, FrameMetadata
 from ..capture.coordinate_verification import DisplayConfiguration, ScreenInfo, validate_primary_mapping
 from ..capture.screen import capture_frame, monitors
@@ -301,7 +302,7 @@ class MainWindow(QMainWindow):
     def _build_inspector_dock(self):
         panel = QWidget()
         layout = QVBoxLayout(panel)
-        self.inspector_selector = QComboBox()
+        self.inspector_selector = WheelSafeComboBox()
         self.inspector_pages = QStackedWidget()
         layout.addWidget(self.inspector_selector)
         layout.addWidget(self.inspector_pages, 1)
@@ -326,7 +327,7 @@ class MainWindow(QMainWindow):
         self.history_boundaries.setChecked(True)
         self.history_boundaries.toggled.connect(lambda *_: self.history_viewer.update_visualization() if hasattr(self, 'history_viewer') else None)
         layers_form.addRow(self.history_boundaries)
-        self.history_focus_opacity = QSpinBox()
+        self.history_focus_opacity = WheelSafeSpinBox()
         self.history_focus_opacity.setRange(0, 100); self.history_focus_opacity.setValue(65); self.history_focus_opacity.setSuffix('%')
         self.history_focus_opacity.valueChanged.connect(lambda *_: self.history_viewer.draw() if hasattr(self, 'history_viewer') else None)
         layers_form.addRow('Capture focus unavailable', self.history_focus_opacity)
@@ -335,20 +336,20 @@ class MainWindow(QMainWindow):
         layers_form.addRow(self.pixel_grid)
         self.toolbar_pixel_grid.toggled.connect(self.pixel_grid.setChecked)
         self.pixel_grid.toggled.connect(self.toolbar_pixel_grid.setChecked)
-        self.stroke_mode = QComboBox()
+        self.stroke_mode = WheelSafeComboBox()
         self.stroke_mode.addItem('Screen space', 'screen')
         self.stroke_mode.addItem('Image space', 'image')
         layers_form.addRow('Recognition stroke mode', self.stroke_mode)
-        self.stroke_width = QDoubleSpinBox()
+        self.stroke_width = WheelSafeDoubleSpinBox()
         self.stroke_width.setRange(.5, 8); self.stroke_width.setSingleStep(.5); self.stroke_width.setValue(1)
         self.stroke_width.setSuffix(' physical px')
         layers_form.addRow('Geometry stroke width', self.stroke_width)
-        self.vector_opacity = QSpinBox()
+        self.vector_opacity = WheelSafeSpinBox()
         self.vector_opacity.setRange(0, 100); self.vector_opacity.setValue(100); self.vector_opacity.setSuffix('%')
         layers_form.addRow('Recognition vector opacity', self.vector_opacity)
-        self.cell_overlay = QComboBox(); self.cell_overlay.addItems(['None', 'Predicted states', 'Confidence'])
+        self.cell_overlay = WheelSafeComboBox(); self.cell_overlay.addItems(['None', 'Predicted states', 'Confidence'])
         self.cell_overlay.currentIndexChanged.connect(self.redraw); layers_form.addRow('Cell visualization', self.cell_overlay)
-        self.cell_opacity = QSpinBox(); self.cell_opacity.setRange(0, 100); self.cell_opacity.setValue(65)
+        self.cell_opacity = WheelSafeSpinBox(); self.cell_opacity.setRange(0, 100); self.cell_opacity.setValue(65)
         self.cell_opacity.setSuffix('%'); self.cell_opacity.valueChanged.connect(self.redraw)
         layers_form.addRow('Cell visualization opacity', self.cell_opacity)
         self.cell_legend = QLabel('Cell visualization off'); self.cell_legend.setWordWrap(True)
@@ -378,7 +379,7 @@ class MainWindow(QMainWindow):
         self.overlay_layer_widgets = {}
         for key, label in [('detections','Overlay detections'),('numeric','Overlay numeric recognition'),('crops','Overlay crop boundaries'),('boundaries','Overlay grid boundaries'),('centers','Overlay cell centers')]:
             check = QCheckBox(label); check.setChecked(True); check.toggled.connect(self.redraw); self.overlay_layer_widgets[key] = check; layers_form.addRow(check)
-        self.opacity = QDoubleSpinBox()
+        self.opacity = WheelSafeDoubleSpinBox()
         self.opacity.setRange(.1, 1)
         self.opacity.setSingleStep(.1)
         self.opacity.setValue(.8)
@@ -391,8 +392,8 @@ class MainWindow(QMainWindow):
         self.model_controls = ModelControls(self.configuration_dialog.forms['Recognition'],
                                             self.actions, PROJECT_ROOT, self.choose_path)
         form = self.configuration_dialog.forms['Capture']
-        self.backend = QComboBox(); self.backend.addItems(['MSS', 'Qt']); self.backend.currentTextChanged.connect(self.refresh_monitors)
-        self.monitor = QComboBox(); self.highres = QCheckBox('MSS high resolution on macOS'); self.highres.setChecked(True)
+        self.backend = WheelSafeComboBox(); self.backend.addItems(['MSS', 'Qt']); self.backend.currentTextChanged.connect(self.refresh_monitors)
+        self.monitor = WheelSafeComboBox(); self.highres = QCheckBox('MSS high resolution on macOS'); self.highres.setChecked(True)
         self.hide_panel = QCheckBox('Hide lab during capture'); self.hide_panel.setChecked(True)
         form.addRow('Capture backend', self.backend); form.addRow('Monitor', self.monitor)
         form.addRow(self.highres); form.addRow(self.hide_panel)
@@ -570,7 +571,7 @@ class MainWindow(QMainWindow):
     def setup_viewer_toolbar(self):
         bar = self.viewer_toolbar
         bar.setIconSize(QSize(16, 16))
-        self.content_mode = QComboBox(); self.content_mode.addItems(['Source image', 'Recognized board', 'Observation input', 'Known mask', *PREDICTION_MODES])
+        self.content_mode = WheelSafeComboBox(); self.content_mode.addItems(['Source image', 'Recognized board', 'Observation input', 'Known mask', *PREDICTION_MODES])
         self.content_mode.setToolTip('Select a trial or observation to inspect its input or mask. Click Inspect prediction to compute dense channels.')
         bar.addWidget(self.content_mode)
         bar.addAction(self.actions['dense'])
