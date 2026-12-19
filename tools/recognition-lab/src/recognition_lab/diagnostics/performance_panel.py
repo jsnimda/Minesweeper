@@ -282,6 +282,11 @@ class PerformancePanel:
         if key is None:
             return None
         operation, parent, root = self._nodes[key]
+        if not path:
+            if _has_timing(operation):
+                return PerformanceInspection(selection_key, operation.label, root.session_execution_id,
+                                             scope, operation, parent)
+            return None
         measurement = next((node for node in operation.measurements if node.key == path[0]), None)
         if measurement is None:
             return None

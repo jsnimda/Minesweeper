@@ -4,6 +4,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 from PIL import Image
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
@@ -145,8 +146,11 @@ def click_annotation(window, identity):
     QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=point)
 
 
-def traced_fixture(window, monkeypatch):
+def traced_fixture(window, monkeypatch, *, valid_cells=False):
     predictions = board(), board(offset=12)
+    if valid_cells:
+        for prediction in predictions:
+            prediction.extraction_valid[:] = True
     geometry = grids_result(*predictions)
     detected = replace(geometry, grids=[], geometry_provenance=None)
     pipeline = window.pipeline
@@ -177,47 +181,56 @@ def traced_fixture(window, monkeypatch):
 
 def test_replacements_keep_complete_runs_and_history(app, window, tmp_path, monkeypatch):
     recorder, context = prepare(window, tmp_path)
-    traced_fixture(window, monkeypatch)
+    traced_fixture(window, monkeypatch, valid_cells=True)
     store = recorder.repository.store
+    image = window.session.frame.image
+    acquisition = window.live_performance.operation_for(image)
+    first_root = window.performance_panel._roots[0]
     run(app, window, 'all')
     state = window.session.selection
     execution, = recognition_executions(store, context)
-    original_trace, = window.performance_panel._traces
+    _, original_trace = window.performance_panel._traces
     first, second = (value for _, value in state.cell_results())
     live = window.live_performance
     ref = live.operation_for(second)
     assert ref.execution_id == execution.id and ref != live.operation_for(first)
     assert original_trace.spans[ref.span_id].name == 'Grid (detection 2)'
-    assert roots(window) == ('#1 Run All',)
+    assert roots(window) == ('#1 Open Image', '#2 Run All')
 
     state.select(state.snapshot.geometry_id(1))
-    for number in (2, 3):
+    for number in (3, 4):
         window.recognition_controller.run_cells()
         deliver(app, window.operations)
-        assert roots(window) == ('#1 Run All', f'#{number} Cell recognition')
+        assert roots(window) == ('#1 Open Image', '#2 Run All', f'#{number} Cell recognition')
         assert live.operation_for(second) is None and live.operation_for(first).execution_id == execution.id
-        assert window.performance_panel._traces[0] == original_trace
-        root = window.performance_panel._roots[0]
+        assert window.performance_panel._traces[1] == original_trace
+        root = window.performance_panel._roots[1]
         def span_ids(node):
             return [node.span_id, *(span for child in node.children for span in span_ids(child))]
         assert set(span_ids(root)) == {span.id for span in original_trace.spans}
 
     run(app, window, 'geometry')
-    assert roots(window) == ('#1 Run All', '#4 Geometry')
+    assert roots(window) == ('#1 Open Image', '#2 Run All', '#5 Geometry')
     assert live.operation_for(state.detection_identity).execution_id == execution.id
     assert live.operation_for(state.geometry_identity).execution_id == recognition_executions(store, context)[3].id
     state.select(state.snapshot.geometry_id(1))
     window.refresh_selection()
     assert performance_visible(window)
-    assert measurement(window, 'Execution ID') == '#4'
+    assert measurement(window, 'Execution ID') == '#5'
     assert measurement(window, 'Wall time') == '11.000 ms'
 
     run(app, window, 'all')
-    assert roots(window) == ('#5 Run All',)
+    assert roots(window) == ('#1 Open Image', '#6 Run All')
+    state.select(state.snapshot.geometry_id(0))
+    assert not window.solver_controller.prerequisites()
+    window.solver_controller.run()
+    deliver(app, window.operations)
+    assert roots(window) == ('#1 Open Image', '#6 Run All', '#7 Solver analysis')
+    assert live.operation_for(image) == acquisition and window.performance_panel._roots[0] == first_root
     run(app, window, 'yolo')
-    assert roots(window) == ('#6 Detection',)
+    assert roots(window) == ('#1 Open Image', '#8 Detection')
     history = store.children(context.id)
-    assert len(recognition_executions(store, context)) == 6
+    assert len(history) == 8
     assert all(item.status == Lifecycle.COMPLETED for item in history)
     trace_ref, = [ref for ref in store.output_artifacts(execution.id) if ref.artifact_type == 'recognition_trace']
     assert recorder.repository.payload(trace_ref.id) == original_trace
@@ -225,10 +238,62 @@ def test_replacements_keep_complete_runs_and_history(app, window, tmp_path, monk
     path = tmp_path / 'next.png'
     Image.new('RGB', (32, 20)).save(path)
     window.load_image(path)
-    assert roots(window) == () and window.performance_panel._traces == ()
+    assert roots(window) == ('#9 Open Image',) and len(window.performance_panel._traces) == 1
+    assert live.operation_for(image) is None
     run(app, window, 'yolo')
-    assert roots(window) == ('#7 Detection',)
+    assert roots(window) == ('#9 Open Image', '#10 Detection')
     assert store.children(context.id) == history
+
+
+@pytest.mark.parametrize('attempt', ['bad_file', 'screen_failure', 'region_cancelled'])
+def test_unsuccessful_acquisition_preserves_current_producers(app, window, tmp_path, monkeypatch, attempt):
+    recorder, context = prepare(window, tmp_path)
+    traced_fixture(window, monkeypatch)
+    run(app, window, 'all')
+    frame, generation, result = window.session.frame, window.session.generation, window.session.result
+    state, live = window.session.selection, window.live_performance
+    panel = window.performance_panel
+    previous_roots, previous_traces = panel._roots, panel._traces
+    assert roots(window) == ('#1 Open Image', '#2 Run All')
+    owners = (frame.image, state.detection_identity, state.geometry_identity,
+              *(value for _, value in state.cell_results()))
+    references = tuple(live.operation_for(owner) for owner in owners)
+    assert all(reference is not None for reference in references)
+    panel.select_trace_span(previous_traces[0].id, previous_traces[0].root.id)
+    operation = panel.selected_key
+    timeline = window.diagnostics_panel.timeline
+    selected_span = timeline.selected_identity
+    store = recorder.repository.store
+    contexts = store.children(recorder.repository.session.id)
+    history = store.children(context.id)
+    operations = tuple(store.children(execution.id) for execution in history)
+    warnings = []
+    monkeypatch.setattr(ui.QMessageBox, 'warning', lambda *args: warnings.append(args))
+
+    def fail_capture(*args):
+        raise RuntimeError('capture backend failed')
+
+    monkeypatch.setattr(ui, 'capture_frame', fail_capture)
+    if attempt == 'bad_file':
+        window.load_image(tmp_path / 'missing.png')
+    else:
+        monkeypatch.setattr(ui, 'select_region', lambda *args: None)
+        window.capture(attempt == 'region_cancelled')
+
+    assert len(warnings) == int(attempt != 'region_cancelled')
+    assert not window.capture_in_progress
+    assert window.session.frame is frame and window.session.generation == generation
+    assert window.session.result is result
+    window.refresh_performance()
+    assert panel._roots == previous_roots and panel._traces == previous_traces
+    assert panel.selected_key == operation and timeline.selected_identity == selected_span
+    assert tuple(live.operation_for(owner) for owner in owners) == references
+    assert recorder.current_context == context and recorder.acquisition_execution_id == history[0].id
+    assert store.children(recorder.repository.session.id) == contexts
+    assert store.children(context.id) == history
+    assert tuple(store.children(execution.id) for execution in history) == operations
+    run(app, window, 'all')
+    assert roots(window) == ('#1 Open Image', '#3 Run All')
 
 
 def test_recognition_group_and_cell_performance_keep_viewer_context(app, window, tmp_path, monkeypatch):
@@ -265,7 +330,7 @@ def test_recognition_group_and_cell_performance_keep_viewer_context(app, window,
     assert not operations.isHidden() and operations.count() == 5
     assert operations.itemText(0) == 'Detection'
     assert not wheel(operations, -120).isAccepted() and operations.currentIndex() == 0
-    assert measurement(window, 'Execution ID') == '#1'
+    assert measurement(window, 'Execution ID') == '#2'
     assert 'Shared screenshot-level detection' in measurement(window, 'Scope')
     operations.setCurrentIndex(operations.findText('Grid 2 (detection 2)'))
     assert measurement(window, 'Wall time') == '11.000 ms'
@@ -292,7 +357,7 @@ def test_recognition_group_and_cell_performance_keep_viewer_context(app, window,
     window.select_inspector_page('performance')
     assert 'Shared grid-level cell recognition' in measurement(window, 'Scope')
     assert measurement(window, 'Grid 2 — cells') == '25.000 ms'
-    assert measurement(window, 'Execution ID') == '#1'
+    assert measurement(window, 'Execution ID') == '#2'
     window.explorer_tabs.setCurrentWidget(panel.explorer)
     window.explorer_tabs.setCurrentWidget(window.recognition_explorer)
     assert tabs.currentWidget() is panel.inspector
@@ -463,24 +528,24 @@ def test_partial_failed_and_cancelled_attempts(app, window, tmp_path, monkeypatc
 
     monkeypatch.setattr(window.pipeline, 'recognize_cells', cells)
     run(app, window, 'all')
-    assert roots(window) == ('#1 Run All [partial]',)
+    assert roots(window) == ('#1 Open Image', '#2 Run All [partial]')
     assert len(window.session.selection.cell_results()) == 1
-    assert any(span.status == 'failed' for span in window.performance_panel._traces[0].spans)
+    assert any(span.status == 'failed' for span in window.performance_panel._traces[1].spans)
 
-    for number, error, status in ((2, RuntimeError, 'failed'), (3, CancelledError, 'cancelled')):
+    for number, error, status in ((3, RuntimeError, 'failed'), (4, CancelledError, 'cancelled')):
         @traced_job('Detection API', lambda value, trace: value)
         def detect(*args):
             with trace_scope('Detector operation'):
                 raise error('fixture')
         monkeypatch.setattr(window.pipeline, 'detect', detect)
         run(app, window, 'yolo')
-        assert roots(window) == ('#1 Run All [partial]', f'#{number} Detection [{status}]')
+        assert roots(window) == ('#1 Open Image', '#2 Run All [partial]', f'#{number} Detection [{status}]')
         assert [span.name for span in window.performance_panel._traces[-1].spans] == [
             'Detection API', 'Detector operation']
 
     monkeypatch.setattr(window.pipeline, 'detect', original_detect)
     run(app, window, 'yolo')
-    assert roots(window) == ('#4 Detection',)
+    assert roots(window) == ('#1 Open Image', '#5 Detection')
     store = recorder.repository.store
     executions = recognition_executions(store, context)
     assert [item.status for item in executions] == [
@@ -516,8 +581,8 @@ def test_numeric_replacement_preserves_other_producers_and_run_all_history(app, 
     original_record, = recognition_executions(store, context)
     original_operations = store.children(original_record.id)
     original_artifacts = store.execution_output_artifacts(original_record.id)
-    original_root, = window.performance_panel._roots
-    original_trace, = window.performance_panel._traces
+    _, original_root = window.performance_panel._roots
+    acquisition_trace, original_trace = window.performance_panel._traces
     original_values = dict(state.numeric_results)
     assert [value.detection.name for value in original_values.values()] == ['timer', 'mine_counter', 'mine_counter']
     selected_index = 3
@@ -548,18 +613,18 @@ def test_numeric_replacement_preserves_other_producers_and_run_all_history(app, 
     operations = panel.inspector.operations
     assert operations.count() == 2
     operations.setCurrentIndex(1)
-    assert measurement(window, 'Execution ID') == '#1'
+    assert measurement(window, 'Execution ID') == '#2'
     old_duration = measurement(window, 'Wall time')
     previous = original_values[selected_index]
-    for number in (2, 3):
+    for number in (3, 4):
         window.recognition_controller.run_numeric()
         deliver(app, window.operations)
-        assert roots(window) == ('#1 Run All', f'#{number} Numeric recognition')
+        assert roots(window) == ('#1 Open Image', '#2 Run All', f'#{number} Numeric recognition')
         value = current(selected_index)
         assert value is not None and value is not previous
         assert live.operation_for(previous) is None
         ref = live.operation_for(value)
-        assert ref.execution_id == recognition_executions(store, context)[number - 1].id
+        assert ref.execution_id == recognition_executions(store, context)[number - 2].id
         trace = value.execution_trace
         assert resolve(ref, trace) == trace.root
         assert trace.root.name == 'Numeric recognition API'
@@ -569,8 +634,8 @@ def test_numeric_replacement_preserves_other_producers_and_run_all_history(app, 
             assert current(index) is original_values[index]
             assert live.operation_for(current(index)) == original_refs[index]
             resolve(original_refs[index], original_trace)
-        assert window.performance_panel._roots[0] == original_root
-        assert window.performance_panel._traces == (original_trace, trace)
+        assert window.performance_panel._roots[1] == original_root
+        assert window.performance_panel._traces == (acquisition_trace, original_trace, trace)
         assert window.inspector_pages.currentWidget() is panel.inspector
         assert operations.currentIndex() == 1
         assert measurement(window, 'Execution ID') == f'#{number}'
@@ -579,11 +644,11 @@ def test_numeric_replacement_preserves_other_producers_and_run_all_history(app, 
     panel.select_trace_span(original_trace.id, original_refs[selected_index].span_id)
     assert window.explorer_tabs.currentWidget() is panel.explorer
     assert operations.isHidden()
-    assert measurement(window, 'Execution ID') == '#1'
+    assert measurement(window, 'Execution ID') == '#2'
     assert measurement(window, 'Wall time') == old_duration
     window.explorer_tabs.setCurrentWidget(window.recognition_explorer)
     assert window.inspector_pages.currentWidget() is panel.inspector
-    assert measurement(window, 'Execution ID') == '#3'
+    assert measurement(window, 'Execution ID') == '#4'
 
     state.select(ResultId(state.selected.snapshot, 'numeric', selected_index))
     window.refresh_selection()
@@ -596,7 +661,7 @@ def test_numeric_replacement_preserves_other_producers_and_run_all_history(app, 
     assert current(selected_index) is previous
     window.history_panel.return_to_live()
     assert window.inspector_pages.currentWidget() is panel.inspector
-    assert measurement(window, 'Execution ID') == '#3'
+    assert measurement(window, 'Execution ID') == '#4'
 
     window.resize(1250, 840)
     window.show()
@@ -617,7 +682,7 @@ def test_numeric_replacement_preserves_other_producers_and_run_all_history(app, 
     timeline = window.diagnostics_panel.timeline
     assert timeline.selected_identity == (previous.execution_trace.id, live.operation_for(previous).span_id)
     assert panel.selected_key == panel._trace_keys[timeline.selected_identity]
-    assert measurement(window, 'Execution ID') == '#3'
+    assert measurement(window, 'Execution ID') == '#4'
     assert window.explorer_tabs.currentWidget() is panel.explorer
     assert window.inspection_tabs.currentWidget() is window.solver_panel
 
@@ -626,10 +691,10 @@ def test_numeric_replacement_preserves_other_producers_and_run_all_history(app, 
     assert state.selected == state.snapshot.detection_id(selected_index)
     detector = live.operation_for(state.detection_identity)
     assert timeline.selected_identity == (original_trace.id, detector.span_id)
-    assert measurement(window, 'Execution ID') == '#1'
+    assert measurement(window, 'Execution ID') == '#2'
 
     run(app, window, 'all')
-    assert roots(window) == ('#4 Run All',)
+    assert roots(window) == ('#1 Open Image', '#5 Run All')
     assert live.operation_for(previous) is None
     assert all(live.operation_for(value) is None for value in original_values.values())
     assert len(recognition_executions(store, context)) == 4

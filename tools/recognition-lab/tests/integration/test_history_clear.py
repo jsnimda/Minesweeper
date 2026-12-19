@@ -45,7 +45,13 @@ def test_recognition_resumes_after_clear(app, window, tmp_path):
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
     old_execution, = recognition_executions(recorder.repository.store, context)
+    live = window.live_performance
+    image = window.session.frame.image
+    acquisition = live.operation_for(image)
+    acquisition_root = window.performance_panel._roots[0]
     window.clear_history()
+    assert live.operation_for(image) == acquisition
+    assert window.performance_panel._roots[0] == acquisition_root
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
     new_context = recorder.current_context
@@ -53,6 +59,8 @@ def test_recognition_resumes_after_clear(app, window, tmp_path):
     assert new_context.id != context.id and execution.id != old_execution.id
     assert execution.status == Lifecycle.COMPLETED
     assert recorder.repository.store.input_artifacts(execution.id)[0].input_context_id == new_context.id
+    assert window.performance_panel._roots[0] == acquisition_root
+    assert window.performance_panel._roots[1].label == '#3 Detection'
     window.clear_history()
 
 

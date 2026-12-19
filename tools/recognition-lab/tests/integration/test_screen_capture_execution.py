@@ -2,16 +2,20 @@ from contextvars import Context
 
 import numpy as np
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 
 from recognition_lab.app import main_window as ui
 from recognition_lab.capture.frame import Frame
 from recognition_lab.execution import Lifecycle
 from recognition_lab.recognition import trace
 from tests.integration.test_capture_continuation import window
+from tests.integration.test_live_performance import measurement, performance_visible
+from tests.integration.test_timeline_panel import click_span
 
 
 @pytest.mark.parametrize('region', [False, True])
-def test_capture_execution_waits_and_restores(window, monkeypatch, region):
+def test_capture_execution_waits_and_restores(app, window, monkeypatch, region):
     window.show()
     window.configuration_dialog.show()
     window.hide_panel.setChecked(True)
@@ -82,6 +86,52 @@ def test_capture_execution_waits_and_restores(window, monkeypatch, region):
     expected.extend((start + offset, end + offset)
                     for start, end in [(510, 560), (570, 590), (600, 680), (690, 810)])
     assert [(span.start_ns // 1_000_000, span.end_ns // 1_000_000) for span in spans] == expected
+
+    panel = window.performance_panel
+    timeline = window.diagnostics_panel.timeline
+    retained, = panel._traces
+    assert [(span.trace_id, span.span_id, span.parent_span_id, span.start_ns, span.end_ns)
+            for span in spans] == [(retained.id, span.id, span.parent_id, span.start_ns, span.end_ns)
+                                   for span in retained.spans]
+    assert [node.label for node in panel._roots[0].children] == [stage.name for stage in stages]
+    assert performance_visible(window)
+    tabs = window.inspector_pages
+    assert tabs.currentWidget() is window.inspector_controller.image_inspector
+    bar = tabs.tabBar()
+    QTest.mouseClick(bar, Qt.MouseButton.LeftButton, pos=bar.tabRect(tabs.indexOf(panel.inspector)).center())
+    window.refresh_performance()
+    assert tabs.currentWidget() is panel.inspector
+    assert measurement(window, 'Measurement') == 'Total elapsed time (host wall clock)'
+    assert measurement(window, 'Wall time') == ('1,720.000 ms' if region else '720.000 ms')
+    assert measurement(window, 'Recorded scheduled waiting') == '350.000 ms'
+    assert measurement(window, 'Elapsed excluding scheduled waiting') == ('1,370.000 ms' if region else '370.000 ms')
+    if region:
+        assert measurement(window, 'Recorded region selection') == '1,000.000 ms'
+        assert measurement(window, 'Elapsed excluding region selection') == '720.000 ms'
+        assert measurement(window, 'Elapsed excluding region selection and scheduled waiting') == '370.000 ms'
+
+    window.configuration_dialog.hide()
+    window.diagnostics_panel.setCurrentWidget(timeline)
+    window.resizeDocks([window.diagnostics_dock], [350], Qt.Orientation.Vertical)
+    app.processEvents()
+    waiting_span = next(span for span in retained.spans if span.name == 'Scheduled wait')
+    click_span(timeline.canvas, waiting_span.id)
+    assert window.explorer_tabs.currentWidget() is panel.explorer
+    assert panel.tree.currentItem().text(0) == 'Scheduled wait'
+    assert measurement(window, 'Wall time') == '350.000 ms'
+    assert timeline.selected_identity == (retained.id, waiting_span.id)
+    panel.tree.setCurrentItem(panel.tree.topLevelItem(0))
+    assert timeline.selected_identity == (retained.id, retained.root.id)
+    assert measurement(window, 'Execution ID') == '#1'
+    window.explorer_tabs.setCurrentWidget(window.recognition_explorer)
+    assert tabs.currentWidget() is panel.inspector
+
+    window.history_panel.select_record(execution.id)
+    assert tabs.currentWidget() is window.history_inspector and not performance_visible(window)
+    assert window.session.frame is frame and panel._traces == (retained,)
+    window.history_panel.return_to_live()
+    assert tabs.currentWidget() is panel.inspector
+    assert measurement(window, 'Scope') == 'Acquisition of the current source image.'
 
 
 @pytest.mark.parametrize(('region', 'failure'), [
@@ -154,6 +204,7 @@ def test_unsuccessful_capture_restores_and_discards_timing(window, monkeypatch, 
         assert window.session.frame is old_frame and history.current_context == context
     assert store.children(history.repository.session.id) == (context,)
     assert store.children(context.id) == ()
+    assert window.performance_panel._roots == ()
     if failure == 'no_monitor':
         assert traces == []
     else:

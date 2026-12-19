@@ -341,6 +341,7 @@ class MainWindow(QMainWindow):
         selection = self.session.selection
         history = getattr(self, 'history_viewer', None)
         frame = self.session.frame
+        acquisition = None
         if history is not None and history.active:
             key = ('history', history.record.id)
             available = {'history'}
@@ -375,8 +376,17 @@ class MainWindow(QMainWindow):
                     available.add('cell')
                     preferred = 'cell'
             if self.explorer_tabs.currentWidget() is self.recognition_explorer:
-                measurements = recognition_performance(selection, identity, frame.image if frame is not None else None,
-                                                       self.pipeline, self.live_performance, self.performance_panel)
+                image = frame.image if frame is not None else None
+                if identity is None:
+                    acquisition = self.live_performance.operation_for(image)
+                    inspection = (self.performance_panel.inspection_for(
+                        acquisition, (), 'Acquisition of the current source image.', ('acquisition',))
+                        if acquisition is not None else None)
+                    measurements = (inspection,) if inspection is not None else ()
+                    key = ('source image', self.session.generation, acquisition)
+                else:
+                    measurements = recognition_performance(selection, identity, image, self.pipeline,
+                                                           self.live_performance, self.performance_panel)
                 self.performance_panel.inspector.set_context(key, measurements)
                 if measurements:
                     available.add('performance')
@@ -396,8 +406,7 @@ class MainWindow(QMainWindow):
         elif (restore is None and key != self._inspector_context
               and (history is None or not history.active)
               and self.explorer_tabs.currentWidget() is self.recognition_explorer
-              and selection.selected is not None
-              and not same_recognition_object):
+              and (acquisition is not None or (selection.selected is not None and not same_recognition_object))):
             remembered = self._inspector_widgets.get(self._recognition_inspector_preference)
             if remembered in widgets:
                 target = remembered
@@ -1316,16 +1325,26 @@ class MainWindow(QMainWindow):
                 self.history_recorder.invalidate()
             raise
 
-    def _record_acquisition(self, record):
+    def _record_acquisition(self, frame, trace, record):
         # Acquisition has already become live; recording must not prevent use.
         try:
-            record()
+            record(trace)
             if hasattr(self, 'history_panel'):
                 self.history_panel.refresh()
                 self.update_action_states()
         except Exception as exc:
             self.history_recorder.invalidate()
             self.log_event('error', 'history', f'Acquisition recording failed: {type(exc).__name__}: {exc}')
+            return
+
+        execution_id = self.history_recorder.acquisition_execution_id
+        if frame is not self.session.frame or execution_id is None:
+            return
+        try:
+            self.live_performance.acquired(self.session.generation, frame.image, execution_id, trace)
+            self.refresh_performance()
+        except Exception as exc:
+            self.log_event('error', 'performance', f'Acquisition performance update failed: {type(exc).__name__}: {exc}')
 
     def _schedule_acquired_recognition(self, frame):
         def eligible():
@@ -1367,7 +1386,8 @@ class MainWindow(QMainWindow):
                                       metadata=FrameMetadata('image file', file_path=str(path)))
                 with trace.span('Publish image'):
                     self._accept_acquired_frame(frame)
-            self._record_acquisition(lambda: self.history_recorder.record_file(frame, path, trace=trace.snapshot()))
+            self._record_acquisition(frame, trace.snapshot(),
+                                     lambda snapshot: self.history_recorder.record_file(frame, path, trace=snapshot))
         except Exception as exc:
             self.log_event('error', 'image loading', f'{path}: {type(exc).__name__}: {exc}')
             QMessageBox.warning(self, 'Image error', str(exc))
@@ -1537,8 +1557,8 @@ class MainWindow(QMainWindow):
                 failed(error, backend_failure=True)
                 return
             if trace is not None:
-                self._record_acquisition(lambda: self.history_recorder.record_capture(
-                    frame, region=region, trace=trace.snapshot()))
+                self._record_acquisition(frame, trace.snapshot(), lambda snapshot:
+                                         self.history_recorder.record_capture(frame, region=region, trace=snapshot))
             if not continuation:
                 self._schedule_acquired_recognition(frame)
 
@@ -1823,7 +1843,8 @@ class MainWindow(QMainWindow):
                              index, frame.image if frame is not None else None, self.pipeline)) is not None)
         solvers = tuple(value for _, value in self.solver_controller.results())
         roots, traces = self.live_performance.view(self.session.generation, selection, cells, numerics,
-                                                   selection.dense_prediction, solvers)
+                                                   selection.dense_prediction, solvers,
+                                                   image=frame.image if frame is not None else None)
         self.performance_panel.set_executions(roots, traces)
         self.refresh_inspector_tabs()
 

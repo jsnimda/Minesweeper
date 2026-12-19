@@ -401,6 +401,25 @@ def trace_node(trace, measurements=None):
     return _trace_node(trace, trace.root, children_by_parent, measurements or {})
 
 
+def acquisition_details(trace):
+    root = trace.root
+    elapsed = root.end_ns - root.start_ns
+    intervals = {span.name: span for span in trace.spans if span.parent_id == root.id}
+    details = []
+    excluded = []
+    for name, label in (('Select region', 'region selection'), ('Scheduled wait', 'scheduled waiting')):
+        if (span := intervals.get(name)) is not None:
+            duration = span.end_ns - span.start_ns
+            details.append((f'Recorded {label}', f'{duration / 1e6:,.3f} ms'))
+            details.append((f'Elapsed excluding {label}', f'{(elapsed - duration) / 1e6:,.3f} ms'))
+            excluded.append(duration)
+    if len(excluded) == 2:
+        # Region selection finishes before the scheduled wait starts.
+        details.append(('Elapsed excluding region selection and scheduled waiting',
+                        f'{(elapsed - sum(excluded)) / 1e6:,.3f} ms'))
+    return tuple(details)
+
+
 def _solver_node(index, solver):
     analysis = solver.analysis
     request = solver.request

@@ -4,7 +4,7 @@ from dataclasses import dataclass, field, replace
 from itertools import count
 
 from ..recognition.trace import ExecutionTrace
-from .performance_tree import PerformanceNode, execution_measurements, trace_node
+from .performance_tree import PerformanceNode, acquisition_details, execution_measurements, trace_node
 
 
 _LABELS = {
@@ -33,6 +33,7 @@ class _Execution:
     status: str = 'running'
     error: str | None = None
     measurements: dict = field(default_factory=dict)
+    acquisition: bool = False
 
 
 class LivePerformance:
@@ -56,6 +57,12 @@ class LivePerformance:
             self._latest = job
             identity = job if execution_id is None else execution_id
             self._executions[job] = _Execution(identity, _LABELS[label], next(self._numbers))
+
+    def acquired(self, generation, image, execution_id, trace):
+        self._use_generation(generation)
+        self._executions[execution_id] = _Execution(
+            execution_id, trace.root.name, next(self._numbers), trace, 'completed', acquisition=True)
+        self._results[id(image)] = (image, execution_id, OperationReference(execution_id, trace.root.id))
 
     def published(self, job, kind, value, selection):
         execution = self._executions.get(job)
@@ -103,13 +110,13 @@ class LivePerformance:
                 execution.status = 'cancelled'
 
     def operation_for(self, owner):
-        """Return the producer of a current stage token or derived result."""
+        """Return the producer of a current source image, stage token or derived result."""
         entry = self._results.get(id(owner))
         return entry[2] if entry is not None and entry[0] is owner else None
 
-    def view(self, generation, selection, cells, numerics, dense, solvers):
+    def view(self, generation, selection, cells, numerics, dense, solvers, *, image=None):
         self._use_generation(generation)
-        owners = (selection.detection_identity, selection.geometry_identity, *cells, *numerics, dense, *solvers)
+        owners = (image, selection.detection_identity, selection.geometry_identity, *cells, *numerics, dense, *solvers)
         current = {id(owner) for owner in owners if owner is not None}
         self._results = {key: entry for key, entry in self._results.items() if key in current}
         live = {job for _, job, _ in self._results.values()}
@@ -126,6 +133,9 @@ class LivePerformance:
             if trace is not None:
                 traces.append(trace)
                 root = trace_node(trace, execution.measurements)
+                if execution.acquisition:
+                    root = replace(root, measurement='Total elapsed time (host wall clock)',
+                                   details=root.details + acquisition_details(trace))
             else:
                 root = PerformanceNode('', label, 'Execution attempt.',
                                        measurements=execution.measurements.get(None, ()))

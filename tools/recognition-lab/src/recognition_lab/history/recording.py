@@ -18,6 +18,7 @@ class HistoryRecorder:
         self._frame_ref = None
         self._image_artifact_id = None
         self._resume_source = None
+        self.acquisition_execution_id = None
 
     @property
     def current_context(self) -> InputContext | None:
@@ -38,6 +39,7 @@ class HistoryRecorder:
         self._current_id = None
         self._frame_ref = None
         self._image_artifact_id = None
+        self.acquisition_execution_id = None
 
     def clear(self) -> None:
         """Clear retained history and permit a fresh baseline on the next workflow."""
@@ -125,6 +127,7 @@ class HistoryRecorder:
             for operation_id in reversed(operations.values()):
                 store.transition(operation_id, Lifecycle.COMPLETED)
             store.transition(execution.id, Lifecycle.COMPLETED)
+            self.acquisition_execution_id = execution.id
         except Exception as error:
             try:
                 # Close children before their parents and leave completed work intact.

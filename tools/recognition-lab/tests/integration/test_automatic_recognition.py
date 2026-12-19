@@ -53,6 +53,13 @@ def test_acquisition(app, window, requests, tmp_path, monkeypatch, source, enabl
         'open': 'Open Image', 'folder': 'Open Image',
     }[source]
     assert acquisition.status == Lifecycle.COMPLETED
+    panel = window.performance_panel
+    root, = panel._roots
+    trace, = panel._traces
+    assert (root.execution_id, root.label) == (acquisition.id, f'#1 {acquisition.name}')
+    assert window.live_performance.operation_for(frame.image).execution_id == acquisition.id
+    assert [span.id for span in trace.spans] == [
+        operation.occurrence.occurrence.span_id for operation in store.children(acquisition.id)]
     if not enabled:
         return
 
@@ -76,6 +83,9 @@ def test_acquisition(app, window, requests, tmp_path, monkeypatch, source, enabl
     execution, = store.children(context.id)[len(acquisitions):]
     assert store.children(context.id)[:len(acquisitions)] == acquisitions
     assert execution.status == Lifecycle.COMPLETED
+    assert panel._roots[0] == root and panel._traces[0] == trace
+    assert panel._roots[1].label == '#2 Run All'
+    assert panel._roots[1].execution_id == execution.id
     assert store.input_artifacts(execution.id) == store.initial_artifacts(context.id)[:1]
     assert window.session.result is result
     assert window.session.selection.grid() is None
@@ -83,6 +93,69 @@ def test_acquisition(app, window, requests, tmp_path, monkeypatch, source, enabl
     window.history_panel.select_record(execution.id)
     window.history_panel.return_to_live()
     assert requests == [request]
+
+
+@pytest.mark.parametrize('source', ['file', 'screen'])
+@pytest.mark.parametrize('stage', ['publication', 'refresh'])
+def test_acquisition_diagnostics_failure_preserves_history_and_auto_run(
+        app, window, requests, tmp_path, monkeypatch, source, stage):
+    prediction = board()
+    result = grids_result(prediction)
+
+    def run(image, *args, **kwargs):
+        cell = recognition(image, result, result.grids[0], prediction)
+        return CompleteRecognition(result, 'completed', cell_results={0: cell})
+
+    monkeypatch.setattr(window.pipeline, 'run_all', run)
+    warnings = []
+    monkeypatch.setattr(ui.QMessageBox, 'warning', lambda *args: warnings.append(args))
+    recorder = window.history_recorder
+
+    def fail(*args):
+        assert recorder.acquisition_execution_id is not None
+        raise RuntimeError(f'{stage} failed')
+
+    with monkeypatch.context() as diagnostics:
+        if stage == 'publication':
+            diagnostics.setattr(window.live_performance, 'acquired', fail)
+        else:
+            refresh = window.refresh_performance
+
+            def refresh_after_recording():
+                if recorder.acquisition_execution_id is not None:
+                    fail()
+                refresh()
+
+            diagnostics.setattr(window, 'refresh_performance', refresh_after_recording)
+        if source == 'file':
+            path = tmp_path / 'board.png'
+            Image.new('RGB', (32, 20), 'white').save(path)
+            window.load_image(path)
+        else:
+            diagnostics.setattr(ui, 'capture_frame', lambda *args:
+                                Frame(np.full((20, 32, 3), 255, dtype=np.uint8), None, 'capture'))
+            window.capture(False)
+
+    assert not warnings and not window.capture_in_progress
+    assert window.session.frame.image.min() == 255
+    assert f'Acquisition performance update failed: RuntimeError: {stage} failed' in window.session_log.text()
+    assert 'Acquisition recording failed' not in window.session_log.text()
+    context = recorder.current_context
+    store = recorder.repository.store
+    acquisition, = store.children(context.id)
+    assert acquisition.id == recorder.acquisition_execution_id and acquisition.status == Lifecycle.COMPLETED
+    image, *_ = store.initial_artifacts(context.id)
+    event, = store.events(acquisition.id)
+    assert event.event_type == 'image_acquired' and event.artifact_ids == (image.id,)
+
+    recognize, = requests
+    recognize()
+    deliver(app, window.operations)
+    assert window.session.result is result
+    assert recorder.current_context == context
+    original, execution = store.children(context.id)
+    assert original == acquisition and execution.status == Lifecycle.COMPLETED
+    assert store.input_artifacts(execution.id) == (image,)
 
 
 @pytest.mark.parametrize('blocked', ['no_model', 'busy', 'failed_file', 'failed_capture'])
@@ -107,6 +180,8 @@ def test_unavailable_acquisition(window, requests, tmp_path, monkeypatch, blocke
     finally:
         window.operations.worker = None
     assert (window.session.frame is original) == blocked.startswith('failed')
+    if blocked.startswith('failed'):
+        assert window.performance_panel._roots == ()
     window.pipeline.yolo = object()
     window.update_action_states()
     assert not requests
@@ -163,6 +238,7 @@ def test_continuation_and_visual_changes_do_not_schedule(window, requests, monke
     initialized(window)
     monkeypatch.setattr(ui, 'capture_frame', lambda *args: Frame(np.zeros((20, 32, 3), dtype=np.uint8), None, 'continued'))
     window.capture(False, continuation=True)
+    assert window.performance_panel._roots == ()
     window.content_mode.setCurrentText('Source image')
     window.model_controls.device.setCurrentText('cpu')
     assert not requests
