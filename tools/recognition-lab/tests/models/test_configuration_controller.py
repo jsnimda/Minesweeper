@@ -23,9 +23,11 @@ def test_controller_restore_paths_and_signal_order(widget_parent, tmp_path):
     controller.controls.phase_path.textChanged.connect(lambda *_: signals.append(True))
     controller.apply_model_configuration(config)
     assert not signals
-    assert events == [('path', 'phase'), ('device',), ('label', 'cpu'), ('refresh',)]
+    assert events == [('path', 'phase'), ('refresh',)]
     assert controller.settings.value('models/phase/path') == 'phase.pt'
-    assert controller.settings.value('models/imgsz', type=int) == 640
+    assert controller.settings.value('models/imgsz', type=int) == controller.controls.imgsz.value()
+    assert controller.controls.device.currentText() != 'cpu'
+    assert controller.controls.imgsz.value() != 640
 
 
 def test_controller_write_errors_and_restricted_profile_operations(widget_parent, tmp_path, monkeypatch):

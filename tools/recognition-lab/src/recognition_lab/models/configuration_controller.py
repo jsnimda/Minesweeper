@@ -70,40 +70,34 @@ class ModelConfigurationController:
                       inference_policy=self.controls.inference_policy.currentData())
         return config
 
+    def profile_configuration(self):
+        return {f'{key}/path': stored_path(self.controls.checkpoint_field(key).text(), self.project_root)
+                for key in MODEL_KEYS}
+
     def _set_inference_policy(self, value):
         selector = self.controls.inference_policy
         selector.setCurrentIndex(selector.findData(stored_inference_policy(value)))
 
     def apply_model_configuration(self, config):
-        before = self.model_configuration()
+        before = self.profile_configuration()
         config = self.normalized_configuration(config)
-        widgets = [self.controls.checkpoint_field(key) for key in MODEL_KEYS] + [
-            self.controls.device, self.controls.imgsz, self.controls.conf, self.controls.padding,
-            self.controls.batch_size, self.controls.inference_policy,
-        ]
+        widgets = [self.controls.checkpoint_field(key) for key in MODEL_KEYS]
         blockers = [QSignalBlocker(widget) for widget in widgets]
         try:
             for key in MODEL_KEYS:
                 self.controls.checkpoint_field(key).setText(config[f'{key}/path'])
-            self.controls.device.setCurrentText(config['device'])
-            self._set_inference_policy(config.get('inference_policy'))
-            for key, widget in (('imgsz', self.controls.imgsz), ('confidence', self.controls.conf),
-                                ('padding', self.controls.padding), ('batch_size', self.controls.batch_size)):
-                widget.setValue(config[key])
         finally:
             del blockers
         for key in MODEL_KEYS:
             self._checkpoint_identities[key] = checkpoint_path(config[f'{key}/path'], self.project_root)
             if before[f'{key}/path'] != config[f'{key}/path']:
                 self.checkpoint_changed(key)
-        if before['device'] != config['device']: self.device_changed()
-        self.update_device_status(self.controls.device.currentText())
         self.save_model_configuration()
         self.configuration_changed()
 
     def profile_is_modified(self):
         ident = self.profiles.selected
-        return bool(ident and self.model_configuration() != self.normalized_configuration(self.profiles.profiles[ident]['config']))
+        return bool(ident and self.profile_configuration() != self.normalized_configuration(self.profiles.profiles[ident]['config']))
 
     def refresh_profile_selector(self):
         with QSignalBlocker(self.controls.profile_selector):
@@ -146,14 +140,14 @@ class ModelConfigurationController:
 
     def save_profile(self):
         if not self.operation_available() or not self.profiles.selected: return
-        self.profiles.save(self.profiles.selected, self.model_configuration())
+        self.profiles.save(self.profiles.selected, self.profile_configuration())
         self.sync_profiles(); self.update_profile_actions()
 
     def new_profile(self):
         if not self.operation_available(): return False
         name = self.ask_profile_name('Save as New Profile')
         if name is None: return False
-        ident = self.profiles.create(name, self.model_configuration())
+        ident = self.profiles.create(name, self.profile_configuration())
         self.profiles.select(ident)
         self.sync_profiles(); self.refresh_profile_selector()
         return True
@@ -198,7 +192,7 @@ class ModelConfigurationController:
         if target == current: return
         if not self.operation_available():
             self.refresh_profile_selector(); return
-        current_config = self.model_configuration()
+        current_config = self.profile_configuration()
         needs_confirmation = bool(target and (self.profile_is_modified() if current else
                                   current_config != self.normalized_configuration(self.profiles.profiles[target]['config'])))
         if needs_confirmation:

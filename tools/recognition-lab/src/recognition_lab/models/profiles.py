@@ -5,10 +5,8 @@ from grid_geometry.recognition.inference_policy import FULL_TILES, supported_inf
 
 from .configuration import MODEL_KEYS
 
-CONFIG_KEYS = tuple(f'{key}/path' for key in MODEL_KEYS) + (
-    'device', 'imgsz', 'confidence', 'padding', 'batch_size', 'inference_policy',
-)
-CONFIG_TYPES = {'imgsz': int, 'confidence': float, 'padding': int, 'batch_size': int}
+CONFIG_KEYS = tuple(f'{key}/path' for key in MODEL_KEYS)
+LEGACY_INFERENCE_KEYS = ('device', 'imgsz', 'confidence', 'padding', 'batch_size', 'inference_policy')
 
 
 def stored_inference_policy(value):
@@ -26,9 +24,8 @@ class ModelProfiles:
                 settings.beginGroup(ident)
                 try:
                     name = settings.value('name', '', type=str)
-                    config = {key: settings.value('config/' + key, type=CONFIG_TYPES.get(key, str))
+                    config = {key: settings.value('config/' + key, type=str)
                               for key in CONFIG_KEYS}
-                    config['inference_policy'] = stored_inference_policy(config['inference_policy'])
                     if name and all(value is not None for value in config.values()):
                         self.profiles[ident] = {'name': name, 'config': config}
                 finally:
@@ -51,7 +48,7 @@ class ModelProfiles:
     def create(self, name, config):
         name = self.validate_name(name)
         ident = uuid4().hex
-        self.profiles[ident] = {'name': name, 'config': dict(config)}
+        self.profiles[ident] = {'name': name, 'config': {key: config[key] for key in CONFIG_KEYS}}
         self.write(ident)
         return ident
 
@@ -59,6 +56,8 @@ class ModelProfiles:
         entry = self.profiles[ident]
         prefix = 'model_profiles/items/' + ident + '/'
         self.settings.setValue(prefix + 'name', entry['name'])
+        for key in LEGACY_INFERENCE_KEYS:
+            self.settings.remove(prefix + 'config/' + key)
         for key in CONFIG_KEYS:
             self.settings.setValue(prefix + 'config/' + key, entry['config'][key])
 
@@ -67,7 +66,7 @@ class ModelProfiles:
         self.write(ident)
 
     def save(self, ident, config):
-        self.profiles[ident]['config'] = dict(config)
+        self.profiles[ident]['config'] = {key: config[key] for key in CONFIG_KEYS}
         self.write(ident)
 
     def delete(self, ident):

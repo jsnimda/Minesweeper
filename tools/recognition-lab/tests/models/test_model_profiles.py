@@ -46,47 +46,50 @@ def select(controller, ident):
 
 
 @pytest.mark.parametrize('stored', [None, 'unsupported', 'Sparse tiles (5-point)'])
-def test_missing_or_invalid_policy_restores_full_without_startup_writes(make_profile_controller, monkeypatch, stored):
+def test_legacy_policy_is_ignored_and_application_setting_restored(make_profile_controller, monkeypatch, stored):
     controller = make_profile_controller()
     ident = create(controller, monkeypatch, 'Legacy')
-    settings = controller.settings
     keys = ['models/inference_policy', f'model_profiles/items/{ident}/config/inference_policy']
     for key in keys:
         if stored is None:
-            settings.remove(key)
+            controller.settings.remove(key)
         else:
-            settings.setValue(key, stored)
-    settings.sync()
+            controller.settings.setValue(key, stored)
+    controller.settings.sync()
     restored = make_profile_controller()
     assert restored.profiles.selected == ident
     assert restored.controls.inference_policy.currentData() == 'full_tiles'
-    assert restored.profiles.profiles[ident]['config']['inference_policy'] == 'full_tiles'
+    assert 'inference_policy' not in restored.profiles.profiles[ident]['config']
     assert not restored.profile_is_modified()
     assert all(restored.settings.value(key) == stored for key in keys)
-
-
-def test_policy_profile_switch_revert_save_and_restart(make_profile_controller, monkeypatch):
-    controller = make_profile_controller()
-    full = create(controller, monkeypatch, 'Full')
-    selector = controller.controls.inference_policy
-    selector.setCurrentIndex(selector.findData('sparse_tiles'))
-    assert controller.profile_is_modified() and controller.actions['profile_save'].isEnabled()
-    sparse = create(controller, monkeypatch, 'Sparse')
-    select(controller, full)
-    assert selector.currentData() == 'full_tiles'
-    select(controller, sparse)
-    assert selector.currentData() == 'sparse_tiles'
-    selector.setCurrentIndex(selector.findData('full_tiles'))
-    monkeypatch.setattr(QMessageBox, 'question', lambda *args: QMessageBox.StandardButton.Yes)
-    controller.revert_profile()
-    assert selector.currentData() == 'sparse_tiles' and not controller.profile_is_modified()
-    restored = make_profile_controller()
-    assert restored.profiles.selected == sparse and not restored.profile_is_modified()
-    assert restored.settings.value('models/inference_policy') == 'sparse_tiles'
-    assert restored.controls.inference_policy.currentData() == 'sparse_tiles'
-    restored.controls.inference_policy.setCurrentIndex(0)
     restored.save_profile()
-    assert make_profile_controller().profiles.profiles[sparse]['config']['inference_policy'] == 'full_tiles'
+    assert restored.settings.value(keys[1]) is None
+    assert restored.settings.value(keys[0]) == stored
+
+
+def test_inference_settings_are_independent_of_profiles(make_profile_controller, monkeypatch):
+    controller = make_profile_controller()
+    first = create(controller, monkeypatch, 'First')
+    controller.controls.yolo_path.setText('second.pt')
+    second = create(controller, monkeypatch, 'Second')
+    saved = dict(controller.profiles.profiles[second]['config'])
+    controller.controls.device.setCurrentText('cpu')
+    controller.controls.imgsz.setValue(640)
+    controller.controls.conf.setValue(.4)
+    controller.controls.padding.setValue(15)
+    controller.controls.batch_size.setValue(4)
+    policy = controller.controls.inference_policy
+    policy.setCurrentIndex(policy.findData('sparse_tiles'))
+    inference = {k: v for k, v in controller.model_configuration().items() if not k.endswith('/path')}
+    assert not controller.profile_is_modified()
+    assert controller.profiles.selected == second
+    assert controller.profiles.profiles[second]['config'] == saved
+    select(controller, first)
+    assert {k: v for k, v in controller.model_configuration().items() if not k.endswith('/path')} == inference
+    assert controller.controls.yolo_path.text() != 'second.pt'
+    restored = make_profile_controller()
+    assert restored.profiles.selected == first
+    assert {k: v for k, v in restored.model_configuration().items() if not k.endswith('/path')} == inference
 
 
 def test_profiles_round_trip_independent_snapshots_and_unicode(make_profile_controller, monkeypatch, tmp_path):
@@ -101,13 +104,13 @@ def test_profiles_round_trip_independent_snapshots_and_unicode(make_profile_cont
     controller.controls.conf.setValue(.4)
     controller.controls.padding.setValue(15)
     controller.controls.batch_size.setValue(4)
-    original = controller.model_configuration()
+    original = controller.profile_configuration()
     one = create(controller, monkeypatch, '  測試 Model  ')
     assert controller.profiles.profiles[one]['name'] == '測試 Model'
     controller.controls.imgsz.setValue(320)
     two = create(controller, monkeypatch, 'Other')
     assert controller.profiles.profiles[one]['config'] == original
-    assert controller.profiles.profiles[two]['config']['imgsz'] == 320
+    assert controller.profiles.profiles[two]['config'] == original
     settings = QSettings(controller.settings.fileName(), QSettings.Format.IniFormat)
     restored = ModelProfiles(settings)
     assert restored.selected == two and restored.profiles[one]['config'] == original
@@ -122,8 +125,8 @@ def test_modified_rename_save_and_restart(window, monkeypatch):
     from recognition_lab.app.main_window import MainWindow
 
     ident = create(window.configuration_controller, monkeypatch, 'First')
-    original = window.configuration_controller.model_configuration()
-    window.model_controls.imgsz.setValue(640)
+    original = window.configuration_controller.profile_configuration()
+    window.model_controls.yolo_path.setText('changed.pt')
     assert window.configuration_controller.profile_is_modified() and window.actions['profile_save'].isEnabled()
     monkeypatch.setattr(window.configuration_controller, 'ask_profile_name', lambda *args: 'Renamed')
     window.configuration_controller.rename_profile()
@@ -136,14 +139,14 @@ def test_modified_rename_save_and_restart(window, monkeypatch):
     try:
         assert restored.app_settings.fileName() == settings_path
         assert restored.configuration_controller.profiles.selected == ident
-        assert restored.model_controls.imgsz.value() == 640 and restored.configuration_controller.profile_is_modified()
+        assert restored.model_controls.yolo_path.text() == 'changed.pt' and restored.configuration_controller.profile_is_modified()
         assert all(getattr(restored.pipeline, key) is None for key in ('yolo', 'phase', 'cell', 'numeric'))
-        restored.model_controls.imgsz.setValue(original['imgsz'])
+        restored.model_controls.yolo_path.setText(original['yolo/path'])
         assert not restored.configuration_controller.profile_is_modified()
-        restored.model_controls.imgsz.setValue(512)
+        restored.model_controls.yolo_path.setText('updated.pt')
         restored.configuration_controller.save_profile()
         assert not restored.configuration_controller.profile_is_modified()
-        assert restored.configuration_controller.profiles.profiles[ident]['config']['imgsz'] == 512
+        assert restored.configuration_controller.profiles.profiles[ident]['config']['yolo/path'] == 'updated.pt'
     finally:
         restored.close(); QApplication.processEvents()
 
@@ -181,9 +184,9 @@ def test_switch_modified_profile_to_unnamed_preserves_work_and_saved_snapshot(wi
 def test_switch_named_save_discard_cancel(make_profile_controller, monkeypatch, choice):
     controller = make_profile_controller()
     first = create(controller, monkeypatch, 'First')
-    controller.controls.imgsz.setValue(640)
+    controller.controls.yolo_path.setText('second.pt')
     second = create(controller, monkeypatch, 'Second')
-    controller.controls.imgsz.setValue(512)
+    controller.controls.yolo_path.setText('edited.pt')
     before = controller.model_configuration()
     writes = []
     monkeypatch.setattr(controller, 'confirm_profile_switch', lambda unnamed: choice)
@@ -194,9 +197,9 @@ def test_switch_named_save_discard_cancel(make_profile_controller, monkeypatch, 
         assert controller.profiles.selected == second and controller.model_configuration() == before
         assert controller.controls.profile_selector.currentData() == second and not writes
     else:
-        assert controller.profiles.selected == first and controller.controls.imgsz.value() == 1280
+        assert controller.profiles.selected == first and controller.controls.yolo_path.text() != 'second.pt'
         assert len(writes) == 1
-        assert controller.profiles.profiles[second]['config']['imgsz'] == (512 if choice == 'save' else 640)
+        assert controller.profiles.profiles[second]['config']['yolo/path'] == ('edited.pt' if choice == 'save' else 'second.pt')
 
 
 @pytest.mark.parametrize('choice', ['save', 'discard', 'cancel'])
@@ -204,28 +207,28 @@ def test_switch_from_unnamed_protects_working_configuration(make_profile_control
     controller = make_profile_controller()
     target = create(controller, monkeypatch, 'Target')
     select(controller, '')
-    controller.controls.imgsz.setValue(700)
+    controller.controls.yolo_path.setText('unnamed.pt')
     monkeypatch.setattr(controller, 'confirm_profile_switch', lambda unnamed: choice if unnamed else pytest.fail('expected unnamed'))
     monkeypatch.setattr(controller, 'ask_profile_name', lambda *args: 'Saved unnamed')
     select(controller, target)
     if choice == 'cancel':
-        assert controller.profiles.selected == '' and controller.controls.imgsz.value() == 700
+        assert controller.profiles.selected == '' and controller.controls.yolo_path.text() == 'unnamed.pt'
     else:
         assert controller.profiles.selected == target and controller.controls.imgsz.value() == 1280
         saved = [entry for entry in controller.profiles.profiles.values() if entry['name'] == 'Saved unnamed']
         assert bool(saved) == (choice == 'save')
-        if saved: assert saved[0]['config']['imgsz'] == 700
+        if saved: assert saved[0]['config']['yolo/path'] == 'unnamed.pt'
 
 
 def test_revert_delete_and_worker_restrictions(window, monkeypatch):
     ident = create(window.configuration_controller, monkeypatch, 'Profile')
-    window.model_controls.imgsz.setValue(640)
+    window.model_controls.yolo_path.setText('changed.pt')
     monkeypatch.setattr(QMessageBox, 'question', lambda *args: QMessageBox.StandardButton.No)
     window.configuration_controller.revert_profile(); window.configuration_controller.delete_profile()
-    assert window.model_controls.imgsz.value() == 640 and ident in window.configuration_controller.profiles.profiles
+    assert window.model_controls.yolo_path.text() == 'changed.pt' and ident in window.configuration_controller.profiles.profiles
     monkeypatch.setattr(QMessageBox, 'question', lambda *args: QMessageBox.StandardButton.Yes)
     window.configuration_controller.revert_profile()
-    assert window.model_controls.imgsz.value() == 1280 and not window.configuration_controller.profile_is_modified()
+    assert window.model_controls.yolo_path.text() != 'changed.pt' and not window.configuration_controller.profile_is_modified()
     window.model_controls.imgsz.setValue(700)
     from recognition_lab.app.operations import Worker
     monkeypatch.setattr(Worker, 'start', lambda self: None)
