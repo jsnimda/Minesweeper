@@ -13,8 +13,6 @@ DETECTION_COLORS = {'game_region': 0xffe75c32, 'game_content': 0xff21a878, 'grid
 
 COLORS = {'accepted': 0xff34d17b, 'rejected': 0xffff5c66}
 
-SELECTED_PRIORITY, NUMERIC_PRIORITY, DETECTION_PRIORITY, DIAGNOSTIC_PRIORITY = range(4)
-
 
 @dataclass(frozen=True)
 class RecognitionStyle:
@@ -158,8 +156,7 @@ def numeric_label_position(box, width, height, padding, image_size, occupied):
 
 
 def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=None,
-         numeric_labels=(), image_size=None, scope=None, *, boundary_overlay=None,
-         viewport=None, selected_detection=None, selected_diagnostic=None):
+         numeric_labels=(), image_size=None, scope=None, *, boundary_overlay=None):
     if result is None:
         if dpr is not None:
             draw_boundary_diagnostics(canvas, boundary_overlay, style, magnification, dpr)
@@ -179,9 +176,7 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
     pad = logical(3) if interactive else dim(3)
     height = font_size + 2 * pad
 
-    def annotate(text, box, color, priority, *, numeric=False, anchor_y=None):
-        x, y, right, bottom = box
-        y = y if anchor_y is None else anchor_y
+    def annotate(text, x, y, color, *, numeric_box=None):
         if not interactive:
             baseline = max(dim(14), y)
             occupied.append((x, baseline - font_size, x + font.measureText(text), baseline))
@@ -193,20 +188,14 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
         baseline = pad + font_size
         bounds = (min(0, pad + ink.left()), min(0, baseline + ink.top()),
                   max(width, pad + ink.right()), max(height, baseline + ink.bottom()))
-        if numeric:
-            preferred = numeric_label_position(box, width, height, pad, image_size, ())
-            positions = (preferred, (x, bottom + pad), (x, y - pad - height))
+        if numeric_box is not None:
+            preferred = numeric_label_position(numeric_box, width, height, pad, image_size, ())
         else:
-            above = (x, y - height)
-            inside = (x, y + pad)
-            positions = (inside, above) if above[1] < 0 else (above, inside)
-            positions += ((x, bottom + pad),)
-        preferred_x, preferred_y = positions[0]
-        positions += ((x - width - pad, preferred_y), (right + pad, preferred_y),
-                      (preferred_x, preferred_y + height + pad), (preferred_x, preferred_y - height - pad))
+            top = y - height
+            preferred = (x, y + pad if top < 0 else top)
         r, g, b = (color >> 16) & 255, (color >> 8) & 255, color & 255
-        foreground = 0xffffffff if numeric or (299*r + 587*g + 114*b) < 150000 else 0xff000000
-        annotations.append(Annotation(text, color, foreground, priority, bounds, (width, height), positions))
+        foreground = 0xffffffff if numeric_box is not None or (299*r + 587*g + 114*b) < 150000 else 0xff000000
+        annotations.append(Annotation(text, color, foreground, bounds, (width, height), preferred))
 
     def paint_label(text, x, top, width, height, color, foreground):
         canvas.drawRect(skia.Rect.MakeXYWH(x, top, width, height), skia.Paint(Color=color_with_opacity(color)))
@@ -220,8 +209,7 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
                 display = text if text else '(empty prediction)'
                 color = 0xffb84669 if detection.name == 'mine_counter' else 0xff8a5abd
                 if interactive:
-                    priority = SELECTED_PRIORITY if index == selected_detection else NUMERIC_PRIORITY
-                    annotate(display, detection.box, color, priority, numeric=True)
+                    annotate(display, *detection.box[:2], color, numeric_box=detection.box)
                 else:
                     width = font.measureText(display) + 2 * pad
                     x, top = numeric_label_position(detection.box, width, height, pad, image_size, occupied)
@@ -259,9 +247,8 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
             stroke.setColor(color_with_opacity(detection_color))
             if interactive: stroke.setStrokeWidth(logical(2))
             canvas.drawRect(skia.Rect.MakeLTRB(*d.box), stroke)
-            priority = SELECTED_PRIORITY if index == selected_detection else DETECTION_PRIORITY
-            annotate(f'{d.name} {d.confidence:.2f}', d.box, detection_color, priority,
-                     anchor_y=d.box[1] if interactive else d.box[1]-dim(3))
+            anchor_y = d.box[1] if interactive else d.box[1] - dim(3)
+            annotate(f'{d.name} {d.confidence:.2f}', d.box[0], anchor_y, detection_color)
         if interactive: stroke.setStrokeWidth(dim(style.width))
     draw_numeric_labels()
     for grid_index, grid in enumerate(result.grids):
@@ -285,8 +272,7 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
                 box = canvas_bounds(observation.prepared)
                 canvas.drawRect(skia.Rect.MakeLTRB(*box), stroke)
                 if interactive:
-                    priority = SELECTED_PRIORITY if selected_diagnostic == (grid_index, index) else DIAGNOSTIC_PRIORITY
-                    annotate(f'Obs {index} · {"initial" if is_initial else "retry"}', box, tile_color, priority)
+                    annotate(f'Obs {index} · {"initial" if is_initial else "retry"}', *box[:2], tile_color)
             stroke.setColor(color_with_opacity(color))
         edges = grid.candidate_edges
         if edges is None:
@@ -299,10 +285,8 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
         if scope is not None and not (layers.get('boundaries') or layers.get('centers')):
             continue
         board_label = (' accepted board' if compact.accepted else ' candidate extent') if interactive else ''
-        priority = SELECTED_PRIORITY if selected_diagnostic == (grid_index, None) else DIAGNOSTIC_PRIORITY
         annotate(f'{len(ys)-1}×{len(xs)-1}{board_label} board: {status}',
-                 (float(xs[0]), float(ys[0]), float(xs[-1]), float(ys[-1])), color,
-                 priority, anchor_y=float(ys[0])-dim(4))
+                 float(xs[0]), float(ys[0])-dim(4), color)
     if scope is not None:
         stroke.setColor(color_with_opacity(0xff72aaff))
         if layers.get('crops'):
@@ -316,13 +300,9 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
         draw_boundary_diagnostics(canvas, boundary_overlay, style, magnification, dpr)
         for edges, compact, color in grid_geometry:
             draw_grid_geometry(edges, compact, color)
-        if viewport is None and image_size is not None:
-            viewport = (0, 0, *image_size)
-        origins = place_annotations(annotations, viewport, dpr / magnification)
-        # Reservations follow priority, but paint in the existing layer order.
-        for item, origin in zip(annotations, origins):
-            if origin is not None:
-                paint_label(item.text, *origin, *item.background_size, item.color, item.foreground)
+        # Place in preferred vertical order and paint in the existing layer order.
+        for item, origin in zip(annotations, place_annotations(annotations)):
+            paint_label(item.text, *origin, *item.background_size, item.color, item.foreground)
 
 
 def draw_selection(canvas, bounds, magnification, dpr, opacity):

@@ -18,7 +18,7 @@ def test_detection_labels_use_logical_pixel_size_and_avoid_overlap(dpr, magnific
     draw(canvas, RecognitionResult(detections), {'detections': True},
          RecognitionStyle(), magnification, dpr)
     assert canvas.fonts == pytest.approx([13*dpr/magnification]*2)
-    assert len(canvas.rects) == 2 and canvas.rects[1].top() > canvas.rects[0].bottom()
+    assert len(canvas.rects) == 2 and canvas.rects[1].top() >= canvas.rects[0].bottom()
 
 
 class RasterAnnotations:
@@ -57,7 +57,7 @@ class RasterAnnotations:
 
     def render(self, result, layers, numeric=(), **kwargs):
         draw(self, result, layers, RecognitionStyle(), self.scale * self.dpr, self.dpr,
-             numeric, (600, 600), viewport=self.viewport, **kwargs)
+             numeric, (600, 600), **kwargs)
         return self
 
     def assert_labels_are_visible_and_disjoint(self):
@@ -93,60 +93,88 @@ def test_mixed_annotation_raster_preserves_preferred_positions_and_paint_order()
     params = dict(width=290, height=200, scale=1, dpr=2, offset=(-3, 2))
     scope = VisualizationScope()
 
-    def render(**kwargs):
-        return RasterAnnotations(**params).render(result, layers, numeric, scope=scope, **kwargs)
+    def render():
+        return RasterAnnotations(**params).render(result, layers, numeric, scope=scope)
 
     detection = 'grid 0.90'
     diagnostic = '100×100 accepted board board: accepted'
     ordinary = render()
     ordinary.assert_labels_are_visible_and_disjoint()
     assert ordinary.labels['timer 0.90'][0][:2] == (20, 16)
-    assert ordinary.labels['001'][0][:2] == (20, 59)
-    assert ordinary.labels[detection][0][:2] != (20, 59)
-    assert ordinary.labels[diagnostic][0][:2] != (20, 61)
+    assert ordinary.labels[detection][0][:2] == (20, 59)
+    assert ordinary.labels['001'][0][0] == ordinary.labels[diagnostic][0][0] == 20
+    assert ordinary.labels['001'][0][1] >= ordinary.labels[detection][0][3]
+    assert ordinary.labels[diagnostic][0][1] >= ordinary.labels['001'][0][3]
     assert ordinary.events[-4:] == ['timer 0.90', detection, '001', diagnostic]
     assert 'line' in ordinary.events[:-4]
     assert ordinary.labels == render().labels
 
-    selected = render(selected_diagnostic=(0, None))
-    selected.assert_labels_are_visible_and_disjoint()
-    assert selected.labels[diagnostic][0][:2] == (20, 61)
-    assert selected.labels['001'][0][:2] != (20, 59)
+
+def test_raster_zoom_restores_preferred_vertical_spacing():
+    detections = [Detection('grid', .9, (20, 40, 100, 60)),
+                  Detection('grid', .8, (20, 55, 100, 75))]
+    result = RecognitionResult(detections)
+    layers = {'detections': True}
+
+    def render(scale, result=result):
+        raster = RasterAnnotations(300, 200, scale=scale).render(result, layers)
+        raster.assert_labels_are_visible_and_disjoint()
+        return raster.labels
+
+    far = render(1)
+    assert far['grid 0.90'][0][:2] == (20, 21)
+    assert far['grid 0.80'][0][0] == 20
+    assert far['grid 0.80'][0][1] >= far['grid 0.90'][0][3]
+    assert render(1, RecognitionResult(detections[1:]))['grid 0.80'][0][:2] == (20, 36)
+    near = render(2)
+    assert near['grid 0.90'][0][:2] == (20, 30.5)
+    assert near['grid 0.80'] == render(2, RecognitionResult(detections[1:]))['grid 0.80']
+    assert render(1) == far
 
 
-def test_raster_suppression_and_restoration_after_zoom():
-    result = RecognitionResult([Detection('timer', .9, (5, 0, 500, 4)),
-                                Detection('game_content', .9, (120, 0, 500, 4))])
-    layers = {'detections': True, 'numeric': True}
-    numeric = ((0, '123456789012'),)
-
-    def render(scale, **kwargs):
-        return RasterAnnotations(246, 22, scale=scale).render(result, layers, numeric, **kwargs)
-
-    far = render(.25)
-    far.assert_labels_are_visible_and_disjoint()
-    assert '123456789012' in far.labels and 'game_content 0.90' not in far.labels
-    near = render(1)
-    near.assert_labels_are_visible_and_disjoint()
-    assert 'game_content 0.90' in near.labels
-    assert render(.25).labels == far.labels
-    selected = render(.25, selected_detection=1)
-    selected.assert_labels_are_visible_and_disjoint()
-    assert 'game_content 0.90' in selected.labels and '123456789012' not in selected.labels
-
-
-def test_raster_placement_reacts_to_panning_and_viewport_width():
+def test_raster_pan_and_resize_keep_source_positions_and_clip_at_surface_edge():
     result = RecognitionResult([Detection('grid', .9, (90, 30, 110, 45))])
     layers = {'detections': True}
     label = 'grid 0.90'
 
-    def render(width, offset):
-        raster = RasterAnnotations(width, 70, offset=offset).render(result, layers)
-        raster.assert_labels_are_visible_and_disjoint()
-        return raster.labels[label][0]
+    full = RasterAnnotations(200, 70).render(result, layers)
+    full.assert_labels_are_visible_and_disjoint()
+    assert full.labels[label][0][:2] == (90, 11)
+    narrow = RasterAnnotations(100, 70).render(result, layers)
+    assert narrow.labels == full.labels
+    assert narrow.labels[label][0][2] > 100
+    assert (narrow.surface.makeImageSnapshot().toarray()[:, :, 3] ==
+            full.surface.makeImageSnapshot().toarray()[:, :100, 3]).all()
+    panned = RasterAnnotations(100, 70, offset=(-60, 0)).render(result, layers)
+    panned.assert_labels_are_visible_and_disjoint()
+    assert panned.labels == full.labels
 
-    preferred = render(200, (0, 0))
-    assert preferred[:2] == (90, 11)
-    assert render(120, (0, 0)) != preferred
-    assert render(120, (-50, 0)) == preferred
-    assert render(200, (0, 0)) == preferred
+
+@pytest.mark.usefixtures('isolate_window_project_root')
+def test_source_raster_placement_is_independent_of_selection_in_manual_scope():
+    import numpy as np
+
+    from recognition_lab.app.main_window import MainWindow
+    from recognition_lab.capture.frame import Frame
+
+    window = MainWindow()
+    window.visualization_mode.setCurrentText('Manual')
+    window.set_frame(Frame(np.zeros((100, 200, 3), dtype=np.uint8), None, 'test'))
+    result = RecognitionResult([Detection('timer', .9, (20, 25, 50, 45)),
+                                Detection('game_content', .8, (20, 25, 75, 60))])
+    window.recognition_controller.accept_result(result)
+    window.layer_widgets['detections'].setChecked(True)
+    selection = window.session.selection
+
+    def render(index):
+        selection.select(selection.snapshot.detection_id(index))
+        window.redraw()
+        raster = RasterAnnotations(200, 100)
+        window.canvas.visualization(raster, 1, 1)
+        return raster
+
+    first, second = render(0), render(1)
+    assert list(first.labels) == ['timer 0.90', 'game_content 0.80']
+    assert first.labels == second.labels
+    assert not np.array_equal(first.surface.makeImageSnapshot().toarray(),
+                              second.surface.makeImageSnapshot().toarray())
