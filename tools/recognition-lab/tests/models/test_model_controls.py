@@ -1,5 +1,5 @@
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QApplication, QFormLayout, QToolButton, QWidget
+from PySide6.QtWidgets import QApplication, QFormLayout, QGroupBox, QToolButton, QWidget
 
 from recognition_lab.models.controls import ModelControls
 
@@ -46,12 +46,27 @@ def test_model_controls_form_and_actions(tmp_path):
             assert button.text() == 'Load' and button.accessibleName() == actions[f'load_{key}'].text()
         for key in ('load_all_models', 'unload_all_models'):
             assert any(button.defaultAction() is actions[key] for button in buttons)
-        labels = [form.itemAt(i, QFormLayout.ItemRole.LabelRole).widget().text()
-                  for i in range(form.rowCount())]
-        assert labels == ['Profile', 'YOLO model', 'PhaseGridUNet model', 'Cell model', 'Numeric model',
-                          'Loaded', 'Device', 'YOLO image size', 'Confidence', 'Initial search padding (px)',
-                          'Geometry inference batch size', 'load_all_models', 'unload_all_models',
-                          'Geometry inference method', 'Cell recognition settings', 'Completed runs', 'Cell recognition']
+        groups = {group.title(): group for group in container.findChildren(QGroupBox)}
+        assert set(groups) == {'Models', 'Inference settings'}
+        models = groups['Models']
+        inference = groups['Inference settings']
+        assert not models.isCheckable() and not inference.isCheckable()
+        for widget in (controls.profile_selector, controls.profile_menu_button, controls.profile_modified,
+                       controls.loaded, *fields, *controls.model_browse_buttons):
+            assert models.isAncestorOf(widget)
+        for key in (*keys,):
+            for verb in ('load', 'unload'):
+                button = next(button for button in buttons if button.defaultAction() is actions[f'{verb}_{key}'])
+                assert models.isAncestorOf(button)
+        for widget in (controls.device, controls.imgsz, controls.conf, controls.padding,
+                       controls.batch_size, controls.inference_policy, controls.film_surface_context):
+            assert inference.isAncestorOf(widget) and not models.isAncestorOf(widget)
+        labels = [models.layout().itemAt(i, QFormLayout.ItemRole.LabelRole).widget().text()
+                  for i in range(models.layout().rowCount())]
+        assert labels == ['Profile', 'YOLO', 'PhaseGridUNet', 'Cell', 'Numeric', 'Status',
+                          'load_all_models', 'unload_all_models']
+        assert not models.isAncestorOf(controls.settings_status)
+        assert not models.isAncestorOf(controls.cell_status)
         selector = controls.inference_policy
         assert selector.currentData() == 'full_tiles'
         assert [(selector.itemText(i), selector.itemData(i)) for i in range(selector.count())] == [

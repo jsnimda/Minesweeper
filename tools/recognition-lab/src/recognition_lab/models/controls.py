@@ -1,5 +1,5 @@
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
                                QMenu, QSizePolicy, QSpinBox, QToolButton, QWidget)
 
 from grid_geometry.recognition.inference_policy import INFERENCE_POLICIES
@@ -10,6 +10,11 @@ from .configuration import MODEL_KEYS, default_checkpoint_paths, stored_path
 class ModelControls:
     """Model configuration controls within the application's settings form."""
     def __init__(self, form, actions, project_root, browse_checkpoint):
+        models_group = QGroupBox('Models')
+        models_form = QFormLayout(models_group)
+        models_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        models_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        form.addRow(models_group)
         profile_row = QWidget(); profile_layout = QHBoxLayout(profile_row)
         profile_layout.setContentsMargins(0, 0, 0, 0)
         self.profile_selector = QComboBox(); self.profile_selector.setToolTip('Select a saved model configuration')
@@ -21,7 +26,7 @@ class ModelControls:
             menu.addAction(actions[key])
         self.profile_menu_button.setMenu(menu); self.profile_menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         profile_layout.addWidget(self.profile_selector, 1); profile_layout.addWidget(self.profile_modified); profile_layout.addWidget(self.profile_menu_button)
-        form.addRow('Profile', profile_row)
+        models_form.addRow('Profile', profile_row)
         for key, path in default_checkpoint_paths(project_root).items():
             setattr(self, key + '_path', QLineEdit(stored_path(str(path), project_root)))
         self.model_browse_buttons = []
@@ -34,8 +39,8 @@ class ModelControls:
                              'cell_dual_head_v1.pt and cell_board_context_v1.pt; '
                              'smoke checkpoints use the _smoke suffix before .pt.')
             self.checkpoint_field(key).setToolTip(guidance)
-        for name, field, key in [('YOLO model', self.yolo_path, 'yolo'), ('PhaseGridUNet model', self.phase_path, 'phase'),
-                                 ('Cell model', self.cell_path, 'cell'), ('Numeric model', self.numeric_path, 'numeric')]:
+        for name, field, key in [('YOLO', self.yolo_path, 'yolo'), ('PhaseGridUNet', self.phase_path, 'phase'),
+                                 ('Cell', self.cell_path, 'cell'), ('Numeric', self.numeric_path, 'numeric')]:
             field.setMinimumWidth(0); field.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             row = QWidget(); layout = QHBoxLayout(row); layout.setContentsMargins(0,0,0,0); layout.addWidget(field, 1)
             browse = QToolButton(); browse.setText('…'); browse.clicked.connect(lambda checked=False, f=field: browse_checkpoint(f)); layout.addWidget(browse)
@@ -46,17 +51,22 @@ class ModelControls:
                 button.setAccessibleName(action.text()); button.setToolTip(action.toolTip())
                 action.changed.connect(lambda b=button, label=verb.title(): b.setText(label))
                 layout.addWidget(button)
-            form.addRow(name, row)
+            models_form.addRow(name, row)
         self.loaded = QLabel('No models loaded'); self.loaded.setWordWrap(True)
         self.loaded.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        form.addRow('Loaded', self.loaded)
-        self.device = QComboBox(); self.device.addItems(['auto','cpu','mps','cuda']); form.addRow('Device', self.device)
-        self.imgsz = self.spin(1280, 32, 8192); form.addRow('YOLO image size', self.imgsz)
-        self.conf = QDoubleSpinBox(); self.conf.setRange(0,1); self.conf.setSingleStep(.05); self.conf.setValue(.25); form.addRow('Confidence', self.conf)
-        self.padding = self.spin(0, 0, 2000); form.addRow('Initial search padding (px)', self.padding)
-        self.batch_size = self.spin(8, 1, 128); form.addRow('Geometry inference batch size', self.batch_size)
-        form.addRow(actions['load_all_models'].text(), self.action_button(actions['load_all_models']))
-        form.addRow(actions['unload_all_models'].text(), self.action_button(actions['unload_all_models']))
+        models_form.addRow('Status', self.loaded)
+        models_form.addRow(actions['load_all_models'].text(), self.action_button(actions['load_all_models']))
+        models_form.addRow(actions['unload_all_models'].text(), self.action_button(actions['unload_all_models']))
+        inference_group = QGroupBox('Inference settings')
+        inference_form = QFormLayout(inference_group)
+        inference_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        inference_form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        form.addRow(inference_group)
+        self.device = QComboBox(); self.device.addItems(['auto','cpu','mps','cuda']); inference_form.addRow('Device', self.device)
+        self.imgsz = self.spin(1280, 32, 8192); inference_form.addRow('YOLO image size', self.imgsz)
+        self.conf = QDoubleSpinBox(); self.conf.setRange(0,1); self.conf.setSingleStep(.05); self.conf.setValue(.25); inference_form.addRow('Confidence', self.conf)
+        self.padding = self.spin(0, 0, 2000); inference_form.addRow('Initial search padding (px)', self.padding)
+        self.batch_size = self.spin(8, 1, 128); inference_form.addRow('Geometry inference batch size', self.batch_size)
         self.inference_policy = QComboBox()
         for policy, label in INFERENCE_POLICIES.items():
             self.inference_policy.addItem(label, policy)
@@ -65,11 +75,11 @@ class ModelControls:
             'Full tiles covers the complete expanded detection region.\n'
             'Sparse tiles uses at most five initial observations, with additional '
             'directional retries when required.')
-        form.addRow('Geometry inference method', self.inference_policy)
+        inference_form.addRow('Geometry inference method', self.inference_policy)
         self.film_surface_context = QCheckBox('Enable FiLM surface board context')
         self.film_surface_context.setChecked(True)
         self.film_surface_context.setToolTip('Disable to classify FiLM surface features locally for diagnostic comparison.')
-        form.addRow('Cell recognition settings', self.film_surface_context)
+        inference_form.addRow('Cell recognition settings', self.film_surface_context)
         self.settings_status = QLabel(); self.settings_status.setWordWrap(True)
         self.settings_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         form.addRow('Completed runs', self.settings_status)
