@@ -37,3 +37,41 @@ def test_candidate_dash_is_isolated_on_real_skia_canvas(accepted_values):
          style=RecognitionStyle(), magnification=1., dpr=1.)
     assert canvas.effects == [False for accepted in accepted_values for effect in range(6)]
     assert canvas.rect_effects == [False] * len(accepted_values) + [not accepted for accepted in accepted_values]
+
+
+@pytest.mark.parametrize(('boundaries', 'diagonals'), [
+    (False, False), (True, False), (False, True), (True, True),
+])
+def test_cell_diagonals_use_fitted_corners_with_independent_visibility(boundaries, diagonals):
+    from recognition_lab.viewer.visualization_scope import VisualizationScope
+
+    grid = geometry(True)
+    candidate = grid.compact_result.candidate_geometry
+    candidate.x_edges = [10.25, 17.5, 31.75]
+    candidate.y_edges = [8.125, 26.5]
+    lines = []
+
+    class Canvas:
+        def drawLine(self, x1, y1, x2, y2, paint):
+            lines.append((x1, y1, x2, y2))
+
+        def __getattr__(self, name):
+            return getattr(surface.getCanvas(), name)
+
+    surface = skia.Surface(180, 100)
+    draw(Canvas(), RecognitionResult(grids=[grid, geometry(True, offset=50)]),
+         {'boundaries': boundaries, 'diagonals': diagonals},
+         dpr=1., scope=VisualizationScope(grids=frozenset({0})))
+    expected = []
+    if boundaries:
+        expected.extend([
+            (10.25, 8.125, 10.25, 26.5), (17.5, 8.125, 17.5, 26.5),
+            (31.75, 8.125, 31.75, 26.5), (10.25, 8.125, 31.75, 8.125),
+            (10.25, 26.5, 31.75, 26.5),
+        ])
+    if diagonals:
+        expected.extend([
+            (10.25, 8.125, 17.5, 26.5), (17.5, 8.125, 10.25, 26.5),
+            (17.5, 8.125, 31.75, 26.5), (31.75, 8.125, 17.5, 26.5),
+        ])
+    assert lines == expected

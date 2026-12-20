@@ -1,6 +1,7 @@
 """Skia drawing shared by the image viewer and desktop overlay."""
 from dataclasses import dataclass
 from functools import lru_cache
+from itertools import pairwise
 import math
 
 import skia
@@ -92,7 +93,7 @@ def rendering_availability(result, scope, numeric_labels, *, source_image):
     """Match source viewer control availability to primitives accepted by draw()."""
     if not source_image:
         return {key: False for key in ('detections', 'detection_labels', 'numeric', 'inspection', 'boundaries',
-                                       'crops', 'tiles', 'initial_tiles', 'retry_tiles')}
+                                       'diagonals', 'crops', 'tiles', 'initial_tiles', 'retry_tiles')}
     detection_indices = scoped_detection_indices(result, scope)
     grids = tuple(grid for index, grid in enumerate(result.grids if result is not None else ())
                   if scope is None or scope.grids is None or index in scope.grids)
@@ -105,12 +106,14 @@ def rendering_availability(result, scope, numeric_labels, *, source_image):
                 if search is not None for index, _ in items)
     has_plan = bool(scope is not None and scope.plan_boxes)
     has_diagnostic_boxes = bool(scope is not None and scope.diagnostic_boxes)
+    has_geometry = any(grid.candidate_edges is not None for grid in grids)
     return {
         'detections': bool(detection_indices),
         'detection_labels': bool(detection_indices),
         'numeric': bool(scoped_numeric_labels(numeric_labels, result, scope)),
         'inspection': bool(result and result.detections),
-        'boundaries': any(grid.candidate_edges is not None for grid in grids),
+        'boundaries': has_geometry,
+        'diagonals': has_geometry,
         'crops': has_diagnostic_boxes or any(grid.crop is not None for grid in grids),
         'tiles': has_plan or any(items for _, items in observations),
         'initial_tiles': has_plan or initial,
@@ -278,6 +281,13 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
                 boundary_stroke.setStrokeWidth(dim(style.width))
             for x in xs: canvas.drawLine(float(x), float(ys[0]), float(x), float(ys[-1]), stroke)
             for y in ys: canvas.drawLine(float(xs[0]), float(y), float(xs[-1]), float(y), stroke)
+
+        if interactive and layers.get('diagonals'):
+            x_spans = tuple(pairwise(map(float, xs)))
+            for top, bottom in pairwise(map(float, ys)):
+                for left, right in x_spans:
+                    canvas.drawLine(left, top, right, bottom, stroke)
+                    canvas.drawLine(right, top, left, bottom, stroke)
 
     draw_inspection_outlines(canvas, result, layers, style, magnification, dpr, scope)
     boxes_visible = layers.get('detections', False)

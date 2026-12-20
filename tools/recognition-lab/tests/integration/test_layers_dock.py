@@ -42,7 +42,7 @@ def test_group_hierarchy_and_independent_controls(app):
             'Automatic visualization': list(window.automatic_visualization.values()),
             'Detection': [window.layer_widgets[key] for key in
                           ('detections', 'detection_labels', 'numeric', 'inspection')],
-            'Geometry': [window.layer_widgets['boundaries']],
+            'Geometry': [window.layer_widgets[key] for key in ('boundaries', 'diagonals')],
             'Cell recognition': [window.cell_visible, window.cell_overlay, window.cell_opacity, window.cell_legend],
             'Solver': [window.solver_overlay, window.solver_probability_labels, window.solver_overlay_legend],
             'Recognition diagnostics': [window.layer_widgets[k] for k in ('crops', 'tiles', 'initial_tiles', 'retry_tiles')],
@@ -299,7 +299,14 @@ def test_show_all_layers_tracks_individual_action_shortcut_and_selection_changes
         window.set_frame(Frame(np.zeros((32, 20, 3), dtype=np.uint8), None, 'test'))
         window.recognition_controller.accept_result(grids_result(board(), board(offset=12)))
         master = window.show_all_layers
+        diagonals = window.layer_widgets['diagonals']
+        assert not diagonals.isChecked() and not diagonals.isTristate()
         master.click()
+        assert diagonals.isChecked() and master.isChecked()
+        diagonals.click()
+        assert not master.isChecked() and window.layer_widgets['boundaries'].isChecked()
+        diagonals.click()
+        assert master.isChecked()
         spy = QSignalSpy(master.toggled)
         window.solver_probability_labels.click()
         assert not master.isChecked() and window.cell_visible.isChecked()
@@ -358,6 +365,7 @@ def test_restore_layer_defaults_persists_and_preserves_live_context(app, monkeyp
         window.refresh_snapshot()
         assert window.visualization_state.scope.grids == {0}
         window.show_all_layers.click()
+        assert window.layer_widgets['diagonals'].isChecked()
         window.layer_widgets['boundaries'].setChecked(False)
         assert not window.actions['grid'].isChecked()
         window.overlay_layer_widgets['numeric'].setChecked(False)
@@ -374,6 +382,7 @@ def test_restore_layer_defaults_persists_and_preserves_live_context(app, monkeyp
 
         monkeypatch.setattr(window.viewer_content, 'update', record_update)
         window.restore_layers_button.click()
+        assert not window.layer_widgets['diagonals'].isChecked()
         assert refreshes == [True]
         assert all(check.isChecked() for check in window.automatic_visualization.values())
         assert {key for key, check in window.visualization_state.widgets.items() if check.isChecked()} == {

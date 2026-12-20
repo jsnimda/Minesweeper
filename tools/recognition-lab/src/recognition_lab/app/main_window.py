@@ -519,12 +519,13 @@ class MainWindow(QMainWindow):
             ('numeric', 'Numeric recognition', 'Detection'),
             ('inspection', 'Inspection outlines', 'Detection'),
             ('boundaries', 'Grid boundaries', 'Geometry'),
+            ('diagonals', 'Cell diagonals', 'Geometry'),
             ('crops', 'Initial observation region', 'Recognition diagnostics'),
             ('tiles', 'Observation layout', 'Recognition diagnostics'),
             ('initial_tiles', 'Initial tiles (blue)', 'Recognition diagnostics'),
             ('retry_tiles', 'Retry tiles (orange)', 'Recognition diagnostics'),
         ]:
-            check = QCheckBox(label); check.setChecked(key not in ('tiles', 'inspection'))
+            check = QCheckBox(label); check.setChecked(key not in ('tiles', 'inspection', 'diagonals'))
             check.toggled.connect(self.redraw)
             self.layer_widgets[key] = check
             groups[key] = group
@@ -1318,6 +1319,7 @@ class MainWindow(QMainWindow):
             'numeric': 'No numeric results in the current scope.',
             'inspection': 'No detections to outline.',
             'boundaries': 'No grid boundaries in the current scope.',
+            'diagonals': 'No cell geometry in the current scope.',
             'crops': 'No initial observation regions in the current scope.',
             'tiles': 'No observation layout in the current scope.',
             'initial_tiles': 'No initial tiles in the current scope.',

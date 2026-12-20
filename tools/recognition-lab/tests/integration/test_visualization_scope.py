@@ -225,7 +225,7 @@ def test_each_automatic_group_can_preserve_its_own_visibility(app, disabled):
         tree.setCurrentItem(None)
         groups = {
             'Detection': ('detections', 'detection_labels', 'numeric', 'inspection'),
-            'Geometry': ('boundaries',),
+            'Geometry': ('boundaries', 'diagonals'),
             'Cell recognition': ('cell',),
             'Solver': ('solver',),
             'Recognition diagnostics': ('crops', 'tiles', 'initial_tiles', 'retry_tiles'),
