@@ -542,7 +542,7 @@ def test_source_overlay_paints_fills_outlines_geometry_labels_then_selection(win
         return canvas.calls
 
     calls = paint()
-    inspection = ('stroke', DETECTION_COLORS['timer'], result.detections[1].box)
+    inspection = ('stroke', 0x808a5abd, result.detections[1].box)
     detection = ('stroke', DETECTION_COLORS['grid'], result.detections[0].box)
     assert calls.count(detection) == 1
     ordered = (
@@ -919,6 +919,7 @@ def test_inspection_outlines_follow_clickable_targets_in_both_viewer_spaces(wind
         def __init__(self):
             self.lines = []
             self.rectangles = []
+            self.rectangle_paints = []
 
         def drawLine(self, x1, y1, x2, y2, paint):
             self.lines.append(((x1, y1, x2, y2), paint.getColor(), paint.getStrokeWidth()))
@@ -926,6 +927,7 @@ def test_inspection_outlines_follow_clickable_targets_in_both_viewer_spaces(wind
         def drawRect(self, rect, paint):
             assert paint.getStyle() == skia.Paint.kStroke_Style
             self.rectangles.append(tuple(rect))
+            self.rectangle_paints.append((paint.getColor(), paint.getStrokeWidth()))
 
     def paint():
         canvas = Canvas()
@@ -945,7 +947,8 @@ def test_inspection_outlines_follow_clickable_targets_in_both_viewer_spaces(wind
     canvas = paint()
     assert canvas.rectangles == [d.box for d in result.detections]
     assert [segment for segment, _, _ in canvas.lines] == first_lines
-    assert all(color >> 24 == 255 and width == .25 for _, color, width in canvas.lines)
+    assert canvas.rectangle_paints == [(0x801683c7, .25), (0x801683c7, .25), (0x808a5abd, .25)]
+    assert all(color == 0x80167d86 and width == .25 for _, color, width in canvas.lines)
 
     publish(state, recognition(image, result, result.grids[1], second))
     state.select(state.snapshot.geometry_id(0))
@@ -953,12 +956,17 @@ def test_inspection_outlines_follow_clickable_targets_in_both_viewer_spaces(wind
     window.content_mode.setCurrentText('Source image')
     assert window.visualization_state.scope.grids == {0}
     second_lines = [(x1 + 12, y1, x2 + 12, y2) for x1, y1, x2, y2 in first_lines]
-    assert [segment for segment, _, _ in paint().lines] == first_lines + second_lines
+    expected_lines = [(segment, 0x80167d86, .25) for segment in first_lines + second_lines]
+    assert paint().lines == expected_lines
     window.layer_widgets['boundaries'].setChecked(True)
     assert [segment for segment, _, _ in paint().lines].count(first_lines[1]) == 2  # transparent Grid stroke
     window.vector_opacity.setValue(100)
     assert [segment for segment, _, _ in paint().lines].count(first_lines[1]) == 1
     window.layer_widgets['boundaries'].setChecked(False)
+    window.stroke_mode.setCurrentIndex(window.stroke_mode.findData('image'))
+    window.stroke_width.setValue(3)
+    assert paint().lines == expected_lines
+    assert paint().rectangle_paints == canvas.rectangle_paints
 
     hover = inspect(window, 16.5, 2)
     assert 'Recognition cell row 0, column 1 · Geometry 2' in hover
@@ -981,8 +989,8 @@ def test_inspection_outlines_follow_clickable_targets_in_both_viewer_spaces(wind
     window.inspection_outlines.setChecked(True)
     canvas = paint()
     assert len(canvas.lines) == 7
-    assert ((32, 0, 32, 64), 0xff167d86, .25) in canvas.lines
-    assert ((0, 32, 96, 32), 0xff167d86, .25) in canvas.lines
+    assert ((32, 0, 32, 64), 0x80167d86, .25) in canvas.lines
+    assert ((0, 32, 96, 32), 0x80167d86, .25) in canvas.lines
     window.inspection_outlines.setChecked(False)
     assert not paint().lines
     click(window, 32, 32)
