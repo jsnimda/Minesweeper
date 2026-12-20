@@ -4,7 +4,7 @@ import skia
 
 from PySide6.QtGui import QShortcutEvent
 from PySide6.QtTest import QSignalSpy
-from PySide6.QtWidgets import QCheckBox, QGroupBox, QScrollArea
+from PySide6.QtWidgets import QCheckBox, QDialogButtonBox, QGroupBox, QScrollArea
 from recognition_lab.app.main_window import MainWindow
 from recognition_lab.capture.frame import Frame
 from recognition_lab.wheel_safe import WheelSafeComboBox, WheelSafeDoubleSpinBox, WheelSafeSpinBox
@@ -23,7 +23,9 @@ def test_group_hierarchy_and_independent_controls(app):
                   'Recognition diagnostics', 'Annotation appearance', 'Vector appearance', 'Desktop overlay']
         scroll, = window.layers_panel.findChildren(QScrollArea)
         panel = scroll.widget()
-        groups = [panel.layout().itemAt(i).widget() for i in range(panel.layout().count() - 1)]
+        groups = [panel.layout().itemAt(i).widget() for i in range(panel.layout().count() - 2)]
+        buttons = panel.layout().itemAt(panel.layout().count() - 2).widget()
+        assert buttons.button(QDialogButtonBox.StandardButton.RestoreDefaults) is window.restore_layers_button
         assert groups[2] is window.show_all_layers
         assert type(groups[2]) is QCheckBox and not groups[2].isTristate()
         assert groups[2].text() == 'Show all layers'
@@ -97,9 +99,11 @@ def test_cell_settings_persist_independently_when_unavailable(app):
         first.cell_overlay.setCurrentText('Confidence')
         assert not first.cell_visible.isChecked()
         first.cell_opacity.setValue(42)
-        first.cell_visible.click()
-        first.cell_visible.click()
+        first.show_all_layers.click()
+        assert first.cell_visible.isChecked() and first.show_all_layers.isChecked()
         assert first.cell_overlay.currentText() == 'Confidence' and first.cell_opacity.value() == 42
+        assert not first.app_settings.contains('layers/cell_visible')
+        first.app_settings.setValue('layers/cell_visible', True)
         first.app_settings.sync()
     finally:
         first.close(); app.processEvents()
@@ -107,17 +111,13 @@ def test_cell_settings_persist_independently_when_unavailable(app):
     try:
         assert not second.cell_visible.isChecked() and second.cell_overlay.currentText() == 'Confidence'
         assert second.cell_opacity.value() == 42
-        second.cell_visible.click()
-        second.app_settings.sync()
+        assert not any(check.isChecked() for check in second.automatic_visualization.values())
+        assert not second.show_all_layers.isChecked()
+        assert not second.solver_probability_labels.isChecked()
+        assert not second.layer_widgets['tiles'].isChecked()
+        assert not second.app_settings.contains('layers/cell_visible')
     finally:
         second.close(); app.processEvents()
-    third = MainWindow()
-    try:
-        assert third.cell_visible.isChecked() and third.cell_overlay.currentText() == 'Confidence'
-        assert third.cell_visible.isEnabled() and third.cell_opacity.value() == 42
-        assert not third.visualization_state.effective('cell')
-    finally:
-        third.close(); app.processEvents()
 
 
 def test_annotation_appearance_persists_independently_of_automatic_visualization(app):
@@ -137,7 +137,7 @@ def test_annotation_appearance_persists_independently_of_automatic_visualization
 
     second = MainWindow()
     try:
-        assert second.vector_opacity.value() == 100
+        assert second.vector_opacity.value() == 22
         for enabled in (True, False):
             for checkbox in second.automatic_visualization.values():
                 checkbox.setChecked(enabled)
@@ -249,15 +249,13 @@ def test_show_all_layers_changes_only_requested_visibility(app, monkeypatch):
         assert not window.visualization_state.effective('solver')
         assert selection.selected == identity and window.session.result is result
         assert window.canvas.transform == transform
-        assert window.app_settings.value('layers/cell_visible', type=bool)
 
         master.click()
         assert not master.isChecked() and not any(check.isChecked() for check in checks)
         assert not window.actions['grid'].isChecked()
         assert len(refreshes) == 2
         assert independent_values() == independent
-        assert set(window.app_settings.allKeys()) - keys <= {'layers/cell_visible'}
-        assert not window.app_settings.value('layers/cell_visible', type=bool)
+        assert set(window.app_settings.allKeys()) == keys
 
         with monkeypatch.context() as history:
             history.setattr(window.history_viewer, 'record', object())
@@ -296,5 +294,108 @@ def test_show_all_layers_tracks_individual_action_shortcut_and_selection_changes
         assert not window.cell_visible.isChecked()
         assert window.layer_widgets['boundaries'].isChecked()
         assert spy.count() == 0
+    finally:
+        window.close(); app.processEvents()
+
+
+def test_restore_layer_defaults_persists_and_preserves_live_context(app, monkeypatch):
+    first = MainWindow()
+    try:
+        for check in first.automatic_visualization.values():
+            check.setChecked(False)
+        first.pixel_grid.setChecked(True)
+        first.cell_overlay.setCurrentText('Confidence')
+        first.cell_opacity.setValue(42)
+        first.annotation_opacity.setValue(25)
+        first.annotation_overlap_opacity.setValue(31)
+        first.stroke_mode.setCurrentIndex(1)
+        first.stroke_width.setValue(4)
+        first.vector_opacity.setValue(22)
+        first.app_settings.setValue('preferences/tooltips', False)
+        first.app_settings.sync()
+    finally:
+        first.close(); app.processEvents()
+
+    window = MainWindow()
+    try:
+        assert not any(check.isChecked() for check in window.automatic_visualization.values())
+        assert window.pixel_grid.isChecked() and window.toolbar_pixel_grid.isChecked()
+        assert window.canvas.pixel_grid_visible
+        assert window.stroke_mode.currentData() == 'image'
+        assert (window.stroke_width.value(), window.stroke_width.suffix()) == (4, ' source px')
+        window.set_frame(Frame(np.zeros((32, 20, 3), dtype=np.uint8), None, 'test'))
+        result = grids_result(board(), board(offset=12))
+        window.recognition_controller.accept_result(result)
+        selection = window.session.selection
+        identity = selection.snapshot.geometry_id(0)
+        selection.select(identity)
+        window.refresh_snapshot()
+        assert window.visualization_state.scope.grids == {0}
+        window.show_all_layers.click()
+        window.layer_widgets['boundaries'].setChecked(False)
+        assert not window.actions['grid'].isChecked()
+        window.overlay_layer_widgets['numeric'].setChecked(False)
+        window.opacity.setValue(.5)
+        transform = window.canvas.transform
+        scope = window.visualization_state.scope
+        content = window.viewer_content.kind
+        refreshes = []
+        update = window.viewer_content.update
+
+        def record_update():
+            refreshes.append(True)
+            update()
+
+        monkeypatch.setattr(window.viewer_content, 'update', record_update)
+        window.restore_layers_button.click()
+        assert refreshes == [True]
+        assert all(check.isChecked() for check in window.automatic_visualization.values())
+        assert {key for key, check in window.visualization_state.widgets.items() if check.isChecked()} == {
+            'boundaries', 'inspection',
+        }
+        assert not window.solver_probability_labels.isChecked()
+        assert not window.show_all_layers.isChecked() and window.actions['grid'].isChecked()
+        assert not window.pixel_grid.isChecked() and not window.toolbar_pixel_grid.isChecked()
+        assert not window.canvas.pixel_grid_visible
+        assert window.cell_overlay.currentText() == 'Predicted states' and window.cell_opacity.value() == 65
+        assert (window.annotation_opacity.value(), window.annotation_overlap_opacity.value()) == (100, 60)
+        assert window.stroke_mode.currentData() == 'screen' and window.vector_opacity.value() == 100
+        assert (window.stroke_width.value(), window.stroke_width.suffix()) == (1, ' physical px')
+        assert not window.overlay_layer_widgets['numeric'].isChecked() and window.opacity.value() == .5
+        assert selection.selected == identity and window.session.result is result
+        assert window.visualization_state.scope is scope and window.canvas.transform == transform
+        assert window.viewer_content.kind == content
+        assert not window.app_settings.value('preferences/tooltips', type=bool)
+    finally:
+        window.close(); app.processEvents()
+
+    reopened = MainWindow()
+    try:
+        assert all(check.isChecked() for check in reopened.automatic_visualization.values())
+        assert not reopened.pixel_grid.isChecked() and not reopened.toolbar_pixel_grid.isChecked()
+        assert reopened.cell_overlay.currentText() == 'Predicted states' and reopened.cell_opacity.value() == 65
+        assert (reopened.annotation_opacity.value(), reopened.annotation_overlap_opacity.value()) == (100, 60)
+        assert reopened.stroke_mode.currentData() == 'screen' and reopened.vector_opacity.value() == 100
+        assert reopened.stroke_width.value() == 1
+        assert not reopened.app_settings.value('preferences/tooltips', type=bool)
+    finally:
+        reopened.close(); app.processEvents()
+
+
+def test_restore_layer_defaults_leaves_history_view_intact(app, monkeypatch):
+    window = MainWindow()
+    try:
+        window.pixel_grid.setChecked(True)
+        window.show_all_layers.click()
+        window.history_viewer.record = object()
+        transform = window.canvas.transform
+        monkeypatch.setattr(window.history_viewer, 'draw', lambda: pytest.fail('History was redrawn'))
+        window.restore_layers_button.click()
+        assert window.canvas.transform == transform and window.canvas.pixel_grid_visible
+        assert not window.show_all_layers.isChecked() and window.actions['grid'].isChecked()
+        assert not window.toolbar_pixel_grid.isChecked()
+        window.history_viewer.record = None
+        window.redraw()
+        assert not window.canvas.pixel_grid_visible
     finally:
         window.close(); app.processEvents()

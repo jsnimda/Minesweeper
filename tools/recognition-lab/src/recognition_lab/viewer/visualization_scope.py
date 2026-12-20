@@ -131,7 +131,7 @@ class VisualizationState:
     def effective(self, key):
         return self.availability.get(key, False) and self.widgets[key].isChecked()
 
-    def sync(self, snapshot, identity, detection_token=None, image_token=None):
+    def sync(self, snapshot, identity, detection_token=None, image_token=None, *, force=False):
         if identity is None:
             context = ('overview', image_token)
         elif (snapshot is not None and detection_token is not None
@@ -141,7 +141,7 @@ class VisualizationState:
             value = snapshot.resolve(identity) if snapshot is not None else None
             context = (snapshot, identity, id(value) if identity.kind in ('numeric', 'cell') else None)
         resolution_key = (snapshot, identity)
-        if context == self.context and resolution_key == self._resolved:
+        if not force and context == self.context and resolution_key == self._resolved:
             return
         association = None
         if snapshot is not None and identity is not None and identity.kind in ('game', 'unassociated'):
@@ -151,9 +151,10 @@ class VisualizationState:
                 self._association_token = association_token
             association = self._association
         defaults = resolve_visualization(snapshot, identity, association=association)
-        self.scope = defaults.scope
+        if self.scope != defaults.scope:
+            self.scope = defaults.scope
         self._resolved = resolution_key
-        if context != self.context:
+        if force or context != self.context:
             self.context = context
             for key, widget in self.widgets.items():
                 if self.automatic[self.groups[key]].isChecked():

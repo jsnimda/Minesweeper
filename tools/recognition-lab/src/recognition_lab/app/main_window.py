@@ -6,7 +6,7 @@ import numpy as np
 from PySide6.QtCore import QEvent, QSettings, QSignalBlocker, QSize, Qt, QTimer, Slot
 from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QKeySequence, QPalette
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDialog, QDockWidget, QFileDialog, QFormLayout,
+    QApplication, QCheckBox, QDialog, QDialogButtonBox, QDockWidget, QFileDialog, QFormLayout,
     QGroupBox, QHBoxLayout, QHeaderView, QLabel, QListWidget, QMainWindow, QMenu, QMessageBox,
     QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QTabWidget, QToolBar,
     QToolButton, QTreeWidget, QVBoxLayout, QWidget,
@@ -68,6 +68,20 @@ from .operations import OperationController
 from .preferences_controller import PreferencesController
 from .workspace_controller import WorkspaceController
 from .solver_dashboard import SolverDashboard
+
+
+_RECOGNITION_LAYER_GROUPS = {
+    'Detection': 'detection',
+    'Geometry': 'geometry',
+    'Cell recognition': 'cell',
+    'Solver': 'solver',
+    'Recognition diagnostics': 'diagnostics',
+}
+_DEFAULT_CELL_MODE = 'Predicted states'
+_DEFAULT_CELL_OPACITY = 65
+_DEFAULT_ANNOTATION_OPACITY = 100
+_DEFAULT_ANNOTATION_OVERLAP_OPACITY = 60
+_DEFAULT_VECTOR_STYLE = RecognitionStyle()
 
 
 class MainWindow(QMainWindow):
@@ -149,6 +163,7 @@ class MainWindow(QMainWindow):
         settings_dir = PROJECT_ROOT / '.local'
         settings_dir.mkdir(parents=True, exist_ok=True)
         self.app_settings = QSettings(str(settings_dir / 'settings.ini'), QSettings.Format.IniFormat)
+        self.app_settings.remove('layers/cell_visible')
         # The toolbar exists by the time preferences are applied in _restore_session.
         self.preferences_controller = PreferencesController(
             self.app_settings, self, QApplication.style().objectName(),
@@ -464,14 +479,7 @@ class MainWindow(QMainWindow):
         layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.layer_groups = {}
         forms = {}
-        recognition_groups = {
-            'Detection': 'detection',
-            'Geometry': 'geometry',
-            'Cell recognition': 'cell',
-            'Solver': 'solver',
-            'Recognition diagnostics': 'diagnostics',
-        }
-        for title in ('Image', 'Automatic visualization', *recognition_groups,
+        for title in ('Image', 'Automatic visualization', *_RECOGNITION_LAYER_GROUPS,
                       'Annotation appearance', 'Vector appearance', 'Desktop overlay'):
             group = QGroupBox(title)
             form = QFormLayout(group)
@@ -482,17 +490,20 @@ class MainWindow(QMainWindow):
             layout.addWidget(group)
         self.show_all_layers = QCheckBox('Show all layers')
         layout.insertWidget(layout.indexOf(self.layer_groups['Detection']), self.show_all_layers)
-        layout.addStretch(1)
 
         self.pixel_grid = QCheckBox('Show source pixel grid')
         self.pixel_grid.setToolTip(self.toolbar_pixel_grid.toolTip())
+        self.pixel_grid.setChecked(self.app_settings.value('layers/pixel_grid', self.canvas.pixel_grid_visible, type=bool))
+        self.canvas.set_pixel_grid_visible(self.pixel_grid.isChecked())
+        self.toolbar_pixel_grid.setChecked(self.pixel_grid.isChecked())
         self.pixel_grid.toggled.connect(self.canvas.set_pixel_grid_visible)
+        self.pixel_grid.toggled.connect(lambda value: self.app_settings.setValue('layers/pixel_grid', value))
         forms['Image'].addRow(self.pixel_grid)
         self.toolbar_pixel_grid.toggled.connect(self.pixel_grid.setChecked)
         self.pixel_grid.toggled.connect(self.toolbar_pixel_grid.setChecked)
 
         self.automatic_visualization = {}
-        for title, key in recognition_groups.items():
+        for title, key in _RECOGNITION_LAYER_GROUPS.items():
             setting = 'layers/automatic/' + key
             check = QCheckBox(title)
             check.setChecked(self.app_settings.value(setting, True, type=bool))
@@ -524,18 +535,17 @@ class MainWindow(QMainWindow):
 
         cell_form = forms['Cell recognition']
         self.cell_visible = QCheckBox('Show visualization')
-        self.cell_visible.setChecked(self.app_settings.value('layers/cell_visible', False, type=bool))
         cell_form.addRow(self.cell_visible)
         self.cell_overlay = WheelSafeComboBox()
-        self.cell_overlay.addItems(['Predicted states', 'Confidence'])
-        mode = self.app_settings.value('layers/cell_mode', 'Predicted states', type=str)
-        self.cell_overlay.setCurrentText(mode if mode in ('Predicted states', 'Confidence') else 'Predicted states')
+        self.cell_overlay.addItems([_DEFAULT_CELL_MODE, 'Confidence'])
+        mode = self.app_settings.value('layers/cell_mode', _DEFAULT_CELL_MODE, type=str)
+        self.cell_overlay.setCurrentText(mode if self.cell_overlay.findText(mode) >= 0 else _DEFAULT_CELL_MODE)
         cell_form.addRow('Mode', self.cell_overlay)
         self.cell_opacity = WheelSafeSpinBox(); self.cell_opacity.setRange(0, 100)
         try:
-            cell_opacity = self.app_settings.value('layers/cell_opacity', 65, type=int)
+            cell_opacity = self.app_settings.value('layers/cell_opacity', _DEFAULT_CELL_OPACITY, type=int)
         except (TypeError, ValueError):
-            cell_opacity = 65
+            cell_opacity = _DEFAULT_CELL_OPACITY
         self.cell_opacity.setValue(cell_opacity)
         self.cell_opacity.setSuffix('%')
         cell_form.addRow('Opacity', self.cell_opacity)
@@ -543,7 +553,6 @@ class MainWindow(QMainWindow):
         cell_form.addRow('Legend', self.cell_legend)
         self.cell_overlay.currentTextChanged.connect(lambda value: self.app_settings.setValue('layers/cell_mode', value))
         self.cell_opacity.valueChanged.connect(lambda value: self.app_settings.setValue('layers/cell_opacity', value))
-        self.cell_visible.toggled.connect(lambda value: self.app_settings.setValue('layers/cell_visible', value))
         self.cell_visible.toggled.connect(self.redraw)
         self.cell_overlay.currentIndexChanged.connect(self.redraw)
         self.cell_opacity.valueChanged.connect(self.redraw)
@@ -563,8 +572,8 @@ class MainWindow(QMainWindow):
         self.annotation_opacity = WheelSafeSpinBox()
         self.annotation_overlap_opacity = WheelSafeSpinBox()
         for label, control, key, default in (
-            ('Opacity', self.annotation_opacity, 'layers/annotation_opacity', 100),
-            ('Overlap opacity', self.annotation_overlap_opacity, 'layers/annotation_overlap_opacity', 60),
+            ('Opacity', self.annotation_opacity, 'layers/annotation_opacity', _DEFAULT_ANNOTATION_OPACITY),
+            ('Overlap opacity', self.annotation_overlap_opacity, 'layers/annotation_overlap_opacity', _DEFAULT_ANNOTATION_OVERLAP_OPACITY),
         ):
             control.setRange(0, 100)
             try:
@@ -579,15 +588,30 @@ class MainWindow(QMainWindow):
 
         vector_form = forms['Vector appearance']
         self.stroke_mode = WheelSafeComboBox()
-        self.stroke_mode.addItem('Screen space', 'screen'); self.stroke_mode.addItem('Image space', 'image')
+        self.stroke_mode.addItem('Screen space', 'screen')
+        self.stroke_mode.addItem('Image space', 'image')
+        mode = self.app_settings.value('layers/stroke_mode', _DEFAULT_VECTOR_STYLE.mode, type=str)
+        self.stroke_mode.setCurrentIndex(max(0, self.stroke_mode.findData(mode)))
         vector_form.addRow('Stroke mode', self.stroke_mode)
         self.stroke_width = WheelSafeDoubleSpinBox()
-        self.stroke_width.setRange(.5, 8); self.stroke_width.setSingleStep(.5); self.stroke_width.setValue(1)
-        self.stroke_width.setSuffix(' physical px')
-        vector_form.addRow('Stroke width', self.stroke_width)
+        self.stroke_width.setRange(.5, 8)
+        self.stroke_width.setSingleStep(.5)
+        screen = self.stroke_mode.currentData() == 'screen'
+        self.stroke_width.setSuffix(' physical px' if screen else ' source px')
         self.vector_opacity = WheelSafeSpinBox()
-        self.vector_opacity.setRange(0, 100); self.vector_opacity.setValue(100); self.vector_opacity.setSuffix('%')
-        vector_form.addRow('Opacity', self.vector_opacity)
+        self.vector_opacity.setRange(0, 100)
+        self.vector_opacity.setSuffix('%')
+        for label, control, key, default in (
+            ('Stroke width', self.stroke_width, 'layers/stroke_width', _DEFAULT_VECTOR_STYLE.width if screen else 2.0),
+            ('Opacity', self.vector_opacity, 'layers/vector_opacity', round(_DEFAULT_VECTOR_STYLE.opacity * 100)),
+        ):
+            try:
+                value = self.app_settings.value(key, default, type=type(default))
+            except (TypeError, ValueError):
+                value = default
+            control.setValue(value)
+            vector_form.addRow(label, control)
+            control.valueChanged.connect(lambda value, setting=key: self.app_settings.setValue(setting, value))
         self.stroke_mode.currentIndexChanged.connect(self.stroke_mode_changed)
         self.stroke_width.valueChanged.connect(self.redraw)
         self.vector_opacity.valueChanged.connect(self.redraw)
@@ -606,6 +630,11 @@ class MainWindow(QMainWindow):
         self.opacity.setRange(.1, 1); self.opacity.setSingleStep(.1); self.opacity.setValue(.8)
         self.opacity.valueChanged.connect(self.overlay.setWindowOpacity)
         overlay_form.addRow('Overlay opacity', self.opacity)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.RestoreDefaults)
+        self.restore_layers_button = buttons.button(QDialogButtonBox.StandardButton.RestoreDefaults)
+        self.restore_layers_button.clicked.connect(self.restore_layer_defaults)
+        layout.addWidget(buttons)
+        layout.addStretch(1)
         scroll = self.scroll_panel(panel)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         widgets = {**self.layer_widgets, 'cell': self.cell_visible, 'solver': self.solver_overlay}
@@ -1109,17 +1138,54 @@ class MainWindow(QMainWindow):
         screen = self.stroke_mode.currentData() == 'screen'
         self.stroke_width.setSuffix(' physical px' if screen else ' source px')
         self.stroke_width.blockSignals(True)
-        self.stroke_width.setValue(1 if screen else 2)
+        self.stroke_width.setValue(_DEFAULT_VECTOR_STYLE.width if screen else 2)
         self.stroke_width.blockSignals(False)
+        self.app_settings.setValue('layers/stroke_mode', self.stroke_mode.currentData())
+        self.app_settings.setValue('layers/stroke_width', self.stroke_width.value())
         self.redraw()
 
     def redraw_annotation_appearance(self, *args):
         if not self.history_viewer.active:
             self.redraw()
 
+    def restore_layer_defaults(self):
+        for title, key in _RECOGNITION_LAYER_GROUPS.items():
+            with QSignalBlocker(self.automatic_visualization[title]):
+                self.automatic_visualization[title].setChecked(True)
+            self.app_settings.setValue('layers/automatic/' + key, True)
+
+        with QSignalBlocker(self.stroke_mode):
+            self.stroke_mode.setCurrentIndex(self.stroke_mode.findData(_DEFAULT_VECTOR_STYLE.mode))
+        self.app_settings.setValue('layers/stroke_mode', _DEFAULT_VECTOR_STYLE.mode)
+        for key, control, setter, default in (
+            ('pixel_grid', self.pixel_grid, self.pixel_grid.setChecked, False),
+            ('cell_mode', self.cell_overlay, self.cell_overlay.setCurrentText, _DEFAULT_CELL_MODE),
+            ('cell_opacity', self.cell_opacity, self.cell_opacity.setValue, _DEFAULT_CELL_OPACITY),
+            ('annotation_opacity', self.annotation_opacity, self.annotation_opacity.setValue, _DEFAULT_ANNOTATION_OPACITY),
+            ('annotation_overlap_opacity', self.annotation_overlap_opacity, self.annotation_overlap_opacity.setValue,
+             _DEFAULT_ANNOTATION_OVERLAP_OPACITY),
+            ('stroke_width', self.stroke_width, self.stroke_width.setValue, _DEFAULT_VECTOR_STYLE.width),
+            ('vector_opacity', self.vector_opacity, self.vector_opacity.setValue, round(_DEFAULT_VECTOR_STYLE.opacity * 100)),
+        ):
+            with QSignalBlocker(control):
+                setter(default)
+            self.app_settings.setValue('layers/' + key, default)
+
+        self.stroke_width.setSuffix(' physical px')
+        with QSignalBlocker(self.toolbar_pixel_grid):
+            self.toolbar_pixel_grid.setChecked(self.pixel_grid.isChecked())
+        with QSignalBlocker(self.solver_probability_labels):
+            self.solver_probability_labels.setChecked(False)
+        selection = self.session.selection
+        self.visualization_state.sync(selection.snapshot, self.result_tree_controller.current_identity(),
+                                      selection.detection_identity, self.session.generation, force=True)
+        self.app_settings.sync()
+        if self.history_viewer.active:
+            self.sync_layer_checkboxes()
+        else:
+            self.redraw()
+
     def set_all_layers_visible(self, visible):
-        if self.cell_visible.isChecked() != visible:
-            self.app_settings.setValue('layers/cell_visible', visible)
         for checkbox in self.recognition_visibility_checks:
             with QSignalBlocker(checkbox):
                 checkbox.setChecked(visible)
@@ -1145,6 +1211,8 @@ class MainWindow(QMainWindow):
         if historical:
             self.history_viewer.draw()
             return
+        if self.canvas.pixel_grid_visible != self.pixel_grid.isChecked():
+            self.canvas.set_pixel_grid_visible(self.pixel_grid.isChecked())
         result = self.session.result
         scope = self.visualization_state.scope
         style = RecognitionStyle(self.stroke_mode.currentData(), self.stroke_width.value(), self.vector_opacity.value() / 100)
