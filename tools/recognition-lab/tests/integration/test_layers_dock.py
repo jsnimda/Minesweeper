@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import skia
 
-from PySide6.QtWidgets import QGroupBox, QScrollArea
+from PySide6.QtWidgets import QCheckBox, QGroupBox, QScrollArea
 from recognition_lab.app.main_window import MainWindow
 from recognition_lab.capture.frame import Frame
 from recognition_lab.wheel_safe import WheelSafeComboBox, WheelSafeDoubleSpinBox, WheelSafeSpinBox
@@ -14,20 +14,23 @@ pytestmark = pytest.mark.usefixtures('isolate_window_project_root')
 
 def test_group_hierarchy_and_independent_controls(app):
     window = MainWindow()
-    window.visualization_mode.setCurrentText('Manual')
+    for checkbox in window.automatic_visualization.values():
+        checkbox.setChecked(False)
     try:
-        titles = ['Image', 'Detection', 'Geometry', 'Cell recognition', 'Solver',
+        titles = ['Image', 'Automatic visualization', 'Detection', 'Geometry', 'Cell recognition', 'Solver',
                   'Recognition diagnostics', 'Annotation appearance', 'Vector appearance', 'Desktop overlay']
-        scrolls = window.layers_panel.findChildren(QScrollArea)
-        assert len(scrolls) == 1
-        scroll = scrolls[0]
+        scroll, = window.layers_panel.findChildren(QScrollArea)
         panel = scroll.widget()
         groups = [panel.layout().itemAt(i).widget() for i in range(panel.layout().count() - 1)]
         assert [group.title() for group in groups] == titles
         assert all(isinstance(group, QGroupBox) and not group.isCheckable() for group in groups)
+        automatic = list(window.automatic_visualization.values())
+        assert [check.text() for check in automatic] == titles[2:7]
+        assert all(type(check) is QCheckBox and not check.isTristate() for check in automatic)
         assert len(panel.findChildren(QScrollArea)) == 0
         for group, controls in {
             'Image': [window.pixel_grid],
+            'Automatic visualization': list(window.automatic_visualization.values()),
             'Detection': [window.layer_widgets[key] for key in
                           ('detections', 'detection_labels', 'numeric', 'inspection')],
             'Geometry': [window.layer_widgets['boundaries']],
@@ -45,7 +48,6 @@ def test_group_hierarchy_and_independent_controls(app):
         ]
         assert set(window.overlay_layer_widgets) == {'detections', 'numeric', 'crops', 'boundaries'}
         assert 'centers' not in window.visualization_state.widgets
-        assert 'centers' not in window.visualization_state.manual
         assert not hasattr(window, 'history_boundaries') and not hasattr(window, 'history_focus_opacity')
         assert isinstance(window.cell_overlay, WheelSafeComboBox)
         assert isinstance(window.stroke_width, WheelSafeDoubleSpinBox)
@@ -55,7 +57,7 @@ def test_group_hierarchy_and_independent_controls(app):
             assert checkbox.isEnabled() and checkbox.toolTip()
             requested = checkbox.isChecked()
             checkbox.click()
-            assert state.manual[key] is not requested
+            assert checkbox.isChecked() is not requested
             assert not state.effective(key)
             checkbox.click()
         window.layer_widgets['numeric'].setChecked(False)
@@ -72,14 +74,15 @@ def test_group_hierarchy_and_independent_controls(app):
         window.stroke_mode.setCurrentIndex(0)
         assert (window.stroke_width.value(), window.stroke_width.suffix()) == (1, ' physical px')
         window.layer_widgets['tiles'].setChecked(True)
-        assert window.layers()['tiles'] and window.layers()['crops']
+        assert window.layers()['tiles'] and not window.layers()['crops']
     finally:
         window.close(); app.processEvents()
 
 
 def test_cell_settings_persist_independently_when_unavailable(app):
     first = MainWindow()
-    first.visualization_mode.setCurrentText('Manual')
+    for checkbox in first.automatic_visualization.values():
+        checkbox.setChecked(False)
     try:
         assert not first.cell_visible.isChecked()
         assert first.cell_overlay.currentText() == 'Predicted states'
@@ -111,27 +114,27 @@ def test_cell_settings_persist_independently_when_unavailable(app):
         third.close(); app.processEvents()
 
 
-def test_annotation_appearance_persists_across_visualization_modes(app):
+def test_annotation_appearance_persists_independently_of_automatic_visualization(app):
     first = MainWindow()
     try:
         for control, value in ((first.annotation_opacity, 100), (first.annotation_overlap_opacity, 60)):
             assert isinstance(control, WheelSafeSpinBox)
             assert (control.minimum(), control.maximum(), control.value(), control.suffix()) == (0, 100, value, '%')
         first.annotation_opacity.setValue(37)
-        first.visualization_mode.setCurrentText('Manual')
+        for checkbox in first.automatic_visualization.values():
+            checkbox.setChecked(False)
         first.annotation_overlap_opacity.setValue(12)
         first.vector_opacity.setValue(22)
-        first.visualization_mode.setCurrentText('Follow selection')
         first.app_settings.sync()
     finally:
         first.close(); app.processEvents()
 
     second = MainWindow()
     try:
-        assert second.visualization_mode.currentText() == 'Follow selection'
         assert second.vector_opacity.value() == 100
-        for mode in ('Follow selection', 'Manual'):
-            second.visualization_mode.setCurrentText(mode)
+        for enabled in (True, False):
+            for checkbox in second.automatic_visualization.values():
+                checkbox.setChecked(enabled)
             assert (second.annotation_opacity.value(), second.annotation_overlap_opacity.value()) == (37, 12)
     finally:
         second.close(); app.processEvents()
@@ -139,7 +142,8 @@ def test_annotation_appearance_persists_across_visualization_modes(app):
 
 def test_cell_visibility_changes_rendering_without_resetting_mode_or_opacity(app):
     window = MainWindow()
-    window.visualization_mode.setCurrentText('Manual')
+    for checkbox in window.automatic_visualization.values():
+        checkbox.setChecked(False)
     try:
         window.set_frame(Frame(np.zeros((32, 20, 3), dtype=np.uint8), None, 'test'))
         window.pipeline.yolo, window.pipeline.yolo_id = object(), 1
@@ -169,6 +173,11 @@ def test_cell_visibility_changes_rendering_without_resetting_mode_or_opacity(app
         assert window.visualization_state.effective('cell')
         confidence = render()
         assert not np.array_equal(hidden, confidence)
+        automatic = window.automatic_visualization['Cell recognition']
+        automatic.setChecked(True)
+        assert np.array_equal(confidence, render())
+        automatic.setChecked(False)
+        assert window.cell_visible.isChecked() and np.array_equal(confidence, render())
         window.cell_visible.setChecked(False)
         assert np.array_equal(hidden, render())
         assert window.cell_overlay.currentText() == 'Confidence' and window.cell_opacity.value() == 73

@@ -1,6 +1,8 @@
 """Selection-derived visibility and observation-local overlay scope."""
 from dataclasses import dataclass
 
+from PySide6.QtCore import QSignalBlocker
+
 from ..recognition.game_association import associate_games
 
 
@@ -106,74 +108,30 @@ def resolve_visualization(snapshot, identity, *, association=None):
 
 
 class VisualizationState:
-    """Own manual preferences and temporary overrides for one inspection subject."""
-    def __init__(self, settings, widgets):
-        from PySide6.QtCore import QSignalBlocker
-        self._blocker = QSignalBlocker
-        self.settings = settings
+    """Apply selection defaults and track rendering prerequisites."""
+    def __init__(self, widgets, automatic, groups):
         self.widgets = widgets
-        self.manual = {}
-        self.follow_inspection = settings.value('layers/follow/inspection', True, type=bool)
-        for key, widget in widgets.items():
-            setting = 'layers/cell_visible' if key == 'cell' else 'layers/manual/' + key
-            self.manual[key] = settings.value(setting, widget.isChecked(), type=bool)
-        self.mode = 'Follow selection'
-        self.context = object()
-        self.defaults = frozenset()
-        self.overrides = {}
+        self.automatic = automatic
+        self.groups = groups
+        self.context = None
         self.scope = VisualizationScope()
         self._resolved = None
         self._association_token = None
         self._association = None
         self.availability = {key: True for key in widgets}
-        for key, widget in widgets.items():
-            widget.toggled.connect(lambda value, key=key: self.changed(key, value))
-
-    def changed(self, key, value):
-        if self.mode == 'Manual':
-            self.manual[key] = value
-            setting = 'layers/cell_visible' if key == 'cell' else 'layers/manual/' + key
-            self.settings.setValue(setting, value)
-        elif key == 'inspection':
-            self.follow_inspection = value
-            self.settings.setValue('layers/follow/inspection', value)
-            self.overrides.pop(key, None)
-        elif value == (key in self.defaults):
-            self.overrides.pop(key, None)
-        else:
-            self.overrides[key] = value
-
-    def _set_visible(self, visible):
-        for key, widget in self.widgets.items():
-            with self._blocker(widget):
-                widget.setChecked(visible.get(key, False))
 
     def set_availability(self, availability):
         """Update rendering prerequisites independently of requested visibility."""
         self.availability = {key: bool(availability.get(key, False)) for key in self.widgets}
 
-    def clear_temporary_overrides(self):
-        """Discard Follow selection layer overrides and resolve current defaults again."""
-        self.overrides.clear()
+    def reset_selection_context(self):
         self._resolved = None
+        self.context = None
 
     def effective(self, key):
         return self.availability.get(key, False) and self.widgets[key].isChecked()
 
-    def switch(self, mode, snapshot, identity, detection_token=None, image_token=None):
-        self.mode = mode
-        self.context = object()
-        self.overrides.clear()
-        self._resolved = None
-        if mode == 'Manual':
-            self.scope = VisualizationScope()
-            self._set_visible(self.manual)
-        else:
-            self.sync(snapshot, identity, detection_token, image_token)
-
     def sync(self, snapshot, identity, detection_token=None, image_token=None):
-        if self.mode != 'Follow selection':
-            return
         if identity is None:
             context = ('overview', image_token)
         elif (snapshot is not None and detection_token is not None
@@ -193,14 +151,11 @@ class VisualizationState:
                 self._association_token = association_token
             association = self._association
         defaults = resolve_visualization(snapshot, identity, association=association)
-        if context != self.context:
-            self.context = context
-            self.overrides.clear()
-        self.defaults = defaults.visible
         self.scope = defaults.scope
         self._resolved = resolution_key
-        self._set_visible({
-            key: (self.follow_inspection if key == 'inspection'
-                  else self.overrides.get(key, key in self.defaults))
-            for key in self.widgets
-        })
+        if context != self.context:
+            self.context = context
+            for key, widget in self.widgets.items():
+                if self.automatic[self.groups[key]].isChecked():
+                    with QSignalBlocker(widget):
+                        widget.setChecked(key in defaults.visible)

@@ -172,7 +172,8 @@ def test_source_raster_placement_is_independent_of_selection_in_manual_scope():
     from recognition_lab.capture.frame import Frame
 
     window = MainWindow()
-    window.visualization_mode.setCurrentText('Manual')
+    for checkbox in window.automatic_visualization.values():
+        checkbox.setChecked(False)
     window.set_frame(Frame(np.zeros((100, 200, 3), dtype=np.uint8), None, 'test'))
     result = RecognitionResult([Detection('timer', .9, (20, 25, 50, 45)),
                                 Detection('game_content', .8, (20, 25, 75, 60))])

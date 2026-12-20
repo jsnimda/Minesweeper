@@ -36,23 +36,21 @@ def geometry_update(window, extra=False):
 
 
 @pytest.mark.parametrize('group_index', [0, 2])
-def test_logical_group_survives_geometry_update_with_override_and_new_scope(window, group_index):
+def test_logical_group_survives_geometry_update_with_layer_edit_and_new_scope(window, group_index):
     state = window.session.selection
     group = explorer_items(state.snapshot)[group_index]
     window.result_tree.setCurrentItem(find_item(window.result_tree, group.identity))
     assert state.selected is None
     requested = group_index == 2
     window.layer_widgets['boundaries'].setChecked(requested)
-    assert window.visualization_state.overrides == {'boundaries': requested}
-    manual = dict(window.visualization_state.manual)
+    assert window.layer_widgets['boundaries'].isChecked() == requested
     previous = state.detection_identity
     geometry_update(window, extra=True)
     identity = window.result_tree_controller.current_identity()
     assert state.detection_identity is previous and identity.kind == group.identity.kind
     assert identity.index == group.identity.index and state.selected is None
-    assert window.visualization_state.overrides == {'boundaries': requested}
     assert window.layer_widgets['boundaries'].isChecked() == requested
-    assert window.visualization_state.manual == manual
+    assert window.layer_widgets['boundaries'].isChecked() == requested
     if group_index == 0:
         assert window.visualization_state.scope.grids == {0, 2}
     else:
@@ -65,22 +63,22 @@ def test_overview_and_detection_context_continuity(window):
     window.layer_widgets['boundaries'].setChecked(False)
     geometry_update(window)
     assert window.result_tree_controller.current_identity() is None
-    assert window.visualization_state.overrides == {'boundaries': False}
+    assert window.layer_widgets['boundaries'].isChecked() == False
     assert window.visualization_state.scope.detections is None
     state.replace(fixture(), fallback_to_first_grid=True)
     window.refresh_snapshot()
     assert window.result_tree_controller.current_identity() is None
-    assert window.visualization_state.overrides == {'boundaries': False}
+    assert window.layer_widgets['boundaries'].isChecked() == False
     identity = state.snapshot.detection_id(1)
     window.result_tree.setCurrentItem(find_item(window.result_tree, identity))
-    assert window.visualization_state.overrides == {}
+    assert window.layer_widgets['boundaries'].isChecked()
     window.layer_widgets['boundaries'].setChecked(False)
     geometry_update(window, extra=True)
     assert state.detection_index() == 1
-    assert window.visualization_state.overrides == {'boundaries': False}
+    assert window.layer_widgets['boundaries'].isChecked() == False
     assert window.visualization_state.scope.grids == {0, 2}
     window.set_frame(Frame(np.zeros((100, 300, 3), dtype=np.uint8), None, 'next'))
-    assert window.visualization_state.overrides == {}
+    assert window.layer_widgets['boundaries'].isChecked()
     assert window.visualization_state.scope.detections is None
 
 
@@ -93,7 +91,7 @@ def test_geometry_and_derived_context_survive_unrelated_updates(window):
     state.numeric_results[0] = NumericFailure(detection, 'first', '')
     window.refresh_derived_results()
     assert window.result_tree_controller.current_identity() == grid
-    assert window.visualization_state.overrides == {'detections': True}
+    assert window.layer_widgets['detections'].isChecked() == True
     numeric = next(child.identity for group in explorer_items(state.snapshot, state)
                    for item in group.children for child in item.children if child.identity.kind == 'numeric')
     window.result_tree.setCurrentItem(find_item(window.result_tree, numeric))
@@ -102,11 +100,11 @@ def test_geometry_and_derived_context_survive_unrelated_updates(window):
     state.numeric_results[5] = NumericFailure(other, 'second', '')
     window.refresh_derived_results()
     assert window.result_tree_controller.current_identity() == numeric
-    assert window.visualization_state.overrides == {'boundaries': True}
+    assert window.layer_widgets['boundaries'].isChecked() == True
     state.numeric_results.clear()
     window.refresh_derived_results()
     assert window.result_tree_controller.current_identity() is None
-    assert window.visualization_state.overrides == {}
+    assert window.layer_widgets['boundaries'].isChecked()
 
 
 def test_association_called_only_for_groups_and_reused(window, monkeypatch):
@@ -130,20 +128,16 @@ def test_association_called_only_for_groups_and_reused(window, monkeypatch):
 
 
 def test_grid_action_and_checkbox_sync_without_overwriting_preferences(window):
-    state = window.visualization_state
-    manual = dict(state.manual)
     action = window.actions['grid']; checkbox = window.layer_widgets['boundaries']
     spy = QSignalSpy(action.toggled)
     group = explorer_items(window.session.selection.snapshot)[0]
     window.result_tree.setCurrentItem(find_item(window.result_tree, group.identity))
     assert checkbox.isChecked() and action.isChecked()
-    assert state.manual == manual and spy.count() == 0
+    assert spy.count() == 0
     action.setEnabled(True)
     action.trigger()
     assert not action.isChecked() and not checkbox.isChecked()
-    assert state.overrides == {'boundaries': False} and state.manual == manual
     window.redraw(); window.redraw()
     assert not action.isChecked() and not checkbox.isChecked() and spy.count() == 1
-    window.visualization_mode.setCurrentText('Manual')
-    assert action.isChecked() == checkbox.isChecked() == manual['boundaries']
-    assert state.overrides == {} and state.manual == manual
+    window.automatic_visualization['Geometry'].setChecked(False)
+    assert not action.isChecked() and not checkbox.isChecked()

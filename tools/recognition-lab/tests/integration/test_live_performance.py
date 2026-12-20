@@ -322,7 +322,7 @@ def test_recognition_group_and_cell_performance_keep_viewer_context(app, window,
     window.canvas.set_transform(ViewportTransform(2, 13, 17))
     visual = window.visualization_state
     timeline = window.diagnostics_panel.timeline
-    before = (window.canvas.transform, visual.scope, visual.context, visual.manual.copy(), visual.overrides.copy(),
+    before = (window.canvas.transform, visual.scope, visual.context, window.layers(),
               panel.selected_key, timeline.selected_identity, window.diagnostics_panel.performance.toPlainText())
     window.select_inspector_page('performance')
     assert tabs.currentWidget() is panel.inspector
@@ -339,7 +339,7 @@ def test_recognition_group_and_cell_performance_keep_viewer_context(app, window,
     assert operations.currentText() == 'Grid 2 (detection 2)'
     assert window.explorer_tabs.currentWidget() is window.recognition_explorer
     assert state.selected is None and window.result_tree.currentItem() is window.result_tree.topLevelItem(0)
-    assert before == (window.canvas.transform, visual.scope, visual.context, visual.manual, visual.overrides,
+    assert before == (window.canvas.transform, visual.scope, visual.context, window.layers(),
                       panel.selected_key, timeline.selected_identity, window.diagnostics_panel.performance.toPlainText())
 
     # The out-of-region timer has only the screenshot-wide detector measurement.
@@ -375,13 +375,13 @@ def test_viewer_routes_spatial_selection_through_the_active_explorer(app, window
     window.resize(1250, 840)
     window.show()
     app.processEvents()
-    window.visualization_mode.setCurrentText('Manual')
+    for checkbox in window.automatic_visualization.values():
+        checkbox.setChecked(False)
     window.layer_widgets['boundaries'].setChecked(True)
     window.layer_widgets['detection_labels'].setChecked(False)
     transform = ViewportTransform(12, 20, 25)
     window.canvas.set_transform(transform)
-    visual = window.visualization_state
-    manual = visual.manual.copy()
+    layers = window.layers()
 
     def assert_producer(owner):
         reference = window.live_performance.operation_for(owner)
@@ -393,7 +393,7 @@ def test_viewer_routes_spatial_selection_through_the_active_explorer(app, window
         assert window.explorer_tabs.currentWidget() is panel.explorer
         assert window.inspection_tabs.currentWidget() is window.layers_panel
         assert window.canvas.transform == transform
-        assert visual.manual == manual and not visual.overrides
+        assert window.layers() == layers
 
     window.inspection_tabs.setCurrentWidget(window.layers_panel)
     click_viewer(window, 5, 15)
@@ -414,6 +414,7 @@ def test_viewer_routes_spatial_selection_through_the_active_explorer(app, window
     assert_producer(state.detection_identity)
     assert panel.tree.currentItem().parent().isExpanded()
 
+    click_viewer(window, 30, 18)
     click_annotation(window, state.snapshot.geometry_id(0))
     assert state.selected == state.snapshot.geometry_id(0)
     assert_producer(state.geometry_identity)
@@ -666,7 +667,8 @@ def test_numeric_replacement_preserves_other_producers_and_run_all_history(app, 
     window.resize(1250, 840)
     window.show()
     app.processEvents()
-    window.visualization_mode.setCurrentText('Manual')
+    for checkbox in window.automatic_visualization.values():
+        checkbox.setChecked(False)
     window.layer_widgets['numeric'].setChecked(True)
     window.layer_widgets['detection_labels'].setChecked(False)
     window.canvas.set_transform(ViewportTransform(12, 20, 25))

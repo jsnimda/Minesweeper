@@ -23,7 +23,8 @@ from tests.support.operations import deliver
 @pytest.fixture
 def window(app, isolate_window_project_root):
     window = MainWindow()
-    window.visualization_mode.setCurrentText('Manual')
+    for checkbox in window.automatic_visualization.values():
+        checkbox.setChecked(False)
     try:
         window.model_controls.device.setCurrentText('cpu')
         window.set_frame(Frame(np.array(Image.new('RGB', (32, 20))), None, 'test'))
@@ -78,8 +79,8 @@ def result_tree_expansion(tree):
 
 
 @pytest.mark.parametrize('previous_selection', [False, True])
-@pytest.mark.parametrize('mode', ['Follow selection', 'Manual'])
-def test_successful_run_all_returns_multiple_games_to_overview(window, previous_selection, mode):
+@pytest.mark.parametrize('automatic', [True, False])
+def test_successful_run_all_returns_multiple_games_to_overview(window, previous_selection, automatic):
     first, second = board(), board(offset=12)
     base = grids_result(first, second)
     detections = [*base.detections,
@@ -105,16 +106,10 @@ def test_successful_run_all_returns_multiple_games_to_overview(window, previous_
         window.result_tree_controller.sync_selection()
 
     window.content_mode.setCurrentText('Source image')
-    window.visualization_mode.setCurrentText(mode)
-    if mode == 'Follow selection':
-        override_key = 'boundaries'
-        window.layer_widgets[override_key].setChecked(not window.layer_widgets[override_key].isChecked())
-        assert window.visualization_state.overrides == {override_key: window.layer_widgets[override_key].isChecked()}
-    else:
-        window.layer_widgets['boundaries'].setChecked(False)
-        window.cell_visible.setChecked(False)
-    window.visualization_state.follow_inspection = False
-    window.app_settings.setValue('layers/follow/inspection', False)
+    for checkbox in window.automatic_visualization.values():
+        checkbox.setChecked(automatic)
+    window.layer_widgets['boundaries'].setChecked(False)
+    window.cell_visible.setChecked(False)
 
     expanded_before = result_tree_expansion(tree)
     transform_before = window.canvas.transform
@@ -125,15 +120,13 @@ def test_successful_run_all_returns_multiple_games_to_overview(window, previous_
     assert window.visualization_state.scope.detections is None
     assert window.visualization_state.scope.grids is None
     assert tree.currentItem() is None
-    if mode == 'Follow selection':
-        assert window.visualization_state.overrides == {}
+    if automatic:
         assert window.layer_widgets['detections'].isChecked()
         assert window.layer_widgets['numeric'].isChecked()
-        assert not window.layer_widgets['inspection'].isChecked()
+        assert window.layer_widgets['inspection'].isChecked()
     else:
         assert window.layers()['boundaries'] is False
         assert window.cell_visible.isChecked() is False
-    assert window.visualization_state.follow_inspection is False
     published_cells = {identity.index: value for identity, value in state.cell_results()}
     assert len(published_cells) == 2
     assert all(published_cells[index] is value for index, value in enumerate(cell_results.values()))
@@ -242,6 +235,7 @@ def test_two_grid_interaction_and_worker_delivery(app, window):
     assert 'No cell recognition' in inspector.summary.text()
     assert '2 recognized grids' in window.model_controls.cell_status.text()
 
+    tree.setCurrentItem(None)
     window.content_mode.setCurrentText('Source image')
     window.canvas.set_transform(ViewportTransform())
     window.vector_opacity.setValue(0)
@@ -262,6 +256,7 @@ def test_two_grid_interaction_and_worker_delivery(app, window):
     assert window.inspector_pages.currentWidget() is inspector and 'invalid extraction' in inspector.summary.text()
     assert window.actions['cells'].isEnabled()
     window.cell_visible.setChecked(False)
+    tree.setCurrentItem(None)
     click(window, 3, 5)
     assert tree.currentItem().data(0, Qt.ItemDataRole.UserRole) == state.selected
     assert state.selected_cell == (1, 0)
@@ -294,7 +289,7 @@ def test_two_grid_interaction_and_worker_delivery(app, window):
     assert 'Recognition cell' not in inspect(window, 3, 5)
 
 
-def test_follow_cell_inspection_defaults_and_same_grid_override_scope(window):
+def test_automatic_cell_defaults_and_same_grid_visibility_edits(window):
     first, second = board(), board(offset=12)
     result = grids_result(first, second)
     window.recognition_controller.accept_result(result)
@@ -303,7 +298,8 @@ def test_follow_cell_inspection_defaults_and_same_grid_override_scope(window):
         publish(state, recognition(window.session.frame.image, result, grid, prediction))
     window.refresh_derived_results()
     window.content_mode.setCurrentText('Source image')
-    window.visualization_mode.setCurrentText('Follow selection')
+    for checkbox in window.automatic_visualization.values():
+        checkbox.setChecked(True)
     a = tree.topLevelItem(0).child(0).child(1)
 
     tree.setCurrentItem(a)
@@ -332,14 +328,12 @@ def test_follow_cell_inspection_defaults_and_same_grid_override_scope(window):
     assert window.cell_visible.isChecked()
     assert window.cell_overlay.currentText() == 'Confidence' and window.cell_opacity.value() == 73
 
-    window.visualization_mode.setCurrentText('Manual')
-    assert window.visualization_state.scope.grids is None
-    assert window.layer_widgets['boundaries'].isChecked()
-    window.layer_widgets['boundaries'].setChecked(False)
-    window.visualization_mode.setCurrentText('Follow selection')
+    automatic = window.automatic_visualization['Geometry']
+    automatic.setChecked(False)
     assert window.visualization_state.scope.grids == {1}
     assert window.layer_widgets['boundaries'].isChecked()
-    window.visualization_mode.setCurrentText('Manual')
+    window.layer_widgets['boundaries'].setChecked(False)
+    automatic.setChecked(True)
     assert not window.layer_widgets['boundaries'].isChecked()
 
 
@@ -352,7 +346,8 @@ def test_manual_cell_clicks_preserve_layer_preferences(window):
         publish(state, recognition(window.session.frame.image, result, grid, prediction))
     window.refresh_derived_results()
     window.content_mode.setCurrentText('Source image')
-    window.visualization_mode.setCurrentText('Manual')
+    for checkbox in window.automatic_visualization.values():
+        checkbox.setChecked(False)
     window.layer_widgets['boundaries'].setChecked(False)
     window.cell_visible.setChecked(False)
     manual_layers = window.layers()
@@ -511,7 +506,6 @@ def test_source_overlay_paints_fills_outlines_geometry_labels_then_selection(win
     state.select_refresh_cell(0, 0)
     solver_result = SimpleNamespace(request=SimpleNamespace(recognition=value, identity=state.geometry_id()), analysis=analysis)
     monkeypatch.setattr(type(window.solver_controller), 'current_result', property(lambda _: solver_result))
-    window.visualization_mode.setCurrentText('Follow selection')
     for key in ('cell', 'solver', 'inspection', 'detections', 'detection_labels', 'numeric',
                 'boundaries', 'tiles'):
         window.visualization_state.widgets[key].setChecked(True)
@@ -591,10 +585,13 @@ def test_source_overlay_paints_fills_outlines_geometry_labels_then_selection(win
     assert inspection in calls
     assert ordered[-1] in calls
 
-    window.visualization_mode.setCurrentText('Manual')
+    for checkbox in window.automatic_visualization.values():
+        checkbox.setChecked(False)
     window.layer_widgets['numeric'].setChecked(True)
     calls = paint()
-    assert calls.index(('text', '123', None)) < calls.index(ordered[-1])
+    assert ('text', '123', None) not in calls
+    window.result_tree.setCurrentItem(None)
+    assert ('text', '123', None) in paint()
 
 
 def annotation_point(window, identity, cell=None):
@@ -613,6 +610,7 @@ def test_annotation_positions_and_hits_use_fixed_adaptive_placement(app, window)
         Detection('grid', .8, (20, 60, 50, 80)),
     ])
     window.recognition_controller.accept_result(result)
+    window.result_tree.setCurrentItem(None)
     window.layer_widgets['detections'].setChecked(True)
     window.show()
     app.processEvents()
@@ -644,6 +642,7 @@ def test_zoom_rebuilds_hits_for_annotations_hidden_by_overlap_opacity(app, windo
         Detection('timer', .8, (120, 140, 180, 160)),
     ])
     window.recognition_controller.accept_result(result)
+    window.result_tree.setCurrentItem(None)
     window.layer_widgets['detection_labels'].setChecked(True)
     window.show()
     app.processEvents()
@@ -682,6 +681,7 @@ def test_source_labels_select_displaced_detections_and_numeric_results(window):
     result = grids_result(prediction)
     result.detections.append(Detection('reset_button', .9, (3.5, 6, 5, 7)))
     window.recognition_controller.accept_result(result)
+    window.result_tree.setCurrentItem(None)
     state = window.session.selection
     publish(state, recognition(window.session.frame.image, result, result.grids[0], prediction))
     crop = Image.new('RGB', (8, 4))
@@ -700,7 +700,7 @@ def test_source_labels_select_displaced_detections_and_numeric_results(window):
     reset = state.snapshot.detection_id(2)
     x, y = annotation_point(window, reset)
     x = 4.25  # Left side of the displaced label, over a recognized cell.
-    assert 7 < y < 15
+    assert prediction.y_edges[1] < y < prediction.y_edges[-1]
     click(window, x, y)
     assert state.selected == reset and state.selected_cell is None
     assert window.result_tree_controller.current_identity() == reset
@@ -712,6 +712,7 @@ def test_source_labels_select_displaced_detections_and_numeric_results(window):
     window.canvas.grab()
     click(window, x, y)
     assert state.selected.kind == 'cell' and state.selected_cell[0] == 1
+    window.result_tree.setCurrentItem(None)
     click(window, 1, 13)
     timer = state.snapshot.detection_id(1)
     assert state.selected == timer
@@ -724,6 +725,8 @@ def test_source_labels_select_displaced_detections_and_numeric_results(window):
     assert window.result_tree_controller.current_identity() == numeric
     assert state.resolve() is state.numeric_results[1]
 
+    window.result_tree.setCurrentItem(None)
+    window.layer_widgets['boundaries'].setChecked(True)
     geometry = state.snapshot.geometry_id(0)
     x, y = annotation_point(window, geometry)
     click(window, x, y)
@@ -833,7 +836,6 @@ def test_observation_label_tracks_view_scope_and_snapshot(app, window):
     assert state.selected == observation
     assert window.result_tree_controller.current_identity() == observation
 
-    window.visualization_mode.setCurrentText('Follow selection')
     window.canvas.grab()
     assert initial not in [item.identity for item in window.canvas._painted_annotations]
     before = annotation_point(window, observation)
@@ -874,6 +876,7 @@ def test_cell_and_solver_annotations_follow_paint_order_on_overlapping_grids(win
         probabilities=(((1, 1), .5),), nodes=0, search_calls=0,
     )
     request = SimpleNamespace(identity=owner, recognition=state.cell_result)
+    window.result_tree.setCurrentItem(None)
     solver = SimpleNamespace(request=request, analysis=analysis, duration_ms=1.)
     monkeypatch.setattr(type(window.solver_controller), 'current_result', property(lambda _: solver))
     window.cell_visible.setChecked(True)
@@ -897,6 +900,7 @@ def test_cell_and_solver_annotations_follow_paint_order_on_overlapping_grids(win
     assert window.inspector_pages.currentWidget() is window.inspector_controller.cell_inspector
 
     window.solver_probability_labels.setChecked(False)
+    window.result_tree.setCurrentItem(None)
     x, y = annotation_point(window, second_cell, slot)
     assert window.canvas.annotation_at(state.snapshot, window.canvas.transform.to_viewport(x, y)).identity == second_cell
     click(window, x, y)

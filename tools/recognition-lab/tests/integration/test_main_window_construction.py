@@ -118,14 +118,14 @@ def test_inspector_tabs_reuse_pages_and_support_manual_and_programmatic_navigati
     bar = tabs.tabBar()
     transform = window.canvas.transform
     layers = window.layers()
-    scope = window.visualization_mode.currentText()
+    scope = window.visualization_state.scope
     for _, page in pages:
         index = tabs.indexOf(page)
         QTest.mouseClick(bar, Qt.MouseButton.LeftButton, pos=bar.tabRect(index).center())
         window.refresh_selection()
         assert tabs.currentWidget() is page and page.isVisible()
         assert (state.selected, state.selected_cell, state.refresh_cells) == selected
-        assert (window.canvas.transform, window.layers(), window.visualization_mode.currentText()) == (
+        assert (window.canvas.transform, window.layers(), window.visualization_state.scope) == (
             transform, layers, scope)
 
     # Programmatic navigation still targets the same widget after tab reordering.

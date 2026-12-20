@@ -288,7 +288,6 @@ class MainWindow(QMainWindow):
         self.result_tree_controller = ResultTreeController(
             self.result_tree, self.session.selection, self.refresh_selection, self.navigate_result,
             preserve_overview=lambda: (hasattr(self, 'visualization_state')
-                and self.visualization_state.mode == 'Follow selection'
                 and self.visualization_state.context == ('overview', self.session.generation)))
         self.results_empty = QLabel('No recognition results available.'); self.results_empty.setWordWrap(True)
         explorer_layout.addWidget(images_heading)
@@ -465,8 +464,15 @@ class MainWindow(QMainWindow):
         layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.layer_groups = {}
         forms = {}
-        for title in ('Image', 'Detection', 'Geometry', 'Cell recognition', 'Solver',
-                      'Recognition diagnostics', 'Annotation appearance', 'Vector appearance', 'Desktop overlay'):
+        recognition_groups = {
+            'Detection': 'detection',
+            'Geometry': 'geometry',
+            'Cell recognition': 'cell',
+            'Solver': 'solver',
+            'Recognition diagnostics': 'diagnostics',
+        }
+        for title in ('Image', 'Automatic visualization', *recognition_groups,
+                      'Annotation appearance', 'Vector appearance', 'Desktop overlay'):
             group = QGroupBox(title)
             form = QFormLayout(group)
             form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
@@ -483,6 +489,16 @@ class MainWindow(QMainWindow):
         self.toolbar_pixel_grid.toggled.connect(self.pixel_grid.setChecked)
         self.pixel_grid.toggled.connect(self.toolbar_pixel_grid.setChecked)
 
+        self.automatic_visualization = {}
+        for title, key in recognition_groups.items():
+            setting = 'layers/automatic/' + key
+            check = QCheckBox(title)
+            check.setChecked(self.app_settings.value(setting, True, type=bool))
+            check.toggled.connect(lambda value, setting=setting: self.app_settings.setValue(setting, value))
+            forms['Automatic visualization'].addRow(check)
+            self.automatic_visualization[title] = check
+
+        groups = {'cell': 'Cell recognition', 'solver': 'Solver'}
         self.layer_widgets = {}
         for key, label, group in [
             ('detections', 'Bounding boxes', 'Detection'),
@@ -498,6 +514,7 @@ class MainWindow(QMainWindow):
             check = QCheckBox(label); check.setChecked(key not in ('tiles', 'inspection'))
             check.toggled.connect(self.redraw)
             self.layer_widgets[key] = check
+            groups[key] = group
             forms[group].addRow(check)
         self.actions['grid'].triggered[bool].connect(self.layer_widgets['boundaries'].setChecked)
         self.actions['grid'].setChecked(self.layer_widgets['boundaries'].isChecked())
@@ -524,6 +541,7 @@ class MainWindow(QMainWindow):
         cell_form.addRow('Legend', self.cell_legend)
         self.cell_overlay.currentTextChanged.connect(lambda value: self.app_settings.setValue('layers/cell_mode', value))
         self.cell_opacity.valueChanged.connect(lambda value: self.app_settings.setValue('layers/cell_opacity', value))
+        self.cell_visible.toggled.connect(lambda value: self.app_settings.setValue('layers/cell_visible', value))
         self.cell_visible.toggled.connect(self.redraw)
         self.cell_overlay.currentIndexChanged.connect(self.redraw)
         self.cell_opacity.valueChanged.connect(self.redraw)
@@ -588,24 +606,12 @@ class MainWindow(QMainWindow):
         overlay_form.addRow('Overlay opacity', self.opacity)
         scroll = self.scroll_panel(panel)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        widgets = {**self.layer_widgets, 'cell': self.cell_visible, 'solver': self.solver_overlay}
+        self.visualization_state = VisualizationState(widgets, self.automatic_visualization, groups)
         outer = QWidget()
         outer_layout = QVBoxLayout(outer)
         outer_layout.setContentsMargins(4, 4, 4, 4)
-        mode_row = QFormLayout()
-        mode_row.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        self.visualization_mode = WheelSafeComboBox()
-        self.visualization_mode.addItems(['Follow selection', 'Manual'])
-        saved_mode = self.app_settings.value('layers/visualization_mode', 'Follow selection', type=str)
-        self.visualization_mode.setCurrentText(saved_mode if saved_mode in ('Follow selection', 'Manual') else 'Follow selection')
-        mode_row.addRow('Visualization mode', self.visualization_mode)
-        outer_layout.addLayout(mode_row)
-        outer_layout.addWidget(scroll, 1)
-        widgets = {**self.layer_widgets, 'cell': self.cell_visible, 'solver': self.solver_overlay}
-        self.visualization_state = VisualizationState(self.app_settings, widgets)
-        self.visualization_state.switch(self.visualization_mode.currentText(), self.session.selection.snapshot,
-                                        self.result_tree_controller.current_identity(), self.session.selection.detection_identity,
-                                        self.session.generation)
-        self.visualization_mode.currentTextChanged.connect(self.visualization_mode_changed)
+        outer_layout.addWidget(scroll)
         return outer
 
     def _build_configuration_dialog(self):
@@ -1095,13 +1101,6 @@ class MainWindow(QMainWindow):
         labels = current_numeric_labels(self.session.selection, frame.image, self.pipeline)
         return OverlayState(frame.mapping, self.session.result, layers, labels, frame.size, self.opacity.value())
 
-    def visualization_mode_changed(self, mode):
-        self.app_settings.setValue('layers/visualization_mode', mode)
-        self.visualization_state.switch(mode, self.session.selection.snapshot,
-                                        self.result_tree_controller.current_identity(), self.session.selection.detection_identity,
-                                        self.session.generation)
-        self.redraw()
-
     def stroke_mode_changed(self, *args):
         screen = self.stroke_mode.currentData() == 'screen'
         self.stroke_width.setSuffix(' physical px' if screen else ' source px')
@@ -1170,7 +1169,6 @@ class MainWindow(QMainWindow):
             image = self.session.frame.image if self.session.frame is not None else None
             image_size = self.session.frame.size if image is not None else None
             boundary_overlay = self.diagnostics_panel.boundary_overlay(selection.snapshot, selection.selected)
-            recognition_scope = scope if self.visualization_state.mode == 'Follow selection' else None
             recognition_layers = layers | {'inspection': False}
             snapshot = selection.snapshot
             annotation_opacity = self.annotation_opacity.value() / 100
@@ -1186,10 +1184,10 @@ class MainWindow(QMainWindow):
                                    annotations=False)
                 draw_solver_overlay(canvas, self.solver_controller, solver_enabled, 'Source image',
                                     magnification=magnification, dpr=dpr, guess_outline=False)
-                draw_inspection_outlines(canvas, result, layers, style, magnification, dpr, recognition_scope)
+                draw_inspection_outlines(canvas, result, layers, style, magnification, dpr, scope)
                 draw_solver_guess(canvas, self.solver_controller, solver_enabled, 'Source image', magnification, dpr)
                 draw(canvas, result, recognition_layers, style, magnification, dpr, numeric_labels, image_size,
-                     recognition_scope, boundary_overlay=boundary_overlay, snapshot=snapshot,
+                     scope, boundary_overlay=boundary_overlay, snapshot=snapshot,
                      annotation_hits=annotation_hits, annotation_opacity=annotation_opacity,
                      overlap_opacity=overlap_opacity)
                 if cell_effective:
@@ -1270,7 +1268,7 @@ class MainWindow(QMainWindow):
 
     def clear_run_all_result_selection(self):
         self.result_tree_controller.sync_selection()
-        self.visualization_state.clear_temporary_overrides()
+        self.visualization_state.reset_selection_context()
 
     def choose_path(self, field):
         resolved = checkpoint_path(field.text(), PROJECT_ROOT)

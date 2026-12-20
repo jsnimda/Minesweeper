@@ -179,92 +179,68 @@ def test_observation_renderer_excludes_other_tiles():
     assert canvas_bounds(boundary.observations[2].prepared) not in canvas.rectangles
 
 
-def test_mode_preferences_context_and_refresh(app):
+def test_mixed_automatic_groups_preserve_scope_and_checkbox_values(app):
     window = MainWindow()
     try:
-        assert window.visualization_mode.currentText() == 'Follow selection'
+        automatic = window.automatic_visualization
+        assert all(check.isChecked() for check in automatic.values())
         window.set_frame(Frame(np.zeros((100, 300, 3), dtype=np.uint8), None, 'test'))
         window.recognition_controller.accept_result(fixture())
-        tree = window.result_tree; snapshot = window.session.selection.snapshot
-        groups = explorer_items(snapshot)
-        first, second = (find_item(tree, groups[i].identity) for i in range(2))
-        tree.setCurrentItem(first)
-        assert window.visualization_state.scope.detections == {1, 3, 5}
-        assert window.layers()['detections'] and window.layers()['numeric'] and window.layers()['boundaries']
-        assert window.layers()['inspection']
+        state, tree = window.session.selection, window.result_tree
+        tree.setCurrentItem(find_item(tree, state.snapshot.geometry_id(0)))
+        assert window.layers()['boundaries'] and not window.layers()['detections']
+        automatic['Geometry'].setChecked(False)
+        assert window.layers()['boundaries']
         window.actions['grid'].trigger()
-        assert window.visualization_state.overrides == {'boundaries': False}
-        assert not window.visualization_state.effective('boundaries')
+        assert not window.layers()['boundaries'] and not automatic['Geometry'].isChecked()
+        window.layer_widgets['detections'].setChecked(True)
+        assert automatic['Detection'].isChecked()
+        window.pixel_grid.setChecked(True)
         window.stroke_width.setValue(2)
-        first.setExpanded(False); first.setExpanded(True)
-        window.redraw(); window.result_tree_controller.rebuild(); window.redraw()
-        assert not window.layers()['boundaries'] and window.visualization_state.scope.detections == {1, 3, 5}
-        second = find_item(tree, groups[1].identity); tree.setCurrentItem(second)
-        assert window.layers()['boundaries'] and window.visualization_state.scope.detections == {0, 2, 4}
-        assert window.actions['grid'].isChecked()
-        window.visualization_mode.setCurrentText('Manual')
-        assert not window.layers()['inspection']
-        assert window.layers()['detection_labels']
-        window.layer_widgets['detection_labels'].setChecked(False)
-        assert window.layers()['detections']
-        window.layer_widgets['inspection'].setChecked(True)
-        assert window.visualization_state.scope.detections is None
-        window.layer_widgets['boundaries'].click()
-        first = find_item(tree, groups[0].identity); tree.setCurrentItem(first)
-        assert not window.layers()['boundaries'] and window.visualization_state.scope.detections is None
-        window.visualization_mode.setCurrentText('Follow selection')
-        assert window.visualization_state.scope.detections == {1, 3, 5}
-        window.layer_widgets['boundaries'].setChecked(False)
-        window.layer_widgets['inspection'].setChecked(False)
-        window.visualization_mode.setCurrentText('Manual')
-        assert not window.layers()['boundaries']
+        tree.setCurrentItem(find_item(tree, state.snapshot.geometry_id(1)))
+        assert not window.layers()['detections'] and not window.layers()['boundaries']
+        assert window.visualization_state.scope.grids == {1}
+        assert window.pixel_grid.isChecked() and window.toolbar_pixel_grid.isChecked()
         assert window.stroke_width.value() == 2
         window.app_settings.sync()
     finally:
         window.close(); app.processEvents()
     restored = MainWindow()
     try:
-        assert restored.visualization_mode.currentText() == 'Manual'
-        assert not restored.layer_widgets['boundaries'].isChecked()
-        assert restored.layer_widgets['inspection'].isChecked()
-        assert restored.layer_widgets['detections'].isChecked()
-        assert not restored.layer_widgets['detection_labels'].isChecked()
+        assert not restored.automatic_visualization['Geometry'].isChecked()
+        assert restored.automatic_visualization['Detection'].isChecked()
     finally:
         restored.close(); app.processEvents()
 
 
-def test_follow_inspection_preference_is_independent_and_persistent(app):
+@pytest.mark.parametrize('disabled', [
+    'Detection', 'Geometry', 'Cell recognition', 'Solver', 'Recognition diagnostics',
+])
+def test_each_automatic_group_can_preserve_its_own_visibility(app, disabled):
     window = MainWindow()
     try:
-        assert window.layer_widgets['inspection'].isChecked()
-        window.set_frame(Frame(np.zeros((100, 300, 3), dtype=np.uint8), None, 'first'))
+        window.set_frame(Frame(np.zeros((100, 300, 3), dtype=np.uint8), None, 'test'))
         window.recognition_controller.accept_result(fixture())
         tree = window.result_tree
-        groups = explorer_items(window.session.selection.snapshot)
-        tree.setCurrentItem(find_item(tree, groups[0].identity))
-        window.layer_widgets['inspection'].setChecked(False)
-        tree.setCurrentItem(find_item(tree, groups[1].identity))
-        assert not window.layer_widgets['inspection'].isChecked()
         tree.setCurrentItem(None)
-        assert not window.layer_widgets['inspection'].isChecked()
-        window.set_frame(Frame(np.zeros((100, 300, 3), dtype=np.uint8), None, 'second'))
-        assert not window.layer_widgets['inspection'].isChecked()
-        window.visualization_mode.setCurrentText('Manual')
-        assert not window.layer_widgets['inspection'].isChecked()
-        window.layer_widgets['inspection'].setChecked(True)
-        window.visualization_mode.setCurrentText('Follow selection')
-        assert not window.layer_widgets['inspection'].isChecked()
-        window.app_settings.sync()
+        groups = {
+            'Detection': ('detections', 'detection_labels', 'numeric', 'inspection'),
+            'Geometry': ('boundaries',),
+            'Cell recognition': ('cell',),
+            'Solver': ('solver',),
+            'Recognition diagnostics': ('crops', 'tiles', 'initial_tiles', 'retry_tiles'),
+        }
+        widgets = window.visualization_state.widgets
+        expected = {'boundaries', 'inspection'}
+        for key, checkbox in widgets.items():
+            checkbox.setChecked(key not in expected)
+        window.automatic_visualization[disabled].setChecked(False)
+        snapshot = window.session.selection.snapshot
+        tree.setCurrentItem(find_item(tree, snapshot.geometry_id(0)))
+        assert {key for key, check in widgets.items() if check.isChecked()} == (
+            expected.symmetric_difference(groups[disabled]))
     finally:
         window.close(); app.processEvents()
-
-    restored = MainWindow()
-    try:
-        assert restored.layer_widgets['inspection'].isChecked() is False
-        assert restored.visualization_state.manual['inspection'] is True
-        assert restored.visualization_state.follow_inspection is False
-    finally:
-        restored.close(); app.processEvents()
 
 
 def test_snapshot_lifecycle_and_scoped_temporary_adjustments(app):
@@ -485,17 +461,11 @@ def test_layer_availability_preserves_requests_and_restores_for_manual_scope(app
         assert window.layer_widgets['inspection'].isEnabled()
         assert window.visualization_state.effective('detections') is False
         assert window.visualization_state.effective('inspection')
-        assert window.visualization_state.overrides['detections'] is False
         assert window.layer_widgets['detection_labels'].isEnabled()
         assert window.visualization_state.effective('detection_labels')
 
-        # Manual is global and retains the user's state across the mode switch.
-        window.visualization_mode.setCurrentText('Manual')
-        assert window.visualization_state.scope.detections is None
-        assert numeric.isEnabled() and window.layer_widgets['detections'].isChecked()
-        window.layer_widgets['detections'].setChecked(False)
-        assert window.visualization_state.manual['detections'] is False
-        assert window.app_settings.value('layers/manual/detections', True, type=bool) is False
-        window.app_settings.sync()
+        window.automatic_visualization['Detection'].setChecked(False)
+        assert window.visualization_state.scope is scope
+        assert numeric.isEnabled() and not window.layer_widgets['detections'].isChecked()
     finally:
         window.close(); app.processEvents()
