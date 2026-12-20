@@ -542,7 +542,7 @@ def test_source_overlay_paints_fills_outlines_geometry_labels_then_selection(win
         return canvas.calls
 
     calls = paint()
-    inspection = ('stroke', 0x808a5abd, result.detections[1].box)
+    inspection = ('stroke', DETECTION_COLORS['timer'], result.detections[1].box)
     detection = ('stroke', DETECTION_COLORS['grid'], result.detections[0].box)
     assert calls.count(detection) == 1
     ordered = (
@@ -580,8 +580,9 @@ def test_source_overlay_paints_fills_outlines_geometry_labels_then_selection(win
     window.layer_widgets['detection_labels'].setChecked(False)
     window.layer_widgets['boundaries'].setChecked(False)
     calls = paint()
-    for call in (*ordered[:2], ordered[3], *ordered[7:11]):
+    for call in (*ordered[:2], ordered[3], *ordered[8:11]):
         assert call not in calls
+    assert calls.count(ordered[7]) == 1  # Passive cell edge replaces Grid boundaries.
     assert inspection in calls
     assert ordered[-1] in calls
 
@@ -947,8 +948,8 @@ def test_inspection_outlines_follow_clickable_targets_in_both_viewer_spaces(wind
     canvas = paint()
     assert canvas.rectangles == [d.box for d in result.detections]
     assert [segment for segment, _, _ in canvas.lines] == first_lines
-    assert canvas.rectangle_paints == [(0x801683c7, .25), (0x801683c7, .25), (0x808a5abd, .25)]
-    assert all(color == 0x80167d86 and width == .25 for _, color, width in canvas.lines)
+    assert canvas.rectangle_paints == [(0xff1683c7, .25), (0xff1683c7, .25), (0xff8a5abd, .25)]
+    assert all(color == 0xff34d17b and width == .25 for _, color, width in canvas.lines)
 
     publish(state, recognition(image, result, result.grids[1], second))
     state.select(state.snapshot.geometry_id(0))
@@ -956,7 +957,7 @@ def test_inspection_outlines_follow_clickable_targets_in_both_viewer_spaces(wind
     window.content_mode.setCurrentText('Source image')
     assert window.visualization_state.scope.grids == {0}
     second_lines = [(x1 + 12, y1, x2 + 12, y2) for x1, y1, x2, y2 in first_lines]
-    expected_lines = [(segment, 0x80167d86, .25) for segment in first_lines + second_lines]
+    expected_lines = [(segment, 0xff34d17b, .25) for segment in first_lines + second_lines]
     assert paint().lines == expected_lines
     window.layer_widgets['boundaries'].setChecked(True)
     assert [segment for segment, _, _ in paint().lines].count(first_lines[1]) == 2  # transparent Grid stroke
@@ -989,8 +990,8 @@ def test_inspection_outlines_follow_clickable_targets_in_both_viewer_spaces(wind
     window.inspection_outlines.setChecked(True)
     canvas = paint()
     assert len(canvas.lines) == 7
-    assert ((32, 0, 32, 64), 0x80167d86, .25) in canvas.lines
-    assert ((0, 32, 96, 32), 0x80167d86, .25) in canvas.lines
+    assert ((32, 0, 32, 64), 0xff34d17b, .25) in canvas.lines
+    assert ((0, 32, 96, 32), 0xff34d17b, .25) in canvas.lines
     window.inspection_outlines.setChecked(False)
     assert not paint().lines
     click(window, 32, 32)

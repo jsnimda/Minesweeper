@@ -15,8 +15,6 @@ from ..inspection.observation_view import canvas_bounds, INITIAL_COLOR, RETRY_CO
 DETECTION_COLORS = {'game_region': 0xffe75c32, 'game_content': 0xff21a878, 'grid': 0xff1683c7, 'mine counter': 0xffb84669, 'timer': 0xff8a5abd, 'reset button': 0xffad6200}
 
 COLORS = {'accepted': 0xff34d17b, 'rejected': 0xffff5c66}
-INSPECTION_ALPHA = 128
-INSPECTION_CELL_COLOR = 0xff167d86
 
 
 @dataclass(frozen=True)
@@ -151,12 +149,10 @@ def draw_inspection_outlines(canvas, result, targets, mode, layers, style, magni
             if box is None or box in boxes:
                 continue
             boxes.add(box)
-            paint.setColor(DETECTION_COLORS.get(detection.name.lower(), INSPECTION_CELL_COLOR))
-            paint.setAlpha(INSPECTION_ALPHA)
+            paint.setColor(DETECTION_COLORS.get(detection.name.lower(), 0xff167d86))
             canvas.drawRect(skia.Rect.MakeLTRB(*box), paint)
 
-    paint.setColor(INSPECTION_CELL_COLOR)
-    paint.setAlpha(INSPECTION_ALPHA)
+    paint.setColor(COLORS['accepted'])
     for _, recognition in targets:
         board = recognition.board
         if mode == 'Source image':

@@ -405,7 +405,7 @@ def test_detection_vectors_and_annotations_render_independently(boxes, labels, n
     if boxes:
         assert stroke_alpha == 255
     elif inspection:
-        assert stroke_alpha == 64  # Half pixel coverage at fixed alpha 128.
+        assert stroke_alpha == 128  # Half pixel coverage of an opaque stroke.
     else:
         assert stroke_alpha == 0
 
