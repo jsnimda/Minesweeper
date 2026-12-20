@@ -3,9 +3,11 @@ from itertools import combinations
 from recognition_lab.viewer.annotation_placement import Annotation, overlapping_annotations, place_annotations
 
 
-def annotation(name, origin, bounds=(0, 0, 8, 4), *, anchor_y=None):
+def annotation(name, origin, bounds=(0, 0, 8, 4), *, anchor_y=None, reference_span=None):
+    if reference_span is None:
+        reference_span = (origin[0] + bounds[0], origin[0] + bounds[2])
     return Annotation(name, 0, 0, bounds, (8, 4), origin,
-                      origin[1] if anchor_y is None else anchor_y)
+                      origin[1] if anchor_y is None else anchor_y, reference_span)
 
 
 def assert_placements(annotations, expected):
@@ -88,3 +90,12 @@ def test_overlap_marks_both_participants_and_excludes_edges_and_empty_bounds():
               (4, 0, 6, 3), (0, 4, 3, 6), (2, 1, 2, 3), (10, 10, 11, 11)]
     assert overlapping_annotations(bounds) == {0, 1, 2}
     assert overlapping_annotations(bounds[::-1]) == {4, 5, 6}
+
+
+
+def test_current_intersection_with_disjoint_reference_spans_stays_at_preferred_position():
+    first = annotation('first', (0, 0), reference_span=(0, 4))
+    distant = annotation('distant', (5, 0), reference_span=(5, 9))
+    local = annotation('local', (1, 0), reference_span=(1, 4))
+
+    assert place_annotations([first, distant, local]) == [(0, 0), (5, 0), (1, 4)]

@@ -218,48 +218,14 @@ def test_raster_crossing_preferred_origins_use_source_anchor_priority():
         assert panned.render(RecognitionResult([lower, upper]), layers).labels == combined.labels
 
 
-def test_zoomed_out_collision_uses_current_bounds():
-    detections = [Detection('grid', .9, (20, 140, 80, 160)),
-                  Detection('timer', .8, (120, 140, 180, 160))]
-    layers = {'detection_labels': True}
-
-    def render(scale, items):
-        result = RecognitionResult(items)
-        hits = []
-        raster = RasterAnnotations(300, 135, scale=scale).render(
-            result, layers, snapshot=ResultSnapshot(result), annotation_hits=hits,
-        )
-        return raster.labels, [hit.bounds for hit in hits]
-
-    reference, _ = render(1, detections)
-    assert reference['grid 0.90'][0][2] <= reference['timer 0.80'][0][0]
-
-    preferred = render(.25, detections[1:])[0]['timer 0.80'][0]
-    combined, (left_hit, right_hit) = render(.25, detections)
-    left = combined['grid 0.90'][0]
-    right = combined['timer 0.80'][0]
-    assert left[0] < preferred[0] < left[2]
-    assert left[1] == preferred[1]
-    assert right[0] == preferred[0]
-    assert right_hit[1] == left_hit[3]
-    assert render(.25, detections[1:])[0]['timer 0.80'][0] == preferred
-
-
-@pytest.fixture
-def overlapping_preferred_positions(monkeypatch):
-    from recognition_lab.viewer import rendering
-
-    # Exercise compositing and hit testing with deliberately overlapping bounds.
-    monkeypatch.setattr(rendering, 'place_annotations', lambda items: [item.preferred_origin for item in items])
-
-
-def test_overlapping_annotations_preserve_paint_and_hit_order(overlapping_preferred_positions):
+@pytest.mark.parametrize('dpr', [1, 2])
+def test_zoom_induced_overlap_preserves_preferred_positions_opacity_and_hit_order(dpr):
     left = Detection('grid', .9, (20, 140, 80, 160))
     right = Detection('timer', .8, (120, 140, 180, 160))
     layers = {'detections': True}
 
     def render(scale, detections, **kwargs):
-        return RasterAnnotations(scale=scale, **kwargs).render(RecognitionResult(detections), layers)
+        return RasterAnnotations(scale=scale, dpr=dpr, **kwargs).render(RecognitionResult(detections), layers)
 
     reference = render(1, [left, right], width=260, height=180)
     reference.assert_labels_are_visible_and_disjoint()
@@ -273,12 +239,12 @@ def test_overlapping_annotations_preserve_paint_and_hit_order(overlapping_prefer
     pixels = far.surface.makeImageSnapshot().toarray(colorType=skia.ColorType.kRGBA_8888_ColorType)
     x, y = (int(value * .25 + 1) for value in right_rect[:2])
     assert x < left_rect[2] * .25
-    assert pixels[y, x, 3] == pytest.approx(214, abs=1)
+    assert pixels[y * dpr, x * dpr, 3] == pytest.approx(214, abs=1)
     result = RecognitionResult([left, right])
     snapshot = ResultSnapshot(result)
     hits = []
     transform = ViewportTransform(.25, -12, 4)
-    panned = RasterAnnotations(70, 55, scale=transform.scale, dpr=2, offset=(-12, 4))
+    panned = RasterAnnotations(70, 55, scale=transform.scale, dpr=dpr, offset=(-12, 4))
     panned.render(result, layers, snapshot=snapshot, annotation_hits=hits)
     assert panned.labels == far.labels
     assert [hit.identity for hit in hits] == [snapshot.detection_id(i) for i in (0, 1)]
@@ -291,7 +257,7 @@ def test_overlapping_annotations_preserve_paint_and_hit_order(overlapping_prefer
 
 
 @pytest.mark.parametrize('count', [1, 2, 3])
-def test_raster_annotation_opacity_multiplies_once_per_overlap_and_composites_as_a_group(count, overlapping_preferred_positions):
+def test_raster_annotation_opacity_multiplies_once_per_overlap_and_composites_as_a_group(count):
     detections = [Detection('timer', .9 - i / 10, (20 + 80*i, 140, 80 + 80*i, 160))
                   for i in range(count)]
     result = RecognitionResult(detections)
@@ -323,7 +289,7 @@ def test_raster_annotation_opacity_multiplies_once_per_overlap_and_composites_as
 
 
 @pytest.mark.parametrize('opacity,overlap', [(0, 1), (1, 0)])
-def test_transparent_annotations_leave_no_pixels_or_hits(opacity, overlap, overlapping_preferred_positions):
+def test_transparent_annotations_leave_no_pixels_or_hits(opacity, overlap):
     result = RecognitionResult([Detection('grid', .9, (20, 140, 80, 160)),
                                 Detection('timer', .8, (120, 140, 180, 160))])
     snapshot = ResultSnapshot(result)
@@ -337,7 +303,7 @@ def test_transparent_annotations_leave_no_pixels_or_hits(opacity, overlap, overl
     assert hit_annotation(hits, snapshot, 125, 75) is None
 
 
-def test_hidden_detection_labels_do_not_fade_overlapping_numeric_annotation(overlapping_preferred_positions):
+def test_hidden_detection_labels_do_not_fade_overlapping_numeric_annotation():
     grid = Detection('grid', .9, (20, 216, 80, 236))
     timer = Detection('timer', .8, (120, 100, 180, 180))
     result = RecognitionResult([grid, timer])

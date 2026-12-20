@@ -221,6 +221,7 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
     # size used by the transformed canvas for screen-sized annotations.
     measurement_scale = magnification if interactive and style.mode == 'screen' else 1
     measurement_font = font if measurement_scale == 1 else font.makeWithSize(font_size * measurement_scale)
+    reference_font = font.makeWithSize(13) if interactive else None
     occupied = []
     grid_geometry = []
     annotations = []
@@ -237,8 +238,12 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
             return
 
         width, bounds = annotation_metrics(text, measurement_font, font_size, pad, measurement_scale)
+        # At 100% logical zoom one logical pixel spans one source pixel.
+        reference_width, reference_bounds = annotation_metrics(text, reference_font, 13, 3, 1)
+        reference_x = x
         anchor_y = y
         if numeric_box is not None:
+            reference_x = numeric_label_x(numeric_box, reference_width, image_size[0])
             prefer_bottom = bool(layers.get('detection_labels', layers.get('detections', False)))
             preferred = numeric_label_position(numeric_box, width, height, image_size, (),
                                                bottom=prefer_bottom)
@@ -255,8 +260,9 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
                      else snapshot.geometry_id(index))
             if owner is not None:
                 identity = ResultId(owner.snapshot, kind, index, subindex)
+        reference_span = (reference_x + reference_bounds[0], reference_x + reference_bounds[2])
         item = Annotation(text, color, foreground, bounds, (width, height),
-                          preferred, anchor_y)
+                          preferred, anchor_y, reference_span)
         annotations.append((item, identity))
 
     def paint_label(text, x, top, width, height, color, foreground):

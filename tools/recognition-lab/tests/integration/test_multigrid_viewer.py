@@ -639,8 +639,8 @@ def test_annotation_positions_and_hits_use_fixed_adaptive_placement(app, window)
 def test_zoom_rebuilds_hits_for_repositioned_annotations(app, window):
     window.set_frame(Frame(np.zeros((200, 280, 3), dtype=np.uint8), None, 'test'))
     result = RecognitionResult([
-        Detection('grid', .9, (20, 140, 80, 160)),
-        Detection('timer', .8, (120, 140, 180, 160)),
+        Detection('grid', .9, (20, 115, 80, 160)),
+        Detection('timer', .8, (60, 140, 180, 160)),
     ])
     window.recognition_controller.accept_result(result)
     window.result_tree.setCurrentItem(None)

@@ -135,7 +135,7 @@ def test_source_numeric_anchor_tracks_effective_detection_label_visibility():
 
 
 def test_interactive_numeric_anchor_keeps_priority_at_all_opacities():
-    grid = Detection('grid', .9, (20, 216, 80, 236))
+    grid = Detection('grid', .9, (80, 216, 110, 236))
     timer = Detection('timer', .8, (120, 100, 180, 180))
     result = RecognitionResult([grid, timer])
     snapshot = ResultSnapshot(result)
