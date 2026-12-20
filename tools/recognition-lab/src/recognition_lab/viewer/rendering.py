@@ -166,13 +166,15 @@ def draw_inspection_outlines(canvas, result, targets, mode, layers, style, magni
                 canvas.drawLine(*segment, paint)
 
 
-def annotation_metrics(text, font, font_size, pad):
+def annotation_metrics(text, font, font_size, pad, measurement_scale):
     ink = skia.Rect()
-    width = font.measureText(text, bounds=ink) + 2 * pad
+    width = font.measureText(text, bounds=ink) / measurement_scale + 2 * pad
     height = font_size + 2 * pad
     baseline = pad + font_size
-    bounds = (min(0, pad + ink.left()), min(0, baseline + ink.top()),
-              max(width, pad + ink.right()), max(height, baseline + ink.bottom()))
+    bounds = (min(0, pad + ink.left() / measurement_scale),
+              min(0, baseline + ink.top() / measurement_scale),
+              max(width, pad + ink.right() / measurement_scale),
+              max(height, baseline + ink.bottom() / measurement_scale))
     return width, bounds
 
 
@@ -215,15 +217,16 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
     logical = lambda size: style.dimension(size * dpr, magnification) if interactive and style.mode == 'screen' else size
     font_size = logical(13) if interactive else dim(14)
     font = skia.Font(label_typeface(), font_size)
+    # Skia measures glyph ink in the font's raster space. Match the physical
+    # size used by the transformed canvas for screen-sized annotations.
+    measurement_scale = magnification if interactive and style.mode == 'screen' else 1
+    measurement_font = font if measurement_scale == 1 else font.makeWithSize(font_size * measurement_scale)
     occupied = []
     grid_geometry = []
     annotations = []
 
     pad = logical(3) if interactive else dim(3)
     height = font_size + 2 * pad
-    reference_font = font
-    if interactive and (font_size, pad) != (13, 3):
-        reference_font = skia.Font(font.getTypeface(), 13)
 
     def annotate(text, x, y, color, *, numeric_box=None, preferred_y_offset=0,
                  kind=None, index=None, subindex=None):
@@ -233,29 +236,17 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
             canvas.drawString(text, x, baseline, font, skia.Paint(Color=color_with_opacity(color), AntiAlias=True))
             return
 
-        width, bounds = annotation_metrics(text, font, font_size, pad)
-        # At 100% logical zoom each logical pixel spans one source pixel.
-        reference_width, reference_bounds = width, bounds
-        if reference_font is not font:
-            reference_width, reference_bounds = annotation_metrics(text, reference_font, 13, 3)
-        reference_x = x
+        width, bounds = annotation_metrics(text, measurement_font, font_size, pad, measurement_scale)
         anchor_y = y
         if numeric_box is not None:
-            reference_x = numeric_label_x(numeric_box, reference_width, image_size[0])
-            if interactive:
-                prefer_bottom = bool(layers.get('detection_labels', layers.get('detections', False)))
-                preferred = numeric_label_position(numeric_box, width, height, image_size, (),
-                                                   bottom=prefer_bottom)
-                anchor_y = numeric_box[3] if prefer_bottom else numeric_box[1]
-            else:
-                preferred = numeric_label_position(numeric_box, width, height, image_size, occupied,
-                                                   bottom=True)
-                anchor_y = numeric_box[3]
+            prefer_bottom = bool(layers.get('detection_labels', layers.get('detections', False)))
+            preferred = numeric_label_position(numeric_box, width, height, image_size, (),
+                                               bottom=prefer_bottom)
+            anchor_y = numeric_box[3] if prefer_bottom else numeric_box[1]
         else:
             drawing_y = y + preferred_y_offset
             top = drawing_y - height
             preferred = (x, drawing_y + pad if top < 0 else top)
-        reference_span = (reference_x + reference_bounds[0], reference_x + reference_bounds[2])
         r, g, b = (color >> 16) & 255, (color >> 8) & 255, color & 255
         foreground = 0xffffffff if numeric_box is not None or (299*r + 587*g + 114*b) < 150000 else 0xff000000
         identity = None
@@ -265,7 +256,7 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
             if owner is not None:
                 identity = ResultId(owner.snapshot, kind, index, subindex)
         item = Annotation(text, color, foreground, bounds, (width, height),
-                          preferred, anchor_y, reference_span)
+                          preferred, anchor_y)
         annotations.append((item, identity))
 
     def paint_label(text, x, top, width, height, color, foreground):

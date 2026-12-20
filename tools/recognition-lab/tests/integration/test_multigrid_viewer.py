@@ -636,7 +636,7 @@ def test_annotation_positions_and_hits_use_fixed_adaptive_placement(app, window)
     assert window.session.result is result
 
 
-def test_zoom_rebuilds_hits_for_annotations_hidden_by_overlap_opacity(app, window):
+def test_zoom_rebuilds_hits_for_repositioned_annotations(app, window):
     window.set_frame(Frame(np.zeros((200, 280, 3), dtype=np.uint8), None, 'test'))
     result = RecognitionResult([
         Detection('grid', .9, (20, 140, 80, 160)),
@@ -648,28 +648,21 @@ def test_zoom_rebuilds_hits_for_annotations_hidden_by_overlap_opacity(app, windo
     window.show()
     app.processEvents()
     snapshot = window.session.selection.snapshot
-    first = snapshot.detection_id(0)
+    second = snapshot.detection_id(1)
     near = ViewportTransform(1, 8, 8)
     far = ViewportTransform(.25, 8, 8)
-
-    window.canvas.set_transform(far)
-    _, y = annotation_point(window, first)
-    point = far.to_viewport(24, y)
-    assert window.canvas.annotation_at(snapshot, point).identity == first
     window.annotation_overlap_opacity.setValue(0)
-    window.canvas.grab()
-    assert window.canvas.transform == far
-    assert window.canvas.annotation_at(snapshot, point) is None
 
-    window.canvas.set_transform(near)
-    for index in (0, 1):
-        identity = snapshot.detection_id(index)
-        point = near.to_viewport(*annotation_point(window, identity))
-        assert window.canvas.annotation_at(snapshot, point).identity == identity
+    def hit_at_annotation(transform):
+        window.canvas.set_transform(transform)
+        point = annotation_point(window, second)
+        assert window.canvas.annotation_at(snapshot, transform.to_viewport(*point)).identity == second
+        return point
 
-    window.canvas.set_transform(far)
-    window.canvas.grab()
-    assert not window.canvas._painted_annotations
+    displaced = hit_at_annotation(far)
+    preferred = hit_at_annotation(near)
+    assert displaced[1] > 140 > preferred[1]
+    assert hit_at_annotation(far) == displaced
 
 
 def test_source_labels_select_displaced_detections_and_numeric_results(window):

@@ -134,7 +134,7 @@ def test_source_numeric_anchor_tracks_effective_detection_label_visibility():
             assert numeric_background[3] == result.detections[0].box[1]
 
 
-def test_interactive_anchor_choice_ignores_annotation_opacity_and_overlap():
+def test_interactive_numeric_anchor_keeps_priority_at_all_opacities():
     grid = Detection('grid', .9, (20, 216, 80, 236))
     timer = Detection('timer', .8, (120, 100, 180, 180))
     result = RecognitionResult([grid, timer])
@@ -159,16 +159,14 @@ def test_interactive_anchor_choice_ignores_annotation_opacity_and_overlap():
     left, top, right, bottom = hits[numeric_id]
     grid_left, grid_top, grid_right, grid_bottom = hits[grid_id]
     assert max(left, grid_left) < min(right, grid_right)
-    assert max(top, grid_top) < min(bottom, grid_bottom)
+    assert bottom == grid_top
 
     for annotation_opacity, overlap_opacity in ((1, .2), (.35, 1), (.35, .8)):
         changed_backgrounds, changed_hits = render(annotation_opacity, overlap_opacity)
         assert changed_backgrounds[numeric_text] == numeric_background
         assert changed_hits[numeric_id] == hits[numeric_id]
 
-    overlap_hidden, overlap_hits = render(1, 0)
-    assert numeric_text not in overlap_hidden and numeric_id not in overlap_hits
-    assert snapshot.detection_id(1) in overlap_hits
+    assert render(1, 0) == (backgrounds, hits)
     assert render(0, 1) == ({}, {})
 
 

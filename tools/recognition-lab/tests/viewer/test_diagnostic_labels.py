@@ -195,7 +195,7 @@ def test_source_raster_placement_is_independent_of_selection_in_manual_scope():
                               second.surface.makeImageSnapshot().toarray())
 
 
-def test_raster_crossing_preferred_origins_keep_source_anchor_order():
+def test_raster_crossing_preferred_origins_use_source_anchor_priority():
     upper = Detection('grid', .9, (20, 15, 80, 40))
     lower = Detection('grid', .8, (20, 30, 80, 60))
     layers = {'detections': True}
@@ -214,11 +214,46 @@ def test_raster_crossing_preferred_origins_keep_source_anchor_order():
         assert lower_placed[1] >= upper_preferred[3]
         if scale == 2:
             assert lower_placed == lower_preferred
-        panned = RasterAnnotations(80, 50, scale=scale, dpr=2, offset=(-20, 0))
+        panned = RasterAnnotations(80, 50, scale=scale, offset=(-20, 0))
         assert panned.render(RecognitionResult([lower, upper]), layers).labels == combined.labels
 
 
-def test_raster_distant_labels_overlap_when_zoomed_out_without_displacement():
+def test_zoomed_out_collision_uses_current_bounds():
+    detections = [Detection('grid', .9, (20, 140, 80, 160)),
+                  Detection('timer', .8, (120, 140, 180, 160))]
+    layers = {'detection_labels': True}
+
+    def render(scale, items):
+        result = RecognitionResult(items)
+        hits = []
+        raster = RasterAnnotations(300, 135, scale=scale).render(
+            result, layers, snapshot=ResultSnapshot(result), annotation_hits=hits,
+        )
+        return raster.labels, [hit.bounds for hit in hits]
+
+    reference, _ = render(1, detections)
+    assert reference['grid 0.90'][0][2] <= reference['timer 0.80'][0][0]
+
+    preferred = render(.25, detections[1:])[0]['timer 0.80'][0]
+    combined, (left_hit, right_hit) = render(.25, detections)
+    left = combined['grid 0.90'][0]
+    right = combined['timer 0.80'][0]
+    assert left[0] < preferred[0] < left[2]
+    assert left[1] == preferred[1]
+    assert right[0] == preferred[0]
+    assert right_hit[1] == left_hit[3]
+    assert render(.25, detections[1:])[0]['timer 0.80'][0] == preferred
+
+
+@pytest.fixture
+def overlapping_preferred_positions(monkeypatch):
+    from recognition_lab.viewer import rendering
+
+    # Exercise compositing and hit testing with deliberately overlapping bounds.
+    monkeypatch.setattr(rendering, 'place_annotations', lambda items: [item.preferred_origin for item in items])
+
+
+def test_overlapping_annotations_preserve_paint_and_hit_order(overlapping_preferred_positions):
     left = Detection('grid', .9, (20, 140, 80, 160))
     right = Detection('timer', .8, (120, 140, 180, 160))
     layers = {'detections': True}
@@ -256,7 +291,7 @@ def test_raster_distant_labels_overlap_when_zoomed_out_without_displacement():
 
 
 @pytest.mark.parametrize('count', [1, 2, 3])
-def test_raster_annotation_opacity_multiplies_once_per_overlap_and_composites_as_a_group(count):
+def test_raster_annotation_opacity_multiplies_once_per_overlap_and_composites_as_a_group(count, overlapping_preferred_positions):
     detections = [Detection('timer', .9 - i / 10, (20 + 80*i, 140, 80 + 80*i, 160))
                   for i in range(count)]
     result = RecognitionResult(detections)
@@ -288,7 +323,7 @@ def test_raster_annotation_opacity_multiplies_once_per_overlap_and_composites_as
 
 
 @pytest.mark.parametrize('opacity,overlap', [(0, 1), (1, 0)])
-def test_transparent_annotations_leave_no_pixels_or_hits(opacity, overlap):
+def test_transparent_annotations_leave_no_pixels_or_hits(opacity, overlap, overlapping_preferred_positions):
     result = RecognitionResult([Detection('grid', .9, (20, 140, 80, 160)),
                                 Detection('timer', .8, (120, 140, 180, 160))])
     snapshot = ResultSnapshot(result)
@@ -302,7 +337,7 @@ def test_transparent_annotations_leave_no_pixels_or_hits(opacity, overlap):
     assert hit_annotation(hits, snapshot, 125, 75) is None
 
 
-def test_hidden_detection_labels_do_not_fade_overlapping_numeric_annotation():
+def test_hidden_detection_labels_do_not_fade_overlapping_numeric_annotation(overlapping_preferred_positions):
     grid = Detection('grid', .9, (20, 216, 80, 236))
     timer = Detection('timer', .8, (120, 100, 180, 180))
     result = RecognitionResult([grid, timer])
@@ -419,3 +454,90 @@ def test_detection_vectors_and_annotations_render_independently(boxes, labels, n
         assert hit_annotation(hits, snapshot, 32, 43) == hits[0]
     else:
         assert hit_annotation(hits, snapshot, 32, 43) is None
+
+
+def test_high_zoom_detection_toggle_preserves_separated_geometry_label():
+    from types import SimpleNamespace
+
+    from recognition_lab.recognition.results import GeometryResult
+
+    candidate = SimpleNamespace(x_edges=np.array([1.125, 2.125]), y_edges=np.array([23.125, 24.125]))
+    compact = SimpleNamespace(candidate_geometry=candidate, accepted=True, status='accepted', final_lattice=None)
+    result = RecognitionResult([Detection('grid', .9, (1.125, 18.5, 2.125, 24.125))],
+                               [GeometryResult(0, None, compact)])
+    snapshot = ResultSnapshot(result)
+
+    def render(detection_labels, grids=True):
+        hits = []
+        raster = RasterAnnotations(380, 100, scale=64)
+        scope = None
+        if not grids:
+            from recognition_lab.viewer.visualization_scope import VisualizationScope
+            scope = VisualizationScope(grids=())
+        raster.render(result, {'detection_labels': detection_labels}, scope=scope,
+                      style=RecognitionStyle(mode='image'), snapshot=snapshot, annotation_hits=hits)
+        return {hit.identity.kind: hit.bounds for hit in hits}
+
+    preferred = render(False)['geometry']
+    detection = render(True, grids=False)['detection']
+    assert preferred[2] > detection[0]
+    assert preferred[3] < detection[1]
+    assert render(True)['geometry'] == preferred
+    assert render(False)['geometry'] == preferred
+
+
+@pytest.mark.parametrize('dpr', [1, 2])
+def test_screen_space_high_zoom_keeps_separated_grid_and_geometry_at_preferred_positions(dpr):
+    from types import SimpleNamespace
+
+    from recognition_lab.recognition.results import GeometryResult
+
+    candidate = SimpleNamespace(x_edges=np.linspace(10, 30, 19), y_edges=np.linspace(11.25, 30, 15))
+    compact = SimpleNamespace(candidate_geometry=candidate, accepted=True, status='accepted', final_lattice=None)
+    detection = Detection('grid', .99, (11.1875, 10, 30, 30))
+    result = RecognitionResult([detection], [GeometryResult(0, None, compact)])
+    snapshot = ResultSnapshot(result)
+
+    def render(labels):
+        hits = []
+        raster = RasterAnnotations(1250 // dpr, 1000 // dpr, scale=64 / dpr, dpr=dpr)
+        raster.render(result, {'detection_labels': labels}, style=RecognitionStyle('screen'),
+                      snapshot=snapshot, annotation_hits=hits)
+        raster.assert_labels_are_visible_and_disjoint()
+        return raster.labels, {hit.identity.kind: hit.bounds for hit in hits}
+
+    geometry = '14×18 accepted board board: accepted'
+    preferred, preferred_hits = render(False)
+    combined, hits = render(True)
+    assert preferred[geometry][0][:2] == (10, 11.25 - (4 + 19 * dpr) / 64)
+    assert combined[geometry] == preferred[geometry]
+    assert hits['geometry'] == preferred_hits['geometry']
+    assert hits['detection'][2] > hits['geometry'][0]
+    assert hits['detection'][3] <= hits['geometry'][1]
+    assert render(False) == (preferred, preferred_hits)
+
+
+@pytest.mark.parametrize('mode,scale,dpr', [('screen', .5, 2), ('screen', 1, 1), ('screen', 4, 2),
+                                            ('image', .5, 2), ('image', 1, 1), ('image', 4, 2),
+                                            ('screen', 64, 1), ('screen', 32, 2)])
+def test_genuine_annotation_collision_clears_bounds_in_both_sizing_modes(mode, scale, dpr):
+    box = (10.25, 50.125, 25, 60)
+    first, second = Detection('grid', .9, box), Detection('grid', .8, box)
+
+    def render(detections):
+        result = RecognitionResult(detections)
+        hits = []
+        raster = RasterAnnotations(900 // dpr, 450 // dpr, scale=scale, dpr=dpr,
+                                   offset=(0, 90 - box[1] * scale))
+        raster.render(result, {'detection_labels': True}, style=RecognitionStyle(mode),
+                      snapshot=ResultSnapshot(result), annotation_hits=hits)
+        raster.assert_labels_are_visible_and_disjoint()
+        return [hit.bounds for hit in hits]
+
+    preferred, = render([second])
+    earlier, later = render([first, second])
+    assert earlier[0] <= preferred[0] < earlier[2]
+    assert earlier[1] < preferred[3] and preferred[1] < earlier[3]
+    assert later[1] == pytest.approx(earlier[3])
+    assert later[0] == preferred[0]
+    assert render([second]) == [preferred]

@@ -3,12 +3,9 @@ from itertools import combinations
 from recognition_lab.viewer.annotation_placement import Annotation, overlapping_annotations, place_annotations
 
 
-def annotation(name, origin, bounds=(0, 0, 8, 4), *, anchor_y=None, reference_span=None):
-    x, y = origin
-    if reference_span is None:
-        reference_span = (x + bounds[0], x + bounds[2])
+def annotation(name, origin, bounds=(0, 0, 8, 4), *, anchor_y=None):
     return Annotation(name, 0, 0, bounds, (8, 4), origin,
-                      y if anchor_y is None else anchor_y, reference_span)
+                      origin[1] if anchor_y is None else anchor_y)
 
 
 def assert_placements(annotations, expected):
@@ -63,23 +60,27 @@ def test_equal_source_y_uses_submission_order():
     assert_placements([second, first], {'second': (1, -1), 'first': (0, 3)})
 
 
-def test_crossing_preferred_origins_keep_source_order_and_restore_when_clear():
-    for preferred, expected in [(2, 10), (8, 10), (16, 16)]:
+def test_source_anchor_priority_preserves_separated_preferred_origins():
+    for preferred, expected in [(2, 2), (8, 10), (16, 16)]:
         annotations = [
-            annotation('lower', (0, preferred), anchor_y=20),
-            annotation('upper', (0, 6), anchor_y=10),
+            annotation('later', (0, preferred), anchor_y=20),
+            annotation('earlier', (0, 6), anchor_y=10),
         ]
-        assert_placements(annotations, {'upper': (0, 6), 'lower': (0, expected)})
+        assert_placements(annotations, {'earlier': (0, 6), 'later': (0, expected)})
+        assert_placements(annotations[:1], {'later': (0, preferred)})
 
 
-def test_collision_requires_overlap_in_both_spans():
+def test_chained_collision_rechecks_earlier_labels_and_stops_at_first_gap():
     annotations = [
-        annotation('upper', (0, 0), reference_span=(0, 6)),
-        annotation('distant', (4, 0), reference_span=(6, 14)),
-        annotation('nearby', (1, 0), reference_span=(1, 5)),
-        annotation('currently clear', (12, 0), reference_span=(1, 5)),
+        annotation('target', (0, 2), anchor_y=4),
+        annotation('second blocker', (0, 5), anchor_y=1),
+        annotation('first blocker', (0, 0), anchor_y=2),
+        annotation('beyond gap', (0, 14), anchor_y=3),
     ]
-    assert place_annotations(annotations) == [(0, 0), (4, 0), (1, 4), (12, 0)]
+    assert_placements(annotations, {'target': (0, 9), 'second blocker': (0, 5),
+                                    'first blocker': (0, 0), 'beyond gap': (0, 14)})
+    assert_placements(annotations[:2], {'target': (0, 9), 'second blocker': (0, 5)})
+    assert_placements(annotations[:1], {'target': (0, 2)})
 
 
 def test_overlap_marks_both_participants_and_excludes_edges_and_empty_bounds():
