@@ -26,7 +26,7 @@ from ..inspection.history_inspector import HistoryInspector
 from ..inspection.history_timeline import HistoryTimeline
 from ..inspection.history_panel import HistoryPanel
 from ..inspection.history_viewer import HistoryViewer
-from ..inspection.cell_inspection import hit_recognition, selected_bounds
+from ..inspection.cell_inspection import cell_targets, hit_recognition, selected_bounds
 from ..inspection.dense_inspection import OVERVIEW_MODE, PREDICTION_MODES
 from ..inspection.inspector_controller import InspectorController, selected_numeric_result
 from ..inspection.performance_inspection import recognition_performance, viewer_producer
@@ -518,6 +518,13 @@ class MainWindow(QMainWindow):
         self.toolbar_pixel_grid.toggled.connect(self.pixel_grid.setChecked)
         self.pixel_grid.toggled.connect(self.toolbar_pixel_grid.setChecked)
 
+        self.inspection_outlines = QCheckBox('Inspection outlines')
+        self.inspection_outlines.setChecked(self.app_settings.value('layers/inspection_outlines', True, type=bool))
+        self.inspection_outlines.toggled.connect(
+            lambda value: self.app_settings.setValue('layers/inspection_outlines', value))
+        self.inspection_outlines.toggled.connect(self.redraw)
+        forms['Image'].addRow(self.inspection_outlines)
+
         self.automatic_visualization = {}
         for title, key in _RECOGNITION_LAYER_GROUPS.items():
             setting = 'layers/automatic/' + key
@@ -533,7 +540,6 @@ class MainWindow(QMainWindow):
             ('detections', 'Bounding boxes', 'Detection'),
             ('detection_labels', 'Detection labels', 'Detection'),
             ('numeric', 'Numeric recognition', 'Detection'),
-            ('inspection', 'Inspection outlines', 'Detection'),
             ('boundaries', 'Grid boundaries', 'Geometry'),
             ('diagonals', 'Cell diagonals', 'Geometry'),
             ('crops', 'Initial observation region', 'Recognition diagnostics'),
@@ -541,7 +547,7 @@ class MainWindow(QMainWindow):
             ('initial_tiles', 'Initial tiles (blue)', 'Recognition diagnostics'),
             ('retry_tiles', 'Retry tiles (orange)', 'Recognition diagnostics'),
         ]:
-            check = QCheckBox(label); check.setChecked(key not in ('tiles', 'inspection', 'diagonals'))
+            check = QCheckBox(label); check.setChecked(key not in ('tiles', 'diagonals'))
             check.toggled.connect(self.redraw)
             self.layer_widgets[key] = check
             groups[key] = group
@@ -1175,6 +1181,7 @@ class MainWindow(QMainWindow):
         self.app_settings.setValue('layers/stroke_mode', _DEFAULT_VECTOR_STYLE.mode)
         for key, control, setter, default in (
             ('pixel_grid', self.pixel_grid, self.pixel_grid.setChecked, False),
+            ('inspection_outlines', self.inspection_outlines, self.inspection_outlines.setChecked, True),
             ('cell_mode', self.cell_overlay, self.cell_overlay.setCurrentText, _DEFAULT_CELL_MODE),
             ('cell_opacity', self.cell_opacity, self.cell_opacity.setValue, _DEFAULT_CELL_OPACITY),
             ('annotation_opacity', self.annotation_opacity, self.annotation_opacity.setValue, _DEFAULT_ANNOTATION_OPACITY),
@@ -1238,7 +1245,7 @@ class MainWindow(QMainWindow):
         refresh_cells = selection.refresh_cells
         self.refresh_selection_label.setText(f'{len(refresh_cells):,} selected')
         cell_mode = self.cell_overlay.currentText()
-        all_cell_results = selection.cell_results() if self.viewer_content.kind == 'source' else ()
+        all_cell_results = cell_targets(selection, 'Source image') if self.viewer_content.kind == 'source' else ()
         cell_results = tuple((identity, value) for identity, value in all_cell_results
                              if scope.grids is None or identity.index in scope.grids)
         cell_available = overlay_available(self.content_mode.currentText(), cell_results)
@@ -1270,12 +1277,14 @@ class MainWindow(QMainWindow):
         if solver_result is not None:
             self.content_label.setText(self.content_label.text() + ' · ' + solver_note)
         layers = {key: self.visualization_state.effective(key) for key in self.layer_widgets}
-        bounds = selection_region(selection.snapshot, selection.selected, layers)
+        identity = selection.selected
+        target_selected = identity is not None and identity.kind in ('detection', 'numeric')
+        bounds = selection_region(selection.snapshot, identity, None if target_selected else layers)
+        outlines_visible = self.inspection_outlines.isChecked()
         if self.viewer_content.kind == 'source':
             image = self.session.frame.image if self.session.frame is not None else None
             image_size = self.session.frame.size if image is not None else None
             boundary_overlay = self.diagnostics_panel.boundary_overlay(selection.snapshot, selection.selected)
-            recognition_layers = layers | {'inspection': False}
             snapshot = selection.snapshot
             annotation_opacity = self.annotation_opacity.value() / 100
             overlap_opacity = self.annotation_overlap_opacity.value() / 100
@@ -1290,9 +1299,11 @@ class MainWindow(QMainWindow):
                                    annotations=False)
                 draw_solver_overlay(canvas, self.solver_controller, solver_enabled, 'Source image',
                                     magnification=magnification, dpr=dpr, guess_outline=False)
-                draw_inspection_outlines(canvas, result, layers, style, magnification, dpr, scope)
+                if outlines_visible:
+                    draw_inspection_outlines(canvas, result, all_cell_results, 'Source image',
+                                             layers, style, magnification, scope)
                 draw_solver_guess(canvas, self.solver_controller, solver_enabled, 'Source image', magnification, dpr)
-                draw(canvas, result, recognition_layers, style, magnification, dpr, numeric_labels, image_size,
+                draw(canvas, result, layers, style, magnification, dpr, numeric_labels, image_size,
                      scope, boundary_overlay=boundary_overlay, snapshot=snapshot,
                      annotation_hits=annotation_hits, annotation_opacity=annotation_opacity,
                      overlap_opacity=overlap_opacity)
@@ -1312,9 +1323,14 @@ class MainWindow(QMainWindow):
                 return annotation_hits
             self.canvas.set_visualization(visualize)
         elif self.viewer_content.kind == 'board':
+            outline_targets = cell_targets(selection, 'Recognized board') if outlines_visible else ()
+
             def visualize(canvas, magnification, dpr):
                 draw_solver_overlay(canvas, self.solver_controller, solver_enabled, 'Recognized board',
                                     magnification=magnification, dpr=dpr, guess_outline=False)
+                if outline_targets:
+                    draw_inspection_outlines(canvas, None, outline_targets, 'Recognized board',
+                                             layers, style, magnification)
                 draw_solver_guess(canvas, self.solver_controller, solver_enabled, 'Recognized board', magnification, dpr)
                 draw_solver_overlay(canvas, self.solver_controller, solver_enabled, 'Recognized board',
                                     labels=self.solver_probability_labels.isChecked(), magnification=magnification,
@@ -1333,7 +1349,6 @@ class MainWindow(QMainWindow):
             'detections': 'No detections in the current scope.',
             'detection_labels': 'No detections in the current scope.',
             'numeric': 'No numeric results in the current scope.',
-            'inspection': 'No detections to outline.',
             'boundaries': 'No grid boundaries in the current scope.',
             'diagonals': 'No cell geometry in the current scope.',
             'crops': 'No initial observation regions in the current scope.',

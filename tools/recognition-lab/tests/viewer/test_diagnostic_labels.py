@@ -388,8 +388,12 @@ def test_detection_vectors_and_annotations_render_independently(boxes, labels, n
         return place(items)
 
     monkeypatch.setattr(rendering, 'place_annotations', capture_placement)
-    raster = RasterAnnotations(180, 140).render(
-        result, {'detections': boxes, 'detection_labels': labels, 'numeric': numeric, 'inspection': inspection},
+    raster = RasterAnnotations(180, 140)
+    layers = {'detections': boxes, 'detection_labels': labels, 'numeric': numeric}
+    if inspection:
+        rendering.draw_inspection_outlines(raster, result, (), 'Source image', layers, RecognitionStyle(), 1)
+    raster.render(
+        result, layers,
         ((0, '123'),), snapshot=snapshot, annotation_hits=hits,
     )
     expected = (['timer 0.90'] if labels else []) + (['123'] if numeric else [])

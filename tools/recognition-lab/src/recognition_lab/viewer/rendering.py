@@ -9,6 +9,7 @@ import skia
 from .annotation_placement import Annotation, overlapping_annotations, place_annotations
 from .selection import AnnotationHit, bracket_dimensions, valid_bounds
 from ..recognition.state import ResultId
+from ..inspection.cell_inspection import CELL_SIZE
 from ..inspection.observation_view import canvas_bounds, INITIAL_COLOR, RETRY_COLOR
 
 DETECTION_COLORS = {'game_region': 0xffe75c32, 'game_content': 0xff21a878, 'grid': 0xff1683c7, 'mine counter': 0xffb84669, 'timer': 0xff8a5abd, 'reset button': 0xffad6200}
@@ -92,7 +93,7 @@ def renderable_observations(search, scope=None):
 def rendering_availability(result, scope, numeric_labels, *, source_image):
     """Match source viewer control availability to primitives accepted by draw()."""
     if not source_image:
-        return {key: False for key in ('detections', 'detection_labels', 'numeric', 'inspection', 'boundaries',
+        return {key: False for key in ('detections', 'detection_labels', 'numeric', 'boundaries',
                                        'diagonals', 'crops', 'tiles', 'initial_tiles', 'retry_tiles')}
     detection_indices = scoped_detection_indices(result, scope)
     grids = tuple(grid for index, grid in enumerate(result.grids if result is not None else ())
@@ -111,7 +112,6 @@ def rendering_availability(result, scope, numeric_labels, *, source_image):
         'detections': bool(detection_indices),
         'detection_labels': bool(detection_indices),
         'numeric': bool(scoped_numeric_labels(numeric_labels, result, scope)),
-        'inspection': bool(result and result.detections),
         'boundaries': has_geometry,
         'diagonals': has_geometry,
         'crops': has_diagnostic_boxes or any(grid.crop is not None for grid in grids),
@@ -121,24 +121,49 @@ def rendering_availability(result, scope, numeric_labels, *, source_image):
     }
 
 
-def draw_inspection_outlines(canvas, result, layers, style, magnification, dpr, scope=None):
-    """Draw lightweight viewer affordances for detections lacking visible boxes."""
-    if result is None or not layers.get('inspection') or dpr is None:
-        return
-    full_boxes = layers.get('detections') and style.opacity > 0
-    rendered = (
-        scope.detections if scope is not None and scope.detections is not None
-        else frozenset(range(len(result.detections)))
-    ) if full_boxes else frozenset()
-    # magnification is physical_scale(logical_zoom, DPR), matching source canvas coordinates.
-    width = 1.0 / magnification
-    paint = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style, StrokeWidth=width)
-    for index, detection in enumerate(result.detections):
-        if index in rendered:
-            continue
-        color = DETECTION_COLORS.get(detection.name.lower(), 0xff167d86)
-        paint.setColor(color)
-        canvas.drawRect(skia.Rect.MakeLTRB(*detection.box), paint)
+def grid_segments(edges):
+    xs, ys = edges
+    left, top, right, bottom = map(float, (xs[0], ys[0], xs[-1], ys[-1]))
+    for x in map(float, xs):
+        yield x, top, x, bottom
+    for y in map(float, ys):
+        yield left, y, right, y
+
+
+def draw_inspection_outlines(canvas, result, targets, mode, layers, style, magnification, scope=None):
+    """Mark spatial click targets not already outlined by visible recognition vectors."""
+    paint = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style, StrokeWidth=1 / magnification)
+    segments = set()
+    if mode == 'Source image' and result is not None:
+        boxes = set()
+        if style.opacity > 0:
+            if layers.get('detections'):
+                boxes.update(valid_bounds(result.detections[i].box) for i in scoped_detection_indices(result, scope))
+            if layers.get('boundaries'):
+                for index, grid in enumerate(result.grids):
+                    if scope is None or scope.grids is None or index in scope.grids:
+                        if (edges := grid.candidate_edges) is not None:
+                            segments.update(grid_segments(edges))
+        for detection in result.detections:
+            box = valid_bounds(detection.box)
+            if box is None or box in boxes:
+                continue
+            boxes.add(box)
+            paint.setColor(DETECTION_COLORS.get(detection.name.lower(), 0xff167d86))
+            canvas.drawRect(skia.Rect.MakeLTRB(*box), paint)
+
+    paint.setColor(0xff167d86)
+    for _, recognition in targets:
+        board = recognition.board
+        if mode == 'Source image':
+            edges = board.x_edges, board.y_edges
+        else:
+            edges = (range(0, (board.columns + 1) * CELL_SIZE, CELL_SIZE),
+                     range(0, (board.rows + 1) * CELL_SIZE, CELL_SIZE))
+        for segment in grid_segments(edges):
+            if segment not in segments:
+                segments.add(segment)
+                canvas.drawLine(*segment, paint)
 
 
 def annotation_metrics(text, font, font_size, pad):
@@ -279,8 +304,8 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
                 boundary_stroke.setStrokeWidth(logical(1.5))
                 canvas.drawRect(skia.Rect.MakeLTRB(float(xs[0]), float(ys[0]), float(xs[-1]), float(ys[-1])), boundary_stroke)
                 boundary_stroke.setStrokeWidth(dim(style.width))
-            for x in xs: canvas.drawLine(float(x), float(ys[0]), float(x), float(ys[-1]), stroke)
-            for y in ys: canvas.drawLine(float(xs[0]), float(y), float(xs[-1]), float(y), stroke)
+            for segment in grid_segments(edges):
+                canvas.drawLine(*segment, stroke)
 
         if interactive and layers.get('diagonals'):
             x_spans = tuple(pairwise(map(float, xs)))
@@ -289,7 +314,6 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
                     canvas.drawLine(left, top, right, bottom, stroke)
                     canvas.drawLine(right, top, left, bottom, stroke)
 
-    draw_inspection_outlines(canvas, result, layers, style, magnification, dpr, scope)
     boxes_visible = layers.get('detections', False)
     # Desktop and callers without a label setting retain the coupled default.
     labels_visible = layers.get('detection_labels', boxes_visible) if interactive else boxes_visible

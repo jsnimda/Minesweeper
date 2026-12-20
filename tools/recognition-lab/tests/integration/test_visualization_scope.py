@@ -45,27 +45,27 @@ def test_selection_mapping_and_scopes():
     groups = explorer_items(snapshot)
     assert [item.label for item in groups] == ['Game 1', 'Game 2', 'Unassociated detections']
     overview = resolve_visualization(snapshot, None)
-    assert overview.visible == {'detections', 'detection_labels', 'numeric', 'inspection', 'boundaries'}
+    assert overview.visible == {'detections', 'detection_labels', 'numeric', 'boundaries'}
     one, two, loose = (resolve_visualization(snapshot, item.identity) for item in groups)
     assert one.visible == two.visible == overview.visible
     assert one.scope.detections == {1, 3, 5} and one.scope.grids == {0}
     assert two.scope.detections == {0, 2, 4} and two.scope.grids == {1}
-    assert loose.scope.detections == {6} and loose.visible == {'detections', 'detection_labels', 'inspection'}
-    assert resolve_visualization(snapshot, snapshot.detection_id(0)).visible == {'detections', 'detection_labels', 'numeric', 'inspection'}
+    assert loose.scope.detections == {6} and loose.visible == {'detections', 'detection_labels'}
+    assert resolve_visualization(snapshot, snapshot.detection_id(0)).visible == {'detections', 'detection_labels', 'numeric'}
     grid = resolve_visualization(snapshot, snapshot.detection_id(1))
-    assert grid.visible == {'detections', 'detection_labels', 'inspection', 'boundaries'}
+    assert grid.visible == {'detections', 'detection_labels', 'boundaries'}
     assert grid.scope.detections == {1} and grid.scope.grids == {0}
-    assert resolve_visualization(snapshot, snapshot.geometry_id(0)).visible == {'boundaries', 'inspection'}
+    assert resolve_visualization(snapshot, snapshot.geometry_id(0)).visible == {'boundaries'}
     assert resolve_visualization(snapshot, snapshot.geometry_id(1)).scope.grids == {1}
     state.numeric_results[0] = NumericFailure(snapshot.result.detections[0], 'bad', '')
     numeric = ResultId(snapshot.detection_id(0).snapshot, 'numeric', 0)
     assert resolve_visualization(snapshot, numeric).scope.detections == {0}
-    assert resolve_visualization(snapshot, numeric).visible == {'detections', 'detection_labels', 'numeric', 'inspection'}
+    assert resolve_visualization(snapshot, numeric).visible == {'detections', 'detection_labels', 'numeric'}
     state._cells[snapshot.geometry_id(1)] = 'fake'
     state._eligible = lambda identity, value: value == 'fake'
     cell = ResultId(snapshot.detection_id(0).snapshot, 'cell', 1)
     cell_view = resolve_visualization(snapshot, cell)
-    assert cell_view.scope.grids == {1} and cell_view.visible == {'cell', 'boundaries', 'inspection'}
+    assert cell_view.scope.grids == {1} and cell_view.visible == {'cell', 'boundaries'}
     stale = ResultId(object(), 'game', groups[0].identity.index)
     stale_view = resolve_visualization(snapshot, stale)
     assert stale_view.scope.detections is None
@@ -84,10 +84,10 @@ def test_geometry_result_and_fitted_lattice_keep_grid_boundaries_enabled():
     lattice = ResultId(geometry.snapshot, 'lattice', 0)
 
     assert resolve_visualization(state.snapshot, geometry).visible == {
-        'boundaries', 'inspection'
+        'boundaries'
     }
     assert resolve_visualization(state.snapshot, lattice).visible == {
-        'boundaries', 'inspection'
+        'boundaries'
     }
 
 
@@ -96,15 +96,15 @@ def test_diagnostic_scopes_and_individual_observations():
     state = RecognitionSelection(); state.replace(result)
     snapshot = state.snapshot; groups = nodes(snapshot)
     preliminary = resolve_visualization(snapshot, groups['preliminary'].id)
-    assert preliminary.visible == {'detections', 'detection_labels', 'crops', 'inspection'} and preliminary.scope.diagnostic_boxes == (result.grids[0].compact_result.search.domain,)
+    assert preliminary.visible == {'detections', 'detection_labels', 'crops'} and preliminary.scope.diagnostic_boxes == (result.grids[0].compact_result.search.domain,)
     trial = resolve_visualization(snapshot, groups['preliminary'].children[0].id)
-    assert trial.visible == {'crops', 'inspection'} and len(trial.scope.diagnostic_boxes) == 1
+    assert trial.visible == {'crops'} and len(trial.scope.diagnostic_boxes) == 1
     plan = resolve_visualization(snapshot, groups['plan'].id)
-    assert plan.visible == {'detections', 'detection_labels', 'tiles', 'initial_tiles', 'inspection'} and len(plan.scope.plan_boxes) == 1
+    assert plan.visible == {'detections', 'detection_labels', 'tiles', 'initial_tiles'} and len(plan.scope.plan_boxes) == 1
     obs = resolve_visualization(snapshot, groups['observations'].children[1].id)
     assert obs.scope.observation == 1 and obs.scope.grids == {0}
     validation = resolve_visualization(snapshot, groups['validation'].id)
-    assert validation.visible == {'boundaries', 'inspection'}
+    assert validation.visible == {'boundaries'}
 
 
 class Canvas:
@@ -134,37 +134,6 @@ def test_render_filters_original_detection_and_numeric_indices():
     draw(canvas, result, {'detection_labels': True}, RecognitionStyle(), 1, 1, scope=view.scope)
     assert canvas.labels == ['grid 0.90', 'game_region 0.90', 'mine_counter 0.90']
     assert all(style == skia.Paint.kFill_Style for _, _, style in canvas.paints)
-
-
-def test_inspection_outlines_scope_visibility_opacity_and_fixed_style():
-    result = fixture()
-    state = RecognitionSelection(); state.replace(result)
-    scope = resolve_visualization(state.snapshot, explorer_items(state.snapshot)[0].identity).scope
-    canvas = Canvas()
-    draw(canvas, result, {'inspection': True, 'detections': True},
-         RecognitionStyle('screen', 7, .0), 4, 2, scope=scope)
-    outline_paints = [(color, width, style) for color, width, style in canvas.paints if style == skia.Paint.kStroke_Style and width == .25]
-    assert len(outline_paints) == len(result.detections)  # zero opacity makes every full box effectively hidden
-    assert all(color >> 24 == 255 for color, _, _ in outline_paints)
-    assert (0, 0, 100, 100) in canvas.rectangles  # outside selected game's scope
-    assert all(width == .25 and style == skia.Paint.kStroke_Style for _, width, style in outline_paints)
-    for magnification, dpr, width, vector_width, opacity in ((1, 1, 1, .5, .2), (2, 2, .5, 8, 1), (4, 3, .25, 2, .7)):
-        scaled = Canvas()
-        draw(scaled, result, {'inspection': True, 'detections': True}, RecognitionStyle('image', vector_width, opacity),
-             magnification, dpr, scope=scope)
-        outline_paints = [(color, width_value) for color, width_value, style in scaled.paints
-                          if style == skia.Paint.kStroke_Style and width_value == 1 / magnification]
-        outline_widths = [width_value for _, width_value in outline_paints]
-        assert len(outline_widths) == len(result.detections) - len(scope.detections)
-        assert all(color >> 24 == 255 for color, _ in outline_paints)
-        assert all(value == width for value in outline_widths)
-    canvas = Canvas()
-    draw(canvas, result, {'inspection': True, 'detections': False},
-         RecognitionStyle('image', 6, 1), 4, 2, scope=scope)
-    outline_paints = [(color, width) for color, width, style in canvas.paints if style == skia.Paint.kStroke_Style and width == .25]
-    assert len(outline_paints) == len(result.detections)
-    assert all(color >> 24 == 255 for color, _ in outline_paints)
-    assert all(width == .25 for _, width in outline_paints)
 
 
 def test_observation_renderer_excludes_other_tiles():
@@ -224,14 +193,14 @@ def test_each_automatic_group_can_preserve_its_own_visibility(app, disabled):
         tree = window.result_tree
         tree.setCurrentItem(None)
         groups = {
-            'Detection': ('detections', 'detection_labels', 'numeric', 'inspection'),
+            'Detection': ('detections', 'detection_labels', 'numeric'),
             'Geometry': ('boundaries', 'diagonals'),
             'Cell recognition': ('cell',),
             'Solver': ('solver',),
             'Recognition diagnostics': ('crops', 'tiles', 'initial_tiles', 'retry_tiles'),
         }
         widgets = window.visualization_state.widgets
-        expected = {'boundaries', 'inspection'}
+        expected = {'boundaries'}
         for key, checkbox in widgets.items():
             checkbox.setChecked(key not in expected)
         window.automatic_visualization[disabled].setChecked(False)
@@ -331,7 +300,7 @@ def test_render_availability_matches_scope_and_actual_observation_prerequisites(
     )
     game_one = VisualizationScope(detections=frozenset((1, 3, 5)), grids=frozenset((0,)))
     available = rendering_availability(result, game_one, ((0, 'only other game'),), source_image=True)
-    assert available['detections'] and available['detection_labels'] and available['inspection']
+    assert available['detections'] and available['detection_labels']
     assert not available['numeric']  # globally present result belongs to the other game's scope
     assert available['boundaries'] and available['crops']
     assert available['tiles'] and not available['initial_tiles'] and available['retry_tiles']
@@ -339,7 +308,7 @@ def test_render_availability_matches_scope_and_actual_observation_prerequisites(
     observation = VisualizationScope(detections=frozenset((1,)), grids=frozenset((0,)),
                                      observation=1)
     unavailable = rendering_availability(result, observation, (), source_image=True)
-    assert unavailable['detections'] and unavailable['inspection']
+    assert unavailable['detections']
     assert not unavailable['tiles'] and not unavailable['retry_tiles']
     assert not any(rendering_availability(result, game_one, ((0, 'x'),), source_image=False).values())
 
@@ -348,12 +317,6 @@ def test_render_availability_matches_scope_and_actual_observation_prerequisites(
     assert not empty_availability['detections'] and not empty_availability['numeric']
     assert not empty_availability['detection_labels']
     assert not rendering_availability(result, game_one, (), source_image=False)['detection_labels']
-    assert empty_availability['inspection']
-    canvas = Canvas()
-    draw(canvas, result, {'detections': empty_availability['detections'],
-                          'inspection': empty_availability['inspection']},
-         RecognitionStyle('image'), 2, 1, scope=empty)
-    assert len(canvas.rectangles) == len(result.detections) and not canvas.labels
 
 
 def test_scoped_cell_and_solver_availability_across_games(app, monkeypatch):
@@ -458,9 +421,7 @@ def test_layer_availability_preserves_requests_and_restores_for_manual_scope(app
         assert numeric.isChecked() and window.visualization_state.effective('numeric')
         assert not numeric.toolTip()
         window.layer_widgets['detections'].setChecked(False)
-        assert window.layer_widgets['inspection'].isEnabled()
         assert window.visualization_state.effective('detections') is False
-        assert window.visualization_state.effective('inspection')
         assert window.layer_widgets['detection_labels'].isEnabled()
         assert window.visualization_state.effective('detection_labels')
 

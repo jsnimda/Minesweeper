@@ -22,17 +22,18 @@ def hit_cell(board, mode, x, y):
     return None
 
 
+def cell_targets(selection, mode):
+    """Cell results eligible for inspection in the displayed coordinate space."""
+    if mode == 'Source image':
+        return selection.cell_results()
+    if mode == 'Recognized board' and selection.cell_result is not None:
+        return ((selection.geometry_id(), selection.cell_result),)
+    return ()
+
+
 def hit_recognition(selection, mode, x, y):
     """Resolve the topmost source grid, or just the displayed reconstructed board."""
-    if mode == 'Source image':
-        candidates = reversed(selection.cell_results())
-    elif mode == 'Recognized board':
-        result = selection.cell_result
-        if result is None:
-            return None
-        candidates = ((selection.geometry_id(), result),)
-    else:
-        return None
+    candidates = reversed(cell_targets(selection, mode))
     for identity, result in candidates:
         cell = hit_cell(result.board, mode, x, y)
         if cell is not None:

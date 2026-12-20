@@ -26,9 +26,7 @@ class VisualizationDefaults:
 def resolve_visualization(snapshot, identity, *, association=None):
     """Resolve only existing identities and associations; no proximity inference."""
     detection_layers = {'detections', 'detection_labels'}
-    overview = VisualizationDefaults(frozenset(detection_layers | {'numeric', 'inspection', 'boundaries'}), VisualizationScope())
-    def with_inspection(defaults):
-        return VisualizationDefaults(defaults.visible | frozenset(('inspection',)), defaults.scope)
+    overview = VisualizationDefaults(frozenset(detection_layers | {'numeric', 'boundaries'}), VisualizationScope())
     if snapshot is None or identity is None:
         return overview
     detections = snapshot.result.detections
@@ -45,14 +43,14 @@ def resolve_visualization(snapshot, identity, *, association=None):
         indices = frozenset(game.detection_indices)
         grids = frozenset(i for i, g in enumerate(snapshot.result.grids)
                           if g.detection_index in indices and detections[g.detection_index].name == 'grid')
-        return with_inspection(VisualizationDefaults(overview.visible, VisualizationScope(indices, grids)))
+        return VisualizationDefaults(overview.visible, VisualizationScope(indices, grids))
     if identity.kind == 'unassociated':
         if not association.unassociated_indices:
             return overview
         indices = frozenset(association.unassociated_indices)
         grids = frozenset(i for i, g in enumerate(snapshot.result.grids)
                           if g.detection_index in indices and detections[g.detection_index].name == 'grid')
-        return with_inspection(VisualizationDefaults(frozenset(detection_layers), VisualizationScope(indices, grids)))
+        return VisualizationDefaults(frozenset(detection_layers), VisualizationScope(indices, grids))
     if snapshot.node(identity) is None:
         return overview
     index = snapshot.detection_index(identity)
@@ -65,7 +63,7 @@ def resolve_visualization(snapshot, identity, *, association=None):
             visible.add('boundaries')
         if identity.kind == 'numeric' or (index is not None and detections[index].name in ('timer', 'mine_counter')):
             visible.add('numeric')
-        return with_inspection(VisualizationDefaults(frozenset(visible), VisualizationScope(indices, grids)))
+        return VisualizationDefaults(frozenset(visible), VisualizationScope(indices, grids))
     geometry = snapshot.owning_geometry(identity)
     grids = frozenset((geometry.index,)) if geometry is not None else frozenset()
     kind = identity.kind
@@ -104,7 +102,7 @@ def resolve_visualization(snapshot, identity, *, association=None):
             boxes = (canvas_bounds(tile),)
     else:
         visible = set()
-    return with_inspection(VisualizationDefaults(frozenset(visible), VisualizationScope(indices, grids, observation, boxes, plan, allow_observations)))
+    return VisualizationDefaults(frozenset(visible), VisualizationScope(indices, grids, observation, boxes, plan, allow_observations))
 
 
 class VisualizationState:

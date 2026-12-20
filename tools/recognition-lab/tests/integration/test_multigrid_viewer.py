@@ -123,7 +123,7 @@ def test_successful_run_all_returns_multiple_games_to_overview(window, previous_
     if automatic:
         assert window.layer_widgets['detections'].isChecked()
         assert window.layer_widgets['numeric'].isChecked()
-        assert window.layer_widgets['inspection'].isChecked()
+        assert window.inspection_outlines.isChecked()
     else:
         assert window.layers()['boundaries'] is False
         assert window.cell_visible.isChecked() is False
@@ -506,7 +506,7 @@ def test_source_overlay_paints_fills_outlines_geometry_labels_then_selection(win
     state.select_refresh_cell(0, 0)
     solver_result = SimpleNamespace(request=SimpleNamespace(recognition=value, identity=state.geometry_id()), analysis=analysis)
     monkeypatch.setattr(type(window.solver_controller), 'current_result', property(lambda _: solver_result))
-    for key in ('cell', 'solver', 'inspection', 'detections', 'detection_labels', 'numeric',
+    for key in ('cell', 'solver', 'detections', 'detection_labels', 'numeric',
                 'boundaries', 'tiles'):
         window.visualization_state.widgets[key].setChecked(True)
     window.cell_overlay.setCurrentText('Predicted states')
@@ -905,3 +905,86 @@ def test_cell_and_solver_annotations_follow_paint_order_on_overlapping_grids(win
     assert window.canvas.annotation_at(state.snapshot, window.canvas.transform.to_viewport(x, y)).identity == second_cell
     click(window, x, y)
     assert state.selected == second_cell and state.selected_cell == slot
+
+
+def test_inspection_outlines_follow_clickable_targets_in_both_viewer_spaces(window):
+    first, second = board(), board(offset=12)
+    result = grids_result(first, second)
+    window.recognition_controller.accept_result(result)
+    state = window.session.selection
+    image = window.session.frame.image
+    publish(state, recognition(image, result, result.grids[0], first))
+
+    class Canvas:
+        def __init__(self):
+            self.lines = []
+            self.rectangles = []
+
+        def drawLine(self, x1, y1, x2, y2, paint):
+            self.lines.append(((x1, y1, x2, y2), paint.getColor(), paint.getStrokeWidth()))
+
+        def drawRect(self, rect, paint):
+            assert paint.getStyle() == skia.Paint.kStroke_Style
+            self.rectangles.append(tuple(rect))
+
+    def paint():
+        canvas = Canvas()
+        window.canvas.visualization(canvas, 4, 2)
+        return canvas
+
+    window.content_mode.setCurrentText('Source image')
+    window.set_all_layers_visible(False)
+    window.annotation_opacity.setValue(0)
+    window.vector_opacity.setValue(0)
+    window.stroke_width.setValue(7)
+    first_lines = [
+        (2.25, 1.5, 2.25, 8.75), (4.5, 1.5, 4.5, 8.75),
+        (8.25, 1.5, 8.25, 8.75), (9.5, 1.5, 9.5, 8.75),
+        (2.25, 1.5, 9.5, 1.5), (2.25, 3.25, 9.5, 3.25), (2.25, 8.75, 9.5, 8.75),
+    ]
+    canvas = paint()
+    assert canvas.rectangles == [d.box for d in result.detections]
+    assert [segment for segment, _, _ in canvas.lines] == first_lines
+    assert all(color >> 24 == 255 and width == .25 for _, color, width in canvas.lines)
+
+    publish(state, recognition(image, result, result.grids[1], second))
+    state.select(state.snapshot.geometry_id(0))
+    window.refresh_snapshot()
+    window.content_mode.setCurrentText('Source image')
+    assert window.visualization_state.scope.grids == {0}
+    second_lines = [(x1 + 12, y1, x2 + 12, y2) for x1, y1, x2, y2 in first_lines]
+    assert [segment for segment, _, _ in paint().lines] == first_lines + second_lines
+    window.layer_widgets['boundaries'].setChecked(True)
+    assert [segment for segment, _, _ in paint().lines].count(first_lines[1]) == 2  # transparent Grid stroke
+    window.vector_opacity.setValue(100)
+    assert [segment for segment, _, _ in paint().lines].count(first_lines[1]) == 1
+    window.layer_widgets['boundaries'].setChecked(False)
+
+    hover = inspect(window, 16.5, 2)
+    assert 'Recognition cell row 0, column 1 · Geometry 2' in hover
+    window.inspection_outlines.setChecked(False)
+    assert not paint().rectangles and not paint().lines
+    assert inspect(window, 16.5, 2) == hover
+    click(window, 16.5, 2)
+    assert state.geometry_id() == state.snapshot.geometry_id(1) and state.selected_cell == (0, 1)
+    assert paint().rectangles.count((16.5, 1.5, 20.25, 3.25)) == 2
+
+    click(window, 4, 14)
+    timer = state.snapshot.detection_id(2)
+    assert state.selected == timer and state.selected_cell is None
+    assert any(color == 0xffffffff for _, color, _ in paint().lines)
+    window.navigate_result(timer)
+    assert state.selected == timer and window.viewer_content.kind == 'source'
+
+    click(window, 16.5, 2)
+    window.content_mode.setCurrentText('Recognized board')
+    window.inspection_outlines.setChecked(True)
+    canvas = paint()
+    assert len(canvas.lines) == 7
+    assert ((32, 0, 32, 64), 0xff167d86, .25) in canvas.lines
+    assert ((0, 32, 96, 32), 0xff167d86, .25) in canvas.lines
+    window.inspection_outlines.setChecked(False)
+    assert not paint().lines
+    click(window, 32, 32)
+    assert state.selected_cell == (1, 1)
+    assert paint().rectangles.count((32, 32, 64, 64)) == 2
