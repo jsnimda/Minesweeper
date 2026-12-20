@@ -365,7 +365,7 @@ def test_recognition_group_and_cell_performance_keep_viewer_context(app, window,
     assert 'Shared grid-level cell recognition' in measurement(window, 'Scope')
 
 
-def test_viewer_routes_spatial_selection_through_the_active_explorer(app, window, tmp_path, monkeypatch):
+def test_viewer_targets_keep_their_inspector_context_across_outer_tabs(app, window, tmp_path, monkeypatch):
     recorder, context = prepare(window, tmp_path)
     traced_fixture(window, monkeypatch)
     run(app, window, 'all')
@@ -388,12 +388,13 @@ def test_viewer_routes_spatial_selection_through_the_active_explorer(app, window
         trace = next(root.trace_id for root in panel._roots if root.execution_id == reference.execution_id)
         assert panel.selected_key == panel._trace_keys[trace, reference.span_id]
         assert timeline.selected_identity == (trace, reference.span_id)
-        assert panel.inspector.title.text() == panel.tree.currentItem().text(0)
-        assert tabs.currentWidget() is panel.inspector
         assert window.explorer_tabs.currentWidget() is panel.explorer
         assert window.inspection_tabs.currentWidget() is window.layers_panel
         assert window.canvas.transform == transform
         assert window.layers() == layers
+
+    def visible_pages():
+        return [tabs.tabText(i) for i in range(tabs.count()) if tabs.isTabVisible(i)]
 
     window.inspection_tabs.setCurrentWidget(window.layers_panel)
     click_viewer(window, 5, 15)
@@ -404,10 +405,13 @@ def test_viewer_routes_spatial_selection_through_the_active_explorer(app, window
     click_viewer(window, 6, 5)
     assert state.selected_cell == (1, 1) and tabs.currentWidget() is window.inspector_controller.cell_inspector
     assert window.explorer_tabs.currentWidget() is window.recognition_explorer
-    assert window.inspection_tabs.currentWidget() is window.inspector_panel
+    assert window.inspection_tabs.currentWidget() is window.layers_panel
+    cell_pages = visible_pages()
+    assert cell_pages == ['Properties', 'Cell', 'Performance', 'Image']
 
     window.explorer_tabs.setCurrentWidget(panel.explorer)
-    window.inspection_tabs.setCurrentWidget(window.layers_panel)
+    assert visible_pages() == cell_pages
+    assert tabs.currentWidget() is window.inspector_controller.cell_inspector
     panel.tree.collapseAll()
     click_viewer(window, 5, 15)
     assert state.selected == state.snapshot.detection_id(2) and state.selected_cell is None
@@ -422,9 +426,22 @@ def test_viewer_routes_spatial_selection_through_the_active_explorer(app, window
     click_viewer(window, 6, 5)
     assert state.selected.kind == 'cell' and state.selected_cell == (1, 1)
     assert_producer(state.cell_result)
+    assert visible_pages() == cell_pages
+    assert tabs.currentWidget() is window.inspector_controller.cell_inspector
+    operation = panel.tree.currentItem()
+    panel.tree.itemClicked.emit(operation, 0)
+    assert visible_pages() == ['Performance', 'Image']
+    assert tabs.currentWidget() is panel.inspector
+    assert panel.inspector.title.text() == operation.text(0)
+    assert window.inspection_tabs.currentWidget() is window.layers_panel
+    window.explorer_tabs.setCurrentWidget(window.recognition_explorer)
+    assert visible_pages() == ['Performance', 'Image']
+    window.explorer_tabs.setCurrentWidget(panel.explorer)
     window.actions['select_cells'].setChecked(True)
     click_viewer(window, 3, 2, modifiers=Qt.KeyboardModifier.ShiftModifier)
     assert state.selected_cell == (0, 0) and state.refresh_cells == ((0, 0),)
+    assert visible_pages() == cell_pages
+    assert tabs.currentWidget() is window.inspector_controller.cell_inspector
     assert_producer(state.cell_result)
     window.actions['select_cells'].setChecked(False)
 
@@ -455,7 +472,7 @@ def test_viewer_routes_spatial_selection_through_the_active_explorer(app, window
             click_annotation(window, state.snapshot.geometry_id(0))
     assert state.selected == state.snapshot.geometry_id(0)
     assert panel.tree.currentItem() is item and timeline.selected_identity == span
-    assert tabs.currentWidget() is window.inspector_controller.image_inspector
+    assert tabs.currentWidget() is window._inspector_widgets['properties']
     assert window.explorer_tabs.currentWidget() is panel.explorer
     assert window.inspection_tabs.currentWidget() is window.layers_panel
 
@@ -466,6 +483,20 @@ def test_viewer_routes_spatial_selection_through_the_active_explorer(app, window
     assert state.selected == state.snapshot.geometry_id(0)
     assert panel.tree.currentItem() is item and timeline.selected_identity == span
     assert tabs.currentWidget() is window.history_inspector
+    assert visible_pages() == ['History']
+    assert window.inspection_tabs.currentWidget() is window.layers_panel
+    window.explorer_tabs.setCurrentWidget(window.recognition_explorer)
+    window.result_tree.setCurrentItem(window.result_tree.topLevelItem(0))
+    window.explorer_tabs.setCurrentWidget(panel.explorer)
+    panel.tree.setCurrentItem(panel.tree.topLevelItem(0))
+    panel.tree.itemClicked.emit(panel.tree.currentItem(), 0)
+    assert state.selected == state.snapshot.geometry_id(0)
+    assert panel.tree.currentItem() is item and timeline.selected_identity == span
+    assert visible_pages() == ['History']
+    window.history_panel.return_to_live()
+    assert tabs.currentWidget() is window._inspector_widgets['properties']
+    assert window.inspection_tabs.currentWidget() is window.layers_panel
+    assert window.explorer_tabs.currentWidget() is panel.explorer
 
 
 def test_trials_and_observations_require_current_explicit_measurements(window, monkeypatch):
@@ -643,16 +674,17 @@ def test_numeric_replacement_preserves_other_producers_and_run_all_history(app, 
         previous = value
 
     panel.select_trace_span(original_trace.id, original_refs[selected_index].span_id)
-    assert window.explorer_tabs.currentWidget() is panel.explorer
+    assert window.explorer_tabs.currentWidget() is window.recognition_explorer
     assert operations.isHidden()
     assert measurement(window, 'Execution ID') == '#2'
     assert measurement(window, 'Wall time') == old_duration
-    window.explorer_tabs.setCurrentWidget(window.recognition_explorer)
+    window.explorer_tabs.setCurrentWidget(panel.explorer)
     assert window.inspector_pages.currentWidget() is panel.inspector
-    assert measurement(window, 'Execution ID') == '#4'
+    assert measurement(window, 'Execution ID') == '#2'
+    window.explorer_tabs.setCurrentWidget(window.recognition_explorer)
 
     state.select(ResultId(state.selected.snapshot, 'numeric', selected_index))
-    window.refresh_selection()
+    window.inspect_recognition_selection()
     assert performance_visible(window) and operations.isHidden()
     assert window.inspector_pages.currentWidget() is window.inspector_controller.numeric_diagnostics
     window.select_inspector_page('performance')
@@ -680,10 +712,12 @@ def test_numeric_replacement_preserves_other_producers_and_run_all_history(app, 
 
     panel.select_trace_span(original_trace.id, original_refs[selected_index].span_id)
     window.inspection_tabs.setCurrentWidget(window.solver_panel)
+    window.explorer_tabs.setCurrentWidget(panel.explorer)
     click_annotation(window, numeric)
     timeline = window.diagnostics_panel.timeline
     assert timeline.selected_identity == (previous.execution_trace.id, live.operation_for(previous).span_id)
     assert panel.selected_key == panel._trace_keys[timeline.selected_identity]
+    assert window.inspector_pages.currentWidget() is window.inspector_controller.numeric_diagnostics
     assert measurement(window, 'Execution ID') == '#4'
     assert window.explorer_tabs.currentWidget() is panel.explorer
     assert window.inspection_tabs.currentWidget() is window.solver_panel

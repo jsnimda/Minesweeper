@@ -101,7 +101,8 @@ def test_click_priority_modes_and_detection_fallback():
     window = SimpleNamespace(content_mode=content, canvas=SimpleNamespace(transform=ViewportTransform(), image_size=(10, 10), annotation_at=lambda *_: None),
         explorer_tabs=SimpleNamespace(currentWidget=object), performance_panel=SimpleNamespace(explorer=object()),
         actions={'select_cells': SimpleNamespace(isEnabled=lambda: False, isChecked=lambda: False)},
-        session=SimpleNamespace(selection=selection), select_inspector_page=lambda x: events.append('tab'),
+        session=SimpleNamespace(selection=selection), inspect_recognition_selection=lambda *, page=None: (
+            (events.append('tab') if page else None), events.extend(['diagnostics', 'redraw'])),
         inspector_controller=SimpleNamespace(cell_inspector=object()), show_diagnostics=lambda: events.append('diagnostics'), redraw=lambda: events.append('redraw'),
         result_tree_controller=SimpleNamespace(sync_selection=lambda: events.append('tree')),
         refresh_selection=lambda **kwargs: events.extend(['diagnostics', 'redraw']), layers=lambda: {'detections': True},
@@ -134,11 +135,11 @@ def _inspection_window(selection, events):
         canvas=SimpleNamespace(transform=ViewportTransform(), image_size=(40, 20), annotation_at=lambda *_: None),
         actions={'select_cells': SimpleNamespace(isEnabled=lambda: False, isChecked=lambda: False)},
         session=SimpleNamespace(selection=selection),
-        select_inspector_page=lambda value: events.append('inspector'),
+        inspect_recognition_selection=lambda *, page=None: events.append(
+            'inspector' if page else ('follow', selection.selected)),
         inspector_controller=SimpleNamespace(cell_inspector=object()),
         result_tree_controller=SimpleNamespace(sync_selection=lambda: events.append(('tree', selection.selected))),
         layers=lambda: {'detections': False}, vector_opacity=SimpleNamespace(value=lambda: 0),
-        refresh_selection=lambda **kwargs: events.append(('follow', selection.selected)),
         show_diagnostics=lambda: events.append('diagnostics'), redraw=lambda: events.append('redraw'),
     )
 
@@ -256,7 +257,8 @@ def test_select_cells_ignores_non_cell_annotations(annotation_over_cell):
         content_mode=SimpleNamespace(currentText=lambda: 'Source image'), canvas=canvas,
         explorer_tabs=SimpleNamespace(currentWidget=object), performance_panel=SimpleNamespace(explorer=object()),
         actions={'select_cells': action}, session=SimpleNamespace(selection=selection),
-        select_inspector_page=lambda value: events.append('inspector'),
+        inspect_recognition_selection=lambda *, page=None: (
+            (events.append('inspector') if page else None), events.append('refresh')),
         inspector_controller=SimpleNamespace(cell_inspector=object()),
         result_tree_controller=SimpleNamespace(sync_selection=lambda: events.append('tree')),
         refresh_selection=lambda **kwargs: events.append('refresh'),

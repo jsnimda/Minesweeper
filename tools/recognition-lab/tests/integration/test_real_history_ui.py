@@ -51,7 +51,7 @@ def test_solver_gameplay_images_and_restore(app, game):
     transform, inspector, timeline = w.canvas.transform, w.inspector_pages.currentWidget(), w.diagnostics_panel.currentWidget()
     w.inspection_tabs.setCurrentWidget(w.layers_panel)
     assert panel.select_record(solver.id)
-    assert w.inspection_tabs.currentWidget() is w.inspector_panel
+    assert w.inspection_tabs.currentWidget() is w.layers_panel
     tabs = w.inspector_pages
     assert tabs.currentWidget() is w.history_inspector
     assert [tabs.tabText(i) for i in range(tabs.count()) if tabs.isTabVisible(i)] == ['History']

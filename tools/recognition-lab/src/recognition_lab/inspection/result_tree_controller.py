@@ -26,12 +26,14 @@ def _expand_parents(item):
 class ResultTreeController:
     def __init__(self, tree: QTreeWidget, selection: RecognitionSelection,
                  selection_changed: Callable[[], None], navigate: Callable[[ResultId], None],
-                 preserve_overview: Callable[[], bool] = lambda: False):
+                 preserve_overview: Callable[[], bool] = lambda: False,
+                 selection_enabled: Callable[[], bool] = lambda: True):
         self.tree = tree
         self.selection = selection
         self.selection_changed = selection_changed
         self.navigate = navigate
         self.preserve_overview = preserve_overview
+        self.selection_enabled = selection_enabled
         self._snapshot = None
         self._derived_signature = None
         self._detection_identity = None
@@ -39,11 +41,16 @@ class ResultTreeController:
         tree.itemDoubleClicked.connect(self._double_clicked)
 
     def _current_changed(self, current, previous):
+        if not self.selection_enabled():
+            with QSignalBlocker(self.tree):
+                self.tree.setCurrentItem(previous)
+            return
         self.selection.select(_identity(current))
         self.selection_changed()
 
     def _double_clicked(self, item, column):
-        self.navigate(_identity(item))
+        if self.selection_enabled():
+            self.navigate(_identity(item))
 
     def current_identity(self):
         """Return the selected tree identity, including logical groups."""

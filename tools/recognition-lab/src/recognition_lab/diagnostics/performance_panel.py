@@ -168,18 +168,15 @@ class PerformancePanel:
         self._trace_keys = {}
         self._traces = ()
         self._timeline = None
-        self._inspector_pages = None
+        self._inspect_selection = None
+        self._selection_enabled = lambda: True
         self.tree.currentItemChanged.connect(self._current_changed)
         self.tree.itemClicked.connect(self._item_clicked)
         self.tree.hide()
 
-    def bind_navigation(self, explorer_tabs, inspector_pages, refresh_inspector, show_inspector):
-        self._explorer_tabs = explorer_tabs
-        self._inspector_pages = inspector_pages
-        self._previous_inspector = None
-        self._refresh_inspector = refresh_inspector
-        self._show_inspector = show_inspector
-        explorer_tabs.currentChanged.connect(self._explorer_changed)
+    def bind_navigation(self, inspect_selection, selection_enabled):
+        self._inspect_selection = inspect_selection
+        self._selection_enabled = selection_enabled
 
     def bind_timeline(self, timeline):
         self._timeline = timeline
@@ -190,37 +187,28 @@ class PerformancePanel:
     def select_trace_span(self, trace_id, span_id):
         """An explicit timeline action selects and reveals its measured tree node."""
         item = self._items.get(self._trace_keys.get((trace_id, span_id)))
-        if item is None:
+        if item is None or not self._selection_enabled():
             return
-        self._reveal_operation(item, activate=True)
+        self._reveal_operation(item)
+        if self._inspect_selection is not None:
+            self._inspect_selection(reveal=True)
 
-    def _reveal_operation(self, item, *, activate=False):
+    def _reveal_operation(self, item):
         parent = item.parent()
         while parent is not None:
             parent.setExpanded(True)
             parent = parent.parent()
-        self.tree.setCurrentItem(item)
-        if activate and self._inspector_pages is not None:
-            self._explorer_tabs.setCurrentWidget(self.explorer)
-            self._show_inspector()
+        with QSignalBlocker(self.tree):
+            self.tree.setCurrentItem(item)
         self.tree.scrollToItem(item)
         self._display_selection(item, reveal=True)
 
-    def _explorer_changed(self, index):
-        if self._explorer_tabs.currentWidget() is self.explorer:
-            self._previous_inspector = self._inspector_pages.currentWidget()
-            self._refresh_inspector()
-        else:
-            previous = self._previous_inspector if self._inspector_pages.currentWidget() is self.inspector else None
-            self._refresh_inspector(restore=previous)
-
     def _item_clicked(self, item, column):
-        if self._timeline is not None:
-            node, _, _ = self._nodes.get(self._key(item), (None, None, None))
-            if node is not None and node.trace_id is not None:
-                self._timeline.select_span(node.trace_id, node.span_id, reveal=True)
-        if self._inspector_pages is not None:
-            self._show_inspector()
+        if not self._selection_enabled():
+            return
+        self._display_selection(item, reveal=True)
+        if self._inspect_selection is not None:
+            self._inspect_selection(reveal=True)
 
     def _column_menu(self, position):
         menu = QMenu(self.tree)
@@ -241,13 +229,17 @@ class PerformancePanel:
         return self._key(self.tree.currentItem())
 
     def _current_changed(self, current, previous):
+        if not self._selection_enabled():
+            with QSignalBlocker(self.tree):
+                self.tree.setCurrentItem(previous)
+            return
         self._display_selection(current)
-        if self._inspector_pages is not None and self._explorer_tabs.currentWidget() is self.explorer:
-            self._refresh_inspector()
+        if self._inspect_selection is not None:
+            self._inspect_selection()
 
     def _display_selection(self, current, *, reveal=False):
-        if self._inspector_pages is None or self._explorer_tabs.currentWidget() is self.explorer:
-            self.show_selected_operation()
+        if self._inspect_selection is None:
+            self.show_operation(self._key(current))
         if self._timeline is not None:
             node, _, _ = self._nodes.get(self._key(current), (None, None, None))
             if node is not None:
@@ -255,9 +247,10 @@ class PerformancePanel:
             else:
                 self._timeline.select_span()
 
-    def show_selected_operation(self):
-        node, parent, root = self._nodes.get(self.selected_key, (None, None, None))
+    def show_operation(self, key):
+        node, parent, root = self._nodes.get(key, (None, None, None))
         self.inspector.set_node(node, parent, root.session_execution_id if root is not None else None)
+        return node is not None
 
     def _operation_key(self, reference):
         root = self._execution_roots.get(reference.execution_id)
@@ -270,11 +263,9 @@ class PerformancePanel:
             return key
 
     def select_operation(self, reference):
-        """Reveal a viewer's producer in the active Performance explorer."""
+        """Highlight a viewer's producer without changing the inspection target."""
         if reference is not None and (key := self._operation_key(reference)) is not None:
             self._reveal_operation(self._items[key])
-            if self._inspector_pages is not None:
-                self._refresh_inspector(restore=self.inspector)
 
     def inspection_for(self, reference, path, scope, selection_key):
         """Project a retained operation or one of its explicitly keyed measurements."""

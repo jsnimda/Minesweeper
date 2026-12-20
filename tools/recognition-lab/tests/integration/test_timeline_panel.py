@@ -131,13 +131,15 @@ def test_timeline_in_dock_selects_performance_without_touching_recognition(app, 
         window.show()
         window.resizeDocks([window.diagnostics_dock], [300], Qt.Orientation.Vertical)
         app.processEvents()
+        window.inspection_tabs.setCurrentWidget(window.solver_panel)
         click_span(timeline.canvas, 2)
-        assert window.explorer_tabs.currentWidget() is window.performance_panel.explorer
+        assert window.explorer_tabs.currentWidget() is window.recognition_explorer
+        assert window.inspection_tabs.currentWidget() is window.solver_panel
         assert window.inspector_pages.currentWidget() is window.performance_panel.inspector
         assert timeline.selected_identity == ('run', 2)
         assert (state.selected, state.selected_cell) == (selected, cell)
-        window.explorer_tabs.setCurrentIndex(0)
-        assert window.inspector_pages.currentWidget() is previous
+        window.explorer_tabs.setCurrentWidget(window.performance_panel.explorer)
+        assert window.inspector_pages.currentWidget() is window.performance_panel.inspector
         assert (state.selected, state.selected_cell) == (selected, cell)
         window.set_frame(Frame(np.array(Image.new('RGB', (20, 20))), None, 'new'))
         assert timeline.active_trace_id is None and timeline.selected_identity is None

@@ -115,8 +115,9 @@ def test_capture_execution_waits_and_restores(app, window, monkeypatch, region):
     window.resizeDocks([window.diagnostics_dock], [350], Qt.Orientation.Vertical)
     app.processEvents()
     waiting_span = next(span for span in retained.spans if span.name == 'Scheduled wait')
+    explorer = window.explorer_tabs.currentWidget()
     click_span(timeline.canvas, waiting_span.id)
-    assert window.explorer_tabs.currentWidget() is panel.explorer
+    assert window.explorer_tabs.currentWidget() is explorer
     assert panel.tree.currentItem().text(0) == 'Scheduled wait'
     assert measurement(window, 'Wall time') == '350.000 ms'
     assert timeline.selected_identity == (retained.id, waiting_span.id)
@@ -131,7 +132,8 @@ def test_capture_execution_waits_and_restores(app, window, monkeypatch, region):
     assert window.session.frame is frame and panel._traces == (retained,)
     window.history_panel.return_to_live()
     assert tabs.currentWidget() is panel.inspector
-    assert measurement(window, 'Scope') == 'Acquisition of the current source image.'
+    assert measurement(window, 'Execution ID') == '#1'
+    assert panel.inspector.title.text() == panel.tree.currentItem().text(0)
 
 
 @pytest.mark.parametrize(('region', 'failure'), [

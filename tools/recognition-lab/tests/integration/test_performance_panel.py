@@ -97,10 +97,11 @@ def test_explorer_tabs_and_inspector_do_not_change_recognition_selection(app, is
         window.inspection_tabs.setCurrentWidget(window.layers_panel)
         window.explorer_tabs.setCurrentWidget(panel.explorer)
         assert window.inspection_tabs.currentWidget() is window.layers_panel
-        assert window.inspector_pages.currentWidget() is panel.inspector
+        assert window.inspector_pages.currentWidget() is recognition_inspector
         item = find(panel.tree, '#2 Cell recognition')
         assert item is not None
         panel.tree.setCurrentItem(item)
+        panel.tree.itemClicked.emit(item, 0)
         assert panel.inspector.title.text() == '#2 Cell recognition'
         assert window.inspection_tabs.currentWidget() is window.layers_panel
         tabs = window.inspector_pages
@@ -110,11 +111,13 @@ def test_explorer_tabs_and_inspector_do_not_change_recognition_selection(app, is
         assert tabs.currentWidget() is window.inspector_controller.image_inspector
         panel.tree.itemClicked.emit(item, 0)
         assert tabs.currentWidget() is panel.inspector
-        assert window.inspection_tabs.currentWidget() is window.inspector_panel
+        assert window.inspection_tabs.currentWidget() is window.layers_panel
         assert state.selected == selected and state.selected_cell == cell
         window.refresh_selection()
         assert panel.tree.currentItem() is item
         window.explorer_tabs.setCurrentIndex(0)
+        assert window.inspector_pages.currentWidget() is panel.inspector
+        window.result_tree.itemClicked.emit(window.result_tree.currentItem(), 0)
         assert window.inspector_pages.currentWidget() is recognition_inspector
         assert state.selected == selected and state.selected_cell == cell
         window.set_frame(Frame(np.array(Image.new('RGB', (20, 20))), None, 'new'))

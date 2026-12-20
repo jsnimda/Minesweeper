@@ -301,9 +301,11 @@ class MainWindow(QMainWindow):
         self.result_tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.result_tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.result_tree_controller = ResultTreeController(
-            self.result_tree, self.session.selection, self.refresh_selection, self.navigate_result,
+            self.result_tree, self.session.selection, self.inspect_recognition_selection, self.navigate_result,
             preserve_overview=lambda: (hasattr(self, 'visualization_state')
-                and self.visualization_state.context == ('overview', self.session.generation)))
+                and self.visualization_state.context == ('overview', self.session.generation)),
+            selection_enabled=self._live_inspection_enabled)
+        self.result_tree.itemClicked.connect(self._reinspect_recognition_item)
         self.results_empty = QLabel('No recognition results available.'); self.results_empty.setWordWrap(True)
         explorer_layout.addWidget(images_heading)
         explorer_layout.addWidget(self.images_empty)
@@ -335,12 +337,27 @@ class MainWindow(QMainWindow):
         self.inspection_tabs.addTab(self.solver_panel, 'Solver')
         self.inspection_dock = self.make_dock('Inspection', self.inspection_tabs, Qt.DockWidgetArea.RightDockWidgetArea)
         self.performance_panel.bind_navigation(
-            self.explorer_tabs, self.inspector_pages, self.refresh_inspector_tabs,
-            lambda: self.select_inspector_page('performance'))
+            self.inspect_performance_selection, self._live_inspection_enabled)
+
+    def _live_inspection_enabled(self):
+        history = getattr(self, 'history_viewer', None)
+        return history is None or not history.active
+
+    def _reinspect_recognition_item(self, item, column):
+        if self._inspected_operation is not None and self._live_inspection_enabled():
+            self.inspect_recognition_selection()
+
+    def inspect_recognition_selection(self, *, page=None):
+        self._inspected_operation = None
+        if page is not None:
+            self.refresh_inspector_tabs(restore=self._inspector_widgets[page])
+        self.refresh_selection()
+
+    def inspect_performance_selection(self, *, reveal=False):
+        self._inspected_operation = self.performance_panel.selected_key
+        self.refresh_inspector_tabs(restore=self.performance_panel.inspector if reveal else None)
 
     def select_inspector_page(self, mode):
-        if mode == 'cell' and self.explorer_tabs.currentWidget() is self.performance_panel.explorer:
-            self.explorer_tabs.setCurrentWidget(self.recognition_explorer)
         self.refresh_inspector_tabs(restore=self._inspector_widgets[mode])
         self.inspection_tabs.setCurrentWidget(self.inspector_panel)
 
@@ -360,11 +377,10 @@ class MainWindow(QMainWindow):
             key = ('history', history.record.id)
             available = {'history'}
             preferred = 'history'
-        elif self.explorer_tabs.currentWidget() is self.performance_panel.explorer:
-            self.performance_panel.show_selected_operation()
-            operation = self.performance_panel.selected_key
-            key = ('performance', operation)
-            preferred = 'performance' if operation is not None else 'image'
+        elif (self._inspected_operation is not None
+              and self.performance_panel.show_operation(self._inspected_operation)):
+            key = ('performance', self._inspected_operation)
+            preferred = 'performance'
             available = {preferred}
             if frame is not None:
                 available.add('image')
@@ -389,21 +405,21 @@ class MainWindow(QMainWindow):
                 if cell is not None:
                     available.add('cell')
                     preferred = 'cell'
-            if self.explorer_tabs.currentWidget() is self.recognition_explorer:
-                image = frame.image if frame is not None else None
-                if identity is None:
-                    acquisition = self.live_performance.operation_for(image)
-                    inspection = (self.performance_panel.inspection_for(
-                        acquisition, (), 'Acquisition of the current source image.', ('acquisition',))
-                        if acquisition is not None else None)
-                    measurements = (inspection,) if inspection is not None else ()
-                    key = ('source image', self.session.generation, acquisition)
-                else:
-                    measurements = recognition_performance(selection, identity, image, self.pipeline,
-                                                           self.live_performance, self.performance_panel)
-                self.performance_panel.inspector.set_context(key, measurements)
-                if measurements:
-                    available.add('performance')
+            self._inspected_operation = None
+            image = frame.image if frame is not None else None
+            if identity is None:
+                acquisition = self.live_performance.operation_for(image)
+                inspection = (self.performance_panel.inspection_for(
+                    acquisition, (), 'Acquisition of the current source image.', ('acquisition',))
+                    if acquisition is not None else None)
+                measurements = (inspection,) if inspection is not None else ()
+                key = ('source image', self.session.generation, acquisition)
+            else:
+                measurements = recognition_performance(selection, identity, image, self.pipeline,
+                                                       self.live_performance, self.performance_panel)
+            self.performance_panel.inspector.set_context(key, measurements)
+            if measurements:
+                available.add('performance')
 
         tabs = self.inspector_pages
         current = tabs.currentWidget()
@@ -419,7 +435,7 @@ class MainWindow(QMainWindow):
             target = current
         elif (restore is None and key != self._inspector_context
               and (history is None or not history.active)
-              and self.explorer_tabs.currentWidget() is self.recognition_explorer
+              and self._inspected_operation is None
               and (acquisition is not None or (selection.selected is not None and not same_recognition_object))):
             remembered = self._inspector_widgets.get(self._recognition_inspector_preference)
             if remembered in widgets:
@@ -458,13 +474,13 @@ class MainWindow(QMainWindow):
             ('performance', 'Performance'), ('history', 'History'), ('image', 'Image'),
         ):
             self.inspector_pages.addTab(self._inspector_widgets[mode], label)
+        self._inspected_operation = None
         self._inspector_context = None
         self.inspector_pages.tabBarClicked.connect(self._remember_recognition_inspector_tab)
         return panel
 
     def _remember_recognition_inspector_tab(self, index):
-        if (index < 0 or self.explorer_tabs.currentWidget() is not self.recognition_explorer
-                or (self.history_viewer is not None and self.history_viewer.active)):
+        if index < 0 or self._inspected_operation is not None or not self._live_inspection_enabled():
             return
         self._recognition_inspector_preference = next(
             (mode for mode, widget in self._inspector_widgets.items()
@@ -1872,9 +1888,7 @@ class MainWindow(QMainWindow):
             if selecting:
                 selection.select_refresh_cell(*cell, extend=extend)
             selection.select_cell(*cell)
-            if not performance_active:
-                self.select_inspector_page('cell')
-            self.refresh_selection()
+            self.inspect_recognition_selection(page='cell')
             if performance_active:
                 self.select_viewer_producer()
             return
@@ -1882,6 +1896,7 @@ class MainWindow(QMainWindow):
             return
         selection.clear_selected_cell()
         if mode == 'Recognized board':
+            self._inspected_operation = None
             self.show_diagnostics(); self.redraw()
             return
         # Detection selection is an inspection action, independent of whether
@@ -1890,7 +1905,7 @@ class MainWindow(QMainWindow):
             selection.snapshot, self.canvas.transform, point, self.canvas.image_size, True)
         selection.select(identity)
         self.result_tree_controller.sync_selection()
-        self.refresh_selection()
+        self.inspect_recognition_selection()
         if performance_active and identity is not None:
             self.select_viewer_producer()
 
