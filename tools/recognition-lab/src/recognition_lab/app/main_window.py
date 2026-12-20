@@ -480,6 +480,8 @@ class MainWindow(QMainWindow):
             self.layer_groups[title] = group
             forms[title] = form
             layout.addWidget(group)
+        self.show_all_layers = QCheckBox('Show all layers')
+        layout.insertWidget(layout.indexOf(self.layer_groups['Detection']), self.show_all_layers)
         layout.addStretch(1)
 
         self.pixel_grid = QCheckBox('Show source pixel grid')
@@ -608,6 +610,8 @@ class MainWindow(QMainWindow):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         widgets = {**self.layer_widgets, 'cell': self.cell_visible, 'solver': self.solver_overlay}
         self.visualization_state = VisualizationState(widgets, self.automatic_visualization, groups)
+        self.recognition_visibility_checks = (*widgets.values(), self.solver_probability_labels)
+        self.show_all_layers.toggled.connect(self.set_all_layers_visible)
         outer = QWidget()
         outer_layout = QVBoxLayout(outer)
         outer_layout.setContentsMargins(4, 4, 4, 4)
@@ -1113,18 +1117,36 @@ class MainWindow(QMainWindow):
         if not self.history_viewer.active:
             self.redraw()
 
-    def redraw(self, *args):
-        if hasattr(self, 'history_viewer') and self.history_viewer.active:
-            self.history_viewer.draw()
-            return
-        selection = self.session.selection
-        result = self.session.result
-        self.visualization_state.sync(selection.snapshot, self.result_tree_controller.current_identity(),
-                                      selection.detection_identity, self.session.generation)
-        scope = self.visualization_state.scope
+    def set_all_layers_visible(self, visible):
+        if self.cell_visible.isChecked() != visible:
+            self.app_settings.setValue('layers/cell_visible', visible)
+        for checkbox in self.recognition_visibility_checks:
+            with QSignalBlocker(checkbox):
+                checkbox.setChecked(visible)
+        if self.history_viewer.active:
+            self.sync_layer_checkboxes()
+        else:
+            self.redraw()
+
+    def sync_layer_checkboxes(self):
+        with QSignalBlocker(self.show_all_layers):
+            self.show_all_layers.setChecked(all(check.isChecked() for check in self.recognition_visibility_checks))
         if self.actions['grid'].isChecked() != self.layer_widgets['boundaries'].isChecked():
             with QSignalBlocker(self.actions['grid']):
                 self.actions['grid'].setChecked(self.layer_widgets['boundaries'].isChecked())
+
+    def redraw(self, *args):
+        historical = hasattr(self, 'history_viewer') and self.history_viewer.active
+        selection = self.session.selection
+        if not historical:
+            self.visualization_state.sync(selection.snapshot, self.result_tree_controller.current_identity(),
+                                          selection.detection_identity, self.session.generation)
+        self.sync_layer_checkboxes()
+        if historical:
+            self.history_viewer.draw()
+            return
+        result = self.session.result
+        scope = self.visualization_state.scope
         style = RecognitionStyle(self.stroke_mode.currentData(), self.stroke_width.value(), self.vector_opacity.value() / 100)
         self.viewer_content.update()
         cell_result = selection.cell_result
