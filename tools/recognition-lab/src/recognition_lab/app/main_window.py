@@ -633,10 +633,9 @@ class MainWindow(QMainWindow):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.RestoreDefaults)
         self.restore_layers_button = buttons.button(QDialogButtonBox.StandardButton.RestoreDefaults)
         self.restore_layers_button.clicked.connect(self.restore_layer_defaults)
-        layout.addWidget(buttons)
+        layout.insertWidget(layout.indexOf(self.layer_groups['Annotation appearance']), buttons)
         layout.addStretch(1)
         scroll = self.scroll_panel(panel)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         widgets = {**self.layer_widgets, 'cell': self.cell_visible, 'solver': self.solver_overlay}
         self.visualization_state = VisualizationState(widgets, self.automatic_visualization, groups)
         self.recognition_visibility_checks = (*widgets.values(), self.solver_probability_labels)
@@ -1209,7 +1208,7 @@ class MainWindow(QMainWindow):
                                           selection.detection_identity, self.session.generation)
         self.sync_layer_checkboxes()
         if historical:
-            self.history_viewer.draw()
+            self.overlay.update()
             return
         if self.canvas.pixel_grid_visible != self.pixel_grid.isChecked():
             self.canvas.set_pixel_grid_visible(self.pixel_grid.isChecked())

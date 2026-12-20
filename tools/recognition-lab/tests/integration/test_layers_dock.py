@@ -2,6 +2,7 @@ import numpy as np
 import pytest
 import skia
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QShortcutEvent
 from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QCheckBox, QDialogButtonBox, QGroupBox, QScrollArea
@@ -23,8 +24,8 @@ def test_group_hierarchy_and_independent_controls(app):
                   'Recognition diagnostics', 'Annotation appearance', 'Vector appearance', 'Desktop overlay']
         scroll, = window.layers_panel.findChildren(QScrollArea)
         panel = scroll.widget()
-        groups = [panel.layout().itemAt(i).widget() for i in range(panel.layout().count() - 2)]
-        buttons = panel.layout().itemAt(panel.layout().count() - 2).widget()
+        groups = [panel.layout().itemAt(i).widget() for i in range(panel.layout().count() - 1)]
+        buttons = groups.pop(8)
         assert buttons.button(QDialogButtonBox.StandardButton.RestoreDefaults) is window.restore_layers_button
         assert groups[2] is window.show_all_layers
         assert type(groups[2]) is QCheckBox and not groups[2].isTristate()
@@ -83,6 +84,31 @@ def test_group_hierarchy_and_independent_controls(app):
         assert (window.stroke_width.value(), window.stroke_width.suffix()) == (1, ' physical px')
         window.layer_widgets['tiles'].setChecked(True)
         assert window.layers()['tiles'] and not window.layers()['crops']
+    finally:
+        window.close(); app.processEvents()
+
+
+def test_narrow_layers_dock_can_scroll_to_controls(app):
+    window = MainWindow()
+    try:
+        window.inspection_tabs.setCurrentWidget(window.layers_panel)
+        window.show()
+        scroll, = window.layers_panel.findChildren(QScrollArea)
+        for width in (220, 650, 220):
+            window.resizeDocks([window.inspection_dock], [width], Qt.Orientation.Horizontal)
+            app.processEvents()
+            assert abs(window.inspection_dock.width() - width) <= 2
+            horizontal = scroll.horizontalScrollBar()
+            if scroll.widget().width() > scroll.viewport().width():
+                assert horizontal.maximum() > 0 and horizontal.isVisible()
+                horizontal.setValue(horizontal.maximum())
+                assert scroll.widget().geometry().right() == scroll.viewport().rect().right()
+            assert scroll.verticalScrollBar().isVisible()
+            for widget in (window.cell_legend, window.solver_overlay_legend,
+                           window.restore_layers_button, window.opacity):
+                scroll.ensureWidgetVisible(widget)
+                app.processEvents()
+                assert not widget.visibleRegion().isEmpty()
     finally:
         window.close(); app.processEvents()
 
@@ -397,5 +423,23 @@ def test_restore_layer_defaults_leaves_history_view_intact(app, monkeypatch):
         window.history_viewer.record = None
         window.redraw()
         assert not window.canvas.pixel_grid_visible
+    finally:
+        window.close(); app.processEvents()
+
+
+def test_individual_layer_changes_leave_historical_canvas_intact(app):
+    window = MainWindow()
+    try:
+        window.history_viewer.record = object()
+        window.canvas.set_image(np.zeros((32, 20, 3), dtype=np.uint8))
+        window.canvas.actual_size()
+        transform = window.canvas.transform
+        source = window.canvas.source_image
+        window.actions['grid'].trigger()
+        assert window.actions['grid'].isChecked() == window.layer_widgets['boundaries'].isChecked()
+        window.cell_visible.click()
+        window.cell_overlay.setCurrentText('Confidence')
+        assert window.canvas.source_image is source
+        assert window.canvas.mode == 'manual' and window.canvas.transform == transform
     finally:
         window.close(); app.processEvents()
