@@ -107,12 +107,11 @@ def test_successful_run_all_returns_multiple_games_to_overview(window, previous_
     window.content_mode.setCurrentText('Source image')
     window.visualization_mode.setCurrentText(mode)
     if mode == 'Follow selection':
-        override_key = 'centers'
+        override_key = 'boundaries'
         window.layer_widgets[override_key].setChecked(not window.layer_widgets[override_key].isChecked())
         assert window.visualization_state.overrides == {override_key: window.layer_widgets[override_key].isChecked()}
     else:
         window.layer_widgets['boundaries'].setChecked(False)
-        window.layer_widgets['centers'].setChecked(True)
         window.cell_visible.setChecked(False)
     window.visualization_state.follow_inspection = False
     window.app_settings.setValue('layers/follow/inspection', False)
@@ -133,7 +132,6 @@ def test_successful_run_all_returns_multiple_games_to_overview(window, previous_
         assert not window.layer_widgets['inspection'].isChecked()
     else:
         assert window.layers()['boundaries'] is False
-        assert window.layers()['centers'] is True
         assert window.cell_visible.isChecked() is False
     assert window.visualization_state.follow_inspection is False
     published_cells = {identity.index: value for identity, value in state.cell_results()}
@@ -314,7 +312,6 @@ def test_follow_cell_inspection_defaults_and_same_grid_override_scope(window):
     assert window.visualization_state.scope.grids == {0}
     assert window.layer_widgets['boundaries'].isChecked()
     assert window.cell_visible.isChecked()
-    assert not window.layer_widgets['centers'].isChecked()
 
     window.cell_overlay.setCurrentText('Confidence')
     window.cell_opacity.setValue(73)
@@ -332,18 +329,18 @@ def test_follow_cell_inspection_defaults_and_same_grid_override_scope(window):
     assert state.selected_cell == (0, 0)
     assert window.visualization_state.scope.grids == {1}
     assert window.layer_widgets['boundaries'].isChecked()
-    assert window.cell_visible.isChecked() and not window.layer_widgets['centers'].isChecked()
+    assert window.cell_visible.isChecked()
     assert window.cell_overlay.currentText() == 'Confidence' and window.cell_opacity.value() == 73
 
     window.visualization_mode.setCurrentText('Manual')
     assert window.visualization_state.scope.grids is None
-    assert window.layer_widgets['centers'].isChecked()
-    window.layer_widgets['centers'].setChecked(False)
+    assert window.layer_widgets['boundaries'].isChecked()
+    window.layer_widgets['boundaries'].setChecked(False)
     window.visualization_mode.setCurrentText('Follow selection')
     assert window.visualization_state.scope.grids == {1}
-    assert not window.layer_widgets['centers'].isChecked()
+    assert window.layer_widgets['boundaries'].isChecked()
     window.visualization_mode.setCurrentText('Manual')
-    assert not window.layer_widgets['centers'].isChecked()
+    assert not window.layer_widgets['boundaries'].isChecked()
 
 
 def test_manual_cell_clicks_preserve_layer_preferences(window):
@@ -357,7 +354,6 @@ def test_manual_cell_clicks_preserve_layer_preferences(window):
     window.content_mode.setCurrentText('Source image')
     window.visualization_mode.setCurrentText('Manual')
     window.layer_widgets['boundaries'].setChecked(False)
-    window.layer_widgets['centers'].setChecked(True)
     window.cell_visible.setChecked(False)
     manual_layers = window.layers()
     manual_cell_visibility = window.cell_visible.isChecked()
@@ -517,7 +513,7 @@ def test_source_overlay_paints_fills_outlines_geometry_labels_then_selection(win
     monkeypatch.setattr(type(window.solver_controller), 'current_result', property(lambda _: solver_result))
     window.visualization_mode.setCurrentText('Follow selection')
     for key in ('cell', 'solver', 'inspection', 'detections', 'detection_labels', 'numeric',
-                'boundaries', 'centers', 'tiles'):
+                'boundaries', 'tiles'):
         window.visualization_state.widgets[key].setChecked(True)
     window.cell_overlay.setCurrentText('Predicted states')
     window.cell_opacity.setValue(100)
@@ -542,10 +538,6 @@ def test_source_overlay_paints_fills_outlines_geometry_labels_then_selection(win
             self.calls.append(('line', paint.getColor(), (x1, y1, x2, y2)))
             self.target.drawLine(x1, y1, x2, y2, paint)
 
-        def drawPoints(self, mode, points, paint):
-            self.calls.append(('points', paint.getColor(), None))
-            self.target.drawPoints(mode, points, paint)
-
         def drawString(self, text, *args):
             self.calls.append(('text', text, None))
             self.target.drawString(text, *args)
@@ -567,7 +559,7 @@ def test_source_overlay_paints_fills_outlines_geometry_labels_then_selection(win
         detection,
         ('stroke', 0xff72aaff, diagnostic_box),
         ('line', 0xff38d9ed, (1, 2, 9, 2)),
-        ('points', COLORS['accepted'], None),
+        ('line', COLORS['accepted'], (2.25, 1.5, 2.25, 8.75)),
         ('text', 'grid 0.90', None),
         ('text', 'H', None),
         ('text', '20%', None),
@@ -592,7 +584,7 @@ def test_source_overlay_paints_fills_outlines_geometry_labels_then_selection(win
     window.cell_visible.setChecked(False)
     window.layer_widgets['detections'].setChecked(False)
     window.layer_widgets['detection_labels'].setChecked(False)
-    window.layer_widgets['centers'].setChecked(False)
+    window.layer_widgets['boundaries'].setChecked(False)
     calls = paint()
     for call in (*ordered[:2], ordered[3], *ordered[7:11]):
         assert call not in calls
@@ -701,7 +693,6 @@ def test_source_labels_select_displaced_detections_and_numeric_results(window):
     window.layer_widgets['detections'].setChecked(True)
     window.layer_widgets['numeric'].setChecked(True)
     window.layer_widgets['boundaries'].setChecked(False)
-    window.layer_widgets['centers'].setChecked(False)
     window.cell_visible.setChecked(False)
     window.canvas.set_transform(ViewportTransform(10, 10, 24))
     window.refresh_selection()

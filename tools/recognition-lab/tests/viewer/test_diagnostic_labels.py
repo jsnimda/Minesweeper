@@ -56,8 +56,6 @@ class RasterAnnotations:
         self.events.append('line')
         self.canvas.drawLine(*args)
 
-    def drawPoints(self, *args):
-        self.canvas.drawPoints(*args)
 
     def saveLayerAlpha(self, *args):
         return self.canvas.saveLayerAlpha(*args)
@@ -96,7 +94,7 @@ def test_mixed_annotation_raster_preserves_preferred_positions_and_paint_order()
     result = RecognitionResult([Detection('timer', .9, (20, 35, 50, 56)),
                                 Detection('grid', .9, (20, 78, 100, 115))],
                                [GeometryResult(1, None, compact)])
-    layers = {'detections': True, 'numeric': True, 'boundaries': True, 'centers': True}
+    layers = {'detections': True, 'numeric': True, 'boundaries': True}
     numeric = ((0, '001'),)
     params = dict(width=290, height=200, scale=1, dpr=2, offset=(-3, 2))
     scope = VisualizationScope()

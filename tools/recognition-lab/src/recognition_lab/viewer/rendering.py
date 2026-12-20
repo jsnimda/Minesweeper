@@ -92,7 +92,7 @@ def rendering_availability(result, scope, numeric_labels, *, source_image):
     """Match source viewer control availability to primitives accepted by draw()."""
     if not source_image:
         return {key: False for key in ('detections', 'detection_labels', 'numeric', 'inspection', 'boundaries',
-                                       'centers', 'crops', 'tiles', 'initial_tiles', 'retry_tiles')}
+                                       'crops', 'tiles', 'initial_tiles', 'retry_tiles')}
     detection_indices = scoped_detection_indices(result, scope)
     grids = tuple(grid for index, grid in enumerate(result.grids if result is not None else ())
                   if scope is None or scope.grids is None or index in scope.grids)
@@ -111,7 +111,6 @@ def rendering_availability(result, scope, numeric_labels, *, source_image):
         'numeric': bool(scoped_numeric_labels(numeric_labels, result, scope)),
         'inspection': bool(result and result.detections),
         'boundaries': any(grid.candidate_edges is not None for grid in grids),
-        'centers': any(grid.candidate_edges is not None for grid in grids),
         'crops': has_diagnostic_boxes or any(grid.crop is not None for grid in grids),
         'tiles': has_plan or any(items for _, items in observations),
         'initial_tiles': has_plan or initial,
@@ -279,11 +278,6 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
                 boundary_stroke.setStrokeWidth(dim(style.width))
             for x in xs: canvas.drawLine(float(x), float(ys[0]), float(x), float(ys[-1]), stroke)
             for y in ys: canvas.drawLine(float(xs[0]), float(y), float(xs[-1]), float(y), stroke)
-        if layers.get('centers'):
-            paint = skia.Paint(Color=color_with_opacity(color), AntiAlias=True, StrokeWidth=dim(3), StrokeCap=skia.Paint.kRound_Cap)
-            cx, cy = (xs[:-1]+xs[1:])/2, (ys[:-1]+ys[1:])/2
-            points = [skia.Point(float(x), float(y)) for y in cy for x in cx]
-            canvas.drawPoints(skia.Canvas.kPoints_PointMode, points, paint)
 
     draw_inspection_outlines(canvas, result, layers, style, magnification, dpr, scope)
     boxes_visible = layers.get('detections', False)
@@ -337,7 +331,7 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
             grid_geometry.append((edges, compact, color))
         else:
             draw_grid_geometry(edges, compact, color)
-        if scope is not None and not (layers.get('boundaries') or layers.get('centers')):
+        if scope is not None and not layers.get('boundaries'):
             continue
         board_label = (' accepted board' if compact.accepted else ' candidate extent') if interactive else ''
         annotate(f'{len(ys)-1}×{len(xs)-1}{board_label} board: {status}',

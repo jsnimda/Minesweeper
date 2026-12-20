@@ -44,14 +44,18 @@ def test_selection_mapping_and_scopes():
     snapshot = state.snapshot
     groups = explorer_items(snapshot)
     assert [item.label for item in groups] == ['Game 1', 'Game 2', 'Unassociated detections']
-    assert resolve_visualization(snapshot, None).visible == {'detections', 'detection_labels', 'numeric', 'inspection'}
+    overview = resolve_visualization(snapshot, None)
+    assert overview.visible == {'detections', 'detection_labels', 'numeric', 'inspection', 'boundaries'}
     one, two, loose = (resolve_visualization(snapshot, item.identity) for item in groups)
+    assert one.visible == two.visible == overview.visible
     assert one.scope.detections == {1, 3, 5} and one.scope.grids == {0}
     assert two.scope.detections == {0, 2, 4} and two.scope.grids == {1}
     assert loose.scope.detections == {6} and loose.visible == {'detections', 'detection_labels', 'inspection'}
     assert resolve_visualization(snapshot, snapshot.detection_id(0)).visible == {'detections', 'detection_labels', 'numeric', 'inspection'}
-    assert resolve_visualization(snapshot, snapshot.detection_id(1)).visible == {'detections', 'detection_labels', 'inspection'}
-    assert resolve_visualization(snapshot, snapshot.geometry_id(0)).visible == {'boundaries', 'centers', 'inspection'}
+    grid = resolve_visualization(snapshot, snapshot.detection_id(1))
+    assert grid.visible == {'detections', 'detection_labels', 'inspection', 'boundaries'}
+    assert grid.scope.detections == {1} and grid.scope.grids == {0}
+    assert resolve_visualization(snapshot, snapshot.geometry_id(0)).visible == {'boundaries', 'inspection'}
     assert resolve_visualization(snapshot, snapshot.geometry_id(1)).scope.grids == {1}
     state.numeric_results[0] = NumericFailure(snapshot.result.detections[0], 'bad', '')
     numeric = ResultId(snapshot.detection_id(0).snapshot, 'numeric', 0)
@@ -65,10 +69,10 @@ def test_selection_mapping_and_scopes():
     stale = ResultId(object(), 'game', groups[0].identity.index)
     stale_view = resolve_visualization(snapshot, stale)
     assert stale_view.scope.detections is None
-    assert stale_view.visible == {'detections', 'detection_labels', 'numeric', 'inspection'}
+    assert stale_view.visible == overview.visible
 
 
-def test_geometry_result_and_fitted_lattice_keep_cell_centers_enabled():
+def test_geometry_result_and_fitted_lattice_keep_grid_boundaries_enabled():
     compact = SimpleNamespace(final_lattice=object(), candidate_geometry=None,
                               accepted=False, status='incomplete', reasons=())
     result = RecognitionResult(
@@ -80,10 +84,10 @@ def test_geometry_result_and_fitted_lattice_keep_cell_centers_enabled():
     lattice = ResultId(geometry.snapshot, 'lattice', 0)
 
     assert resolve_visualization(state.snapshot, geometry).visible == {
-        'boundaries', 'centers', 'inspection'
+        'boundaries', 'inspection'
     }
     assert resolve_visualization(state.snapshot, lattice).visible == {
-        'boundaries', 'centers', 'inspection'
+        'boundaries', 'inspection'
     }
 
 
@@ -100,7 +104,7 @@ def test_diagnostic_scopes_and_individual_observations():
     obs = resolve_visualization(snapshot, groups['observations'].children[1].id)
     assert obs.scope.observation == 1 and obs.scope.grids == {0}
     validation = resolve_visualization(snapshot, groups['validation'].id)
-    assert validation.visible == {'boundaries', 'centers', 'inspection'}
+    assert validation.visible == {'boundaries', 'inspection'}
 
 
 class Canvas:
@@ -110,7 +114,6 @@ class Canvas:
         self.paints.append((paint.getColor(), paint.getStrokeWidth(), paint.getStyle()))
     def drawString(self, text, *args): self.labels.append(text)
     def drawLine(self, *args): pass
-    def drawPoints(self, *args): pass
 
 
 def test_render_filters_original_detection_and_numeric_indices():
@@ -187,18 +190,18 @@ def test_mode_preferences_context_and_refresh(app):
         first, second = (find_item(tree, groups[i].identity) for i in range(2))
         tree.setCurrentItem(first)
         assert window.visualization_state.scope.detections == {1, 3, 5}
-        assert window.layers()['detections'] and window.layers()['numeric'] and not window.layers()['boundaries']
+        assert window.layers()['detections'] and window.layers()['numeric'] and window.layers()['boundaries']
         assert window.layers()['inspection']
         window.actions['grid'].trigger()
-        assert window.visualization_state.overrides['boundaries']
+        assert window.visualization_state.overrides == {'boundaries': False}
         assert not window.visualization_state.effective('boundaries')
         window.stroke_width.setValue(2)
         first.setExpanded(False); first.setExpanded(True)
         window.redraw(); window.result_tree_controller.rebuild(); window.redraw()
-        assert window.layers()['boundaries'] and window.visualization_state.scope.detections == {1, 3, 5}
+        assert not window.layers()['boundaries'] and window.visualization_state.scope.detections == {1, 3, 5}
         second = find_item(tree, groups[1].identity); tree.setCurrentItem(second)
-        assert not window.layers()['boundaries'] and window.visualization_state.scope.detections == {0, 2, 4}
-        assert not window.actions['grid'].isChecked()
+        assert window.layers()['boundaries'] and window.visualization_state.scope.detections == {0, 2, 4}
+        assert window.actions['grid'].isChecked()
         window.visualization_mode.setCurrentText('Manual')
         assert not window.layers()['inspection']
         assert window.layers()['detection_labels']
@@ -206,15 +209,15 @@ def test_mode_preferences_context_and_refresh(app):
         assert window.layers()['detections']
         window.layer_widgets['inspection'].setChecked(True)
         assert window.visualization_state.scope.detections is None
-        window.layer_widgets['centers'].click()
+        window.layer_widgets['boundaries'].click()
         first = find_item(tree, groups[0].identity); tree.setCurrentItem(first)
-        assert not window.layers()['centers'] and window.visualization_state.scope.detections is None
+        assert not window.layers()['boundaries'] and window.visualization_state.scope.detections is None
         window.visualization_mode.setCurrentText('Follow selection')
         assert window.visualization_state.scope.detections == {1, 3, 5}
-        window.layer_widgets['centers'].setChecked(True)
+        window.layer_widgets['boundaries'].setChecked(False)
         window.layer_widgets['inspection'].setChecked(False)
         window.visualization_mode.setCurrentText('Manual')
-        assert not window.layers()['centers']
+        assert not window.layers()['boundaries']
         assert window.stroke_width.value() == 2
         window.app_settings.sync()
     finally:
@@ -222,7 +225,7 @@ def test_mode_preferences_context_and_refresh(app):
     restored = MainWindow()
     try:
         assert restored.visualization_mode.currentText() == 'Manual'
-        assert not restored.layer_widgets['centers'].isChecked()
+        assert not restored.layer_widgets['boundaries'].isChecked()
         assert restored.layer_widgets['inspection'].isChecked()
         assert restored.layer_widgets['detections'].isChecked()
         assert not restored.layer_widgets['detection_labels'].isChecked()
@@ -274,7 +277,7 @@ def test_snapshot_lifecycle_and_scoped_temporary_adjustments(app):
         state = window.session.selection; tree = window.result_tree
         identity = state.snapshot.detection_id(1)
         tree.setCurrentItem(find_item(tree, identity))
-        window.layer_widgets['centers'].setChecked(True)
+        window.layer_widgets['boundaries'].setChecked(False)
         window.layer_widgets['detection_labels'].setChecked(False)
         assert window.layer_widgets['detections'].isChecked()
         transform = window.canvas.transform
@@ -284,18 +287,18 @@ def test_snapshot_lifecycle_and_scoped_temporary_adjustments(app):
         window.refresh_snapshot()
         assert state.detection() is result.detections[1]
         assert not window.layer_widgets['detection_labels'].isChecked()
-        assert window.layer_widgets['centers'].isChecked()
+        assert not window.layer_widgets['boundaries'].isChecked()
         window.clear_run_all_result_selection()
         window.redraw()
         assert window.layer_widgets['detection_labels'].isChecked()
         window.layer_widgets['detection_labels'].setChecked(False)
-        window.layer_widgets['centers'].setChecked(True)
-        assert window.layer_widgets['centers'].isChecked()
+        window.layer_widgets['boundaries'].setChecked(False)
+        assert not window.layer_widgets['boundaries'].isChecked()
         assert window.visualization_state.scope.detections == {1}
         assert window.canvas.transform == transform
         group = explorer_items(state.snapshot)[0]
         tree.setCurrentItem(find_item(tree, group.identity))
-        assert not window.layer_widgets['centers'].isChecked()
+        assert window.layer_widgets['boundaries'].isChecked()
         assert window.layer_widgets['detection_labels'].isChecked()
         old_identity = group.identity
         window.set_frame(Frame(np.zeros((100, 300, 3), dtype=np.uint8), None, 'new'))
@@ -354,7 +357,7 @@ def test_render_availability_matches_scope_and_actual_observation_prerequisites(
     available = rendering_availability(result, game_one, ((0, 'only other game'),), source_image=True)
     assert available['detections'] and available['detection_labels'] and available['inspection']
     assert not available['numeric']  # globally present result belongs to the other game's scope
-    assert available['boundaries'] and available['centers'] and available['crops']
+    assert available['boundaries'] and available['crops']
     assert available['tiles'] and not available['initial_tiles'] and available['retry_tiles']
 
     observation = VisualizationScope(detections=frozenset((1,)), grids=frozenset((0,)),
@@ -465,8 +468,9 @@ def test_layer_availability_preserves_requests_and_restores_for_manual_scope(app
         boundaries = window.layer_widgets['boundaries']
         assert boundaries.isEnabled() and window.actions['grid'].isEnabled()
         assert boundaries.toolTip() in window.actions['grid'].toolTip()
-        window.actions['grid'].trigger()
         assert boundaries.isChecked() and window.actions['grid'].isChecked()
+        window.actions['grid'].trigger()
+        assert not boundaries.isChecked() and not window.actions['grid'].isChecked()
         assert not window.visualization_state.effective('boundaries')
         assert window.visualization_state.scope is scope
         assert window.session.result is result and not window.operations.active

@@ -33,7 +33,7 @@ def test_candidate_dash_is_isolated_on_real_skia_canvas(accepted_values):
 
     canvas = Canvas(surface.getCanvas())
     grids = [geometry(accepted, i*50) for i, accepted in enumerate(accepted_values)]
-    draw(canvas, RecognitionResult(grids=grids), {'boundaries': True, 'centers': True, 'crops': True},
+    draw(canvas, RecognitionResult(grids=grids), {'boundaries': True, 'crops': True},
          style=RecognitionStyle(), magnification=1., dpr=1.)
     assert canvas.effects == [False for accepted in accepted_values for effect in range(6)]
     assert canvas.rect_effects == [False] * len(accepted_values) + [not accepted for accepted in accepted_values]

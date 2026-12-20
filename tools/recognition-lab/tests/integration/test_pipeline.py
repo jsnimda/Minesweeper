@@ -46,7 +46,7 @@ def test_compact_overlay_accepts_validated_edges():
     grid = GeometryResult(0, Crop((0, 0, 40, 40), False), compact)
     surface = skia.Surface(40, 40)
     draw(surface.getCanvas(), RecognitionResult(grids=[grid]),
-         {'boundaries': True, 'centers': True})
+         {'boundaries': True})
 
 
 def test_compact_overlay_uses_each_observation_source_transform():

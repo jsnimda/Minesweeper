@@ -30,7 +30,7 @@ def test_group_hierarchy_and_independent_controls(app):
             'Image': [window.pixel_grid],
             'Detection': [window.layer_widgets[key] for key in
                           ('detections', 'detection_labels', 'numeric', 'inspection')],
-            'Geometry': [window.layer_widgets['boundaries'], window.layer_widgets['centers']],
+            'Geometry': [window.layer_widgets['boundaries']],
             'Cell recognition': [window.cell_visible, window.cell_overlay, window.cell_opacity, window.cell_legend],
             'Solver': [window.solver_overlay, window.solver_probability_labels, window.solver_overlay_legend],
             'Recognition diagnostics': [window.layer_widgets[k] for k in ('crops', 'tiles', 'initial_tiles', 'retry_tiles')],
@@ -43,7 +43,9 @@ def test_group_hierarchy_and_independent_controls(app):
         assert [detection_form.itemAt(i).widget().text() for i in range(detection_form.count())] == [
             'Bounding boxes', 'Detection labels', 'Numeric recognition', 'Inspection outlines',
         ]
-        assert 'detection_labels' not in window.overlay_layer_widgets
+        assert set(window.overlay_layer_widgets) == {'detections', 'numeric', 'crops', 'boundaries'}
+        assert 'centers' not in window.visualization_state.widgets
+        assert 'centers' not in window.visualization_state.manual
         assert not hasattr(window, 'history_boundaries') and not hasattr(window, 'history_focus_opacity')
         assert isinstance(window.cell_overlay, WheelSafeComboBox)
         assert isinstance(window.stroke_width, WheelSafeDoubleSpinBox)

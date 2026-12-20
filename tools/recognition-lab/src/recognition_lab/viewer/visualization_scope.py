@@ -24,7 +24,7 @@ class VisualizationDefaults:
 def resolve_visualization(snapshot, identity, *, association=None):
     """Resolve only existing identities and associations; no proximity inference."""
     detection_layers = {'detections', 'detection_labels'}
-    overview = VisualizationDefaults(frozenset(detection_layers | {'numeric', 'inspection'}), VisualizationScope())
+    overview = VisualizationDefaults(frozenset(detection_layers | {'numeric', 'inspection', 'boundaries'}), VisualizationScope())
     def with_inspection(defaults):
         return VisualizationDefaults(defaults.visible | frozenset(('inspection',)), defaults.scope)
     if snapshot is None or identity is None:
@@ -59,6 +59,8 @@ def resolve_visualization(snapshot, identity, *, association=None):
         grids = frozenset(i for i, g in enumerate(snapshot.result.grids)
                           if g.detection_index == index and index is not None and detections[index].name == 'grid')
         visible = detection_layers.copy()
+        if identity.kind == 'detection' and index is not None and detections[index].name == 'grid':
+            visible.add('boundaries')
         if identity.kind == 'numeric' or (index is not None and detections[index].name in ('timer', 'mine_counter')):
             visible.add('numeric')
         return with_inspection(VisualizationDefaults(frozenset(visible), VisualizationScope(indices, grids)))
@@ -70,7 +72,7 @@ def resolve_visualization(snapshot, identity, *, association=None):
     observation = None
     allow_observations = True
     if kind in ('geometry', 'lattice', 'validation'):
-        visible = {'boundaries', 'centers'}
+        visible = {'boundaries'}
     elif kind == 'cell':
         visible = {'cell', 'boundaries'}
     elif kind == 'preliminary':

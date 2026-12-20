@@ -85,7 +85,7 @@ def selection_region(snapshot, identity, layers=None):
     if grid is None:
         return None
     extent = geometry_extent(grid)
-    board_visible = layers is None or layers.get('boundaries') or layers.get('centers')
+    board_visible = layers is None or layers.get('boundaries')
     if extent is not None and board_visible:
         return extent
     if layers is None or layers.get('crops'):

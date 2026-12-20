@@ -96,7 +96,7 @@ def test_overlay_rendering_scales_physical_pixels(app, monkeypatch):
     image = SimpleNamespace(size=(400, 200))
     result = object()
     labels = ((0, '001'),)
-    state = OverlayState(mapping, result, {'centers': True}, labels, image.size, .8)
+    state = OverlayState(mapping, result, {'boundaries': True}, labels, image.size, .8)
     overlay = Overlay(lambda: state)
     overlay.resize(200, 100)
     monkeypatch.setattr(overlay, 'devicePixelRatioF', lambda: 2.0)
@@ -111,7 +111,7 @@ def test_overlay_rendering_scales_physical_pixels(app, monkeypatch):
     monkeypatch.setattr(desktop_overlay, 'QPainter', lambda widget: SimpleNamespace(drawPixmap=lambda *args: calls.append(('pixmap', *args))))
     overlay.paintEvent(None)
     assert ('surface', 400, 200) in calls and ('scale', 1.0, 1.0) in calls
-    assert ('draw', (canvas, result, {'centers': True}), {'numeric_labels': labels, 'image_size': image.size}) in calls
+    assert ('draw', (canvas, result, {'boundaries': True}), {'numeric_labels': labels, 'image_size': image.size}) in calls
     assert ('dpr', 2.0) in calls and ('pixmap', 0, 0, pixmap) in calls
     calls.clear()
     result = object()

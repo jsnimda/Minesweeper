@@ -352,12 +352,12 @@ def test_batch_has_one_delayed_capture_recognition_and_analysis(app, game, monke
     monkeypatch.setattr(gameplay, '_analyze_request', record_analysis)
     monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, callback: (delays.append(delay), callback()))
     window.show()
-    window.layer_widgets['centers'].setChecked(False)
+    window.layer_widgets['boundaries'].setChecked(False)
     window.actions['play_next_step'].trigger()
     drain(app, window)
     assert len(game.capture) == len(recognition_calls) == len(analysis_calls) == 1
     assert delays.count(250) == 1 and delays.count(100) == 1 and set(delays) <= {0, 100, 250}
-    assert window.isVisible() and not window.layer_widgets['centers'].isChecked()
+    assert window.isVisible() and not window.layer_widgets['boundaries'].isChecked()
     assert window.session.selection.selected_cell == (1, 2)
 
 
@@ -466,7 +466,7 @@ def test_manual_refresh_without_solver_result_or_cell_recognition(app, game, mon
     window.show()
     app.processEvents()
     window.canvas.set_transform(ViewportTransform(2, 8, -3))
-    window.layer_widgets['centers'].setChecked(False)
+    window.layer_widgets['boundaries'].setChecked(False)
     selection = window.session.selection
     selection.clear_cell_result(selection.geometry_id())
     window.solver_controller._results.clear()
@@ -500,7 +500,7 @@ def test_manual_refresh_without_solver_result_or_cell_recognition(app, game, mon
     assert window.canvas.transform == ViewportTransform(2, 8, -3)
     assert window.canvas.transform.to_image(after_size[0] / 2, after_size[1] / 2) == before_center
     assert window.canvas.image_size == (16, 12)
-    assert not window.layer_widgets['centers'].isChecked()
+    assert not window.layer_widgets['boundaries'].isChecked()
     assert game.mouse.moves == [((5, 6), {'duration': 0, '_pause': False})]
     assert not automatic_requests
 

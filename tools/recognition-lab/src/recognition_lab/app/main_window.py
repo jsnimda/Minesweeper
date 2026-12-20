@@ -490,7 +490,6 @@ class MainWindow(QMainWindow):
             ('numeric', 'Numeric recognition', 'Detection'),
             ('inspection', 'Inspection outlines', 'Detection'),
             ('boundaries', 'Grid boundaries', 'Geometry'),
-            ('centers', 'Cell centers', 'Geometry'),
             ('crops', 'Initial observation region', 'Recognition diagnostics'),
             ('tiles', 'Observation layout', 'Recognition diagnostics'),
             ('initial_tiles', 'Initial tiles (blue)', 'Recognition diagnostics'),
@@ -579,8 +578,7 @@ class MainWindow(QMainWindow):
         overlay_form.addRow(overlay_button)
         self.overlay_layer_widgets = {}
         for key, label in [('detections', 'Overlay detections'), ('numeric', 'Overlay numeric recognition'),
-                           ('crops', 'Overlay crop boundaries'), ('boundaries', 'Overlay grid boundaries'),
-                           ('centers', 'Overlay cell centers')]:
+                           ('crops', 'Overlay crop boundaries'), ('boundaries', 'Overlay grid boundaries')]:
             check = QCheckBox(label); check.setChecked(True); check.toggled.connect(self.redraw)
             self.overlay_layer_widgets[key] = check
             overlay_form.addRow(check)
@@ -1233,7 +1231,6 @@ class MainWindow(QMainWindow):
             'numeric': 'No numeric results in the current scope.',
             'inspection': 'No detections to outline.',
             'boundaries': 'No grid boundaries in the current scope.',
-            'centers': 'No cell centers in the current scope.',
             'crops': 'No initial observation regions in the current scope.',
             'tiles': 'No observation layout in the current scope.',
             'initial_tiles': 'No initial tiles in the current scope.',
