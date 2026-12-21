@@ -11,8 +11,8 @@ class HistoryViewer:
         self._images = []
         self.mode = QComboBox()
         self.mode.setToolTip('Recorded images associated with the selected record')
-        window.viewer_toolbar.insertWidget(window.viewer_toolbar.actions()[0], self.mode)
-        self.mode.hide()
+        self.mode_action = window.viewer_toolbar.insertWidget(window.content_mode_action, self.mode)
+        self.mode_action.setVisible(False)
         self.mode.currentIndexChanged.connect(self.draw)
         window.history_panel.record_selected.connect(self.select)
         window.history_panel.live_requested.connect(self.return_to_live)
@@ -31,7 +31,9 @@ class HistoryViewer:
             self.saved = (w.canvas.source_image, w.canvas.transform, w.canvas.mode,
                           w.workspace.currentWidget(), w.canvas.visualization, w.inspector_pages.currentWidget(),
                           w.inspection_tabs.currentWidget())
-            w.content_mode.hide(); self.mode.show(); w.workspace.setCurrentWidget(w.viewer_container)
+            w.content_mode_action.setVisible(False)
+            self.mode_action.setVisible(True)
+            w.workspace.setCurrentWidget(w.viewer_container)
         self.record = record
         self._images = [ref for ref in artifacts(w.history_recorder.repository.store, record)
                         if ref.artifact_type in ('image', 'gameplay_recapture')]
@@ -90,7 +92,8 @@ class HistoryViewer:
         image, transform, mode, workspace, visualization, inspector, inspection_panel = self.saved
         self.record = self.capture = self.saved = None
         self._images = []
-        self.mode.hide(); w.content_mode.show()
+        self.mode_action.setVisible(False)
+        w.content_mode_action.setVisible(True)
         w.canvas.set_image(image)
         if mode == 'manual': w.canvas.set_transform(transform)
         w.canvas.set_visualization(visualization)

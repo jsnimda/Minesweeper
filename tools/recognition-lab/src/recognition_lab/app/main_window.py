@@ -875,7 +875,7 @@ class MainWindow(QMainWindow):
         bar.setIconSize(QSize(16, 16))
         self.content_mode = WheelSafeComboBox(); self.content_mode.addItems(['Source image', 'Recognized board', 'Observation input', 'Known mask', *PREDICTION_MODES])
         self.content_mode.setToolTip('Select a trial or observation to inspect its input or mask. Click Inspect prediction to compute dense channels.')
-        bar.addWidget(self.content_mode)
+        self.content_mode_action = bar.addWidget(self.content_mode)
         bar.addAction(self.actions['dense'])
         bar.widgetForAction(self.actions['dense']).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         bar.addSeparator()

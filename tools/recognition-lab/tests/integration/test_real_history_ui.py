@@ -11,6 +11,51 @@ from recognition_lab.recognition.results import RecognitionResult
 from recognition_lab.viewer.viewport import ViewportTransform
 
 
+def test_viewer_toolbar_selectors_follow_history_across_relayouts(app, window, tmp_path):
+    toolbar = window.viewer_toolbar
+    history = window.history_viewer
+    live_mode = window.content_mode
+    live_action = window.content_mode_action
+    history_action = history.mode_action
+    assert toolbar.widgetForAction(live_action) is live_mode
+    assert toolbar.widgetForAction(history_action) is history.mode
+    assert live_action.isVisible() and not history_action.isVisible()
+    assert history.mode.count() == 0
+
+    window.resize(1650, 900)
+    window.show()
+    app.processEvents()
+    assert live_mode.isVisible() and history.mode.isHidden()
+
+    def check_relayout(active, inactive):
+        for width in (420, 1650):
+            window.resize(width, 900)
+            toolbar.layout().invalidate()
+            toolbar.layout().activate()
+            app.processEvents()
+            assert inactive.isHidden()
+        assert active.isVisible()
+
+    check_relayout(live_mode, history.mode)
+    _, context = prepare(window, tmp_path)
+    live_mode.setCurrentText('Known mask')
+    live_items = tuple(live_mode.itemText(i) for i in range(live_mode.count()))
+    for _ in range(2):
+        assert window.history_panel.select_record(context.id)
+        assert history.active and history_action.isVisible() and not live_action.isVisible()
+        assert history.mode.count() == 1 and history.mode.currentIndex() == 0
+        assert history.mode.currentText().startswith('Input image')
+        check_relayout(history.mode, live_mode)
+        assert np.array_equal(np.asarray(window.canvas.source_image.convert('RGB')), window.session.frame.image)
+
+        window.history_panel.return_to_live()
+        assert not history.active and live_action.isVisible() and not history_action.isVisible()
+        check_relayout(live_mode, history.mode)
+        assert live_mode.currentText() == 'Known mask'
+        assert tuple(live_mode.itemText(i) for i in range(live_mode.count())) == live_items
+        assert window.viewer_content.kind == 'mask' and window.canvas.source_image is None
+
+
 def test_empty_open_and_real_recognition_record(app, window, tmp_path):
     panel = window.history_panel
     assert not panel.items and panel.empty.text() == 'No recorded history.'
