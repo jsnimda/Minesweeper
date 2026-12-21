@@ -352,10 +352,18 @@ def test_prediction_toolbar_layout_and_flat_selection(app, window, preview):
     views = window.prediction_view_actions
     dense = window.actions['dense']
     primary = window.viewer_toolbar.geometry()
+    secondary = window.secondary_viewer_toolbar
+    controls = [secondary.widgetForAction(action) for action in (
+        window.geometry_presentation_separator, *window.geometry_presentation_actions.values(),
+        window.prediction_opacity_separator, window.prediction_opacity,
+    )]
+    positions = [control.geometry() for control in controls]
+    assert all(control.isVisible() for control in controls)
     assert bar.isHidden() and not dense.isVisible()
     evidence['Model output'].trigger()
     app.processEvents()
     assert bar.isVisible() and dense.isVisible()
+    assert [control.geometry() for control in controls] == positions
     assert window.viewer_toolbar.geometry() == primary
     assert bar.y() > window.secondary_viewer_toolbar.y()
     assert bar.geometry().bottom() < window.canvas.mapTo(bar.parentWidget(), window.canvas.rect().topLeft()).y()
@@ -380,6 +388,7 @@ def test_prediction_toolbar_layout_and_flat_selection(app, window, preview):
         app.processEvents()
         assert bar.isHidden() and not dense.isVisible()
         assert window.canvas.height() > output_height
+        assert [control.geometry() for control in controls] == positions
         assert window.viewer_toolbar.geometry() == primary
     evidence['Model output'].trigger()
     assert window.active_content_mode() == CHANNEL_MODES[-1]
@@ -404,7 +413,8 @@ def test_context_controls_navigation_and_history_restore(window, contextual_prev
     requests, _, context = contextual_preview
     canvas = window.canvas
     isolated, contextual = window.geometry_presentation_actions.values()
-    assert isolated.isChecked() and not isolated.isVisible() and not contextual.isVisible()
+    assert isolated.isChecked() and isolated.isVisible() and contextual.isVisible()
+    assert not isolated.isEnabled() and not contextual.isEnabled()
 
     select_mode(window, 'Model input')
     assert isolated.isVisible() and contextual.isVisible()
@@ -440,13 +450,13 @@ def test_context_controls_navigation_and_history_restore(window, contextual_prev
     assert canvas.contextual_evidence is evidence
     assert canvas.transform == source_transform and contextual.isVisible() and contextual.isChecked()
     select_mode(window, 'Source image')
-    assert not contextual.isVisible() and canvas.contextual_evidence is None
+    assert contextual.isVisible() and not contextual.isEnabled() and canvas.contextual_evidence is None
     assert canvas.visualization is not None and canvas.transform == source_transform
     assert window.layers() == layer_preferences
     assert not requests
 
 
-def test_context_prediction_reuses_inference_and_hides_for_overview(app, window, contextual_preview):
+def test_context_prediction_reuses_inference_and_is_isolated_for_overview(app, window, contextual_preview):
     requests, store, context = contextual_preview
     before = store.children(context.id)
     isolated, contextual = window.geometry_presentation_actions.values()
@@ -470,7 +480,7 @@ def test_context_prediction_reuses_inference_and_hides_for_overview(app, window,
             assert expected in status and 'Value: 0.000000' in status
 
     select_mode(window, OVERVIEW_MODE)
-    assert not contextual.isVisible() and canvas.contextual_evidence is None
+    assert contextual.isVisible() and not contextual.isEnabled() and canvas.contextual_evidence is None
     assert contextual.isChecked()
     for channel in (4, 7, 2):
         select_mode(window, CHANNEL_MODES[channel])
@@ -528,7 +538,8 @@ def test_prediction_opacity_is_shared_and_presentation_only(app, window, context
     key = 'viewer/prediction_opacity'
     assert (slider.minimum(), slider.maximum(), slider.value()) == (0, 100, 50)
     assert not window.app_settings.contains(key)
-    assert not action.isVisible() and not separator.isVisible()
+    assert action.isVisible() and separator.isVisible()
+    assert not action.isEnabled() and not slider.isEnabled()
     actions = bar.actions()
     assert actions.index(window.geometry_presentation_actions['In context']) < actions.index(separator)
     assert actions.index(separator) < actions.index(action)
@@ -537,6 +548,7 @@ def test_prediction_opacity_is_shared_and_presentation_only(app, window, context
 
     select_mode(window, CHANNEL_MODES[0])
     assert action.isVisible() and separator.isVisible()
+    assert action.isEnabled() and slider.isEnabled()
     slider.setValue(60)
     assert not requests and 'Loading prediction' in window.content_label.text()
     app.processEvents()
@@ -579,18 +591,33 @@ def test_prediction_opacity_is_shared_and_presentation_only(app, window, context
 
     window.history_viewer.select(context.id)
     assert not action.isVisible() and not separator.isVisible()
+    assert not window.geometry_presentation_separator.isVisible()
+    assert not any(item.isVisible() for item in window.geometry_presentation_actions.values())
     assert canvas.contextual_evidence is None
     window.history_viewer.return_to_live()
     assert action.isVisible() and canvas.contextual_evidence is evidence
     assert slider.value() == 73 and canvas.transform == transform
-    select_mode(window, OVERVIEW_MODE)
-    assert action.isVisible() and slider.value() == 73
-    select_mode(window, CHANNEL_MODES[7])
+    isolated, contextual = window.geometry_presentation_actions.values()
+    presentation_separator = window.geometry_presentation_separator
+    for mode, presentation_enabled, opacity_enabled in (
+        ('Source image', False, False),
+        ('Model input', True, False),
+        ('Known mask', True, False),
+        (OVERVIEW_MODE, False, True),
+        *((mode, True, True) for mode in CHANNEL_MODES),
+    ):
+        select_mode(window, mode)
+        assert all(item.isVisible() for item in (isolated, contextual, presentation_separator, action, separator))
+        assert isolated.isEnabled() == contextual.isEnabled() == presentation_enabled
+        assert action.isEnabled() == slider.isEnabled() == overflow_slider.isEnabled() == opacity_enabled
+        assert contextual.isChecked() and not isolated.isChecked()
+        assert slider.value() == overflow_slider.value() == 73
+        if mode == OVERVIEW_MODE:
+            assert canvas.contextual_evidence is None
+            assert window.viewer_content.kind == 'prediction_overview'
     assert canvas.contextual_evidence.prediction_opacity == 73
-    select_observation(window, 1)
-    assert slider.value() == 73
-    select_mode(window, 'Model input')
-    assert not action.isVisible() and not separator.isVisible()
+    app.processEvents()
+    assert len(requests) == 1 and store.children(context.id) == records
     assert settings_writes == [(key, 73)]
     window.app_settings.sync()
     restored = MainWindow()
@@ -622,6 +649,10 @@ def test_direct_switch_to_cells_cancels_preview(app, window, preview, monkeypatc
     assert cells.isChecked() and not geometry.isChecked()
     assert not window.secondary_viewer_toolbar.isHidden()
     assert all(action.isVisible() for action in window.cell_tool_controls)
+    assert not any(action.isVisible() for action in (
+        *window.geometry_presentation_actions.values(), window.geometry_presentation_separator,
+        window.prediction_opacity, window.prediction_opacity_separator,
+    ))
     assert not window._dense_preview_timer.isActive()
     app.processEvents()
     assert not requests and not window.operations.active

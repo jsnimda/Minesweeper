@@ -1101,11 +1101,13 @@ class MainWindow(QMainWindow):
             action.setVisible(geometry)
         output = geometry and self.geometry_evidence.checkedAction().data() == 'Model output'
         contextual = geometry and self.active_content_mode() in CONTEXTUAL_MODES
-        self.geometry_presentation_separator.setVisible(contextual)
+        self.geometry_presentation.setEnabled(contextual)
+        self.geometry_presentation_separator.setVisible(geometry)
         for action in self.geometry_presentation_actions.values():
-            action.setVisible(contextual)
-        self.prediction_opacity_separator.setVisible(output)
-        self.prediction_opacity.setVisible(output)
+            action.setVisible(geometry)
+        self.prediction_opacity_separator.setVisible(geometry)
+        self.prediction_opacity.setVisible(geometry)
+        self.prediction_opacity.setEnabled(output)
         self.actions['dense'].setVisible(output)
         if not output:
             self._dense_preview_timer.stop()
