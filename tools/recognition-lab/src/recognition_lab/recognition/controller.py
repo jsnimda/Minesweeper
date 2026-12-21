@@ -44,6 +44,9 @@ def _matches_numeric(value, image, result, index, model_id):
             and value.model_id == model_id)
 
 
+DENSE_PREVIEW_OPERATION = 'dense prediction preview'
+
+
 class RecognitionController:
     """Run inference through the shared worker and publish accepted results on the GUI thread."""
 
@@ -71,6 +74,7 @@ class RecognitionController:
         self.snapshot_changed = snapshot_changed
         self.status_changed = status_changed
         self._dense_request: DenseRequest | None = None
+        self._dense_error: tuple[int, str] | None = None
         session.selection.bind_cell_context(lambda: session.frame.image if session.frame is not None else None, pipeline)
         self._cell_request: CellRequest | None = None
         self._numeric_failure_handler: Callable[[str, str], None] | None = None
@@ -83,10 +87,10 @@ class RecognitionController:
     def handle_failure(self, operation: Operation, error: str, details: str) -> bool:
         """Handle derived jobs after the operation's job and generation checks."""
         label, job = operation.label, operation.job
-        if label not in ('dense inspection', 'numeric recognition', 'cell recognition'):
+        if label not in ('dense inspection', DENSE_PREVIEW_OPERATION, 'numeric recognition', 'cell recognition'):
             return False
         selection = self.session.selection
-        if label == 'dense inspection' and (
+        if label in ('dense inspection', DENSE_PREVIEW_OPERATION) and (
                 self._dense_request is None or not self._dense_request.is_current(selection, self.pipeline)):
             self.log_event('warning', label, f'Obsolete observation failure ignored: {details}', job)
             return True
@@ -98,6 +102,11 @@ class RecognitionController:
             return True
 
         self.log_event('error', label, details, job)
+        if label in ('dense inspection', DENSE_PREVIEW_OPERATION):
+            self._dense_error = (selection.dense_revision, error)
+            self.derived_changed()
+            if label == DENSE_PREVIEW_OPERATION:
+                return True
         if label == 'numeric recognition' and self._numeric_failure_handler is not None:
             self._numeric_failure_handler(error, details)
         if label == 'cell recognition':
@@ -276,8 +285,30 @@ class RecognitionController:
             operation=f'{mode} recognition',
             configuration=lambda: self._history_configuration(mode, settings=settings), reused_inputs=reused)
 
-    def run_dense_inspection(self):
+    def dense_preview_status(self):
+        """Return the message for the current selection, or None when a preview can start."""
+        selection = self.session.selection
+        if reason := unavailable_reason(selection, self.pipeline):
+            return f'Prediction unavailable · {reason}'
+        if selection.dense_prediction is not None:
+            return ''
+        if self._dense_error is not None and self._dense_error[0] == selection.dense_revision:
+            return f'Prediction failed · {self._dense_error[1]} · Use Inspect prediction to retry'
+        if self._dense_request is not None and self._dense_request.is_current(selection, self.pipeline):
+            return 'Loading prediction…'
         if self.operations.active or self.capture_in_progress():
+            return 'Waiting to load prediction…'
+        return None
+
+    def request_dense_preview(self):
+        if self.dense_preview_status() is None:
+            self._run_dense_inspection(automatic=True)
+
+    def run_dense_inspection(self):
+        self._run_dense_inspection(automatic=False)
+
+    def _run_dense_inspection(self, *, automatic):
+        if self.operations.active or self.capture_in_progress() or self._dense_request is not None:
             return
         selection = self.session.selection
         reason = unavailable_reason(selection, self.pipeline)
@@ -289,23 +320,30 @@ class RecognitionController:
         # Capture after invalidating any earlier inspection of this selection.
         request = DenseRequest.capture(selection, pipeline)
         self._dense_request = request
-        self.derived_changed()
+        self._dense_error = None
+        operation = DENSE_PREVIEW_OPERATION if automatic else 'dense inspection'
 
         def completed(value):
             if value.request is not request or not request.is_current(selection, self.pipeline):
-                self.log_event('info', 'dense inspection', 'Obsolete observation or model; completion ignored', self.operations.current_job)
+                self.log_event('info', operation, 'Obsolete observation or model; completion ignored', self.operations.current_job)
                 return
             selection.dense_prediction = value
-            self.record_result(getattr(self.operations, 'current_job', None), 'dense', value)
-            self.show_prediction()
+            if not automatic:
+                self.record_result(getattr(self.operations, 'current_job', None), 'dense', value)
+                self.show_prediction()
             self.derived_changed()
-            self.log_event('info', 'dense inspection',
+            self.log_event('info', operation,
                            f'Diagnostic re-inference: {value.duration_ms:.1f} ms; {value.payload_bytes} host bytes; '
                            f'load ID {request.provenance.model_id}; SHA-256 '
                            f'{request.provenance.checkpoint_sha256 or request.provenance.fingerprint_status}', self.operations.current_job)
 
-        self._start_recognition(lambda: predict_dense(pipeline, request), completed, operation='dense inspection',
-                                configuration=lambda: self._history_configuration('dense', request=request))
+        predict = lambda: predict_dense(pipeline, request)
+        if automatic:
+            self.operations.start_worker(predict, completed, operation=operation)
+        else:
+            self._start_recognition(predict, completed, operation=operation,
+                                    configuration=lambda: self._history_configuration('dense', request=request))
+        self.derived_changed()
 
     def run_incremental_cells(self):
         if self.capture_in_progress():

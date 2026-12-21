@@ -62,7 +62,7 @@ class ViewerContent:
             if min(*old_size, *size) > 0:
                 canvas.set_transform(reanchor_viewport(transform, old_size, size, dpr, canvas.tracked_dpr))
 
-    def update(self):
+    def update(self, *, prediction_status=None):
         mode = self.content_mode.currentText()
         source = mode == 'Source image'
         board_mode = mode == 'Recognized board'
@@ -113,9 +113,9 @@ class ViewerContent:
             self.image_status.setToolTip(f'Source image: {frame.size[0]} × {frame.size[1]}')
         if key != self._view_key:
             self._set_image(kind, key, image)
-        self._update_labels(mode, kind, board_result, dense, tile)
+        self._update_labels(mode, kind, board_result, dense, tile, prediction_status)
 
-    def _update_labels(self, mode, kind, board_result, dense, tile):
+    def _update_labels(self, mode, kind, board_result, dense, tile, prediction_status):
         if kind == 'source':
             self.content_label.setText('Source image · Screenshot pixels')
             self.legend_label.clear()
@@ -134,7 +134,8 @@ class ViewerContent:
             self.legend_label.clear()
             self.legend_label.hide()
             if dense is None:
-                self.content_label.setText(f'{mode} · Select predicted evidence and click Inspect prediction')
+                status = prediction_status or 'Select predicted evidence and click Inspect prediction'
+                self.content_label.setText(f'{mode} · {status}')
             else:
                 request = dense.request
                 leaf = 'Trial' if request.identity.kind == 'trial' else 'Observation'

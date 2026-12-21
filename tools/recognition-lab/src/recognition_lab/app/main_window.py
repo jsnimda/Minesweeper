@@ -134,6 +134,9 @@ class MainWindow(QMainWindow):
         self._connect_display_screens()
         self.folder_files = []
         self.capture_in_progress = False
+        self._dense_preview_timer = QTimer(self)
+        self._dense_preview_timer.setSingleShot(True)
+        self._dense_preview_timer.timeout.connect(self._request_dense_preview)
         self.session_log = SessionLog()
         self.operations = OperationController(lambda: self.session.generation, self.log_event, self)
         self.operations.started.connect(self.operation_started)
@@ -874,7 +877,7 @@ class MainWindow(QMainWindow):
         bar = self.viewer_toolbar
         bar.setIconSize(QSize(16, 16))
         self.content_mode = WheelSafeComboBox(); self.content_mode.addItems(['Source image', 'Recognized board', 'Observation input', 'Known mask', *PREDICTION_MODES])
-        self.content_mode.setToolTip('Select a trial or observation to inspect its input or mask. Click Inspect prediction to compute dense channels.')
+        self.content_mode.setToolTip('Select a trial or observation to inspect its input or mask. Choose a prediction view to preview dense channels.')
         self.content_mode_action = bar.addWidget(self.content_mode)
         bar.addAction(self.actions['dense'])
         bar.widgetForAction(self.actions['dense']).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
@@ -1149,6 +1152,21 @@ class MainWindow(QMainWindow):
         self.solver_dashboard.settings_toggle.setEnabled(not historical)
         if historical:
             self.history_viewer.update_solver()
+        elif idle:
+            self._schedule_dense_preview()
+
+    def _prediction_preview_active(self):
+        return (not self._closing and self._live_inspection_enabled()
+                and self.content_mode.currentText() in PREDICTION_MODES)
+
+    def _schedule_dense_preview(self):
+        if (self._prediction_preview_active() and not self._dense_preview_timer.isActive()
+                and self.recognition_controller.dense_preview_status() is None):
+            self._dense_preview_timer.start(0)
+
+    def _request_dense_preview(self):
+        if self._prediction_preview_active():
+            self.recognition_controller.request_dense_preview()
 
     def update_settings_status(self, settings):
         result = self.session.result
@@ -1219,7 +1237,14 @@ class MainWindow(QMainWindow):
         result = self.session.result
         scope = self.visualization_state.scope
         style = RecognitionStyle(self.stroke_mode.currentData(), self.stroke_width.value(), self.vector_opacity.value() / 100)
-        self.viewer_content.update()
+        if self._prediction_preview_active():
+            prediction_status = self.recognition_controller.dense_preview_status()
+            if prediction_status is None:
+                self._schedule_dense_preview()
+                prediction_status = 'Loading prediction…'
+            self.viewer_content.update(prediction_status=prediction_status)
+        else:
+            self.viewer_content.update()
         cell_result = selection.cell_result
         cell_selection = selection.selected_cell
         refresh_cells = selection.refresh_cells
