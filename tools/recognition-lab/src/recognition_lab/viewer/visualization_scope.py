@@ -1,7 +1,5 @@
-"""Selection-derived visibility and observation-local overlay scope."""
+"""Selection-derived recognition and observation overlay scope."""
 from dataclasses import dataclass
-
-from PySide6.QtCore import QSignalBlocker
 
 from ..recognition.game_association import associate_games
 
@@ -17,16 +15,9 @@ class VisualizationScope:
     allow_observations: bool = True
 
 
-@dataclass(frozen=True)
-class VisualizationDefaults:
-    visible: frozenset[str]
-    scope: VisualizationScope
-
-
 def resolve_visualization(snapshot, identity, *, association=None):
     """Resolve only existing identities and associations; no proximity inference."""
-    detection_layers = {'detections', 'detection_labels'}
-    overview = VisualizationDefaults(frozenset(detection_layers | {'numeric', 'boundaries'}), VisualizationScope())
+    overview = VisualizationScope()
     if snapshot is None or identity is None:
         return overview
     detections = snapshot.result.detections
@@ -43,14 +34,14 @@ def resolve_visualization(snapshot, identity, *, association=None):
         indices = frozenset(game.detection_indices)
         grids = frozenset(i for i, g in enumerate(snapshot.result.grids)
                           if g.detection_index in indices and detections[g.detection_index].name == 'grid')
-        return VisualizationDefaults(overview.visible, VisualizationScope(indices, grids))
+        return VisualizationScope(indices, grids)
     if identity.kind == 'unassociated':
         if not association.unassociated_indices:
             return overview
         indices = frozenset(association.unassociated_indices)
         grids = frozenset(i for i, g in enumerate(snapshot.result.grids)
                           if g.detection_index in indices and detections[g.detection_index].name == 'grid')
-        return VisualizationDefaults(frozenset(detection_layers), VisualizationScope(indices, grids))
+        return VisualizationScope(indices, grids)
     if snapshot.node(identity) is None:
         return overview
     index = snapshot.detection_index(identity)
@@ -58,12 +49,7 @@ def resolve_visualization(snapshot, identity, *, association=None):
     if identity.kind in ('detection', 'numeric'):
         grids = frozenset(i for i, g in enumerate(snapshot.result.grids)
                           if g.detection_index == index and index is not None and detections[index].name == 'grid')
-        visible = detection_layers.copy()
-        if identity.kind == 'detection' and index is not None and detections[index].name == 'grid':
-            visible.add('boundaries')
-        if identity.kind == 'numeric' or (index is not None and detections[index].name in ('timer', 'mine_counter')):
-            visible.add('numeric')
-        return VisualizationDefaults(frozenset(visible), VisualizationScope(indices, grids))
+        return VisualizationScope(indices, grids)
     geometry = snapshot.owning_geometry(identity)
     grids = frozenset((geometry.index,)) if geometry is not None else frozenset()
     kind = identity.kind
@@ -71,46 +57,32 @@ def resolve_visualization(snapshot, identity, *, association=None):
     plan = None
     observation = None
     allow_observations = True
-    if kind in ('geometry', 'lattice', 'validation'):
-        visible = {'boundaries'}
-    elif kind == 'cell':
-        visible = {'cell', 'boundaries'}
-    elif kind == 'preliminary':
+    if kind == 'preliminary':
         allow_observations = False
-        visible = detection_layers | {'crops'}
         boxes = (tuple(snapshot.resolve(identity).domain),)
     elif kind == 'trial':
         allow_observations = False
-        visible = {'crops'}
         tile = snapshot.prepared(identity)
         if tile is not None:
             from ..inspection.observation_view import canvas_bounds
             boxes = (canvas_bounds(tile),)
     elif kind == 'plan':
         allow_observations = False
-        visible = detection_layers | {'tiles', 'initial_tiles'}
         from ..inspection.observation_view import canvas_bounds
         plan = tuple(canvas_bounds(tile) for tile in snapshot.resolve(identity).prepared.tiles)
-    elif kind == 'observations':
-        visible = {'tiles', 'initial_tiles', 'retry_tiles'}
     elif kind == 'observation':
-        visible = {'tiles', 'initial_tiles', 'retry_tiles'}
         observation = identity.subindex
         tile = snapshot.prepared(identity)
         if tile is not None:
             from ..inspection.observation_view import canvas_bounds
             boxes = (canvas_bounds(tile),)
-    else:
-        visible = set()
-    return VisualizationDefaults(frozenset(visible), VisualizationScope(indices, grids, observation, boxes, plan, allow_observations))
+    return VisualizationScope(indices, grids, observation, boxes, plan, allow_observations)
 
 
 class VisualizationState:
-    """Apply selection defaults and track rendering prerequisites."""
-    def __init__(self, widgets, automatic, groups):
+    """Track selection scope and rendering prerequisites."""
+    def __init__(self, widgets):
         self.widgets = widgets
-        self.automatic = automatic
-        self.groups = groups
         self.context = None
         self.scope = VisualizationScope()
         self._resolved = None
@@ -122,24 +94,16 @@ class VisualizationState:
         """Update rendering prerequisites independently of requested visibility."""
         self.availability = {key: bool(availability.get(key, False)) for key in self.widgets}
 
-    def reset_selection_context(self):
-        self._resolved = None
-        self.context = None
-
     def effective(self, key):
         return self.availability.get(key, False) and self.widgets[key].isChecked()
 
-    def sync(self, snapshot, identity, detection_token=None, image_token=None, *, force=False):
-        if identity is None:
-            context = ('overview', image_token)
-        elif (snapshot is not None and detection_token is not None
-              and identity.kind in ('game', 'unassociated', 'detection')):
-            context = (detection_token, identity.kind, identity.index)
-        else:
-            value = snapshot.resolve(identity) if snapshot is not None else None
-            context = (snapshot, identity, id(value) if identity.kind in ('numeric', 'cell') else None)
-        resolution_key = (snapshot, identity)
-        if not force and context == self.context and resolution_key == self._resolved:
+    def sync(self, snapshot, identity, detection_token=None, image_token=None):
+        self.context = ('overview', image_token) if identity is None else None
+        derived_available = (snapshot.resolve(identity) is not None
+                             if snapshot is not None and identity is not None
+                             and identity.kind in ('cell', 'numeric') else None)
+        resolution_key = (snapshot, identity, derived_available)
+        if resolution_key == self._resolved:
             return
         association = None
         if snapshot is not None and identity is not None and identity.kind in ('game', 'unassociated'):
@@ -148,13 +112,7 @@ class VisualizationState:
                 self._association = associate_games(snapshot.result.detections)
                 self._association_token = association_token
             association = self._association
-        defaults = resolve_visualization(snapshot, identity, association=association)
-        if self.scope != defaults.scope:
-            self.scope = defaults.scope
+        scope = resolve_visualization(snapshot, identity, association=association)
+        if self.scope != scope:
+            self.scope = scope
         self._resolved = resolution_key
-        if force or context != self.context:
-            self.context = context
-            for key, widget in self.widgets.items():
-                if self.automatic[self.groups[key]].isChecked():
-                    with QSignalBlocker(widget):
-                        widget.setChecked(key in defaults.visible)

@@ -1,6 +1,5 @@
 import numpy as np
 import pytest
-from PySide6.QtTest import QSignalSpy
 
 from recognition_lab.app.main_window import MainWindow
 from recognition_lab.capture.frame import Frame
@@ -71,14 +70,13 @@ def test_overview_and_detection_context_continuity(window):
     assert window.layer_widgets['boundaries'].isChecked() == False
     identity = state.snapshot.detection_id(1)
     window.result_tree.setCurrentItem(find_item(window.result_tree, identity))
-    assert window.layer_widgets['boundaries'].isChecked()
-    window.layer_widgets['boundaries'].setChecked(False)
+    assert not window.layer_widgets['boundaries'].isChecked()
     geometry_update(window, extra=True)
     assert state.detection_index() == 1
     assert window.layer_widgets['boundaries'].isChecked() == False
     assert window.visualization_state.scope.grids == {0, 2}
     window.set_frame(Frame(np.zeros((100, 300, 3), dtype=np.uint8), None, 'next'))
-    assert window.layer_widgets['boundaries'].isChecked()
+    assert not window.layer_widgets['boundaries'].isChecked()
     assert window.visualization_state.scope.detections is None
 
 
@@ -125,19 +123,3 @@ def test_association_called_only_for_groups_and_reused(window, monkeypatch):
     other = explorer_items(state.snapshot)[1]
     window.result_tree.setCurrentItem(find_item(window.result_tree, other.identity))
     assert len(calls) == 1
-
-
-def test_grid_action_and_checkbox_sync_without_overwriting_preferences(window):
-    action = window.actions['grid']; checkbox = window.layer_widgets['boundaries']
-    spy = QSignalSpy(action.toggled)
-    group = explorer_items(window.session.selection.snapshot)[0]
-    window.result_tree.setCurrentItem(find_item(window.result_tree, group.identity))
-    assert checkbox.isChecked() and action.isChecked()
-    assert spy.count() == 0
-    action.setEnabled(True)
-    action.trigger()
-    assert not action.isChecked() and not checkbox.isChecked()
-    window.redraw(); window.redraw()
-    assert not action.isChecked() and not checkbox.isChecked() and spy.count() == 1
-    window.automatic_visualization['Geometry'].setChecked(False)
-    assert not action.isChecked() and not checkbox.isChecked()

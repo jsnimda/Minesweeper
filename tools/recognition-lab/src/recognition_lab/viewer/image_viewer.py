@@ -53,6 +53,7 @@ class ImageViewer(QWidget):
         self._painted_annotations = ()
         self._annotation_view = None
         self.sampling_config = SamplingConfig()
+        self.overlays_visible = True
         self.pixel_grid_visible = False
         self.mode = 'fit'
         self.drag = None
@@ -89,6 +90,10 @@ class ImageViewer(QWidget):
         if not isinstance(config, SamplingConfig):
             raise TypeError('expected SamplingConfig')
         self.sampling_config = config
+        self.update()
+
+    def set_overlays_visible(self, visible):
+        self.overlays_visible = bool(visible)
         self.update()
 
     def set_pixel_grid_visible(self, visible):
@@ -318,10 +323,15 @@ class ImageViewer(QWidget):
             mode = select_sampling(self.sampling_config, tr.scale, dpr)
             self.sampling_image.draw(canvas, mode)
             # The pixel grid is above the source image, below heatmaps and vectors.
-            if self.pixel_grid_visible:
+            if self.overlays_visible and self.pixel_grid_visible:
                 self._draw_pixel_grid(canvas, dpr)
             if self.visualization is not None:
+                # Keep annotation placement and hit targets current while hiding their paint.
+                canvas.save()
+                if not self.overlays_visible:
+                    canvas.clipRect(skia.Rect.MakeEmpty())
                 self._painted_annotations = self.visualization(canvas, physical_scale(tr.scale, dpr), dpr) or ()
+                canvas.restore()
                 self._annotation_view = self._annotation_view_key()
         painter = QPainter(self)
         pixmap = surface_pixmap(surface); pixmap.setDevicePixelRatio(dpr)

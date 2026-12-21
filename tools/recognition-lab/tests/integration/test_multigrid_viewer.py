@@ -23,8 +23,6 @@ from tests.support.operations import deliver
 @pytest.fixture
 def window(app, isolate_window_project_root):
     window = MainWindow()
-    for checkbox in window.automatic_visualization.values():
-        checkbox.setChecked(False)
     try:
         window.model_controls.device.setCurrentText('cpu')
         window.set_frame(Frame(np.array(Image.new('RGB', (32, 20))), None, 'test'))
@@ -79,8 +77,7 @@ def result_tree_expansion(tree):
 
 
 @pytest.mark.parametrize('previous_selection', [False, True])
-@pytest.mark.parametrize('automatic', [True, False])
-def test_successful_run_all_returns_multiple_games_to_overview(window, previous_selection, automatic):
+def test_successful_run_all_returns_multiple_games_to_overview(window, previous_selection):
     first, second = board(), board(offset=12)
     base = grids_result(first, second)
     detections = [*base.detections,
@@ -106,8 +103,6 @@ def test_successful_run_all_returns_multiple_games_to_overview(window, previous_
         window.result_tree_controller.sync_selection()
 
     window.content_mode.setCurrentText('Source image')
-    for checkbox in window.automatic_visualization.values():
-        checkbox.setChecked(automatic)
     window.layer_widgets['boundaries'].setChecked(False)
     window.cell_visible.setChecked(False)
 
@@ -120,13 +115,11 @@ def test_successful_run_all_returns_multiple_games_to_overview(window, previous_
     assert window.visualization_state.scope.detections is None
     assert window.visualization_state.scope.grids is None
     assert tree.currentItem() is None
-    if automatic:
-        assert window.layer_widgets['detections'].isChecked()
-        assert window.layer_widgets['numeric'].isChecked()
-        assert window.inspection_outlines.isChecked()
-    else:
-        assert window.layers()['boundaries'] is False
-        assert window.cell_visible.isChecked() is False
+    assert window.layer_widgets['detections'].isChecked()
+    assert window.layer_widgets['numeric'].isChecked()
+    assert window.inspection_outlines.isChecked()
+    assert not window.layer_widgets['boundaries'].isChecked()
+    assert not window.cell_visible.isChecked()
     published_cells = {identity.index: value for identity, value in state.cell_results()}
     assert len(published_cells) == 2
     assert all(published_cells[index] is value for index, value in enumerate(cell_results.values()))
@@ -289,7 +282,7 @@ def test_two_grid_interaction_and_worker_delivery(app, window):
     assert 'Recognition cell' not in inspect(window, 3, 5)
 
 
-def test_automatic_cell_defaults_and_same_grid_visibility_edits(window):
+def test_manual_cell_visibility_edits_survive_grid_changes(window):
     first, second = board(), board(offset=12)
     result = grids_result(first, second)
     window.recognition_controller.accept_result(result)
@@ -298,8 +291,7 @@ def test_automatic_cell_defaults_and_same_grid_visibility_edits(window):
         publish(state, recognition(window.session.frame.image, result, grid, prediction))
     window.refresh_derived_results()
     window.content_mode.setCurrentText('Source image')
-    for checkbox in window.automatic_visualization.values():
-        checkbox.setChecked(True)
+    window.cell_visible.setChecked(True)
     a = tree.topLevelItem(0).child(0).child(1)
 
     tree.setCurrentItem(a)
@@ -324,17 +316,10 @@ def test_automatic_cell_defaults_and_same_grid_visibility_edits(window):
     assert state.grid() is result.grids[1]
     assert state.selected_cell == (0, 0)
     assert window.visualization_state.scope.grids == {1}
-    assert window.layer_widgets['boundaries'].isChecked()
+    assert not window.layer_widgets['boundaries'].isChecked()
     assert window.cell_visible.isChecked()
     assert window.cell_overlay.currentText() == 'Confidence' and window.cell_opacity.value() == 73
 
-    automatic = window.automatic_visualization['Geometry']
-    automatic.setChecked(False)
-    assert window.visualization_state.scope.grids == {1}
-    assert window.layer_widgets['boundaries'].isChecked()
-    window.layer_widgets['boundaries'].setChecked(False)
-    automatic.setChecked(True)
-    assert not window.layer_widgets['boundaries'].isChecked()
 
 
 def test_manual_cell_clicks_preserve_layer_preferences(window):
@@ -346,8 +331,6 @@ def test_manual_cell_clicks_preserve_layer_preferences(window):
         publish(state, recognition(window.session.frame.image, result, grid, prediction))
     window.refresh_derived_results()
     window.content_mode.setCurrentText('Source image')
-    for checkbox in window.automatic_visualization.values():
-        checkbox.setChecked(False)
     window.layer_widgets['boundaries'].setChecked(False)
     window.cell_visible.setChecked(False)
     manual_layers = window.layers()
@@ -586,8 +569,6 @@ def test_source_overlay_paints_fills_outlines_geometry_labels_then_selection(win
     assert inspection in calls
     assert ordered[-1] in calls
 
-    for checkbox in window.automatic_visualization.values():
-        checkbox.setChecked(False)
     window.layer_widgets['numeric'].setChecked(True)
     calls = paint()
     assert ('text', '123', None) not in calls
@@ -929,7 +910,8 @@ def test_inspection_outlines_follow_clickable_targets_in_both_viewer_spaces(wind
         return canvas
 
     window.content_mode.setCurrentText('Source image')
-    window.set_all_layers_visible(False)
+    for checkbox in window.visualization_state.widgets.values():
+        checkbox.setChecked(False)
     window.annotation_opacity.setValue(0)
     window.vector_opacity.setValue(0)
     window.stroke_width.setValue(7)

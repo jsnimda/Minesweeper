@@ -50,6 +50,11 @@ def test_solver_gameplay_images_and_restore(app, game):
     frame, cell, result = w.session.frame, w.session.selection.cell_result, w.solver_controller.current_result
     transform, inspector, timeline = w.canvas.transform, w.inspector_pages.currentWidget(), w.diagnostics_panel.currentWidget()
     w.inspection_tabs.setCurrentWidget(w.layers_panel)
+    w.layer_widgets['boundaries'].setChecked(False)
+    w.solver_overlay.setChecked(False)
+    w.show_overlays.setChecked(False)
+    checks = [*w.visualization_state.widgets.values(), w.show_overlays, w.pixel_grid, w.inspection_outlines]
+    visibility = [check.isChecked() for check in checks]
     assert panel.select_record(solver.id)
     assert w.inspection_tabs.currentWidget() is w.layers_panel
     tabs = w.inspector_pages
@@ -66,7 +71,9 @@ def test_solver_gameplay_images_and_restore(app, game):
     assert w.history_viewer.mode.count() == 2
     w.history_viewer.mode.setCurrentIndex(1)
     assert np.array_equal(np.asarray(w.canvas.source_image.convert('RGB')), frame.image)
+    assert [check.isChecked() for check in checks] == visibility
     panel.return_to_live()
+    assert [check.isChecked() for check in checks] == visibility
     assert w.session.frame is frame and w.session.selection.cell_result is cell
     assert w.solver_controller.current_result is result and w.canvas.transform == transform
     assert w.inspector_pages.currentWidget() is inspector and w.diagnostics_panel.currentWidget() is timeline

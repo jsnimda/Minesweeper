@@ -105,3 +105,41 @@ def test_dashboard_clears_for_selection_and_recognition_changes(app, game):
     assert fields['grid'].text() == '2 × 3'
     assert fields['counts'].text() == fields['risk'].text() == fields['next_step'].text() == '—'
     assert 'current solver analysis' in fields['readiness'].text()
+
+
+def test_analyze_board_shows_solver_overlay_and_respects_visibility(app, game, monkeypatch):
+    from PySide6.QtTest import QTest
+
+    window = game.window
+    controller = window.solver_controller
+    analysis = controller.current_result.analysis
+    controller._results.clear()
+    monkeypatch.setattr('recognition_lab.solver_controller.analyze_board', lambda *args, **kwargs: analysis)
+    window.content_mode.setCurrentText('Source image')
+    window.refresh_selection()
+    window.canvas.setFixedSize(640, 480)
+    window.show()
+    app.processEvents()
+    before = window.canvas.grab().toImage()
+
+    assert window.solver_overlay.isChecked()
+    assert window.actions['analyze_board'].isEnabled()
+    window.actions['analyze_board'].trigger()
+    for _ in range(50):
+        if not window.operations.active:
+            break
+        QTest.qWait(20)
+    result = controller.current_result
+    assert result is not None and result.analysis is analysis
+    shown = window.canvas.grab().toImage()
+    assert shown != before
+
+    window.solver_overlay.setChecked(False)
+    assert window.canvas.grab().toImage() == before
+    window.show_overlays.setChecked(False)
+    hidden = window.canvas.grab().toImage()
+    window.solver_overlay.setChecked(True)
+    assert window.canvas.grab().toImage() == hidden
+    window.show_overlays.setChecked(True)
+    assert window.canvas.grab().toImage() == shown
+    assert controller.current_result is result

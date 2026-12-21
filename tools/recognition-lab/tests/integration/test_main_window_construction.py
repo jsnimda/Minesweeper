@@ -53,14 +53,9 @@ def test_initial_window_structure_and_shared_actions(monkeypatch):
         assert window.statusBar().currentMessage() == 'Ready'
         assert window.image_status.text() == 'Image: —'
         assert not window._startup_load_scheduled and not window._startup_load_timer.isActive()
-        boundaries = window.layer_widgets['boundaries']
-        grid = window.actions['grid']
-        grid.setEnabled(True)
-        original = boundaries.isChecked()
-        grid.trigger()
-        assert boundaries.isChecked() == grid.isChecked() != original
-        boundaries.setChecked(original)
-        assert grid.isChecked() == original
+        action = window.actions['show_overlays']
+        assert action in window.viewer_toolbar.actions()
+        assert action.isChecked() and window.show_overlays.isChecked()
         assert not hasattr(window, 'image_sampling')
         assert not hasattr(window, 'sampling_action')
         window.pixel_grid.setChecked(True)

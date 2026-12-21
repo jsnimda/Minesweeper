@@ -375,8 +375,6 @@ def test_viewer_targets_keep_their_inspector_context_across_outer_tabs(app, wind
     window.resize(1250, 840)
     window.show()
     app.processEvents()
-    for checkbox in window.automatic_visualization.values():
-        checkbox.setChecked(False)
     window.layer_widgets['boundaries'].setChecked(True)
     window.layer_widgets['detection_labels'].setChecked(False)
     transform = ViewportTransform(12, 20, 25)
@@ -699,8 +697,6 @@ def test_numeric_replacement_preserves_other_producers_and_run_all_history(app, 
     window.resize(1250, 840)
     window.show()
     app.processEvents()
-    for checkbox in window.automatic_visualization.values():
-        checkbox.setChecked(False)
     window.layer_widgets['numeric'].setChecked(True)
     window.layer_widgets['detection_labels'].setChecked(False)
     window.canvas.set_transform(ViewportTransform(12, 20, 25))

@@ -70,13 +70,7 @@ from .workspace_controller import WorkspaceController
 from .solver_dashboard import SolverDashboard
 
 
-_RECOGNITION_LAYER_GROUPS = {
-    'Detection': 'detection',
-    'Geometry': 'geometry',
-    'Cell recognition': 'cell',
-    'Solver': 'solver',
-    'Recognition diagnostics': 'diagnostics',
-}
+_DEFAULT_VISIBLE_LAYERS = frozenset({'detections', 'detection_labels', 'numeric', 'boundaries', 'solver'})
 _DEFAULT_CELL_MODE = 'Predicted states'
 _DEFAULT_CELL_OPACITY = 65
 _DEFAULT_ANNOTATION_OPACITY = 100
@@ -164,6 +158,7 @@ class MainWindow(QMainWindow):
         settings_dir.mkdir(parents=True, exist_ok=True)
         self.app_settings = QSettings(str(settings_dir / 'settings.ini'), QSettings.Format.IniFormat)
         self.app_settings.remove('layers/cell_visible')
+        self.app_settings.remove('layers/automatic')
         # The toolbar exists by the time preferences are applied in _restore_session.
         self.preferences_controller = PreferencesController(
             self.app_settings, self, QApplication.style().objectName(),
@@ -249,17 +244,17 @@ class MainWindow(QMainWindow):
             ('quit', 'Quit', self.close),
             ('reset_layout', 'Reset layout', None),
             ('focus', 'Focus mode', None),
-            ('grid', 'Show grid boundaries', None),
+            ('show_overlays', 'Show overlays', None),
             ('exit_focus', 'Exit focus mode', None),
         ]:
             action = QAction(title, self)
             if sys.platform == 'darwin':
                 action.setIconVisibleInMenu(False)
-            if fn is not None:  # Grid and layout actions are connected after their targets exist.
+            if fn is not None:  # Overlay and layout actions are connected after their targets exist.
                 action.triggered.connect(fn)
             self.actions[key] = action
         self.actions['focus'].setCheckable(True)
-        self.actions['grid'].setCheckable(True)
+        self.actions['show_overlays'].setCheckable(True)
         self.actions['select_cells'].setCheckable(True)
 
     def _build_welcome_page(self):
@@ -495,8 +490,8 @@ class MainWindow(QMainWindow):
         layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.layer_groups = {}
         forms = {}
-        for title in ('Image', 'Automatic visualization', *_RECOGNITION_LAYER_GROUPS,
-                      'Annotation appearance', 'Vector appearance', 'Desktop overlay'):
+        for title in ('Image', 'Detection', 'Geometry', 'Cell recognition', 'Solver',
+                      'Recognition diagnostics', 'Annotation appearance', 'Vector appearance', 'Desktop overlay'):
             group = QGroupBox(title)
             form = QFormLayout(group)
             form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
@@ -504,8 +499,14 @@ class MainWindow(QMainWindow):
             self.layer_groups[title] = group
             forms[title] = form
             layout.addWidget(group)
-        self.show_all_layers = QCheckBox('Show all layers')
-        layout.insertWidget(layout.indexOf(self.layer_groups['Detection']), self.show_all_layers)
+        self.show_overlays = QCheckBox('Show overlays')
+        self.show_overlays.setChecked(True)
+        layout.insertWidget(layout.indexOf(self.layer_groups['Detection']), self.show_overlays)
+        action = self.actions['show_overlays']
+        action.setChecked(True)
+        action.toggled.connect(self.show_overlays.setChecked)
+        self.show_overlays.toggled.connect(action.setChecked)
+        self.show_overlays.toggled.connect(self.canvas.set_overlays_visible)
 
         self.pixel_grid = QCheckBox('Show source pixel grid')
         self.pixel_grid.setToolTip(self.toolbar_pixel_grid.toolTip())
@@ -525,16 +526,6 @@ class MainWindow(QMainWindow):
         self.inspection_outlines.toggled.connect(self.redraw)
         forms['Image'].addRow(self.inspection_outlines)
 
-        self.automatic_visualization = {}
-        for title, key in _RECOGNITION_LAYER_GROUPS.items():
-            setting = 'layers/automatic/' + key
-            check = QCheckBox(title)
-            check.setChecked(self.app_settings.value(setting, True, type=bool))
-            check.toggled.connect(lambda value, setting=setting: self.app_settings.setValue(setting, value))
-            forms['Automatic visualization'].addRow(check)
-            self.automatic_visualization[title] = check
-
-        groups = {'cell': 'Cell recognition', 'solver': 'Solver'}
         self.layer_widgets = {}
         for key, label, group in [
             ('detections', 'Bounding boxes', 'Detection'),
@@ -547,15 +538,10 @@ class MainWindow(QMainWindow):
             ('initial_tiles', 'Initial tiles (blue)', 'Recognition diagnostics'),
             ('retry_tiles', 'Retry tiles (orange)', 'Recognition diagnostics'),
         ]:
-            check = QCheckBox(label); check.setChecked(key not in ('tiles', 'diagonals'))
+            check = QCheckBox(label); check.setChecked(key in _DEFAULT_VISIBLE_LAYERS)
             check.toggled.connect(self.redraw)
             self.layer_widgets[key] = check
-            groups[key] = group
             forms[group].addRow(check)
-        self.actions['grid'].triggered[bool].connect(self.layer_widgets['boundaries'].setChecked)
-        self.actions['grid'].setChecked(self.layer_widgets['boundaries'].isChecked())
-        self.layer_widgets['boundaries'].toggled.connect(self.actions['grid'].setChecked)
-
         cell_form = forms['Cell recognition']
         self.cell_visible = QCheckBox('Show visualization')
         cell_form.addRow(self.cell_visible)
@@ -582,7 +568,7 @@ class MainWindow(QMainWindow):
 
         solver_form = forms['Solver']
         self.solver_overlay = QCheckBox('Show visualization')
-        self.solver_overlay.setChecked(True)
+        self.solver_overlay.setChecked('solver' in _DEFAULT_VISIBLE_LAYERS)
         self.solver_overlay.toggled.connect(self.redraw)
         solver_form.addRow(self.solver_overlay)
         self.solver_probability_labels = QCheckBox('Show mine probability percentages')
@@ -660,9 +646,7 @@ class MainWindow(QMainWindow):
         layout.addStretch(1)
         scroll = self.scroll_panel(panel)
         widgets = {**self.layer_widgets, 'cell': self.cell_visible, 'solver': self.solver_overlay}
-        self.visualization_state = VisualizationState(widgets, self.automatic_visualization, groups)
-        self.recognition_visibility_checks = (*widgets.values(), self.solver_probability_labels)
-        self.show_all_layers.toggled.connect(self.set_all_layers_visible)
+        self.visualization_state = VisualizationState(widgets)
         outer = QWidget()
         outer_layout = QVBoxLayout(outer)
         outer_layout.setContentsMargins(4, 4, 4, 4)
@@ -722,7 +706,7 @@ class MainWindow(QMainWindow):
         for key in ('open_image', 'open_folder', 'capture_screen', 'capture_continue', 'capture_region', 'capture_region_continue', 'save'): file_menu.addAction(self.actions[key])
         file_menu.addSeparator(); file_menu.addAction(self.actions['preferences']); file_menu.addAction(self.actions['quit'])
         view_menu = menu_bar.addMenu('View')
-        for key in ('fit', 'actual', 'grid', 'overlay', 'focus', 'reset_layout'): view_menu.addAction(self.actions[key])
+        for key in ('fit', 'actual', 'show_overlays', 'overlay', 'focus', 'reset_layout'): view_menu.addAction(self.actions[key])
         view_menu.addSeparator()
         for dock in (self.explorer_dock, self.inspection_dock, self.diagnostics_dock):
             view_menu.addAction(dock.toggleViewAction())
@@ -891,6 +875,8 @@ class MainWindow(QMainWindow):
         self.toolbar_pixel_grid = QAction('Show source pixel grid', self)
         self.toolbar_pixel_grid.setCheckable(True)
         self.toolbar_pixel_grid.setToolTip('Show source pixel grid at 800% magnification or greater')
+        bar.addAction(self.actions['show_overlays'])
+        bar.widgetForAction(self.actions['show_overlays']).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         bar.addAction(self.toolbar_pixel_grid)
         self.minimap_toggle = QAction('Show minimap', self)
         self.minimap_toggle.setCheckable(True); self.minimap_toggle.setChecked(True)
@@ -909,7 +895,7 @@ class MainWindow(QMainWindow):
             self.actions[key].setShortcuts(shortcut)
         self.actions['open_folder'].setShortcut(QKeySequence('Ctrl+Shift+O'))
         self.actions['focus'].setShortcut(QKeySequence('Ctrl+Shift+F'))
-        for key, shortcut in [('fit', 'F'), ('actual', '1'), ('grid', 'G'), ('exit_focus', 'Escape')]:
+        for key, shortcut in [('fit', 'F'), ('actual', '1'), ('show_overlays', 'G'), ('exit_focus', 'Escape')]:
             action = self.actions[key]
             action.setShortcut(QKeySequence(shortcut))
             action.setShortcutContext(Qt.ShortcutContext.WidgetShortcut)
@@ -1122,9 +1108,9 @@ class MainWindow(QMainWindow):
         self.history_panel.clear_button.setEnabled(bool(self.history_panel.items) and not busy and not capturing and not self.gameplay_controller.active)
         if historical:
             for key, action in self.actions.items():
-                if key not in ('fit', 'actual', 'grid', 'focus', 'exit_focus', 'reset_layout', 'preferences'):
+                if key not in ('fit', 'actual', 'show_overlays', 'focus', 'exit_focus', 'reset_layout', 'preferences'):
                     action.setEnabled(False)
-            for key in ('fit', 'actual', 'grid'):
+            for key in ('fit', 'actual', 'show_overlays'):
                 self.actions[key].setEnabled(True)
             for widget in (self.zoom_out, self.zoom_in, self.zoom_selector, self.toolbar_pixel_grid):
                 widget.setEnabled(True)
@@ -1171,11 +1157,10 @@ class MainWindow(QMainWindow):
             self.redraw()
 
     def restore_layer_defaults(self):
-        for title, key in _RECOGNITION_LAYER_GROUPS.items():
-            with QSignalBlocker(self.automatic_visualization[title]):
-                self.automatic_visualization[title].setChecked(True)
-            self.app_settings.setValue('layers/automatic/' + key, True)
-
+        self.show_overlays.setChecked(True)
+        for key, checkbox in self.visualization_state.widgets.items():
+            with QSignalBlocker(checkbox):
+                checkbox.setChecked(key in _DEFAULT_VISIBLE_LAYERS)
         with QSignalBlocker(self.stroke_mode):
             self.stroke_mode.setCurrentIndex(self.stroke_mode.findData(_DEFAULT_VECTOR_STYLE.mode))
         self.app_settings.setValue('layers/stroke_mode', _DEFAULT_VECTOR_STYLE.mode)
@@ -1199,43 +1184,17 @@ class MainWindow(QMainWindow):
             self.toolbar_pixel_grid.setChecked(self.pixel_grid.isChecked())
         with QSignalBlocker(self.solver_probability_labels):
             self.solver_probability_labels.setChecked(False)
-        selection = self.session.selection
-        self.visualization_state.sync(selection.snapshot, self.result_tree_controller.current_identity(),
-                                      selection.detection_identity, self.session.generation, force=True)
+        self.canvas.set_pixel_grid_visible(self.pixel_grid.isChecked())
         self.app_settings.sync()
-        if self.history_viewer.active:
-            self.sync_layer_checkboxes()
-        else:
-            self.redraw()
-
-    def set_all_layers_visible(self, visible):
-        for checkbox in self.recognition_visibility_checks:
-            with QSignalBlocker(checkbox):
-                checkbox.setChecked(visible)
-        if self.history_viewer.active:
-            self.sync_layer_checkboxes()
-        else:
-            self.redraw()
-
-    def sync_layer_checkboxes(self):
-        with QSignalBlocker(self.show_all_layers):
-            self.show_all_layers.setChecked(all(check.isChecked() for check in self.recognition_visibility_checks))
-        if self.actions['grid'].isChecked() != self.layer_widgets['boundaries'].isChecked():
-            with QSignalBlocker(self.actions['grid']):
-                self.actions['grid'].setChecked(self.layer_widgets['boundaries'].isChecked())
+        self.redraw()
 
     def redraw(self, *args):
-        historical = hasattr(self, 'history_viewer') and self.history_viewer.active
-        selection = self.session.selection
-        if not historical:
-            self.visualization_state.sync(selection.snapshot, self.result_tree_controller.current_identity(),
-                                          selection.detection_identity, self.session.generation)
-        self.sync_layer_checkboxes()
-        if historical:
+        if hasattr(self, 'history_viewer') and self.history_viewer.active:
             self.overlay.update()
             return
-        if self.canvas.pixel_grid_visible != self.pixel_grid.isChecked():
-            self.canvas.set_pixel_grid_visible(self.pixel_grid.isChecked())
+        selection = self.session.selection
+        self.visualization_state.sync(selection.snapshot, self.result_tree_controller.current_identity(),
+                                      selection.detection_identity, self.session.generation)
         result = self.session.result
         scope = self.visualization_state.scope
         style = RecognitionStyle(self.stroke_mode.currentData(), self.stroke_width.value(), self.vector_opacity.value() / 100)
@@ -1361,8 +1320,6 @@ class MainWindow(QMainWindow):
         for key, reason in missing_result.items():
             tip = (reason if source_image else 'Requires a source image.') if not availability[key] else ''
             self.visualization_state.widgets[key].setToolTip(tip)
-        boundary_tip = self.layer_widgets['boundaries'].toolTip()
-        self.actions['grid'].setToolTip('Show grid boundaries' + (f'. {boundary_tip}' if boundary_tip else ''))
         cell_tip = self.cell_visible.toolTip()
         self.cell_overlay.setToolTip(cell_tip)
         self.cell_opacity.setToolTip(cell_tip)
@@ -1390,7 +1347,6 @@ class MainWindow(QMainWindow):
 
     def clear_run_all_result_selection(self):
         self.result_tree_controller.sync_selection()
-        self.visualization_state.reset_selection_context()
 
     def choose_path(self, field):
         resolved = checkpoint_path(field.text(), PROJECT_ROOT)
