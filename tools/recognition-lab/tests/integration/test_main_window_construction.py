@@ -166,6 +166,7 @@ def test_viewer_controls_share_descriptions_with_the_status_bar(window):
     primary_actions = [window.zoom_out, window.zoom_in, window.toolbar_pixel_grid, window.minimap_toggle]
     primary_actions.extend(actions[key] for key in ('fit', 'actual', 'focus', 'geometry_viewer', 'select_cells'))
     secondary_actions = [*window.geometry_evidence_actions.values(),
+                         *window.output_group_actions.values(), *window.output_channel_actions.values(),
                          *window.geometry_presentation_actions.values(), actions['dense']]
     buttons = [primary.widgetForAction(action) for action in primary_actions]
     buttons.extend(secondary.widgetForAction(action) for action in secondary_actions)
@@ -178,8 +179,7 @@ def test_viewer_controls_share_descriptions_with_the_status_bar(window):
         assert button.statusTip() == tip
         assert button.toolTip() == action.toolTip() == (f'{tip} ({shortcut})' if shortcut else tip)
 
-    for control in (window.zoom_selector, window.output_group, window.output_channel):
-        assert control.statusTip() == control.toolTip() != ''
+    assert window.zoom_selector.statusTip() == window.zoom_selector.toolTip() != ''
 
     for action in (window.toolbar_pixel_grid, window.minimap_toggle, actions['focus']):
         button = primary.widgetForAction(action)
@@ -196,7 +196,8 @@ def test_viewer_toolbar_styles_only_text_buttons_and_preserves_evidence_checks(w
     presentation = window.geometry_presentation_actions
     text_actions = {
         primary: [window.actions[key] for key in ('fit', 'actual', 'geometry_viewer', 'select_cells')],
-        secondary: [*evidence.values(), *presentation.values(), window.actions['dense']],
+        secondary: [*evidence.values(), *window.output_group_actions.values(),
+                    *window.output_channel_actions.values(), *presentation.values(), window.actions['dense']],
     }
     for bar, actions in text_actions.items():
         for action in actions:

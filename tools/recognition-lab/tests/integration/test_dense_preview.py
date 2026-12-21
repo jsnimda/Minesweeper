@@ -47,13 +47,12 @@ def select_mode(window, mode):
     if not actions['Output'].isEnabled():
         return
     actions['Output'].trigger()
-    if mode == OVERVIEW_MODE:
-        window.output_group.setCurrentText('Overview')
+    if mode in window.output_group_actions:
+        window.output_group_actions[mode].trigger()
     else:
-        index = CHANNEL_MODES.index(mode)
-        window.output_group.setCurrentText('Phase' if index < 4 else 'Occupancy' if index == 4 else 'Boundaries')
-        if index != 4:
-            window.output_channel.setCurrentIndex(window.output_channel.findData(mode))
+        group = PHASE_MODE if CHANNEL_MODES.index(mode) < 4 else BOUNDARIES_MODE
+        window.output_group_actions[group].trigger()
+        window.output_channel_actions[mode].trigger()
 
 
 def test_preview_coalesces_channels_and_stays_out_of_history(app, window, preview):
@@ -349,36 +348,62 @@ def test_output_controls_follow_group_and_evidence(window, preview):
     evidence = window.geometry_evidence_actions
     assert window.geometry_evidence.checkedAction() is evidence['Source image']
     assert [action.text() for action in evidence.values()] == ['Source', 'Input', 'Mask', 'Output']
-    group, channel = window.output_group, window.output_channel
+    groups = window.output_group_actions
+    channels = window.output_channel_actions
     dense = window.actions['dense']
-    assert not window.output_group_action.isVisible() and not dense.isVisible()
 
+    def visible_channels():
+        return [action.text() for action in channels.values() if action.isVisible()]
+
+    assert not any(action.isVisible() for action in groups.values())
+    assert not dense.isVisible()
     evidence['Output'].trigger()
-    bar_actions = window.secondary_viewer_toolbar.actions()
-    assert bar_actions.index(dense) > bar_actions.index(window.output_channel_action)
-    assert window.output_group_action.isVisible() and dense.isVisible()
-    assert [group.itemText(i) for i in range(group.count())] == ['Overview', 'Phase', 'Occupancy', 'Boundaries']
+    assert all(action.isVisible() for action in groups.values()) and dense.isVisible()
+    assert [action.text() for action in groups.values()] == ['Overview', 'Phase', 'Occupancy', 'Boundaries']
     assert window.active_content_mode() == OVERVIEW_MODE
-    assert not window.output_channel_action.isVisible()
+    assert not visible_channels()
+    assert window.output_group_separator.isVisible()
+    assert not window.output_channel_separator.isVisible()
 
-    group.setCurrentText('Phase')
-    assert window.active_content_mode() == PHASE_MODE and window.output_channel_action.isVisible()
-    assert [channel.itemText(i) for i in range(channel.count())] == ['All channels', 'Cos X', 'Sin X', 'Cos Y', 'Sin Y']
-    group.setCurrentText('Occupancy')
-    assert window.active_content_mode() == CHANNEL_MODES[4] and not window.output_channel_action.isVisible()
-    group.setCurrentText('Boundaries')
-    assert window.active_content_mode() == BOUNDARIES_MODE and window.output_channel_action.isVisible()
-    assert [channel.itemText(i) for i in range(channel.count())] == ['All channels', 'Left', 'Right', 'Top', 'Bottom']
-    channel.setCurrentText('Right')
+    for mode, indices, labels in (
+        (PHASE_MODE, range(4), ['All', 'Cos X', 'Sin X', 'Cos Y', 'Sin Y']),
+        (BOUNDARIES_MODE, range(5, 9), ['All', 'Left', 'Right', 'Top', 'Bottom']),
+    ):
+        groups[mode].trigger()
+        assert [action for action in groups.values() if action.isChecked()] == [groups[mode]]
+        assert window.active_content_mode() == mode
+        assert visible_channels() == labels
+        assert window.output_channel_separator.isVisible()
+        for channel in (mode, *(CHANNEL_MODES[index] for index in indices)):
+            action = channels[channel]
+            action.trigger()
+            assert window.active_content_mode() == channel
+            assert window.output_channels[mode].checkedAction() is action
+            assert window.secondary_viewer_toolbar.widgetForAction(action).isChecked()
+
+    right = channels[CHANNEL_MODES[6]]
+    right.trigger()
+    groups[BOUNDARIES_MODE].trigger()
     select_observation(window, 1)
-    assert group.currentText() == 'Boundaries' and channel.currentText() == 'Right'
+    assert groups[BOUNDARIES_MODE].isChecked() and right.isChecked()
 
     for mode in ('Model input', 'Known mask', 'Source image'):
         evidence[mode].trigger()
         assert window.geometry_evidence.checkedAction() is evidence[mode]
-        assert not window.output_group_action.isVisible()
-        assert not window.output_channel_action.isVisible()
+        assert not any(action.isVisible() for action in groups.values())
+        assert not visible_channels()
+        assert not window.output_group_separator.isVisible()
+        assert not window.output_channel_separator.isVisible()
         assert not dense.isVisible()
+
+    evidence['Output'].trigger()
+    assert window.active_content_mode() == CHANNEL_MODES[6]
+    groups[CHANNEL_MODES[4]].trigger()
+    assert window.active_content_mode() == CHANNEL_MODES[4]
+    assert not visible_channels()
+    groups[BOUNDARIES_MODE].trigger()
+    assert window.active_content_mode() == BOUNDARIES_MODE
+    assert not right.isChecked()
 
 
 @pytest.fixture
@@ -465,10 +490,8 @@ def test_context_prediction_reuses_inference_and_hides_for_montages(app, window,
         else:
             assert expected in status and 'Value: 0.000000' in status
 
-    for group in ('Overview', 'Phase', 'Boundaries'):
-        window.output_group.setCurrentText(group)
-        if window.output_channel.count():
-            window.output_channel.setCurrentIndex(0)
+    for mode in (OVERVIEW_MODE, PHASE_MODE, BOUNDARIES_MODE):
+        select_mode(window, mode)
         assert not contextual.isVisible() and canvas.contextual_evidence is None
         assert contextual.isChecked()
     for channel in (4, 7, 2):
@@ -548,8 +571,8 @@ def test_history_preserves_live_state_and_viewport_center(app, window, contextua
         state = window.session.selection
         return (state.selected, state.selected_cell, state.refresh_cells,
                 window.geometry_viewer_active(), window.actions['select_cells'].isChecked(),
-                window.active_content_mode(), window.output_group.currentData(),
-                window.output_channel.currentData(), window.layers())
+                window.active_content_mode(), window.output_groups.checkedAction().data(),
+                tuple(group.checkedAction().data() for group in window.output_channels.values()), window.layers())
 
     original = live_state()
     location = center()

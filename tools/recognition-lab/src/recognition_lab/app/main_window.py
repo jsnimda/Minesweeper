@@ -955,17 +955,51 @@ class MainWindow(QMainWindow):
         self.reset_geometry_content()
         self.geometry_evidence.triggered.connect(self.redraw)
 
-        self.output_group = WheelSafeComboBox()
-        set_control_description(self.output_group, 'Choose a geometry prediction group')
-        for name, mode in (('Overview', OVERVIEW_MODE), ('Phase', PHASE_MODE),
-                           ('Occupancy', CHANNEL_MODES[4]), ('Boundaries', BOUNDARIES_MODE)):
-            self.output_group.addItem(name, mode)
-        self.output_group_action = bar.addWidget(self.output_group)
-        self.output_channel = WheelSafeComboBox()
-        set_control_description(self.output_channel, 'Choose which prediction channels to show')
-        self.output_channel_action = bar.addWidget(self.output_channel)
-        self.output_group.currentIndexChanged.connect(self.update_output_channels)
-        self.output_channel.currentIndexChanged.connect(self.redraw)
+        self.output_group_separator = bar.addSeparator()
+        self.output_groups = QActionGroup(bar)
+        self.output_group_actions = {}
+        for label, mode, description in (
+            ('Overview', OVERVIEW_MODE, 'Show the prediction overview'),
+            ('Phase', PHASE_MODE, 'Show phase predictions'),
+            ('Occupancy', CHANNEL_MODES[4], 'Show the occupancy prediction'),
+            ('Boundaries', BOUNDARIES_MODE, 'Show boundary predictions'),
+        ):
+            action = QAction(label, self.output_groups, checkable=True)
+            action.setData(mode)
+            set_control_description(action, description)
+            self.output_group_actions[mode] = action
+            bar.addAction(action)
+            style_text_button(bar.widgetForAction(action))
+        self.output_group_actions[OVERVIEW_MODE].setChecked(True)
+        self.output_groups.triggered.connect(self.redraw)
+
+        self.output_channel_separator = bar.addSeparator()
+        self.output_channels = {}
+        self.output_channel_actions = {}
+        for mode, indices, name in (
+            (PHASE_MODE, range(4), 'phase'),
+            (BOUNDARIES_MODE, range(5, 9), 'boundary'),
+        ):
+            channels = self.output_channels[mode] = QActionGroup(bar)
+            entries = [('All', mode, f'Show all {name} channels in a montage')]
+            for index in indices:
+                label = CHANNEL_NAMES[index].removesuffix(' boundary')
+                entries.append((label, CHANNEL_MODES[index], f'Show the {label} {name} channel'))
+            for label, channel, description in entries:
+                action = QAction(label, channels, checkable=True)
+                action.setData(channel)
+                set_control_description(action, description)
+                self.output_channel_actions[channel] = action
+                bar.addAction(action)
+                style_text_button(bar.widgetForAction(action))
+            all_channels = self.output_channel_actions[mode]
+            all_channels.setChecked(True)
+            # Entering a different output group starts with its montage.
+            self.output_group_actions[mode].toggled.connect(
+                lambda checked, action=all_channels: action.setChecked(True) if checked else None)
+            channels.triggered.connect(self.redraw)
+
+        self.geometry_presentation_separator = bar.addSeparator()
         self.geometry_presentation = QActionGroup(bar)
         self.geometry_presentation_actions = {}
         for label, description in (
@@ -980,6 +1014,7 @@ class MainWindow(QMainWindow):
             style_text_button(bar.widgetForAction(action))
         self.geometry_presentation_actions['Isolated'].setChecked(True)
         self.geometry_presentation.triggered.connect(lambda _: self.redraw(schedule_prediction=False))
+        self.dense_separator = bar.addSeparator()
         dense = self.actions['dense']
         bar.addAction(dense)
         style_text_button(bar.widgetForAction(dense))
@@ -1016,18 +1051,6 @@ class MainWindow(QMainWindow):
 
     def reset_geometry_content(self):
         self.geometry_evidence_actions['Source image'].setChecked(True)
-
-    def update_output_channels(self):
-        mode = self.output_group.currentData()
-        with QSignalBlocker(self.output_channel):
-            self.output_channel.clear()
-            if mode in (PHASE_MODE, BOUNDARIES_MODE):
-                self.output_channel.addItem('All channels', mode)
-                indices = range(4) if mode == PHASE_MODE else range(5, 9)
-                for index in indices:
-                    self.output_channel.addItem(CHANNEL_NAMES[index].removesuffix(' boundary'),
-                                                CHANNEL_MODES[index])
-        self.redraw()
 
     def geometry_viewer_active(self):
         action = self.actions['geometry_viewer']
@@ -1076,7 +1099,9 @@ class MainWindow(QMainWindow):
             return 'Source image'
         mode = self.geometry_evidence.checkedAction().data()
         if mode == 'Output':
-            return self.output_channel.currentData() or self.output_group.currentData()
+            group = self.output_groups.checkedAction().data()
+            channels = self.output_channels.get(group)
+            return channels.checkedAction().data() if channels else group
         return mode
 
     def update_secondary_viewer_toolbar(self):
@@ -1089,11 +1114,19 @@ class MainWindow(QMainWindow):
         for action in self.geometry_evidence_actions.values():
             action.setVisible(geometry)
         output = geometry and self.geometry_evidence.checkedAction().data() == 'Output'
-        self.output_group_action.setVisible(output)
-        self.output_channel_action.setVisible(output and self.output_channel.count() > 0)
+        self.output_group_separator.setVisible(output)
+        for action in self.output_group_actions.values():
+            action.setVisible(output)
+        group = self.output_groups.checkedAction().data()
+        self.output_channel_separator.setVisible(output and group in self.output_channels)
+        for mode, channels in self.output_channels.items():
+            for action in channels.actions():
+                action.setVisible(output and mode == group)
         contextual = geometry and self.active_content_mode() in CONTEXTUAL_MODES
+        self.geometry_presentation_separator.setVisible(contextual)
         for action in self.geometry_presentation_actions.values():
             action.setVisible(contextual)
+        self.dense_separator.setVisible(output)
         self.actions['dense'].setVisible(output)
         if not output:
             self._dense_preview_timer.stop()
@@ -1103,7 +1136,7 @@ class MainWindow(QMainWindow):
         output = self.geometry_evidence_actions['Output']
         if self.geometry_viewer_active() and output.isEnabled():
             output.setChecked(True)
-            self.output_group.setCurrentText('Overview')
+            self.output_group_actions[OVERVIEW_MODE].setChecked(True)
 
     def setup_shortcuts(self):
         for key, shortcut in [('open_image', QKeySequence.StandardKey.Open),
