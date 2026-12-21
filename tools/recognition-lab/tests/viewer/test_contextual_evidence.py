@@ -58,15 +58,18 @@ def test_fractional_context_renders_unpadded_tile_clipped_to_screenshot(tile, mo
         assert evidence.inspect(x, y) is None
 
 
-@pytest.mark.parametrize('opacity, left, right', [
-    (0, (80, 120, 160), (160, 80, 120)),
-    (50, (40, 60, 80), (208, 168, 188)),
-    (100, (0, 0, 0), (255, 255, 255)),
+@pytest.mark.parametrize('mode, opacity, left, right', [
+    *((mode, 0, (80, 120, 160), (160, 80, 120)) for mode in ('input', 'mask', 'prediction')),
+    ('input', 50, (40, 160, 80), (180, 40, 60)),
+    ('input', 100, (0, 200, 0), (200, 0, 0)),
+    *((mode, 50, (40, 60, 80), (208, 168, 188)) for mode in ('mask', 'prediction')),
+    *((mode, 100, (0, 0, 0), (255, 255, 255)) for mode in ('mask', 'prediction')),
 ])
-def test_context_prediction_blends_with_screenshot_inside_fractional_footprint(tile, opacity, left, right):
+def test_context_evidence_blends_with_screenshot_inside_fractional_footprint(tile, mode, opacity, left, right):
     fields = np.zeros((9, 5, 5), dtype=np.float32)
     fields[5, 0, 1] = 1
-    evidence = ContextualEvidence((6, 5), tile, channel_image(fields, 5), prediction_opacity=opacity)
+    image = {'input': tile.image, 'mask': mask_image(tile), 'prediction': channel_image(fields, 5)}[mode]
+    evidence = ContextualEvidence((6, 5), tile, image, evidence_opacity=opacity)
     surface = skia.Surface(48, 48)
     canvas = surface.getCanvas()
     canvas.clear(skia.ColorWHITE)

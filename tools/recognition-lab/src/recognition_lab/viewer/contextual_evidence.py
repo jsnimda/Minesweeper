@@ -7,10 +7,10 @@ from .sampling_image import SamplingImage
 
 
 class ContextualEvidence:
-    def __init__(self, screenshot_size, tile, image, *, prediction_opacity=None):
+    def __init__(self, screenshot_size, tile, image, *, evidence_opacity=100):
         self.screenshot = skia.Rect.MakeWH(*screenshot_size)
         self.tile = tile
-        self.prediction_opacity = prediction_opacity
+        self.evidence_opacity = evidence_opacity
         self.image = None
         if image is not None:
             x0, y0, x1, y1 = tile.box
@@ -21,9 +21,9 @@ class ContextualEvidence:
     def draw(self, canvas, sampling):
         canvas.save()
         canvas.clipRect(self.screenshot)
-        opacity = self.prediction_opacity
+        opacity = self.evidence_opacity
         canvas.save()
-        if self.image is not None and opacity not in (None, 100):
+        if self.image is not None and opacity != 100:
             canvas.clipRect(skia.Rect.MakeLTRB(*self.destination), skia.ClipOp.kDifference)
         canvas.drawRect(self.screenshot, skia.Paint(Color=0x99000000))
         canvas.restore()
@@ -31,7 +31,7 @@ class ContextualEvidence:
             x0, y0, x1, y1 = self.destination
             canvas.translate(x0, y0)
             canvas.scale((x1 - x0) / self.image.width, (y1 - y0) / self.image.height)
-            paint = None if opacity in (None, 100) else skia.Paint(Alphaf=opacity / 100)
+            paint = None if opacity == 100 else skia.Paint(Alphaf=opacity / 100)
             self.raster.draw(canvas, sampling, paint)
         canvas.restore()
 

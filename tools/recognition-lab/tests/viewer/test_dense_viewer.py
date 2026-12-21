@@ -85,7 +85,7 @@ def test_dense_view_modes_and_pixel_inspection():
     assert 'Value: 0.500000' in content.cursor_status.text and 'Screenshot:' in content.cursor_status.text
     content.update(mode=mode, in_context=True)
     assert canvas.contextual_evidence.image.getpixel((0, 0)) == (128, 128, 128, 255)
-    assert canvas.contextual_evidence.prediction_opacity == 50
+    assert canvas.contextual_evidence.evidence_opacity == 50
     assert content.legend_label.text == probability_legend + unknown_pixels
     assert len(pipeline.phase.inputs) == 1
     state.select(groups['observations'].children[1].id); update()

@@ -69,7 +69,7 @@ class ViewerContent:
             if min(*old_size, *size) > 0:
                 canvas.set_transform(reanchor_viewport(transform, old_size, size, dpr, canvas.tracked_dpr))
 
-    def update(self, *, mode='Source image', prediction_status=None, in_context=False, prediction_opacity=50):
+    def update(self, *, mode='Source image', prediction_status=None, in_context=False, evidence_opacity=50):
         source = mode == 'Source image'
         frame = self.session.frame
         selection = self.session.selection
@@ -77,19 +77,19 @@ class ViewerContent:
         dense = None
         contextual = in_context and mode in CONTEXTUAL_MODES
         if contextual:
-            self._update_context(mode, frame, selection, prediction_status, prediction_opacity)
+            self._update_context(mode, frame, selection, prediction_status, evidence_opacity)
             return
         if mode in PREDICTION_MODES:
             dense = selection.dense_prediction if not prediction_status else None
             kind = 'prediction_overview' if mode == OVERVIEW_MODE else 'prediction'
-            key = (kind, mode, dense, prediction_opacity if dense is not None else None)
+            key = (kind, mode, dense, evidence_opacity if dense is not None else None)
             image = None
             dimensions = None
             if dense is not None:
                 h, w = dense.fields.shape[1:]
                 dimensions = overview_size(w, h) if mode == OVERVIEW_MODE else (w, h)
                 if key != self._view_key:
-                    blend = dict(background=dense.request.tile.image, opacity=prediction_opacity)
+                    blend = dict(background=dense.request.tile.image, opacity=evidence_opacity)
                     image = (prediction_overview(dense.fields, **blend) if mode == OVERVIEW_MODE
                              else channel_image(dense.fields, CHANNEL_MODES.index(mode), **blend))
                     if self._view_key is not None and key[:-1] == self._view_key[:-1]:
@@ -118,7 +118,7 @@ class ViewerContent:
             self._set_image(kind, key, image, screenshot_key=id(frame) if source and frame is not None else None)
         self._update_labels(mode, kind, dense, tile, prediction_status)
 
-    def _update_context(self, mode, frame, selection, prediction_status, prediction_opacity):
+    def _update_context(self, mode, frame, selection, prediction_status, evidence_opacity):
         dense = selection.dense_prediction if mode in CHANNEL_MODES and not prediction_status else None
         snapshot = selection.snapshot
         tile = (dense.request.tile if dense is not None else
@@ -131,14 +131,13 @@ class ViewerContent:
                 image = channel_image(dense.fields, CHANNEL_MODES.index(mode))
             elif tile is not None:
                 image = mask_image(tile) if kind == 'mask' else tile.image
-            opacity = prediction_opacity if dense is not None else None
             evidence = None if frame is None else ContextualEvidence(
-                frame.size, tile, image, prediction_opacity=opacity)
+                frame.size, tile, image, evidence_opacity=evidence_opacity)
             self._set_image('context', key, None if frame is None else frame.image,
                             screenshot_key=None if frame is None else id(frame), evidence=evidence)
-        elif dense is not None and (evidence := self.canvas.contextual_evidence) is not None:
-            if evidence.prediction_opacity != prediction_opacity:
-                evidence.prediction_opacity = prediction_opacity
+        elif (evidence := self.canvas.contextual_evidence) is not None:
+            if evidence.evidence_opacity != evidence_opacity:
+                evidence.evidence_opacity = evidence_opacity
                 self.canvas.update()
         self._update_labels(mode, kind, dense, tile, prediction_status,
                             coordinates='In context · Screenshot pixels')

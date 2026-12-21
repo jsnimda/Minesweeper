@@ -4,13 +4,13 @@ from PySide6.QtWidgets import (QHBoxLayout, QLabel, QProxyStyle, QSlider, QStyle
                                QStyleOptionToolButton, QWidget, QWidgetAction)
 
 
-class PredictionOpacityAction(QWidgetAction):
+class EvidenceOpacityAction(QWidgetAction):
     valueChanged = Signal(int)
 
     def __init__(self, parent, value):
         super().__init__(parent)
         self.setText('Opacity')
-        set_control_description(self, 'Adjust how strongly the prediction is blended with the source image')
+        set_control_description(self, 'Adjust how strongly Geometry evidence is blended with the underlying image')
         self.value = max(0, min(100, value))
 
     def createWidget(self, parent):
@@ -22,7 +22,8 @@ class PredictionOpacityAction(QWidgetAction):
         slider = QSlider(Qt.Orientation.Horizontal, control)
         slider.setRange(0, 100)
         slider.setFixedWidth(72)
-        slider.setAccessibleName('Prediction opacity')
+        slider.setAccessibleName('Evidence opacity')
+        slider.setAccessibleDescription(self.toolTip())
         label.setBuddy(slider)
         readout = QLabel(control)
         readout.setMinimumWidth(readout.fontMetrics().horizontalAdvance('100%'))

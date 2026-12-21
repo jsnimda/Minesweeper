@@ -355,7 +355,7 @@ def test_prediction_toolbar_layout_and_flat_selection(app, window, preview):
     secondary = window.secondary_viewer_toolbar
     controls = [secondary.widgetForAction(action) for action in (
         window.geometry_presentation_separator, *window.geometry_presentation_actions.values(),
-        window.prediction_opacity_separator, window.prediction_opacity,
+        window.evidence_opacity_separator, window.evidence_opacity,
     )]
     positions = [control.geometry() for control in controls]
     assert all(control.isVisible() for control in controls)
@@ -524,15 +524,15 @@ def test_prediction_row_preserves_contextual_viewport(app, window, contextual_pr
     assert len(requests) == 1
 
 
-def test_prediction_opacity_is_shared_and_presentation_only(app, window, contextual_preview, monkeypatch):
+def test_evidence_opacity_is_shared_and_presentation_only(app, window, contextual_preview, monkeypatch):
     from recognition_lab.app.main_window import MainWindow
     from recognition_lab.viewer.viewport import ViewportTransform
 
     requests, store, context = contextual_preview
     records = store.children(context.id)
     bar = window.secondary_viewer_toolbar
-    action = window.prediction_opacity
-    separator = window.prediction_opacity_separator
+    action = window.evidence_opacity
+    separator = window.evidence_opacity_separator
     control = bar.widgetForAction(action)
     slider = control.findChild(QSlider)
     key = 'viewer/prediction_opacity'
@@ -569,7 +569,7 @@ def test_prediction_opacity_is_shared_and_presentation_only(app, window, context
     window.geometry_presentation_actions['In context'].trigger()
     canvas.set_transform(transform)
     evidence = canvas.contextual_evidence
-    assert evidence.prediction_opacity == 0
+    assert evidence.evidence_opacity == 0
     settings_writes = []
     set_value = window.app_settings.setValue
     def record_write(key, value):
@@ -583,7 +583,7 @@ def test_prediction_opacity_is_shared_and_presentation_only(app, window, context
     overflow_slider.setValue(73)
     assert slider.value() == 73 and '73%' in [label.text() for label in control.findChildren(QLabel)]
     assert settings_writes == [(key, 73)]
-    assert canvas.contextual_evidence is evidence and evidence.prediction_opacity == 73
+    assert canvas.contextual_evidence is evidence and evidence.evidence_opacity == 73
     assert canvas.transform == transform and state.selected == selected
     assert state.dense_prediction is prediction and window.active_content_mode() == CHANNEL_MODES[0]
     app.processEvents()
@@ -601,8 +601,8 @@ def test_prediction_opacity_is_shared_and_presentation_only(app, window, context
     presentation_separator = window.geometry_presentation_separator
     for mode, presentation_enabled, opacity_enabled in (
         ('Source image', False, False),
-        ('Model input', True, False),
-        ('Known mask', True, False),
+        ('Model input', True, True),
+        ('Known mask', True, True),
         (OVERVIEW_MODE, False, True),
         *((mode, True, True) for mode in CHANNEL_MODES),
     ):
@@ -615,17 +615,61 @@ def test_prediction_opacity_is_shared_and_presentation_only(app, window, context
         if mode == OVERVIEW_MODE:
             assert canvas.contextual_evidence is None
             assert window.viewer_content.kind == 'prediction_overview'
-    assert canvas.contextual_evidence.prediction_opacity == 73
+    assert canvas.contextual_evidence.evidence_opacity == 73
     app.processEvents()
     assert len(requests) == 1 and store.children(context.id) == records
     assert settings_writes == [(key, 73)]
     window.app_settings.sync()
     restored = MainWindow()
     try:
-        assert restored.prediction_opacity.value == 73
-        assert not restored.prediction_opacity.isVisible()
+        assert restored.evidence_opacity.value == 73
+        assert not restored.evidence_opacity.isVisible()
     finally:
         restored.close()
+
+
+@pytest.mark.parametrize('mode', ['Model input', 'Known mask'])
+def test_observation_evidence_opacity_updates_in_place(app, window, contextual_preview, mode):
+    from recognition_lab.inspection.observation_view import mask_image
+    from recognition_lab.viewer.viewport import ViewportTransform
+
+    requests, store, context = contextual_preview
+    records = store.children(context.id)
+    layers = window.layers()
+    state = window.session.selection
+    selected = state.selected
+    tile = state.snapshot.prepared(selected)
+    expected = tile.image if mode == 'Model input' else mask_image(tile)
+    expected_pixels = expected.convert('RGBA').tobytes()
+    opacity = window.evidence_opacity
+    slider = window.secondary_viewer_toolbar.widgetForAction(opacity).findChild(QSlider)
+    canvas = window.canvas
+    isolated, contextual = window.geometry_presentation_actions.values()
+
+    select_mode(window, mode)
+    assert isolated.isChecked() and not opacity.isEnabled()
+    assert canvas.source_image.tobytes() == expected_pixels
+    contextual.trigger()
+    assert opacity.isEnabled()
+    evidence = canvas.contextual_evidence
+    assert evidence.tile is tile and evidence.evidence_opacity == 50
+    transform = ViewportTransform(2.37, 11.14, -17.21)
+    canvas.set_transform(transform)
+    for value in (0, 100, 50, 27):
+        slider.setValue(value)
+        assert canvas.contextual_evidence is evidence
+        assert evidence.evidence_opacity == value
+        assert canvas.transform == transform and canvas.mode == 'manual'
+        assert state.selected == selected and window.active_content_mode() == mode
+        assert contextual.isChecked() and window.layers() == layers
+
+    isolated.trigger()
+    assert not opacity.isEnabled() and slider.value() == 27
+    assert canvas.source_image.tobytes() == expected_pixels
+    contextual.trigger()
+    assert canvas.contextual_evidence.evidence_opacity == 27
+    app.processEvents()
+    assert not requests and store.children(context.id) == records
 
 
 def test_direct_switch_to_cells_cancels_preview(app, window, preview, monkeypatch):
@@ -651,7 +695,7 @@ def test_direct_switch_to_cells_cancels_preview(app, window, preview, monkeypatc
     assert all(action.isVisible() for action in window.cell_tool_controls)
     assert not any(action.isVisible() for action in (
         *window.geometry_presentation_actions.values(), window.geometry_presentation_separator,
-        window.prediction_opacity, window.prediction_opacity_separator,
+        window.evidence_opacity, window.evidence_opacity_separator,
     ))
     assert not window._dense_preview_timer.isActive()
     app.processEvents()

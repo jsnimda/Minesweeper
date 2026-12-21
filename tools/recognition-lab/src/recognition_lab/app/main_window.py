@@ -53,7 +53,7 @@ from ..viewer.cell_visualization import (CONFIDENCE_LEGEND, STATE_LEGEND, draw_c
 from ..viewer.content import CONTEXTUAL_MODES, ViewerContent
 from ..viewer.desktop_overlay import Overlay, OverlayState
 from ..viewer.image_viewer import ImageViewer
-from ..viewer.toolbar import PredictionOpacityAction, set_control_description, style_text_button
+from ..viewer.toolbar import EvidenceOpacityAction, set_control_description, style_text_button
 from ..viewer.rendering import (RecognitionStyle, current_numeric_labels, rendering_availability, draw,
                                 draw_boundary_selection, draw_inspection_detection_outlines,
                                 draw_selection)
@@ -76,8 +76,8 @@ from .solver_dashboard import SolverDashboard
 _DEFAULT_VISIBLE_LAYERS = frozenset({'detections', 'detection_labels', 'numeric', 'boundaries', 'solver'})
 _DEFAULT_CELL_MODE = 'Predicted states'
 _DEFAULT_CELL_OPACITY = 65
-_PREDICTION_OPACITY_KEY = 'viewer/prediction_opacity'
-_DEFAULT_PREDICTION_OPACITY = 50
+_EVIDENCE_OPACITY_KEY = 'viewer/prediction_opacity'
+_DEFAULT_EVIDENCE_OPACITY = 50
 _DEFAULT_ANNOTATION_OPACITY = 100
 _DEFAULT_ANNOTATION_OVERLAP_OPACITY = 60
 _DEFAULT_VECTOR_STYLE = RecognitionStyle()
@@ -976,14 +976,14 @@ class MainWindow(QMainWindow):
             style_text_button(bar.widgetForAction(action))
         self.geometry_presentation_actions['Isolated'].setChecked(True)
         self.geometry_presentation.triggered.connect(lambda _: self.redraw(schedule_prediction=False))
-        self.prediction_opacity_separator = bar.addSeparator()
+        self.evidence_opacity_separator = bar.addSeparator()
         try:
-            opacity = self.app_settings.value(_PREDICTION_OPACITY_KEY, _DEFAULT_PREDICTION_OPACITY, type=int)
+            opacity = self.app_settings.value(_EVIDENCE_OPACITY_KEY, _DEFAULT_EVIDENCE_OPACITY, type=int)
         except (TypeError, ValueError):
-            opacity = _DEFAULT_PREDICTION_OPACITY
-        self.prediction_opacity = PredictionOpacityAction(bar, opacity)
-        self.prediction_opacity.valueChanged.connect(self._prediction_opacity_changed)
-        bar.addAction(self.prediction_opacity)
+            opacity = _DEFAULT_EVIDENCE_OPACITY
+        self.evidence_opacity = EvidenceOpacityAction(bar, opacity)
+        self.evidence_opacity.valueChanged.connect(self._evidence_opacity_changed)
+        bar.addAction(self.evidence_opacity)
         self.setup_prediction_viewer_toolbar()
 
         self._syncing_viewer_tool = False
@@ -1105,9 +1105,9 @@ class MainWindow(QMainWindow):
         self.geometry_presentation_separator.setVisible(geometry)
         for action in self.geometry_presentation_actions.values():
             action.setVisible(geometry)
-        self.prediction_opacity_separator.setVisible(geometry)
-        self.prediction_opacity.setVisible(geometry)
-        self.prediction_opacity.setEnabled(output)
+        self.evidence_opacity_separator.setVisible(geometry)
+        self.evidence_opacity.setVisible(geometry)
+        self.evidence_opacity.setEnabled(output or self._geometry_in_context(self.active_content_mode()))
         self.actions['dense'].setVisible(output)
         if not output:
             self._dense_preview_timer.stop()
@@ -1434,14 +1434,18 @@ class MainWindow(QMainWindow):
         self.update_restore_layers_button()
         self.redraw()
 
-    def _prediction_opacity_changed(self, value):
-        self.app_settings.setValue(_PREDICTION_OPACITY_KEY, value)
-        if self._prediction_preview_active():
-            self._update_viewer_content(self.active_content_mode(), schedule_prediction=False)
+    def _evidence_opacity_changed(self, value):
+        self.app_settings.setValue(_EVIDENCE_OPACITY_KEY, value)
+        mode = self.active_content_mode()
+        if self._prediction_preview_active() or self._geometry_in_context(mode):
+            self._update_viewer_content(mode, schedule_prediction=False)
+
+    def _geometry_in_context(self, mode):
+        return (self.geometry_viewer_active() and mode in CONTEXTUAL_MODES
+                and self.geometry_presentation_actions['In context'].isChecked())
 
     def _update_viewer_content(self, content_mode, *, schedule_prediction):
-        in_context = (self.geometry_viewer_active() and content_mode in CONTEXTUAL_MODES
-                      and self.geometry_presentation_actions['In context'].isChecked())
+        in_context = self._geometry_in_context(content_mode)
         prediction_status = None
         if self._prediction_preview_active():
             prediction_status = self.recognition_controller.dense_preview_status()
@@ -1450,7 +1454,7 @@ class MainWindow(QMainWindow):
                     self._schedule_dense_preview()
                 prediction_status = 'Loading prediction…'
         self.viewer_content.update(mode=content_mode, prediction_status=prediction_status, in_context=in_context,
-                                   prediction_opacity=self.prediction_opacity.value)
+                                   evidence_opacity=self.evidence_opacity.value)
 
     def redraw(self, *args, schedule_prediction=True):
         if hasattr(self, 'history_viewer') and self.history_viewer.active:
