@@ -9,7 +9,6 @@ import skia
 from .annotation_placement import Annotation, overlapping_annotations, place_annotations
 from .selection import AnnotationHit, bracket_dimensions, valid_bounds
 from ..recognition.state import ResultId
-from ..inspection.cell_inspection import CELL_SIZE
 from ..inspection.observation_view import canvas_bounds, INITIAL_COLOR, RETRY_COLOR
 
 DETECTION_COLORS = {'game_region': 0xffe75c32, 'game_content': 0xff21a878, 'grid': 0xff1683c7, 'mine counter': 0xffb84669, 'timer': 0xff8a5abd, 'reset button': 0xffad6200}
@@ -109,7 +108,7 @@ def rendering_availability(result, scope, numeric_labels, *, source_image):
     has_diagnostic_boxes = bool(scope is not None and scope.diagnostic_boxes)
     has_geometry = any(grid.candidate_edges is not None for grid in grids)
     return {
-        'detections': bool(detection_indices),
+        'detections': bool(result is not None and result.detections),
         'detection_labels': bool(detection_indices),
         'numeric': bool(scoped_numeric_labels(numeric_labels, result, scope)),
         'boundaries': has_geometry,
@@ -130,40 +129,21 @@ def grid_segments(edges):
         yield left, y, right, y
 
 
-def draw_inspection_outlines(canvas, result, targets, mode, layers, style, magnification, scope=None):
-    """Mark spatial click targets not already outlined by visible recognition vectors."""
+def draw_inspection_detection_outlines(canvas, result, style, magnification, scope=None):
+    """Draw source-image detection targets without repeating visible box strokes."""
+    if result is None:
+        return
     paint = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style, StrokeWidth=1 / magnification)
-    segments = set()
-    if mode == 'Source image' and result is not None:
-        boxes = set()
-        if style.opacity > 0:
-            if layers.get('detections'):
-                boxes.update(valid_bounds(result.detections[i].box) for i in scoped_detection_indices(result, scope))
-            if layers.get('boundaries'):
-                for index, grid in enumerate(result.grids):
-                    if scope is None or scope.grids is None or index in scope.grids:
-                        if (edges := grid.candidate_edges) is not None:
-                            segments.update(grid_segments(edges))
-        for detection in result.detections:
-            box = valid_bounds(detection.box)
-            if box is None or box in boxes:
-                continue
-            boxes.add(box)
-            paint.setColor(DETECTION_COLORS.get(detection.name.lower(), 0xff167d86))
-            canvas.drawRect(skia.Rect.MakeLTRB(*box), paint)
-
-    paint.setColor(COLORS['accepted'])
-    for _, recognition in targets:
-        board = recognition.board
-        if mode == 'Source image':
-            edges = board.x_edges, board.y_edges
-        else:
-            edges = (range(0, (board.columns + 1) * CELL_SIZE, CELL_SIZE),
-                     range(0, (board.rows + 1) * CELL_SIZE, CELL_SIZE))
-        for segment in grid_segments(edges):
-            if segment not in segments:
-                segments.add(segment)
-                canvas.drawLine(*segment, paint)
+    boxes = set()
+    if style.opacity > 0:
+        boxes.update(valid_bounds(result.detections[i].box) for i in scoped_detection_indices(result, scope))
+    for detection in result.detections:
+        box = valid_bounds(detection.box)
+        if box is None or box in boxes:
+            continue
+        boxes.add(box)
+        paint.setColor(DETECTION_COLORS.get(detection.name.lower(), 0xff167d86))
+        canvas.drawRect(skia.Rect.MakeLTRB(*box), paint)
 
 
 def annotation_metrics(text, font, font_size, pad, measurement_scale):

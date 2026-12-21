@@ -117,7 +117,6 @@ def test_successful_run_all_returns_multiple_games_to_overview(window, previous_
     assert tree.currentItem() is None
     assert window.layer_widgets['detections'].isChecked()
     assert window.layer_widgets['numeric'].isChecked()
-    assert window.inspection_outlines.isChecked()
     assert not window.layer_widgets['boundaries'].isChecked()
     assert not window.cell_visible.isChecked()
     published_cells = {identity.index: value for identity, value in state.cell_results()}
@@ -597,8 +596,8 @@ def test_cell_inspection_paints_fills_outlines_geometry_and_selection_in_order(w
     calls = paint()
     for call in (*ordered[:2], ordered[3], *ordered[8:10]):
         assert call not in calls
-    assert calls.count(ordered[7]) == 1  # Passive cell edge replaces Grid boundaries.
-    assert inspection in calls
+    assert ordered[7] not in calls
+    assert inspection not in calls
     assert ordered[-1] in calls
 
     window.layer_widgets['numeric'].setChecked(True)
@@ -914,7 +913,7 @@ def test_cell_and_solver_annotations_follow_paint_order_on_overlapping_grids(win
     assert state.selected == second_cell and state.selected_cell == slot
 
 
-def test_inspection_outlines_follow_clickable_targets_in_both_viewer_spaces(window):
+def test_detection_boxes_and_active_selection_in_both_viewer_spaces(window):
     first, second = board(), board(offset=12)
     result = grids_result(first, second)
     window.recognition_controller.accept_result(result)
@@ -952,33 +951,35 @@ def test_inspection_outlines_follow_clickable_targets_in_both_viewer_spaces(wind
         (8.25, 1.5, 8.25, 8.75), (9.5, 1.5, 9.5, 8.75),
         (2.25, 1.5, 9.5, 1.5), (2.25, 3.25, 9.5, 3.25), (2.25, 8.75, 9.5, 8.75),
     ]
+    boxes = window.layer_widgets['detections']
+    assert not paint().rectangles and not paint().lines
+    boxes.setChecked(True)
+    thin_paints = [(0xff1683c7, .25), (0xff1683c7, .25), (0xff8a5abd, .25)]
     canvas = paint()
-    assert canvas.rectangles == [d.box for d in result.detections]
-    assert [segment for segment, _, _ in canvas.lines] == first_lines
-    assert canvas.rectangle_paints == [(0xff1683c7, .25), (0xff1683c7, .25), (0xff8a5abd, .25)]
-    assert all(color == 0xff34d17b and width == .25 for _, color, width in canvas.lines)
+    assert canvas.rectangles[:3] == [d.box for d in result.detections]
+    assert canvas.rectangle_paints[:3] == thin_paints
+    assert not canvas.lines
 
     publish(state, recognition(image, result, result.grids[1], second))
     state.select(state.snapshot.geometry_id(0))
     window.refresh_snapshot()
     window.content_mode.setCurrentText('Source image')
     assert window.visualization_state.scope.grids == {0}
-    second_lines = [(x1 + 12, y1, x2 + 12, y2) for x1, y1, x2, y2 in first_lines]
-    expected_lines = [(segment, 0xff34d17b, .25) for segment in first_lines + second_lines]
-    assert paint().lines == expected_lines
-    window.layer_widgets['boundaries'].setChecked(True)
-    assert [segment for segment, _, _ in paint().lines].count(first_lines[1]) == 2  # transparent Grid stroke
     window.vector_opacity.setValue(100)
-    assert [segment for segment, _, _ in paint().lines].count(first_lines[1]) == 1
-    window.layer_widgets['boundaries'].setChecked(False)
     window.stroke_mode.setCurrentIndex(window.stroke_mode.findData('image'))
     window.stroke_width.setValue(3)
-    assert paint().lines == expected_lines
-    assert paint().rectangle_paints == canvas.rectangle_paints
+    canvas = paint()
+    assert canvas.rectangles == [result.detections[i].box for i in (1, 2, 0)]
+    assert canvas.rectangle_paints == [*thin_paints[1:], (0xff1683c7, 2)]
+    assert not canvas.lines
+
+    window.layer_widgets['boundaries'].setChecked(True)
+    assert [segment for segment, color, _ in paint().lines if color == 0xff34d17b] == first_lines
+    window.layer_widgets['boundaries'].setChecked(False)
 
     hover = inspect(window, 16.5, 2)
     assert 'Recognition cell row 0, column 1 · Geometry 2' in hover
-    window.inspection_outlines.setChecked(False)
+    boxes.setChecked(False)
     assert not paint().rectangles and not paint().lines
     assert inspect(window, 16.5, 2) == hover
     click(window, 16.5, 2)
@@ -994,13 +995,10 @@ def test_inspection_outlines_follow_clickable_targets_in_both_viewer_spaces(wind
 
     click(window, 16.5, 2)
     window.content_mode.setCurrentText('Recognized board')
-    window.inspection_outlines.setChecked(True)
+    boxes.setChecked(True)
     canvas = paint()
-    assert len(canvas.lines) == 7
-    assert ((32, 0, 32, 64), 0xff34d17b, .25) in canvas.lines
-    assert ((0, 32, 96, 32), 0xff34d17b, .25) in canvas.lines
-    window.inspection_outlines.setChecked(False)
-    assert not paint().lines
+    assert not canvas.lines
+    assert canvas.rectangles == [(32, 0, 64, 32)] * 2
     click(window, 32, 32)
     assert state.selected_cell == (1, 1)
     assert paint().rectangles.count((32, 32, 64, 64)) == 2

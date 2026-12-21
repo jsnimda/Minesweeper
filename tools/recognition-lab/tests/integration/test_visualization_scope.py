@@ -236,7 +236,7 @@ def test_render_availability_matches_scope_and_actual_observation_prerequisites(
 
     empty = VisualizationScope(detections=frozenset(), grids=frozenset())
     empty_availability = rendering_availability(result, empty, ((0, 'global'),), source_image=True)
-    assert not empty_availability['detections'] and not empty_availability['numeric']
+    assert empty_availability['detections'] and not empty_availability['numeric']
     assert not empty_availability['detection_labels']
     assert not rendering_availability(result, game_one, (), source_image=False)['detection_labels']
 

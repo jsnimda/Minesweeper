@@ -53,7 +53,7 @@ def test_solver_gameplay_images_and_restore(app, game):
     w.layer_widgets['boundaries'].setChecked(False)
     w.solver_overlay.setChecked(False)
     w.show_overlays.setChecked(False)
-    checks = [*w.visualization_state.widgets.values(), w.show_overlays, w.pixel_grid, w.inspection_outlines]
+    checks = [*w.visualization_state.widgets.values(), w.show_overlays, w.pixel_grid]
     visibility = [check.isChecked() for check in checks]
     assert panel.select_record(solver.id)
     assert w.inspection_tabs.currentWidget() is w.layers_panel

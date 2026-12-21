@@ -30,7 +30,7 @@ def test_group_hierarchy_and_independent_controls(app):
         assert all(isinstance(group, QGroupBox) and not group.isCheckable() for group in groups)
         assert len(panel.findChildren(QScrollArea)) == 0
         for group, controls in {
-            'Image': [window.show_overlays, window.pixel_grid, window.inspection_outlines],
+            'Image': [window.show_overlays, window.pixel_grid],
             'Detection': [window.layer_widgets[key] for key in
                           ('detections', 'detection_labels', 'numeric')],
             'Geometry': [window.layer_widgets[key] for key in ('boundaries', 'centers')],
@@ -44,9 +44,9 @@ def test_group_hierarchy_and_independent_controls(app):
             assert all(window.layer_groups[group].isAncestorOf(widget) for widget in controls)
         image_form = window.layer_groups['Image'].layout()
         assert [image_form.itemAt(i).widget() for i in range(image_form.count())] == [
-            window.show_overlays, window.pixel_grid, window.inspection_outlines,
+            window.show_overlays, window.pixel_grid,
         ]
-        assert window.show_overlays.isChecked() and window.inspection_outlines.isChecked()
+        assert window.show_overlays.isChecked()
         assert not window.pixel_grid.isChecked() and not window.solver_probability_labels.isChecked()
         assert {key for key, check in window.visualization_state.widgets.items() if check.isChecked()} == {
             'detections', 'detection_labels', 'numeric', 'boundaries', 'solver',
@@ -179,7 +179,7 @@ def test_cell_visibility_changes_rendering_without_resetting_mode_or_opacity(app
         prediction = board()
         result = grids_result(prediction)
         window.recognition_controller.accept_result(result)
-        window.inspection_outlines.setChecked(False)
+        window.layer_widgets['detections'].setChecked(False)
         window.vector_opacity.setValue(0)
         window.annotation_opacity.setValue(0)
         window.redraw()
@@ -236,7 +236,7 @@ def test_show_overlays_hides_paint_and_preserves_hit_testing(app):
         scope = window.visualization_state.scope
         identity = selection.selected
         checks = [*window.visualization_state.widgets.values(), window.solver_probability_labels,
-                  window.inspection_outlines, window.pixel_grid, *window.overlay_layer_widgets.values()]
+                  window.pixel_grid, *window.overlay_layer_widgets.values()]
         before = [check.isChecked() for check in checks]
         shown = window.canvas.grab().toImage()
         annotation = window.canvas._painted_annotations[0]
@@ -274,7 +274,7 @@ def test_restore_defaults_enabled_only_for_changed_viewer_controls(app):
         window.opacity.setValue(.5)
         assert not button.isEnabled()
 
-        for control in (window.show_overlays, window.pixel_grid, window.inspection_outlines,
+        for control in (window.show_overlays, window.pixel_grid,
                         *window.layer_widgets.values(), window.cell_visible, window.solver_overlay,
                         window.solver_probability_labels):
             control.click()
@@ -312,7 +312,6 @@ def test_restore_layer_defaults_persists_and_preserves_live_context(app, monkeyp
     first = MainWindow()
     try:
         first.pixel_grid.setChecked(True)
-        first.inspection_outlines.setChecked(False)
         first.cell_overlay.setCurrentText('Confidence')
         first.cell_opacity.setValue(42)
         first.annotation_opacity.setValue(25)
@@ -328,7 +327,6 @@ def test_restore_layer_defaults_persists_and_preserves_live_context(app, monkeyp
     window = MainWindow()
     try:
         assert window.restore_layers_button.isEnabled()
-        assert not window.inspection_outlines.isChecked()
         assert window.pixel_grid.isChecked() and window.toolbar_pixel_grid.isChecked()
         assert window.canvas.pixel_grid_visible
         assert window.stroke_mode.currentData() == 'image'
@@ -371,7 +369,6 @@ def test_restore_layer_defaults_persists_and_preserves_live_context(app, monkeyp
         assert window.show_overlays.isChecked() and window.actions['show_overlays'].isChecked()
         assert not window.pixel_grid.isChecked() and not window.toolbar_pixel_grid.isChecked()
         assert not window.canvas.pixel_grid_visible
-        assert window.inspection_outlines.isChecked()
         assert window.cell_overlay.currentText() == 'Predicted states' and window.cell_opacity.value() == 65
         assert (window.annotation_opacity.value(), window.annotation_overlap_opacity.value()) == (100, 60)
         assert window.stroke_mode.currentData() == 'screen' and window.vector_opacity.value() == 100
@@ -387,7 +384,6 @@ def test_restore_layer_defaults_persists_and_preserves_live_context(app, monkeyp
     reopened = MainWindow()
     try:
         assert not reopened.restore_layers_button.isEnabled()
-        assert reopened.inspection_outlines.isChecked()
         assert not reopened.pixel_grid.isChecked() and not reopened.toolbar_pixel_grid.isChecked()
         assert reopened.cell_overlay.currentText() == 'Predicted states' and reopened.cell_opacity.value() == 65
         assert (reopened.annotation_opacity.value(), reopened.annotation_overlap_opacity.value()) == (100, 60)
@@ -428,7 +424,7 @@ def test_individual_layer_changes_leave_historical_canvas_intact(app):
         window.actions['show_overlays'].trigger()
         assert not window.actions['show_overlays'].isChecked() and window.layer_widgets['boundaries'].isChecked()
         window.cell_visible.click()
-        window.inspection_outlines.click()
+        window.layer_widgets['detections'].click()
         window.cell_overlay.setCurrentText('Confidence')
         assert window.canvas.source_image is source
         assert window.canvas.mode == 'manual' and window.canvas.transform == transform

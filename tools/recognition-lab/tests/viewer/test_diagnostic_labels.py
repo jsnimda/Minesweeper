@@ -371,8 +371,8 @@ def test_annotation_opacity_leaves_vector_and_desktop_rendering_independent():
 
 @pytest.mark.parametrize('boxes', [False, True])
 @pytest.mark.parametrize('labels', [False, True])
-@pytest.mark.parametrize('numeric,inspection', [(False, False), (True, False), (False, True), (True, True)])
-def test_detection_vectors_and_annotations_render_independently(boxes, labels, numeric, inspection, monkeypatch):
+@pytest.mark.parametrize('numeric', [False, True])
+def test_detection_vectors_and_annotations_render_independently(boxes, labels, numeric, monkeypatch):
     from recognition_lab.viewer import rendering
 
     box = (30, 60, 90, 90)
@@ -389,8 +389,6 @@ def test_detection_vectors_and_annotations_render_independently(boxes, labels, n
     monkeypatch.setattr(rendering, 'place_annotations', capture_placement)
     raster = RasterAnnotations(180, 140)
     layers = {'detections': boxes, 'detection_labels': labels, 'numeric': numeric}
-    if inspection:
-        rendering.draw_inspection_outlines(raster, result, (), 'Source image', layers, RecognitionStyle(), 1)
     raster.render(
         result, layers,
         ((0, '123'),), snapshot=snapshot, annotation_hits=hits,
@@ -403,8 +401,6 @@ def test_detection_vectors_and_annotations_render_independently(boxes, labels, n
     stroke_alpha = pixels[75, 30, 3]
     if boxes:
         assert stroke_alpha == 255
-    elif inspection:
-        assert stroke_alpha == 128  # Half pixel coverage of an opaque stroke.
     else:
         assert stroke_alpha == 0
 
