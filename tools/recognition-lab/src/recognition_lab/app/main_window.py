@@ -53,6 +53,7 @@ from ..viewer.cell_visualization import (CONFIDENCE_LEGEND, STATE_LEGEND, draw_c
 from ..viewer.content import CONTEXTUAL_MODES, ViewerContent
 from ..viewer.desktop_overlay import Overlay, OverlayState
 from ..viewer.image_viewer import ImageViewer
+from ..viewer.toolbar import set_control_description, style_text_button
 from ..viewer.rendering import (RecognitionStyle, current_numeric_labels, rendering_availability, draw,
                                 draw_boundary_selection, draw_inspection_detection_outlines,
                                 draw_selection)
@@ -882,25 +883,28 @@ class MainWindow(QMainWindow):
     def setup_viewer_toolbar(self):
         bar = self.viewer_toolbar
         bar.setIconSize(QSize(16, 16))
-        self.zoom_out = QAction('Zoom out', self); self.zoom_out.setToolTip('Zoom out at viewport center')
+        self.zoom_out = QAction('Zoom out', self)
+        set_control_description(self.zoom_out, 'Zoom out at viewport center')
         self.zoom_out.triggered.connect(lambda: self.canvas.zoom_by(1 / WHEEL_STEP_FACTOR))
         bar.addAction(self.zoom_out)
         self.zoom_selector = ZoomSelector(self.canvas)
+        self.zoom_selector.setStatusTip(self.zoom_selector.toolTip())
         bar.addWidget(self.zoom_selector)
-        self.zoom_in = QAction('Zoom in', self); self.zoom_in.setToolTip('Zoom in at viewport center')
+        self.zoom_in = QAction('Zoom in', self)
+        set_control_description(self.zoom_in, 'Zoom in at viewport center')
         self.zoom_in.triggered.connect(lambda: self.canvas.zoom_by(WHEEL_STEP_FACTOR))
         bar.addAction(self.zoom_in)
         for key in ('fit', 'actual'):
             action = self.actions[key]
             bar.addAction(action)
-            bar.widgetForAction(action).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+            style_text_button(bar.widgetForAction(action))
         bar.addSeparator()
         self.toolbar_pixel_grid = QAction('Show source pixel grid', self)
         self.toolbar_pixel_grid.setCheckable(True)
-        self.toolbar_pixel_grid.setToolTip('Show source pixel grid at 800% magnification or greater')
+        set_control_description(self.toolbar_pixel_grid, 'Show source pixel grid at 800% magnification or greater')
         self.minimap_toggle = QAction('Show minimap', self)
         self.minimap_toggle.setCheckable(True); self.minimap_toggle.setChecked(True)
-        self.minimap_toggle.setToolTip('Show minimap when the image is not fully visible')
+        set_control_description(self.minimap_toggle, 'Show minimap when the image is not fully visible')
         self.minimap_toggle.toggled.connect(self.canvas.set_minimap_enabled)
         bar.addAction(self.toolbar_pixel_grid)
         bar.addAction(self.minimap_toggle)
@@ -911,7 +915,7 @@ class MainWindow(QMainWindow):
             # Disable the toolbar's auto-raised appearance for these toggle buttons.
             bar.addAction(action)
             button = bar.widgetForAction(action)
-            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+            style_text_button(button)
             button.ensurePolished()
             button.setAutoRaise(False)
 
@@ -927,7 +931,7 @@ class MainWindow(QMainWindow):
         for key in ('incremental_cells', 'clear_refresh_cells'):
             button = QToolButton(bar)
             button.setDefaultAction(self.actions[key])
-            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+            style_text_button(button)
             button.setAutoRaise(True)
             self.cell_tool_controls.append(bar.addWidget(button))
         self.refresh_selection_label = QLabel('0 selected')
@@ -935,39 +939,50 @@ class MainWindow(QMainWindow):
 
         self.geometry_evidence = QActionGroup(bar)
         self.geometry_evidence_actions = {}
-        for label, mode in (('Source', 'Source image'), ('Input', 'Model input'),
-                            ('Mask', 'Known mask'), ('Output', 'Output')):
+        for label, mode, description in (
+            ('Source', 'Source image', 'Show the source screenshot'),
+            ('Input', 'Model input', 'Show the selected observation’s model input'),
+            ('Mask', 'Known mask', 'Show which model input pixels contain source evidence'),
+            ('Output', 'Output', 'Show the selected observation’s geometry predictions'),
+        ):
             action = QAction(label, self.geometry_evidence, checkable=True)
+            set_control_description(action, description)
             action.setData(mode)
             self.geometry_evidence.addAction(action)
             self.geometry_evidence_actions[mode] = action
             bar.addAction(action)
-            bar.widgetForAction(action).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+            style_text_button(bar.widgetForAction(action))
         self.reset_geometry_content()
         self.geometry_evidence.triggered.connect(self.redraw)
 
         self.output_group = WheelSafeComboBox()
+        set_control_description(self.output_group, 'Choose a geometry prediction group')
         for name, mode in (('Overview', OVERVIEW_MODE), ('Phase', PHASE_MODE),
                            ('Occupancy', CHANNEL_MODES[4]), ('Boundaries', BOUNDARIES_MODE)):
             self.output_group.addItem(name, mode)
         self.output_group_action = bar.addWidget(self.output_group)
         self.output_channel = WheelSafeComboBox()
+        set_control_description(self.output_channel, 'Choose which prediction channels to show')
         self.output_channel_action = bar.addWidget(self.output_channel)
         self.output_group.currentIndexChanged.connect(self.update_output_channels)
         self.output_channel.currentIndexChanged.connect(self.redraw)
         self.geometry_presentation = QActionGroup(bar)
         self.geometry_presentation_actions = {}
-        for label in ('Isolated', 'In context'):
+        for label, description in (
+            ('Isolated', 'Show the evidence on its own'),
+            ('In context', 'Show the evidence in its screenshot location'),
+        ):
             action = QAction(label, self.geometry_presentation, checkable=True)
+            set_control_description(action, description)
             self.geometry_presentation.addAction(action)
             self.geometry_presentation_actions[label] = action
             bar.addAction(action)
-            bar.widgetForAction(action).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+            style_text_button(bar.widgetForAction(action))
         self.geometry_presentation_actions['Isolated'].setChecked(True)
         self.geometry_presentation.triggered.connect(lambda _: self.redraw(schedule_prediction=False))
         dense = self.actions['dense']
         bar.addAction(dense)
-        bar.widgetForAction(dense).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        style_text_button(bar.widgetForAction(dense))
 
         self._syncing_viewer_tool = False
         self._geometry_selection = (None, 0)
@@ -1205,6 +1220,7 @@ class MainWindow(QMainWindow):
                         'all': 'Run detection and geometry; recognize the first accepted grid when a cell model is loaded',
                         'cells': 'Recognize the entire grid and initialize it for selected updates',
                         'incremental_cells': 'Check selected cells and encode only those whose extracted inputs changed',
+                        'geometry_viewer': 'Inspect geometry evidence for the selected result',
                         'select_cells': 'Click a cell to toggle selection or Shift-click to add a rectangle',
                         'clear_refresh_cells': 'Clear the current grid’s cell selection',
                         'numeric': 'Recognize the selected numeric display',

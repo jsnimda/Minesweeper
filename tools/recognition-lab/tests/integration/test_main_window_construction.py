@@ -1,5 +1,6 @@
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeySequence, QStatusTipEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDockWidget, QTabWidget, QToolButton
 
@@ -156,6 +157,70 @@ def test_cell_selection_toolbar_tracks_mode_count_and_availability(window):
     assert window.refresh_selection_label.text() == '0 selected'
     assert not state.refresh_cells and not bar.isHidden()
     assert not update.isEnabled() and not clear.isEnabled()
+
+
+def test_viewer_controls_share_descriptions_with_the_status_bar(window):
+    actions = window.actions
+    primary = window.viewer_toolbar
+    secondary = window.secondary_viewer_toolbar
+    primary_actions = [window.zoom_out, window.zoom_in, window.toolbar_pixel_grid, window.minimap_toggle]
+    primary_actions.extend(actions[key] for key in ('fit', 'actual', 'focus', 'geometry_viewer', 'select_cells'))
+    secondary_actions = [*window.geometry_evidence_actions.values(),
+                         *window.geometry_presentation_actions.values(), actions['dense']]
+    buttons = [primary.widgetForAction(action) for action in primary_actions]
+    buttons.extend(secondary.widgetForAction(action) for action in secondary_actions)
+    buttons.extend(secondary.widgetForAction(control) for control in window.cell_tool_controls[:2])
+    for button in buttons:
+        action = button.defaultAction()
+        tip = action.statusTip()
+        shortcut = action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)
+        assert tip and tip != action.text()
+        assert button.statusTip() == tip
+        assert button.toolTip() == action.toolTip() == (f'{tip} ({shortcut})' if shortcut else tip)
+
+    for control in (window.zoom_selector, window.output_group, window.output_channel):
+        assert control.statusTip() == control.toolTip() != ''
+
+    for action in (window.toolbar_pixel_grid, window.minimap_toggle, actions['focus']):
+        button = primary.widgetForAction(action)
+        assert action.showStatusText(button)
+        assert window.statusBar().currentMessage() == button.statusTip()
+        QApplication.sendEvent(button, QStatusTipEvent(''))
+        assert window.statusBar().currentMessage() == ''
+
+
+def test_viewer_toolbar_styles_only_text_buttons_and_preserves_evidence_checks(window):
+    primary = window.viewer_toolbar
+    secondary = window.secondary_viewer_toolbar
+    evidence = window.geometry_evidence_actions
+    presentation = window.geometry_presentation_actions
+    text_actions = {
+        primary: [window.actions[key] for key in ('fit', 'actual', 'geometry_viewer', 'select_cells')],
+        secondary: [*evidence.values(), *presentation.values(), window.actions['dense']],
+    }
+    for bar, actions in text_actions.items():
+        for action in actions:
+            button = bar.widgetForAction(action)
+            assert button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextOnly
+            assert button.styleSheet() == primary.widgetForAction(window.actions['fit']).styleSheet() != ''
+    for action in (window.zoom_out, window.zoom_in, window.toolbar_pixel_grid,
+                   window.minimap_toggle, window.actions['focus']):
+        assert not primary.widgetForAction(action).styleSheet()
+
+    for first, second in ((evidence['Source image'], evidence['Model input']),
+                          (presentation['Isolated'], presentation['In context'])):
+        first_button = secondary.widgetForAction(first)
+        second_button = secondary.widgetForAction(second)
+        assert first.isChecked() and first_button.isChecked()
+        assert not second.isChecked() and not second_button.isChecked()
+        second.setChecked(True)
+        assert not first.isChecked() and not first_button.isChecked()
+        assert second.isChecked() and second_button.isChecked()
+        second.setEnabled(False)
+        assert not second_button.isEnabled() and second_button.isChecked()
+        first.setChecked(True)
+        assert first.isChecked() and first_button.isChecked()
+        assert not second.isChecked() and not second_button.isChecked()
 
 
 def test_cell_selection_toolbar_restores_live_mode_after_history(app, window, tmp_path):
