@@ -140,6 +140,59 @@ def window_landmarks(canvas):
                  for point in ((0.25, 1.5), (23.75, 2.25), (4.5, 17.125)))
 
 
+def test_description_height_follows_text_during_manual_navigation_and_fit(app, window, preview):
+    from recognition_lab.viewer.viewport import ViewportTransform
+
+    requests, store, context = preview
+    before = store.children(context.id)
+    window.resize(1600, 850)
+    window.show()
+    app.processEvents()
+    canvas = window.canvas
+    label = window.content_label
+    assert window.prediction_retry.isHidden() and window.legend_label.isHidden()
+    assert label.sizePolicy().hasHeightForWidth()
+
+    short = label.text()
+    multiline = f'{short}\nSecond line'
+    wrapped = 'Description that wraps at the available width. ' * 30
+    font = label.fontMetrics()
+    compact_height = font.height() + 4
+    toolbars = (window.viewer_toolbar, window.secondary_viewer_toolbar, window.prediction_viewer_toolbar)
+    toolbar_bottom = max(toolbar.geometry().bottom() + 1 for toolbar in toolbars if toolbar.isVisible())
+    assert canvas.y() - toolbar_bottom == compact_height
+    assert label.y() == toolbar_bottom and label.height() == compact_height
+
+    transform = ViewportTransform(2.37, 11.14, -17.21)
+    canvas.set_transform(transform)
+    location = window_landmarks(canvas)
+    for description in (multiline, wrapped, short):
+        label.setText(description)
+        app.processEvents()
+        required = label.heightForWidth(label.width())
+        assert canvas.y() - toolbar_bottom == label.height() == required
+        if description == multiline:
+            assert required == compact_height + font.lineSpacing()
+        elif description == wrapped:
+            assert required > compact_height + font.lineSpacing()
+        else:
+            assert required == compact_height
+        assert canvas.transform.scale == transform.scale
+        assert np.asarray(window_landmarks(canvas)) == pytest.approx(np.asarray(location))
+
+    canvas.fit()
+    initial_fit = canvas.transform
+    label.setText(wrapped)
+    app.processEvents()
+    assert canvas.mode == 'fit' and canvas.transform != initial_fit
+    assert canvas.transform == ViewportTransform.fit(*canvas.image_size, canvas.width(), canvas.height())
+    label.setText(short)
+    app.processEvents()
+    assert canvas.mode == 'fit' and canvas.transform == initial_fit
+    assert not requests and not window.operations.active
+    assert store.children(context.id) == before
+
+
 def test_preview_unavailable_and_failed_requests_do_not_loop(app, window, contextual_preview, monkeypatch):
     from recognition_lab.viewer.viewport import ViewportTransform
 
@@ -177,7 +230,10 @@ def test_preview_unavailable_and_failed_requests_do_not_loop(app, window, contex
     assert store.children(context.id) == before
 
     retry = window.prediction_retry
-    assert not retry.isHidden() and retry.isEnabled()
+    assert retry.isVisible() and retry.isEnabled()
+    assert retry.width() >= retry.sizeHint().width()
+    assert retry.height() >= retry.sizeHint().height()
+    assert retry.visibleRegion().boundingRect() == retry.rect()
     channel = window.active_content_mode()
     window.secondary_viewer_toolbar.widgetForAction(window.evidence_opacity).findChild(QSlider).setValue(73)
     transform = ViewportTransform(2.37, 11.14, -17.21)
@@ -189,6 +245,9 @@ def test_preview_unavailable_and_failed_requests_do_not_loop(app, window, contex
     retry.click()
     assert retry.isHidden()
     window.viewer_layout.activate()
+    label = window.content_label
+    assert label.height() == label.heightForWidth(label.width())
+    assert canvas.y() == label.geometry().bottom() + 1
     assert np.asarray(window_landmarks(canvas)) == pytest.approx(np.asarray(location))
     retry.click()
     window._retry_dense_preview()
