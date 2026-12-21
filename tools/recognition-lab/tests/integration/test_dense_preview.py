@@ -78,7 +78,7 @@ def test_preview_coalesces_channels_and_stays_out_of_history(app, window, previe
     execution, = [entry for entry in store.children(context.id) if entry not in before]
     artifact, = store.output_artifacts(execution.id)
     assert artifact.artifact_type == 'dense_inspection'
-    assert len(requests) == 2 and window.active_content_mode() == OVERVIEW_MODE
+    assert len(requests) == 2 and window.active_content_mode() == CHANNEL_MODES[4]
 
 
 def test_preview_defers_and_rechecks_latest_selection_after_stale_completion(app, window, preview, monkeypatch):
@@ -115,9 +115,10 @@ def test_preview_defers_and_rechecks_latest_selection_after_stale_completion(app
         app.processEvents()
         worker = window.operations.worker
         assert worker is not None and window.operations.operation.label == controller.DENSE_PREVIEW_OPERATION
-        select_observation(window, 0)
+        select_observation(window, 2)
+        assert window.active_content_mode() == 'Source image'
         latest = select_observation(window, 1)
-        assert latest == first
+        assert latest == first and window.active_content_mode() == CHANNEL_MODES[2]
     finally:
         preview_gate.set()
     assert worker.wait(5000)
@@ -306,7 +307,7 @@ def test_geometry_follows_actual_tree_selection_and_respects_manual_deactivation
     assert evidence_actions['Known mask'].isEnabled()
     assert evidence_actions['Model output'].isEnabled()
     select_mode(window, 'Model input')
-    assert window.viewer_content.kind == 'observation'
+    assert window.viewer_content.kind == 'context'
     select(evidence['observations'].children[2].id)
     assert window.active_content_mode() == 'Model input'
     assert evidence_actions['Known mask'].isEnabled() and not evidence_actions['Model output'].isEnabled()
@@ -401,7 +402,7 @@ def test_geometry_retains_model_input_without_original_model(app, window, previe
     assert not evidence_actions['Model output'].isEnabled()
     assert window.prediction_retry.isHidden()
     select_mode(window, 'Known mask')
-    assert window.viewer_content.kind == 'mask'
+    assert window.viewer_content.kind == 'context'
     app.processEvents()
     assert not requests
 
@@ -421,7 +422,7 @@ def test_prediction_toolbar_layout_and_flat_selection(app, window, preview):
     secondary = window.secondary_viewer_toolbar
     controls = [secondary.widgetForAction(action) for action in (
         window.geometry_presentation_separator, *window.geometry_presentation_actions.values(),
-        window.evidence_opacity_separator, window.evidence_opacity,
+        window.evidence_opacity_separator, window.dim_background, window.evidence_opacity,
     )]
     positions = [control.geometry() for control in controls]
     assert all(control.isVisible() for control in controls)
@@ -435,7 +436,7 @@ def test_prediction_toolbar_layout_and_flat_selection(app, window, preview):
     assert bar.geometry().bottom() < window.canvas.mapTo(bar.parentWidget(), window.canvas.rect().topLeft()).y()
     assert window.active_content_mode() == OVERVIEW_MODE
     assert [action.text() if not action.isSeparator() else '|' for action in bar.actions()] == [
-        'Overview', '|', 'Cos X', 'Sin X', 'Cos Y', 'Sin Y', '|', 'Occupancy', '|',
+        'Overview', '|', 'Cos X', 'Sin X', 'Cos Y', 'Sin Y', 'Occupancy',
         'Left boundary', 'Right boundary', 'Top boundary', 'Bottom boundary',
     ]
     assert window.prediction_views.actions() == list(views.values())
@@ -479,9 +480,10 @@ def test_context_controls_navigation_and_history_restore(window, contextual_prev
     requests, _, context = contextual_preview
     canvas = window.canvas
     isolated, contextual = window.geometry_presentation_actions.values()
-    assert isolated.isChecked() and isolated.isVisible() and contextual.isVisible()
-    assert not isolated.isEnabled() and not contextual.isEnabled()
+    assert contextual.isChecked() and isolated.isVisible() and contextual.isVisible()
+    assert isolated.isEnabled() and contextual.isEnabled()
 
+    isolated.trigger()
     select_mode(window, 'Model input')
     assert isolated.isVisible() and contextual.isVisible()
     isolated_transform = ViewportTransform(2, 11, 17)
@@ -516,7 +518,7 @@ def test_context_controls_navigation_and_history_restore(window, contextual_prev
     assert canvas.contextual_evidence is evidence
     assert canvas.transform == source_transform and contextual.isVisible() and contextual.isChecked()
     select_mode(window, 'Source image')
-    assert contextual.isVisible() and not contextual.isEnabled() and canvas.contextual_evidence is None
+    assert contextual.isVisible() and contextual.isEnabled() and canvas.contextual_evidence is None
     assert canvas.visualization is not None and canvas.transform == source_transform
     assert window.layers() == layer_preferences
     assert not requests
@@ -547,7 +549,7 @@ def test_context_prediction_reuses_inference_and_is_isolated_for_overview(app, w
             assert expected in status and 'Value: 0.000000' in status
 
     select_mode(window, OVERVIEW_MODE)
-    assert contextual.isVisible() and not contextual.isEnabled() and canvas.contextual_evidence is None
+    assert contextual.isVisible() and contextual.isEnabled() and canvas.contextual_evidence is None
     assert contextual.isChecked()
     for channel in (4, 7, 2):
         select_mode(window, CHANNEL_MODES[channel])
@@ -606,12 +608,13 @@ def test_evidence_opacity_is_shared_and_presentation_only(app, window, contextua
     assert (slider.minimum(), slider.maximum(), slider.value()) == (0, 100, 50)
     assert not window.app_settings.contains(key)
     assert action.isVisible() and separator.isVisible()
-    assert not action.isEnabled() and not slider.isEnabled()
+    assert action.isEnabled() and slider.isEnabled()
     actions = bar.actions()
     assert actions.index(window.geometry_presentation_actions['In context']) < actions.index(separator)
-    assert actions.index(separator) < actions.index(action)
+    assert actions.index(separator) < actions.index(window.dim_background) < actions.index(action)
     assert slider.toolTip() == slider.statusTip() == action.toolTip()
 
+    window.geometry_presentation_actions['Isolated'].trigger()
     select_mode(window, CHANNEL_MODES[0])
     assert action.isVisible() and separator.isVisible()
     assert action.isEnabled() and slider.isEnabled()
@@ -665,17 +668,11 @@ def test_evidence_opacity_is_shared_and_presentation_only(app, window, contextua
     assert slider.value() == 73 and canvas.transform == transform
     isolated, contextual = window.geometry_presentation_actions.values()
     presentation_separator = window.geometry_presentation_separator
-    for mode, presentation_enabled, opacity_enabled in (
-        ('Source image', False, False),
-        ('Model input', True, True),
-        ('Known mask', True, True),
-        (OVERVIEW_MODE, False, True),
-        *((mode, True, True) for mode in CHANNEL_MODES),
-    ):
+    for mode in ('Source image', 'Model input', 'Known mask', OVERVIEW_MODE, *CHANNEL_MODES):
+        controls = (isolated, contextual, presentation_separator, window.dim_background, action, separator)
+        assert all(item.isVisible() and item.isEnabled() for item in controls)
         select_mode(window, mode)
-        assert all(item.isVisible() for item in (isolated, contextual, presentation_separator, action, separator))
-        assert isolated.isEnabled() == contextual.isEnabled() == presentation_enabled
-        assert action.isEnabled() == slider.isEnabled() == overflow_slider.isEnabled() == opacity_enabled
+        assert slider.isEnabled() and overflow_slider.isEnabled()
         assert contextual.isChecked() and not isolated.isChecked()
         assert slider.value() == overflow_slider.value() == 73
         if mode == OVERVIEW_MODE:
@@ -712,8 +709,9 @@ def test_observation_evidence_opacity_updates_in_place(app, window, contextual_p
     canvas = window.canvas
     isolated, contextual = window.geometry_presentation_actions.values()
 
+    isolated.trigger()
     select_mode(window, mode)
-    assert isolated.isChecked() and not opacity.isEnabled()
+    assert isolated.isChecked() and opacity.isEnabled()
     assert canvas.source_image.tobytes() == expected_pixels
     contextual.trigger()
     assert opacity.isEnabled()
@@ -730,7 +728,7 @@ def test_observation_evidence_opacity_updates_in_place(app, window, contextual_p
         assert contextual.isChecked() and window.layers() == layers
 
     isolated.trigger()
-    assert not opacity.isEnabled() and slider.value() == 27
+    assert opacity.isEnabled() and slider.value() == 27
     assert canvas.source_image.tobytes() == expected_pixels
     contextual.trigger()
     assert canvas.contextual_evidence.evidence_opacity == 27
@@ -773,6 +771,9 @@ def test_direct_switch_to_cells_cancels_preview(app, window, preview, monkeypatc
     state.select(state.snapshot.geometry_id(0))
     window.refresh_selection()
     assert geometry.isChecked() and window.active_content_mode() == 'Source image'
+    select_observation(window, 0)
+    assert window.active_content_mode() == OVERVIEW_MODE
+    assert window._dense_preview_timer.isActive()
 
 
 @pytest.mark.parametrize('tool', ['normal', 'cells', 'isolated'])
@@ -782,6 +783,7 @@ def test_history_preserves_live_state_and_viewport_center(app, window, contextua
 
     _, _, context = contextual_preview
     if tool == 'isolated':
+        window.geometry_presentation_actions['Isolated'].trigger()
         select_mode(window, CHANNEL_MODES[7])
     else:
         window.pipeline.phase_id = 2
@@ -826,3 +828,93 @@ def test_history_preserves_live_state_and_viewport_center(app, window, contextua
     assert not window.show_overlays.isChecked() and not canvas.overlays_visible
     window.show_overlays.setChecked(True)
     assert overlays.isChecked() and canvas.overlays_visible
+
+
+@pytest.mark.parametrize('mode', ['Model input', 'Known mask', CHANNEL_MODES[0]])
+def test_preferred_evidence_restores_after_repeated_fallback(app, window, contextual_preview, mode):
+    requests, store, context = contextual_preview
+    records = store.children(context.id)
+    state = window.session.selection
+    geometry = window.actions['geometry_viewer']
+    evidence = window.geometry_evidence_actions
+    select_mode(window, mode)
+
+    for identity in (state.snapshot.geometry_id(0), nodes(state.snapshot)['observations'].id,
+                     state.snapshot.detection_id(0)):
+        state.select(identity)
+        window.refresh_selection()
+        window.redraw()
+        assert evidence['Source image'].isChecked()
+        assert window.active_content_mode() == 'Source image'
+
+    select_observation(window, 1)
+    assert window.active_content_mode() == mode
+    assert window.canvas.contextual_evidence is not None
+    geometry.trigger()
+    window.redraw()
+    assert not geometry.isChecked()
+    geometry.trigger()
+    assert window.active_content_mode() == mode
+
+    app.processEvents()
+    if window.operations.active:
+        deliver(app, window.operations)
+    assert len(requests) == int(mode in CHANNEL_MODES)
+    assert store.children(context.id) == records
+
+    state.select(state.snapshot.geometry_id(0))
+    window.refresh_selection()
+    assert evidence['Source image'].isChecked()
+    evidence['Source image'].trigger()
+    select_observation(window, 0)
+    app.processEvents()
+    assert window.active_content_mode() == 'Source image'
+    assert len(requests) == int(mode in CHANNEL_MODES)
+
+
+def test_dim_background_persists_and_updates_context_in_place(app, window, contextual_preview):
+    from recognition_lab.app.main_window import MainWindow
+    from recognition_lab.viewer.viewport import ViewportTransform
+
+    requests, store, context = contextual_preview
+    records = store.children(context.id)
+    canvas = window.canvas
+    canvas.set_transform(ViewportTransform(2, 11, 17))
+    transform = canvas.transform
+    pixels = canvas.source_image
+    dim = window.dim_background
+    assert not dim.isChecked()
+    menu = QMenu(window)
+    menu.addAction(dim)
+    assert menu.actions() == [dim]
+    isolated, contextual = window.geometry_presentation_actions.values()
+    isolated.trigger()
+    menu.actions()[0].trigger()
+    slider = window.secondary_viewer_toolbar.widgetForAction(window.evidence_opacity).findChild(QSlider)
+    slider.setValue(27)
+    assert window.secondary_viewer_toolbar.widgetForAction(dim).isChecked()
+    assert canvas.transform == transform and canvas.source_image is pixels
+    select_mode(window, 'Known mask')
+    assert canvas.contextual_evidence is None
+    pixels = canvas.source_image
+    dim.trigger()
+    assert canvas.source_image is pixels
+    contextual.trigger()
+    evidence = canvas.contextual_evidence
+    assert evidence.evidence_opacity == 27 and not evidence.dim_background
+    assert canvas.transform == transform
+    dim.trigger()
+    assert canvas.contextual_evidence is evidence and evidence.dim_background
+    assert evidence.evidence_opacity == 27 and canvas.transform == transform
+    isolated.trigger()
+    app.processEvents()
+    assert not requests and store.children(context.id) == records
+
+    window.app_settings.sync()
+    restored = MainWindow()
+    try:
+        assert restored.geometry_presentation_actions['Isolated'].isChecked()
+        assert restored.dim_background.isChecked()
+        assert restored.evidence_opacity.value == 27
+    finally:
+        restored.close()

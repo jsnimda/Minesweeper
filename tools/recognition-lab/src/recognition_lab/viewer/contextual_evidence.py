@@ -7,10 +7,11 @@ from .sampling_image import SamplingImage
 
 
 class ContextualEvidence:
-    def __init__(self, screenshot_size, tile, image, *, evidence_opacity=100):
+    def __init__(self, screenshot_size, tile, image, *, evidence_opacity=100, dim_background=False):
         self.screenshot = skia.Rect.MakeWH(*screenshot_size)
         self.tile = tile
         self.evidence_opacity = evidence_opacity
+        self.dim_background = dim_background
         self.image = None
         if image is not None:
             x0, y0, x1, y1 = tile.box
@@ -22,11 +23,12 @@ class ContextualEvidence:
         canvas.save()
         canvas.clipRect(self.screenshot)
         opacity = self.evidence_opacity
-        canvas.save()
-        if self.image is not None and opacity != 100:
-            canvas.clipRect(skia.Rect.MakeLTRB(*self.destination), skia.ClipOp.kDifference)
-        canvas.drawRect(self.screenshot, skia.Paint(Color=0x99000000))
-        canvas.restore()
+        if self.dim_background:
+            canvas.save()
+            if self.image is not None:
+                canvas.clipRect(skia.Rect.MakeLTRB(*self.destination), skia.ClipOp.kDifference)
+            canvas.drawRect(self.screenshot, skia.Paint(Color=0x99000000))
+            canvas.restore()
         if self.image is not None and opacity != 0:
             x0, y0, x1, y1 = self.destination
             canvas.translate(x0, y0)

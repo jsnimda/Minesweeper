@@ -166,7 +166,7 @@ def test_viewer_controls_share_descriptions_with_the_status_bar(window):
     primary_actions = [window.zoom_out, window.zoom_in, window.toolbar_pixel_grid, window.minimap_toggle]
     primary_actions.extend(actions[key] for key in ('fit', 'actual', 'focus', 'geometry_viewer', 'select_cells'))
     secondary_actions = [*window.geometry_evidence_actions.values(),
-                         *window.geometry_presentation_actions.values()]
+                         *window.geometry_presentation_actions.values(), window.dim_background]
     prediction_actions = list(window.prediction_view_actions.values())
     buttons = [primary.widgetForAction(action) for action in primary_actions]
     buttons.extend(secondary.widgetForAction(action) for action in secondary_actions)
@@ -197,7 +197,7 @@ def test_viewer_toolbar_styles_only_text_buttons_and_preserves_evidence_checks(w
     presentation = window.geometry_presentation_actions
     text_actions = {
         primary: [window.actions[key] for key in ('fit', 'actual', 'geometry_viewer', 'select_cells')],
-        secondary: [*evidence.values(), *presentation.values()],
+        secondary: [*evidence.values(), *presentation.values(), window.dim_background],
         window.prediction_viewer_toolbar: list(window.prediction_view_actions.values()),
     }
     for bar, actions in text_actions.items():
@@ -212,7 +212,7 @@ def test_viewer_toolbar_styles_only_text_buttons_and_preserves_evidence_checks(w
         assert not primary.widgetForAction(action).styleSheet()
 
     for first, second in ((evidence['Source image'], evidence['Model input']),
-                          (presentation['Isolated'], presentation['In context'])):
+                          (presentation['In context'], presentation['Isolated'])):
         first_button = secondary.widgetForAction(first)
         second_button = secondary.widgetForAction(second)
         assert first.isChecked() and first_button.isChecked()

@@ -33,7 +33,7 @@ def test_fractional_context_renders_unpadded_tile_clipped_to_screenshot(tile, mo
         'mask': (mask_image(tile), (0, 0, 0), (255, 255, 255)),
         'prediction': (channel_image(fields, 0), (0, 0, 255), (255, 0, 0)),
     }[mode]
-    evidence = ContextualEvidence((6, 5), tile, image)
+    evidence = ContextualEvidence((6, 5), tile, image, dim_background=True)
     assert evidence.destination == pytest.approx((-.25, 5 / 3, 5, 7))
     assert evidence.image.size == (3, 2)
 
@@ -65,21 +65,25 @@ def test_fractional_context_renders_unpadded_tile_clipped_to_screenshot(tile, mo
     *((mode, 50, (40, 60, 80), (208, 168, 188)) for mode in ('mask', 'prediction')),
     *((mode, 100, (0, 0, 0), (255, 255, 255)) for mode in ('mask', 'prediction')),
 ])
-def test_context_evidence_blends_with_screenshot_inside_fractional_footprint(tile, mode, opacity, left, right):
+@pytest.mark.parametrize('dim', [False, True])
+def test_context_evidence_blends_with_screenshot_inside_fractional_footprint(tile, mode, opacity, left, right, dim):
     fields = np.zeros((9, 5, 5), dtype=np.float32)
     fields[5, 0, 1] = 1
     image = {'input': tile.image, 'mask': mask_image(tile), 'prediction': channel_image(fields, 5)}[mode]
-    evidence = ContextualEvidence((6, 5), tile, image, evidence_opacity=opacity)
+    evidence = ContextualEvidence((6, 5), tile, image, evidence_opacity=opacity, dim_background=dim)
     surface = skia.Surface(48, 48)
     canvas = surface.getCanvas()
     canvas.clear(skia.ColorWHITE)
     canvas.scale(8, 8)
     canvas.drawRect(skia.Rect.MakeWH(6, 5), skia.Paint(Color=0xff5078a0))
     canvas.drawRect(skia.Rect.MakeLTRB(1.5, 0, 6, 5), skia.Paint(Color=0xffa05078))
+    before = surface.makeImageSnapshot().toarray(colorType=skia.ColorType.kRGBA_8888_ColorType)
     evidence.draw(canvas, 'nearest')
     pixels = surface.makeImageSnapshot().toarray(colorType=skia.ColorType.kRGBA_8888_ColorType)
-    assert tuple(pixels[12, 0, :3]) == (32, 48, 64)
+    assert tuple(pixels[12, 0, :3]) == ((32, 48, 64) if dim else (80, 120, 160))
     assert tuple(pixels[14, 0, :3]) == left
     assert tuple(pixels[14, 13, :3]) == right
-    assert tuple(pixels[14, 42, :3]) == (64, 32, 48)
+    assert tuple(pixels[14, 42, :3]) == ((64, 32, 48) if dim else (160, 80, 120))
     assert tuple(pixels[41, 10, :3]) == (255, 255, 255)
+    if not dim and opacity == 0:
+        np.testing.assert_array_equal(pixels, before)

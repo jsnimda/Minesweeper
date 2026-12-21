@@ -69,7 +69,8 @@ class ViewerContent:
             if min(*old_size, *size) > 0:
                 canvas.set_transform(reanchor_viewport(transform, old_size, size, dpr, canvas.tracked_dpr))
 
-    def update(self, *, mode='Source image', prediction_status=None, in_context=False, evidence_opacity=50):
+    def update(self, *, mode='Source image', prediction_status=None, in_context=False,
+               evidence_opacity=50, dim_background=False):
         source = mode == 'Source image'
         frame = self.session.frame
         selection = self.session.selection
@@ -77,7 +78,7 @@ class ViewerContent:
         dense = None
         contextual = in_context and mode in CONTEXTUAL_MODES
         if contextual:
-            self._update_context(mode, frame, selection, prediction_status, evidence_opacity)
+            self._update_context(mode, frame, selection, prediction_status, evidence_opacity, dim_background)
             return
         if mode in PREDICTION_MODES:
             dense = selection.dense_prediction if not prediction_status else None
@@ -118,7 +119,7 @@ class ViewerContent:
             self._set_image(kind, key, image, screenshot_key=id(frame) if source and frame is not None else None)
         self._update_labels(mode, kind, dense, tile, prediction_status)
 
-    def _update_context(self, mode, frame, selection, prediction_status, evidence_opacity):
+    def _update_context(self, mode, frame, selection, prediction_status, evidence_opacity, dim_background):
         dense = selection.dense_prediction if mode in CHANNEL_MODES and not prediction_status else None
         snapshot = selection.snapshot
         tile = (dense.request.tile if dense is not None else
@@ -132,12 +133,13 @@ class ViewerContent:
             elif tile is not None:
                 image = mask_image(tile) if kind == 'mask' else tile.image
             evidence = None if frame is None else ContextualEvidence(
-                frame.size, tile, image, evidence_opacity=evidence_opacity)
+                frame.size, tile, image, evidence_opacity=evidence_opacity, dim_background=dim_background)
             self._set_image('context', key, None if frame is None else frame.image,
                             screenshot_key=None if frame is None else id(frame), evidence=evidence)
         elif (evidence := self.canvas.contextual_evidence) is not None:
-            if evidence.evidence_opacity != evidence_opacity:
+            if (evidence.evidence_opacity, evidence.dim_background) != (evidence_opacity, dim_background):
                 evidence.evidence_opacity = evidence_opacity
+                evidence.dim_background = dim_background
                 self.canvas.update()
         self._update_labels(mode, kind, dense, tile, prediction_status,
                             coordinates='In context · Screenshot pixels')

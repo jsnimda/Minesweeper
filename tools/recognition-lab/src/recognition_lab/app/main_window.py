@@ -76,6 +76,8 @@ from .solver_dashboard import SolverDashboard
 _DEFAULT_VISIBLE_LAYERS = frozenset({'detections', 'detection_labels', 'numeric', 'boundaries', 'solver'})
 _DEFAULT_CELL_MODE = 'Predicted states'
 _DEFAULT_CELL_OPACITY = 65
+_EVIDENCE_PRESENTATION_KEY = 'viewer/evidence_presentation'
+_DIM_BACKGROUND_KEY = 'viewer/dim_background'
 _EVIDENCE_OPACITY_KEY = 'viewer/prediction_opacity'
 _DEFAULT_EVIDENCE_OPACITY = 50
 _DEFAULT_ANNOTATION_OPACITY = 100
@@ -963,8 +965,9 @@ class MainWindow(QMainWindow):
             self.geometry_evidence_actions[mode] = action
             bar.addAction(action)
             style_text_button(bar.widgetForAction(action))
-        self.reset_geometry_content()
-        self.geometry_evidence.triggered.connect(self.redraw)
+        self._preferred_geometry_evidence = 'Source image'
+        self.geometry_evidence_actions[self._preferred_geometry_evidence].setChecked(True)
+        self.geometry_evidence.triggered.connect(self._geometry_evidence_selected)
 
         self.geometry_presentation_separator = bar.addSeparator()
         self.geometry_presentation = QActionGroup(bar)
@@ -979,9 +982,17 @@ class MainWindow(QMainWindow):
             self.geometry_presentation_actions[label] = action
             bar.addAction(action)
             style_text_button(bar.widgetForAction(action))
-        self.geometry_presentation_actions['Isolated'].setChecked(True)
-        self.geometry_presentation.triggered.connect(lambda _: self.redraw(schedule_prediction=False))
+        presentation = self.app_settings.value(_EVIDENCE_PRESENTATION_KEY, 'In context', type=str)
+        self.geometry_presentation_actions.get(
+            presentation, self.geometry_presentation_actions['In context']).setChecked(True)
+        self.geometry_presentation.triggered.connect(self._geometry_presentation_selected)
         self.evidence_opacity_separator = bar.addSeparator()
+        self.dim_background = QAction('Dim background', bar, checkable=True)
+        set_control_description(self.dim_background, 'Darken the screenshot outside contextual evidence')
+        self.dim_background.setChecked(self.app_settings.value(_DIM_BACKGROUND_KEY, False, type=bool))
+        self.dim_background.triggered.connect(self._dim_background_changed)
+        bar.addAction(self.dim_background)
+        style_text_button(bar.widgetForAction(self.dim_background))
         try:
             opacity = self.app_settings.value(_EVIDENCE_OPACITY_KEY, _DEFAULT_EVIDENCE_OPACITY, type=int)
         except (TypeError, ValueError):
@@ -1007,7 +1018,7 @@ class MainWindow(QMainWindow):
         self.prediction_views = QActionGroup(bar)
         self.prediction_view_actions = {}
         for index, (label, mode) in enumerate(zip(('Overview', *CHANNEL_NAMES), (OVERVIEW_MODE, *CHANNEL_MODES))):
-            if index in (1, 5, 6):
+            if index == 1:
                 bar.addSeparator()
             action = QAction(label, self.prediction_views, checkable=True)
             action.setData(mode)
@@ -1024,8 +1035,6 @@ class MainWindow(QMainWindow):
         if checked:
             other = self.actions['select_cells' if tool == 'geometry_viewer' else 'geometry_viewer']
             self.set_viewer_tool_checked(other, False)
-        if tool == 'geometry_viewer':
-            self.reset_geometry_content()
         self.update_secondary_viewer_toolbar()
         self.redraw()
         self.update_action_states()
@@ -1038,8 +1047,9 @@ class MainWindow(QMainWindow):
         finally:
             self._syncing_viewer_tool = False
 
-    def reset_geometry_content(self):
-        self.geometry_evidence_actions['Source image'].setChecked(True)
+    def _geometry_evidence_selected(self, action):
+        self._preferred_geometry_evidence = action.data()
+        self.redraw()
 
     def geometry_viewer_active(self):
         action = self.actions['geometry_viewer']
@@ -1072,15 +1082,16 @@ class MainWindow(QMainWindow):
         activate = relevant and changed and not cells.isChecked()
         if (activate or not relevant) and action.isChecked() != activate:
             self.set_viewer_tool_checked(action, activate)
-            self.reset_geometry_content()
 
         prepared = relevant and selection.snapshot.prepared(identity) is not None
         self.geometry_evidence_actions['Model input'].setEnabled(prepared)
         self.geometry_evidence_actions['Known mask'].setEnabled(prepared)
         self.geometry_evidence_actions['Model output'].setEnabled(
             relevant and unavailable_reason(selection, self.pipeline) is None)
-        if not self.geometry_evidence.checkedAction().isEnabled():
-            self.reset_geometry_content()
+        effective = self.geometry_evidence_actions[self._preferred_geometry_evidence]
+        if not effective.isEnabled():
+            effective = self.geometry_evidence_actions['Source image']
+        effective.setChecked(True)
         self.update_secondary_viewer_toolbar()
 
     def active_content_mode(self):
@@ -1101,14 +1112,12 @@ class MainWindow(QMainWindow):
         for action in self.geometry_evidence_actions.values():
             action.setVisible(geometry)
         output = geometry and self.geometry_evidence.checkedAction().data() == 'Model output'
-        contextual = geometry and self.active_content_mode() in CONTEXTUAL_MODES
-        self.geometry_presentation.setEnabled(contextual)
         self.geometry_presentation_separator.setVisible(geometry)
         for action in self.geometry_presentation_actions.values():
             action.setVisible(geometry)
         self.evidence_opacity_separator.setVisible(geometry)
         self.evidence_opacity.setVisible(geometry)
-        self.evidence_opacity.setEnabled(output or self._geometry_in_context(self.active_content_mode()))
+        self.dim_background.setVisible(geometry)
         self.prediction_retry.setEnabled(not self.operations.active and not self.capture_in_progress)
         if not output:
             self.prediction_retry.hide()
@@ -1119,8 +1128,8 @@ class MainWindow(QMainWindow):
     def show_dense_prediction(self):
         output = self.geometry_evidence_actions['Model output']
         if self.geometry_viewer_active() and output.isEnabled():
+            self._preferred_geometry_evidence = output.data()
             output.setChecked(True)
-            self.prediction_view_actions[OVERVIEW_MODE].setChecked(True)
 
     def setup_shortcuts(self):
         for key, shortcut in [('open_image', QKeySequence.StandardKey.Open),
@@ -1439,6 +1448,18 @@ class MainWindow(QMainWindow):
         self.update_restore_layers_button()
         self.redraw()
 
+    def _geometry_presentation_selected(self, action):
+        self.app_settings.setValue(_EVIDENCE_PRESENTATION_KEY, action.text())
+        mode = self.active_content_mode()
+        if mode in CONTEXTUAL_MODES:
+            self.redraw(schedule_prediction=False)
+
+    def _dim_background_changed(self, checked):
+        self.app_settings.setValue(_DIM_BACKGROUND_KEY, checked)
+        mode = self.active_content_mode()
+        if self._geometry_in_context(mode):
+            self._update_viewer_content(mode, schedule_prediction=False)
+
     def _evidence_opacity_changed(self, value):
         self.app_settings.setValue(_EVIDENCE_OPACITY_KEY, value)
         mode = self.active_content_mode()
@@ -1461,7 +1482,8 @@ class MainWindow(QMainWindow):
         self.prediction_retry.setVisible(self._prediction_preview_active()
                                          and self.recognition_controller.dense_preview_failed())
         self.viewer_content.update(mode=content_mode, prediction_status=prediction_status, in_context=in_context,
-                                   evidence_opacity=self.evidence_opacity.value)
+                                   evidence_opacity=self.evidence_opacity.value,
+                                   dim_background=self.dim_background.isChecked())
 
     def redraw(self, *args, schedule_prediction=True):
         if hasattr(self, 'history_viewer') and self.history_viewer.active:
@@ -2134,10 +2156,7 @@ class MainWindow(QMainWindow):
 
     def navigate_result(self, identity):
         bounds = selection_region(self.session.selection.snapshot, identity)
-        if bounds is not None:
-            if self.geometry_viewer_active():
-                self.reset_geometry_content()
-                self.redraw()
+        if bounds is not None and self.viewer_content.kind in ('source', 'context'):
             self.canvas.fit_region(bounds)
 
     def show_diagnostics(self):
