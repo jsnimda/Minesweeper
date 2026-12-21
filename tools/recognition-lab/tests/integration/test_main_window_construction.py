@@ -4,7 +4,9 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDockWidget, QTabWidget, QToolButton
 
 from recognition_lab.app.main_window import MainWindow
+from recognition_lab.viewer.viewport import ViewportTransform
 from tests.integration.test_capture_continuation import initialized, window
+from tests.integration.test_recognition_history import prepare
 
 
 pytestmark = pytest.mark.usefixtures('isolate_window_project_root')
@@ -72,12 +74,10 @@ def test_viewer_toolbar_order_and_shared_menu_actions(window):
     entries = [action for action in toolbar.actions() if not action.isSeparator()]
     assert entries[0] is window.zoom_out
     assert toolbar.widgetForAction(entries[1]) is window.zoom_selector
-    assert entries[2:10] == [
+    assert entries[2:8] == [
         window.zoom_in, actions['fit'], window.history_viewer.mode_action,
         window.content_mode_action, actions['dense'], actions['select_cells'],
-        actions['incremental_cells'], actions['clear_refresh_cells'],
     ]
-    assert toolbar.widgetForAction(entries[10]) is window.refresh_selection_label
     assert actions['actual'] not in entries
     assert not window.history_viewer.mode_action.isVisible()
     assert window.content_mode_action.isVisible()
@@ -107,6 +107,85 @@ def test_viewer_toolbar_order_and_shared_menu_actions(window):
     assert focus.isChecked() and window.workspace_controller.focus_active
     actions['exit_focus'].trigger()
     assert not focus.isChecked() and not window.workspace_controller.focus_active
+
+
+def test_cell_selection_toolbar_tracks_mode_count_and_availability(window):
+    bar = window.secondary_viewer_toolbar
+    select = window.actions['select_cells']
+    update = window.actions['incremental_cells']
+    clear = window.actions['clear_refresh_cells']
+    assert select in window.viewer_toolbar.actions()
+    assert bar.actions()[:2] == [update, clear]
+    assert update not in window.viewer_toolbar.actions() and clear not in window.viewer_toolbar.actions()
+    assert bar.widgetForAction(bar.actions()[2]) is window.refresh_selection_label
+    assert window.viewer_layout.indexOf(bar) == window.viewer_layout.indexOf(window.viewer_toolbar) + 1
+    assert window.viewer_layout.itemAt(window.viewer_layout.indexOf(bar)).isEmpty()
+    assert bar.isHidden() and not select.isEnabled()
+
+    initialized(window)
+    state = window.session.selection
+    assert select.isEnabled() and bar.isHidden()
+    select.trigger()
+    assert select.isChecked() and not bar.isHidden()
+    assert window.refresh_selection_label.text() == '1 selected'
+
+    state.select_refresh_cell(1, 1)
+    window.refresh_selection()
+    assert window.refresh_selection_label.text() == '2 selected'
+    retained = state.refresh_cells
+    select.trigger()
+    assert bar.isHidden() and state.refresh_cells == retained
+    select.trigger()
+    assert not bar.isHidden() and window.refresh_selection_label.text() == '2 selected'
+
+    window.capture_in_progress = True
+    window.update_action_states()
+    assert select.isChecked() and not select.isEnabled() and bar.isHidden()
+    assert not update.isEnabled() and not clear.isEnabled()
+    window.capture_in_progress = False
+    window.update_action_states()
+    assert select.isEnabled() and not bar.isHidden()
+    assert update.isEnabled() and clear.isEnabled()
+    clear.trigger()
+    assert window.refresh_selection_label.text() == '0 selected'
+    assert not state.refresh_cells and not bar.isHidden()
+    assert not update.isEnabled() and not clear.isEnabled()
+
+
+def test_cell_selection_toolbar_restores_live_mode_after_history(app, window, tmp_path):
+    cell_model = window.pipeline.cell
+    window.pipeline.cell = None
+    _, context = prepare(window, tmp_path)
+    window.pipeline.cell = cell_model
+    initialized(window)
+    select = window.actions['select_cells']
+    select.trigger()
+    state = window.session.selection
+    retained = state.refresh_cells
+    assert not window.secondary_viewer_toolbar.isHidden()
+    window.show()
+    app.processEvents()
+    transform = ViewportTransform(2, 17, 23)
+    window.canvas.set_transform(transform)
+
+    assert window.history_panel.select_record(context.id)
+    assert window.history_viewer.active
+    assert select.isChecked() and not select.isEnabled()
+    assert window.secondary_viewer_toolbar.isHidden()
+    assert not window.actions['incremental_cells'].isEnabled()
+    assert not window.actions['clear_refresh_cells'].isEnabled()
+
+    app.processEvents()
+    window.history_panel.return_to_live()
+    app.processEvents()
+    assert window.canvas.transform == transform
+    assert not window.history_viewer.active
+    assert select.isChecked() and select.isEnabled()
+    assert not window.secondary_viewer_toolbar.isHidden()
+    assert state.refresh_cells == retained
+    assert window.refresh_selection_label.text() == '1 selected'
+    assert window.actions['incremental_cells'].isEnabled()
+    assert window.actions['clear_refresh_cells'].isEnabled()
 
 
 def test_actual_size_zoom_entry_reuses_action_and_refreshes_percentage(window):

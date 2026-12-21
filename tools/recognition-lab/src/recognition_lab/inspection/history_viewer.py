@@ -95,8 +95,11 @@ class HistoryViewer:
         self.mode_action.setVisible(False)
         w.content_mode_action.setVisible(True)
         w.canvas.set_image(image)
-        if mode == 'manual': w.canvas.set_transform(transform)
         w.canvas.set_visualization(visualization)
         w.workspace.setCurrentWidget(workspace); w.refresh_inspector_tabs(restore=inspector)
         w.inspection_tabs.setCurrentWidget(inspection_panel)
         w.redraw(); w.viewer_content.clear_cursor_status(); w.update_action_states()
+        if mode == 'manual':
+            # Restore the transform after the live controls resize the canvas.
+            w.viewer_layout.activate()
+            w.canvas.set_transform(transform)

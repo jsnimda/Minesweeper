@@ -197,6 +197,10 @@ class MainWindow(QMainWindow):
         self.viewer_toolbar = QToolBar('Viewer')
         self.viewer_toolbar.setMovable(False)
         self.viewer_layout.addWidget(self.viewer_toolbar)
+        self.secondary_viewer_toolbar = QToolBar('Viewer tool controls')
+        self.secondary_viewer_toolbar.setMovable(False)
+        self.secondary_viewer_toolbar.hide()
+        self.viewer_layout.addWidget(self.secondary_viewer_toolbar)
         self.content_label = QLabel('Source image · Screenshot pixels')
         self.content_label.setWordWrap(True)
         self.content_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -892,13 +896,9 @@ class MainWindow(QMainWindow):
         bar.addAction(self.actions['dense'])
         bar.widgetForAction(self.actions['dense']).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         bar.addSeparator()
-        self.actions['incremental_cells'].setIconText('Update selected cells')
-        self.actions['clear_refresh_cells'].setIconText('Clear cells')
-        for key in ('select_cells', 'incremental_cells', 'clear_refresh_cells'):
-            bar.addAction(self.actions[key])
-            bar.widgetForAction(self.actions[key]).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        self.refresh_selection_label = QLabel('0 selected')
-        bar.addWidget(self.refresh_selection_label)
+        select_cells = self.actions['select_cells']
+        bar.addAction(select_cells)
+        bar.widgetForAction(select_cells).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         bar.addSeparator()
         self.toolbar_pixel_grid = QAction('Show source pixel grid', self)
         self.toolbar_pixel_grid.setCheckable(True)
@@ -919,6 +919,28 @@ class MainWindow(QMainWindow):
         ])
         view_options.setMenu(menu)
         bar.addWidget(view_options)
+
+        self.setup_secondary_viewer_toolbar()
+
+    def setup_secondary_viewer_toolbar(self):
+        bar = self.secondary_viewer_toolbar
+        bar.setIconSize(self.viewer_toolbar.iconSize())
+        self.actions['incremental_cells'].setIconText('Update selected cells')
+        self.actions['clear_refresh_cells'].setIconText('Clear cells')
+        for key in ('incremental_cells', 'clear_refresh_cells'):
+            bar.addAction(self.actions[key])
+            bar.widgetForAction(self.actions[key]).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.refresh_selection_label = QLabel('0 selected')
+        bar.addWidget(self.refresh_selection_label)
+
+        select_cells = self.actions['select_cells']
+        select_cells.toggled.connect(self.update_secondary_viewer_toolbar)
+        select_cells.enabledChanged.connect(self.update_secondary_viewer_toolbar)
+        self.update_secondary_viewer_toolbar()
+
+    def update_secondary_viewer_toolbar(self):
+        select_cells = self.actions['select_cells']
+        self.secondary_viewer_toolbar.setVisible(select_cells.isChecked() and select_cells.isEnabled())
 
     def setup_shortcuts(self):
         for key, shortcut in [('open_image', QKeySequence.StandardKey.Open),
