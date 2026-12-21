@@ -314,7 +314,7 @@ def test_show_overlays_hides_paint_and_preserves_hit_testing(app):
         assert selection.selected == identity and window.session.result is result
 
         action = window.actions['show_overlays']
-        assert not action.isChecked() and action in window.viewer_toolbar.actions()
+        assert not action.isChecked()
         assert action.shortcut().toString() == 'G'
         app.sendEvent(action, QShortcutEvent(action.shortcut(), 0))
         assert window.show_overlays.isChecked() and action.isChecked()

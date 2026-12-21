@@ -54,7 +54,6 @@ def test_initial_window_structure_and_shared_actions(monkeypatch):
         assert window.image_status.text() == 'Image: —'
         assert not window._startup_load_scheduled and not window._startup_load_timer.isActive()
         action = window.actions['show_overlays']
-        assert action in window.viewer_toolbar.actions()
         assert action.isChecked() and window.show_overlays.isChecked()
         assert not hasattr(window, 'image_sampling')
         assert not hasattr(window, 'sampling_action')
@@ -65,6 +64,70 @@ def test_initial_window_structure_and_shared_actions(monkeypatch):
     finally:
         window.close()
         app.processEvents()
+
+
+def test_viewer_toolbar_order_and_shared_menu_actions(window):
+    toolbar = window.viewer_toolbar
+    actions = window.actions
+    entries = [action for action in toolbar.actions() if not action.isSeparator()]
+    assert entries[0] is window.zoom_out
+    assert toolbar.widgetForAction(entries[1]) is window.zoom_selector
+    assert entries[2:10] == [
+        window.zoom_in, actions['fit'], window.history_viewer.mode_action,
+        window.content_mode_action, actions['dense'], actions['select_cells'],
+        actions['incremental_cells'], actions['clear_refresh_cells'],
+    ]
+    assert toolbar.widgetForAction(entries[10]) is window.refresh_selection_label
+    assert actions['actual'] not in entries
+    assert not window.history_viewer.mode_action.isVisible()
+    assert window.content_mode_action.isVisible()
+
+    button = toolbar.widgetForAction(entries[-1])
+    assert button.text() == 'View options'
+    assert button.popupMode() == QToolButton.ToolButtonPopupMode.InstantPopup
+    menu_actions = button.menu().actions()
+    assert menu_actions == [
+        actions['show_overlays'], window.toolbar_pixel_grid,
+        window.minimap_toggle, actions['focus'],
+    ]
+    assert all(action not in entries and action.isCheckable() for action in menu_actions)
+
+    overlays, grid, minimap, focus = menu_actions
+    overlays.trigger()
+    assert not window.show_overlays.isChecked() and not window.canvas.overlays_visible
+    window.show_overlays.setChecked(True)
+    assert overlays.isChecked() and window.canvas.overlays_visible
+    window.pixel_grid.setChecked(True)
+    assert grid.isChecked()
+    grid.trigger()
+    assert not window.pixel_grid.isChecked()
+    minimap.trigger()
+    assert not minimap.isChecked() and not window.canvas.minimap.enabled
+    focus.trigger()
+    assert focus.isChecked() and window.workspace_controller.focus_active
+    actions['exit_focus'].trigger()
+    assert not focus.isChecked() and not window.workspace_controller.focus_active
+
+
+def test_actual_size_zoom_entry_reuses_action_and_refreshes_percentage(window):
+    selector = window.zoom_selector
+    actual = window.actions['actual']
+    index = selector.findText('Actual size')
+    assert index >= 0
+    item = selector.model().item(index)
+    assert item.icon().cacheKey() == actual.icon().cacheKey()
+    actual.setEnabled(False)
+    assert not item.isEnabled()
+    actual.setEnabled(True)
+    assert item.isEnabled()
+    assert actual.shortcut().toString() == '1'
+    assert actual in window.canvas.actions()
+
+    window.canvas.set_magnification(4)
+    selector.setCurrentIndex(index)
+    selector.activated.emit(index)
+    assert window.canvas.magnification() == pytest.approx(1)
+    assert selector.currentText() == '100%'
 
 
 def test_monitor_selection_and_offscreen_capture(app, widget_parent):
