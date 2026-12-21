@@ -94,7 +94,7 @@ def rendering_availability(result, scope, numeric_labels, *, source_image):
     """Match source viewer control availability to primitives accepted by draw()."""
     if not source_image:
         return {key: False for key in ('detections', 'detection_labels', 'numeric', 'boundaries',
-                                       'diagonals', 'crops', 'tiles', 'initial_tiles', 'retry_tiles')}
+                                       'centers', 'crops', 'tiles', 'initial_tiles', 'retry_tiles')}
     detection_indices = scoped_detection_indices(result, scope)
     grids = tuple(grid for index, grid in enumerate(result.grids if result is not None else ())
                   if scope is None or scope.grids is None or index in scope.grids)
@@ -113,7 +113,7 @@ def rendering_availability(result, scope, numeric_labels, *, source_image):
         'detection_labels': bool(detection_indices),
         'numeric': bool(scoped_numeric_labels(numeric_labels, result, scope)),
         'boundaries': has_geometry,
-        'diagonals': has_geometry,
+        'centers': has_geometry,
         'crops': has_diagnostic_boxes or any(grid.crop is not None for grid in grids),
         'tiles': has_plan or any(items for _, items in observations),
         'initial_tiles': has_plan or initial,
@@ -304,16 +304,27 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
             for segment in grid_segments(edges):
                 canvas.drawLine(*segment, stroke)
 
-        if interactive and layers.get('diagonals'):
-            x_spans = tuple(pairwise(map(float, xs)))
+        if interactive and layers.get('centers'):
+            unit = 1 / magnification
+            radius = 3.5 * unit
+            minimum_span = 7 * unit
+            marker = skia.Paint(AntiAlias=True, StrokeWidth=unit, Color=color_with_opacity(color))
+            x_centers = tuple((left + right) / 2 for left, right in pairwise(map(float, xs))
+                              if right - left >= minimum_span)
             for top, bottom in pairwise(map(float, ys)):
-                for left, right in x_spans:
-                    canvas.drawLine(left, top, right, bottom, stroke)
-                    canvas.drawLine(right, top, left, bottom, stroke)
+                if bottom - top < minimum_span:
+                    continue
+                y = (top + bottom) / 2
+                for x in x_centers:
+                    canvas.drawLine(x - radius, y, x + radius, y, marker)
+                    canvas.drawLine(x, y - radius, x, y + radius, marker)
+
+    recognition_labels = not interactive or scope is None or scope.recognition_labels
 
     boxes_visible = layers.get('detections', False)
     # Desktop and callers without a label setting retain the coupled default.
     labels_visible = layers.get('detection_labels', boxes_visible) if interactive else boxes_visible
+    labels_visible = labels_visible and recognition_labels
     if boxes_visible or labels_visible:
         if boxes_visible and interactive:
             stroke.setStrokeWidth(logical(2))
@@ -362,7 +373,7 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
             grid_geometry.append((edges, compact, color))
         else:
             draw_grid_geometry(edges, compact, color)
-        if scope is not None and not layers.get('boundaries'):
+        if not recognition_labels or (scope is not None and not layers.get('boundaries')):
             continue
         board_label = (' accepted board' if compact.accepted else ' candidate extent') if interactive else ''
         annotate(f'{len(ys)-1}×{len(xs)-1}{board_label} board: {status}',

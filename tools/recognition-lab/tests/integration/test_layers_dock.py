@@ -33,7 +33,7 @@ def test_group_hierarchy_and_independent_controls(app):
             'Image': [window.show_overlays, window.pixel_grid, window.inspection_outlines],
             'Detection': [window.layer_widgets[key] for key in
                           ('detections', 'detection_labels', 'numeric')],
-            'Geometry': [window.layer_widgets[key] for key in ('boundaries', 'diagonals')],
+            'Geometry': [window.layer_widgets[key] for key in ('boundaries', 'centers')],
             'Cell recognition': [window.cell_visible, window.cell_overlay, window.cell_opacity, window.cell_legend],
             'Solver': [window.solver_overlay, window.solver_probability_labels, window.solver_overlay_legend],
             'Recognition diagnostics': [window.layer_widgets[k] for k in ('crops', 'tiles', 'initial_tiles', 'retry_tiles')],
@@ -56,7 +56,8 @@ def test_group_hierarchy_and_independent_controls(app):
             'Bounding boxes', 'Detection labels', 'Numeric recognition',
         ]
         assert set(window.overlay_layer_widgets) == {'detections', 'numeric', 'crops', 'boundaries'}
-        assert 'centers' not in window.visualization_state.widgets
+        assert window.layer_widgets['centers'].text() == 'Cell centers'
+        assert 'diagonals' not in window.visualization_state.widgets
         assert not hasattr(window, 'history_boundaries') and not hasattr(window, 'history_focus_opacity')
         assert isinstance(window.cell_overlay, WheelSafeComboBox)
         assert isinstance(window.stroke_width, WheelSafeDoubleSpinBox)
@@ -341,7 +342,7 @@ def test_restore_layer_defaults_persists_and_preserves_live_context(app, monkeyp
         window.refresh_snapshot()
         assert window.visualization_state.scope.grids == {0}
         window.show_overlays.click()
-        window.layer_widgets['diagonals'].setChecked(True)
+        window.layer_widgets['centers'].setChecked(True)
         window.solver_overlay.setChecked(False)
         window.solver_probability_labels.setChecked(True)
         window.layer_widgets['boundaries'].setChecked(False)
@@ -361,7 +362,7 @@ def test_restore_layer_defaults_persists_and_preserves_live_context(app, monkeyp
         monkeypatch.setattr(window.viewer_content, 'update', record_update)
         window.restore_layers_button.click()
         assert not window.restore_layers_button.isEnabled()
-        assert not window.layer_widgets['diagonals'].isChecked()
+        assert not window.layer_widgets['centers'].isChecked()
         assert refreshes == [True]
         assert {key for key, check in window.visualization_state.widgets.items() if check.isChecked()} == {
             'detections', 'detection_labels', 'numeric', 'boundaries', 'solver',

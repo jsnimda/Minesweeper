@@ -346,6 +346,38 @@ def test_manual_cell_clicks_preserve_layer_preferences(window):
     assert window.layers() == manual_layers and window.cell_visible.isChecked() == manual_cell_visibility
 
 
+def test_cell_inspection_hides_recognition_labels(window):
+    prediction = board()
+    result = grids_result(prediction)
+    window.recognition_controller.accept_result(result)
+    state = window.session.selection
+    publish(state, recognition(window.session.frame.image, result, result.grids[0], prediction))
+    window.refresh_derived_results()
+    window.content_mode.setCurrentText('Source image')
+
+    geometry = state.snapshot.geometry_id(0)
+    cell = ResultId(geometry.snapshot, 'cell', 0)
+    labels = {geometry, state.snapshot.detection_id(0)}
+
+    def recognition_annotations():
+        window.canvas.grab()
+        return labels.intersection(hit.identity for hit in window.canvas._painted_annotations)
+
+    tree = window.result_tree
+    tree.setCurrentItem(find_result_item(tree, geometry))
+    assert recognition_annotations() == labels
+    tree.setCurrentItem(find_result_item(tree, cell))
+    assert state.selected_cell is None
+    assert recognition_annotations() == set()
+    click(window, 3, 2)
+    assert state.selected_cell == (0, 0)
+    assert recognition_annotations() == set()
+    assert all(window.layer_widgets[key].isChecked()
+               for key in ('detections', 'detection_labels', 'boundaries'))
+    tree.setCurrentItem(find_result_item(tree, geometry))
+    assert recognition_annotations() == labels
+
+
 def test_overlap_uses_last_drawn_geometry_regardless_of_publication_order(window):
     lower, upper = board(), board(offset=3)
     lower.confidence.fill(0.)
@@ -460,7 +492,7 @@ def test_update_selected_action_requires_full_result_and_selection(window, app):
     assert not action.isEnabled()
 
 
-def test_source_overlay_paints_fills_outlines_geometry_labels_then_selection(window, monkeypatch):
+def test_cell_inspection_paints_fills_outlines_geometry_and_selection_in_order(window, monkeypatch):
     from cell_recognition.labels import VISIBLE_CLASSES
     from minesweeper.solver.analysis import AnalysisMethod, AnalysisStatus, Consistency
     from recognition_lab.inspection.boundary_inspection import BoundaryOverlay
@@ -537,7 +569,6 @@ def test_source_overlay_paints_fills_outlines_geometry_labels_then_selection(win
         ('stroke', 0xff72aaff, diagnostic_box),
         ('line', 0xff38d9ed, (1, 2, 9, 2)),
         ('line', COLORS['accepted'], (2.25, 1.5, 2.25, 8.75)),
-        ('text', 'grid 0.90', None),
         ('text', 'H', None),
         ('text', '20%', None),
         ('line', 0xffffffff, (2, 2, 2.25, 2)),
@@ -555,6 +586,7 @@ def test_source_overlay_paints_fills_outlines_geometry_labels_then_selection(win
     assert window.layer_widgets['tiles'].isEnabled()
     assert not window.visualization_state.effective('numeric')
     assert not window.visualization_state.effective('tiles')
+    assert ('text', 'grid 0.90', None) not in calls
     assert ('text', '123', None) not in calls
     assert not any(kind == 'text' and text.startswith('Obs ') for kind, text, _ in calls)
     window.solver_overlay.setChecked(False)
@@ -563,7 +595,7 @@ def test_source_overlay_paints_fills_outlines_geometry_labels_then_selection(win
     window.layer_widgets['detection_labels'].setChecked(False)
     window.layer_widgets['boundaries'].setChecked(False)
     calls = paint()
-    for call in (*ordered[:2], ordered[3], *ordered[8:11]):
+    for call in (*ordered[:2], ordered[3], *ordered[8:10]):
         assert call not in calls
     assert calls.count(ordered[7]) == 1  # Passive cell edge replaces Grid boundaries.
     assert inspection in calls
