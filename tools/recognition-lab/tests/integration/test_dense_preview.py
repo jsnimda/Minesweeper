@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QLabel, QMenu, QSlider, QToolButton
 from grid_geometry.recognition.boundary_evidence import BoundaryLatticeEvidence
 from grid_geometry.recognition.lattice_consensus import LatticeConsensus
 
-from recognition_lab.inspection.dense_inspection import BOUNDARIES_MODE, CHANNEL_MODES, OVERVIEW_MODE, PHASE_MODE, DensePrediction
+from recognition_lab.inspection.dense_inspection import CHANNEL_MODES, OVERVIEW_MODE, DensePrediction
 from recognition_lab.recognition import controller
 from tests.integration.test_capture_continuation import window
 from tests.integration.test_recognition_history import setup_dense
@@ -44,15 +44,10 @@ def select_mode(window, mode):
     if mode in actions:
         actions[mode].trigger()
         return
-    if not actions['Output'].isEnabled():
+    if not actions['Model output'].isEnabled():
         return
-    actions['Output'].trigger()
-    if mode in window.output_group_actions:
-        window.output_group_actions[mode].trigger()
-    else:
-        group = PHASE_MODE if CHANNEL_MODES.index(mode) < 4 else BOUNDARIES_MODE
-        window.output_group_actions[group].trigger()
-        window.output_channel_actions[mode].trigger()
+    actions['Model output'].trigger()
+    window.prediction_view_actions[mode].trigger()
 
 
 def test_preview_coalesces_channels_and_stays_out_of_history(app, window, preview):
@@ -143,7 +138,7 @@ def test_preview_unavailable_and_failed_requests_do_not_loop(app, window, previe
     app.processEvents()
     assert not requests and not window.operations.active
     assert window.active_content_mode() == 'Source image'
-    assert not window.geometry_evidence_actions['Output'].isEnabled()
+    assert not window.geometry_evidence_actions['Model output'].isEnabled()
     assert 'did not undergo model inference' in window.actions['dense'].toolTip()
 
     predict = controller.predict_dense
@@ -242,12 +237,12 @@ def test_geometry_follows_actual_tree_selection_and_respects_manual_deactivation
     select(evidence['preliminary'].children[1].id)
     assert evidence_actions['Model input'].isEnabled()
     assert evidence_actions['Known mask'].isEnabled()
-    assert evidence_actions['Output'].isEnabled()
+    assert evidence_actions['Model output'].isEnabled()
     select_mode(window, 'Model input')
     assert window.viewer_content.kind == 'observation'
     select(evidence['observations'].children[2].id)
     assert window.active_content_mode() == 'Model input'
-    assert evidence_actions['Known mask'].isEnabled() and not evidence_actions['Output'].isEnabled()
+    assert evidence_actions['Known mask'].isEnabled() and not evidence_actions['Model output'].isEnabled()
     select(evidence['observations'].children[0].id)
     select_mode(window, CHANNEL_MODES[2])
     select(evidence['observations'].children[2].id)
@@ -336,7 +331,7 @@ def test_geometry_retains_model_input_without_original_model(app, window, previe
     window.update_action_states()
     assert window.active_content_mode() == 'Source image'
     assert window.viewer_content.kind == 'source'
-    assert not evidence_actions['Output'].isEnabled()
+    assert not evidence_actions['Model output'].isEnabled()
     assert not window.actions['dense'].isEnabled()
     select_mode(window, 'Known mask')
     assert window.viewer_content.kind == 'mask'
@@ -344,66 +339,50 @@ def test_geometry_retains_model_input_without_original_model(app, window, previe
     assert not requests
 
 
-def test_output_controls_follow_group_and_evidence(window, preview):
+def test_prediction_toolbar_layout_and_flat_selection(app, window, preview):
+    window.resize(1600, 850)
+    window.show()
+    app.processEvents()
     evidence = window.geometry_evidence_actions
     assert window.geometry_evidence.checkedAction() is evidence['Source image']
-    assert [action.text() for action in evidence.values()] == ['Source', 'Input', 'Mask', 'Output']
-    groups = window.output_group_actions
-    channels = window.output_channel_actions
+    assert [action.text() for action in evidence.values()] == [
+        'Source image', 'Model input', 'Known mask', 'Model output',
+    ]
+    bar = window.prediction_viewer_toolbar
+    views = window.prediction_view_actions
     dense = window.actions['dense']
-
-    def visible_channels():
-        return [action.text() for action in channels.values() if action.isVisible()]
-
-    assert not any(action.isVisible() for action in groups.values())
-    assert not dense.isVisible()
-    evidence['Output'].trigger()
-    assert all(action.isVisible() for action in groups.values()) and dense.isVisible()
-    assert [action.text() for action in groups.values()] == ['Overview', 'Phase', 'Occupancy', 'Boundaries']
+    primary = window.viewer_toolbar.geometry()
+    assert bar.isHidden() and not dense.isVisible()
+    evidence['Model output'].trigger()
+    app.processEvents()
+    assert bar.isVisible() and dense.isVisible()
+    assert window.viewer_toolbar.geometry() == primary
+    assert bar.y() > window.secondary_viewer_toolbar.y()
+    assert bar.geometry().bottom() < window.canvas.mapTo(bar.parentWidget(), window.canvas.rect().topLeft()).y()
     assert window.active_content_mode() == OVERVIEW_MODE
-    assert not visible_channels()
-    assert window.output_group_separator.isVisible()
-    assert not window.output_channel_separator.isVisible()
-
-    for mode, indices, labels in (
-        (PHASE_MODE, range(4), ['All', 'Cos X', 'Sin X', 'Cos Y', 'Sin Y']),
-        (BOUNDARIES_MODE, range(5, 9), ['All', 'Left', 'Right', 'Top', 'Bottom']),
-    ):
-        groups[mode].trigger()
-        assert [action for action in groups.values() if action.isChecked()] == [groups[mode]]
-        assert window.active_content_mode() == mode
-        assert visible_channels() == labels
-        assert window.output_channel_separator.isVisible()
-        for channel in (mode, *(CHANNEL_MODES[index] for index in indices)):
-            action = channels[channel]
-            action.trigger()
-            assert window.active_content_mode() == channel
-            assert window.output_channels[mode].checkedAction() is action
-            assert window.secondary_viewer_toolbar.widgetForAction(action).isChecked()
-
-    right = channels[CHANNEL_MODES[6]]
-    right.trigger()
-    groups[BOUNDARIES_MODE].trigger()
+    assert [action.text() if not action.isSeparator() else '|' for action in bar.actions()] == [
+        'Overview', '|', 'Cos X', 'Sin X', 'Cos Y', 'Sin Y', '|', 'Occupancy', '|',
+        'Left boundary', 'Right boundary', 'Top boundary', 'Bottom boundary', '|', 'Inspect prediction',
+    ]
+    assert window.prediction_views.actions() == list(views.values())
+    for mode in CHANNEL_MODES:
+        action = views[mode]
+        action.trigger()
+        assert action.data() == window.active_content_mode() == mode
+        assert [view for view in views.values() if view.isChecked()] == [action]
+        assert bar.widgetForAction(action).isChecked()
     select_observation(window, 1)
-    assert groups[BOUNDARIES_MODE].isChecked() and right.isChecked()
+    assert window.active_content_mode() == CHANNEL_MODES[-1]
 
+    output_height = window.canvas.height()
     for mode in ('Model input', 'Known mask', 'Source image'):
         evidence[mode].trigger()
-        assert window.geometry_evidence.checkedAction() is evidence[mode]
-        assert not any(action.isVisible() for action in groups.values())
-        assert not visible_channels()
-        assert not window.output_group_separator.isVisible()
-        assert not window.output_channel_separator.isVisible()
-        assert not dense.isVisible()
-
-    evidence['Output'].trigger()
-    assert window.active_content_mode() == CHANNEL_MODES[6]
-    groups[CHANNEL_MODES[4]].trigger()
-    assert window.active_content_mode() == CHANNEL_MODES[4]
-    assert not visible_channels()
-    groups[BOUNDARIES_MODE].trigger()
-    assert window.active_content_mode() == BOUNDARIES_MODE
-    assert not right.isChecked()
+        app.processEvents()
+        assert bar.isHidden() and not dense.isVisible()
+        assert window.canvas.height() > output_height
+        assert window.viewer_toolbar.geometry() == primary
+    evidence['Model output'].trigger()
+    assert window.active_content_mode() == CHANNEL_MODES[-1]
 
 
 @pytest.fixture
@@ -467,7 +446,7 @@ def test_context_controls_navigation_and_history_restore(window, contextual_prev
     assert not requests
 
 
-def test_context_prediction_reuses_inference_and_hides_for_montages(app, window, contextual_preview):
+def test_context_prediction_reuses_inference_and_hides_for_overview(app, window, contextual_preview):
     requests, store, context = contextual_preview
     before = store.children(context.id)
     isolated, contextual = window.geometry_presentation_actions.values()
@@ -490,10 +469,9 @@ def test_context_prediction_reuses_inference_and_hides_for_montages(app, window,
         else:
             assert expected in status and 'Value: 0.000000' in status
 
-    for mode in (OVERVIEW_MODE, PHASE_MODE, BOUNDARIES_MODE):
-        select_mode(window, mode)
-        assert not contextual.isVisible() and canvas.contextual_evidence is None
-        assert contextual.isChecked()
+    select_mode(window, OVERVIEW_MODE)
+    assert not contextual.isVisible() and canvas.contextual_evidence is None
+    assert contextual.isChecked()
     for channel in (4, 7, 2):
         select_mode(window, CHANNEL_MODES[channel])
         assert contextual.isVisible() and canvas.contextual_evidence.tile is prediction.request.tile
@@ -506,6 +484,34 @@ def test_context_prediction_reuses_inference_and_hides_for_montages(app, window,
     app.processEvents()
     deliver(app, window.operations)
     assert len(requests) == 2 and canvas.contextual_evidence.tile is requests[-1].tile
+
+
+def test_prediction_row_preserves_contextual_viewport(app, window, contextual_preview):
+    from recognition_lab.viewer.viewport import ViewportTransform
+
+    requests, _, _ = contextual_preview
+    window.resize(1600, 850)
+    window.show()
+    select_mode(window, CHANNEL_MODES[2])
+    window.geometry_presentation_actions['In context'].trigger()
+    app.processEvents()
+    deliver(app, window.operations)
+    canvas = window.canvas
+    canvas.set_transform(ViewportTransform(3, 11, 17))
+
+    def center():
+        return canvas.transform.to_image(canvas.width() / 2, canvas.height() / 2)
+
+    location = center()
+    prediction = window.session.selection.dense_prediction
+    for evidence in ('Model input', 'Model output'):
+        window.geometry_evidence_actions[evidence].trigger()
+        app.processEvents()
+        assert window.prediction_viewer_toolbar.isHidden() == (evidence == 'Model input')
+        assert canvas.transform.scale == 3 and center() == pytest.approx(location)
+        assert window.session.selection.dense_prediction is prediction
+    assert window.active_content_mode() == CHANNEL_MODES[2]
+    assert len(requests) == 1
 
 
 def test_prediction_opacity_is_shared_and_presentation_only(app, window, contextual_preview, monkeypatch):
@@ -525,7 +531,8 @@ def test_prediction_opacity_is_shared_and_presentation_only(app, window, context
     assert not action.isVisible() and not separator.isVisible()
     actions = bar.actions()
     assert actions.index(window.geometry_presentation_actions['In context']) < actions.index(separator)
-    assert actions.index(separator) < actions.index(action) < actions.index(window.actions['dense'])
+    assert actions.index(separator) < actions.index(action)
+    assert window.prediction_viewer_toolbar.actions()[-1] is window.actions['dense']
     assert slider.toolTip() == slider.statusTip() == action.toolTip()
 
     select_mode(window, CHANNEL_MODES[0])
@@ -657,12 +664,13 @@ def test_history_preserves_live_state_and_viewport_center(app, window, contextua
         state = window.session.selection
         return (state.selected, state.selected_cell, state.refresh_cells,
                 window.geometry_viewer_active(), window.actions['select_cells'].isChecked(),
-                window.active_content_mode(), window.output_groups.checkedAction().data(),
-                tuple(group.checkedAction().data() for group in window.output_channels.values()), window.layers())
+                window.active_content_mode(), window.prediction_views.checkedAction().data(),
+                window.prediction_viewer_toolbar.isHidden(), window.layers())
 
     original = live_state()
     location = center()
     window.history_viewer.select(context.id)
+    assert window.prediction_viewer_toolbar.isHidden()
     assert window.secondary_viewer_toolbar.isHidden()
     assert canvas.visualization is None and canvas.contextual_evidence is None
     assert not window.actions['select_cells'].isEnabled() and not window.result_tree.isEnabled()

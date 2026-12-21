@@ -166,10 +166,11 @@ def test_viewer_controls_share_descriptions_with_the_status_bar(window):
     primary_actions = [window.zoom_out, window.zoom_in, window.toolbar_pixel_grid, window.minimap_toggle]
     primary_actions.extend(actions[key] for key in ('fit', 'actual', 'focus', 'geometry_viewer', 'select_cells'))
     secondary_actions = [*window.geometry_evidence_actions.values(),
-                         *window.output_group_actions.values(), *window.output_channel_actions.values(),
-                         *window.geometry_presentation_actions.values(), actions['dense']]
+                         *window.geometry_presentation_actions.values()]
+    prediction_actions = [*window.prediction_view_actions.values(), actions['dense']]
     buttons = [primary.widgetForAction(action) for action in primary_actions]
     buttons.extend(secondary.widgetForAction(action) for action in secondary_actions)
+    buttons.extend(window.prediction_viewer_toolbar.widgetForAction(action) for action in prediction_actions)
     buttons.extend(secondary.widgetForAction(control) for control in window.cell_tool_controls[:2])
     for button in buttons:
         action = button.defaultAction()
@@ -196,8 +197,8 @@ def test_viewer_toolbar_styles_only_text_buttons_and_preserves_evidence_checks(w
     presentation = window.geometry_presentation_actions
     text_actions = {
         primary: [window.actions[key] for key in ('fit', 'actual', 'geometry_viewer', 'select_cells')],
-        secondary: [*evidence.values(), *window.output_group_actions.values(),
-                    *window.output_channel_actions.values(), *presentation.values(), window.actions['dense']],
+        secondary: [*evidence.values(), *presentation.values()],
+        window.prediction_viewer_toolbar: [*window.prediction_view_actions.values(), window.actions['dense']],
     }
     for bar, actions in text_actions.items():
         for action in actions:

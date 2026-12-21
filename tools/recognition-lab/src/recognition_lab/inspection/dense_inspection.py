@@ -11,14 +11,7 @@ CHANNEL_NAMES = ('Cos X', 'Sin X', 'Cos Y', 'Sin Y', 'Occupancy',
                  'Left boundary', 'Right boundary', 'Top boundary', 'Bottom boundary')
 OVERVIEW_MODE = 'Prediction overview'
 CHANNEL_MODES = tuple(f'Prediction: {name}' for name in CHANNEL_NAMES)
-PHASE_MODE = 'Phase montage'
-BOUNDARIES_MODE = 'Boundaries montage'
-MONTAGE_CHANNELS = {
-    OVERVIEW_MODE: range(9),
-    PHASE_MODE: range(4),
-    BOUNDARIES_MODE: range(5, 9),
-}
-PREDICTION_MODES = (*MONTAGE_CHANNELS, *CHANNEL_MODES)
+PREDICTION_MODES = (OVERVIEW_MODE, *CHANNEL_MODES)
 PHASE_LEGEND = 'Blue = −1, white = 0, red = +1'
 PROBABILITY_LEGEND = 'Black = 0, white = 1'
 
@@ -134,29 +127,19 @@ def channel_image(fields, channel, *, background=None, opacity=100):
     return Image.blend(background, prediction, opacity / 100)
 
 
-def montage_size(width, height, mode):
-    side = 3 if mode == OVERVIEW_MODE else 2
-    return side * (width + 4) + 4, side * (height + 24) + 4
-
-
 def overview_size(width, height):
-    return montage_size(width, height, OVERVIEW_MODE)
+    return 3 * (width + 4) + 4, 3 * (height + 24) + 4
 
 
-def prediction_overview(fields):
-    return prediction_montage(fields, OVERVIEW_MODE)
-
-
-def prediction_montage(fields, mode, *, background=None, opacity=100):
+def prediction_overview(fields, *, background=None, opacity=100):
     """Native-resolution panels with separate label pixels."""
-    side = 3 if mode == OVERVIEW_MODE else 2
     height, width = fields.shape[1:]
     gap, label_height = 4, 20
-    sheet = Image.new('RGB', montage_size(width, height, mode), (24, 28, 32))
+    sheet = Image.new('RGB', overview_size(width, height), (24, 28, 32))
     draw = ImageDraw.Draw(sheet)
-    for position, index in enumerate(MONTAGE_CHANNELS[mode]):
-        x = gap + position % side * (width + gap)
-        y = gap + position // side * (height + label_height + gap)
+    for index in range(len(CHANNEL_NAMES)):
+        x = gap + index % 3 * (width + gap)
+        y = gap + index // 3 * (height + label_height + gap)
         draw.text((x + 2, y + 3), CHANNEL_NAMES[index], fill='white')
         sheet.paste(channel_image(fields, index, background=background, opacity=opacity), (x, y + label_height))
     return sheet

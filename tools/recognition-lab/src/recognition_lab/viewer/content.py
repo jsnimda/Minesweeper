@@ -4,9 +4,8 @@ import numpy as np
 
 from ..capture.frame import valid_frame_mapping
 from ..inspection.cell_inspection import hit_recognition
-from ..inspection.dense_inspection import (CHANNEL_MODES, MONTAGE_CHANNELS, OVERVIEW_MODE, PHASE_LEGEND, PHASE_MODE,
-                                           PREDICTION_MODES,
-                                           PROBABILITY_LEGEND, channel_image, montage_size, prediction_montage)
+from ..inspection.dense_inspection import (CHANNEL_MODES, OVERVIEW_MODE, PHASE_LEGEND, PREDICTION_MODES,
+                                           PROBABILITY_LEGEND, channel_image, overview_size, prediction_overview)
 from ..inspection.observation_view import mask_image
 from ..recognition.session import RecognitionSession
 from .contextual_evidence import ContextualEvidence
@@ -82,16 +81,16 @@ class ViewerContent:
             return
         if mode in PREDICTION_MODES:
             dense = selection.dense_prediction if not prediction_status else None
-            kind = 'prediction_overview' if mode in MONTAGE_CHANNELS else 'prediction'
+            kind = 'prediction_overview' if mode == OVERVIEW_MODE else 'prediction'
             key = (kind, mode, dense, prediction_opacity if dense is not None else None)
             image = None
             dimensions = None
             if dense is not None:
                 h, w = dense.fields.shape[1:]
-                dimensions = montage_size(w, h, mode) if mode in MONTAGE_CHANNELS else (w, h)
+                dimensions = overview_size(w, h) if mode == OVERVIEW_MODE else (w, h)
                 if key != self._view_key:
                     blend = dict(background=dense.request.tile.image, opacity=prediction_opacity)
-                    image = (prediction_montage(dense.fields, mode, **blend) if mode in MONTAGE_CHANNELS
+                    image = (prediction_overview(dense.fields, **blend) if mode == OVERVIEW_MODE
                              else channel_image(dense.fields, CHANNEL_MODES.index(mode), **blend))
                     if self._view_key is not None and key[:-1] == self._view_key[:-1]:
                         self._view_key = key
@@ -163,10 +162,10 @@ class ViewerContent:
                 request = dense.request
                 leaf = 'Trial' if request.identity.kind == 'trial' else 'Observation'
                 legend = (PHASE_LEGEND + '; ' + PROBABILITY_LEGEND if mode == OVERVIEW_MODE else
-                          PHASE_LEGEND if mode == PHASE_MODE or mode in CHANNEL_MODES[:4] else PROBABILITY_LEGEND)
+                          PHASE_LEGEND if mode in CHANNEL_MODES[:4] else PROBABILITY_LEGEND)
                 self.content_label.setText(f'{mode} · {leaf} {request.identity.subindex} · Diagnostic re-inference · '
                                            f'{request.provenance.resolved_device} · {dense.duration_ms:.1f} ms · '
-                                           f'{"Montage pixels" if mode in MONTAGE_CHANNELS else coordinates}')
+                                           f'{"Montage pixels" if mode == OVERVIEW_MODE else coordinates}')
                 self.legend_label.setText(legend + ' · Unknown pixels shown unmasked')
                 self.legend_label.show()
         else:

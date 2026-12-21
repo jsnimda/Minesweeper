@@ -27,8 +27,8 @@ from ..inspection.history_timeline import HistoryTimeline
 from ..inspection.history_panel import HistoryPanel
 from ..inspection.history_viewer import HistoryViewer
 from ..inspection.cell_inspection import hit_recognition, selected_bounds
-from ..inspection.dense_inspection import (BOUNDARIES_MODE, CHANNEL_MODES, CHANNEL_NAMES, OVERVIEW_MODE,
-                                          PHASE_MODE, unavailable_reason)
+from ..inspection.dense_inspection import (CHANNEL_MODES, CHANNEL_NAMES, OVERVIEW_MODE,
+                                          unavailable_reason)
 from ..inspection.inspector_controller import InspectorController, selected_numeric_result
 from ..inspection.performance_inspection import recognition_performance, viewer_producer
 from ..inspection.result_tree_controller import ResultTreeController
@@ -205,6 +205,10 @@ class MainWindow(QMainWindow):
         self.secondary_viewer_toolbar.setMovable(False)
         self.secondary_viewer_toolbar.hide()
         self.viewer_layout.addWidget(self.secondary_viewer_toolbar)
+        self.prediction_viewer_toolbar = QToolBar('Model output')
+        self.prediction_viewer_toolbar.setMovable(False)
+        self.prediction_viewer_toolbar.hide()
+        self.viewer_layout.addWidget(self.prediction_viewer_toolbar)
         self.content_label = QLabel('Source image · Screenshot pixels')
         self.content_label.setWordWrap(True)
         self.content_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
@@ -941,13 +945,13 @@ class MainWindow(QMainWindow):
 
         self.geometry_evidence = QActionGroup(bar)
         self.geometry_evidence_actions = {}
-        for label, mode, description in (
-            ('Source', 'Source image', 'Show the source screenshot'),
-            ('Input', 'Model input', 'Show the selected observation’s model input'),
-            ('Mask', 'Known mask', 'Show which model input pixels contain source evidence'),
-            ('Output', 'Output', 'Show the selected observation’s geometry predictions'),
+        for mode, description in (
+            ('Source image', 'Show the source screenshot'),
+            ('Model input', 'Show the selected observation’s model input'),
+            ('Known mask', 'Show which model input pixels contain source evidence'),
+            ('Model output', 'Show the selected observation’s geometry predictions'),
         ):
-            action = QAction(label, self.geometry_evidence, checkable=True)
+            action = QAction(mode, self.geometry_evidence, checkable=True)
             set_control_description(action, description)
             action.setData(mode)
             self.geometry_evidence.addAction(action)
@@ -956,50 +960,6 @@ class MainWindow(QMainWindow):
             style_text_button(bar.widgetForAction(action))
         self.reset_geometry_content()
         self.geometry_evidence.triggered.connect(self.redraw)
-
-        self.output_group_separator = bar.addSeparator()
-        self.output_groups = QActionGroup(bar)
-        self.output_group_actions = {}
-        for label, mode, description in (
-            ('Overview', OVERVIEW_MODE, 'Show the prediction overview'),
-            ('Phase', PHASE_MODE, 'Show phase predictions'),
-            ('Occupancy', CHANNEL_MODES[4], 'Show the occupancy prediction'),
-            ('Boundaries', BOUNDARIES_MODE, 'Show boundary predictions'),
-        ):
-            action = QAction(label, self.output_groups, checkable=True)
-            action.setData(mode)
-            set_control_description(action, description)
-            self.output_group_actions[mode] = action
-            bar.addAction(action)
-            style_text_button(bar.widgetForAction(action))
-        self.output_group_actions[OVERVIEW_MODE].setChecked(True)
-        self.output_groups.triggered.connect(self.redraw)
-
-        self.output_channel_separator = bar.addSeparator()
-        self.output_channels = {}
-        self.output_channel_actions = {}
-        for mode, indices, name in (
-            (PHASE_MODE, range(4), 'phase'),
-            (BOUNDARIES_MODE, range(5, 9), 'boundary'),
-        ):
-            channels = self.output_channels[mode] = QActionGroup(bar)
-            entries = [('All', mode, f'Show all {name} channels in a montage')]
-            for index in indices:
-                label = CHANNEL_NAMES[index].removesuffix(' boundary')
-                entries.append((label, CHANNEL_MODES[index], f'Show the {label} {name} channel'))
-            for label, channel, description in entries:
-                action = QAction(label, channels, checkable=True)
-                action.setData(channel)
-                set_control_description(action, description)
-                self.output_channel_actions[channel] = action
-                bar.addAction(action)
-                style_text_button(bar.widgetForAction(action))
-            all_channels = self.output_channel_actions[mode]
-            all_channels.setChecked(True)
-            # Entering a different output group starts with its montage.
-            self.output_group_actions[mode].toggled.connect(
-                lambda checked, action=all_channels: action.setChecked(True) if checked else None)
-            channels.triggered.connect(self.redraw)
 
         self.geometry_presentation_separator = bar.addSeparator()
         self.geometry_presentation = QActionGroup(bar)
@@ -1024,10 +984,7 @@ class MainWindow(QMainWindow):
         self.prediction_opacity = PredictionOpacityAction(bar, opacity)
         self.prediction_opacity.valueChanged.connect(self._prediction_opacity_changed)
         bar.addAction(self.prediction_opacity)
-        self.dense_separator = bar.addSeparator()
-        dense = self.actions['dense']
-        bar.addAction(dense)
-        style_text_button(bar.widgetForAction(dense))
+        self.setup_prediction_viewer_toolbar()
 
         self._syncing_viewer_tool = False
         self._geometry_selection = (None, 0)
@@ -1038,6 +995,27 @@ class MainWindow(QMainWindow):
             action.toggled.connect(lambda checked, tool=key: self.viewer_tool_toggled(tool, checked))
             action.enabledChanged.connect(self.update_secondary_viewer_toolbar)
         self.update_secondary_viewer_toolbar()
+
+    def setup_prediction_viewer_toolbar(self):
+        bar = self.prediction_viewer_toolbar
+        bar.setIconSize(self.viewer_toolbar.iconSize())
+        self.prediction_views = QActionGroup(bar)
+        self.prediction_view_actions = {}
+        for index, (label, mode) in enumerate(zip(('Overview', *CHANNEL_NAMES), (OVERVIEW_MODE, *CHANNEL_MODES))):
+            if index in (1, 5, 6):
+                bar.addSeparator()
+            action = QAction(label, self.prediction_views, checkable=True)
+            action.setData(mode)
+            set_control_description(action, f'Show the {label.lower()} prediction view')
+            self.prediction_view_actions[mode] = action
+            bar.addAction(action)
+            style_text_button(bar.widgetForAction(action))
+        self.prediction_view_actions[OVERVIEW_MODE].setChecked(True)
+        self.prediction_views.triggered.connect(self.redraw)
+        bar.addSeparator()
+        dense = self.actions['dense']
+        bar.addAction(dense)
+        style_text_button(bar.widgetForAction(dense))
 
     def viewer_tool_toggled(self, tool, checked):
         if self._syncing_viewer_tool:
@@ -1098,7 +1076,7 @@ class MainWindow(QMainWindow):
         prepared = relevant and selection.snapshot.prepared(identity) is not None
         self.geometry_evidence_actions['Model input'].setEnabled(prepared)
         self.geometry_evidence_actions['Known mask'].setEnabled(prepared)
-        self.geometry_evidence_actions['Output'].setEnabled(
+        self.geometry_evidence_actions['Model output'].setEnabled(
             relevant and unavailable_reason(selection, self.pipeline) is None)
         if not self.geometry_evidence.checkedAction().isEnabled():
             self.reset_geometry_content()
@@ -1108,10 +1086,8 @@ class MainWindow(QMainWindow):
         if not self.geometry_viewer_active():
             return 'Source image'
         mode = self.geometry_evidence.checkedAction().data()
-        if mode == 'Output':
-            group = self.output_groups.checkedAction().data()
-            channels = self.output_channels.get(group)
-            return channels.checkedAction().data() if channels else group
+        if mode == 'Model output':
+            return self.prediction_views.checkedAction().data()
         return mode
 
     def update_secondary_viewer_toolbar(self):
@@ -1123,32 +1099,24 @@ class MainWindow(QMainWindow):
             action.setVisible(cells)
         for action in self.geometry_evidence_actions.values():
             action.setVisible(geometry)
-        output = geometry and self.geometry_evidence.checkedAction().data() == 'Output'
-        self.output_group_separator.setVisible(output)
-        for action in self.output_group_actions.values():
-            action.setVisible(output)
-        group = self.output_groups.checkedAction().data()
-        self.output_channel_separator.setVisible(output and group in self.output_channels)
-        for mode, channels in self.output_channels.items():
-            for action in channels.actions():
-                action.setVisible(output and mode == group)
+        output = geometry and self.geometry_evidence.checkedAction().data() == 'Model output'
         contextual = geometry and self.active_content_mode() in CONTEXTUAL_MODES
         self.geometry_presentation_separator.setVisible(contextual)
         for action in self.geometry_presentation_actions.values():
             action.setVisible(contextual)
         self.prediction_opacity_separator.setVisible(output)
         self.prediction_opacity.setVisible(output)
-        self.dense_separator.setVisible(output)
         self.actions['dense'].setVisible(output)
         if not output:
             self._dense_preview_timer.stop()
         self.secondary_viewer_toolbar.setVisible(cells or geometry)
+        self.prediction_viewer_toolbar.setVisible(output)
 
     def show_dense_prediction(self):
-        output = self.geometry_evidence_actions['Output']
+        output = self.geometry_evidence_actions['Model output']
         if self.geometry_viewer_active() and output.isEnabled():
             output.setChecked(True)
-            self.output_group_actions[OVERVIEW_MODE].setChecked(True)
+            self.prediction_view_actions[OVERVIEW_MODE].setChecked(True)
 
     def setup_shortcuts(self):
         for key, shortcut in [('open_image', QKeySequence.StandardKey.Open),
@@ -1394,7 +1362,7 @@ class MainWindow(QMainWindow):
 
     def _prediction_preview_active(self):
         return (not self._closing and self.geometry_viewer_active()
-                and self.geometry_evidence.checkedAction().data() == 'Output')
+                and self.geometry_evidence.checkedAction().data() == 'Model output')
 
     def _schedule_dense_preview(self):
         if (self._prediction_preview_active() and not self._dense_preview_timer.isActive()
