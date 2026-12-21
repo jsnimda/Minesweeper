@@ -79,6 +79,14 @@ _DEFAULT_ANNOTATION_OVERLAP_OPACITY = 60
 _DEFAULT_VECTOR_STYLE = RecognitionStyle()
 
 
+class _LayerLegend(QLabel):
+    def __init__(self, text=''):
+        super().__init__(text)
+        # Fill the form field and take the vertical space reserved for wrapped text.
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setWordWrap(True)
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -552,7 +560,7 @@ class MainWindow(QMainWindow):
         self.cell_opacity.setValue(cell_opacity)
         self.cell_opacity.setSuffix('%')
         cell_form.addRow('Opacity', self.cell_opacity)
-        self.cell_legend = QLabel('Cell visualization off'); self.cell_legend.setWordWrap(True)
+        self.cell_legend = _LayerLegend('Cell visualization off')
         cell_form.addRow('Legend', self.cell_legend)
         self.cell_overlay.currentTextChanged.connect(lambda value: self.app_settings.setValue('layers/cell_mode', value))
         self.cell_opacity.valueChanged.connect(lambda value: self.app_settings.setValue('layers/cell_opacity', value))
@@ -568,7 +576,7 @@ class MainWindow(QMainWindow):
         self.solver_probability_labels = QCheckBox('Show mine probability percentages')
         self.solver_probability_labels.toggled.connect(self.redraw)
         solver_form.addRow(self.solver_probability_labels)
-        self.solver_overlay_legend = QLabel(); self.solver_overlay_legend.setWordWrap(True)
+        self.solver_overlay_legend = _LayerLegend()
         solver_form.addRow('Legend', self.solver_overlay_legend)
 
         annotation_form = forms['Annotation appearance']

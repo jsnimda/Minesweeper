@@ -7,6 +7,7 @@ from PySide6.QtGui import QShortcutEvent
 from PySide6.QtWidgets import QCheckBox, QDialogButtonBox, QGroupBox, QScrollArea
 from recognition_lab.app.main_window import MainWindow
 from recognition_lab.capture.frame import Frame
+from recognition_lab.viewer.cell_visualization import CONFIDENCE_LEGEND, STATE_LEGEND
 from recognition_lab.wheel_safe import WheelSafeComboBox, WheelSafeDoubleSpinBox, WheelSafeSpinBox
 from tests.support.cells import board, grids_result, publish, recognition
 
@@ -110,6 +111,65 @@ def test_narrow_layers_dock_can_scroll_to_controls(app):
                 scroll.ensureWidgetVisible(widget)
                 app.processEvents()
                 assert not widget.visibleRegion().isEmpty()
+    finally:
+        window.close(); app.processEvents()
+
+
+@pytest.mark.parametrize(('attribute', 'long_text', 'alternate_text'), [
+    ('cell_legend', STATE_LEGEND, CONFIDENCE_LEGEND),
+    ('solver_overlay_legend',
+     'Local mine probability: green safe; yellow to orange to red indicates increasing risk. '
+     'Unknown cells are uncolored; yellow outline: lowest known risk. Conditional on recognition. '
+     'Recognition data carried forward from a previous frame.',
+     'Green: solver-proven safe cells; red: proven mines. Yellow outline: lowest known risk. '
+     'Conditional on recognition.'),
+])
+def test_layer_legend_reflows_on_text_and_dock_width_changes(app, attribute, long_text, alternate_text):
+    window = MainWindow()
+    try:
+        window.inspection_tabs.setCurrentWidget(window.layers_panel)
+        window.show()
+        legend = getattr(window, attribute)
+        short_text = legend.text()
+
+        def fitted_size():
+            # The form posts layout requests to the panel, then the scroll area.
+            for _ in range(3):
+                app.processEvents()
+            assert legend.height() >= legend.heightForWidth(legend.width()), legend.text()
+            assert legend.parentWidget().contentsRect().contains(legend.geometry())
+            return legend.width(), legend.height()
+
+        def resize(width):
+            window.resizeDocks([window.inspection_dock], [width], Qt.Orientation.Horizontal)
+
+        resize(650)
+        short_size = fitted_size()
+        legend.setText(long_text)
+        wide_size = fitted_size()
+        assert wide_size[1] > short_size[1]
+
+        resize(350)
+        narrow_size = fitted_size()
+        assert narrow_size[0] < wide_size[0]
+        assert narrow_size[1] > wide_size[1]
+
+        legend.setText(alternate_text)
+        fitted_size()
+        legend.setText(short_text)
+        assert fitted_size()[1] < narrow_size[1]
+        legend.setText(long_text)
+        assert fitted_size() == narrow_size
+
+        resize(220)
+        assert fitted_size()[0] < narrow_size[0]
+        legend.setText(short_text)
+        fitted_size()
+        legend.setText(long_text)
+        fitted_size()
+
+        resize(650)
+        assert fitted_size() == wide_size
     finally:
         window.close(); app.processEvents()
 
