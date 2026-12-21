@@ -259,6 +259,12 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
     pad = logical(3) if interactive else dim(3)
     height = font_size + 2 * pad
 
+    recognition_labels = not interactive or scope is None or scope.recognition_labels
+    boxes_visible = layers.get('detections', False)
+    # Desktop and callers without a label setting retain the coupled default.
+    labels_visible = layers.get('detection_labels', boxes_visible) if interactive else boxes_visible
+    labels_visible = labels_visible and recognition_labels
+
     def annotate(text, x, y, color, *, numeric_box=None, preferred_y_offset=0,
                  kind=None, index=None, subindex=None):
         if not interactive:
@@ -274,10 +280,9 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
         anchor_y = y
         if numeric_box is not None:
             reference_x = numeric_label_x(numeric_box, reference_width, image_size[0])
-            prefer_bottom = bool(layers.get('detection_labels', layers.get('detections', False)))
             preferred = numeric_label_position(numeric_box, width, height, image_size, (),
-                                               bottom=prefer_bottom)
-            anchor_y = numeric_box[3] if prefer_bottom else numeric_box[1]
+                                               bottom=labels_visible)
+            anchor_y = numeric_box[3] if labels_visible else numeric_box[1]
         else:
             drawing_y = y + preferred_y_offset
             top = drawing_y - height
@@ -316,12 +321,6 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
                     paint_label(display, x, top, width, height,
                                 color_with_opacity(color), color_with_opacity(0xffffffff))
 
-    recognition_labels = not interactive or scope is None or scope.recognition_labels
-
-    boxes_visible = layers.get('detections', False)
-    # Desktop and callers without a label setting retain the coupled default.
-    labels_visible = layers.get('detection_labels', boxes_visible) if interactive else boxes_visible
-    labels_visible = labels_visible and recognition_labels
     if boxes_visible or labels_visible:
         if boxes_visible and interactive:
             stroke.setStrokeWidth(logical(2))

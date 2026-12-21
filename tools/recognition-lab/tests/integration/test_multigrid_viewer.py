@@ -383,6 +383,74 @@ def test_cell_inspection_hides_recognition_labels(window):
     assert recognition_annotations() == labels
 
 
+def test_numeric_attachment_follows_contextual_detection_label_visibility(app, window, monkeypatch):
+    from dataclasses import replace
+
+    from recognition_lab.viewer import visualization_scope
+    from tests.integration.test_numeric_inspection import result_for
+
+    prediction = board()
+    result = grids_result(prediction)
+    window.recognition_controller.accept_result(result)
+    state = window.session.selection
+    publish(state, recognition(window.session.frame.image, result, result.grids[0], prediction))
+    crop = Image.new('RGB', (8, 4))
+    window.pipeline.numeric, window.pipeline.numeric_id = object(), 42
+    result.detection_provenance = DetectionProvenance('auto', 'cpu', None, window.pipeline.yolo_id, 640, .25)
+    state.numeric_results[1] = replace(result_for(crop, result, 1, '123', crop),
+                                       source_image=window.session.frame.image,
+                                       source_result=result, model_id=window.pipeline.numeric_id)
+
+    resolve = visualization_scope.resolve_visualization
+
+    def scope_with_eligible_timer(snapshot, identity, **kwargs):
+        scope = resolve(snapshot, identity, **kwargs)
+        # Cell selection normally scopes to its grid. Retain a current timer
+        # label to exercise attachment under contextual suppression.
+        if identity is not None and identity.kind == 'cell':
+            return replace(scope, detections=scope.detections | {1})
+        return scope
+
+    monkeypatch.setattr(visualization_scope, 'resolve_visualization', scope_with_eligible_timer)
+    window.refresh_derived_results()
+    window.content_mode.setCurrentText('Source image')
+    window.layer_widgets['numeric'].setChecked(True)
+    window.layer_widgets['detection_labels'].setChecked(True)
+    window.layer_widgets['boundaries'].setChecked(False)
+    window.show()
+    app.processEvents()
+    window.canvas.set_transform(ViewportTransform(20, 8, 8))
+
+    snapshot = state.snapshot
+    detection = snapshot.detection_id(1)
+    numeric = ResultId(detection.snapshot, 'numeric', 1)
+    cell = ResultId(detection.snapshot, 'cell', 0)
+
+    def annotation_hits(selection):
+        state.select(selection)
+        window.result_tree_controller.sync_selection()
+        window.redraw()
+        window.canvas.grab()
+        return {hit.identity: hit for hit in window.canvas._painted_annotations}
+
+    visible = annotation_hits(detection)
+    assert set(visible) == {detection, numeric}
+    _, top, _, bottom = visible[numeric].bounds
+    assert top <= result.detections[1].box[3] <= bottom
+
+    suppressed = annotation_hits(cell)
+    assert set(suppressed) == {numeric}
+    assert window.layer_widgets['detection_labels'].isChecked()
+    left, top, right, bottom = suppressed[numeric].bounds
+    assert top <= result.detections[1].box[1] <= bottom
+    transform = window.canvas.transform
+    point = transform.to_viewport((left + right) / 2, (top + bottom) / 2)
+    assert window.canvas.annotation_at(snapshot, point) == suppressed[numeric]
+    left, top, right, bottom = visible[numeric].bounds
+    old_point = transform.to_viewport((left + right) / 2, (top + bottom) / 2)
+    assert window.canvas.annotation_at(snapshot, old_point) is None
+
+
 def test_overlap_uses_last_drawn_geometry_regardless_of_publication_order(window):
     lower, upper = board(), board(offset=3)
     lower.confidence.fill(0.)
