@@ -53,7 +53,8 @@ from ..viewer.content import ViewerContent
 from ..viewer.desktop_overlay import Overlay, OverlayState
 from ..viewer.image_viewer import ImageViewer
 from ..viewer.rendering import (RecognitionStyle, current_numeric_labels, rendering_availability, draw,
-                                draw_boundary_selection, draw_inspection_detection_outlines, draw_selection)
+                                draw_boundary_selection, draw_inspection_detection_outlines,
+                                draw_recognized_board_geometry, draw_selection)
 from ..viewer.selection import hit_detection, image_point, selection_region
 from ..viewer.viewport import WHEEL_STEP_FACTOR
 from ..viewer.visualization_scope import VisualizationState
@@ -1223,7 +1224,9 @@ class MainWindow(QMainWindow):
         source_image = self.viewer_content.kind == 'source' and self.session.frame is not None
         numeric_labels = (current_numeric_labels(selection, self.session.frame.image, self.pipeline)
                           if source_image else ())
-        availability = rendering_availability(result, scope, numeric_labels, source_image=source_image)
+        board_result = cell_result if self.viewer_content.kind == 'board' else None
+        availability = rendering_availability(result, scope, numeric_labels, source_image=source_image,
+                                              board=board_result)
         availability['cell'] = cell_available
         solver_mode = self.content_mode.currentText()
         solver_result = visible_solver_result(self.solver_controller, True, solver_mode)
@@ -1296,6 +1299,8 @@ class MainWindow(QMainWindow):
                 draw_solver_overlay(canvas, self.solver_controller, solver_enabled, 'Recognized board',
                                     magnification=magnification, dpr=dpr, guess_outline=False)
                 draw_solver_guess(canvas, self.solver_controller, solver_enabled, 'Recognized board', magnification, dpr)
+                if board_result is not None and (layers['boundaries'] or layers['centers']):
+                    draw_recognized_board_geometry(canvas, board_result, layers, style, magnification, dpr)
                 draw_solver_overlay(canvas, self.solver_controller, solver_enabled, 'Recognized board',
                                     labels=self.solver_probability_labels.isChecked(), magnification=magnification,
                                     dpr=dpr, fills=False, guess_outline=False)
@@ -1313,8 +1318,6 @@ class MainWindow(QMainWindow):
             'detections': 'No detections for this image.',
             'detection_labels': 'No detections in the current scope.',
             'numeric': 'No numeric results in the current scope.',
-            'boundaries': 'No grid boundaries in the current scope.',
-            'centers': 'No cell geometry in the current scope.',
             'crops': 'No initial observation regions in the current scope.',
             'tiles': 'No observation layout in the current scope.',
             'initial_tiles': 'No initial tiles in the current scope.',
@@ -1325,6 +1328,11 @@ class MainWindow(QMainWindow):
         for key, reason in missing_result.items():
             tip = (reason if source_image else 'Requires a source image.') if not availability[key] else ''
             self.visualization_state.widgets[key].setToolTip(tip)
+        for key in ('boundaries', 'centers'):
+            self.visualization_state.widgets[key].setToolTip(
+                '' if availability[key] else
+                'No grid geometry for this content.' if solver_mode in ('Source image', 'Recognized board')
+                else 'Requires a source image or recognized board.')
         cell_tip = self.cell_visible.toolTip()
         self.cell_overlay.setToolTip(cell_tip)
         self.cell_opacity.setToolTip(cell_tip)

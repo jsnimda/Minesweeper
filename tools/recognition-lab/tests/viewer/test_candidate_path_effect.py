@@ -46,8 +46,6 @@ def test_candidate_dash_is_isolated_on_real_skia_canvas(accepted_values):
     ('screen', 1., 1.), ('image', 2., 1.5), ('screen', .75, 2.), ('image', .5, 2.),
 ])
 def test_cell_centers_use_fractional_midpoints(boundaries, centers, mode, magnification, dpr):
-    from recognition_lab.viewer.visualization_scope import VisualizationScope
-
     grid = geometry(True)
     candidate = grid.compact_result.candidate_geometry
     candidate.x_edges = [10.25, 17.5, 31.75]
@@ -65,9 +63,9 @@ def test_cell_centers_use_fractional_midpoints(boundaries, centers, mode, magnif
 
     surface = skia.Surface(180, 100)
     style = RecognitionStyle(mode, 3, .5)
-    draw(Canvas(), RecognitionResult(grids=[grid, geometry(True, offset=50)]),
+    draw(Canvas(), RecognitionResult(grids=[grid]),
          {'boundaries': boundaries, 'centers': centers},
-         style, magnification, dpr, scope=VisualizationScope(grids=frozenset({0})))
+         style, magnification, dpr)
     expected = []
     if boundaries:
         expected.extend([

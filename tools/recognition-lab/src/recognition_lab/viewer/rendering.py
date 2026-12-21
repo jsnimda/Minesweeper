@@ -9,6 +9,7 @@ import skia
 from .annotation_placement import Annotation, overlapping_annotations, place_annotations
 from .selection import AnnotationHit, bracket_dimensions, valid_bounds
 from ..recognition.state import ResultId
+from ..inspection.cell_inspection import CELL_SIZE
 from ..inspection.observation_view import canvas_bounds, INITIAL_COLOR, RETRY_COLOR
 
 DETECTION_COLORS = {'game_region': 0xffe75c32, 'game_content': 0xff21a878, 'grid': 0xff1683c7, 'mine counter': 0xffb84669, 'timer': 0xff8a5abd, 'reset button': 0xffad6200}
@@ -89,11 +90,14 @@ def renderable_observations(search, scope=None):
                  if scope is None or scope.observation is None or scope.observation == index)
 
 
-def rendering_availability(result, scope, numeric_labels, *, source_image):
-    """Match source viewer control availability to primitives accepted by draw()."""
+def rendering_availability(result, scope, numeric_labels, *, source_image, board=None):
+    """Match viewer control availability to renderable primitives."""
     if not source_image:
-        return {key: False for key in ('detections', 'detection_labels', 'numeric', 'boundaries',
-                                       'centers', 'crops', 'tiles', 'initial_tiles', 'retry_tiles')}
+        has_geometry = board is not None
+        return dict.fromkeys(('detections', 'detection_labels', 'numeric', 'crops', 'tiles',
+                              'initial_tiles', 'retry_tiles'), False) | {
+            'boundaries': has_geometry, 'centers': has_geometry,
+        }
     detection_indices = scoped_detection_indices(result, scope)
     grids = tuple(grid for index, grid in enumerate(result.grids if result is not None else ())
                   if scope is None or scope.grids is None or index in scope.grids)
@@ -106,7 +110,7 @@ def rendering_availability(result, scope, numeric_labels, *, source_image):
                 if search is not None for index, _ in items)
     has_plan = bool(scope is not None and scope.plan_boxes)
     has_diagnostic_boxes = bool(scope is not None and scope.diagnostic_boxes)
-    has_geometry = any(grid.candidate_edges is not None for grid in grids)
+    has_geometry = result is not None and any(grid.candidate_edges is not None for grid in result.grids)
     return {
         'detections': bool(result is not None and result.detections),
         'detection_labels': bool(detection_indices),
@@ -182,6 +186,53 @@ def numeric_label_position(box, width, height, image_size, occupied, *, bottom=T
     return x, min(max(0., candidates[0]), max(0., image_height - height))
 
 
+def draw_grid_geometry(canvas, edges, accepted, color, layers, style, magnification, dpr):
+    interactive = dpr is not None
+    dim = lambda size: style.dimension(size, magnification)
+    color = style.color(color)
+    stroke = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style,
+                        StrokeWidth=dim(style.width), Color=color)
+    xs, ys = edges
+    if layers.get('boundaries'):
+        rejected = not accepted
+        boundary_stroke = stroke
+        if interactive and rejected:
+            unit = dim(1)
+            boundary_stroke = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style,
+                                         StrokeWidth=dim(style.width), Color=color)
+            boundary_stroke.setPathEffect(skia.DashPathEffect.Make([7*unit, 4*unit], 0))
+        if interactive:
+            boundary_stroke.setStrokeWidth(dim(1.5 * dpr) if style.mode == 'screen' else 1.5)
+            canvas.drawRect(skia.Rect.MakeLTRB(float(xs[0]), float(ys[0]), float(xs[-1]), float(ys[-1])), boundary_stroke)
+            boundary_stroke.setStrokeWidth(dim(style.width))
+        for segment in grid_segments(edges):
+            canvas.drawLine(*segment, stroke)
+
+    if interactive and layers.get('centers'):
+        unit = 1 / magnification
+        minimum_span = 13 * unit
+        radius = minimum_span / 2
+        marker = skia.Paint(AntiAlias=True, StrokeWidth=3 * unit, Color=color)
+        x_centers = tuple((left + right) / 2 for left, right in pairwise(map(float, xs))
+                          if right - left >= minimum_span)
+        for top, bottom in pairwise(map(float, ys)):
+            if bottom - top < minimum_span:
+                continue
+            y = (top + bottom) / 2
+            for x in x_centers:
+                canvas.drawLine(x - radius, y, x + radius, y, marker)
+                canvas.drawLine(x, y - radius, x, y + radius, marker)
+
+
+def draw_recognized_board_geometry(canvas, recognition, layers, style, magnification, dpr):
+    board = recognition.board
+    compact = recognition.grid.compact_result
+    edges = (range(0, (board.columns + 1) * CELL_SIZE, CELL_SIZE),
+             range(0, (board.rows + 1) * CELL_SIZE, CELL_SIZE))
+    draw_grid_geometry(canvas, edges, compact.accepted, COLORS.get(compact.status, 0xffffc34d),
+                       layers, style, magnification, dpr)
+
+
 def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=None,
          numeric_labels=(), image_size=None, scope=None, *, boundary_overlay=None,
          snapshot=None, annotation_hits=None, annotation_opacity=1.0, overlap_opacity=0.6):
@@ -203,7 +254,6 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
     measurement_font = font if measurement_scale == 1 else font.makeWithSize(font_size * measurement_scale)
     reference_font = font.makeWithSize(13) if interactive else None
     occupied = []
-    grid_geometry = []
     annotations = []
 
     pad = logical(3) if interactive else dim(3)
@@ -266,39 +316,6 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
                     paint_label(display, x, top, width, height,
                                 color_with_opacity(color), color_with_opacity(0xffffffff))
 
-    def draw_grid_geometry(edges, compact, color):
-        stroke.setColor(color_with_opacity(color))
-        xs, ys = edges
-        if layers.get('boundaries'):
-            rejected = not compact.accepted
-            boundary_stroke = stroke
-            if interactive and rejected:
-                unit = dim(1)
-                boundary_stroke = skia.Paint(AntiAlias=True, Style=skia.Paint.kStroke_Style,
-                                             StrokeWidth=dim(style.width), Color=color_with_opacity(color))
-                boundary_stroke.setPathEffect(skia.DashPathEffect.Make([7*unit, 4*unit], 0))
-            if interactive:
-                boundary_stroke.setStrokeWidth(logical(1.5))
-                canvas.drawRect(skia.Rect.MakeLTRB(float(xs[0]), float(ys[0]), float(xs[-1]), float(ys[-1])), boundary_stroke)
-                boundary_stroke.setStrokeWidth(dim(style.width))
-            for segment in grid_segments(edges):
-                canvas.drawLine(*segment, stroke)
-
-        if interactive and layers.get('centers'):
-            unit = 1 / magnification
-            minimum_span = 13 * unit
-            radius = minimum_span / 2
-            marker = skia.Paint(AntiAlias=True, StrokeWidth=3 * unit, Color=color_with_opacity(color))
-            x_centers = tuple((left + right) / 2 for left, right in pairwise(map(float, xs))
-                              if right - left >= minimum_span)
-            for top, bottom in pairwise(map(float, ys)):
-                if bottom - top < minimum_span:
-                    continue
-                y = (top + bottom) / 2
-                for x in x_centers:
-                    canvas.drawLine(x - radius, y, x + radius, y, marker)
-                    canvas.drawLine(x, y - radius, x, y + radius, marker)
-
     recognition_labels = not interactive or scope is None or scope.recognition_labels
 
     boxes_visible = layers.get('detections', False)
@@ -349,10 +366,8 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
         if edges is None:
             continue
         xs, ys = edges
-        if interactive:
-            grid_geometry.append((edges, compact, color))
-        else:
-            draw_grid_geometry(edges, compact, color)
+        if not interactive:
+            draw_grid_geometry(canvas, edges, compact.accepted, color, layers, style, magnification, dpr)
         if not recognition_labels or (scope is not None and not layers.get('boundaries')):
             continue
         board_label = (' accepted board' if compact.accepted else ' candidate extent') if interactive else ''
@@ -370,8 +385,12 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
 
     if interactive:
         draw_boundary_diagnostics(canvas, boundary_overlay, style, magnification, dpr)
-        for edges, compact, color in grid_geometry:
-            draw_grid_geometry(edges, compact, color)
+        if layers.get('boundaries') or layers.get('centers'):
+            for grid in result.grids:
+                if (edges := grid.candidate_edges) is not None:
+                    compact = grid.compact_result
+                    draw_grid_geometry(canvas, edges, compact.accepted, COLORS.get(compact.status, 0xffffc34d),
+                                       layers, style, magnification, dpr)
         # Place in source anchor order and paint in the existing layer order.
         items = [item for item, _ in annotations]
         origins = place_annotations(items)

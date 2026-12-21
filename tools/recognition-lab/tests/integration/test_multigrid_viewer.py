@@ -360,11 +360,17 @@ def test_cell_inspection_hides_recognition_labels(window):
 
     def recognition_annotations():
         window.canvas.grab()
-        return labels.intersection(hit.identity for hit in window.canvas._painted_annotations)
+        return {hit.identity for hit in window.canvas._painted_annotations
+                if hit.identity.kind in ('detection', 'geometry')}
 
     tree = window.result_tree
     tree.setCurrentItem(find_result_item(tree, geometry))
     assert recognition_annotations() == labels
+    timer = state.snapshot.detection_id(1)
+    tree.setCurrentItem(find_result_item(tree, timer))
+    assert window.visualization_state.effective('boundaries')
+    assert recognition_annotations() == {timer}
+
     tree.setCurrentItem(find_result_item(tree, cell))
     assert state.selected_cell is None
     assert recognition_annotations() == set()
@@ -974,7 +980,8 @@ def test_detection_boxes_and_active_selection_in_both_viewer_spaces(window):
     assert not canvas.lines
 
     window.layer_widgets['boundaries'].setChecked(True)
-    assert [segment for segment, color, _ in paint().lines if color == 0xff34d17b] == first_lines
+    both_grids = first_lines + [(x1 + 12, y1, x2 + 12, y2) for x1, y1, x2, y2 in first_lines]
+    assert [segment for segment, color, _ in paint().lines if color == 0xff34d17b] == both_grids
     window.layer_widgets['boundaries'].setChecked(False)
 
     hover = inspect(window, 16.5, 2)
@@ -1002,3 +1009,75 @@ def test_detection_boxes_and_active_selection_in_both_viewer_spaces(window):
     click(window, 32, 32)
     assert state.selected_cell == (1, 1)
     assert paint().rectangles.count((32, 32, 64, 64)) == 2
+
+
+@pytest.mark.parametrize('counter_name', ['timer', 'mine_counter'])
+def test_geometry_layers_are_independent_of_selection_and_each_other(window, counter_name):
+    from recognition_lab.viewer.rendering import COLORS
+
+    first, second = board(), board(offset=12)
+    result = grids_result(first, second)
+    result.detections[-1] = Detection(counter_name, .8, (0, 12, 8, 16))
+    window.recognition_controller.accept_result(result)
+    state = window.session.selection
+    publish(state, recognition(window.session.frame.image, result, result.grids[1], second))
+    boundaries = window.layer_widgets['boundaries']
+    centers = window.layer_widgets['centers']
+
+    class Canvas:
+        def __init__(self):
+            self.geometry = []
+
+        def drawLine(self, x1, y1, x2, y2, paint):
+            if paint.getColor() == COLORS['accepted']:
+                self.geometry.append(((x1, y1, x2, y2), paint.getStrokeWidth()))
+
+        def drawRect(self, rect, paint):
+            pass
+
+        def drawString(self, *args):
+            pass
+
+    def geometry():
+        canvas = Canvas()
+        window.canvas.visualization(canvas, 16, 1)
+        return canvas.geometry
+
+    def check_layers(expected_boundaries, expected_centers):
+        assert boundaries.isEnabled() and centers.isEnabled()
+        boundaries.setChecked(True)
+        centers.setChecked(False)
+        lines = geometry()
+        assert len(lines) == expected_boundaries
+        centers.setChecked(True)
+        boundaries.setChecked(False)
+        markers = geometry()
+        assert len(markers) == expected_centers
+        for (x1, y1, x2, y2), width in markers:
+            assert abs(x2 - x1) + abs(y2 - y1) == 13 / 16
+            assert width == 3 / 16
+        boundaries.setChecked(True)
+        assert len(geometry()) == expected_boundaries + expected_centers
+        boundaries.setChecked(False)
+        centers.setChecked(False)
+        assert geometry() == []
+        return lines
+
+    window.content_mode.setCurrentText('Source image')
+    counter = state.snapshot.detection_id(2)
+    window.result_tree.setCurrentItem(find_result_item(window.result_tree, counter))
+    assert window.visualization_state.scope.grids == frozenset()
+    lines = check_layers(14, 24)
+    assert ((2.25, 1.5, 2.25, 8.75), 1 / 16) in lines
+    assert ((14.25, 1.5, 14.25, 8.75), 1 / 16) in lines
+    boundaries.setChecked(True)
+    centers.setChecked(True)
+    window.canvas.grab()
+    assert [hit.identity for hit in window.canvas._painted_annotations] == [counter]
+
+    window.result_tree.setCurrentItem(find_result_item(window.result_tree, state.snapshot.geometry_id(1)))
+    window.content_mode.setCurrentText('Recognized board')
+    assert window.viewer_content.kind == 'board'
+    lines = check_layers(7, 12)
+    assert ((32, 0, 32, 64), 1 / 16) in lines
+    assert ((0, 32, 96, 32), 1 / 16) in lines
