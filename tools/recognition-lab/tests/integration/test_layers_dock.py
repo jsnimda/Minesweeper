@@ -22,17 +22,15 @@ def test_group_hierarchy_and_independent_controls(app):
         scroll, = window.layers_panel.findChildren(QScrollArea)
         panel = scroll.widget()
         groups = [panel.layout().itemAt(i).widget() for i in range(panel.layout().count() - 1)]
-        buttons = groups.pop(7)
+        buttons = groups.pop()
         assert buttons.button(QDialogButtonBox.StandardButton.RestoreDefaults) is window.restore_layers_button
-        assert groups[1] is window.show_overlays
-        assert type(groups[1]) is QCheckBox and not groups[1].isTristate()
-        assert groups[1].text() == 'Show overlays'
-        assert [group.title() for group in groups if group is not window.show_overlays] == titles
-        groups.remove(window.show_overlays)
+        assert type(window.show_overlays) is QCheckBox and not window.show_overlays.isTristate()
+        assert window.show_overlays.text() == 'Show overlays'
+        assert [group.title() for group in groups] == titles
         assert all(isinstance(group, QGroupBox) and not group.isCheckable() for group in groups)
         assert len(panel.findChildren(QScrollArea)) == 0
         for group, controls in {
-            'Image': [window.pixel_grid, window.inspection_outlines],
+            'Image': [window.show_overlays, window.pixel_grid, window.inspection_outlines],
             'Detection': [window.layer_widgets[key] for key in
                           ('detections', 'detection_labels', 'numeric')],
             'Geometry': [window.layer_widgets[key] for key in ('boundaries', 'diagonals')],
@@ -46,7 +44,7 @@ def test_group_hierarchy_and_independent_controls(app):
             assert all(window.layer_groups[group].isAncestorOf(widget) for widget in controls)
         image_form = window.layer_groups['Image'].layout()
         assert [image_form.itemAt(i).widget() for i in range(image_form.count())] == [
-            window.pixel_grid, window.inspection_outlines,
+            window.show_overlays, window.pixel_grid, window.inspection_outlines,
         ]
         assert window.show_overlays.isChecked() and window.inspection_outlines.isChecked()
         assert not window.pixel_grid.isChecked() and not window.solver_probability_labels.isChecked()
@@ -265,6 +263,50 @@ def test_show_overlays_hides_paint_and_preserves_hit_testing(app):
         window.close(); app.processEvents()
 
 
+def test_restore_defaults_enabled_only_for_changed_viewer_controls(app):
+    window = MainWindow()
+    try:
+        button = window.restore_layers_button
+        assert not button.isEnabled()
+
+        window.overlay_layer_widgets['numeric'].click()
+        window.opacity.setValue(.5)
+        assert not button.isEnabled()
+
+        for control in (window.show_overlays, window.pixel_grid, window.inspection_outlines,
+                        *window.layer_widgets.values(), window.cell_visible, window.solver_overlay,
+                        window.solver_probability_labels):
+            control.click()
+            assert button.isEnabled(), control.text()
+            control.click()
+            assert not button.isEnabled(), control.text()
+
+        for control in (window.cell_overlay, window.stroke_mode):
+            control.setCurrentIndex(1)
+            assert button.isEnabled()
+            control.setCurrentIndex(0)
+            assert not button.isEnabled()
+
+        for control in (window.cell_opacity, window.annotation_opacity, window.annotation_overlap_opacity,
+                        window.stroke_width, window.vector_opacity):
+            default = control.value()
+            control.setValue(default - control.singleStep())
+            assert button.isEnabled()
+            control.setValue(default)
+            assert not button.isEnabled()
+
+        action = window.actions['show_overlays']
+        action.trigger()
+        assert button.isEnabled()
+        window.toolbar_pixel_grid.trigger()
+        app.sendEvent(action, QShortcutEvent(action.shortcut(), 0))
+        assert window.show_overlays.isChecked() and button.isEnabled()
+        window.toolbar_pixel_grid.trigger()
+        assert not button.isEnabled()
+    finally:
+        window.close(); app.processEvents()
+
+
 def test_restore_layer_defaults_persists_and_preserves_live_context(app, monkeypatch):
     first = MainWindow()
     try:
@@ -284,6 +326,7 @@ def test_restore_layer_defaults_persists_and_preserves_live_context(app, monkeyp
 
     window = MainWindow()
     try:
+        assert window.restore_layers_button.isEnabled()
         assert not window.inspection_outlines.isChecked()
         assert window.pixel_grid.isChecked() and window.toolbar_pixel_grid.isChecked()
         assert window.canvas.pixel_grid_visible
@@ -317,6 +360,7 @@ def test_restore_layer_defaults_persists_and_preserves_live_context(app, monkeyp
 
         monkeypatch.setattr(window.viewer_content, 'update', record_update)
         window.restore_layers_button.click()
+        assert not window.restore_layers_button.isEnabled()
         assert not window.layer_widgets['diagonals'].isChecked()
         assert refreshes == [True]
         assert {key for key, check in window.visualization_state.widgets.items() if check.isChecked()} == {
@@ -341,6 +385,7 @@ def test_restore_layer_defaults_persists_and_preserves_live_context(app, monkeyp
 
     reopened = MainWindow()
     try:
+        assert not reopened.restore_layers_button.isEnabled()
         assert reopened.inspection_outlines.isChecked()
         assert not reopened.pixel_grid.isChecked() and not reopened.toolbar_pixel_grid.isChecked()
         assert reopened.cell_overlay.currentText() == 'Predicted states' and reopened.cell_opacity.value() == 65

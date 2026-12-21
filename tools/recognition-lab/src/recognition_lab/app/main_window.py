@@ -501,7 +501,7 @@ class MainWindow(QMainWindow):
             layout.addWidget(group)
         self.show_overlays = QCheckBox('Show overlays')
         self.show_overlays.setChecked(True)
-        layout.insertWidget(layout.indexOf(self.layer_groups['Detection']), self.show_overlays)
+        forms['Image'].addRow(self.show_overlays)
         action = self.actions['show_overlays']
         action.setChecked(True)
         action.toggled.connect(self.show_overlays.setChecked)
@@ -642,11 +642,39 @@ class MainWindow(QMainWindow):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.RestoreDefaults)
         self.restore_layers_button = buttons.button(QDialogButtonBox.StandardButton.RestoreDefaults)
         self.restore_layers_button.clicked.connect(self.restore_layer_defaults)
-        layout.insertWidget(layout.indexOf(self.layer_groups['Annotation appearance']), buttons)
+        layout.addWidget(buttons)
         layout.addStretch(1)
         scroll = self.scroll_panel(panel)
         widgets = {**self.layer_widgets, 'cell': self.cell_visible, 'solver': self.solver_overlay}
         self.visualization_state = VisualizationState(widgets)
+        self.layer_default_checks = {
+            **{check: key in _DEFAULT_VISIBLE_LAYERS for key, check in widgets.items()},
+            self.solver_probability_labels: False,
+        }
+        self.layer_default_settings = (
+            ('pixel_grid', self.pixel_grid, self.pixel_grid.toggled, self.pixel_grid.isChecked,
+             self.pixel_grid.setChecked, False),
+            ('inspection_outlines', self.inspection_outlines, self.inspection_outlines.toggled,
+             self.inspection_outlines.isChecked, self.inspection_outlines.setChecked, True),
+            ('cell_mode', self.cell_overlay, self.cell_overlay.currentTextChanged, self.cell_overlay.currentText,
+             self.cell_overlay.setCurrentText, _DEFAULT_CELL_MODE),
+            ('stroke_mode', self.stroke_mode, self.stroke_mode.currentIndexChanged, self.stroke_mode.currentData,
+             lambda mode: self.stroke_mode.setCurrentIndex(self.stroke_mode.findData(mode)), _DEFAULT_VECTOR_STYLE.mode),
+            *((key, control, control.valueChanged, control.value, control.setValue, default)
+              for key, control, default in (
+                  ('cell_opacity', self.cell_opacity, _DEFAULT_CELL_OPACITY),
+                  ('annotation_opacity', self.annotation_opacity, _DEFAULT_ANNOTATION_OPACITY),
+                  ('annotation_overlap_opacity', self.annotation_overlap_opacity, _DEFAULT_ANNOTATION_OVERLAP_OPACITY),
+                  ('stroke_width', self.stroke_width, _DEFAULT_VECTOR_STYLE.width),
+                  ('vector_opacity', self.vector_opacity, round(_DEFAULT_VECTOR_STYLE.opacity * 100)),
+              )),
+        )
+        self.show_overlays.toggled.connect(self.update_restore_layers_button)
+        for check in self.layer_default_checks:
+            check.toggled.connect(self.update_restore_layers_button)
+        for _, _, changed, _, _, _ in self.layer_default_settings:
+            changed.connect(self.update_restore_layers_button)
+        self.update_restore_layers_button()
         outer = QWidget()
         outer_layout = QVBoxLayout(outer)
         outer_layout.setContentsMargins(4, 4, 4, 4)
@@ -1156,25 +1184,19 @@ class MainWindow(QMainWindow):
         if not self.history_viewer.active:
             self.redraw()
 
+    def update_restore_layers_button(self):
+        self.restore_layers_button.setEnabled(
+            not self.show_overlays.isChecked()
+            or any(check.isChecked() != default for check, default in self.layer_default_checks.items())
+            or any(read() != default for _, _, _, read, _, default in self.layer_default_settings)
+        )
+
     def restore_layer_defaults(self):
         self.show_overlays.setChecked(True)
-        for key, checkbox in self.visualization_state.widgets.items():
+        for checkbox, default in self.layer_default_checks.items():
             with QSignalBlocker(checkbox):
-                checkbox.setChecked(key in _DEFAULT_VISIBLE_LAYERS)
-        with QSignalBlocker(self.stroke_mode):
-            self.stroke_mode.setCurrentIndex(self.stroke_mode.findData(_DEFAULT_VECTOR_STYLE.mode))
-        self.app_settings.setValue('layers/stroke_mode', _DEFAULT_VECTOR_STYLE.mode)
-        for key, control, setter, default in (
-            ('pixel_grid', self.pixel_grid, self.pixel_grid.setChecked, False),
-            ('inspection_outlines', self.inspection_outlines, self.inspection_outlines.setChecked, True),
-            ('cell_mode', self.cell_overlay, self.cell_overlay.setCurrentText, _DEFAULT_CELL_MODE),
-            ('cell_opacity', self.cell_opacity, self.cell_opacity.setValue, _DEFAULT_CELL_OPACITY),
-            ('annotation_opacity', self.annotation_opacity, self.annotation_opacity.setValue, _DEFAULT_ANNOTATION_OPACITY),
-            ('annotation_overlap_opacity', self.annotation_overlap_opacity, self.annotation_overlap_opacity.setValue,
-             _DEFAULT_ANNOTATION_OVERLAP_OPACITY),
-            ('stroke_width', self.stroke_width, self.stroke_width.setValue, _DEFAULT_VECTOR_STYLE.width),
-            ('vector_opacity', self.vector_opacity, self.vector_opacity.setValue, round(_DEFAULT_VECTOR_STYLE.opacity * 100)),
-        ):
+                checkbox.setChecked(default)
+        for key, control, _, _, setter, default in self.layer_default_settings:
             with QSignalBlocker(control):
                 setter(default)
             self.app_settings.setValue('layers/' + key, default)
@@ -1182,10 +1204,9 @@ class MainWindow(QMainWindow):
         self.stroke_width.setSuffix(' physical px')
         with QSignalBlocker(self.toolbar_pixel_grid):
             self.toolbar_pixel_grid.setChecked(self.pixel_grid.isChecked())
-        with QSignalBlocker(self.solver_probability_labels):
-            self.solver_probability_labels.setChecked(False)
         self.canvas.set_pixel_grid_visible(self.pixel_grid.isChecked())
         self.app_settings.sync()
+        self.update_restore_layers_button()
         self.redraw()
 
     def redraw(self, *args):
