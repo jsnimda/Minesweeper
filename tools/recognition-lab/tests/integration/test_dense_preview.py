@@ -593,7 +593,21 @@ def test_prediction_row_preserves_contextual_viewport(app, window, contextual_pr
     assert len(requests) == 1
 
 
-def test_evidence_opacity_is_shared_and_presentation_only(app, window, contextual_preview, monkeypatch):
+def test_legacy_opacity_setting_loads_as_contextual(window):
+    from recognition_lab.app.main_window import MainWindow
+
+    window.app_settings.setValue('viewer/prediction_opacity', 41)
+    window.app_settings.sync()
+    restored = MainWindow()
+    try:
+        assert restored.evidence_opacity.value == 41
+        assert restored._active_opacity(OVERVIEW_MODE) == 100
+        assert not restored.app_settings.contains('viewer/isolated_opacity')
+    finally:
+        restored.close()
+
+
+def test_evidence_opacity_is_independent_and_presentation_only(app, window, contextual_preview, monkeypatch):
     from recognition_lab.app.main_window import MainWindow
     from recognition_lab.viewer.viewport import ViewportTransform
 
@@ -604,9 +618,17 @@ def test_evidence_opacity_is_shared_and_presentation_only(app, window, contextua
     separator = window.evidence_opacity_separator
     control = bar.widgetForAction(action)
     slider = control.findChild(QSlider)
+    presets = control.findChild(QToolButton)
     key = 'viewer/prediction_opacity'
     assert (slider.minimum(), slider.maximum(), slider.value()) == (0, 100, 50)
-    assert not window.app_settings.contains(key)
+    isolated_key = 'viewer/isolated_opacity'
+    assert not any(window.app_settings.contains(k) for k in (key, isolated_key))
+    assert [item.text() for item in presets.menu().actions()] == ['0%', '25%', '50%', '75%', '100%']
+    width = presets.width()
+    control.resize(control.sizeHint().width() + 200, control.sizeHint().height())
+    control.layout().activate()
+    assert slider.x() - control.findChild(QLabel).geometry().right() <= control.layout().spacing() + 1
+    source = window.canvas.source_image
     assert action.isVisible() and separator.isVisible()
     assert action.isEnabled() and slider.isEnabled()
     actions = bar.actions()
@@ -615,6 +637,10 @@ def test_evidence_opacity_is_shared_and_presentation_only(app, window, contextua
     assert slider.toolTip() == slider.statusTip() == action.toolTip()
 
     window.geometry_presentation_actions['Isolated'].trigger()
+    assert slider.value() == 100 and presets.text() == '100%'
+    presets.menu().actions()[3].trigger()
+    assert slider.value() == 75 and window.app_settings.value(isolated_key, type=int) == 75
+    assert window.canvas.source_image is source
     select_mode(window, CHANNEL_MODES[0])
     assert action.isVisible() and separator.isVisible()
     assert action.isEnabled() and slider.isEnabled()
@@ -638,7 +664,7 @@ def test_evidence_opacity_is_shared_and_presentation_only(app, window, contextua
     window.geometry_presentation_actions['In context'].trigger()
     canvas.set_transform(transform)
     evidence = canvas.contextual_evidence
-    assert evidence.evidence_opacity == 0
+    assert evidence.evidence_opacity == 50
     settings_writes = []
     set_value = window.app_settings.setValue
     def record_write(key, value):
@@ -648,10 +674,15 @@ def test_evidence_opacity_is_shared_and_presentation_only(app, window, contextua
     menu = QMenu(window)
     menu.addAction(action)
     overflow_slider = menu.findChild(QSlider)
-    assert overflow_slider.value() == 0 and not settings_writes
+    overflow_presets = menu.findChild(QToolButton)
+    assert overflow_slider.value() == 50 and not settings_writes
+    overflow_presets.menu().actions()[1].trigger()
+    assert slider.value() == evidence.evidence_opacity == 25
+    assert presets.text() == overflow_presets.text() == '25%'
     overflow_slider.setValue(73)
-    assert slider.value() == 73 and '73%' in [label.text() for label in control.findChildren(QLabel)]
-    assert settings_writes == [(key, 73)]
+    assert slider.value() == 73 and presets.text() == overflow_presets.text() == '73%'
+    assert presets.width() == width
+    assert settings_writes == [(key, 25), (key, 73)]
     assert canvas.contextual_evidence is evidence and evidence.evidence_opacity == 73
     assert canvas.transform == transform and state.selected == selected
     assert state.dense_prediction is prediction and window.active_content_mode() == CHANNEL_MODES[0]
@@ -674,18 +705,19 @@ def test_evidence_opacity_is_shared_and_presentation_only(app, window, contextua
         select_mode(window, mode)
         assert slider.isEnabled() and overflow_slider.isEnabled()
         assert contextual.isChecked() and not isolated.isChecked()
-        assert slider.value() == overflow_slider.value() == 73
+        assert slider.value() == overflow_slider.value() == (0 if mode == OVERVIEW_MODE else 73)
         if mode == OVERVIEW_MODE:
             assert canvas.contextual_evidence is None
             assert window.viewer_content.kind == 'prediction_overview'
     assert canvas.contextual_evidence.evidence_opacity == 73
     app.processEvents()
     assert len(requests) == 1 and store.children(context.id) == records
-    assert settings_writes == [(key, 73)]
+    assert settings_writes == [(key, 25), (key, 73)]
     window.app_settings.sync()
     restored = MainWindow()
     try:
         assert restored.evidence_opacity.value == 73
+        assert restored._active_opacity(OVERVIEW_MODE) == 0
         assert not restored.evidence_opacity.isVisible()
     finally:
         restored.close()
@@ -728,7 +760,8 @@ def test_observation_evidence_opacity_updates_in_place(app, window, contextual_p
         assert contextual.isChecked() and window.layers() == layers
 
     isolated.trigger()
-    assert opacity.isEnabled() and slider.value() == 27
+    assert opacity.isEnabled() and slider.value() == 100
+    slider.setValue(0)
     assert canvas.source_image.tobytes() == expected_pixels
     contextual.trigger()
     assert canvas.contextual_evidence.evidence_opacity == 27
@@ -892,6 +925,9 @@ def test_dim_background_persists_and_updates_context_in_place(app, window, conte
     menu.actions()[0].trigger()
     slider = window.secondary_viewer_toolbar.widgetForAction(window.evidence_opacity).findChild(QSlider)
     slider.setValue(27)
+    contextual.trigger()
+    slider.setValue(34)
+    isolated.trigger()
     assert window.secondary_viewer_toolbar.widgetForAction(dim).isChecked()
     assert canvas.transform == transform and canvas.source_image is pixels
     select_mode(window, 'Known mask')
@@ -901,11 +937,11 @@ def test_dim_background_persists_and_updates_context_in_place(app, window, conte
     assert canvas.source_image is pixels
     contextual.trigger()
     evidence = canvas.contextual_evidence
-    assert evidence.evidence_opacity == 27 and not evidence.dim_background
+    assert evidence.evidence_opacity == 34 and not evidence.dim_background
     assert canvas.transform == transform
     dim.trigger()
     assert canvas.contextual_evidence is evidence and evidence.dim_background
-    assert evidence.evidence_opacity == 27 and canvas.transform == transform
+    assert evidence.evidence_opacity == 34 and canvas.transform == transform
     isolated.trigger()
     app.processEvents()
     assert not requests and store.children(context.id) == records

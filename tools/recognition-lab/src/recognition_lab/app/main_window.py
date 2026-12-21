@@ -78,8 +78,10 @@ _DEFAULT_CELL_MODE = 'Predicted states'
 _DEFAULT_CELL_OPACITY = 65
 _EVIDENCE_PRESENTATION_KEY = 'viewer/evidence_presentation'
 _DIM_BACKGROUND_KEY = 'viewer/dim_background'
-_EVIDENCE_OPACITY_KEY = 'viewer/prediction_opacity'
-_DEFAULT_EVIDENCE_OPACITY = 50
+_OPACITY_PREFERENCES = {
+    'In context': ('viewer/prediction_opacity', 50),
+    'Isolated': ('viewer/isolated_opacity', 100),
+}
 _DEFAULT_ANNOTATION_OPACITY = 100
 _DEFAULT_ANNOTATION_OVERLAP_OPACITY = 60
 _DEFAULT_VECTOR_STYLE = RecognitionStyle()
@@ -993,11 +995,14 @@ class MainWindow(QMainWindow):
         self.dim_background.triggered.connect(self._dim_background_changed)
         bar.addAction(self.dim_background)
         style_text_button(bar.widgetForAction(self.dim_background))
-        try:
-            opacity = self.app_settings.value(_EVIDENCE_OPACITY_KEY, _DEFAULT_EVIDENCE_OPACITY, type=int)
-        except (TypeError, ValueError):
-            opacity = _DEFAULT_EVIDENCE_OPACITY
-        self.evidence_opacity = EvidenceOpacityAction(bar, opacity)
+        self._opacity_preferences = {}
+        for presentation, (key, default) in _OPACITY_PREFERENCES.items():
+            try:
+                opacity = self.app_settings.value(key, default, type=int)
+            except (TypeError, ValueError):
+                opacity = default
+            self._opacity_preferences[presentation] = max(0, min(100, opacity))
+        self.evidence_opacity = EvidenceOpacityAction(bar, self._active_opacity('Source image'))
         self.evidence_opacity.valueChanged.connect(self._evidence_opacity_changed)
         bar.addAction(self.evidence_opacity)
         self.setup_prediction_viewer_toolbar()
@@ -1451,6 +1456,7 @@ class MainWindow(QMainWindow):
     def _geometry_presentation_selected(self, action):
         self.app_settings.setValue(_EVIDENCE_PRESENTATION_KEY, action.text())
         mode = self.active_content_mode()
+        self.evidence_opacity.set_value(self._active_opacity(mode))
         if mode in CONTEXTUAL_MODES:
             self.redraw(schedule_prediction=False)
 
@@ -1461,16 +1467,27 @@ class MainWindow(QMainWindow):
             self._update_viewer_content(mode, schedule_prediction=False)
 
     def _evidence_opacity_changed(self, value):
-        self.app_settings.setValue(_EVIDENCE_OPACITY_KEY, value)
         mode = self.active_content_mode()
+        presentation = self._opacity_presentation(mode)
+        self._opacity_preferences[presentation] = value
+        self.app_settings.setValue(_OPACITY_PREFERENCES[presentation][0], value)
         if self._prediction_preview_active() or self._geometry_in_context(mode):
             self._update_viewer_content(mode, schedule_prediction=False)
+
+    def _opacity_presentation(self, mode):
+        if mode == OVERVIEW_MODE or self.geometry_presentation_actions['Isolated'].isChecked():
+            return 'Isolated'
+        return 'In context'
+
+    def _active_opacity(self, mode):
+        return self._opacity_preferences[self._opacity_presentation(mode)]
 
     def _geometry_in_context(self, mode):
         return (self.geometry_viewer_active() and mode in CONTEXTUAL_MODES
                 and self.geometry_presentation_actions['In context'].isChecked())
 
     def _update_viewer_content(self, content_mode, *, schedule_prediction):
+        self.evidence_opacity.set_value(self._active_opacity(content_mode))
         in_context = self._geometry_in_context(content_mode)
         prediction_status = None
         if self._prediction_preview_active():
