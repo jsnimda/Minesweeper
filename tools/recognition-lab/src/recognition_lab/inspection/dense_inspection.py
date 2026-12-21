@@ -112,10 +112,12 @@ def predict_dense(pipeline, request):
     return DensePrediction(request, fields, (perf_counter() - started) * 1000)
 
 
-def channel_image(fields, channel):
+def channel_image(fields, channel, *, background=None, opacity=100):
     """Fixed scale across observations; preserve all values, including unknown pixels."""
     if not 0 <= channel < len(CHANNEL_NAMES):
         raise ValueError('Unknown prediction channel')
+    if background is not None and opacity == 0:
+        return background
     values = fields[channel]
     if channel < 4:
         values = np.clip(values, -1, 1)
@@ -126,7 +128,10 @@ def channel_image(fields, channel):
     else:
         values = np.clip(values, 0, 1)
         rgb = np.stack((values, values, values), axis=-1)
-    return Image.fromarray(np.rint(rgb * 255).astype(np.uint8))
+    prediction = Image.fromarray(np.rint(rgb * 255).astype(np.uint8))
+    if background is None or opacity == 100:
+        return prediction
+    return Image.blend(background, prediction, opacity / 100)
 
 
 def montage_size(width, height, mode):
@@ -142,7 +147,7 @@ def prediction_overview(fields):
     return prediction_montage(fields, OVERVIEW_MODE)
 
 
-def prediction_montage(fields, mode):
+def prediction_montage(fields, mode, *, background=None, opacity=100):
     """Native-resolution panels with separate label pixels."""
     side = 3 if mode == OVERVIEW_MODE else 2
     height, width = fields.shape[1:]
@@ -153,5 +158,5 @@ def prediction_montage(fields, mode):
         x = gap + position % side * (width + gap)
         y = gap + position // side * (height + label_height + gap)
         draw.text((x + 2, y + 3), CHANNEL_NAMES[index], fill='white')
-        sheet.paste(channel_image(fields, index), (x, y + label_height))
+        sheet.paste(channel_image(fields, index, background=background, opacity=opacity), (x, y + label_height))
     return sheet

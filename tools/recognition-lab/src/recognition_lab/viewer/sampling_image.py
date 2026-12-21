@@ -7,7 +7,7 @@ class SamplingImage:
         self.image = image
         self._mipmapped = None
 
-    def draw(self, canvas, mode):
+    def draw(self, canvas, mode, paint=None):
         if mode == 'nearest':
             image = self.image
             options = skia.SamplingOptions(skia.FilterMode.kNearest)
@@ -23,5 +23,5 @@ class SamplingImage:
             options = skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kLinear)
         else:
             raise ValueError('unknown downsampling filter')
-        canvas.drawImage(image, 0, 0, options)
+        canvas.drawImage(image, 0, 0, options, paint)
 

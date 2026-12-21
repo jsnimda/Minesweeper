@@ -83,12 +83,14 @@ def test_dense_view_modes_and_pixel_inspection():
     canvas.set_transform(transform)
     mode = CHANNEL_MODES[4]; update()
     assert canvas.transform == transform
-    assert canvas.image.getpixel((0, 0)) == (128, 128, 128)
+    source = state.dense_prediction.request.tile.image.getpixel((0, 0))
+    assert canvas.image.getpixel((0, 0)) == tuple((value + 128) // 2 for value in source)
     assert content.legend_label.text == probability_legend + unknown_pixels
     content.update_cursor_status(SimpleNamespace(pixel=(10, 10), rgba=(0, 0, 0, 255), x=10.5, y=10.5))
     assert 'Value: 0.500000' in content.cursor_status.text and 'Screenshot:' in content.cursor_status.text
     content.update(mode=mode, in_context=True)
     assert canvas.contextual_evidence.image.getpixel((0, 0)) == (128, 128, 128, 255)
+    assert canvas.contextual_evidence.prediction_opacity == 50
     assert content.legend_label.text == probability_legend + unknown_pixels
     assert len(pipeline.phase.inputs) == 1
     state.select(groups['observations'].children[1].id); update()
@@ -136,3 +138,33 @@ def test_group_montage_matches_single_channel_colors_and_order(mode, indices):
         x = 4 + position % 2 * 28
         y = 24 + position // 2 * 40
         assert montage.crop((x, y, x + 24, y + 16)).tobytes() == channel_image(fields, index).tobytes()
+
+
+@pytest.mark.parametrize('channel, value, raw, blended', [
+    (0, -1, (0, 0, 255), (60, 90, 115)),
+    (4, .5, (128, 128, 128), (92, 122, 83)),
+    (7, 1, (255, 255, 255), (123, 153, 115)),
+])
+def test_prediction_rgb_blending(channel, value, raw, blended):
+    fields = np.full((9, 1, 1), value, dtype=np.float32)
+    background = Image.new('RGB', (1, 1), (80, 120, 69))
+    for opacity, expected in ((0, (80, 120, 69)), (25, blended), (100, raw)):
+        image = channel_image(fields, channel, background=background, opacity=opacity)
+        assert image.getpixel((0, 0)) == expected
+
+
+@pytest.mark.parametrize('mode, indices, side', [
+    (OVERVIEW_MODE, range(9), 3), (PHASE_MODE, range(4), 2), (BOUNDARIES_MODE, range(5, 9), 2),
+])
+@pytest.mark.parametrize('opacity', [0, 50, 100])
+def test_montage_blends_only_native_panels(mode, indices, side, opacity):
+    fields = np.broadcast_to(np.linspace(-1, 1, 9)[:, None, None], (9, 16, 24))
+    background = Image.new('RGB', (24, 16), (17, 79, 201))
+    background.putpixel((23, 15), (255, 0, 0))
+    expected = prediction_montage(fields, mode)
+    for position, channel in enumerate(indices):
+        x = 4 + position % side * 28
+        y = 24 + position // side * 40
+        expected.paste(Image.blend(background, channel_image(fields, channel), opacity / 100), (x, y))
+    result = prediction_montage(fields, mode, background=background, opacity=opacity)
+    assert result.tobytes() == expected.tobytes()

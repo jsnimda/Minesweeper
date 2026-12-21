@@ -74,18 +74,23 @@ class ImageViewer(QWidget):
         """Replace the image, clear old visualization and enter fit mode."""
         if isinstance(image, np.ndarray):
             image = Image.fromarray(image)
-        self.source_image = None if image is None else image.convert('RGBA').copy()
-        self.image = None if image is None else skia.Image.fromarray(np.asarray(self.source_image).copy())
-        self.sampling_image = None if self.image is None else SamplingImage(self.image)
         self.image_size = None if image is None else image.size
         self.visualization = None
         self.contextual_evidence = None
         self._painted_annotations = ()
         self._annotation_view = None
         self._clear_interaction()
-        self.minimap.set_source(self.source_image)
+        self.update_image_pixels(image)
         self.mode = 'fit'
         self.fit()
+        self.update()
+
+    def update_image_pixels(self, image):
+        """Replace pixels in the current coordinate space without changing navigation."""
+        self.source_image = None if image is None else image.convert('RGBA').copy()
+        self.image = None if image is None else skia.Image.fromarray(np.asarray(self.source_image).copy())
+        self.sampling_image = None if self.image is None else SamplingImage(self.image)
+        self.minimap.set_source(self.source_image)
         self.update()
 
     def set_contextual_evidence(self, evidence):

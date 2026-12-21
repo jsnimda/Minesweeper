@@ -3,7 +3,7 @@ from threading import Event
 
 import numpy as np
 import pytest
-from PySide6.QtWidgets import QToolButton
+from PySide6.QtWidgets import QLabel, QMenu, QSlider, QToolButton
 
 from grid_geometry.recognition.boundary_evidence import BoundaryLatticeEvidence
 from grid_geometry.recognition.lattice_consensus import LatticeConsensus
@@ -506,6 +506,92 @@ def test_context_prediction_reuses_inference_and_hides_for_montages(app, window,
     app.processEvents()
     deliver(app, window.operations)
     assert len(requests) == 2 and canvas.contextual_evidence.tile is requests[-1].tile
+
+
+def test_prediction_opacity_is_shared_and_presentation_only(app, window, contextual_preview, monkeypatch):
+    from recognition_lab.app.main_window import MainWindow
+    from recognition_lab.viewer.viewport import ViewportTransform
+
+    requests, store, context = contextual_preview
+    records = store.children(context.id)
+    bar = window.secondary_viewer_toolbar
+    action = window.prediction_opacity
+    separator = window.prediction_opacity_separator
+    control = bar.widgetForAction(action)
+    slider = control.findChild(QSlider)
+    key = 'viewer/prediction_opacity'
+    assert (slider.minimum(), slider.maximum(), slider.value()) == (0, 100, 50)
+    assert not window.app_settings.contains(key)
+    assert not action.isVisible() and not separator.isVisible()
+    actions = bar.actions()
+    assert actions.index(window.geometry_presentation_actions['In context']) < actions.index(separator)
+    assert actions.index(separator) < actions.index(action) < actions.index(window.actions['dense'])
+    assert slider.toolTip() == slider.statusTip() == action.toolTip()
+
+    select_mode(window, CHANNEL_MODES[0])
+    assert action.isVisible() and separator.isVisible()
+    slider.setValue(60)
+    assert not requests and 'Loading prediction' in window.content_label.text()
+    app.processEvents()
+    deliver(app, window.operations)
+    canvas = window.canvas
+    state = window.session.selection
+    selected, prediction = state.selected, state.dense_prediction
+    tile = prediction.request.tile
+    transform = ViewportTransform(2.37, 11.14, -17.21)
+    canvas.set_transform(transform)
+    slider.setValue(0)
+    assert canvas.transform == transform and canvas.mode == 'manual'
+    assert canvas.image_size == tile.image.size
+    assert canvas.source_image.tobytes() == tile.image.convert('RGBA').tobytes()
+    assert state.selected == selected and state.dense_prediction is prediction
+    assert window.active_content_mode() == CHANNEL_MODES[0]
+
+    window.geometry_presentation_actions['In context'].trigger()
+    canvas.set_transform(transform)
+    evidence = canvas.contextual_evidence
+    assert evidence.prediction_opacity == 0
+    settings_writes = []
+    set_value = window.app_settings.setValue
+    def record_write(key, value):
+        settings_writes.append((key, value))
+        set_value(key, value)
+    monkeypatch.setattr(window.app_settings, 'setValue', record_write)
+    menu = QMenu(window)
+    menu.addAction(action)
+    overflow_slider = menu.findChild(QSlider)
+    assert overflow_slider.value() == 0 and not settings_writes
+    overflow_slider.setValue(73)
+    assert slider.value() == 73 and '73%' in [label.text() for label in control.findChildren(QLabel)]
+    assert settings_writes == [(key, 73)]
+    assert canvas.contextual_evidence is evidence and evidence.prediction_opacity == 73
+    assert canvas.transform == transform and state.selected == selected
+    assert state.dense_prediction is prediction and window.active_content_mode() == CHANNEL_MODES[0]
+    app.processEvents()
+    assert len(requests) == 1 and store.children(context.id) == records
+
+    window.history_viewer.select(context.id)
+    assert not action.isVisible() and not separator.isVisible()
+    assert canvas.contextual_evidence is None
+    window.history_viewer.return_to_live()
+    assert action.isVisible() and canvas.contextual_evidence is evidence
+    assert slider.value() == 73 and canvas.transform == transform
+    select_mode(window, OVERVIEW_MODE)
+    assert action.isVisible() and slider.value() == 73
+    select_mode(window, CHANNEL_MODES[7])
+    assert canvas.contextual_evidence.prediction_opacity == 73
+    select_observation(window, 1)
+    assert slider.value() == 73
+    select_mode(window, 'Model input')
+    assert not action.isVisible() and not separator.isVisible()
+    assert settings_writes == [(key, 73)]
+    window.app_settings.sync()
+    restored = MainWindow()
+    try:
+        assert restored.prediction_opacity.value == 73
+        assert not restored.prediction_opacity.isVisible()
+    finally:
+        restored.close()
 
 
 def test_direct_switch_to_cells_cancels_preview(app, window, preview, monkeypatch):
