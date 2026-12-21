@@ -43,7 +43,7 @@ def test_candidate_dash_is_isolated_on_real_skia_canvas(accepted_values):
     (False, False), (True, False), (False, True), (True, True),
 ])
 @pytest.mark.parametrize(('mode', 'magnification', 'dpr'), [
-    ('screen', 1., 1.), ('image', 2., 1.5), ('screen', .5, 2.), ('image', .25, 2.),
+    ('screen', 1., 1.), ('image', 2., 1.5), ('screen', .75, 2.), ('image', .5, 2.),
 ])
 def test_cell_centers_use_fractional_midpoints(boundaries, centers, mode, magnification, dpr):
     from recognition_lab.viewer.visualization_scope import VisualizationScope
@@ -76,14 +76,14 @@ def test_cell_centers_use_fractional_midpoints(boundaries, centers, mode, magnif
             (10.25, 26.5, 31.75, 26.5),
         ])
     boundary_count = len(expected)
-    if centers and magnification >= .5:
-        radius = 3.5 / magnification
+    if centers and magnification >= 1:
+        radius = 6.5 / magnification
         y = 17.3125
-        xs = (13.875, 24.625) if magnification >= 1 else (24.625,)
+        xs = (13.875, 24.625) if magnification == 2 else (24.625,)
         for x in xs:
             expected.extend([(x - radius, y, x + radius, y),
                              (x, y - radius, x, y + radius)])
     assert lines == expected
     assert paints[boundary_count:] == [
-        (1 / magnification, True, style.color(COLORS['accepted']))
+        (3 / magnification, True, style.color(COLORS['accepted']))
     ] * (len(expected) - boundary_count)

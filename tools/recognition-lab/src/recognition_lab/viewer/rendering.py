@@ -306,9 +306,9 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
 
         if interactive and layers.get('centers'):
             unit = 1 / magnification
-            radius = 3.5 * unit
-            minimum_span = 7 * unit
-            marker = skia.Paint(AntiAlias=True, StrokeWidth=unit, Color=color_with_opacity(color))
+            minimum_span = 13 * unit
+            radius = minimum_span / 2
+            marker = skia.Paint(AntiAlias=True, StrokeWidth=3 * unit, Color=color_with_opacity(color))
             x_centers = tuple((left + right) / 2 for left, right in pairwise(map(float, xs))
                               if right - left >= minimum_span)
             for top, bottom in pairwise(map(float, ys)):
