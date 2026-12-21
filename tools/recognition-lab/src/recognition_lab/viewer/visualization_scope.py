@@ -14,6 +14,7 @@ class VisualizationScope:
     plan_boxes: tuple[tuple[float, float, float, float], ...] | None = None
     allow_observations: bool = True
     recognition_labels: bool = True
+    automatic_diagnostic: str | None = None
 
 
 def resolve_visualization(snapshot, identity, *, association=None):
@@ -77,8 +78,14 @@ def resolve_visualization(snapshot, identity, *, association=None):
         if tile is not None:
             from ..inspection.observation_view import canvas_bounds
             boxes = (canvas_bounds(tile),)
+    automatic_diagnostic = {
+        'geometry': 'crops', 'preliminary': 'crops', 'trial': 'crops',
+        'plan': 'plan', 'observations': 'tiles', 'observation': 'tiles',
+    }.get(kind)
+    if kind == 'trial' and not boxes:
+        automatic_diagnostic = None
     return VisualizationScope(indices, grids, observation, boxes, plan, allow_observations,
-                              recognition_labels=kind != 'cell')
+                              recognition_labels=kind != 'cell', automatic_diagnostic=automatic_diagnostic)
 
 
 class VisualizationState:

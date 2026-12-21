@@ -348,3 +348,109 @@ def test_layer_availability_preserves_requests_and_restores_for_manual_scope(app
         assert numeric.isEnabled() and not window.layer_widgets['detections'].isChecked()
     finally:
         window.close(); app.processEvents()
+
+
+def test_automatic_geometry_diagnostics_follow_selection(app):
+    from dataclasses import replace
+
+    from recognition_lab.inspection.observation_view import canvas_bounds
+
+    result, trials, boundary = example()
+    grid = result.grids[0]
+    lattice = SimpleNamespace(ambiguous=False, origin_x=10, origin_y=20, pitch_x=32, pitch_y=32)
+    grid.compact_result = replace(grid.compact_result, lattice_evidence=SimpleNamespace(lattice=lattice, global_phase=None))
+    result.grids.append(GeometryResult(0, Crop((80, 20, 150, 100), False), None))
+    window = MainWindow()
+    try:
+        window.set_frame(Frame(np.zeros((200, 200, 3), dtype=np.uint8), None, 'test'))
+        window.recognition_controller.accept_result(result)
+        for widget in window.layer_widgets.values():
+            widget.setChecked(False)
+        snapshot = window.session.selection.snapshot
+        groups = nodes(snapshot)
+        all_tiles = [canvas_bounds(obs.prepared) for obs in boundary.observations]
+        plan_boxes = [canvas_bounds(tile) for tile in grid.compact_result.plan.prepared.tiles]
+        cases = [
+            (snapshot.geometry_id(0), [grid.crop.box], ('crops',)),
+            (groups['preliminary'].id, [grid.compact_result.search.domain], ('crops',)),
+            *((node.id, [canvas_bounds(trial.prepared)], ('crops',))
+              for node, trial in zip(groups['preliminary'].children, trials)),
+            (groups['plan'].id, plan_boxes, ('tiles', 'initial_tiles')),
+            (groups['observations'].id, all_tiles, ('tiles', 'initial_tiles', 'retry_tiles')),
+            *((node.id, [box], ('tiles', 'initial_tiles' if i == 0 else 'retry_tiles'))
+              for i, (node, box) in enumerate(zip(groups['observations'].children, all_tiles))),
+            (groups['lattice'].id, [], ()),
+            (groups['observations'].id, all_tiles, ('tiles', 'initial_tiles', 'retry_tiles')),
+            (groups['validation'].id, [], ()),
+            (snapshot.geometry_id(0), [grid.crop.box], ('crops',)),
+            (snapshot.detection_id(0), [], ()),
+            (None, [], ()),
+        ]
+
+        class DiagnosticCanvas(Canvas):
+            def saveLayerAlpha(self, *args): return 1
+            def restoreToCount(self, count): pass
+
+        def rendered():
+            canvas = DiagnosticCanvas()
+            hits = window.canvas.visualization(canvas, 1, 1)
+            rectangles = [box for box, (_, _, style) in zip(canvas.rectangles, canvas.paints)
+                          if style == skia.Paint.kStroke_Style]
+            return rectangles, canvas.labels, hits
+
+        def preferences():
+            settings = window.app_settings
+            return {key: settings.value(key) for key in settings.allKeys() if key.startswith('layers/')}
+
+        for identity, expected, layer_keys in cases:
+            saved = preferences()
+            window.result_tree.setCurrentItem(find_item(window.result_tree, identity) if identity else None)
+            automatic = rendered()
+            assert automatic[0] == expected, identity
+            assert not any(widget.isChecked() for widget in window.layer_widgets.values())
+            assert preferences() == saved
+            for key in layer_keys:
+                window.layer_widgets[key].setChecked(True)
+            assert rendered() == automatic
+            for key in layer_keys:
+                window.layer_widgets[key].setChecked(False)
+
+        # Manual crops still follow the selected grid or diagnostic box.
+        window.layer_widgets['crops'].setChecked(True)
+        window.result_tree.setCurrentItem(find_item(window.result_tree, groups['plan'].id))
+        assert rendered()[0] == [grid.crop.box, *plan_boxes]
+        window.result_tree.setCurrentItem(find_item(window.result_tree, snapshot.detection_id(0)))
+        assert rendered()[0] == [item.crop.box for item in result.grids]
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_show_overlays_hides_automatic_diagnostics(app):
+    from recognition_lab.viewer.viewport import ViewportTransform
+
+    result, _, _ = example()
+    window = MainWindow()
+    try:
+        window.set_frame(Frame(np.zeros((200, 200, 3), dtype=np.uint8), None, 'test'))
+        window.recognition_controller.accept_result(result)
+        for widget in window.layer_widgets.values():
+            widget.setChecked(False)
+        window.pixel_grid.setChecked(False)
+        window.show()
+        app.processEvents()
+        window.canvas.set_transform(ViewportTransform(1))
+        window.result_tree.setCurrentItem(None)
+        baseline = window.canvas.grab().toImage()
+        geometry = window.session.selection.snapshot.geometry_id(0)
+        window.result_tree.setCurrentItem(find_item(window.result_tree, geometry))
+        visible = window.canvas.grab().toImage()
+        assert visible != baseline
+        window.show_overlays.setChecked(False)
+        assert window.canvas.grab().toImage() == baseline
+        window.show_overlays.setChecked(True)
+        assert window.canvas.grab().toImage() == visible
+        assert not window.layer_widgets['crops'].isChecked()
+    finally:
+        window.close()
+        app.processEvents()

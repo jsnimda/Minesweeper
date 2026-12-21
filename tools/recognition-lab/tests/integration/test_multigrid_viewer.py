@@ -975,8 +975,11 @@ def test_detection_boxes_and_active_selection_in_both_viewer_spaces(window):
     window.stroke_mode.setCurrentIndex(window.stroke_mode.findData('image'))
     window.stroke_width.setValue(3)
     canvas = paint()
-    assert canvas.rectangles == [result.detections[i].box for i in (1, 2, 0)]
-    assert canvas.rectangle_paints == [*thin_paints[1:], (0xff1683c7, 2)]
+    from recognition_lab.viewer.rendering import COLORS
+
+    crop = result.grids[0].crop.box
+    assert canvas.rectangles == [*(result.detections[i].box for i in (1, 2, 0)), crop]
+    assert canvas.rectangle_paints == [*thin_paints[1:], (0xff1683c7, 2), (COLORS['accepted'], 3)]
     assert not canvas.lines
 
     window.layer_widgets['boundaries'].setChecked(True)
@@ -987,7 +990,7 @@ def test_detection_boxes_and_active_selection_in_both_viewer_spaces(window):
     hover = inspect(window, 16.5, 2)
     assert 'Recognition cell row 0, column 1 · Geometry 2' in hover
     boxes.setChecked(False)
-    assert not paint().rectangles and not paint().lines
+    assert paint().rectangles == [crop] and not paint().lines
     assert inspect(window, 16.5, 2) == hover
     click(window, 16.5, 2)
     assert state.geometry_id() == state.snapshot.geometry_id(1) and state.selected_cell == (0, 1)

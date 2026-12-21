@@ -338,6 +338,8 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
         if boxes_visible and interactive:
             stroke.setStrokeWidth(dim(style.width))
     draw_numeric_labels()
+    automatic = scope.automatic_diagnostic if interactive and scope is not None else None
+    show_crops = layers.get('crops') or automatic == 'crops'
     for grid_index, grid in enumerate(result.grids):
         if scope is not None and scope.grids is not None and grid_index not in scope.grids:
             continue
@@ -345,14 +347,14 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
         status = compact.status if compact is not None else 'rejected'
         color = COLORS.get(status, 0xffffc34d)
         stroke.setColor(color_with_opacity(color))
-        if layers.get('crops') and grid.crop is not None and not (scope is not None and scope.diagnostic_boxes):
+        if show_crops and grid.crop is not None and not (scope is not None and scope.diagnostic_boxes):
             canvas.drawRect(skia.Rect.MakeLTRB(*grid.crop.box), stroke)
-        if layers.get("tiles") and compact is not None and compact.boundary_search is not None:
+        if (layers.get('tiles') or automatic == 'tiles') and compact is not None and compact.boundary_search is not None:
             search = compact.boundary_search
             initial = set(search.initial_indices)
             for index, observation in renderable_observations(search, scope):
                 is_initial = index in initial
-                if not layers.get('initial_tiles' if is_initial else 'retry_tiles', True):
+                if automatic != 'tiles' and not layers.get('initial_tiles' if is_initial else 'retry_tiles', True):
                     continue
                 tile_color = INITIAL_COLOR if is_initial else RETRY_COLOR
                 stroke.setColor(color_with_opacity(tile_color))
@@ -376,10 +378,10 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
                  kind='geometry', index=grid_index)
     if scope is not None:
         stroke.setColor(color_with_opacity(0xff72aaff))
-        if layers.get('crops'):
+        if show_crops:
             for box in scope.diagnostic_boxes:
                 canvas.drawRect(skia.Rect.MakeLTRB(*box), stroke)
-        if layers.get('tiles') and layers.get('initial_tiles'):
+        if automatic == 'plan' or (layers.get('tiles') and layers.get('initial_tiles')):
             for box in scope.plan_boxes or ():
                 canvas.drawRect(skia.Rect.MakeLTRB(*box), stroke)
 
