@@ -1,7 +1,7 @@
 """Presentation shared by text buttons in the viewer toolbars."""
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QPalette
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QProxyStyle, QSlider, QStyle, QWidget, QWidgetAction
+from PySide6.QtWidgets import (QHBoxLayout, QLabel, QProxyStyle, QSlider, QStyle,
+                               QStyleOptionToolButton, QWidget, QWidgetAction)
 
 
 class PredictionOpacityAction(QWidgetAction):
@@ -50,35 +50,25 @@ def style_text_button(button):
 
 
 class MacViewerTextStyle(QProxyStyle):
-    """Keep macOS toolbar painting and use its normal pen for enabled labels."""
+    """Use the normal macOS label rendering in every enabled viewer state."""
 
     def __init__(self, base_style):
         super().__init__(base_style)
         self.setObjectName(base_style)
-        self._viewer_label = False
 
     def drawControl(self, element, option, painter, widget=None):
-        previous = self._viewer_label
         state = QStyle.StateFlag
-        self._viewer_label = (
-            element == QStyle.ControlElement.CE_ToolButtonLabel
-            and widget is not None
-            and widget.property('viewerTextButton')
-            and bool(option.state & state.State_Enabled)
-            and bool(option.state & (state.State_On | state.State_Sunken))
-        )
-        try:
-            super().drawControl(element, option, painter, widget)
-        finally:
-            self._viewer_label = previous
-
-    def drawItemText(self, painter, rect, flags, palette, enabled, text,
-                     textRole=QPalette.ColorRole.NoRole):
-        # QMacStyle substitutes QMenu's HighlightedText for down toolbar labels.
-        # NoRole keeps the painter pen, just as the native normal label does.
-        if self._viewer_label and textRole == QPalette.ColorRole.HighlightedText:
-            textRole = QPalette.ColorRole.NoRole
-        super().drawItemText(painter, rect, flags, palette, enabled, text, textRole)
+        down = state.State_On | state.State_Sunken
+        if (element == QStyle.ControlElement.CE_ToolButtonLabel
+                and widget is not None
+                and widget.property('viewerTextButton')
+                and option.state & state.State_Enabled
+                and option.state & down):
+            # QMacStyle draws the down-state shadow directly on the painter,
+            # before drawItemText. Use its normal label path only for this pass.
+            option = QStyleOptionToolButton(option)
+            option.state &= ~down
+        super().drawControl(element, option, painter, widget)
 
 
 def set_control_description(control, description):
