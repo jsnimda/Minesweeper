@@ -1,7 +1,11 @@
+from dataclasses import replace
 from threading import Event
 
 import numpy as np
 import pytest
+
+from grid_geometry.recognition.boundary_evidence import BoundaryLatticeEvidence
+from grid_geometry.recognition.lattice_consensus import LatticeConsensus
 
 from recognition_lab.inspection.dense_inspection import CHANNEL_MODES, OVERVIEW_MODE, DensePrediction
 from recognition_lab.recognition import controller
@@ -40,17 +44,17 @@ def test_preview_coalesces_channels_and_stays_out_of_history(app, window, previe
     app.processEvents()
     assert not requests and not window.operations.active
 
-    window.content_mode.setCurrentText(OVERVIEW_MODE)
-    window.content_mode.setCurrentText(CHANNEL_MODES[0])
+    window.geometry_content_mode.setCurrentText(OVERVIEW_MODE)
+    window.geometry_content_mode.setCurrentText(CHANNEL_MODES[0])
     assert 'Loading prediction' in window.content_label.text()
     app.processEvents()
     assert window.operations.operation.label == controller.DENSE_PREVIEW_OPERATION
-    window.content_mode.setCurrentText(CHANNEL_MODES[1])
+    window.geometry_content_mode.setCurrentText(CHANNEL_MODES[1])
     deliver(app, window.operations)
     result = window.session.selection.dense_prediction
     assert len(requests) == 1 and result.request is requests[0]
-    assert window.content_mode.currentText() == CHANNEL_MODES[1]
-    window.content_mode.setCurrentText(CHANNEL_MODES[4])
+    assert window.geometry_content_mode.currentText() == CHANNEL_MODES[1]
+    window.geometry_content_mode.setCurrentText(CHANNEL_MODES[4])
     app.processEvents()
     assert window.session.selection.dense_prediction is result and len(requests) == 1
     assert store.children(context.id) == before
@@ -60,7 +64,7 @@ def test_preview_coalesces_channels_and_stays_out_of_history(app, window, previe
     execution, = [entry for entry in store.children(context.id) if entry not in before]
     artifact, = store.output_artifacts(execution.id)
     assert artifact.artifact_type == 'dense_inspection'
-    assert len(requests) == 2 and window.content_mode.currentText() == OVERVIEW_MODE
+    assert len(requests) == 2 and window.geometry_content_mode.currentText() == OVERVIEW_MODE
 
 
 def test_preview_defers_and_rechecks_latest_selection_after_stale_completion(app, window, preview, monkeypatch):
@@ -81,7 +85,7 @@ def test_preview_defers_and_rechecks_latest_selection_after_stale_completion(app
     window.operations.start_worker(lambda: worker_gate.wait(5), lambda _: None, operation='busy fixture')
 
     try:
-        window.content_mode.setCurrentText(CHANNEL_MODES[2])
+        window.geometry_content_mode.setCurrentText(CHANNEL_MODES[2])
         select_observation(window, 0)
         first = select_observation(window, 1)
         app.processEvents()
@@ -108,17 +112,19 @@ def test_preview_defers_and_rechecks_latest_selection_after_stale_completion(app
     assert published_at_start == [None, None, None]
     assert len(requests) == 2 and requests[-1].identity == latest
     assert state.dense_prediction.request is requests[-1]
-    assert window.content_mode.currentText() == CHANNEL_MODES[2]
+    assert window.geometry_content_mode.currentText() == CHANNEL_MODES[2]
 
 
 def test_preview_unavailable_and_failed_requests_do_not_loop(app, window, preview, monkeypatch):
     requests, store, context = preview
     before = store.children(context.id)
     select_observation(window, 2)
-    window.content_mode.setCurrentText(OVERVIEW_MODE)
+    window.geometry_content_mode.setCurrentText(OVERVIEW_MODE)
     app.processEvents()
     assert not requests and not window.operations.active
-    assert 'did not undergo model inference' in window.content_label.text()
+    assert window.geometry_content_mode.currentText() == 'Source image'
+    assert window.geometry_content_mode.findText(OVERVIEW_MODE) == -1
+    assert 'did not undergo model inference' in window.actions['dense'].toolTip()
 
     def fail(pipeline, request):
         requests.append(request)
@@ -126,11 +132,12 @@ def test_preview_unavailable_and_failed_requests_do_not_loop(app, window, previe
 
     monkeypatch.setattr(controller, 'predict_dense', fail)
     select_observation(window, 0)
+    window.geometry_content_mode.setCurrentText(OVERVIEW_MODE)
     app.processEvents()
     deliver(app, window.operations)
     assert 'Prediction failed' in window.content_label.text()
     assert 'diagnostic failure' in window.content_label.text()
-    window.content_mode.setCurrentText(CHANNEL_MODES[2])
+    window.geometry_content_mode.setCurrentText(CHANNEL_MODES[2])
     app.processEvents()
     assert len(requests) == 1 and not window.operations.active
     assert store.children(context.id) == before
@@ -138,17 +145,128 @@ def test_preview_unavailable_and_failed_requests_do_not_loop(app, window, previe
 
 def test_pending_preview_rechecks_history_and_live_mode(app, window, preview):
     requests, _, context = preview
-    window.content_mode.setCurrentText(OVERVIEW_MODE)
-    window.content_mode.setCurrentText('Source image')
+    window.geometry_content_mode.setCurrentText(OVERVIEW_MODE)
+    window.geometry_content_mode.setCurrentText('Source image')
     app.processEvents()
     assert not requests and not window.operations.active
 
-    window.content_mode.setCurrentText(OVERVIEW_MODE)
+    window.geometry_content_mode.setCurrentText(OVERVIEW_MODE)
     window.history_viewer.select(context.id)
     assert window.history_viewer.active
+    assert not window.actions['geometry_viewer'].isEnabled()
+    assert window.secondary_viewer_toolbar.isHidden()
     app.processEvents()
     assert not requests and not window.operations.active
     window.history_viewer.return_to_live()
+    assert window.geometry_viewer_active()
+    assert window.geometry_content_mode.currentText() == OVERVIEW_MODE
     app.processEvents()
     deliver(app, window.operations)
     assert len(requests) == 1
+
+    window.actions['geometry_viewer'].trigger()
+    window.history_viewer.select(context.id)
+    window.history_viewer.return_to_live()
+    assert not window.geometry_viewer_active()
+    assert window.secondary_viewer_toolbar.isHidden()
+    assert window.viewer_content.kind == 'source'
+
+
+def test_geometry_follows_actual_tree_selection_and_respects_manual_deactivation(app, window, preview):
+    from tests.integration.test_multigrid_viewer import find_result_item
+
+    requests, _, _ = preview
+    state = window.session.selection
+    action = window.actions['geometry_viewer']
+    combo = window.geometry_content_mode
+
+    def select(identity):
+        window.result_tree.setCurrentItem(find_result_item(window.result_tree, identity))
+
+    result = state.snapshot.result
+    grid = result.grids[0]
+    lattice = LatticeConsensus(32., 32., 10., 20., (0, 1), (), False)
+    compact = replace(grid.compact_result, lattice_evidence=BoundaryLatticeEvidence((), lattice))
+    grid = replace(grid, compact_result=compact)
+    state.replace(replace(result, grids=[grid]))
+    state.select(nodes(state.snapshot)['preliminary'].children[0].id)
+    window.refresh_snapshot()
+
+    assert action.isChecked() and combo.currentText() == 'Source image'
+    action.trigger()
+    assert not action.isChecked() and window.secondary_viewer_toolbar.isHidden()
+    window.refresh_snapshot()
+    window.refresh_selection()
+    window.redraw()
+    assert not action.isChecked() and action.isEnabled()
+
+    select(state.snapshot.geometry_id(0))
+    assert action.isChecked() and combo.count() == 1
+    evidence = nodes(state.snapshot)
+    for kind in ('preliminary', 'plan', 'observations', 'lattice', 'validation'):
+        action.trigger()
+        select(evidence[kind].id)
+        assert action.isChecked() and combo.currentText() == 'Source image'
+
+    select(evidence['preliminary'].children[1].id)
+    assert combo.findText('Model input') >= 0
+    assert combo.findText('Known mask') >= 0
+    assert combo.findText(OVERVIEW_MODE) >= 0
+    combo.setCurrentText('Model input')
+    assert window.viewer_content.kind == 'observation'
+    select(evidence['observations'].children[2].id)
+    assert combo.currentText() == 'Model input'
+    assert combo.findText('Known mask') >= 0 and combo.findText(OVERVIEW_MODE) == -1
+    select(evidence['observations'].children[0].id)
+    combo.setCurrentText(CHANNEL_MODES[2])
+    select(evidence['observations'].children[2].id)
+    assert combo.currentText() == 'Source image'
+    select(state.snapshot.detection_id(0))
+    assert not action.isChecked() and not action.isEnabled()
+    assert window.viewer_content.kind == 'source'
+    app.processEvents()
+    assert not requests
+
+
+def test_geometry_and_cell_tools_are_optional_and_cell_tool_takes_priority(window):
+    from tests.integration.test_capture_continuation import initialized
+
+    initialized(window)
+    state = window.session.selection
+    geometry = window.actions['geometry_viewer']
+    cells = window.actions['select_cells']
+    retained = state.refresh_cells
+    assert geometry.isChecked()
+
+    cells.trigger()
+    assert cells.isChecked() and not geometry.isChecked()
+    # Detection and geometry both refer to the same grid.
+    for identity in (state.snapshot.detection_id(0), state.snapshot.geometry_id(0)):
+        state.select(identity)
+        window.refresh_selection()
+    assert cells.isChecked() and geometry.isEnabled() and not geometry.isChecked()
+    assert state.refresh_cells == retained
+
+    geometry.trigger()
+    assert geometry.isChecked() and not cells.isChecked()
+    assert window.geometry_content_mode.currentText() == 'Source image'
+    geometry.trigger()
+    window.refresh_selection()
+    assert not geometry.isChecked() and not cells.isChecked()
+    assert window.secondary_viewer_toolbar.isHidden() and state.refresh_cells == retained
+
+
+def test_geometry_retains_model_input_without_original_model(app, window, preview):
+    requests, _, _ = preview
+    combo = window.geometry_content_mode
+    combo.setCurrentText(CHANNEL_MODES[0])
+    window.pipeline.phase_id += 1
+    window.update_action_states()
+    assert combo.currentText() == 'Source image'
+    assert window.viewer_content.kind == 'source'
+    assert combo.findText(OVERVIEW_MODE) == -1
+    assert not window.actions['dense'].isEnabled()
+    combo.setCurrentText('Known mask')
+    assert window.viewer_content.kind == 'mask'
+    app.processEvents()
+    assert not requests

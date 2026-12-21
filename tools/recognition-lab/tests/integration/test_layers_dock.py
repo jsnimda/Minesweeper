@@ -413,9 +413,9 @@ def test_restore_layer_defaults_persists_and_preserves_live_context(app, monkeyp
         refreshes = []
         update = window.viewer_content.update
 
-        def record_update():
+        def record_update(**kwargs):
             refreshes.append(True)
-            update()
+            update(**kwargs)
 
         monkeypatch.setattr(window.viewer_content, 'update', record_update)
         window.restore_layers_button.click()

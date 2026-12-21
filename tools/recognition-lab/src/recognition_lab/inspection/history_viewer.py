@@ -31,10 +31,10 @@ class HistoryViewer:
             self.saved = (w.canvas.source_image, w.canvas.transform, w.canvas.mode,
                           w.workspace.currentWidget(), w.canvas.visualization, w.inspector_pages.currentWidget(),
                           w.inspection_tabs.currentWidget())
-            w.content_mode_action.setVisible(False)
             self.mode_action.setVisible(True)
             w.workspace.setCurrentWidget(w.viewer_container)
         self.record = record
+        w.update_secondary_viewer_toolbar()
         self._images = [ref for ref in artifacts(w.history_recorder.repository.store, record)
                         if ref.artifact_type in ('image', 'gameplay_recapture')]
         with QSignalBlocker(self.mode):
@@ -93,12 +93,12 @@ class HistoryViewer:
         self.record = self.capture = self.saved = None
         self._images = []
         self.mode_action.setVisible(False)
-        w.content_mode_action.setVisible(True)
         w.canvas.set_image(image)
         w.canvas.set_visualization(visualization)
         w.workspace.setCurrentWidget(workspace); w.refresh_inspector_tabs(restore=inspector)
         w.inspection_tabs.setCurrentWidget(inspection_panel)
-        w.redraw(); w.viewer_content.clear_cursor_status(); w.update_action_states()
+        w.update_action_states()
+        w.redraw(); w.viewer_content.clear_cursor_status()
         if mode == 'manual':
             # Restore the transform after the live controls resize the canvas.
             w.viewer_layout.activate()

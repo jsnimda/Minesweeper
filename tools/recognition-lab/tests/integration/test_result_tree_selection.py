@@ -129,12 +129,11 @@ def test_window_synchronizes_hits_navigation_and_replacement(monkeypatch):
         window.layer_widgets['detections'].setChecked(False)
         window.viewer_clicked(point)
         assert state.selected == identity
-        window.content_mode.setCurrentText('Known mask')
+        window.content_mode.setCurrentText('Recognized board')
         regions = []
         monkeypatch.setattr(window.canvas, 'fit_region', regions.append)
         window.result_tree.itemDoubleClicked.emit(timer, 0)
         assert regions == [(2, 3, 9, 8)] and window.content_mode.currentText() == 'Source image'
-        window.content_mode.setCurrentText('Observation input')
         window.set_frame(frame)
         window.navigate_result(identity)
         assert regions == [(2, 3, 9, 8)] and window.content_mode.currentText() == 'Source image'

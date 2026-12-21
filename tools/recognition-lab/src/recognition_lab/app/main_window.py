@@ -27,7 +27,7 @@ from ..inspection.history_timeline import HistoryTimeline
 from ..inspection.history_panel import HistoryPanel
 from ..inspection.history_viewer import HistoryViewer
 from ..inspection.cell_inspection import cell_targets, hit_recognition, selected_bounds
-from ..inspection.dense_inspection import OVERVIEW_MODE, PREDICTION_MODES
+from ..inspection.dense_inspection import OVERVIEW_MODE, PREDICTION_MODES, unavailable_reason
 from ..inspection.inspector_controller import InspectorController, selected_numeric_result
 from ..inspection.performance_inspection import recognition_performance, viewer_producer
 from ..inspection.result_tree_controller import ResultTreeController
@@ -150,7 +150,7 @@ class MainWindow(QMainWindow):
             capture_in_progress=lambda: self.capture_in_progress, log_event=self.log_event,
             warn=lambda title, message: QMessageBox.warning(self, title, message),
             derived_changed=self.refresh_derived_results,
-            show_prediction=lambda: self.content_mode.setCurrentText(OVERVIEW_MODE),
+            show_prediction=self.show_dense_prediction,
             before_replace=lambda: self.canvas.cancel_pointer(),
             snapshot_changed=self.refresh_snapshot, status_changed=self.show_diagnostics,
             clear_result_selection=self.clear_run_all_result_selection,
@@ -229,6 +229,7 @@ class MainWindow(QMainWindow):
             ('all', 'Run all', lambda: self.recognition_controller.run('all')),
             ('cells', 'Recognize cells', self.recognition_controller.run_cells),
             ('incremental_cells', 'Update selected cells', self.recognition_controller.run_incremental_cells),
+            ('geometry_viewer', 'Geometry', None),
             ('select_cells', 'Select cells', None),
             ('clear_refresh_cells', 'Clear cell selection', self.clear_refresh_selection),
             ('numeric', 'Recognize numeric display', self.recognition_controller.run_numeric),
@@ -271,6 +272,7 @@ class MainWindow(QMainWindow):
             self.actions[key] = action
         self.actions['focus'].setCheckable(True)
         self.actions['show_overlays'].setCheckable(True)
+        self.actions['geometry_viewer'].setCheckable(True)
         self.actions['select_cells'].setCheckable(True)
 
     def _build_welcome_page(self):
@@ -831,6 +833,7 @@ class MainWindow(QMainWindow):
         self.configuration_controller.connect_signals()
         self.model_controls.film_surface_context.toggled.connect(self.film_surface_context_changed)
         self.content_mode.currentIndexChanged.connect(self.redraw)
+        self.geometry_content_mode.currentIndexChanged.connect(self.redraw)
 
     def film_surface_context_changed(self, enabled):
         self.pipeline.film_surface_context_enabled = enabled
@@ -888,11 +891,10 @@ class MainWindow(QMainWindow):
         self.zoom_in = QAction('Zoom in', self); self.zoom_in.setToolTip('Zoom in at viewport center')
         self.zoom_in.triggered.connect(lambda: self.canvas.zoom_by(WHEEL_STEP_FACTOR))
         bar.addAction(self.zoom_in)
-        bar.addAction(self.actions['fit'])
-        actual = self.actions['actual']
-        actual.setIconText('1:1')
-        bar.addAction(actual)
-        bar.widgetForAction(actual).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        for key in ('fit', 'actual'):
+            action = self.actions[key]
+            bar.addAction(action)
+            bar.widgetForAction(action).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         bar.addSeparator()
         self.toolbar_pixel_grid = QAction('Show source pixel grid', self)
         self.toolbar_pixel_grid.setCheckable(True)
@@ -901,22 +903,18 @@ class MainWindow(QMainWindow):
         self.minimap_toggle.setCheckable(True); self.minimap_toggle.setChecked(True)
         self.minimap_toggle.setToolTip('Show minimap when the image is not fully visible')
         self.minimap_toggle.toggled.connect(self.canvas.set_minimap_enabled)
-        overlays = self.actions['show_overlays']
-        bar.addAction(overlays)
-        bar.widgetForAction(overlays).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         bar.addAction(self.toolbar_pixel_grid)
         bar.addAction(self.minimap_toggle)
         bar.addAction(self.actions['focus'])
         bar.addSeparator()
-        self.content_mode = WheelSafeComboBox(); self.content_mode.addItems(['Source image', 'Recognized board', 'Observation input', 'Known mask', *PREDICTION_MODES])
-        self.content_mode.setToolTip('Select a trial or observation to inspect its input or mask. Choose a prediction view to preview dense channels.')
+        self.content_mode = WheelSafeComboBox()
+        self.content_mode.addItems(['Source image', 'Recognized board'])
         self.content_mode_action = bar.addWidget(self.content_mode)
-        bar.addAction(self.actions['dense'])
-        bar.widgetForAction(self.actions['dense']).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         bar.addSeparator()
-        select_cells = self.actions['select_cells']
-        bar.addAction(select_cells)
-        bar.widgetForAction(select_cells).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        for key in ('geometry_viewer', 'select_cells'):
+            action = self.actions[key]
+            bar.addAction(action)
+            bar.widgetForAction(action).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
 
         self.setup_secondary_viewer_toolbar()
 
@@ -925,20 +923,111 @@ class MainWindow(QMainWindow):
         bar.setIconSize(self.viewer_toolbar.iconSize())
         self.actions['incremental_cells'].setIconText('Update selected cells')
         self.actions['clear_refresh_cells'].setIconText('Clear cells')
+        # These commands also belong to menus, so hide only their toolbar widgets.
+        self.cell_tool_controls = []
         for key in ('incremental_cells', 'clear_refresh_cells'):
-            bar.addAction(self.actions[key])
-            bar.widgetForAction(self.actions[key]).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+            button = QToolButton(bar)
+            button.setDefaultAction(self.actions[key])
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+            button.setAutoRaise(True)
+            self.cell_tool_controls.append(bar.addWidget(button))
         self.refresh_selection_label = QLabel('0 selected')
-        bar.addWidget(self.refresh_selection_label)
+        self.cell_tool_controls.append(bar.addWidget(self.refresh_selection_label))
 
-        select_cells = self.actions['select_cells']
-        select_cells.toggled.connect(self.update_secondary_viewer_toolbar)
-        select_cells.enabledChanged.connect(self.update_secondary_viewer_toolbar)
+        self.geometry_content_mode = WheelSafeComboBox()
+        self.geometry_content_mode.addItem('Source image')
+        self.geometry_content_action = bar.addWidget(self.geometry_content_mode)
+        dense = self.actions['dense']
+        bar.addAction(dense)
+        bar.widgetForAction(dense).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+
+        self._geometry_selection = (None, 0)
+        self._geometry_detection = None
+        for key in ('geometry_viewer', 'select_cells'):
+            action = self.actions[key]
+            action.setChecked(False)
+            action.toggled.connect(lambda checked, tool=key: self.viewer_tool_toggled(tool, checked))
+            action.enabledChanged.connect(self.update_secondary_viewer_toolbar)
         self.update_secondary_viewer_toolbar()
 
+    def viewer_tool_toggled(self, tool, checked):
+        if checked:
+            other = self.actions['select_cells' if tool == 'geometry_viewer' else 'geometry_viewer']
+            with QSignalBlocker(other):
+                other.setChecked(False)
+        if tool == 'geometry_viewer':
+            self.reset_geometry_content()
+        self.update_secondary_viewer_toolbar()
+        self.redraw()
+        self.update_action_states()
+
+    def reset_geometry_content(self):
+        with QSignalBlocker(self.geometry_content_mode):
+            self.geometry_content_mode.setCurrentText('Source image')
+
+    def geometry_viewer_active(self):
+        action = self.actions['geometry_viewer']
+        return self._live_inspection_enabled() and action.isChecked() and action.isEnabled()
+
+    def update_geometry_viewer(self):
+        if not self._live_inspection_enabled():
+            return
+        selection = self.session.selection
+        identity = selection.selected
+        selection_key = (identity, selection.selection_revision)
+        previous = self._geometry_selection[0]
+        detection = selection.detection()
+        # A stationary recapture remaps the selected grid into a new snapshot.
+        carried_selection = (identity is not None and previous is not None
+                             and identity.kind == previous.kind == 'geometry'
+                             and identity.snapshot is not previous.snapshot
+                             and selection.snapshot.result.carried_geometry
+                             and detection is not None and detection is self._geometry_detection)
+        changed = selection_key != self._geometry_selection and not carried_selection
+        self._geometry_selection = selection_key
+        self._geometry_detection = detection
+        relevant = identity is not None and identity.kind in (
+            'geometry', 'preliminary', 'trial', 'plan', 'observations', 'observation', 'lattice', 'validation')
+        action = self.actions['geometry_viewer']
+        action.setEnabled(relevant)
+        activate = relevant and changed and not self.actions['select_cells'].isChecked()
+        if (activate or not relevant) and action.isChecked() != activate:
+            with QSignalBlocker(action):
+                action.setChecked(activate)
+            self.reset_geometry_content()
+
+        modes = ['Source image']
+        if relevant and selection.snapshot.prepared(identity) is not None:
+            modes.extend(('Model input', 'Known mask'))
+        if relevant and unavailable_reason(selection, self.pipeline) is None:
+            modes.extend(PREDICTION_MODES)
+        combo = self.geometry_content_mode
+        if modes != [combo.itemText(i) for i in range(combo.count())]:
+            current = combo.currentText()
+            with QSignalBlocker(combo):
+                combo.clear()
+                combo.addItems(modes)
+                combo.setCurrentText(current if current in modes else 'Source image')
+        self.update_secondary_viewer_toolbar()
+
+    def active_content_selector(self):
+        return self.geometry_content_mode if self.geometry_viewer_active() else self.content_mode
+
     def update_secondary_viewer_toolbar(self):
-        select_cells = self.actions['select_cells']
-        self.secondary_viewer_toolbar.setVisible(select_cells.isChecked() and select_cells.isEnabled())
+        live = self._live_inspection_enabled()
+        geometry = self.geometry_viewer_active()
+        select = self.actions['select_cells']
+        cells = live and select.isChecked() and select.isEnabled()
+        for action in self.cell_tool_controls:
+            action.setVisible(cells)
+        self.geometry_content_action.setVisible(geometry)
+        self.actions['dense'].setVisible(geometry)
+        self.content_mode_action.setVisible(live and not geometry)
+        self.secondary_viewer_toolbar.setVisible(cells or geometry)
+
+    def show_dense_prediction(self):
+        if self.geometry_viewer_active():
+            self.geometry_content_mode.setCurrentText(OVERVIEW_MODE)
 
     def setup_shortcuts(self):
         for key, shortcut in [('open_image', QKeySequence.StandardKey.Open),
@@ -1118,9 +1207,13 @@ class MainWindow(QMainWindow):
         self.configuration_dialog.setEnabled(idle)
         self.actions['configuration'].setEnabled(idle)
         settings = self.settings()
+        previous_mode = self.active_content_selector().currentText()
+        self.update_geometry_viewer()
+        if self.active_content_selector().currentText() != previous_mode:
+            self.redraw()
         prerequisites = self.recognition_controller.action_prerequisites(settings, idle)
         for key, missing in prerequisites.items():
-            self.actions[key].setEnabled(not missing and (key != 'dense' or image))
+            self.actions[key].setEnabled(not missing and (key != 'dense' or (image and self.geometry_viewer_active())))
         selection = self.session.selection
         prerequisites['analyze_board'] = self.solver_controller.prerequisites()
         self.actions['analyze_board'].setEnabled(not prerequisites['analyze_board'])
@@ -1178,8 +1271,8 @@ class MainWindow(QMainWindow):
             self._schedule_dense_preview()
 
     def _prediction_preview_active(self):
-        return (not self._closing and self._live_inspection_enabled()
-                and self.content_mode.currentText() in PREDICTION_MODES)
+        return (not self._closing and self.geometry_viewer_active()
+                and self.geometry_content_mode.currentText() in PREDICTION_MODES)
 
     def _schedule_dense_preview(self):
         if (self._prediction_preview_active() and not self._dense_preview_timer.isActive()
@@ -1253,26 +1346,27 @@ class MainWindow(QMainWindow):
         if hasattr(self, 'history_viewer') and self.history_viewer.active:
             self.overlay.update()
             return
+        self.update_geometry_viewer()
         selection = self.session.selection
         self.visualization_state.sync(selection.snapshot, self.result_tree_controller.current_identity(),
                                       selection.detection_identity, self.session.generation)
         result = self.session.result
         scope = self.visualization_state.scope
         style = RecognitionStyle(self.stroke_mode.currentData(), self.stroke_width.value(), self.vector_opacity.value() / 100)
+        solver_mode = self.active_content_selector().currentText()
         if self._prediction_preview_active():
             prediction_status = self.recognition_controller.dense_preview_status()
             if prediction_status is None:
                 self._schedule_dense_preview()
                 prediction_status = 'Loading prediction…'
-            self.viewer_content.update(prediction_status=prediction_status)
+            self.viewer_content.update(mode=solver_mode, prediction_status=prediction_status)
         else:
-            self.viewer_content.update()
+            self.viewer_content.update(mode=solver_mode)
         cell_result = selection.cell_result
         cell_selection = selection.selected_cell
         refresh_cells = selection.refresh_cells
         self.refresh_selection_label.setText(f'{len(refresh_cells):,} selected')
         cell_mode = self.cell_overlay.currentText()
-        solver_mode = self.content_mode.currentText()
         source_image = self.viewer_content.kind == 'source' and self.session.frame is not None
         board_result = self.viewer_content.board_result
         board_identity = self.viewer_content.board_identity if board_result is not None else None
@@ -1449,13 +1543,6 @@ class MainWindow(QMainWindow):
             self.session.replace_frame(frame, before_replace=self.overlay.hide)
             self.actions['select_cells'].setChecked(False)
         self.viewer_content.reset_navigation()
-        if self.content_mode.currentText() in ('Observation input', 'Known mask', *PREDICTION_MODES):
-            # A new screenshot has no observation evidence yet.
-            self.content_mode.blockSignals(True)
-            try:
-                self.content_mode.setCurrentText('Source image')
-            finally:
-                self.content_mode.blockSignals(False)
         self.canvas.set_image(frame.image)
         self.result_tree_controller.rebuild()
         self.refresh_derived_results()
@@ -1904,7 +1991,7 @@ class MainWindow(QMainWindow):
     def viewer_clicked(self, point, *, extend=False):
         if hasattr(self, 'history_viewer') and self.history_viewer.active:
             return
-        mode = self.content_mode.currentText()
+        mode = self.active_content_selector().currentText()
         if mode not in ('Source image', 'Recognized board'):
             return
         # Resolve on release against the current snapshot, never an ID saved at press.
@@ -1959,8 +2046,7 @@ class MainWindow(QMainWindow):
     def navigate_result(self, identity):
         bounds = selection_region(self.session.selection.snapshot, identity)
         if bounds is not None:
-            if self.content_mode.currentText() != 'Source image':
-                self.content_mode.setCurrentText('Source image')
+            self.active_content_selector().setCurrentText('Source image')
             self.canvas.fit_region(bounds)
 
     def show_diagnostics(self):

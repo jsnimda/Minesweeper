@@ -38,7 +38,7 @@ def test_viewer_toolbar_selectors_follow_history_across_relayouts(app, window, t
 
     check_relayout(live_mode, history.mode)
     _, context = prepare(window, tmp_path)
-    live_mode.setCurrentText('Known mask')
+    live_mode.setCurrentText('Recognized board')
     live_items = tuple(live_mode.itemText(i) for i in range(live_mode.count()))
     for _ in range(2):
         assert window.history_panel.select_record(context.id)
@@ -51,9 +51,9 @@ def test_viewer_toolbar_selectors_follow_history_across_relayouts(app, window, t
         window.history_panel.return_to_live()
         assert not history.active and live_action.isVisible() and not history_action.isVisible()
         check_relayout(live_mode, history.mode)
-        assert live_mode.currentText() == 'Known mask'
+        assert live_mode.currentText() == 'Recognized board'
         assert tuple(live_mode.itemText(i) for i in range(live_mode.count())) == live_items
-        assert window.viewer_content.kind == 'mask' and window.canvas.source_image is None
+        assert window.viewer_content.kind == 'board' and window.canvas.source_image is None
 
 
 def test_empty_open_and_real_recognition_record(app, window, tmp_path):

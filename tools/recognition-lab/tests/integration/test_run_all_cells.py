@@ -244,6 +244,8 @@ def test_run_all_action_enabled_without_cell_model():
         update_command_tips=lambda *args: None, update_model_indicator=lambda: None,
         update_settings_status=lambda *args: None, overlay=SimpleNamespace(isVisible=lambda: False),
         file_list=Widget(), zoom_out=Widget(), zoom_in=Widget(), zoom_selector=Widget(),
+        active_content_selector=lambda: SimpleNamespace(currentText=lambda: 'Source image'),
+        update_geometry_viewer=lambda: None, geometry_viewer_active=lambda: False,
         sampling_action=Widget(), toolbar_pixel_grid=Widget(), configuration_dialog=Widget(),
         solver_dashboard=SimpleNamespace(update_summary=lambda *args: None, auto_flag=SimpleNamespace(isChecked=lambda: True)), workspace_controller=SimpleNamespace(focus_active=False))
     window.gameplay_controller = SimpleNamespace(refresh_prerequisites=lambda: [])

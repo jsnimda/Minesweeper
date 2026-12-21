@@ -79,17 +79,18 @@ def test_viewer_toolbar_order_presentation_and_shared_actions(window):
     minimap = window.minimap_toggle
     focus = actions['focus']
     assert entries[2:] == [
-        window.zoom_in, actions['fit'], actions['actual'], overlays, grid, minimap, focus,
+        window.zoom_in, actions['fit'], actions['actual'], grid, minimap, focus,
         window.history_viewer.mode_action, window.content_mode_action,
-        actions['dense'], actions['select_cells'],
+        actions['geometry_viewer'], actions['select_cells'],
     ]
     assert not window.history_viewer.mode_action.isVisible()
     assert window.content_mode_action.isVisible()
 
-    overlay_button = toolbar.widgetForAction(overlays)
-    assert overlay_button.defaultAction() is overlays
-    assert overlay_button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextOnly
-    assert overlay_button.text() == 'Show overlays'
+    assert overlays not in toolbar.actions()
+    for key, label in (('fit', 'Fit'), ('actual', 'Actual size')):
+        button = toolbar.widgetForAction(actions[key])
+        assert button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextOnly
+        assert button.text() == label
     for action in (grid, minimap, focus):
         button = toolbar.widgetForAction(action)
         assert button.defaultAction() is action
@@ -121,7 +122,7 @@ def test_cell_selection_toolbar_tracks_mode_count_and_availability(window):
     update = window.actions['incremental_cells']
     clear = window.actions['clear_refresh_cells']
     assert select in window.viewer_toolbar.actions()
-    assert bar.actions()[:2] == [update, clear]
+    assert [bar.widgetForAction(control).defaultAction() for control in bar.actions()[:2]] == [update, clear]
     assert update not in window.viewer_toolbar.actions() and clear not in window.viewer_toolbar.actions()
     assert bar.widgetForAction(bar.actions()[2]) is window.refresh_selection_label
     assert window.viewer_layout.indexOf(bar) == window.viewer_layout.indexOf(window.viewer_toolbar) + 1
@@ -130,7 +131,7 @@ def test_cell_selection_toolbar_tracks_mode_count_and_availability(window):
 
     initialized(window)
     state = window.session.selection
-    assert select.isEnabled() and bar.isHidden()
+    assert select.isEnabled() and window.geometry_viewer_active() and not bar.isHidden()
     select.trigger()
     assert select.isChecked() and not bar.isHidden()
     assert window.refresh_selection_label.text() == '1 selected'
@@ -200,7 +201,7 @@ def test_actual_size_button_reuses_action_and_refreshes_percentage(window):
     button = window.viewer_toolbar.widgetForAction(actual)
     assert button.defaultAction() is actual
     assert button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextOnly
-    assert button.text() == '1:1'
+    assert button.text() == 'Actual size'
     assert button.toolTip() == actual.toolTip() == 'View the image at actual size (1)'
     assert not actual.icon().isNull()
     assert all(selector.itemText(i).endswith('%') for i in range(selector.count()))

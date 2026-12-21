@@ -200,6 +200,7 @@ def test_two_grid_interaction_and_worker_delivery(app, window):
     window.actions['cells'].trigger()
     assert window.operations.active
     tree.setCurrentItem(b)
+    window.actions['geometry_viewer'].trigger()
     window.content_mode.setCurrentText('Recognized board')
     deliver(app, window.operations)
     a, b = tree.topLevelItem(0).child(0).child(0), tree.topLevelItem(1).child(0).child(0)
@@ -208,6 +209,7 @@ def test_two_grid_interaction_and_worker_delivery(app, window):
     assert window.canvas.image_size is None and 'unavailable' in window.content_label.text()
     window.actions['cells'].trigger()
     tree.setCurrentItem(a)
+    window.actions['geometry_viewer'].trigger()
     assert window.canvas.image_size == (96, 64)
     image_a = window.canvas.source_image
     deliver(app, window.operations)
@@ -216,6 +218,7 @@ def test_two_grid_interaction_and_worker_delivery(app, window):
     assert tree.currentItem() is a and window.canvas.source_image is image_a
     assert state.cell_result.board is first and len(state.cell_results()) == 2
     tree.setCurrentItem(b)
+    window.actions['geometry_viewer'].trigger()
     assert state.cell_result.board is second and window.canvas.image_size == (96, 64)
     assert window.canvas.source_image.tobytes() != image_a.tobytes()
     assert 'row 0, column 0 · Geometry 2' in inspect(window, 3, 5)
@@ -1147,6 +1150,7 @@ def test_geometry_layers_are_independent_of_selection_and_each_other(window, cou
     assert [hit.identity for hit in window.canvas._painted_annotations] == [counter]
 
     window.result_tree.setCurrentItem(find_result_item(window.result_tree, state.snapshot.geometry_id(1)))
+    window.actions['geometry_viewer'].trigger()
     window.content_mode.setCurrentText('Recognized board')
     assert window.viewer_content.kind == 'board'
     lines = check_layers(7, 12)

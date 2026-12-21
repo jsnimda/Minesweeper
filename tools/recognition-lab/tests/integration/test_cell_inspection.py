@@ -98,7 +98,7 @@ def test_click_priority_modes_and_detection_fallback():
     events = []
     content = SimpleNamespace(value='Source image')
     content.currentText = lambda: content.value
-    window = SimpleNamespace(content_mode=content, canvas=SimpleNamespace(transform=ViewportTransform(), image_size=(10, 10), annotation_at=lambda *_: None),
+    window = SimpleNamespace(active_content_selector=lambda: content, canvas=SimpleNamespace(transform=ViewportTransform(), image_size=(10, 10), annotation_at=lambda *_: None),
         explorer_tabs=SimpleNamespace(currentWidget=object), performance_panel=SimpleNamespace(explorer=object()),
         actions={'select_cells': SimpleNamespace(isEnabled=lambda: False, isChecked=lambda: False)},
         session=SimpleNamespace(selection=selection), inspect_recognition_selection=lambda *, page=None: (
@@ -135,7 +135,7 @@ def test_click_priority_modes_and_detection_fallback():
 def _inspection_window(selection, events):
     content = SimpleNamespace(currentText=lambda: 'Source image')
     return SimpleNamespace(
-        content_mode=content,
+        active_content_selector=lambda: content,
         explorer_tabs=SimpleNamespace(currentWidget=object), performance_panel=SimpleNamespace(explorer=object()),
         canvas=SimpleNamespace(transform=ViewportTransform(), image_size=(40, 20), annotation_at=lambda *_: None),
         actions={'select_cells': SimpleNamespace(isEnabled=lambda: False, isChecked=lambda: False)},
@@ -259,7 +259,7 @@ def test_select_cells_ignores_non_cell_annotations(annotation_over_cell):
                              annotation_at=lambda *_: AnnotationHit(bounds, identity))
     action = SimpleNamespace(isEnabled=lambda: True, isChecked=lambda: True)
     window = SimpleNamespace(
-        content_mode=SimpleNamespace(currentText=lambda: 'Source image'), canvas=canvas,
+        active_content_selector=lambda: SimpleNamespace(currentText=lambda: 'Source image'), canvas=canvas,
         explorer_tabs=SimpleNamespace(currentWidget=object), performance_panel=SimpleNamespace(explorer=object()),
         actions={'select_cells': action}, session=SimpleNamespace(selection=selection),
         inspect_recognition_selection=lambda *, page=None: (

@@ -62,8 +62,9 @@ class ViewerContent:
             if min(*old_size, *size) > 0:
                 canvas.set_transform(reanchor_viewport(transform, old_size, size, dpr, canvas.tracked_dpr))
 
-    def update(self, *, prediction_status=None):
-        mode = self.content_mode.currentText()
+    def update(self, *, mode=None, prediction_status=None):
+        if mode is None:
+            mode = self.content_mode.currentText()
         source = mode == 'Source image'
         board_mode = mode == 'Recognized board'
         frame = self.session.frame
@@ -181,7 +182,7 @@ class ViewerContent:
                 dense = self.session.selection.dense_prediction
                 if dense is not None:
                     x, y = inspection.pixel
-                    channel = CHANNEL_MODES.index(self.content_mode.currentText())
+                    channel = CHANNEL_MODES.index(self._view_key[1])
                     detail = f'Pixel: {x}, {y} | Value: {dense.fields[channel, y, x]:.6f}'
             text = f'Model input: {inspection.x:.3f}, {inspection.y:.3f} | {detail}'
             if tile is not None and inspection.pixel is not None:

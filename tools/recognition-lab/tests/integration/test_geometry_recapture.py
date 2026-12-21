@@ -69,6 +69,7 @@ def test_refresh_needs_no_cell_recognition_and_keeps_only_selected_grid(window, 
 def test_refresh_preserves_navigation_and_mode(window, monkeypatch, mode):
     captured_region(window, monkeypatch)
     initialized(window)
+    window.actions['geometry_viewer'].trigger()
     window.content_mode.setCurrentText(mode)
     transform = ViewportTransform(2.5, 17, -9)
     window.canvas.set_transform(transform)
