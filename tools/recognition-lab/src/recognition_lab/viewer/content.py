@@ -154,7 +154,7 @@ class ViewerContent:
             self.legend_label.clear()
             self.legend_label.hide()
             if dense is None:
-                status = prediction_status or 'Select predicted evidence and click Inspect prediction'
+                status = prediction_status or 'Prediction unavailable'
                 suffix = f' · {coordinates}' if coordinates != 'Model-input pixels' else ''
                 self.content_label.setText(f'{mode} · {status}{suffix}')
             else:

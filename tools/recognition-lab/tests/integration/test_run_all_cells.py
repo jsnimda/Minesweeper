@@ -257,7 +257,6 @@ def test_run_all_action_enabled_without_cell_model():
     window.solver_controller = SimpleNamespace(prerequisites=lambda: ['current cell recognition'], current_result=None, status='No analysis')
     MainWindow.update_action_states(window)
     assert actions['all'].enabled and not actions['cells'].enabled
-    assert not actions['dense'].enabled
 
 
 def test_run_all_uses_single_guarded_worker_and_clears_old_cells(monkeypatch):

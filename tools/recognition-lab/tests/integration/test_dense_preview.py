@@ -59,11 +59,13 @@ def test_preview_coalesces_channels_and_stays_out_of_history(app, window, previe
     select_mode(window, OVERVIEW_MODE)
     select_mode(window, CHANNEL_MODES[0])
     assert 'Loading prediction' in window.content_label.text()
+    assert window.prediction_retry.isHidden()
     app.processEvents()
     assert window.operations.operation.label == controller.DENSE_PREVIEW_OPERATION
     select_mode(window, CHANNEL_MODES[1])
     deliver(app, window.operations)
     result = window.session.selection.dense_prediction
+    assert window.prediction_retry.isHidden()
     assert len(requests) == 1 and result.request is requests[0]
     assert window.active_content_mode() == CHANNEL_MODES[1]
     select_mode(window, CHANNEL_MODES[4])
@@ -71,7 +73,7 @@ def test_preview_coalesces_channels_and_stays_out_of_history(app, window, previe
     assert window.session.selection.dense_prediction is result and len(requests) == 1
     assert store.children(context.id) == before
 
-    window.actions['dense'].trigger()
+    window.recognition_controller.run_dense_inspection()
     deliver(app, window.operations)
     execution, = [entry for entry in store.children(context.id) if entry not in before]
     artifact, = store.output_artifacts(execution.id)
@@ -103,6 +105,7 @@ def test_preview_defers_and_rechecks_latest_selection_after_stale_completion(app
         first = select_observation(window, 1)
         app.processEvents()
         assert not requests and 'Waiting to load prediction' in window.content_label.text()
+        assert window.prediction_retry.isHidden()
         assert window.canvas.contextual_evidence.image is None
     finally:
         worker_gate.set()
@@ -130,16 +133,20 @@ def test_preview_defers_and_rechecks_latest_selection_after_stale_completion(app
     assert window.canvas.contextual_evidence.tile is requests[-1].tile
 
 
-def test_preview_unavailable_and_failed_requests_do_not_loop(app, window, preview, monkeypatch):
-    requests, store, context = preview
+def test_preview_unavailable_and_failed_requests_do_not_loop(app, window, contextual_preview, monkeypatch):
+    from recognition_lab.viewer.viewport import ViewportTransform
+
+    requests, store, context = contextual_preview
     before = store.children(context.id)
+    window.resize(1600, 850)
+    window.show()
     select_observation(window, 2)
     select_mode(window, OVERVIEW_MODE)
     app.processEvents()
     assert not requests and not window.operations.active
     assert window.active_content_mode() == 'Source image'
     assert not window.geometry_evidence_actions['Model output'].isEnabled()
-    assert 'did not undergo model inference' in window.actions['dense'].toolTip()
+    assert window.prediction_retry.isHidden()
 
     predict = controller.predict_dense
 
@@ -162,11 +169,71 @@ def test_preview_unavailable_and_failed_requests_do_not_loop(app, window, previe
     assert len(requests) == 1 and not window.operations.active
     assert store.children(context.id) == before
 
-    monkeypatch.setattr(controller, 'predict_dense', predict)
-    window.actions['dense'].trigger()
+    retry = window.prediction_retry
+    assert not retry.isHidden() and retry.isEnabled()
+    channel = window.active_content_mode()
+    window.secondary_viewer_toolbar.widgetForAction(window.evidence_opacity).findChild(QSlider).setValue(73)
+    transform = ViewportTransform(2.37, 11.14, -17.21)
+    canvas = window.canvas
+    canvas.set_transform(transform)
+
+    def center():
+        return canvas.transform.to_image(canvas.width() / 2, canvas.height() / 2)
+
+    location = center()
+
+    retry.click()
+    assert retry.isHidden()
+    retry.click()
+    window._retry_dense_preview()
     deliver(app, window.operations)
-    assert len(requests) == 2 and window.active_content_mode() == OVERVIEW_MODE
+    assert not retry.isHidden() and retry.isEnabled()
+    app.processEvents()
+    assert len(requests) == 2
+
+    monkeypatch.setattr(controller, 'predict_dense', predict)
+    retry.click()
+    deliver(app, window.operations)
+    assert len(requests) == 3 and window.active_content_mode() == channel
     assert window.session.selection.dense_prediction.request is requests[-1]
+    assert retry.isHidden()
+    assert window.geometry_presentation_actions['In context'].isChecked()
+    assert window.evidence_opacity.value == 73
+    assert canvas.transform.scale == transform.scale and center() == pytest.approx(location)
+    assert store.children(context.id) == before
+
+
+@pytest.mark.parametrize('change', ['observation', 'model', 'source', 'geometry', 'history'])
+def test_retry_is_bound_to_current_prediction_view(app, window, preview, monkeypatch, change):
+    _, _, context = preview
+    requests = []
+
+    def fail(pipeline, request):
+        requests.append(request)
+        raise ValueError('diagnostic failure')
+
+    monkeypatch.setattr(controller, 'predict_dense', fail)
+    select_mode(window, CHANNEL_MODES[0])
+    app.processEvents()
+    deliver(app, window.operations)
+    assert not window.prediction_retry.isHidden()
+
+    if change == 'observation':
+        select_observation(window, 1)
+    elif change == 'model':
+        window.pipeline.phase_id += 1
+        window.update_action_states()
+    elif change == 'source':
+        select_mode(window, 'Source image')
+    elif change == 'geometry':
+        window.actions['geometry_viewer'].trigger()
+    else:
+        window.history_viewer.select(context.id)
+
+    assert window.prediction_retry.isHidden()
+    window._retry_dense_preview()
+    assert not window.operations.active
+    assert len(requests) == 1
 
 
 def test_pending_preview_rechecks_history_and_live_mode(app, window, preview):
@@ -332,7 +399,7 @@ def test_geometry_retains_model_input_without_original_model(app, window, previe
     assert window.active_content_mode() == 'Source image'
     assert window.viewer_content.kind == 'source'
     assert not evidence_actions['Model output'].isEnabled()
-    assert not window.actions['dense'].isEnabled()
+    assert window.prediction_retry.isHidden()
     select_mode(window, 'Known mask')
     assert window.viewer_content.kind == 'mask'
     app.processEvents()
@@ -350,7 +417,6 @@ def test_prediction_toolbar_layout_and_flat_selection(app, window, preview):
     ]
     bar = window.prediction_viewer_toolbar
     views = window.prediction_view_actions
-    dense = window.actions['dense']
     primary = window.viewer_toolbar.geometry()
     secondary = window.secondary_viewer_toolbar
     controls = [secondary.widgetForAction(action) for action in (
@@ -359,10 +425,10 @@ def test_prediction_toolbar_layout_and_flat_selection(app, window, preview):
     )]
     positions = [control.geometry() for control in controls]
     assert all(control.isVisible() for control in controls)
-    assert bar.isHidden() and not dense.isVisible()
+    assert bar.isHidden()
     evidence['Model output'].trigger()
     app.processEvents()
-    assert bar.isVisible() and dense.isVisible()
+    assert bar.isVisible()
     assert [control.geometry() for control in controls] == positions
     assert window.viewer_toolbar.geometry() == primary
     assert bar.y() > window.secondary_viewer_toolbar.y()
@@ -370,7 +436,7 @@ def test_prediction_toolbar_layout_and_flat_selection(app, window, preview):
     assert window.active_content_mode() == OVERVIEW_MODE
     assert [action.text() if not action.isSeparator() else '|' for action in bar.actions()] == [
         'Overview', '|', 'Cos X', 'Sin X', 'Cos Y', 'Sin Y', '|', 'Occupancy', '|',
-        'Left boundary', 'Right boundary', 'Top boundary', 'Bottom boundary', '|', 'Inspect prediction',
+        'Left boundary', 'Right boundary', 'Top boundary', 'Bottom boundary',
     ]
     assert window.prediction_views.actions() == list(views.values())
     for mode in CHANNEL_MODES:
@@ -386,7 +452,7 @@ def test_prediction_toolbar_layout_and_flat_selection(app, window, preview):
     for mode in ('Model input', 'Known mask', 'Source image'):
         evidence[mode].trigger()
         app.processEvents()
-        assert bar.isHidden() and not dense.isVisible()
+        assert bar.isHidden()
         assert window.canvas.height() > output_height
         assert [control.geometry() for control in controls] == positions
         assert window.viewer_toolbar.geometry() == primary
@@ -463,6 +529,7 @@ def test_context_prediction_reuses_inference_and_is_isolated_for_overview(app, w
     select_mode(window, CHANNEL_MODES[0])
     contextual.trigger()
     assert 'Loading prediction' in window.content_label.text()
+    assert window.prediction_retry.isHidden()
     assert window.canvas.contextual_evidence.image is None
     app.processEvents()
     isolated.trigger()
@@ -543,7 +610,6 @@ def test_evidence_opacity_is_shared_and_presentation_only(app, window, contextua
     actions = bar.actions()
     assert actions.index(window.geometry_presentation_actions['In context']) < actions.index(separator)
     assert actions.index(separator) < actions.index(action)
-    assert window.prediction_viewer_toolbar.actions()[-1] is window.actions['dense']
     assert slider.toolTip() == slider.statusTip() == action.toolTip()
 
     select_mode(window, CHANNEL_MODES[0])

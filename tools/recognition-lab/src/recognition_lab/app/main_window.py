@@ -215,7 +215,13 @@ class MainWindow(QMainWindow):
         self.legend_label = QLabel(); self.legend_label.setTextFormat(Qt.TextFormat.RichText)
         self.legend_label.setWordWrap(True)
         self.legend_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.viewer_layout.addWidget(self.content_label)
+        self.prediction_retry = QPushButton('Retry')
+        self.prediction_retry.hide()
+        self.prediction_retry.clicked.connect(self._retry_dense_preview)
+        content_status = QHBoxLayout()
+        content_status.addWidget(self.content_label, 1)
+        content_status.addWidget(self.prediction_retry)
+        self.viewer_layout.addLayout(content_status)
         self.viewer_layout.addWidget(self.legend_label)
         self.viewer_layout.addWidget(self.canvas, 1)
         self.workspace.addWidget(self.viewer_container)
@@ -244,7 +250,6 @@ class MainWindow(QMainWindow):
             ('analyze_board', 'Analyze board', self.solver_controller.run),
             ('play_next_step', 'Play next step', self.gameplay_controller.start),
             ('recapture_analyze', 'Recapture and analyze', self.gameplay_controller.start_refresh),
-            ('dense', 'Inspect prediction', self.recognition_controller.run_dense_inspection),
             ('overlay', 'Toggle desktop overlay', self.toggle_overlay),
             ('fit', 'Fit to window', self.canvas.fit),
             ('actual', 'Actual size', self.canvas.actual_size),
@@ -1012,10 +1017,6 @@ class MainWindow(QMainWindow):
             style_text_button(bar.widgetForAction(action))
         self.prediction_view_actions[OVERVIEW_MODE].setChecked(True)
         self.prediction_views.triggered.connect(self.redraw)
-        bar.addSeparator()
-        dense = self.actions['dense']
-        bar.addAction(dense)
-        style_text_button(bar.widgetForAction(dense))
 
     def viewer_tool_toggled(self, tool, checked):
         if self._syncing_viewer_tool:
@@ -1108,8 +1109,9 @@ class MainWindow(QMainWindow):
         self.evidence_opacity_separator.setVisible(geometry)
         self.evidence_opacity.setVisible(geometry)
         self.evidence_opacity.setEnabled(output or self._geometry_in_context(self.active_content_mode()))
-        self.actions['dense'].setVisible(output)
+        self.prediction_retry.setEnabled(not self.operations.active and not self.capture_in_progress)
         if not output:
+            self.prediction_retry.hide()
             self._dense_preview_timer.stop()
         self.secondary_viewer_toolbar.setVisible(cells or geometry)
         self.prediction_viewer_toolbar.setVisible(output)
@@ -1240,7 +1242,6 @@ class MainWindow(QMainWindow):
                         'clear_refresh_cells': 'Clear the current grid’s cell selection',
                         'numeric': 'Recognize the selected numeric display',
                         'analyze_board': 'Analyze the selected grid using its cell predictions',
-                        'dense': 'Re-infer nine dense channels for the selected observation',
                         'fit': 'Fit the image to the workspace',
                         'actual': 'View the image at actual size', 'focus': 'Show or hide the workspace panels',
                         'configuration': 'Change execution settings in Run Configuration',
@@ -1305,7 +1306,7 @@ class MainWindow(QMainWindow):
             self.redraw()
         prerequisites = self.recognition_controller.action_prerequisites(settings, idle)
         for key, missing in prerequisites.items():
-            self.actions[key].setEnabled(not missing and (key != 'dense' or (image and self.geometry_viewer_active())))
+            self.actions[key].setEnabled(not missing)
         selection = self.session.selection
         prerequisites['analyze_board'] = self.solver_controller.prerequisites()
         self.actions['analyze_board'].setEnabled(not prerequisites['analyze_board'])
@@ -1374,6 +1375,10 @@ class MainWindow(QMainWindow):
     def _request_dense_preview(self):
         if self._prediction_preview_active():
             self.recognition_controller.request_dense_preview()
+
+    def _retry_dense_preview(self):
+        if self._prediction_preview_active():
+            self.recognition_controller.request_dense_preview(retry=True)
 
     def update_settings_status(self, settings):
         result = self.session.result
@@ -1453,6 +1458,8 @@ class MainWindow(QMainWindow):
                 if schedule_prediction:
                     self._schedule_dense_preview()
                 prediction_status = 'Loading prediction…'
+        self.prediction_retry.setVisible(self._prediction_preview_active()
+                                         and self.recognition_controller.dense_preview_failed())
         self.viewer_content.update(mode=content_mode, prediction_status=prediction_status, in_context=in_context,
                                    evidence_opacity=self.evidence_opacity.value)
 

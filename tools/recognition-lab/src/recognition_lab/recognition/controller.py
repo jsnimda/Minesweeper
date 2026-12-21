@@ -74,7 +74,7 @@ class RecognitionController:
         self.snapshot_changed = snapshot_changed
         self.status_changed = status_changed
         self._dense_request: DenseRequest | None = None
-        self._dense_error: tuple[int, str] | None = None
+        self._dense_error: tuple[DenseRequest, str] | None = None
         session.selection.bind_cell_context(lambda: session.frame.image if session.frame is not None else None, pipeline)
         self._cell_request: CellRequest | None = None
         self._numeric_failure_handler: Callable[[str, str], None] | None = None
@@ -103,7 +103,7 @@ class RecognitionController:
 
         self.log_event('error', label, details, job)
         if label in ('dense inspection', DENSE_PREVIEW_OPERATION):
-            self._dense_error = (selection.dense_revision, error)
+            self._dense_error = (self._dense_request, error)
             self.derived_changed()
             if label == DENSE_PREVIEW_OPERATION:
                 return True
@@ -129,7 +129,6 @@ class RecognitionController:
         grids = [] if _has_grid(self.session.result) else ['detected grids']
         phase = [] if self.pipeline.phase is not None else ['the PhaseGridUNet model']
         device = _device_errors(settings) if settings.device != 'auto' else []
-        dense_reason = unavailable_reason(self.session.selection, self.pipeline)
         return {
             'yolo': common + detector + self._settings_errors('yolo', settings) + device,
             'geometry': common + grids + phase + self._settings_errors('geometry', settings) + device,
@@ -137,7 +136,6 @@ class RecognitionController:
             'cells': busy + self.cell_prerequisites(),
             'incremental_cells': busy + self.cell_prerequisites(incremental=True),
             'numeric': busy + self.numeric_prerequisites(),
-            'dense': busy + ([dense_reason] if dense_reason else []),
         }
 
     def numeric_prerequisites(self):
@@ -285,6 +283,12 @@ class RecognitionController:
             operation=f'{mode} recognition',
             configuration=lambda: self._history_configuration(mode, settings=settings), reused_inputs=reused)
 
+    def dense_preview_failed(self):
+        selection = self.session.selection
+        return (self._dense_error is not None and selection.dense_prediction is None
+                and self._dense_error[0].is_current(selection, self.pipeline)
+                and not unavailable_reason(selection, self.pipeline))
+
     def dense_preview_status(self):
         """Return the message for the current selection, or None when a preview can start."""
         selection = self.session.selection
@@ -292,16 +296,17 @@ class RecognitionController:
             return f'Prediction unavailable · {reason}'
         if selection.dense_prediction is not None:
             return ''
-        if self._dense_error is not None and self._dense_error[0] == selection.dense_revision:
-            return f'Prediction failed · {self._dense_error[1]} · Use Inspect prediction to retry'
+        if self.dense_preview_failed():
+            return f'Prediction failed · {self._dense_error[1]}'
         if self._dense_request is not None and self._dense_request.is_current(selection, self.pipeline):
             return 'Loading prediction…'
         if self.operations.active or self.capture_in_progress():
             return 'Waiting to load prediction…'
         return None
 
-    def request_dense_preview(self):
-        if self.dense_preview_status() is None:
+    def request_dense_preview(self, *, retry=False):
+        can_request = self.dense_preview_failed() if retry else self.dense_preview_status() is None
+        if can_request:
             self._run_dense_inspection(automatic=True)
 
     def run_dense_inspection(self):

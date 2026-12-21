@@ -89,7 +89,7 @@ def test_dense_view_modes_and_pixel_inspection():
     assert content.legend_label.text == probability_legend + unknown_pixels
     assert len(pipeline.phase.inputs) == 1
     state.select(groups['observations'].children[1].id); update()
-    assert canvas.image is None and 'Inspect prediction' in content.content_label.text
+    assert canvas.image is None and 'Prediction unavailable' in content.content_label.text
 
 
 @pytest.mark.parametrize('obsolete', [None, 'selection', 'away_back', 'snapshot', 'model'])
