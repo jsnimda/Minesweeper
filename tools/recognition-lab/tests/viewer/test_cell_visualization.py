@@ -2,12 +2,11 @@
 from types import SimpleNamespace
 
 import numpy as np
-from PIL import Image
 import skia
 
 from cell_recognition.labels import VISIBLE_CLASSES
-from recognition_lab.viewer.cell_visualization import (STATE_LABELS, CellVisualizationCache, confidence_color,
-                                                draw_cells, render_board, visible_rectangles)
+from recognition_lab.viewer.cell_visualization import (STATE_LABELS, confidence_color,
+                                                draw_cells, visible_rectangles)
 
 
 def board():
@@ -34,22 +33,6 @@ def test_fractional_nonuniform_rectangles_and_clipping():
     assert list(visible_rectangles(b, (30., 30., 40., 40.))) == []
 
 
-def test_board_size_row_major_invalid_and_no_mutation():
-    b = board()
-    old_predictions, old_valid = b.visible_predictions.copy(), b.extraction_valid.copy()
-    image = render_board(b)
-    assert image.size == (160, 96)
-    # Distinct standard backgrounds for empty, hidden and exploded mine.
-    assert image.getpixel((3, 3)) != image.getpixel((4 * 32 + 3, 1 * 32 + 3))
-    assert image.getpixel((2 * 32 + 2, 2 * 32 + 2)) != image.getpixel((3, 3))
-    b.extraction_valid[0, 0] = False
-    invalid = render_board(b)
-    assert invalid.getpixel((2, 2)) != image.getpixel((2, 2))
-    assert invalid.getpixel((2, 2)) == (112, 42, 131)
-    np.testing.assert_array_equal(b.visible_predictions, old_predictions)
-    old_valid[0, 0] = False
-    np.testing.assert_array_equal(b.extraction_valid, old_valid)
-
 
 def test_overlay_color_invalid_and_opacity():
     b = board()
@@ -72,31 +55,9 @@ def test_overlay_color_invalid_and_opacity():
         np.testing.assert_array_equal(array, expected)
 
 
-def test_cache(monkeypatch):
-    from recognition_lab.viewer import cell_visualization as module
-    b = board(); first, second = SimpleNamespace(board=b), SimpleNamespace(board=b)
-    calls = []
-    monkeypatch.setattr(module, 'render_board', lambda value: calls.append(value) or Image.new('RGB', (1, 1)))
-    cache = CellVisualizationCache()
-    assert cache.get(first, build=False) is None and not calls
-    initial = cache.get(first)
-    assert cache.get(first) is initial and calls == [b]
-    assert cache.get(second) is not initial and calls == [b, b]
-    assert cache.get(None) is None and cache.result is cache.image is None
 
 
-def test_flag_on_mine_is_rendered_distinctly():
-    b = SimpleNamespace(rows=1, columns=3,
-                        visible_predictions=np.array([[10, 11, 15]]),
-                        extraction_valid=np.ones((1, 3), dtype=bool))
-    pixels = np.asarray(render_board(b))
-    ordinary_flag, mine, composite = np.split(pixels, 3, axis=1)
-    assert not np.array_equal(composite, ordinary_flag)
-    assert not np.array_equal(composite, mine)
-    assert (composite[..., 0] > composite[..., 1]).any()
-
-
-def test_refresh_selection_uses_coalesced_source_and_board_bounds():
+def test_refresh_selection_uses_coalesced_source_bounds():
     from recognition_lab.viewer.cell_visualization import draw_refresh_cells
 
     class Canvas:
@@ -107,8 +68,5 @@ def test_refresh_selection_uses_coalesced_source_and_board_bounds():
     b = board()
     cells = ((0, 1), (0, 2), (1, 4))
     canvas = Canvas()
-    draw_refresh_cells(canvas, b, cells, 'Source image', 2, 1)
+    draw_refresh_cells(canvas, b, cells, 2, 1)
     assert canvas.rects == [(2.5, .5, 9., 3.25)] * 2 + [(14., 3.25, 20., 9.5)] * 2
-    canvas = Canvas()
-    draw_refresh_cells(canvas, b, cells, 'Recognized board', 2, 1)
-    assert canvas.rects == [(32., 0., 96., 32.)] * 2 + [(128., 32., 160., 64.)] * 2

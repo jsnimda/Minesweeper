@@ -65,22 +65,14 @@ def test_refresh_needs_no_cell_recognition_and_keeps_only_selected_grid(window, 
     assert state.cell_result is None
 
 
-@pytest.mark.parametrize('mode', ['Source image', 'Recognized board'])
-def test_refresh_preserves_navigation_and_mode(window, monkeypatch, mode):
+def test_refresh_preserves_source_navigation(window, monkeypatch):
     captured_region(window, monkeypatch)
     initialized(window)
     window.actions['geometry_viewer'].trigger()
-    window.content_mode.setCurrentText(mode)
     transform = ViewportTransform(2.5, 17, -9)
     window.canvas.set_transform(transform)
     window.recapture_selected_geometry()
-    assert window.content_mode.currentText() == mode
-    if mode == 'Recognized board':
-        assert window.canvas.image_size is None
-        state = window.session.selection
-        publish(state, recognition(window.session.frame.image, window.session.result,
-                                   window.session.result.grids[0], board()))
-        window.refresh_selection()
+    assert window.active_content_mode() == 'Source image'
     assert window.canvas.mode == 'manual'
     assert window.canvas.transform == transform
 

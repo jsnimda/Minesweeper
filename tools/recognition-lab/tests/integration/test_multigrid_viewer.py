@@ -102,7 +102,6 @@ def test_successful_run_all_returns_multiple_games_to_overview(window, previous_
         state.select(None)
         window.result_tree_controller.sync_selection()
 
-    window.content_mode.setCurrentText('Source image')
     window.layer_widgets['boundaries'].setChecked(False)
     window.cell_visible.setChecked(False)
 
@@ -200,17 +199,14 @@ def test_two_grid_interaction_and_worker_delivery(app, window):
     window.actions['cells'].trigger()
     assert window.operations.active
     tree.setCurrentItem(b)
-    window.actions['geometry_viewer'].trigger()
-    window.content_mode.setCurrentText('Recognized board')
     deliver(app, window.operations)
     a, b = tree.topLevelItem(0).child(0).child(0), tree.topLevelItem(1).child(0).child(0)
     assert tree.currentItem() is b and state.grid() is result.grids[1]
     assert state.cell_result is None and 'not been recognized' in window.model_controls.cell_status.text()
-    assert window.canvas.image_size is None and 'unavailable' in window.content_label.text()
+    assert window.canvas.image_size == window.session.frame.size and window.viewer_content.kind == 'source'
     window.actions['cells'].trigger()
     tree.setCurrentItem(a)
-    window.actions['geometry_viewer'].trigger()
-    assert window.canvas.image_size == (96, 64)
+    assert window.canvas.image_size == window.session.frame.size
     image_a = window.canvas.source_image
     deliver(app, window.operations)
     a, b = tree.topLevelItem(0).child(0).child(0), tree.topLevelItem(1).child(0).child(0)
@@ -218,20 +214,18 @@ def test_two_grid_interaction_and_worker_delivery(app, window):
     assert tree.currentItem() is a and window.canvas.source_image is image_a
     assert state.cell_result.board is first and len(state.cell_results()) == 2
     tree.setCurrentItem(b)
-    window.actions['geometry_viewer'].trigger()
-    assert state.cell_result.board is second and window.canvas.image_size == (96, 64)
-    assert window.canvas.source_image.tobytes() != image_a.tobytes()
-    assert 'row 0, column 0 · Geometry 2' in inspect(window, 3, 5)
-    click(window, 3, 5)
+    assert state.cell_result.board is second and window.canvas.image_size == window.session.frame.size
+    assert window.canvas.source_image is image_a
+    assert 'row 0, column 0 · Geometry 2' in inspect(window, 15, 2)
+    click(window, 15, 2)
     assert state.grid() is result.grids[1] and state.selected_cell == (0, 0)
     assert '14.25' in inspector.summary.text()
     tree.setCurrentItem(tree.topLevelItem(2))
-    assert window.canvas.image_size == (96, 64) and state.selected_cell is None
+    assert window.canvas.image_size == window.session.frame.size and state.selected_cell is None
     assert 'No cell recognition' in inspector.summary.text()
     assert '2 recognized grids' in window.model_controls.cell_status.text()
 
     tree.setCurrentItem(None)
-    window.content_mode.setCurrentText('Source image')
     window.canvas.set_transform(ViewportTransform())
     window.vector_opacity.setValue(0)
     window.annotation_opacity.setValue(0)
@@ -268,15 +262,13 @@ def test_two_grid_interaction_and_worker_delivery(app, window):
     assert (render(window) == pixels).all()
     click(window, 3, 5)
     assert state.selected_cell == (1, 0)
-    window.content_mode.setCurrentText('Recognized board')
     window.pipeline.unload_cell()
     controller.invalidate_model_results('cell')
-    assert not state.cell_results() and window.canvas.image_size is None and state.selected_cell is None
+    assert not state.cell_results() and window.canvas.image_size == window.session.frame.size and state.selected_cell is None
     assert 'No cell recognition' in inspector.summary.text()
     window.pipeline.cell, window.pipeline.cell_id = object(), 4
     for grid, prediction in zip(result.grids, (first, second)):
         publish(state, recognition(window.session.frame.image, result, grid, prediction, model_id=4))
-    window.content_mode.setCurrentText('Source image')
     assert window.cell_overlay.isEnabled()
     window.set_frame(Frame(np.array(Image.new('RGB', (32, 20))), None, 'next'))
     assert window.cell_overlay.isEnabled() and not state.cell_results()
@@ -292,7 +284,6 @@ def test_manual_cell_visibility_edits_survive_grid_changes(window):
     for grid, prediction in zip(result.grids, (first, second)):
         publish(state, recognition(window.session.frame.image, result, grid, prediction))
     window.refresh_derived_results()
-    window.content_mode.setCurrentText('Source image')
     window.cell_visible.setChecked(True)
     a = tree.topLevelItem(0).child(0).child(1)
 
@@ -332,7 +323,6 @@ def test_manual_cell_clicks_preserve_layer_preferences(window):
     for grid, prediction in zip(result.grids, (first, second)):
         publish(state, recognition(window.session.frame.image, result, grid, prediction))
     window.refresh_derived_results()
-    window.content_mode.setCurrentText('Source image')
     window.layer_widgets['boundaries'].setChecked(False)
     window.cell_visible.setChecked(False)
     manual_layers = window.layers()
@@ -355,7 +345,6 @@ def test_cell_inspection_hides_recognition_labels(window):
     state = window.session.selection
     publish(state, recognition(window.session.frame.image, result, result.grids[0], prediction))
     window.refresh_derived_results()
-    window.content_mode.setCurrentText('Source image')
 
     geometry = state.snapshot.geometry_id(0)
     cell = ResultId(geometry.snapshot, 'cell', 0)
@@ -416,7 +405,6 @@ def test_numeric_attachment_follows_contextual_detection_label_visibility(app, w
 
     monkeypatch.setattr(visualization_scope, 'resolve_visualization', scope_with_eligible_timer)
     window.refresh_derived_results()
-    window.content_mode.setCurrentText('Source image')
     window.layer_widgets['numeric'].setChecked(True)
     window.layer_widgets['detection_labels'].setChecked(True)
     window.layer_widgets['boundaries'].setChecked(False)
@@ -990,7 +978,7 @@ def test_cell_and_solver_annotations_follow_paint_order_on_overlapping_grids(win
     assert state.selected == second_cell and state.selected_cell == slot
 
 
-def test_detection_boxes_and_active_selection_in_both_viewer_spaces(window):
+def test_source_detection_boxes_and_active_selection(window):
     first, second = board(), board(offset=12)
     result = grids_result(first, second)
     window.recognition_controller.accept_result(result)
@@ -1017,7 +1005,6 @@ def test_detection_boxes_and_active_selection_in_both_viewer_spaces(window):
         window.canvas.visualization(canvas, 4, 2)
         return canvas
 
-    window.content_mode.setCurrentText('Source image')
     for checkbox in window.visualization_state.widgets.values():
         checkbox.setChecked(False)
     window.annotation_opacity.setValue(0)
@@ -1040,7 +1027,6 @@ def test_detection_boxes_and_active_selection_in_both_viewer_spaces(window):
     publish(state, recognition(image, result, result.grids[1], second))
     state.select(state.snapshot.geometry_id(0))
     window.refresh_snapshot()
-    window.content_mode.setCurrentText('Source image')
     assert window.visualization_state.scope.grids == {0}
     window.vector_opacity.setValue(100)
     window.stroke_mode.setCurrentIndex(window.stroke_mode.findData('image'))
@@ -1074,15 +1060,6 @@ def test_detection_boxes_and_active_selection_in_both_viewer_spaces(window):
     window.navigate_result(timer)
     assert state.selected == timer and window.viewer_content.kind == 'source'
 
-    click(window, 16.5, 2)
-    window.content_mode.setCurrentText('Recognized board')
-    boxes.setChecked(True)
-    canvas = paint()
-    assert not canvas.lines
-    assert canvas.rectangles == [(32, 0, 64, 32)] * 2
-    click(window, 32, 32)
-    assert state.selected_cell == (1, 1)
-    assert paint().rectangles.count((32, 32, 64, 64)) == 2
 
 
 @pytest.mark.parametrize('counter_name', ['timer', 'mine_counter'])
@@ -1137,7 +1114,6 @@ def test_geometry_layers_are_independent_of_selection_and_each_other(window, cou
         assert geometry() == []
         return lines
 
-    window.content_mode.setCurrentText('Source image')
     counter = state.snapshot.detection_id(2)
     window.result_tree.setCurrentItem(find_result_item(window.result_tree, counter))
     assert window.visualization_state.scope.grids == frozenset()
@@ -1149,13 +1125,6 @@ def test_geometry_layers_are_independent_of_selection_and_each_other(window, cou
     window.canvas.grab()
     assert [hit.identity for hit in window.canvas._painted_annotations] == [counter]
 
-    window.result_tree.setCurrentItem(find_result_item(window.result_tree, state.snapshot.geometry_id(1)))
-    window.actions['geometry_viewer'].trigger()
-    window.content_mode.setCurrentText('Recognized board')
-    assert window.viewer_content.kind == 'board'
-    lines = check_layers(7, 12)
-    assert ((32, 0, 32, 64), 1 / 16) in lines
-    assert ((0, 32, 96, 32), 1 / 16) in lines
 
 
 def test_cell_and_solver_layers_follow_displayed_boards(window, monkeypatch):
@@ -1217,7 +1186,6 @@ def test_cell_and_solver_layers_follow_displayed_boards(window, monkeypatch):
 
     for checkbox in window.layer_widgets.values():
         checkbox.setChecked(False)
-    window.content_mode.setCurrentText('Source image')
     window.canvas.set_transform(ViewportTransform())
     window.cell_visible.setChecked(True)
     window.cell_opacity.setValue(100)
@@ -1242,25 +1210,14 @@ def test_cell_and_solver_layers_follow_displayed_boards(window, monkeypatch):
     assert ((14.25, 1.5, 16.5, 3.25), 0xff00ff00) in canvas.rects
     assert 'H' not in canvas.labels
 
-    window.content_mode.setCurrentText('Recognized board')
-    window.canvas.set_transform(ViewportTransform())
-    select(selection.snapshot.detection_id(2))
-    assert window.viewer_content.board_identity == identities[1]
-    assert 'Global mine probability' in window.solver_overlay_legend.text()
-    assert 'Local mine probability' not in window.solver_overlay_legend.text()
-    canvas = paint()
-    assert canvas.labels == ['40%']
-    assert ((0, 0, 32, 32), 0xff00ff00) in canvas.rects
-    assert ((0, 0, 32, 32), 0xffff0000) not in canvas.rects
-
     window.solver_probability_labels.setChecked(False)
     canvas = paint()
     assert canvas.labels == []
-    risk = ((0, 0, 32, 32), probability_color(.4))
+    risk = ((14.25, 1.5, 16.5, 3.25), probability_color(.4))
     assert risk in canvas.rects
     window.cell_visible.setChecked(False)
     canvas = paint()
-    assert risk in canvas.rects and ((0, 0, 32, 32), 0xff00ff00) not in canvas.rects
+    assert risk in canvas.rects and ((14.25, 1.5, 16.5, 3.25), 0xff00ff00) not in canvas.rects
     window.solver_overlay.setChecked(False)
     window.cell_overlay.setCurrentText('Predicted states')
     window.cell_visible.setChecked(True)
@@ -1269,6 +1226,6 @@ def test_cell_and_solver_layers_follow_displayed_boards(window, monkeypatch):
     assert window.cell_legend.text() == STATE_LEGEND
     assert 'off' in window.solver_overlay_legend.text()
 
-    click(window, 3, 5)
+    click(window, 15, 2)
     assert selection.geometry_id() == identities[1] and selection.selected_cell == (0, 0)
     assert controller._results == analyses

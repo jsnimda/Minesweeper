@@ -239,7 +239,6 @@ def test_continuation_and_visual_changes_do_not_schedule(window, requests, monke
     monkeypatch.setattr(ui, 'capture_frame', lambda *args: Frame(np.zeros((20, 32, 3), dtype=np.uint8), None, 'continued'))
     window.capture(False, continuation=True)
     assert window.performance_panel._roots == ()
-    window.content_mode.setCurrentText('Source image')
     window.model_controls.device.setCurrentText('cpu')
     assert not requests
 

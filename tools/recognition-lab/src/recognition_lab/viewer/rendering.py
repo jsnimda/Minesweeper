@@ -9,7 +9,6 @@ import skia
 from .annotation_placement import Annotation, overlapping_annotations, place_annotations
 from .selection import AnnotationHit, bracket_dimensions, valid_bounds
 from ..recognition.state import ResultId
-from ..inspection.cell_inspection import CELL_SIZE
 from ..inspection.observation_view import canvas_bounds, INITIAL_COLOR, RETRY_COLOR
 
 DETECTION_COLORS = {'game_region': 0xffe75c32, 'game_content': 0xff21a878, 'grid': 0xff1683c7, 'mine counter': 0xffb84669, 'timer': 0xff8a5abd, 'reset button': 0xffad6200}
@@ -90,13 +89,12 @@ def renderable_observations(search, scope=None):
                  if scope is None or scope.observation is None or scope.observation == index)
 
 
-def rendering_availability(result, scope, numeric_labels, *, source_image, board=None):
+def rendering_availability(result, scope, numeric_labels, *, source_image):
     """Match viewer control availability to renderable primitives."""
     if not source_image:
-        has_geometry = board is not None
         return dict.fromkeys(('detections', 'detection_labels', 'numeric', 'crops', 'tiles',
                               'initial_tiles', 'retry_tiles'), False) | {
-            'boundaries': has_geometry, 'centers': has_geometry,
+            'boundaries': False, 'centers': False,
         }
     detection_indices = scoped_detection_indices(result, scope)
     grids = tuple(grid for index, grid in enumerate(result.grids if result is not None else ())
@@ -222,15 +220,6 @@ def draw_grid_geometry(canvas, edges, accepted, color, layers, style, magnificat
             for x in x_centers:
                 canvas.drawLine(x - radius, y, x + radius, y, marker)
                 canvas.drawLine(x, y - radius, x, y + radius, marker)
-
-
-def draw_recognized_board_geometry(canvas, recognition, layers, style, magnification, dpr):
-    board = recognition.board
-    compact = recognition.grid.compact_result
-    edges = (range(0, (board.columns + 1) * CELL_SIZE, CELL_SIZE),
-             range(0, (board.rows + 1) * CELL_SIZE, CELL_SIZE))
-    draw_grid_geometry(canvas, edges, compact.accepted, COLORS.get(compact.status, 0xffffc34d),
-                       layers, style, magnification, dpr)
 
 
 def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=None,

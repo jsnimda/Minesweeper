@@ -53,8 +53,11 @@ def test_dense_view_modes_and_pixel_inspection():
     state.dense_prediction = predict_dense(pipeline, DenseRequest.capture(state, pipeline))
     canvas = Canvas()
     session = SimpleNamespace(selection=state, frame=Frame(np.array(Image.new('RGB', (200, 200))), None, 'test'))
-    content = ViewerContent(session, canvas, Choice(OVERVIEW_MODE), Label(), Label(), Label(), Label())
-    update = content.update
+    content = ViewerContent(session, canvas, Label(), Label(), Label(), Label())
+    def update():
+        content.update(mode=mode)
+
+    mode = OVERVIEW_MODE
     update()
     assert canvas.image_size == (136, 196)
     assert 'Montage pixels' in content.content_label.text and 'Diagnostic re-inference' in content.content_label.text
@@ -62,15 +65,15 @@ def test_dense_view_modes_and_pixel_inspection():
     content.update_cursor_status(SimpleNamespace(pixel=(2, 2), rgba=(0, 0, 0, 255), x=2.5, y=2.5))
     assert 'Montage pixels' in content.cursor_status.text and 'Screenshot:' not in content.cursor_status.text
     for mode, color in ((PHASE_MODE, 'Blue'), (BOUNDARIES_MODE, 'Black')):
-        update(mode=mode)
+        content.update(mode=mode)
         assert canvas.image_size == (92, 132)
         assert 'Montage pixels' in content.content_label.text and color in content.legend_label.text
-    content.content_mode.text = CHANNEL_MODES[0]; update()
+    mode = CHANNEL_MODES[0]; update()
     assert canvas.image_size == (40, 40) and 'Model-input pixels' in content.content_label.text
     assert content.legend_label.visible and 'Blue' in content.legend_label.text
     transform = ViewportTransform(3, 13, 17)
     canvas.set_transform(transform)
-    content.content_mode.text = CHANNEL_MODES[4]; update()
+    mode = CHANNEL_MODES[4]; update()
     assert canvas.transform == transform and 'Black' in content.legend_label.text
     content.update_cursor_status(SimpleNamespace(pixel=(10, 10), rgba=(0, 0, 0, 255), x=10.5, y=10.5))
     assert 'Value: 0.500000' in content.cursor_status.text and 'Screenshot:' in content.cursor_status.text

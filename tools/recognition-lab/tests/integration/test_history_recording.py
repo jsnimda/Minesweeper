@@ -71,7 +71,6 @@ def test_internal_recapture_and_clear(window, monkeypatch):
     initialized(window)
     window.recapture_selected_geometry()
     assert recorder.current_context == context
-    window.content_mode.setCurrentText('Source image')
     assert recorder.current_context == context
     recorder.repository.clear()
     assert recorder.current_context is None

@@ -258,7 +258,6 @@ def test_cell_and_solver_availability_across_games(app, monkeypatch):
             recognition=SimpleNamespace(grid=result.grids[0])), analysis=object())
         monkeypatch.setattr(main_window, 'visible_solver_results', lambda *args: (solver_result,))
         monkeypatch.setattr(main_window, 'solver_overlay_description', lambda *args, **kwargs: 'solver')
-        window.content_mode.setCurrentText('Source image')
         window.result_tree.setCurrentItem(find_item(window.result_tree, groups[0].identity))
         assert window.visualization_state.availability['cell']
         assert window.visualization_state.availability['solver']

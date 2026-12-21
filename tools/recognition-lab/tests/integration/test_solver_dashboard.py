@@ -115,7 +115,6 @@ def test_analyze_board_shows_solver_overlay_and_respects_visibility(app, game, m
     analysis = controller.current_result.analysis
     controller._results.clear()
     monkeypatch.setattr('recognition_lab.solver_controller.analyze_board', lambda *args, **kwargs: analysis)
-    window.content_mode.setCurrentText('Source image')
     window.refresh_selection()
     window.canvas.setFixedSize(640, 480)
     window.show()

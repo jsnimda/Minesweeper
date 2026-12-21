@@ -26,7 +26,7 @@ from ..inspection.history_inspector import HistoryInspector
 from ..inspection.history_timeline import HistoryTimeline
 from ..inspection.history_panel import HistoryPanel
 from ..inspection.history_viewer import HistoryViewer
-from ..inspection.cell_inspection import cell_targets, hit_recognition, selected_bounds
+from ..inspection.cell_inspection import hit_recognition, selected_bounds
 from ..inspection.dense_inspection import (BOUNDARIES_MODE, CHANNEL_MODES, CHANNEL_NAMES, OVERVIEW_MODE,
                                           PHASE_MODE, unavailable_reason)
 from ..inspection.inspector_controller import InspectorController, selected_numeric_result
@@ -55,7 +55,7 @@ from ..viewer.desktop_overlay import Overlay, OverlayState
 from ..viewer.image_viewer import ImageViewer
 from ..viewer.rendering import (RecognitionStyle, current_numeric_labels, rendering_availability, draw,
                                 draw_boundary_selection, draw_inspection_detection_outlines,
-                                draw_recognized_board_geometry, draw_selection)
+                                draw_selection)
 from ..viewer.selection import hit_detection, image_point, selection_region
 from ..viewer.viewport import WHEEL_STEP_FACTOR
 from ..viewer.visualization_scope import VisualizationState
@@ -804,7 +804,7 @@ class MainWindow(QMainWindow):
         for label in (self.image_status, self.zoom_status, self.cursor_status, self.device_status): self.statusBar().addPermanentWidget(label)
         self.canvas.magnification_changed.connect(self.update_zoom_status)
         self.viewer_content = ViewerContent(
-            self.session, self.canvas, self.content_mode, self.content_label, self.legend_label,
+            self.session, self.canvas, self.content_label, self.legend_label,
             self.image_status, self.cursor_status)
         self.canvas.cursor_changed.connect(lambda value: self.history_viewer.cursor(value))
         self.canvas.cursor_left.connect(self.viewer_content.clear_cursor_status)
@@ -833,7 +833,6 @@ class MainWindow(QMainWindow):
     def _connect_configuration_signals(self):
         self.configuration_controller.connect_signals()
         self.model_controls.film_surface_context.toggled.connect(self.film_surface_context_changed)
-        self.content_mode.currentIndexChanged.connect(self.redraw)
 
     def film_surface_context_changed(self, enabled):
         self.pipeline.film_surface_context_enabled = enabled
@@ -906,10 +905,6 @@ class MainWindow(QMainWindow):
         bar.addAction(self.toolbar_pixel_grid)
         bar.addAction(self.minimap_toggle)
         bar.addAction(self.actions['focus'])
-        bar.addSeparator()
-        self.content_mode = WheelSafeComboBox()
-        self.content_mode.addItems(['Source image', 'Recognized board'])
-        self.content_mode_action = bar.addWidget(self.content_mode)
         bar.addSeparator()
         for key in ('geometry_viewer', 'select_cells'):
             action = self.actions[key]
@@ -1060,7 +1055,7 @@ class MainWindow(QMainWindow):
 
     def active_content_mode(self):
         if not self.geometry_viewer_active():
-            return self.content_mode.currentText()
+            return 'Source image'
         mode = self.geometry_evidence.checkedAction().data()
         if mode == 'Output':
             return self.output_channel.currentData() or self.output_group.currentData()
@@ -1082,7 +1077,6 @@ class MainWindow(QMainWindow):
         for action in self.geometry_presentation_actions.values():
             action.setVisible(contextual)
         self.actions['dense'].setVisible(output)
-        self.content_mode_action.setVisible(live and not geometry)
         self.secondary_viewer_toolbar.setVisible(cells or geometry)
 
     def show_dense_prediction(self):
@@ -1415,8 +1409,8 @@ class MainWindow(QMainWindow):
         result = self.session.result
         scope = self.visualization_state.scope
         style = RecognitionStyle(self.stroke_mode.currentData(), self.stroke_width.value(), self.vector_opacity.value() / 100)
-        solver_mode = self.active_content_mode()
-        in_context = (self.geometry_viewer_active() and solver_mode in CONTEXTUAL_MODES
+        content_mode = self.active_content_mode()
+        in_context = (self.geometry_viewer_active() and content_mode in CONTEXTUAL_MODES
                       and self.geometry_presentation_actions['In context'].isChecked())
         prediction_status = None
         if self._prediction_preview_active():
@@ -1425,27 +1419,23 @@ class MainWindow(QMainWindow):
                 if schedule_prediction:
                     self._schedule_dense_preview()
                 prediction_status = 'Loading prediction…'
-        self.viewer_content.update(mode=solver_mode, prediction_status=prediction_status, in_context=in_context)
+        self.viewer_content.update(mode=content_mode, prediction_status=prediction_status, in_context=in_context)
         cell_result = selection.cell_result
         cell_selection = selection.selected_cell
         refresh_cells = selection.refresh_cells
         self.refresh_selection_label.setText(f'{len(refresh_cells):,} selected')
         cell_mode = self.cell_overlay.currentText()
         source_image = self.viewer_content.kind == 'source' and self.session.frame is not None
-        board_result = self.viewer_content.board_result
-        board_identity = self.viewer_content.board_identity if board_result is not None else None
-        cell_results = (cell_targets(selection, 'Source image') if source_image else
-                        ((board_identity, board_result),) if board_result is not None else ())
+        cell_results = selection.cell_results() if source_image else ()
         cell_available = bool(cell_results)
         numeric_labels = (current_numeric_labels(selection, self.session.frame.image, self.pipeline)
                           if source_image else ())
-        availability = rendering_availability(result, scope, numeric_labels, source_image=source_image,
-                                              board=board_result)
+        availability = rendering_availability(result, scope, numeric_labels, source_image=source_image)
         availability['cell'] = cell_available
-        solver_results = visible_solver_results(self.solver_controller, solver_mode, board_identity)
+        solver_results = visible_solver_results(self.solver_controller) if source_image else ()
         availability['solver'] = bool(solver_results)
         self.visualization_state.set_availability(availability)
-        self.update_layer_tips(source_image=source_image, solver_mode=solver_mode)
+        self.update_layer_tips(source_image=source_image, content_mode=content_mode)
         cell_effective = self.visualization_state.effective('cell')
         self.cell_legend.setText(('Cell visualization unavailable for this content' if not cell_available else
                                   'Cell visualization off' if not self.cell_visible.isChecked() else
@@ -1472,12 +1462,11 @@ class MainWindow(QMainWindow):
             for owner, recognition in cell_results:
                 draw_cells(canvas, recognition.board, cell_mode, cell_opacity, magnification, viewport,
                            fills=fills, annotations=not fills, annotation_hits=annotation_hits,
-                           cell_identity=ResultId(owner.snapshot, 'cell', owner.index),
-                           coordinate_mode=solver_mode)
+                           cell_identity=ResultId(owner.snapshot, 'cell', owner.index))
 
         def draw_solver_layer(canvas, magnification, dpr, *, fills, annotation_hits=None):
             for value in solver_results:
-                draw_solver_overlay(canvas, value, solver_mode, magnification=magnification, dpr=dpr,
+                draw_solver_overlay(canvas, value, magnification=magnification, dpr=dpr,
                                     fills=fills, guess_outline=False, annotation_hits=annotation_hits,
                                     labels=not fills and self.solver_probability_labels.isChecked())
 
@@ -1496,7 +1485,7 @@ class MainWindow(QMainWindow):
                 if layers['detections']:
                     draw_inspection_detection_outlines(canvas, result, style, magnification, scope)
                 for value in solver_results:
-                    draw_solver_guess(canvas, value, solver_mode, magnification, dpr)
+                    draw_solver_guess(canvas, value, magnification, dpr)
                 draw(canvas, result, layers, style, magnification, dpr, numeric_labels, image_size,
                      scope, boundary_overlay=boundary_overlay, snapshot=snapshot,
                      annotation_hits=annotation_hits, annotation_opacity=annotation_opacity,
@@ -1506,30 +1495,16 @@ class MainWindow(QMainWindow):
                 draw_boundary_selection(canvas, boundary_overlay, style, magnification, dpr)
                 draw_selection(canvas, bounds, magnification, dpr, style.opacity)
                 draw_refresh_cells(canvas, cell_result.board if cell_result else None, refresh_cells,
-                                   'Source image', magnification, dpr)
-                draw_cell_outline(canvas, selected_bounds(cell_result.board if cell_result else None, cell_selection, 'Source image'), magnification, dpr)
+                                   magnification, dpr)
+                draw_cell_outline(canvas, selected_bounds(cell_result.board if cell_result else None, cell_selection), magnification, dpr)
                 return annotation_hits
-            self.canvas.set_visualization(visualize)
-        elif self.viewer_content.kind == 'board':
-            def visualize(canvas, magnification, dpr):
-                draw_cell_layer(canvas, magnification, fills=True)
-                draw_solver_layer(canvas, magnification, dpr, fills=True)
-                for value in solver_results:
-                    draw_solver_guess(canvas, value, solver_mode, magnification, dpr)
-                if board_result is not None and (layers['boundaries'] or layers['centers']):
-                    draw_recognized_board_geometry(canvas, board_result, layers, style, magnification, dpr)
-                draw_cell_layer(canvas, magnification, fills=False)
-                draw_solver_layer(canvas, magnification, dpr, fills=False)
-                draw_refresh_cells(canvas, cell_result.board if cell_result else None, refresh_cells,
-                                   'Recognized board', magnification, dpr)
-                draw_cell_outline(canvas, selected_bounds(cell_result.board if cell_result else None, cell_selection, 'Recognized board'), magnification, dpr)
             self.canvas.set_visualization(visualize)
         else:
             self.canvas.set_visualization(None)
         self.canvas.refresh_cursor()
         self.overlay.update()
 
-    def update_layer_tips(self, *, source_image, solver_mode):
+    def update_layer_tips(self, *, source_image, content_mode):
         missing_result = {
             'detections': 'No detections for this image.',
             'detection_labels': 'No detections in the current scope.',
@@ -1546,21 +1521,21 @@ class MainWindow(QMainWindow):
         for key in ('boundaries', 'centers'):
             self.visualization_state.widgets[key].setToolTip(
                 '' if availability[key] else
-                'No grid geometry for this content.' if solver_mode in ('Source image', 'Recognized board')
-                else 'Requires a source image or recognized board.')
+                'No grid geometry for this content.' if content_mode == 'Source image'
+                else 'Requires a source image.')
         cell_tip = ''
         if not availability['cell']:
             cell_tip = ('No cell recognition results for this content.'
-                        if solver_mode in ('Source image', 'Recognized board')
-                        else 'Requires a source image or recognized board.')
+                        if content_mode == 'Source image'
+                        else 'Requires a source image.')
         self.cell_visible.setToolTip(cell_tip)
         self.cell_overlay.setToolTip(cell_tip)
         self.cell_opacity.setToolTip(cell_tip)
         solver_tip = ''
         if not availability['solver']:
             solver_tip = ('No solver results for this content.'
-                          if solver_mode in ('Source image', 'Recognized board')
-                          else 'Requires a source image or recognized board.')
+                          if content_mode == 'Source image'
+                          else 'Requires a source image.')
         self.solver_overlay.setToolTip(solver_tip)
         self.solver_probability_labels.setToolTip(solver_tip or 'Shown with the solver visualization.')
 
@@ -2055,13 +2030,12 @@ class MainWindow(QMainWindow):
     def viewer_clicked(self, point, *, extend=False):
         if hasattr(self, 'history_viewer') and self.history_viewer.active:
             return
-        mode = self.active_content_mode()
-        if mode not in ('Source image', 'Recognized board'):
+        if self.active_content_mode() != 'Source image':
             return
         # Resolve on release against the current snapshot, never an ID saved at press.
         position = image_point(self.canvas.transform, point, self.canvas.image_size)
         selection = self.session.selection
-        annotation = self.canvas.annotation_at(selection.snapshot, point) if mode == 'Source image' else None
+        annotation = self.canvas.annotation_at(selection.snapshot, point)
         action = self.actions['select_cells']
         selecting = action.isEnabled() and action.isChecked()
         performance_active = self.explorer_tabs.currentWidget() is self.performance_panel.explorer
@@ -2069,8 +2043,7 @@ class MainWindow(QMainWindow):
         if annotation is not None and annotation.cell is not None:
             hit = annotation.identity, annotation.cell
         elif position is not None and (selecting or annotation is None):
-            hit = (self.viewer_content.hit_cell(mode, *position) if mode == 'Recognized board'
-                   else hit_recognition(selection, mode, *position))
+            hit = hit_recognition(selection, *position)
         if hit is not None:
             identity, cell = hit
             cell_identity = ResultId(identity.snapshot, 'cell', identity.index)
@@ -2087,10 +2060,6 @@ class MainWindow(QMainWindow):
         if selecting:
             return
         selection.clear_selected_cell()
-        if mode == 'Recognized board':
-            self._inspected_operation = None
-            self.show_diagnostics(); self.redraw()
-            return
         # Detection selection is an inspection action, independent of whether
         # its vector overlay is currently drawn.
         identity = annotation.identity if annotation is not None else hit_detection(
@@ -2113,8 +2082,6 @@ class MainWindow(QMainWindow):
             if self.geometry_viewer_active():
                 self.reset_geometry_content()
                 self.redraw()
-            else:
-                self.content_mode.setCurrentText('Source image')
             self.canvas.fit_region(bounds)
 
     def show_diagnostics(self):

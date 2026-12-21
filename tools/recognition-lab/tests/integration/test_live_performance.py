@@ -443,16 +443,6 @@ def test_viewer_targets_keep_their_inspector_context_across_outer_tabs(app, wind
     assert_producer(state.cell_result)
     window.actions['select_cells'].setChecked(False)
 
-    window.content_mode.setCurrentText('Recognized board')
-    transform = ViewportTransform(2, 20, 25)
-    window.canvas.set_transform(transform)
-    click_viewer(window, 80, 48)
-    assert state.selected_cell == (1, 2)
-    assert_producer(state.cell_result)
-    click_viewer(window, 100, 48)
-    assert state.selected.kind == 'cell' and state.selected_cell is None
-    assert_producer(state.cell_result)
-    window.content_mode.setCurrentText('Source image')
     transform = ViewportTransform(12, 20, 25)
     window.canvas.set_transform(transform)
 

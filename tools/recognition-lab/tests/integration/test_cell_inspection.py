@@ -8,34 +8,28 @@ import pytest
 from cell_recognition.labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES
 from recognition_lab.inspection.cell_inspection import cell_details, hit_cell, probability_rows, selected_bounds
 from recognition_lab.recognition.state import ResultId
-from recognition_lab.viewer.cell_visualization import CellVisualizationCache, draw_cell_outline
+from recognition_lab.viewer.cell_visualization import draw_cell_outline
 from tests.support.cells import board, geometry, publish, recognized_selection
 from recognition_lab.app.main_window import MainWindow
 from recognition_lab.viewer.viewport import ViewportTransform
 
 
-@pytest.mark.parametrize('mode,point,expected', [
-    ('Source image', (2.25, 1.5), (0, 0)),
-    ('Source image', (4.5, 3.25), (1, 1)),
-    ('Source image', (8.249, 3.249), (0, 1)),
-    ('Source image', (9.5, 3), None), ('Source image', (3, 8.75), None),
-    ('Source image', (2.249, 3), None), ('Source image', (3, 1.499), None),
-    ('Recognized board', (0, 0), (0, 0)), ('Recognized board', (32, 32), (1, 1)),
-    ('Recognized board', (95.99, 63.99), (1, 2)),
-    ('Recognized board', (96, 0), None), ('Recognized board', (0, 64), None),
-    ('Recognized board', (-.01, 0), None), ('Model input', (3, 2), None),
-    ('Model output', (3, 2), None), ('Source image', (float('nan'), 2), None),
+@pytest.mark.parametrize('point,expected', [
+    ((2.25, 1.5), (0, 0)),
+    ((4.5, 3.25), (1, 1)),
+    ((8.249, 3.249), (0, 1)),
+    ((9.5, 3), None), ((3, 8.75), None),
+    ((2.249, 3), None), ((3, 1.499), None),
+    ((float('nan'), 2), None),
 ])
-def test_hit_testing(mode, point, expected):
-    assert hit_cell(board(), mode, *point) == expected
+def test_hit_testing(point, expected):
+    assert hit_cell(board(), *point) == expected
 
 
 def test_selected_geometry_and_inspector_details():
     b = board()
-    assert selected_bounds(b, (1, 1), 'Source image') == (4.5, 3.25, 8.25, 8.75)
-    assert selected_bounds(b, (1, 1), 'Recognized board') == (32, 32, 64, 64)
-    assert selected_bounds(b, (1, 1), 'Model input') is None
-    assert selected_bounds(b, (2, 1), 'Source image') is None
+    assert selected_bounds(b, (1, 1)) == (4.5, 3.25, 8.25, 8.75)
+    assert selected_bounds(b, (2, 1)) is None
     detail = cell_details(b, (1, 1))
     assert detail.row == 1 and detail.column == 1 and detail.rectangle == (4.5, 3.25, 8.25, 8.75)
     assert np.shares_memory(detail.patch, b.cell_images)
@@ -54,17 +48,13 @@ def test_selected_geometry_and_inspector_details():
     assert probability_rows(('a', 'b', 'c'), [.1, .7, .7]) == (('b', .7), ('c', .7), ('a', .1))
 
 
-def test_result_identity_and_cache_survive_selection_only(monkeypatch):
-    from recognition_lab.viewer import cell_visualization
-    calls = []
-    monkeypatch.setattr(cell_visualization, 'render_board', lambda b: calls.append(b) or object())
+def test_result_identity_survives_selection_only():
     selection = recognized_selection(board())
     first = selection.cell_result
     second = replace(first, board=board())
-    cache = CellVisualizationCache(); image = cache.get(first)
     assert selection.select_cell(0, 1) and selection.selected_cell == (0, 1)
     assert not selection.cell_result.board.extraction_valid[0, 1]
-    assert selection.select_cell(1, 2) and cache.get(first) is image and len(calls) == 1
+    assert selection.select_cell(1, 2) and selection.cell_result is first
     publish(selection, second)
     assert selection.selected_cell is None
     assert selection.select_cell(1, 0)
@@ -81,13 +71,13 @@ def test_highlight_uses_exact_bounds_and_screen_consistent_strokes():
             self.draws.append(((rect.left(), rect.top(), rect.right(), rect.bottom()),
                                paint.getStrokeWidth(), paint.getColor()))
     canvas = Canvas()
-    bounds = selected_bounds(board(), (1, 1), 'Source image')
+    bounds = selected_bounds(board(), (1, 1))
     draw_cell_outline(canvas, bounds, 4, 2)
     assert len(canvas.draws) == 2
     assert canvas.draws[0][0] == pytest.approx(bounds)
     assert [entry[1] for entry in canvas.draws] == pytest.approx([2, 1])
     assert [entry[2] for entry in canvas.draws] == [0xff000000, 0xffffffff]
-    draw_cell_outline(canvas, selected_bounds(board(), (1, 1), 'Model output'), 4, 2)
+    draw_cell_outline(canvas, selected_bounds(board(), None), 4, 2)
     assert len(canvas.draws) == 2
 
 
@@ -114,16 +104,10 @@ def test_click_priority_modes_and_detection_fallback():
     content.value = 'Model input'
     MainWindow.viewer_clicked(window, (0, 0))
     assert selection.selected_cell == (0, 1)
-    from recognition_lab.viewer.content import ViewerContent
-
-    window.viewer_content = ViewerContent(window.session, window.canvas, content, None, None, None, None)
-    window.viewer_content.board_identity = selection.geometry_id()
-    window.viewer_content.board_result = selection.cell_result
-    content.value = 'Recognized board'; window.canvas.image_size = (96, 64)
+    content.value = 'Source image'
     window.canvas.transform = ViewportTransform(2, 3, 5)
-    MainWindow.viewer_clicked(window, (131, 69))
+    MainWindow.viewer_clicked(window, window.canvas.transform.to_viewport(9, 6))
     assert selection.selected_cell == (1, 2) and selection.selected == cell_identity
-    content.value = 'Source image'; window.canvas.image_size = (10, 10)
     window.canvas.transform = ViewportTransform()
     MainWindow.viewer_clicked(window, (2.1, 1.1))
     assert selection.selected_cell is None and selection.selected == selected_detection and 'tree' in events

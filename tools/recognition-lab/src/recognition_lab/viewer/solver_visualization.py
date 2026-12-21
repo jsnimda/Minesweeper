@@ -16,13 +16,10 @@ GUESS_COLOR = 0xffffff00
 SAFE_COLOR = 0x6622c55e  # Translucent green; independent of recognition overlay opacity.
 
 
-def visible_solver_results(controller, mode, board_identity=None):
-    """Read eligible analyses for the displayed coordinate space."""
-    if mode != 'Source image' and (mode != 'Recognized board' or board_identity is None):
-        return ()
-    return tuple(result for identity, result in controller.results()
-                 if (mode == 'Source image' or identity == board_identity)
-                 and result.analysis.status != AnalysisStatus.CONTRADICTORY
+def visible_solver_results(controller):
+    """Read noncontradictory analyses for source overlays."""
+    return tuple(result for _, result in controller.results()
+                 if result.analysis.status != AnalysisStatus.CONTRADICTORY
                  and result.analysis.consistency != Consistency.CONTRADICTORY)
 
 
@@ -92,7 +89,7 @@ def _draw_label(canvas, rect, probability, magnification, dpr, *, measure_bounds
         return tuple(background)
 
 
-def draw_solver_overlay(canvas, result, mode, *, labels=False,
+def draw_solver_overlay(canvas, result, *, labels=False,
                            magnification=1, dpr=1, fills=True, guess_outline=True,
                            annotation_hits=None):
     """Draw one eligible result according to its actual solving method."""
@@ -123,7 +120,7 @@ def draw_solver_overlay(canvas, result, mode, *, labels=False,
             if not 0 <= class_id < len(VISIBLE_CLASSES) or VISIBLE_CLASSES[class_id] not in (
                     'hidden', 'flag', 'question_mark'):
                 continue
-        bounds = selected_bounds(board, cell, mode)
+        bounds = selected_bounds(board, cell)
         if bounds is None:
             continue
         rect = skia.Rect.MakeLTRB(*bounds)
@@ -137,20 +134,20 @@ def draw_solver_overlay(canvas, result, mode, *, labels=False,
                 annotation_hits.append(AnnotationHit(label_bounds, cell_identity, cell))
 
     if guess_outline:
-        _draw_guess_outline(canvas, analysis, board, mode, magnification, dpr)
+        _draw_guess_outline(canvas, analysis, board, magnification, dpr)
 
 
-def draw_solver_guess(canvas, result, mode, magnification, dpr):
-    _draw_guess_outline(canvas, result.analysis, result.request.recognition.board, mode, magnification, dpr)
+def draw_solver_guess(canvas, result, magnification, dpr):
+    _draw_guess_outline(canvas, result.analysis, result.request.recognition.board, magnification, dpr)
 
 
-def _draw_guess_outline(canvas, analysis, board, mode, magnification, dpr):
+def _draw_guess_outline(canvas, analysis, board, magnification, dpr):
     if not getattr(analysis, 'probabilities', None) or magnification <= 0:
         return
     guess = select_guess(analysis, board)
     if guess is None:
         return
-    bounds = selected_bounds(board, guess[1], mode)
+    bounds = selected_bounds(board, guess[1])
     if bounds is not None:
         paint = skia.Paint(Color=GUESS_COLOR, AntiAlias=True,
                            Style=skia.Paint.kStroke_Style,

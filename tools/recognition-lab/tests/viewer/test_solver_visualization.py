@@ -30,39 +30,31 @@ def result(*, status=AnalysisStatus.COMPLETE, consistency=Consistency.CONSISTENT
                                                     consistency=consistency))
 
 
-def test_safe_cell_mapping_and_transparency_for_both_views():
+def test_safe_cell_mapping_and_transparency_in_source():
     value = result()
     canvas = Canvas()
-    draw_solver_overlay(canvas, value, 'Source image')
+    draw_solver_overlay(canvas, value)
     assert canvas.rects == [((8.75, .5, 12., 4.25), SAFE_COLOR),
                             ((1.25, 4.25, 3.5, 11.5), SAFE_COLOR),
                             ((3.5, 4.25, 8.75, 11.5), MINE_COLOR)]
-    canvas = Canvas()
-    draw_solver_overlay(canvas, value, 'Recognized board')
-    assert canvas.rects == [((64., 0., 96., 32.), SAFE_COLOR),
-                            ((0., 32., 32., 64.), SAFE_COLOR),
-                            ((32., 32., 64., 64.), MINE_COLOR)]
     assert 0 < skia.ColorGetA(SAFE_COLOR) < 255
 
 
 def test_visibility_and_contradictions():
     value = result()
     controller = SimpleNamespace(results=lambda: ((0, value),))
-    for mode in ('Model input', 'Known mask'):
-        assert visible_solver_results(controller, mode) == ()
-    assert visible_solver_results(controller, 'Source image') == (value,)
-    assert visible_solver_results(controller, 'Recognized board', 0) == (value,)
+    assert visible_solver_results(controller) == (value,)
     value = result(status=AnalysisStatus.CONTRADICTORY)
-    assert visible_solver_results(controller, 'Source image') == ()
+    assert visible_solver_results(controller) == ()
     value = result(consistency=Consistency.CONTRADICTORY)
-    assert visible_solver_results(controller, 'Recognized board', 0) == ()
+    assert visible_solver_results(controller) == ()
 
 
 def test_budget_exhaustion_and_unknown_or_carried_recognition_are_explained():
     value = result(status=AnalysisStatus.BUDGET_EXHAUSTED, consistency=Consistency.UNKNOWN,
                    carried=True)
     canvas = Canvas()
-    draw_solver_overlay(canvas, value, 'Source image')
+    draw_solver_overlay(canvas, value)
     assert len(canvas.rects) == 3
     text = solver_overlay_description(value)
     assert 'consistency is unknown' in text
@@ -108,19 +100,19 @@ def test_probability_mode_uses_actual_method_and_skips_revealed_or_unknown():
                                     ((1, 0), Fraction(1, 3)), ((1, 1), Fraction(1)),
                                     ((1, 2), Fraction(1, 10**100)))
     canvas = Canvas()
-    draw_solver_overlay(canvas, value, 'Recognized board')
-    assert canvas.rects == [((0., 0., 32., 32.), SAFE_COLOR),
-                            ((0., 32., 32., 64.), probability_color(Fraction(1, 3))),
-                            ((32., 32., 64., 64.), probability_color(Fraction(1))),
-                            ((64., 32., 96., 64.), probability_color(Fraction(1, 10**100)))]
+    draw_solver_overlay(canvas, value)
+    assert canvas.rects == [((1.25, .5, 3.5, 4.25), SAFE_COLOR),
+                            ((1.25, 4.25, 3.5, 11.5), probability_color(Fraction(1, 3))),
+                            ((3.5, 4.25, 8.75, 11.5), probability_color(Fraction(1))),
+                            ((8.75, 4.25, 12., 11.5), probability_color(Fraction(1, 10**100)))]
     assert 'Local mine probability' in solver_overlay_description(value)
     value.analysis.method = AnalysisMethod.GLOBAL_PROBABILITY
     assert 'Global mine probability' in solver_overlay_description(value)
     value.analysis.method = AnalysisMethod.DEDUCTION
     canvas = Canvas()
-    draw_solver_overlay(canvas, value, 'Recognized board')
-    assert canvas.rects == [((64., 0., 96., 32.), SAFE_COLOR), ((0., 32., 32., 64.), SAFE_COLOR),
-                            ((32., 32., 64., 64.), MINE_COLOR)]
+    draw_solver_overlay(canvas, value)
+    assert canvas.rects == [((8.75, .5, 12., 4.25), SAFE_COLOR), ((1.25, 4.25, 3.5, 11.5), SAFE_COLOR),
+                            ((3.5, 4.25, 8.75, 11.5), MINE_COLOR)]
 
 
 def test_percentage_labels_require_space_and_can_be_disabled():
@@ -140,17 +132,17 @@ def test_percentage_labels_require_space_and_can_be_disabled():
     value.analysis.method = AnalysisMethod.GLOBAL_PROBABILITY
     value.analysis.probabilities = (((0, 0), Fraction(0)), ((1, 1), Fraction(1)))
     canvas = TextCanvas()
-    draw_solver_overlay(canvas, value, 'Recognized board', labels=True, magnification=2)
+    draw_solver_overlay(canvas, value, labels=True, magnification=20)
     assert canvas.labels == ['0%', '100%']
     canvas = TextCanvas()
-    draw_solver_overlay(canvas, value, 'Recognized board', labels=True, magnification=.5)
+    draw_solver_overlay(canvas, value, labels=True, magnification=.5)
     assert not canvas.labels and len(canvas.rects) == 2
     canvas = TextCanvas()
-    draw_solver_overlay(canvas, value, 'Recognized board', labels=False, magnification=2)
+    draw_solver_overlay(canvas, value, labels=False, magnification=20)
     assert not canvas.labels and len(canvas.rects) == 2
 
 
-def test_guess_outline_uses_same_candidate_in_both_views():
+def test_guess_outline_uses_same_candidate_in_source():
     from fractions import Fraction
     from cell_recognition.labels import VISIBLE_CLASSES
     from recognition_lab.viewer.solver_visualization import GUESS_COLOR
@@ -164,12 +156,10 @@ def test_guess_outline_uses_same_candidate_in_both_views():
     value.analysis.unresolved = ((0, 1), (1, 2))
     value.analysis.method = AnalysisMethod.LOCAL_PROBABILITY
     value.analysis.probabilities = (((1, 2), Fraction(1, 3)), ((0, 1), Fraction(1, 3)))
-    for mode, expected in [('Source image', (3.5, .5, 8.75, 4.25)),
-                           ('Recognized board', (32., 0., 64., 32.))]:
-        canvas = Canvas()
-        draw_solver_overlay(canvas, value, mode,
-                            magnification=2, dpr=2)
-        assert [rect for rect, color in canvas.rects if color == GUESS_COLOR] == [expected]
+    canvas = Canvas()
+    draw_solver_overlay(canvas, value,
+                        magnification=2, dpr=2)
+    assert [rect for rect, color in canvas.rects if color == GUESS_COLOR] == [(3.5, .5, 8.75, 4.25)]
 
 
 @pytest.mark.parametrize('status,consistency', [
@@ -189,17 +179,14 @@ def test_incomplete_or_unconfirmed_analysis_has_no_guess_outline(status, consist
     value.analysis.mines = ()
     value.analysis.method = AnalysisMethod.LOCAL_PROBABILITY
     value.analysis.probabilities = (((1, 2), Fraction(1, 3)),)
-    for mode in ('Source image', 'Recognized board'):
-        canvas = Canvas()
-        draw_solver_overlay(canvas, value, mode)
-        assert all(color != GUESS_COLOR for _, color in canvas.rects)
+    canvas = Canvas()
+    draw_solver_overlay(canvas, value)
+    assert all(color != GUESS_COLOR for _, color in canvas.rects)
 
 
-def test_basic_method_displays_proven_mines_in_both_views():
+def test_basic_method_displays_proven_mines_in_source():
     value = result(consistency=Consistency.UNKNOWN)
     value.analysis.method = AnalysisMethod.BASIC
-    for mode, bounds in [('Source image', (3.5, 4.25, 8.75, 11.5)),
-                         ('Recognized board', (32., 32., 64., 64.))]:
-        canvas = Canvas()
-        draw_solver_overlay(canvas, value, mode)
-        assert (bounds, MINE_COLOR) in canvas.rects
+    canvas = Canvas()
+    draw_solver_overlay(canvas, value)
+    assert ((3.5, 4.25, 8.75, 11.5), MINE_COLOR) in canvas.rects

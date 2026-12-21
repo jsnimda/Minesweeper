@@ -11,7 +11,7 @@ class HistoryViewer:
         self._images = []
         self.mode = QComboBox()
         self.mode.setToolTip('Recorded images associated with the selected record')
-        self.mode_action = window.viewer_toolbar.insertWidget(window.content_mode_action, self.mode)
+        self.mode_action = window.viewer_toolbar.insertWidget(window.actions['geometry_viewer'], self.mode)
         self.mode_action.setVisible(False)
         self.mode.currentIndexChanged.connect(self.draw)
         window.history_panel.record_selected.connect(self.select)

@@ -10,14 +10,7 @@ from tests.support.cells import cell_pipeline, grids_result, publish, recognitio
 from recognition_lab.viewer.viewport import ViewportTransform
 
 
-def test_source_and_board_viewport_states_and_no_replacement_for_same_result():
-
-    class Choice:
-        def __init__(self, text):
-            self.text = text
-
-        def currentText(self):
-            return self.text
+def test_source_navigation_survives_recognition_updates():
 
     class Label:
         def setText(self, value):
@@ -62,11 +55,8 @@ def test_source_and_board_viewport_states_and_no_replacement_for_same_result():
     state = RecognitionSelection()
     frame = Frame(np.array(Image.new("RGB", (100, 100))), None, "test")
     canvas = Canvas()
-    reconstructed = Image.new("RGB", (64, 32))
     content = ViewerContent(SimpleNamespace(selection=state, frame=frame), canvas,
-                           Choice("Source image"), Label(), Label(), Label(), Label())
-    content._cell_cache = SimpleNamespace(
-        get=lambda result, build: reconstructed if result is not None and build else None)
+                            Label(), Label(), Label(), Label())
     content._view_key = ("source", id(frame))
     content.kind = "source"
     content.update()
@@ -80,30 +70,13 @@ def test_source_and_board_viewport_states_and_no_replacement_for_same_result():
     state.bind_cell_context(lambda: frame.image, cell_pipeline())
     state.replace(result, fallback_to_first_grid=True)
     publish(state, recognition(frame.image, result, result.grids[0], board))
-    content.content_mode.text = "Recognized board"
     content.update()
-    assert content.kind == "board" and canvas.image_size == (64, 32)
-    assert canvas.calls == 1
-    assert content.image_status.text == "Board: 64 × 32"
-    assert "1 valid, 1 invalid" in content.content_label.text
-    canvas.set_transform(ViewportTransform(3, 13, 17))
+    assert content.kind == 'source' and canvas.image_size == (100, 100)
     assert state.select_cell(0, 1)
     content.update()
-    assert canvas.calls == 1 and canvas.transform == ViewportTransform(3, 13, 17)
-
-    content.content_mode.text = "Source image"
-    content.update()
-    assert canvas.calls == 2 and canvas.transform == ViewportTransform(2, 7, 9)
-    content.content_mode.text = "Recognized board"
-    content.update()
-    assert canvas.calls == 3 and canvas.transform == ViewportTransform(3, 13, 17)
-
     state.clear_cells()
     content.update()
-    assert canvas.calls == 4 and canvas.image_size is None
-    assert "unavailable" in content.content_label.text
-    content.update()
-    assert canvas.calls == 4
+    assert canvas.calls == 0 and canvas.transform == ViewportTransform(2, 7, 9)
 
 
 def test_observation_and_mask_viewports_preserve_navigation_and_reject_stale_selection():
@@ -140,12 +113,12 @@ def test_observation_and_mask_viewports_preserve_navigation_and_reject_stale_sel
     trial = nodes(state.snapshot)['preliminary'].children[0].id
     retry = nodes(state.snapshot)['observations'].children[1].id
     state.select(trial)
-    choice = SimpleNamespace(text='Observation input')
-    choice.currentText = lambda: choice.text
+    mode = 'Model input'
     canvas = Canvas()
     session = SimpleNamespace(selection=state, frame=Frame(np.array(Image.new('RGB', (200, 200))), None, 'test'))
-    content = ViewerContent(session, canvas, choice, Label(), Label(), Label(), Label())
-    update = content.update
+    content = ViewerContent(session, canvas, Label(), Label(), Label(), Label())
+    def update():
+        content.update(mode=mode)
     update()
     assert canvas.image is trials[0].prepared.image
     assert content.image_status.text == 'Model input: 40 × 40'
@@ -154,14 +127,14 @@ def test_observation_and_mask_viewports_preserve_navigation_and_reject_stale_sel
     canvas.set_transform(transform)
     update()
     assert canvas.calls == 1 and canvas.transform == transform
-    choice.text = 'Known mask'; update()
+    mode = 'Known mask'; update()
     assert np.array_equal(np.asarray(canvas.image)[:, :, 0] == 255, trials[0].prepared.known_mask)
     mask_transform = ViewportTransform(3, 13, 17)
     canvas.set_transform(mask_transform)
     state.select(retry); update()
     assert canvas.transform == mask_transform
     assert np.array_equal(np.asarray(canvas.image)[:, :, 0] == 255, boundary.observations[1].prepared.known_mask)
-    choice.text = 'Observation input'; update()
+    mode = 'Model input'; update()
     assert canvas.transform == transform and canvas.image is boundary.observations[1].prepared.image
     state.replace(result, geometry_update=True); update()
     assert canvas.image is None and 'Select a trial or observation' in content.content_label.text

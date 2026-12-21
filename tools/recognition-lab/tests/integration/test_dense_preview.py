@@ -260,7 +260,7 @@ def test_geometry_follows_actual_tree_selection_and_respects_manual_deactivation
     assert not requests
 
 
-def test_geometry_and_cell_tools_are_optional_and_cell_tool_takes_priority(window):
+def test_geometry_and_cell_tools_are_optional_and_cell_tool_takes_priority(app, window):
     from tests.integration.test_capture_continuation import initialized
 
     initialized(window)
@@ -275,7 +275,19 @@ def test_geometry_and_cell_tools_are_optional_and_cell_tool_takes_priority(windo
     assert not geometry_button.autoRaise() and not cell_button.autoRaise()
     assert geometry.isChecked() and geometry_button.isChecked()
 
+    window.resize(1650, 900)
+    window.show()
+    app.processEvents()
+    toolbar = window.viewer_toolbar
+
+    def positions():
+        toolbar.layout().activate()
+        assert geometry_button.isVisible() and cell_button.isVisible()
+        return geometry_button.x(), cell_button.x()
+
+    initial_positions = positions()
     cells.trigger()
+    assert positions() == initial_positions
     assert cells.isChecked() and not geometry.isChecked()
     assert cell_button.isChecked() and not geometry_button.isChecked()
     # Detection and geometry both refer to the same grid.
@@ -286,15 +298,18 @@ def test_geometry_and_cell_tools_are_optional_and_cell_tool_takes_priority(windo
     assert state.refresh_cells == retained
 
     geometry.trigger()
+    assert positions() == initial_positions
     assert geometry.isChecked() and not cells.isChecked()
     assert geometry_button.isChecked() and not cell_button.isChecked()
     cells.setEnabled(False)
     assert not cell_button.isEnabled()
     assert window.active_content_mode() == 'Source image'
     geometry.trigger()
+    assert positions() == initial_positions
     window.refresh_selection()
     assert not geometry.isChecked() and not cells.isChecked()
     assert window.secondary_viewer_toolbar.isHidden() and state.refresh_cells == retained
+    assert window.viewer_content.kind == 'source' and window.active_content_mode() == 'Source image'
 
 
 def test_geometry_retains_model_input_without_original_model(app, window, preview):

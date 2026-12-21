@@ -215,13 +215,12 @@ def test_mouse_failure_invalidates_prior_analysis(app, game):
     assert 'Mouse execution: 1 /' in game.window.session_log.text()
 
 
-def test_recognized_board_viewport_is_preserved(app, game):
+def test_source_viewport_is_preserved(app, game):
     window = game.window
-    window.content_mode.setCurrentText('Recognized board')
     window.canvas.set_transform(ViewportTransform(1.5, 7, -2))
     window.actions['play_next_step'].trigger()
     drain(app, window)
-    assert window.content_mode.currentText() == 'Recognized board'
+    assert window.active_content_mode() == 'Source image'
     assert window.canvas.transform == ViewportTransform(1.5, 7, -2)
     assert not game.warnings
 
