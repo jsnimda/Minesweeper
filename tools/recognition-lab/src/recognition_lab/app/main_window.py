@@ -769,7 +769,7 @@ class MainWindow(QMainWindow):
         for key, label in [('open_image', 'Open image'), ('open_folder', 'Open folder'),
                            ('capture_screen', 'Capture screen'), ('capture_continue', 'Capture and continue'), ('capture_region', 'Capture region'),
                            ('yolo', 'Detect'), ('geometry', 'Geometry'), ('all', 'Run all'),
-                           ('fit', 'Fit'), ('actual', 'Actual size'), ('focus', 'Focus'),
+                           ('fit', 'Fit'), ('focus', 'Focus'),
                            ('configuration', 'Run Configuration'), ('preferences', 'Preferences')]:
             self.actions[key].setIconText(label)
         for group in (('open_image', 'open_folder', 'capture_screen', 'capture_continue', 'capture_region'),
@@ -883,12 +883,30 @@ class MainWindow(QMainWindow):
         self.zoom_out = QAction('Zoom out', self); self.zoom_out.setToolTip('Zoom out at viewport center')
         self.zoom_out.triggered.connect(lambda: self.canvas.zoom_by(1 / WHEEL_STEP_FACTOR))
         bar.addAction(self.zoom_out)
-        self.zoom_selector = ZoomSelector(self.canvas, self.actions['actual'])
+        self.zoom_selector = ZoomSelector(self.canvas)
         bar.addWidget(self.zoom_selector)
         self.zoom_in = QAction('Zoom in', self); self.zoom_in.setToolTip('Zoom in at viewport center')
         self.zoom_in.triggered.connect(lambda: self.canvas.zoom_by(WHEEL_STEP_FACTOR))
         bar.addAction(self.zoom_in)
         bar.addAction(self.actions['fit'])
+        actual = self.actions['actual']
+        actual.setIconText('1:1')
+        bar.addAction(actual)
+        bar.widgetForAction(actual).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        bar.addSeparator()
+        self.toolbar_pixel_grid = QAction('Show source pixel grid', self)
+        self.toolbar_pixel_grid.setCheckable(True)
+        self.toolbar_pixel_grid.setToolTip('Show source pixel grid at 800% magnification or greater')
+        self.minimap_toggle = QAction('Show minimap', self)
+        self.minimap_toggle.setCheckable(True); self.minimap_toggle.setChecked(True)
+        self.minimap_toggle.setToolTip('Show minimap when the image is not fully visible')
+        self.minimap_toggle.toggled.connect(self.canvas.set_minimap_enabled)
+        overlays = self.actions['show_overlays']
+        bar.addAction(overlays)
+        bar.widgetForAction(overlays).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        bar.addAction(self.toolbar_pixel_grid)
+        bar.addAction(self.minimap_toggle)
+        bar.addAction(self.actions['focus'])
         bar.addSeparator()
         self.content_mode = WheelSafeComboBox(); self.content_mode.addItems(['Source image', 'Recognized board', 'Observation input', 'Known mask', *PREDICTION_MODES])
         self.content_mode.setToolTip('Select a trial or observation to inspect its input or mask. Choose a prediction view to preview dense channels.')
@@ -899,26 +917,6 @@ class MainWindow(QMainWindow):
         select_cells = self.actions['select_cells']
         bar.addAction(select_cells)
         bar.widgetForAction(select_cells).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        bar.addSeparator()
-        self.toolbar_pixel_grid = QAction('Show source pixel grid', self)
-        self.toolbar_pixel_grid.setCheckable(True)
-        self.toolbar_pixel_grid.setToolTip('Show source pixel grid at 800% magnification or greater')
-        self.minimap_toggle = QAction('Show minimap', self)
-        self.minimap_toggle.setCheckable(True); self.minimap_toggle.setChecked(True)
-        self.minimap_toggle.setToolTip('Show minimap when the image is not fully visible')
-        self.minimap_toggle.toggled.connect(self.canvas.set_minimap_enabled)
-        spacer = QWidget(); spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        bar.addWidget(spacer)
-        view_options = QToolButton(bar)
-        view_options.setText('View options')
-        view_options.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        menu = QMenu(view_options)
-        menu.addActions([
-            self.actions['show_overlays'], self.toolbar_pixel_grid,
-            self.minimap_toggle, self.actions['focus'],
-        ])
-        view_options.setMenu(menu)
-        bar.addWidget(view_options)
 
         self.setup_secondary_viewer_toolbar()
 

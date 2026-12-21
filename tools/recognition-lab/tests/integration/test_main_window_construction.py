@@ -68,31 +68,37 @@ def test_initial_window_structure_and_shared_actions(monkeypatch):
         app.processEvents()
 
 
-def test_viewer_toolbar_order_and_shared_menu_actions(window):
+def test_viewer_toolbar_order_presentation_and_shared_actions(window):
     toolbar = window.viewer_toolbar
     actions = window.actions
     entries = [action for action in toolbar.actions() if not action.isSeparator()]
     assert entries[0] is window.zoom_out
     assert toolbar.widgetForAction(entries[1]) is window.zoom_selector
-    assert entries[2:8] == [
-        window.zoom_in, actions['fit'], window.history_viewer.mode_action,
-        window.content_mode_action, actions['dense'], actions['select_cells'],
+    overlays = actions['show_overlays']
+    grid = window.toolbar_pixel_grid
+    minimap = window.minimap_toggle
+    focus = actions['focus']
+    assert entries[2:] == [
+        window.zoom_in, actions['fit'], actions['actual'], overlays, grid, minimap, focus,
+        window.history_viewer.mode_action, window.content_mode_action,
+        actions['dense'], actions['select_cells'],
     ]
-    assert actions['actual'] not in entries
     assert not window.history_viewer.mode_action.isVisible()
     assert window.content_mode_action.isVisible()
 
-    button = toolbar.widgetForAction(entries[-1])
-    assert button.text() == 'View options'
-    assert button.popupMode() == QToolButton.ToolButtonPopupMode.InstantPopup
-    menu_actions = button.menu().actions()
-    assert menu_actions == [
-        actions['show_overlays'], window.toolbar_pixel_grid,
-        window.minimap_toggle, actions['focus'],
-    ]
-    assert all(action not in entries and action.isCheckable() for action in menu_actions)
+    overlay_button = toolbar.widgetForAction(overlays)
+    assert overlay_button.defaultAction() is overlays
+    assert overlay_button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextOnly
+    assert overlay_button.text() == 'Show overlays'
+    for action in (grid, minimap, focus):
+        button = toolbar.widgetForAction(action)
+        assert button.defaultAction() is action
+        assert button.toolButtonStyle() == toolbar.toolButtonStyle()
+        assert not button.icon().isNull()
+    assert grid.toolTip() == 'Show source pixel grid at 800% magnification or greater'
+    assert minimap.toolTip() == 'Show minimap when the image is not fully visible'
+    assert all(action.isCheckable() for action in (overlays, grid, minimap, focus))
 
-    overlays, grid, minimap, focus = menu_actions
     overlays.trigger()
     assert not window.show_overlays.isChecked() and not window.canvas.overlays_visible
     window.show_overlays.setChecked(True)
@@ -188,23 +194,25 @@ def test_cell_selection_toolbar_restores_live_mode_after_history(app, window, tm
     assert window.actions['clear_refresh_cells'].isEnabled()
 
 
-def test_actual_size_zoom_entry_reuses_action_and_refreshes_percentage(window):
+def test_actual_size_button_reuses_action_and_refreshes_percentage(window):
     selector = window.zoom_selector
     actual = window.actions['actual']
-    index = selector.findText('Actual size')
-    assert index >= 0
-    item = selector.model().item(index)
-    assert item.icon().cacheKey() == actual.icon().cacheKey()
-    actual.setEnabled(False)
-    assert not item.isEnabled()
-    actual.setEnabled(True)
-    assert item.isEnabled()
+    button = window.viewer_toolbar.widgetForAction(actual)
+    assert button.defaultAction() is actual
+    assert button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextOnly
+    assert button.text() == '1:1'
+    assert button.toolTip() == actual.toolTip() == 'View the image at actual size (1)'
+    assert not actual.icon().isNull()
+    assert all(selector.itemText(i).endswith('%') for i in range(selector.count()))
     assert actual.shortcut().toString() == '1'
     assert actual in window.canvas.actions()
+    actual.setEnabled(False)
+    assert not button.isEnabled()
+    actual.setEnabled(True)
+    assert button.isEnabled()
 
     window.canvas.set_magnification(4)
-    selector.setCurrentIndex(index)
-    selector.activated.emit(index)
+    actual.trigger()
     assert window.canvas.magnification() == pytest.approx(1)
     assert selector.currentText() == '100%'
 
