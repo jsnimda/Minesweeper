@@ -30,7 +30,7 @@ class HistoryViewer:
         if not self.active:
             self.saved = (w.canvas.source_image, w.canvas.transform, w.canvas.mode,
                           w.workspace.currentWidget(), w.canvas.visualization, w.inspector_pages.currentWidget(),
-                          w.inspection_tabs.currentWidget())
+                          w.inspection_tabs.currentWidget(), w.canvas.contextual_evidence)
             self.mode_action.setVisible(True)
             w.workspace.setCurrentWidget(w.viewer_container)
         self.record = record
@@ -89,11 +89,12 @@ class HistoryViewer:
     def return_to_live(self):
         if not self.active: return
         w = self.window
-        image, transform, mode, workspace, visualization, inspector, inspection_panel = self.saved
+        image, transform, mode, workspace, visualization, inspector, inspection_panel, evidence = self.saved
         self.record = self.capture = self.saved = None
         self._images = []
         self.mode_action.setVisible(False)
         w.canvas.set_image(image)
+        w.canvas.set_contextual_evidence(evidence)
         w.canvas.set_visualization(visualization)
         w.workspace.setCurrentWidget(workspace); w.refresh_inspector_tabs(restore=inspector)
         w.inspection_tabs.setCurrentWidget(inspection_panel)

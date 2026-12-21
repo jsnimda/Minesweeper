@@ -50,6 +50,7 @@ class ImageViewer(QWidget):
         self.sampling_image = None
         self.source_image = None
         self.visualization = None
+        self.contextual_evidence = None
         self._painted_annotations = ()
         self._annotation_view = None
         self.sampling_config = SamplingConfig()
@@ -78,12 +79,19 @@ class ImageViewer(QWidget):
         self.sampling_image = None if self.image is None else SamplingImage(self.image)
         self.image_size = None if image is None else image.size
         self.visualization = None
+        self.contextual_evidence = None
         self._painted_annotations = ()
         self._annotation_view = None
         self._clear_interaction()
         self.minimap.set_source(self.source_image)
         self.mode = 'fit'
         self.fit()
+        self.update()
+
+    def set_contextual_evidence(self, evidence):
+        self.contextual_evidence = evidence
+        self.cancel_pointer()
+        self.invalidate_annotation_hits()
         self.update()
 
     def set_sampling_config(self, config):
@@ -322,10 +330,12 @@ class ImageViewer(QWidget):
             canvas.scale(tr.scale, tr.scale)
             mode = select_sampling(self.sampling_config, tr.scale, dpr)
             self.sampling_image.draw(canvas, mode)
+            if self.contextual_evidence is not None:
+                self.contextual_evidence.draw(canvas, mode)
             # The pixel grid is above the source image, below heatmaps and vectors.
-            if self.overlays_visible and self.pixel_grid_visible:
+            elif self.overlays_visible and self.pixel_grid_visible:
                 self._draw_pixel_grid(canvas, dpr)
-            if self.visualization is not None:
+            if self.contextual_evidence is None and self.visualization is not None:
                 # Keep annotation placement and hit targets current while hiding their paint.
                 canvas.save()
                 if not self.overlays_visible:

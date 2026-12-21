@@ -10,7 +10,11 @@ from ..inspection.dense_inspection import (CHANNEL_MODES, MONTAGE_CHANNELS, OVER
 from ..inspection.observation_view import mask_image
 from ..recognition.session import RecognitionSession
 from .cell_visualization import CellVisualizationCache
+from .contextual_evidence import ContextualEvidence
 from .viewport import reanchor_viewport
+
+
+CONTEXTUAL_MODES = ('Model input', 'Known mask', *CHANNEL_MODES)
 
 
 class ViewerContent:
@@ -26,6 +30,7 @@ class ViewerContent:
         self._cell_cache = CellVisualizationCache()
         self._view_states = {}
         self._view_key = None
+        self._screenshot_key = None
         self.kind = None
         self.board_identity = None
         self.board_result = None
@@ -38,21 +43,30 @@ class ViewerContent:
         self.clear_cursor_status()
         self._view_states.clear()
         self._view_key = None
+        self._screenshot_key = None
         self.kind = None
         self.board_identity = None
         self.board_result = None
 
-    def _set_image(self, kind, key, image):
+    def _set_image(self, kind, key, image, *, screenshot_key=None, evidence=None):
         self.clear_cursor_status()
         canvas = self.canvas
+        previous_kind = self.kind
+        previous_screenshot = self._screenshot_key
+        self.kind, self._view_key, self._screenshot_key = kind, key, screenshot_key
+        if screenshot_key is not None and screenshot_key == previous_screenshot:
+            canvas.set_contextual_evidence(evidence)
+            return
         if isinstance(image, np.ndarray):
             image = Image.fromarray(image)
-        if self.kind is not None and canvas.image_size is not None:
+        if previous_kind is not None and canvas.image_size is not None:
             size = (canvas.width(), canvas.height())
-            self._view_states[self.kind] = (canvas.image_size, canvas.transform, canvas.mode, size, canvas.tracked_dpr)
-        self.kind, self._view_key = kind, key
+            previous_space = 'source' if previous_kind == 'context' else previous_kind
+            self._view_states[previous_space] = (canvas.image_size, canvas.transform, canvas.mode, size, canvas.tracked_dpr)
         canvas.set_image(image)
-        old = self._view_states.get(kind)
+        if evidence is not None:
+            canvas.set_contextual_evidence(evidence)
+        old = self._view_states.get('source' if kind == 'context' else kind)
         if image is None or old is None or old[0] != image.size:
             return
         _, transform, navigation_mode, old_size, dpr = old
@@ -63,7 +77,7 @@ class ViewerContent:
             if min(*old_size, *size) > 0:
                 canvas.set_transform(reanchor_viewport(transform, old_size, size, dpr, canvas.tracked_dpr))
 
-    def update(self, *, mode=None, prediction_status=None):
+    def update(self, *, mode=None, prediction_status=None, in_context=False):
         if mode is None:
             mode = self.content_mode.currentText()
         source = mode == 'Source image'
@@ -82,6 +96,10 @@ class ViewerContent:
         board_image = self._cell_cache.get(board_result, build=board_mode)
         tile = None
         dense = None
+        contextual = in_context and mode in CONTEXTUAL_MODES
+        if contextual:
+            self._update_context(mode, frame, selection, prediction_status)
+            return
         if mode in PREDICTION_MODES:
             dense = selection.dense_prediction
             kind = 'prediction_overview' if mode in MONTAGE_CHANNELS else 'prediction'
@@ -104,7 +122,7 @@ class ViewerContent:
             snapshot = selection.snapshot
             identity = selection.selected
             tile = None if snapshot is None else snapshot.prepared(identity)
-            key = (kind, identity if tile is not None else None)
+            key = (kind, identity if tile is not None else None, id(tile))
             dimensions = tile.image.size if tile is not None else None
             image = None
             if tile is not None and key != self._view_key:
@@ -114,10 +132,32 @@ class ViewerContent:
             self.image_status.setText(f'{space}: {dimensions[0]} × {dimensions[1]}' if dimensions else f'{space}: —')
             self.image_status.setToolTip(f'Source image: {frame.size[0]} × {frame.size[1]}')
         if key != self._view_key:
-            self._set_image(kind, key, image)
+            self._set_image(kind, key, image, screenshot_key=id(frame) if source and frame is not None else None)
         self._update_labels(mode, kind, board_result, dense, tile, prediction_status)
 
-    def _update_labels(self, mode, kind, board_result, dense, tile, prediction_status):
+    def _update_context(self, mode, frame, selection, prediction_status):
+        dense = selection.dense_prediction if mode in CHANNEL_MODES and not prediction_status else None
+        snapshot = selection.snapshot
+        tile = (dense.request.tile if dense is not None else
+                snapshot.prepared(selection.selected) if snapshot is not None and mode not in CHANNEL_MODES else None)
+        kind = 'mask' if mode == 'Known mask' else 'observation'
+        key = ('context', mode, id(frame), id(tile), dense)
+        if key != self._view_key:
+            image = None
+            if dense is not None:
+                image = channel_image(dense.fields, CHANNEL_MODES.index(mode))
+            elif tile is not None:
+                image = mask_image(tile) if kind == 'mask' else tile.image
+            evidence = None if frame is None else ContextualEvidence(frame.size, tile, image)
+            self._set_image('context', key, None if frame is None else frame.image,
+                            screenshot_key=None if frame is None else id(frame), evidence=evidence)
+        self._update_labels(mode, kind, None, dense, tile, prediction_status,
+                            coordinates='In context · Screenshot pixels')
+        dimensions = '—' if frame is None else f'{frame.size[0]} × {frame.size[1]}'
+        self.image_status.setText(f'In context · Screenshot: {dimensions}')
+        self.image_status.setToolTip('Evidence mapped into the original screenshot coordinates.')
+
+    def _update_labels(self, mode, kind, board_result, dense, tile, prediction_status, *, coordinates='Model-input pixels'):
         if kind == 'source':
             self.content_label.setText('Source image · Screenshot pixels')
             self.legend_label.clear()
@@ -137,7 +177,8 @@ class ViewerContent:
             self.legend_label.hide()
             if dense is None:
                 status = prediction_status or 'Select predicted evidence and click Inspect prediction'
-                self.content_label.setText(f'{mode} · {status}')
+                suffix = f' · {coordinates}' if coordinates != 'Model-input pixels' else ''
+                self.content_label.setText(f'{mode} · {status}{suffix}')
             else:
                 request = dense.request
                 leaf = 'Trial' if request.identity.kind == 'trial' else 'Observation'
@@ -145,7 +186,7 @@ class ViewerContent:
                           PHASE_LEGEND if mode == PHASE_MODE or mode in CHANNEL_MODES[:4] else PROBABILITY_LEGEND)
                 self.content_label.setText(f'{mode} · {leaf} {request.identity.subindex} · Diagnostic re-inference · '
                                            f'{request.provenance.resolved_device} · {dense.duration_ms:.1f} ms · '
-                                           f'{"Montage pixels" if mode in MONTAGE_CHANNELS else "Model-input pixels"}')
+                                           f'{"Montage pixels" if mode in MONTAGE_CHANNELS else coordinates}')
                 self.legend_label.setText(legend + ' · Unknown pixels shown unmasked')
                 self.legend_label.show()
         else:
@@ -157,9 +198,12 @@ class ViewerContent:
                 identity = self.session.selection.selected
                 leaf = 'Trial' if identity.kind == 'trial' else 'Observation'
                 detail = ' · White = known, black = unknown' if kind == 'mask' else ' · Retained RGB canvas'
-                self.content_label.setText(f'{mode} · {leaf} {identity.subindex} · Model-input pixels{detail}')
+                self.content_label.setText(f'{mode} · {leaf} {identity.subindex} · {coordinates}{detail}')
 
     def update_cursor_status(self, inspection):
+        if self.kind == 'context':
+            self._update_context_cursor(inspection)
+            return
         if self.kind == 'board':
             pixel = inspection.pixel
             text = f'Board pixels: {inspection.x:.3f}, {inspection.y:.3f}' + (f' | Pixel: {pixel[0]}, {pixel[1]}' if pixel is not None else ' | Pixel: —')
@@ -203,6 +247,23 @@ class ViewerContent:
             text = self._cell_cursor(text, 'Source image', inspection)
         self.cursor_status.setText(text)
         self.cursor_status.setToolTip(text + f' | Exact viewer coordinate: ({inspection.x!r}, {inspection.y!r})')
+
+    def _update_context_cursor(self, inspection):
+        evidence = self.canvas.contextual_evidence
+        text = f'In context · Screenshot: {inspection.x:.3f}, {inspection.y:.3f}'
+        mapped = evidence.inspect(inspection.x, inspection.y) if evidence is not None else None
+        if mapped is not None:
+            x, y = mapped.pixel
+            _, mode, _, _, dense = self._view_key
+            text += f' | Model input: {mapped.x:.3f}, {mapped.y:.3f} | Pixel: {x}, {y}'
+            text += f' | {"Known" if evidence.tile.known_mask[y, x] else "Unknown"}'
+            if dense is not None:
+                text += f' | Value: {dense.fields[CHANNEL_MODES.index(mode), y, x]:.6f}'
+            elif mode == 'Model input':
+                r, g, b, _ = mapped.rgba
+                text += f' | RGB: {r}, {g}, {b}'
+        self.cursor_status.setText(text)
+        self.cursor_status.setToolTip('Screenshot coordinates and, inside the mapped tile, model-input coordinates.')
 
     def hit_cell(self, mode, x, y):
         if mode == 'Recognized board':

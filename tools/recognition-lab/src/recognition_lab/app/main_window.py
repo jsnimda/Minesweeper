@@ -50,7 +50,7 @@ from ..history.solver import SolverExecutionRecorder
 from ..solver_controller import SolverController, SolverSettings
 from ..viewer.cell_visualization import (CONFIDENCE_LEGEND, STATE_LEGEND, draw_cell_outline,
                                          draw_cells, draw_refresh_cells)
-from ..viewer.content import ViewerContent
+from ..viewer.content import CONTEXTUAL_MODES, ViewerContent
 from ..viewer.desktop_overlay import Overlay, OverlayState
 from ..viewer.image_viewer import ImageViewer
 from ..viewer.rendering import (RecognitionStyle, current_numeric_labels, rendering_availability, draw,
@@ -960,6 +960,16 @@ class MainWindow(QMainWindow):
         self.output_channel_action = bar.addWidget(self.output_channel)
         self.output_group.currentIndexChanged.connect(self.update_output_channels)
         self.output_channel.currentIndexChanged.connect(self.redraw)
+        self.geometry_presentation = QActionGroup(bar)
+        self.geometry_presentation_actions = {}
+        for label in ('Isolated', 'In context'):
+            action = QAction(label, self.geometry_presentation, checkable=True)
+            self.geometry_presentation.addAction(action)
+            self.geometry_presentation_actions[label] = action
+            bar.addAction(action)
+            bar.widgetForAction(action).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.geometry_presentation_actions['Isolated'].setChecked(True)
+        self.geometry_presentation.triggered.connect(lambda _: self.redraw(schedule_prediction=False))
         dense = self.actions['dense']
         bar.addAction(dense)
         bar.widgetForAction(dense).setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
@@ -1068,6 +1078,9 @@ class MainWindow(QMainWindow):
         output = geometry and self.geometry_evidence.checkedAction().data() == 'Output'
         self.output_group_action.setVisible(output)
         self.output_channel_action.setVisible(output and self.output_channel.count() > 0)
+        contextual = geometry and self.active_content_mode() in CONTEXTUAL_MODES
+        for action in self.geometry_presentation_actions.values():
+            action.setVisible(contextual)
         self.actions['dense'].setVisible(output)
         self.content_mode_action.setVisible(live and not geometry)
         self.secondary_viewer_toolbar.setVisible(cells or geometry)
@@ -1391,7 +1404,7 @@ class MainWindow(QMainWindow):
         self.update_restore_layers_button()
         self.redraw()
 
-    def redraw(self, *args):
+    def redraw(self, *args, schedule_prediction=True):
         if hasattr(self, 'history_viewer') and self.history_viewer.active:
             self.overlay.update()
             return
@@ -1403,14 +1416,16 @@ class MainWindow(QMainWindow):
         scope = self.visualization_state.scope
         style = RecognitionStyle(self.stroke_mode.currentData(), self.stroke_width.value(), self.vector_opacity.value() / 100)
         solver_mode = self.active_content_mode()
+        in_context = (self.geometry_viewer_active() and solver_mode in CONTEXTUAL_MODES
+                      and self.geometry_presentation_actions['In context'].isChecked())
+        prediction_status = None
         if self._prediction_preview_active():
             prediction_status = self.recognition_controller.dense_preview_status()
             if prediction_status is None:
-                self._schedule_dense_preview()
+                if schedule_prediction:
+                    self._schedule_dense_preview()
                 prediction_status = 'Loading prediction…'
-            self.viewer_content.update(mode=solver_mode, prediction_status=prediction_status)
-        else:
-            self.viewer_content.update(mode=solver_mode)
+        self.viewer_content.update(mode=solver_mode, prediction_status=prediction_status, in_context=in_context)
         cell_result = selection.cell_result
         cell_selection = selection.selected_cell
         refresh_cells = selection.refresh_cells

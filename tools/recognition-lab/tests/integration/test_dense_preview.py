@@ -104,10 +104,12 @@ def test_preview_defers_and_rechecks_latest_selection_after_stale_completion(app
 
     try:
         select_mode(window, CHANNEL_MODES[2])
+        window.geometry_presentation_actions['In context'].trigger()
         select_observation(window, 0)
         first = select_observation(window, 1)
         app.processEvents()
         assert not requests and 'Waiting to load prediction' in window.content_label.text()
+        assert window.canvas.contextual_evidence.image is None
     finally:
         worker_gate.set()
     try:
@@ -131,6 +133,7 @@ def test_preview_defers_and_rechecks_latest_selection_after_stale_completion(app
     assert len(requests) == 2 and requests[-1].identity == latest
     assert state.dense_prediction.request is requests[-1]
     assert window.active_content_mode() == CHANNEL_MODES[2]
+    assert window.canvas.contextual_evidence.tile is requests[-1].tile
 
 
 def test_preview_unavailable_and_failed_requests_do_not_loop(app, window, preview, monkeypatch):
@@ -144,6 +147,8 @@ def test_preview_unavailable_and_failed_requests_do_not_loop(app, window, previe
     assert not window.geometry_evidence_actions['Output'].isEnabled()
     assert 'did not undergo model inference' in window.actions['dense'].toolTip()
 
+    predict = controller.predict_dense
+
     def fail(pipeline, request):
         requests.append(request)
         raise ValueError('diagnostic failure')
@@ -156,9 +161,18 @@ def test_preview_unavailable_and_failed_requests_do_not_loop(app, window, previe
     assert 'Prediction failed' in window.content_label.text()
     assert 'diagnostic failure' in window.content_label.text()
     select_mode(window, CHANNEL_MODES[2])
+    window.geometry_presentation_actions['In context'].trigger()
     app.processEvents()
+    assert 'Prediction failed' in window.content_label.text()
+    assert window.canvas.contextual_evidence.image is None
     assert len(requests) == 1 and not window.operations.active
     assert store.children(context.id) == before
+
+    monkeypatch.setattr(controller, 'predict_dense', predict)
+    window.actions['dense'].trigger()
+    deliver(app, window.operations)
+    assert len(requests) == 2 and window.active_content_mode() == OVERVIEW_MODE
+    assert window.session.selection.dense_prediction.request is requests[-1]
 
 
 def test_pending_preview_rechecks_history_and_live_mode(app, window, preview):
@@ -333,3 +347,107 @@ def test_output_controls_follow_group_and_evidence(window, preview):
         assert not window.output_group_action.isVisible()
         assert not window.output_channel_action.isVisible()
         assert not dense.isVisible()
+
+
+@pytest.fixture
+def contextual_preview(window, preview):
+    from recognition_lab.capture.frame import Frame
+
+    result = window.session.result
+    window.session.replace_frame(Frame(np.zeros((200, 200, 3), dtype=np.uint8), None, 'test'))
+    state = window.session.selection
+    state.replace(result)
+    state.select(nodes(state.snapshot)['preliminary'].children[0].id)
+    window.refresh_snapshot()
+    return preview
+
+
+def test_context_controls_navigation_and_history_restore(window, contextual_preview):
+    from recognition_lab.viewer.viewport import ViewportTransform
+
+    requests, _, context = contextual_preview
+    canvas = window.canvas
+    isolated, contextual = window.geometry_presentation_actions.values()
+    assert isolated.isChecked() and not isolated.isVisible() and not contextual.isVisible()
+
+    select_mode(window, 'Model input')
+    assert isolated.isVisible() and contextual.isVisible()
+    isolated_transform = ViewportTransform(2, 11, 17)
+    canvas.set_transform(isolated_transform)
+    select_mode(window, 'Source image')
+    source_transform = ViewportTransform(3, 1, 2)
+    canvas.set_transform(source_transform)
+    select_mode(window, 'Model input')
+    assert canvas.transform == isolated_transform
+    contextual.trigger()
+    assert contextual.isChecked() and not isolated.isChecked()
+    assert canvas.transform == source_transform and canvas.visualization is None
+
+    select_mode(window, 'Source image')
+    layer_preferences = window.layers()
+    canvas.pointer = source_transform.to_viewport(1.5, 21.5)
+    select_mode(window, 'Known mask')
+    assert canvas.transform == source_transform and canvas.visualization is None
+    assert 'Screenshot: 1.500, 21.500' in window.cursor_status.text()
+    assert 'Model input: 5.750, 0.750' in window.cursor_status.text()
+    assert 'Unknown' in window.cursor_status.text()
+    assert 'In context · Screenshot pixels' in window.content_label.text()
+    assert 'In context · Screenshot:' in window.image_status.text()
+    original_selection = window.session.selection.selected
+    window.viewer_clicked(canvas.pointer)
+    assert window.session.selection.selected == original_selection
+
+    evidence = canvas.contextual_evidence
+    window.history_viewer.select(context.id)
+    assert canvas.contextual_evidence is None and not contextual.isVisible()
+    window.history_viewer.return_to_live()
+    assert canvas.contextual_evidence is evidence
+    assert canvas.transform == source_transform and contextual.isVisible() and contextual.isChecked()
+    select_mode(window, 'Source image')
+    assert not contextual.isVisible() and canvas.contextual_evidence is None
+    assert canvas.visualization is not None and canvas.transform == source_transform
+    assert window.layers() == layer_preferences
+    assert not requests
+
+
+def test_context_prediction_reuses_inference_and_hides_for_montages(app, window, contextual_preview):
+    requests, store, context = contextual_preview
+    before = store.children(context.id)
+    isolated, contextual = window.geometry_presentation_actions.values()
+    select_mode(window, CHANNEL_MODES[0])
+    contextual.trigger()
+    assert 'Loading prediction' in window.content_label.text()
+    assert window.canvas.contextual_evidence.image is None
+    app.processEvents()
+    isolated.trigger()
+    contextual.trigger()
+    deliver(app, window.operations)
+    prediction = window.session.selection.dense_prediction
+    assert window.canvas.contextual_evidence.tile is prediction.request.tile
+    canvas = window.canvas
+    for x, y, expected in ((1.5, 21.5, 'Unknown'), (6.5, 23.5, 'Known'), (75., 25., None)):
+        window.viewer_content.update_cursor_status(canvas.inspect_at(*canvas.transform.to_viewport(x, y)))
+        status = window.cursor_status.text()
+        if expected is None:
+            assert 'Model input' not in status and 'Value:' not in status
+        else:
+            assert expected in status and 'Value: 0.000000' in status
+
+    for group in ('Overview', 'Phase', 'Boundaries'):
+        window.output_group.setCurrentText(group)
+        if window.output_channel.count():
+            window.output_channel.setCurrentIndex(0)
+        assert not contextual.isVisible() and canvas.contextual_evidence is None
+        assert contextual.isChecked()
+    for channel in (4, 7, 2):
+        select_mode(window, CHANNEL_MODES[channel])
+        assert contextual.isVisible() and canvas.contextual_evidence.tile is prediction.request.tile
+
+    app.processEvents()
+    assert len(requests) == 1 and window.session.selection.dense_prediction is prediction
+    assert store.children(context.id) == before
+    select_observation(window, 1)
+    assert contextual.isChecked() and canvas.contextual_evidence.image is None
+    app.processEvents()
+    deliver(app, window.operations)
+    assert len(requests) == 2 and canvas.contextual_evidence.tile is requests[-1].tile
