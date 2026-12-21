@@ -20,7 +20,7 @@ MONTAGE_CHANNELS = {
 }
 PREDICTION_MODES = (*MONTAGE_CHANNELS, *CHANNEL_MODES)
 PHASE_LEGEND = 'Blue = −1, white = 0, red = +1'
-PROBABILITY_LEGEND = 'Black = 0, yellow = 1'
+PROBABILITY_LEGEND = 'Black = 0, white = 1'
 
 
 def model_matches(pipeline, provenance):
@@ -125,7 +125,7 @@ def channel_image(fields, channel):
         rgb = np.stack((low, 1 - np.abs(values), high), axis=-1)
     else:
         values = np.clip(values, 0, 1)
-        rgb = np.stack((values, values, np.zeros_like(values)), axis=-1)
+        rgb = np.stack((values, values, values), axis=-1)
     return Image.fromarray(np.rint(rgb * 255).astype(np.uint8))
 
 

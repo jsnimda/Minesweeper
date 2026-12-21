@@ -46,6 +46,9 @@ class Canvas:
         self.transform = transform
         self.mode = 'manual'
 
+    def set_contextual_evidence(self, evidence):
+        self.contextual_evidence = evidence
+
 
 def test_dense_view_modes_and_pixel_inspection():
     from recognition_lab.viewer.content import ViewerContent
@@ -60,23 +63,33 @@ def test_dense_view_modes_and_pixel_inspection():
     mode = OVERVIEW_MODE
     update()
     assert canvas.image_size == (136, 196)
+    phase_legend = 'Blue = −1, white = 0, red = +1'
+    probability_legend = 'Black = 0, white = 1'
+    unknown_pixels = ' · Unknown pixels shown unmasked'
+    assert content.legend_label.text == f'{phase_legend}; {probability_legend}{unknown_pixels}'
     assert 'Montage pixels' in content.content_label.text and 'Diagnostic re-inference' in content.content_label.text
     update(); assert canvas.calls == 1
     content.update_cursor_status(SimpleNamespace(pixel=(2, 2), rgba=(0, 0, 0, 255), x=2.5, y=2.5))
     assert 'Montage pixels' in content.cursor_status.text and 'Screenshot:' not in content.cursor_status.text
-    for mode, color in ((PHASE_MODE, 'Blue'), (BOUNDARIES_MODE, 'Black')):
+    for mode, legend in ((PHASE_MODE, phase_legend), (BOUNDARIES_MODE, probability_legend)):
         content.update(mode=mode)
         assert canvas.image_size == (92, 132)
-        assert 'Montage pixels' in content.content_label.text and color in content.legend_label.text
+        assert 'Montage pixels' in content.content_label.text
+        assert content.legend_label.text == legend + unknown_pixels
     mode = CHANNEL_MODES[0]; update()
     assert canvas.image_size == (40, 40) and 'Model-input pixels' in content.content_label.text
     assert content.legend_label.visible and 'Blue' in content.legend_label.text
     transform = ViewportTransform(3, 13, 17)
     canvas.set_transform(transform)
     mode = CHANNEL_MODES[4]; update()
-    assert canvas.transform == transform and 'Black' in content.legend_label.text
+    assert canvas.transform == transform
+    assert canvas.image.getpixel((0, 0)) == (128, 128, 128)
+    assert content.legend_label.text == probability_legend + unknown_pixels
     content.update_cursor_status(SimpleNamespace(pixel=(10, 10), rgba=(0, 0, 0, 255), x=10.5, y=10.5))
     assert 'Value: 0.500000' in content.cursor_status.text and 'Screenshot:' in content.cursor_status.text
+    content.update(mode=mode, in_context=True)
+    assert canvas.contextual_evidence.image.getpixel((0, 0)) == (128, 128, 128, 255)
+    assert content.legend_label.text == probability_legend + unknown_pixels
     assert len(pipeline.phase.inputs) == 1
     state.select(groups['observations'].children[1].id); update()
     assert canvas.image is None and 'Inspect prediction' in content.content_label.text

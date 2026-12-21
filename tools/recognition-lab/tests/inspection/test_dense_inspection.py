@@ -7,7 +7,7 @@ import pytest
 import torch
 
 from recognition_lab.inspection.dense_inspection import (
-    CHANNEL_NAMES, DenseRequest, channel_image, prediction_overview,
+    CHANNEL_MODES, CHANNEL_NAMES, DenseRequest, channel_image, prediction_overview,
     overview_size, predict_dense, unavailable_reason,
 )
 from recognition_lab.recognition.state import RecognitionSelection
@@ -123,12 +123,22 @@ def test_invalid_logits_rejected(invalid):
     assert selection.dense_prediction is None
 
 
-def test_fixed_color_scales_and_overview_preserve_native_pixels():
+@pytest.mark.parametrize('channel', range(4, 9), ids=CHANNEL_MODES[4:])
+def test_probability_channels_use_fixed_grayscale(channel):
+    fields = np.zeros((9, 1, 5), dtype=np.float32)
+    fields[channel, 0] = [-1, 0, .5, 1, 2]
+    image = channel_image(fields, channel)
+    pixels = np.asarray(image)
+    assert image.mode == 'RGB' and image.size == (5, 1)
+    assert pixels.dtype == np.uint8
+    assert pixels[0].tolist() == [[0, 0, 0], [0, 0, 0], [128, 128, 128], [255, 255, 255], [255, 255, 255]]
+
+
+def test_fixed_phase_colors_and_overview_preserve_native_pixels():
     fields = np.zeros((9, 40, 42), dtype=np.float32)
     fields[0, 0, :3] = [-1, 0, 1]
-    fields[4, 0, :3] = [0, .5, 1]
+    fields[4:, 0, :3] = [0, .5, 1]
     assert np.asarray(channel_image(fields, 0))[0, :3].tolist() == [[0, 0, 255], [255, 255, 255], [255, 0, 0]]
-    assert np.asarray(channel_image(fields, 4))[0, :3].tolist() == [[0, 0, 0], [128, 128, 0], [255, 255, 0]]
     sheet = prediction_overview(fields)
     assert sheet.size == overview_size(42, 40)
     for i, _ in enumerate(CHANNEL_NAMES):
