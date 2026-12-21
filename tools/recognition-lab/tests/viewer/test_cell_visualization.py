@@ -7,7 +7,7 @@ import skia
 
 from cell_recognition.labels import VISIBLE_CLASSES
 from recognition_lab.viewer.cell_visualization import (STATE_LABELS, CellVisualizationCache, confidence_color,
-                                                draw_cells, overlay_available, render_board, visible_rectangles)
+                                                draw_cells, render_board, visible_rectangles)
 
 
 def board():
@@ -72,7 +72,7 @@ def test_overlay_color_invalid_and_opacity():
         np.testing.assert_array_equal(array, expected)
 
 
-def test_cache_and_availability(monkeypatch):
+def test_cache(monkeypatch):
     from recognition_lab.viewer import cell_visualization as module
     b = board(); first, second = SimpleNamespace(board=b), SimpleNamespace(board=b)
     calls = []
@@ -83,10 +83,6 @@ def test_cache_and_availability(monkeypatch):
     assert cache.get(first) is initial and calls == [b]
     assert cache.get(second) is not initial and calls == [b, b]
     assert cache.get(None) is None and cache.result is cache.image is None
-    assert overlay_available('Source image', first)
-    for mode in ('Model input', 'Model output', 'Recognized board'):
-        assert not overlay_available(mode, first)
-    assert not overlay_available('Source image', None)
 
 
 def test_flag_on_mine_is_rendered_distinctly():

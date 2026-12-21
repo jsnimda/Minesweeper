@@ -223,7 +223,7 @@ def test_two_grid_interaction_and_worker_delivery(app, window):
     assert state.grid() is result.grids[1] and state.selected_cell == (0, 0)
     assert '14.25' in inspector.summary.text()
     tree.setCurrentItem(tree.topLevelItem(2))
-    assert window.canvas.image_size is None and state.selected_cell is None
+    assert window.canvas.image_size == (96, 64) and state.selected_cell is None
     assert 'No cell recognition' in inspector.summary.text()
     assert '2 recognized grids' in window.model_controls.cell_status.text()
 
@@ -525,7 +525,7 @@ def test_cell_inspection_paints_fills_outlines_geometry_and_selection_in_order(w
     click(window, 3, 2)
     state.select_refresh_cell(0, 0)
     solver_result = SimpleNamespace(request=SimpleNamespace(recognition=value, identity=state.geometry_id()), analysis=analysis)
-    monkeypatch.setattr(type(window.solver_controller), 'current_result', property(lambda _: solver_result))
+    monkeypatch.setattr(window.solver_controller, 'results', lambda: ((solver_result.request.identity, solver_result),))
     for key in ('cell', 'solver', 'detections', 'detection_labels', 'numeric',
                 'boundaries', 'tiles'):
         window.visualization_state.widgets[key].setChecked(True)
@@ -890,7 +890,7 @@ def test_cell_and_solver_annotations_follow_paint_order_on_overlapping_grids(win
     request = SimpleNamespace(identity=owner, recognition=state.cell_result)
     window.result_tree.setCurrentItem(None)
     solver = SimpleNamespace(request=request, analysis=analysis, duration_ms=1.)
-    monkeypatch.setattr(type(window.solver_controller), 'current_result', property(lambda _: solver))
+    monkeypatch.setattr(window.solver_controller, 'results', lambda: ((solver.request.identity, solver),))
     window.cell_visible.setChecked(True)
     window.cell_overlay.setCurrentText('Predicted states')
     window.solver_overlay.setChecked(True)
@@ -1081,3 +1081,119 @@ def test_geometry_layers_are_independent_of_selection_and_each_other(window, cou
     lines = check_layers(7, 12)
     assert ((32, 0, 32, 64), 1 / 16) in lines
     assert ((0, 32, 96, 32), 1 / 16) in lines
+
+
+def test_cell_and_solver_layers_follow_displayed_boards(window, monkeypatch):
+    from cell_recognition.labels import VISIBLE_CLASSES
+    from minesweeper.solver.analysis import AnalysisMethod, AnalysisStatus, Consistency
+
+    from recognition_lab.solver_controller import SolverRequest, SolverResult
+    from recognition_lab.viewer.cell_visualization import CONFIDENCE_LEGEND, STATE_LEGEND
+    from recognition_lab.viewer.solver_visualization import probability_color
+
+    boards = board(), board(offset=12)
+    result = grids_result(*boards)
+    result.detections.append(Detection('mine_counter', .8, (12, 12, 20, 16)))
+    window.recognition_controller.accept_result(result)
+    selection = window.session.selection
+    controller = window.solver_controller
+    identities = [selection.snapshot.geometry_id(i) for i in range(2)]
+    for i, (identity, prediction) in enumerate(zip(identities, boards)):
+        prediction.visible_predictions[0, 0] = VISIBLE_CLASSES.index('hidden')
+        prediction.confidence.fill(i)
+        value = publish(selection, recognition(window.session.frame.image, result, result.grids[i], prediction))
+        request = SolverRequest(identity, value, window.session.generation, controller.revision,
+                                selection.cell_version(identity), controller.settings())
+        method = (AnalysisMethod.LOCAL_PROBABILITY, AnalysisMethod.GLOBAL_PROBABILITY)[i]
+        cell = (0, 0)
+        analysis = SimpleNamespace(method=method, status=AnalysisStatus.COMPLETE,
+                                   consistency=Consistency.CONSISTENT, safe=(), mines=(),
+                                   unresolved=(cell,), probabilities=((cell, (.2, .4)[i]),),
+                                   nodes=0, search_calls=0)
+        controller._results[identity] = SolverResult(request, analysis, 1)
+    analyses = dict(controller._results)
+    monkeypatch.setattr(window.operations, 'start_worker', lambda *a, **k: pytest.fail('Selection started a worker'))
+
+    class Canvas:
+        def __init__(self):
+            self.surface = skia.Surface(120, 80)
+            self.rects = []
+            self.labels = []
+
+        def __getattr__(self, name):
+            return getattr(self.surface.getCanvas(), name)
+
+        def drawRect(self, rect, paint):
+            self.rects.append((tuple(rect), paint.getColor()))
+
+        def drawString(self, text, *args):
+            self.labels.append(text)
+
+    def paint():
+        canvas = Canvas()
+        window.canvas.visualization(canvas, 40, 1)
+        assert controller._results == analyses
+        return canvas
+
+    def select(identity):
+        window.result_tree.setCurrentItem(find_result_item(window.result_tree, identity))
+        assert window.visualization_state.availability['cell']
+        assert window.visualization_state.availability['solver']
+
+    for checkbox in window.layer_widgets.values():
+        checkbox.setChecked(False)
+    window.content_mode.setCurrentText('Source image')
+    window.canvas.set_transform(ViewportTransform())
+    window.cell_visible.setChecked(True)
+    window.cell_opacity.setValue(100)
+    window.solver_overlay.setChecked(True)
+    window.solver_probability_labels.setChecked(True)
+
+    for identity in (selection.snapshot.detection_id(2), selection.snapshot.detection_id(3),
+                     selection.snapshot.detection_id(0), identities[0],
+                     ResultId(identities[1].snapshot, 'cell', 1)):
+        select(identity)
+        canvas = paint()
+        assert [text for text in canvas.labels if text.endswith('%')] == ['20%', '40%']
+        assert canvas.labels.count('H') == 2
+        assert window.cell_legend.text() == STATE_LEGEND
+        assert 'Local mine probability' in window.solver_overlay_legend.text()
+        assert 'Global mine probability' in window.solver_overlay_legend.text()
+
+    window.cell_overlay.setCurrentText('Confidence')
+    assert window.cell_legend.text() == CONFIDENCE_LEGEND
+    canvas = paint()
+    assert ((2.25, 1.5, 4.5, 3.25), 0xffff0000) in canvas.rects
+    assert ((14.25, 1.5, 16.5, 3.25), 0xff00ff00) in canvas.rects
+    assert 'H' not in canvas.labels
+
+    window.content_mode.setCurrentText('Recognized board')
+    window.canvas.set_transform(ViewportTransform())
+    select(selection.snapshot.detection_id(2))
+    assert window.viewer_content.board_identity == identities[1]
+    assert 'Global mine probability' in window.solver_overlay_legend.text()
+    assert 'Local mine probability' not in window.solver_overlay_legend.text()
+    canvas = paint()
+    assert canvas.labels == ['40%']
+    assert ((0, 0, 32, 32), 0xff00ff00) in canvas.rects
+    assert ((0, 0, 32, 32), 0xffff0000) not in canvas.rects
+
+    window.solver_probability_labels.setChecked(False)
+    canvas = paint()
+    assert canvas.labels == []
+    risk = ((0, 0, 32, 32), probability_color(.4))
+    assert risk in canvas.rects
+    window.cell_visible.setChecked(False)
+    canvas = paint()
+    assert risk in canvas.rects and ((0, 0, 32, 32), 0xff00ff00) not in canvas.rects
+    window.solver_overlay.setChecked(False)
+    window.cell_overlay.setCurrentText('Predicted states')
+    window.cell_visible.setChecked(True)
+    canvas = paint()
+    assert 'H' in canvas.labels and risk not in canvas.rects
+    assert window.cell_legend.text() == STATE_LEGEND
+    assert 'off' in window.solver_overlay_legend.text()
+
+    click(window, 3, 5)
+    assert selection.geometry_id() == identities[1] and selection.selected_cell == (0, 0)
+    assert controller._results == analyses

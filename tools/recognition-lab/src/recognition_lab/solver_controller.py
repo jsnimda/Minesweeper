@@ -100,8 +100,8 @@ class SolverController:
 
     def results(self):
         """Currently eligible results in grid order, independent of selection."""
-        return tuple((identity, value) for identity in sorted(self._results, key=lambda key: key.index)
-                     if (value := self.result_for(identity)) is not None)
+        return tuple((identity, self._results[identity]) for identity in sorted(self._results, key=lambda key: key.index)
+                     if self._current(self._results[identity].request))
 
     @property
     def current_result(self):

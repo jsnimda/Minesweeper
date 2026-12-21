@@ -3,7 +3,7 @@ from PIL import Image
 import numpy as np
 
 from ..capture.frame import valid_frame_mapping
-from ..inspection.cell_inspection import hit_recognition
+from ..inspection.cell_inspection import hit_cell, hit_recognition
 from ..inspection.dense_inspection import (CHANNEL_MODES, OVERVIEW_MODE, PHASE_LEGEND, PREDICTION_MODES,
                                            PROBABILITY_LEGEND, channel_image, overview_size, prediction_overview)
 from ..inspection.observation_view import mask_image
@@ -26,6 +26,8 @@ class ViewerContent:
         self._view_states = {}
         self._view_key = None
         self.kind = None
+        self.board_identity = None
+        self.board_result = None
 
     def clear_cursor_status(self):
         self.cursor_status.setText('Cursor: —')
@@ -36,6 +38,8 @@ class ViewerContent:
         self._view_states.clear()
         self._view_key = None
         self.kind = None
+        self.board_identity = None
+        self.board_result = None
 
     def _set_image(self, kind, key, image):
         self.clear_cursor_status()
@@ -64,7 +68,15 @@ class ViewerContent:
         board_mode = mode == 'Recognized board'
         frame = self.session.frame
         selection = self.session.selection
-        board_result = selection.cell_result
+        if board_mode:
+            # Follow explicit grid navigation and retain the displayed board on unrelated inspection.
+            if (identity := selection.geometry_id()) is not None:
+                self.board_identity = identity
+            self.board_result = selection.cell_result_for(self.board_identity)
+        else:
+            self.board_identity = None
+            self.board_result = None
+        board_result = self.board_result
         board_image = self._cell_cache.get(board_result, build=board_mode)
         tile = None
         dense = None
@@ -189,9 +201,18 @@ class ViewerContent:
         self.cursor_status.setText(text)
         self.cursor_status.setToolTip(text + f' | Exact viewer coordinate: ({inspection.x!r}, {inspection.y!r})')
 
+    def hit_cell(self, mode, x, y):
+        if mode == 'Recognized board':
+            if self.board_result is not None:
+                cell = hit_cell(self.board_result.board, mode, x, y)
+                if cell is not None:
+                    return self.board_identity, cell
+            return None
+        return hit_recognition(self.session.selection, mode, x, y)
+
     def _cell_cursor(self, text, mode, inspection):
         if inspection.pixel is not None:
-            hit = hit_recognition(self.session.selection, mode, inspection.x, inspection.y)
+            hit = self.hit_cell(mode, inspection.x, inspection.y)
             if hit is not None:
                 identity, (row, column) = hit
                 text += f' | Recognition cell row {row}, column {column} · Geometry {identity.index + 1}'

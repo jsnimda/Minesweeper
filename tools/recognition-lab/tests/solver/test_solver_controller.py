@@ -183,8 +183,8 @@ def test_default_solver_settings():
     assert SolverSettings() == SolverSettings(mode='auto', total_mines=None, node_budget=10_000)
 
 
-def test_overlay_tracks_selected_grid_and_invalidations(setup):
-    from recognition_lab.viewer.solver_visualization import draw_solver_overlay
+def test_overlay_tracks_displayed_grids_and_invalidations(setup):
+    from recognition_lab.viewer.solver_visualization import draw_solver_overlay, visible_solver_results
 
     class Canvas:
         def __init__(self): self.rects = []
@@ -196,24 +196,29 @@ def test_overlay_tracks_selected_grid_and_invalidations(setup):
     result = complete(setup)
     assert result.analysis.safe
     canvas = Canvas()
-    draw_solver_overlay(canvas, setup.controller, True, 'Source image')
+    for visible in visible_solver_results(setup.controller, 'Source image', setup.selection.geometry_id()):
+        draw_solver_overlay(canvas, visible, 'Source image')
     assert canvas.rects
     setup.selection.select(b)
     canvas = Canvas()
-    draw_solver_overlay(canvas, setup.controller, True, 'Source image')
-    assert canvas.rects == []
+    for visible in visible_solver_results(setup.controller, 'Source image', setup.selection.geometry_id()):
+        draw_solver_overlay(canvas, visible, 'Source image')
+    assert canvas.rects
+    assert not visible_solver_results(setup.controller, 'Recognized board', b)
     setup.selection.select(a)
     canvas = Canvas()
-    draw_solver_overlay(canvas, setup.controller, True, 'Recognized board')
+    for visible in visible_solver_results(setup.controller, 'Recognized board', setup.selection.geometry_id()):
+        draw_solver_overlay(canvas, visible, 'Recognized board')
     assert canvas.rects
     setup.selection.clear_cell_result(a)
     canvas = Canvas()
-    draw_solver_overlay(canvas, setup.controller, True, 'Recognized board')
+    for visible in visible_solver_results(setup.controller, 'Recognized board', setup.selection.geometry_id()):
+        draw_solver_overlay(canvas, visible, 'Recognized board')
     assert canvas.rects == []
 
 
 def test_probability_overlay_tracks_settings_and_recognition_invalidation(setup):
-    from recognition_lab.viewer.solver_visualization import draw_solver_overlay
+    from recognition_lab.viewer.solver_visualization import draw_solver_overlay, visible_solver_results
 
     class Canvas:
         def __init__(self): self.rects = []
@@ -223,16 +228,19 @@ def test_probability_overlay_tracks_settings_and_recognition_invalidation(setup)
     setup.controller.run(); value = complete(setup)
     assert value.analysis.method == 'local_probability'
     canvas = Canvas()
-    draw_solver_overlay(canvas, setup.controller, True, 'Recognized board')
+    for visible in visible_solver_results(setup.controller, 'Recognized board', setup.selection.geometry_id()):
+        draw_solver_overlay(canvas, visible, 'Recognized board')
     assert canvas.rects
     setup.controller.settings_changed()
     canvas = Canvas()
-    draw_solver_overlay(canvas, setup.controller, True, 'Recognized board')
+    for visible in visible_solver_results(setup.controller, 'Recognized board', setup.selection.geometry_id()):
+        draw_solver_overlay(canvas, visible, 'Recognized board')
     assert not canvas.rects
     setup.controller.run(); complete(setup)
     setup.selection.clear_cell_result(setup.selection.geometry_id())
     canvas = Canvas()
-    draw_solver_overlay(canvas, setup.controller, True, 'Source image')
+    for visible in visible_solver_results(setup.controller, 'Source image', setup.selection.geometry_id()):
+        draw_solver_overlay(canvas, visible, 'Source image')
     assert not canvas.rects
 
 

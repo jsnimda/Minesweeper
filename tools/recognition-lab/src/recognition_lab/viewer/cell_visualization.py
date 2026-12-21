@@ -20,10 +20,6 @@ NUMBER_COLORS = {'one': 0xff1647bb, 'two': 0xff17752e, 'three': 0xffc62828,
                  'seven': 0xff222222, 'eight': 0xff686868}
 
 
-def overlay_available(content_mode, results):
-    return content_mode == 'Source image' and bool(results)
-
-
 def confidence_color(value):
     """Fixed red-yellow-green scale, returned as an opaque Skia ARGB color."""
     t = min(1., max(0., float(value)))
@@ -109,10 +105,14 @@ def render_board(board):
     return Image.fromarray(pixels).convert('RGB')
 
 
-def visible_rectangles(board, viewport):
+def visible_rectangles(board, viewport, mode='Source image'):
     """Yield row-major slots intersecting the viewport, retaining fractional edges."""
     left, top, right, bottom = viewport
-    x, y = board.x_edges, board.y_edges
+    if mode == 'Recognized board':
+        x = range(0, (board.columns + 1) * CELL_SIZE, CELL_SIZE)
+        y = range(0, (board.rows + 1) * CELL_SIZE, CELL_SIZE)
+    else:
+        x, y = board.x_edges, board.y_edges
     c0 = max(0, int(np.searchsorted(x, left, side='right') - 1))
     c1 = min(board.columns, int(np.searchsorted(x, right, side='left')))
     r0 = max(0, int(np.searchsorted(y, top, side='right') - 1))
@@ -123,11 +123,11 @@ def visible_rectangles(board, viewport):
 
 
 def draw_cells(canvas, board, mode, opacity, magnification, viewport, *, fills=True, annotations=True,
-               annotation_hits=None, cell_identity=None):
+               annotation_hits=None, cell_identity=None, coordinate_mode='Source image'):
     if board is None or mode == 'None' or opacity <= 0:
         return
     confidence = board.confidence if mode == 'Confidence' else None
-    for row, col, bounds in visible_rectangles(board, viewport):
+    for row, col, bounds in visible_rectangles(board, viewport, coordinate_mode):
         rect = skia.Rect.MakeLTRB(*bounds)
         valid = board.extraction_valid[row, col]
         if not fills and valid and mode != 'Predicted states':

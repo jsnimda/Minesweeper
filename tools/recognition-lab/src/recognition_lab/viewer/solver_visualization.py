@@ -1,4 +1,4 @@
-"""Selected-grid visualization of solver deductions and mine probabilities."""
+"""Viewer visualization of solver deductions and mine probabilities."""
 import skia
 
 from cell_recognition.labels import VISIBLE_CLASSES
@@ -16,15 +16,14 @@ GUESS_COLOR = 0xffffff00
 SAFE_COLOR = 0x6622c55e  # Translucent green; independent of recognition overlay opacity.
 
 
-def visible_solver_result(controller, enabled, mode):
-    """Read the live selected result; never display contradictory analysis."""
-    if not enabled or mode not in ('Source image', 'Recognized board'):
-        return None
-    result = controller.current_result
-    if (result is None or result.analysis.status == AnalysisStatus.CONTRADICTORY
-            or result.analysis.consistency == Consistency.CONTRADICTORY):
-        return None
-    return result
+def visible_solver_results(controller, mode, board_identity=None):
+    """Read eligible analyses for the displayed coordinate space."""
+    if mode != 'Source image' and (mode != 'Recognized board' or board_identity is None):
+        return ()
+    return tuple(result for identity, result in controller.results()
+                 if (mode == 'Source image' or identity == board_identity)
+                 and result.analysis.status != AnalysisStatus.CONTRADICTORY
+                 and result.analysis.consistency != Consistency.CONTRADICTORY)
 
 
 def solver_overlay_description(result, *, carried_geometry=False):
@@ -93,13 +92,10 @@ def _draw_label(canvas, rect, probability, magnification, dpr, *, measure_bounds
         return tuple(background)
 
 
-def draw_solver_overlay(canvas, controller, enabled, mode, *, labels=False,
+def draw_solver_overlay(canvas, result, mode, *, labels=False,
                            magnification=1, dpr=1, fills=True, guess_outline=True,
                            annotation_hits=None):
-    """Draw the live selected result according to its actual solving method."""
-    result = visible_solver_result(controller, enabled, mode)
-    if result is None:
-        return
+    """Draw one eligible result according to its actual solving method."""
     cell_identity = None
     if annotation_hits is not None:
         owner = result.request.identity
@@ -144,10 +140,8 @@ def draw_solver_overlay(canvas, controller, enabled, mode, *, labels=False,
         _draw_guess_outline(canvas, analysis, board, mode, magnification, dpr)
 
 
-def draw_solver_guess(canvas, controller, enabled, mode, magnification, dpr):
-    result = visible_solver_result(controller, enabled, mode)
-    if result is not None:
-        _draw_guess_outline(canvas, result.analysis, result.request.recognition.board, mode, magnification, dpr)
+def draw_solver_guess(canvas, result, mode, magnification, dpr):
+    _draw_guess_outline(canvas, result.analysis, result.request.recognition.board, mode, magnification, dpr)
 
 
 def _draw_guess_outline(canvas, analysis, board, mode, magnification, dpr):

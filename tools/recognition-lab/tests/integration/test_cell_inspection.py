@@ -114,6 +114,11 @@ def test_click_priority_modes_and_detection_fallback():
     content.value = 'Model input'
     MainWindow.viewer_clicked(window, (0, 0))
     assert selection.selected_cell == (0, 1)
+    from recognition_lab.viewer.content import ViewerContent
+
+    window.viewer_content = ViewerContent(window.session, window.canvas, content, None, None, None, None)
+    window.viewer_content.board_identity = selection.geometry_id()
+    window.viewer_content.board_result = selection.cell_result
     content.value = 'Recognized board'; window.canvas.image_size = (96, 64)
     window.canvas.transform = ViewportTransform(2, 3, 5)
     MainWindow.viewer_clicked(window, (131, 69))
