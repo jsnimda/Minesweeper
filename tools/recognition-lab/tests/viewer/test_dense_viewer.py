@@ -6,7 +6,8 @@ from types import SimpleNamespace
 from PIL import Image
 import pytest
 
-from recognition_lab.inspection.dense_inspection import CHANNEL_MODES, OVERVIEW_MODE, DenseRequest, predict_dense
+from recognition_lab.inspection.dense_inspection import (BOUNDARIES_MODE, CHANNEL_MODES, OVERVIEW_MODE, PHASE_MODE,
+                                                         DenseRequest, channel_image, predict_dense, prediction_montage)
 from recognition_lab.viewer.viewport import ViewportTransform
 from tests.inspection.test_dense_inspection import fixture
 
@@ -60,6 +61,10 @@ def test_dense_view_modes_and_pixel_inspection():
     update(); assert canvas.calls == 1
     content.update_cursor_status(SimpleNamespace(pixel=(2, 2), rgba=(0, 0, 0, 255), x=2.5, y=2.5))
     assert 'Montage pixels' in content.cursor_status.text and 'Screenshot:' not in content.cursor_status.text
+    for mode, color in ((PHASE_MODE, 'Blue'), (BOUNDARIES_MODE, 'Black')):
+        update(mode=mode)
+        assert canvas.image_size == (92, 132)
+        assert 'Montage pixels' in content.content_label.text and color in content.legend_label.text
     content.content_mode.text = CHANNEL_MODES[0]; update()
     assert canvas.image_size == (40, 40) and 'Model-input pixels' in content.content_label.text
     assert content.legend_label.visible and 'Blue' in content.legend_label.text
@@ -104,3 +109,14 @@ def test_dense_worker_publication_is_explicit_and_guarded(obsolete):
     else:
         assert state.dense_prediction is value and content_mode.text == OVERVIEW_MODE
         assert 'host bytes' in logs[-1][2]
+
+
+@pytest.mark.parametrize('mode,indices', [(PHASE_MODE, range(4)), (BOUNDARIES_MODE, range(5, 9))])
+def test_group_montage_matches_single_channel_colors_and_order(mode, indices):
+    fields = np.broadcast_to(np.linspace(-1, 1, 9)[:, None, None], (9, 16, 24))
+    montage = prediction_montage(fields, mode)
+    assert montage.size == (60, 84)
+    for position, index in enumerate(indices):
+        x = 4 + position % 2 * 28
+        y = 24 + position // 2 * 40
+        assert montage.crop((x, y, x + 24, y + 16)).tobytes() == channel_image(fields, index).tobytes()

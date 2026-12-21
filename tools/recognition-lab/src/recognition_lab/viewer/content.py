@@ -4,8 +4,9 @@ import numpy as np
 
 from ..capture.frame import valid_frame_mapping
 from ..inspection.cell_inspection import hit_cell, hit_recognition
-from ..inspection.dense_inspection import (CHANNEL_MODES, OVERVIEW_MODE, PHASE_LEGEND, PREDICTION_MODES,
-                                           PROBABILITY_LEGEND, channel_image, overview_size, prediction_overview)
+from ..inspection.dense_inspection import (CHANNEL_MODES, MONTAGE_CHANNELS, OVERVIEW_MODE, PHASE_LEGEND, PHASE_MODE,
+                                           PREDICTION_MODES,
+                                           PROBABILITY_LEGEND, channel_image, montage_size, prediction_montage)
 from ..inspection.observation_view import mask_image
 from ..recognition.session import RecognitionSession
 from .cell_visualization import CellVisualizationCache
@@ -83,15 +84,15 @@ class ViewerContent:
         dense = None
         if mode in PREDICTION_MODES:
             dense = selection.dense_prediction
-            kind = 'prediction_overview' if mode == OVERVIEW_MODE else 'prediction'
+            kind = 'prediction_overview' if mode in MONTAGE_CHANNELS else 'prediction'
             key = (kind, mode, dense)
             image = None
             dimensions = None
             if dense is not None:
                 h, w = dense.fields.shape[1:]
-                dimensions = overview_size(w, h) if mode == OVERVIEW_MODE else (w, h)
+                dimensions = montage_size(w, h, mode) if mode in MONTAGE_CHANNELS else (w, h)
                 if key != self._view_key:
-                    image = (prediction_overview(dense.fields) if mode == OVERVIEW_MODE
+                    image = (prediction_montage(dense.fields, mode) if mode in MONTAGE_CHANNELS
                              else channel_image(dense.fields, CHANNEL_MODES.index(mode)))
         elif source or board_mode:
             image = frame.image if source and frame is not None else (board_image if board_mode else None)
@@ -141,10 +142,10 @@ class ViewerContent:
                 request = dense.request
                 leaf = 'Trial' if request.identity.kind == 'trial' else 'Observation'
                 legend = (PHASE_LEGEND + '; ' + PROBABILITY_LEGEND if mode == OVERVIEW_MODE else
-                          PHASE_LEGEND if CHANNEL_MODES.index(mode) < 4 else PROBABILITY_LEGEND)
+                          PHASE_LEGEND if mode == PHASE_MODE or mode in CHANNEL_MODES[:4] else PROBABILITY_LEGEND)
                 self.content_label.setText(f'{mode} · {leaf} {request.identity.subindex} · Diagnostic re-inference · '
                                            f'{request.provenance.resolved_device} · {dense.duration_ms:.1f} ms · '
-                                           f'{"Montage pixels" if mode == OVERVIEW_MODE else "Model-input pixels"}')
+                                           f'{"Montage pixels" if mode in MONTAGE_CHANNELS else "Model-input pixels"}')
                 self.legend_label.setText(legend + ' · Unknown pixels shown unmasked')
                 self.legend_label.show()
         else:
@@ -172,8 +173,8 @@ class ViewerContent:
             r, g, b, _ = inspection.rgba
             detail = f'Pixel: {x}, {y} | RGB: {r}, {g}, {b}'
         if self.kind == 'prediction_overview':
-            self.cursor_status.setText('Prediction overview · Montage pixels; select a channel for pixel inspection')
-            self.cursor_status.setToolTip('The overview contains labels and gutters, not a model-input coordinate space.')
+            self.cursor_status.setText(f'{self._view_key[1]} · Montage pixels; select a channel for pixel inspection')
+            self.cursor_status.setToolTip('The montage contains labels and gutters, not a model-input coordinate space.')
             return
         if self.kind in ('observation', 'mask', 'prediction'):
             snapshot = self.session.selection.snapshot
