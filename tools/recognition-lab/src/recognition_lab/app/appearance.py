@@ -3,6 +3,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
+from ..viewer.toolbar import MacViewerTextStyle
+
 
 def apply_appearance(widget_style, color_scheme, system_style):
     app = QApplication.instance()
@@ -24,7 +26,10 @@ def apply_appearance(widget_style, color_scheme, system_style):
                              else Qt.ColorScheme.Dark)
     else:
         hints.unsetColorScheme()
-    if app.style().objectName().lower() != style.lower():
+    if style.lower() == 'macos':
+        if not isinstance(app.style(), MacViewerTextStyle):
+            app.setStyle(MacViewerTextStyle(style))
+    elif app.style().objectName().lower() != style.lower():
         app.setStyle(style)
     if native or color_scheme == 'system':
         return

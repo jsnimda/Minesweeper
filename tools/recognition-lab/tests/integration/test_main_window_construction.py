@@ -203,9 +203,11 @@ def test_viewer_toolbar_styles_only_text_buttons_and_preserves_evidence_checks(w
         for action in actions:
             button = bar.widgetForAction(action)
             assert button.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextOnly
-            assert button.styleSheet() == primary.widgetForAction(window.actions['fit']).styleSheet() != ''
+            assert button.property('viewerTextButton')
+            assert not button.styleSheet()
     for action in (window.zoom_out, window.zoom_in, window.toolbar_pixel_grid,
                    window.minimap_toggle, window.actions['focus']):
+        assert not primary.widgetForAction(action).property('viewerTextButton')
         assert not primary.widgetForAction(action).styleSheet()
 
     for first, second in ((evidence['Source image'], evidence['Model input']),
