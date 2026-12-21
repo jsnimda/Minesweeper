@@ -1,13 +1,14 @@
 """Read-only viewing of images and results explicitly associated with a record."""
 from PySide6.QtCore import QSignalBlocker
 from PySide6.QtWidgets import QComboBox
+from ..viewer.viewport import reanchor_viewport
 from .history_inspector import artifacts
 
 
 class HistoryViewer:
     def __init__(self, window):
         self.window = window
-        self.record = self.capture = self.saved = None
+        self.record = self.saved = None
         self._images = []
         self.mode = QComboBox()
         self.mode.setToolTip('Recorded images associated with the selected record')
@@ -29,8 +30,10 @@ class HistoryViewer:
         except KeyError: return
         if not self.active:
             self.saved = (w.canvas.source_image, w.canvas.transform, w.canvas.mode,
-                          w.workspace.currentWidget(), w.canvas.visualization, w.inspector_pages.currentWidget(),
-                          w.inspection_tabs.currentWidget(), w.canvas.contextual_evidence)
+                          w.workspace.currentWidget(), w.inspector_pages.currentWidget(),
+                          w.inspection_tabs.currentWidget(), w.canvas.contextual_evidence,
+                          (w.canvas.width(), w.canvas.height()) if w.canvas.isVisible() else None,
+                          w.canvas.tracked_dpr, w.size())
             self.mode_action.setVisible(True)
             w.workspace.setCurrentWidget(w.viewer_container)
         self.record = record
@@ -80,8 +83,6 @@ class HistoryViewer:
         w.image_status.setToolTip('Recorded pixels; historical desktop mapping unavailable')
         w.viewer_content.clear_cursor_status()
 
-    def update_visualization(self): pass
-
     def cursor(self, inspection):
         if not self.active: self.window.viewer_content.update_cursor_status(inspection)
         else: self.window.cursor_status.setText(f'Historical pixels: {inspection.x:.3f}, {inspection.y:.3f} | Pixel: {inspection.pixel}')
@@ -89,13 +90,12 @@ class HistoryViewer:
     def return_to_live(self):
         if not self.active: return
         w = self.window
-        image, transform, mode, workspace, visualization, inspector, inspection_panel, evidence = self.saved
-        self.record = self.capture = self.saved = None
+        image, transform, mode, workspace, inspector, inspection_panel, evidence, size, dpr, window_size = self.saved
+        self.record = self.saved = None
         self._images = []
         self.mode_action.setVisible(False)
         w.canvas.set_image(image)
         w.canvas.set_contextual_evidence(evidence)
-        w.canvas.set_visualization(visualization)
         w.workspace.setCurrentWidget(workspace); w.refresh_inspector_tabs(restore=inspector)
         w.inspection_tabs.setCurrentWidget(inspection_panel)
         w.update_action_states()
@@ -103,4 +103,8 @@ class HistoryViewer:
         if mode == 'manual':
             # Restore the transform after the live controls resize the canvas.
             w.viewer_layout.activate()
+            new_size = (w.canvas.width(), w.canvas.height())
+            resized = w.size() != window_size or w.canvas.tracked_dpr != dpr
+            if resized and size is not None and min(*size, *new_size) > 0:
+                transform = reanchor_viewport(transform, size, new_size, dpr, w.canvas.tracked_dpr)
             w.canvas.set_transform(transform)

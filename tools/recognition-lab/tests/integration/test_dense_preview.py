@@ -261,6 +261,7 @@ def test_geometry_follows_actual_tree_selection_and_respects_manual_deactivation
 
 
 def test_geometry_and_cell_tools_are_optional_and_cell_tool_takes_priority(app, window):
+    from recognition_lab.viewer.viewport import ViewportTransform
     from tests.integration.test_capture_continuation import initialized
 
     initialized(window)
@@ -286,6 +287,9 @@ def test_geometry_and_cell_tools_are_optional_and_cell_tool_takes_priority(app, 
         return geometry_button.x(), cell_button.x()
 
     initial_positions = positions()
+    canvas = window.canvas
+    canvas.set_transform(ViewportTransform(3, 11, 17))
+    source_center = canvas.transform.to_image(canvas.width() / 2, canvas.height() / 2)
     cells.trigger()
     assert positions() == initial_positions
     assert cells.isChecked() and not geometry.isChecked()
@@ -307,9 +311,22 @@ def test_geometry_and_cell_tools_are_optional_and_cell_tool_takes_priority(app, 
     geometry.trigger()
     assert positions() == initial_positions
     window.refresh_selection()
+    app.processEvents()
+    assert canvas.transform.scale == 3
+    assert canvas.transform.to_image(canvas.width() / 2, canvas.height() / 2) == pytest.approx(source_center)
     assert not geometry.isChecked() and not cells.isChecked()
     assert window.secondary_viewer_toolbar.isHidden() and state.refresh_cells == retained
     assert window.viewer_content.kind == 'source' and window.active_content_mode() == 'Source image'
+    canvas.fit()
+    cells.setEnabled(True)
+    cells.trigger()
+    app.processEvents()
+    assert canvas.mode == 'fit'
+    assert canvas.transform == ViewportTransform.fit(*canvas.image_size, canvas.width(), canvas.height())
+    cells.trigger()
+    app.processEvents()
+    assert canvas.mode == 'fit' and window.secondary_viewer_toolbar.isHidden()
+    assert canvas.transform == ViewportTransform.fit(*canvas.image_size, canvas.width(), canvas.height())
 
 
 def test_geometry_retains_model_input_without_original_model(app, window, preview):
@@ -466,3 +483,88 @@ def test_context_prediction_reuses_inference_and_hides_for_montages(app, window,
     app.processEvents()
     deliver(app, window.operations)
     assert len(requests) == 2 and canvas.contextual_evidence.tile is requests[-1].tile
+
+
+def test_direct_switch_to_cells_cancels_preview(app, window, preview, monkeypatch):
+    from recognition_lab.recognition import state as selection_state
+    from tests.support.cells import board, publish, recognition
+
+    requests, _, _ = preview
+    state = window.session.selection
+    result = state.snapshot.result
+    # The retained-evidence fixture has rejected geometry. Supply an eligible
+    # cell result to exercise the two tools without running a cell model.
+    monkeypatch.setattr(selection_state, 'cell_requirements', lambda *args: [])
+    publish(state, recognition(window.session.frame.image, result, result.grids[0], board()))
+    window.refresh_selection()
+    cells = window.actions['select_cells']
+    geometry = window.actions['geometry_viewer']
+    select_mode(window, OVERVIEW_MODE)
+    assert window._dense_preview_timer.isActive() and cells.isEnabled()
+
+    cells.trigger()
+    assert cells.isChecked() and not geometry.isChecked()
+    assert not window.secondary_viewer_toolbar.isHidden()
+    assert all(action.isVisible() for action in window.cell_tool_controls)
+    assert not window._dense_preview_timer.isActive()
+    app.processEvents()
+    assert not requests and not window.operations.active
+
+    state.clear_cell_result(state.geometry_id())
+    window.refresh_selection()
+    assert not cells.isChecked() and window.secondary_viewer_toolbar.isHidden()
+    state.select(state.snapshot.geometry_id(0))
+    window.refresh_selection()
+    assert geometry.isChecked() and window.active_content_mode() == 'Source image'
+
+
+@pytest.mark.parametrize('tool', ['normal', 'cells', 'isolated'])
+def test_history_preserves_live_state_and_viewport_center(app, window, contextual_preview, tool):
+    from recognition_lab.viewer.viewport import ViewportTransform
+    from tests.integration.test_capture_continuation import initialized
+
+    _, _, context = contextual_preview
+    if tool == 'isolated':
+        select_mode(window, CHANNEL_MODES[7])
+    else:
+        window.pipeline.phase_id = 2
+        initialized(window)
+        window.actions['select_cells' if tool == 'cells' else 'geometry_viewer'].trigger()
+
+    window.resize(1600, 850)
+    window.show()
+    app.processEvents()
+    if window.operations.active:
+        deliver(app, window.operations)
+    canvas = window.canvas
+    canvas.set_transform(ViewportTransform(3, 11, 17))
+    overlays = window.actions['show_overlays']
+    overlays.setChecked(False)
+
+    def center():
+        return canvas.transform.to_image(canvas.width() / 2, canvas.height() / 2)
+
+    def live_state():
+        state = window.session.selection
+        return (state.selected, state.selected_cell, state.refresh_cells,
+                window.geometry_viewer_active(), window.actions['select_cells'].isChecked(),
+                window.active_content_mode(), window.output_group.currentData(),
+                window.output_channel.currentData(), window.layers())
+
+    original = live_state()
+    location = center()
+    window.history_viewer.select(context.id)
+    assert window.secondary_viewer_toolbar.isHidden()
+    assert canvas.visualization is None and canvas.contextual_evidence is None
+    assert not window.actions['select_cells'].isEnabled() and not window.result_tree.isEnabled()
+    window.viewer_clicked((20, 20))
+    window.resize(1680, 930)
+    app.processEvents()
+    window.history_viewer.return_to_live()
+    app.processEvents()
+    assert live_state() == original
+    assert canvas.transform.scale == 3 and center() == pytest.approx(location)
+    assert (canvas.visualization is None) == (tool == 'isolated')
+    assert not window.show_overlays.isChecked() and not canvas.overlays_visible
+    window.show_overlays.setChecked(True)
+    assert overlays.isChecked() and canvas.overlays_visible

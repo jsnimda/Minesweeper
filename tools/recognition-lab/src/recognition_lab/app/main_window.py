@@ -1022,6 +1022,9 @@ class MainWindow(QMainWindow):
         if not self._live_inspection_enabled():
             return
         selection = self.session.selection
+        cells = self.actions['select_cells']
+        if cells.isChecked() and selection.cell_result is None and not self.operations.active:
+            self.set_viewer_tool_checked(cells, False)
         identity = selection.selected
         selection_key = (identity, selection.selection_revision)
         previous = self._geometry_selection[0]
@@ -1039,7 +1042,7 @@ class MainWindow(QMainWindow):
             'geometry', 'preliminary', 'trial', 'plan', 'observations', 'observation', 'lattice', 'validation')
         action = self.actions['geometry_viewer']
         action.setEnabled(relevant)
-        activate = relevant and changed and not self.actions['select_cells'].isChecked()
+        activate = relevant and changed and not cells.isChecked()
         if (activate or not relevant) and action.isChecked() != activate:
             self.set_viewer_tool_checked(action, activate)
             self.reset_geometry_content()
@@ -1077,6 +1080,8 @@ class MainWindow(QMainWindow):
         for action in self.geometry_presentation_actions.values():
             action.setVisible(contextual)
         self.actions['dense'].setVisible(output)
+        if not output:
+            self._dense_preview_timer.stop()
         self.secondary_viewer_toolbar.setVisible(cells or geometry)
 
     def show_dense_prediction(self):
