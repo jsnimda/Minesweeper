@@ -4,7 +4,7 @@ import math
 import numpy as np
 import skia
 from PIL import Image
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, Qt, Signal
 from PySide6.QtGui import QCursor, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QWidget
 
@@ -69,6 +69,41 @@ class ImageViewer(QWidget):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMinimumSize(200, 200)
         self.minimap = Minimap(self)
+        self._viewport_origin = self.window_origin()
+        self._navigation_transform = self.transform
+        self._navigation_origin = self._viewport_origin
+        self._ancestors = []
+        self._watch_ancestors()
+
+    def window_origin(self):
+        """Canvas origin in top-level window logical coordinates."""
+        point = self.mapTo(self.window(), QPoint())
+        return point.x(), point.y()
+
+    def _watch_ancestors(self):
+        for widget in self._ancestors:
+            widget.removeEventFilter(self)
+        self._ancestors = []
+        widget = self.parentWidget()
+        while widget is not None:
+            widget.installEventFilter(self)
+            self._ancestors.append(widget)
+            if widget.isWindow():
+                break
+            widget = widget.parentWidget()
+
+    def eventFilter(self, watched, event):
+        kind = event.type()
+        if kind == QEvent.Type.ParentChange:
+            self._watch_ancestors()
+        if kind in (QEvent.Type.Move, QEvent.Type.ParentChange):
+            self._sync_display()
+        return super().eventFilter(watched, event)
+
+    def _navigate(self, transform):
+        self._viewport_origin = self._navigation_origin = self.window_origin()
+        self._navigation_transform = transform
+        self._apply_transform(transform)
 
     def set_image(self, image):
         """Replace the image, clear old visualization and enter fit mode."""
@@ -152,7 +187,7 @@ class ImageViewer(QWidget):
         if not isinstance(transform, ViewportTransform):
             raise TypeError('expected a ViewportTransform')
         self.mode = 'manual'
-        self._apply_transform(transform)
+        self._navigate(transform)
 
     @property
     def tracked_dpr(self) -> float:
@@ -170,6 +205,7 @@ class ImageViewer(QWidget):
         """Set bounded physical magnification around a logical viewport anchor."""
         if self.image is None:
             return
+        self._sync_display()
         current = self.magnification()
         target = clamp_magnification(current, magnification)
         if target == current:
@@ -181,6 +217,7 @@ class ImageViewer(QWidget):
         """Apply a bounded multiplicative zoom, centered unless an anchor is supplied."""
         if self.image is None:
             return
+        self._sync_display()
         anchor = self._center() if anchor is None else anchor
         transform = zoom_by_factor(self.transform, self._dpr, factor, anchor)
         if transform != self.transform:
@@ -188,6 +225,7 @@ class ImageViewer(QWidget):
 
     def center_on_image(self, x, y):
         if self.image is not None:
+            self._sync_display()
             self.set_transform(centered_transform(self.transform, (self.width(), self.height()), (x, y)))
 
     def set_minimap_enabled(self, enabled):
@@ -196,7 +234,7 @@ class ImageViewer(QWidget):
     def fit(self):
         self.mode = 'fit'
         if self.image_size and self.width() > 0 and self.height() > 0:
-            self._apply_transform(ViewportTransform.fit(*self.image_size, self.width(), self.height()))
+            self._navigate(ViewportTransform.fit(*self.image_size, self.width(), self.height()))
 
     def fit_region(self, bounds):
         if self.image is not None:
@@ -206,6 +244,7 @@ class ImageViewer(QWidget):
 
     def actual_size(self):
         if self.image is not None:
+            self._sync_display()
             self.set_transform(self.transform.scaled_at(logical_scale(1.0, self._dpr), *self._center()))
 
     def cancel_pointer(self):
@@ -248,35 +287,37 @@ class ImageViewer(QWidget):
         if self.pointer is not None and self.image is not None:
             self.cursor_changed.emit(self.inspect_at(*self.pointer))
 
-    def _sync_display(self, new_size=None):
-        """Handle resize and DPR changes together, irrespective of event order."""
-        new_size = new_size or (self.width(), self.height())
-        if min(new_size) <= 0:
-            return  # Keep the last usable center and DPR until the viewport returns.
-        old_size, old_dpr = self._viewport_size, self._dpr
-        new_dpr = self.devicePixelRatioF()
-        if new_size == old_size and new_dpr == old_dpr:
+    def _sync_display(self):
+        """Project the latest navigation into the current canvas geometry."""
+        size = (self.width(), self.height())
+        origin = self.window_origin()
+        dpr = self.devicePixelRatioF()
+        old_size, old_origin, old_dpr = self._viewport_size, self._viewport_origin, self._dpr
+        if (size, origin, dpr) == (old_size, old_origin, old_dpr) or min(size) <= 0:
             return
-        self._viewport_size, self._dpr = new_size, new_dpr
+        self._viewport_size, self._viewport_origin, self._dpr = size, origin, dpr
         if self.pointer is not None:
-            p = self.mapFromGlobal(QCursor.pos())
-            if self.rect().contains(p):
-                self.pointer = (float(p.x()), float(p.y()))
-            else:
-                self.pointer = None
+            self.pointer = self._cursor_position()
+            if self.pointer is None:
                 self.cursor_left.emit()
-        if self.image_size and min(new_size) > 0:
-            if self.mode == 'fit':
+        if self.image_size:
+            if self.mode == 'fit' and (size != old_size or dpr != old_dpr):
                 self.fit()
-            elif min(old_size) > 0:
-                self._apply_transform(reanchor_viewport(self.transform, old_size, new_size, old_dpr, new_dpr))
-            else:
-                self.magnification_changed.emit(self.magnification())
-                self.refresh_cursor()
-        self.update()
+                return
+            if dpr != old_dpr and min(old_size) > 0:
+                self._navigate(reanchor_viewport(self.transform, old_size, size, old_dpr, dpr))
+                return
+            x, y = self._navigation_origin
+            transform = self._navigation_transform.panned(x - origin[0], y - origin[1])
+            if transform != self.transform:
+                self._apply_transform(transform)
+                return
+        if size != old_size:
+            self.minimap.refresh()
+        self.refresh_cursor()
 
     def event(self, event):
-        if not hasattr(self, '_dpr'):
+        if not hasattr(self, '_ancestors'):
             return super().event(event)
         kind = event.type()
         if kind == QEvent.Type.NativeGesture and self.image is not None:
@@ -308,18 +349,16 @@ class ImageViewer(QWidget):
         if kind in (QEvent.Type.FocusOut, QEvent.Type.WindowDeactivate, QEvent.Type.UngrabMouse, QEvent.Type.Hide):
             self._clear_interaction()
         result = super().event(event)
-        if kind in (QEvent.Type.DevicePixelRatioChange, QEvent.Type.ScreenChangeInternal, QEvent.Type.Show):
+        if kind == QEvent.Type.ParentChange:
+            self._watch_ancestors()
+        if kind in (QEvent.Type.DevicePixelRatioChange, QEvent.Type.ScreenChangeInternal,
+                    QEvent.Type.Show, QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.ParentChange):
             self._sync_display()
         return result
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if hasattr(self, '_dpr'):
-            self._sync_display((event.size().width(), event.size().height()))
-            if hasattr(self, 'minimap'):
-                self.minimap.refresh()
-
     def paintEvent(self, event):
+        # Catch geometry applied through a hidden or deferred ancestor layout.
+        self._sync_display()
         self._painted_annotations = ()
         self._annotation_view = None
         if self.width() <= 0 or self.height() <= 0: return

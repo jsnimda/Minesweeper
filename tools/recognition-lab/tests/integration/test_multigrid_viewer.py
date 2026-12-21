@@ -765,6 +765,8 @@ def test_source_labels_select_displaced_detections_and_numeric_results(window):
     window.layer_widgets['numeric'].setChecked(True)
     window.layer_widgets['boundaries'].setChecked(False)
     window.cell_visible.setChecked(False)
+    # Settle the hidden canvas geometry before positioning the labels.
+    window.canvas.grab()
     window.canvas.set_transform(ViewportTransform(10, 10, 24))
     window.refresh_selection()
 
@@ -954,6 +956,8 @@ def test_cell_and_solver_annotations_follow_paint_order_on_overlapping_grids(win
     window.cell_overlay.setCurrentText('Predicted states')
     window.solver_overlay.setChecked(True)
     window.solver_probability_labels.setChecked(True)
+    # Settle the hidden canvas geometry before positioning the labels.
+    window.canvas.grab()
     window.canvas.set_transform(ViewportTransform(20, 5, 5))
     window.refresh_selection()
     window.annotation_opacity.setValue(0)

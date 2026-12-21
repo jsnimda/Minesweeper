@@ -54,20 +54,25 @@ class ViewerContent:
         if previous_kind is not None and canvas.image_size is not None:
             size = (canvas.width(), canvas.height())
             previous_space = 'source' if previous_kind == 'context' else previous_kind
-            self._view_states[previous_space] = (canvas.image_size, canvas.transform, canvas.mode, size, canvas.tracked_dpr)
+            self._view_states[previous_space] = (canvas.image_size, canvas.transform, canvas.mode, size, canvas.tracked_dpr, canvas.window_origin())
         canvas.set_image(image)
         if evidence is not None:
             canvas.set_contextual_evidence(evidence)
         old = self._view_states.get('source' if kind == 'context' else kind)
         if image is None or old is None or old[0] != image.size:
             return
-        _, transform, navigation_mode, old_size, dpr = old
+        _, transform, navigation_mode, old_size, dpr, origin = old
         if navigation_mode == 'fit':
             canvas.fit()
         else:
             size = (canvas.width(), canvas.height())
             if min(*old_size, *size) > 0:
-                canvas.set_transform(reanchor_viewport(transform, old_size, size, dpr, canvas.tracked_dpr))
+                if dpr == canvas.tracked_dpr:
+                    x, y = canvas.window_origin()
+                    transform = transform.panned(origin[0] - x, origin[1] - y)
+                else:
+                    transform = reanchor_viewport(transform, old_size, size, dpr, canvas.tracked_dpr)
+                canvas.set_transform(transform)
 
     def update(self, *, mode='Source image', prediction_status=None, in_context=False,
                evidence_opacity=50, dim_background=False):

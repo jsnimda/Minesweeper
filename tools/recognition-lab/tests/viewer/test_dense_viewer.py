@@ -33,6 +33,8 @@ class Canvas:
     tracked_dpr = 1.0
     calls = 0
 
+    def window_origin(self): return (0, 0)
+
     def width(self): return 400
     def height(self): return 300
     def fit(self): self.mode = 'fit'

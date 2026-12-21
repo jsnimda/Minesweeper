@@ -33,6 +33,8 @@ def test_source_navigation_survives_recognition_updates():
             self.tracked_dpr = 1.0
             self.calls = 0
 
+        def window_origin(self): return (0, 0)
+
         def width(self):
             return 400
 
@@ -88,6 +90,8 @@ def test_observation_and_mask_viewports_preserve_navigation_and_reject_stale_sel
         mode = 'fit'
         tracked_dpr = 1.0
         calls = 0
+
+        def window_origin(self): return (0, 0)
 
         def width(self): return 400
         def height(self): return 300

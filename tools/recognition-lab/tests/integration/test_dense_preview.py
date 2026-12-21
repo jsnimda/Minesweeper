@@ -134,6 +134,12 @@ def test_preview_defers_and_rechecks_latest_selection_after_stale_completion(app
     assert window.canvas.contextual_evidence.tile is requests[-1].tile
 
 
+def window_landmarks(canvas):
+    x, y = canvas.window_origin()
+    return tuple(canvas.transform.panned(x, y).to_viewport(*point)
+                 for point in ((0.25, 1.5), (23.75, 2.25), (4.5, 17.125)))
+
+
 def test_preview_unavailable_and_failed_requests_do_not_loop(app, window, contextual_preview, monkeypatch):
     from recognition_lab.viewer.viewport import ViewportTransform
 
@@ -178,13 +184,12 @@ def test_preview_unavailable_and_failed_requests_do_not_loop(app, window, contex
     canvas = window.canvas
     canvas.set_transform(transform)
 
-    def center():
-        return canvas.transform.to_image(canvas.width() / 2, canvas.height() / 2)
-
-    location = center()
+    location = window_landmarks(canvas)
 
     retry.click()
     assert retry.isHidden()
+    window.viewer_layout.activate()
+    assert np.asarray(window_landmarks(canvas)) == pytest.approx(np.asarray(location))
     retry.click()
     window._retry_dense_preview()
     deliver(app, window.operations)
@@ -200,7 +205,7 @@ def test_preview_unavailable_and_failed_requests_do_not_loop(app, window, contex
     assert retry.isHidden()
     assert window.geometry_presentation_actions['In context'].isChecked()
     assert window.evidence_opacity.value == 73
-    assert canvas.transform.scale == transform.scale and center() == pytest.approx(location)
+    assert canvas.transform.scale == transform.scale and np.asarray(window_landmarks(canvas)) == pytest.approx(np.asarray(location))
     assert store.children(context.id) == before
 
 
@@ -351,7 +356,7 @@ def test_geometry_and_cell_tools_are_optional_and_cell_tool_takes_priority(app, 
     initial_positions = positions()
     canvas = window.canvas
     canvas.set_transform(ViewportTransform(3, 11, 17))
-    source_center = canvas.transform.to_image(canvas.width() / 2, canvas.height() / 2)
+    source_landmarks = window_landmarks(canvas)
     cells.trigger()
     assert positions() == initial_positions
     assert cells.isChecked() and not geometry.isChecked()
@@ -375,7 +380,7 @@ def test_geometry_and_cell_tools_are_optional_and_cell_tool_takes_priority(app, 
     window.refresh_selection()
     app.processEvents()
     assert canvas.transform.scale == 3
-    assert canvas.transform.to_image(canvas.width() / 2, canvas.height() / 2) == pytest.approx(source_center)
+    assert np.asarray(window_landmarks(canvas)) == pytest.approx(np.asarray(source_landmarks))
     assert not geometry.isChecked() and not cells.isChecked()
     assert window.secondary_viewer_toolbar.isHidden() and state.refresh_cells == retained
     assert window.viewer_content.kind == 'source' and window.active_content_mode() == 'Source image'
@@ -568,7 +573,8 @@ def test_context_prediction_reuses_inference_and_is_isolated_for_overview(app, w
 def test_prediction_row_preserves_contextual_viewport(app, window, contextual_preview):
     from recognition_lab.viewer.viewport import ViewportTransform
 
-    requests, _, _ = contextual_preview
+    requests, store, context = contextual_preview
+    records = store.children(context.id)
     window.resize(1600, 850)
     window.show()
     select_mode(window, CHANNEL_MODES[2])
@@ -576,21 +582,38 @@ def test_prediction_row_preserves_contextual_viewport(app, window, contextual_pr
     app.processEvents()
     deliver(app, window.operations)
     canvas = window.canvas
-    canvas.set_transform(ViewportTransform(3, 11, 17))
+    canvas.set_transform(ViewportTransform(2.375, 11.125, -17.25))
 
-    def center():
-        return canvas.transform.to_image(canvas.width() / 2, canvas.height() / 2)
-
-    location = center()
+    location = window_landmarks(canvas)
     prediction = window.session.selection.dense_prediction
-    for evidence in ('Model input', 'Model output'):
+    for evidence in ('Known mask', 'Model output', 'Known mask', 'Model output'):
         window.geometry_evidence_actions[evidence].trigger()
         app.processEvents()
-        assert window.prediction_viewer_toolbar.isHidden() == (evidence == 'Model input')
-        assert canvas.transform.scale == 3 and center() == pytest.approx(location)
+        assert window.prediction_viewer_toolbar.isHidden() == (evidence == 'Known mask')
+        assert np.asarray(window_landmarks(canvas)) == pytest.approx(np.asarray(location))
         assert window.session.selection.dense_prediction is prediction
     assert window.active_content_mode() == CHANNEL_MODES[2]
+    window.geometry_presentation_actions['Isolated'].trigger()
+    app.processEvents()
+    canvas.set_transform(ViewportTransform(4.125, -20.25, -18.625))
+    isolated_location = window_landmarks(canvas)
+    window.explorer_dock.hide()
+    window.resize(1320, 760)
+    app.processEvents()
+    assert np.asarray(window_landmarks(canvas)) == pytest.approx(np.asarray(isolated_location))
+
+    window.geometry_presentation_actions['In context'].trigger()
+    app.processEvents()
+    assert np.asarray(window_landmarks(canvas)) == pytest.approx(np.asarray(location))
+    select_mode(window, 'Source image')
+    app.processEvents()
+    assert np.asarray(window_landmarks(canvas)) == pytest.approx(np.asarray(location))
+    select_mode(window, 'Known mask')
+    window.explorer_dock.show()
+    app.processEvents()
+    assert np.asarray(window_landmarks(canvas)) == pytest.approx(np.asarray(location))
     assert len(requests) == 1
+    assert store.children(context.id) == records
 
 
 def test_legacy_opacity_setting_loads_as_contextual(window):
