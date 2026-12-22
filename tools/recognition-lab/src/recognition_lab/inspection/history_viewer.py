@@ -3,13 +3,18 @@ from PySide6.QtCore import QSignalBlocker
 from PySide6.QtWidgets import QComboBox
 from ..viewer.viewport import reanchor_viewport
 from ..history.resolution import resolve_state
+from ..history.visualization import prepare_visualization, visualization_key
+from ..viewer.cell_visualization import CONFIDENCE_LEGEND, STATE_LEGEND
+from ..viewer.rendering import RecognitionStyle, draw, rendering_availability
+from ..viewer.visualization_scope import VisualizationScope
 
 
 class HistoryViewer:
     def __init__(self, window):
         self.window = window
         self.record = self.saved = self.state = None
-        self._solver_key = None
+        self._solver_key = self._image_key = self._visualization_key = None
+        self.prepared = None
         self._images = []
         self.mode = QComboBox()
         self.mode.setToolTip('Recorded images associated with the selected record')
@@ -55,7 +60,9 @@ class HistoryViewer:
         if not self.active or not self.can_inspect():
             return
         state = resolve_state(self.window.history_recorder.repository, self.record.id)
-        if state is not None:
+        if state is None:
+            self.window.history_panel.return_to_live()
+        else:
             self._apply(state)
 
     def _apply(self, state):
@@ -81,11 +88,7 @@ class HistoryViewer:
                 self.mode.addItem('Image unavailable')
             self.mode.setCurrentIndex(selected_index)
         self.window.history_inspector.set_record(state.record, state=state)
-        current = self._images[selected_index] if self._images else None
-        if not same_record or current != selected:
-            self.draw()
-        else:
-            self.update_solver()
+        self.draw()
 
     def update_solver(self):
         w = self.window
@@ -120,18 +123,81 @@ class HistoryViewer:
     def draw(self, *args):
         if not self.active: return
         w = self.window
-        image = None
-        if self._images and 0 <= self.mode.currentIndex() < len(self._images):
-            try: image = w.history_recorder.repository.payload(self._images[self.mode.currentIndex()].reference.id)
-            except (KeyError, ValueError): pass
-        w.canvas.set_image(image)
-        w.canvas.set_visualization(None)
-        w.content_label.setText('Historical · ' + (self.mode.currentText() if image is not None else 'Image unavailable'))
-        w.legend_label.setText('Historical overlays unavailable'); w.legend_label.show()
-        w.image_status.setText(f'Historical: {image.shape[1]} × {image.shape[0]}' if image is not None else 'Historical image unavailable')
-        w.image_status.setToolTip('Recorded pixels; historical desktop mapping unavailable')
-        w.viewer_content.clear_cursor_status()
+        repository = w.history_recorder.repository
+        index = self.mode.currentIndex()
+        observation = self._images[index] if 0 <= index < len(self._images) else None
+        image_key = (observation.reference.id, observation.available) if observation is not None else (None, False)
+        image_changed = image_key != self._image_key
+        if image_changed:
+            self._image_key = image_key
+            image = None
+            if image_key[1]:
+                try:
+                    image = repository.payload(image_key[0])
+                except (KeyError, ValueError):
+                    pass
+            w.canvas.set_image(image)
+            w.image_status.setText(f'Historical: {image.shape[1]} × {image.shape[0]}' if image is not None else
+                                   'Historical image unavailable')
+            w.image_status.setToolTip('Recorded pixels; historical desktop mapping unavailable')
+            w.viewer_content.clear_cursor_status()
+        key = visualization_key(repository, self.state, image_key[0]) if w.canvas.source_image is not None else ()
+        if key != self._visualization_key:
+            self._visualization_key = key
+            self.prepared = prepare_visualization(repository, key)
+            self.redraw()
+        elif image_changed:
+            self.redraw()
+        w.content_label.setText('Historical · ' + (self.mode.currentText() if w.canvas.source_image is not None
+                                                    else 'Image unavailable'))
         self.update_solver()
+
+    def redraw(self):
+        w = self.window
+        result = self.prepared
+        if result is None:
+            return
+        scope = VisualizationScope()
+        image_size = w.canvas.image_size
+        availability = rendering_availability(result, scope, result.numeric_labels, source_image=image_size is not None)
+        availability['cell'] = bool(result.boards)
+        w.visualization_state.set_availability(availability)
+        w.update_layer_tips(source_image=image_size is not None, content_mode='Source image')
+        for key, widget in w.visualization_state.widgets.items():
+            widget.setEnabled(bool(availability.get(key)))
+        w.cell_overlay.setEnabled(availability['cell'])
+        w.cell_opacity.setEnabled(availability['cell'])
+        w.solver_probability_labels.setEnabled(False)
+        w.solver_overlay_legend.setText('Historical solver visualization unavailable')
+        cell_mode = w.cell_overlay.currentText()
+        cell_visible = w.visualization_state.effective('cell')
+        w.cell_legend.setText('Cell visualization unavailable for this content' if not availability['cell'] else
+                              'Cell visualization off' if not cell_visible else
+                              STATE_LEGEND if cell_mode == 'Predicted states' else CONFIDENCE_LEGEND)
+        labels = [label for key, label in (
+            ('detections', 'detections'), ('numeric', 'numeric results'), ('boundaries', 'grid geometry'),
+            ('cell', 'cell results'), ('crops', 'crop regions')) if availability[key]]
+        w.legend_label.setText('Recorded overlays available · ' + ', '.join(labels) if labels else
+                               'No recorded overlays available for this image')
+        w.legend_label.show()
+
+        layers = {key: w.visualization_state.effective(key) for key in w.layer_widgets}
+        style = RecognitionStyle(w.stroke_mode.currentData(), w.stroke_width.value(), w.vector_opacity.value() / 100)
+        cell_opacity = w.cell_opacity.value() / 100
+        annotation_opacity = w.annotation_opacity.value() / 100
+        overlap_opacity = w.annotation_overlap_opacity.value() / 100
+
+        def visualize(canvas, magnification, dpr):
+            if cell_visible:
+                for board in result.boards:
+                    w.draw_viewer_cells(canvas, board, cell_mode, cell_opacity, magnification, fills=True)
+            draw(canvas, result, layers, style, magnification, dpr, result.numeric_labels, image_size, scope,
+                 annotation_opacity=annotation_opacity, overlap_opacity=overlap_opacity)
+            if cell_visible:
+                for board in result.boards:
+                    w.draw_viewer_cells(canvas, board, cell_mode, cell_opacity, magnification, fills=False)
+
+        w.canvas.set_visualization(visualize if labels else None)
 
     def cursor(self, inspection):
         if not self.active: self.window.viewer_content.update_cursor_status(inspection)
@@ -142,7 +208,11 @@ class HistoryViewer:
         w = self.window
         image, transform, mode, workspace, inspector, inspection_panel, evidence, size, dpr, window_size = self.saved
         self.record = self.saved = self.state = None
-        self._solver_key = None
+        self._solver_key = self._image_key = self._visualization_key = None
+        self.prepared = None
+        for widget in (*w.visualization_state.widgets.values(), w.cell_overlay, w.cell_opacity,
+                       w.solver_probability_labels):
+            widget.setEnabled(True)
         self._images = []
         self.mode_action.setVisible(False)
         w.canvas.set_image(image)

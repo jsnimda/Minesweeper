@@ -467,3 +467,87 @@ def test_selected_history_refreshes_relationships_and_snapshots(window, tmp_path
     repo.clear()
     panel.refresh()
     assert not viewer.active and window.session.frame is frame
+
+
+def test_observation_switch_and_late_payload_refresh(app, window, tmp_path, monkeypatch):
+    from recognition_lab.history.result_snapshots import DetectionSnapshot, GridResultSnapshot
+
+    recorder, context = prepare(window, tmp_path)
+    repository = recorder.repository
+    store = repository.store
+    first, _ = store.initial_artifacts(context.id)
+    second = repository.record_image_observation(context.id, window.session.frame.image)
+    execution = store.create_execution(context.id, 'all recognition')
+    for image in (first, second):
+        store.add_input(execution.id, image.id)
+    detection = store.create_operation(execution.id, 'Detection', category='detection')
+    store.add_input(detection.id, first.id)
+    output = store.create_artifact(context.id, 'recognition_detection', producer_id=detection.id)
+    snapshot = GridResultSnapshot((DetectionSnapshot('grid', .8, (2, 3, 8, 10)),), (), None, False)
+    # This result has two image sources and is never eligible for either view.
+    repository.record_result_payload(context.id, 'recognition_detection', snapshot, producer_id=execution.id)
+
+    panel, history, canvas = window.history_panel, window.history_viewer, window.canvas
+    assert panel.select_record(execution.id)
+    assert history.mode.count() == 2 and canvas.visualization is None
+    image = canvas.source_image
+    transform = ViewportTransform(2, 7, 11)
+    canvas.set_transform(transform)
+    calls = []
+    payload = repository.payload
+
+    def read(identity):
+        calls.append(identity)
+        return payload(identity)
+
+    monkeypatch.setattr(repository, 'payload', read)
+    repository.register_payload(output.id, snapshot)
+    history.refresh()
+    assert output.id in calls and not {first.id, second.id}.intersection(calls)
+    assert canvas.source_image is image and canvas.transform == transform
+    assert canvas.visualization is not None and window.layer_widgets['detections'].isEnabled()
+
+    history.mode.setCurrentIndex(1)
+    assert canvas.source_image is not image and canvas.source_image.tobytes() == image.tobytes()
+    assert canvas.visualization is None and canvas.mode == 'fit'
+    assert not window.layer_widgets['detections'].isEnabled()
+    assert history.prepared.detections == ()
+    history.mode.setCurrentIndex(0)
+    assert history.prepared.detections == snapshot.detections and canvas.visualization is not None
+    monkeypatch.setattr(QMessageBox, 'question', lambda *args: QMessageBox.StandardButton.Yes)
+    panel.clear_button.click()
+    assert not history.active and history.prepared is None and not panel.items
+
+
+def test_incompatible_attempts_on_one_observation_are_not_combined(window, tmp_path):
+    from recognition_lab.history.result_snapshots import DetectionSnapshot, GridResultSnapshot
+
+    recorder, context = prepare(window, tmp_path)
+    repository = recorder.repository
+    store = repository.store
+    image, _ = store.initial_artifacts(context.id)
+    execution = store.create_execution(context.id, 'all recognition')
+    store.add_input(execution.id, image.id)
+    store.transition(execution.id, Lifecycle.RUNNING)
+    for confidence in (.8, .9):
+        operation = store.create_operation(execution.id, 'Detection', category='detection')
+        store.add_input(operation.id, image.id)
+        repository.record_result_payload(
+            context.id, 'recognition_detection',
+            GridResultSnapshot((DetectionSnapshot('grid', confidence, (2, 3, 8, 10)),), (), None, False),
+            producer_id=operation.id)
+    for status in (Lifecycle.FAILED, Lifecycle.SKIPPED, Lifecycle.CANCELLED):
+        operation = store.create_operation(execution.id, 'Geometry', category='geometry')
+        if status == Lifecycle.FAILED:
+            store.transition(operation.id, Lifecycle.RUNNING)
+        store.transition(operation.id, status)
+        assert window.history_panel.select_record(operation.id)
+        assert window.canvas.visualization is None
+
+    assert window.history_panel.select_record(execution.id)
+    assert window.canvas.visualization is None
+    first, second, *_ = store.children(execution.id)
+    for operation, confidence in ((first, .8), (second, .9)):
+        assert window.history_panel.select_record(operation.id)
+        detection, = window.history_viewer.prepared.detections
+        assert detection.confidence == confidence

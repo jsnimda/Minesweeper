@@ -449,6 +449,15 @@ def test_cross_execution_geometry_and_full_cell_reuse(app, window, tmp_path, mon
     assert [a.artifact_type for a in store.execution_output_artifacts(cell_execution.id)].count('recognition_cells') == 1
     assert failed and store.get(cell_execution.id).status == Lifecycle.COMPLETED
 
+    panel = window.history_panel
+    for record, expected in ((context, (0, 0, 0)), (detection_producer, (2, 0, 0)),
+                             (geometry_op, (2, 1, 0)), (cell_op, (2, 1, 1)),
+                             (cell_execution, (2, 1, 1))):
+        assert panel.select_record(record.id)
+        prepared = window.history_viewer.prepared
+        assert tuple(map(len, (prepared.detections, prepared.grids, prepared.boards))) == expected
+    panel.return_to_live()
+
     # A missing detection association must not hide the available geometry.
     monkeypatch.setattr(history, 'live_artifact', lambda kind: None if kind == 'detection' else original_lookup(kind))
     window.recognition_controller.run_cells()
@@ -974,3 +983,120 @@ def test_stage_start_transition_retry_preserves_actual_outcome(app, window, tmp_
     operation, = store.children(execution.id)
     assert attempts and operation.status == Lifecycle.COMPLETED and operation.occurrence is not None
     assert execution.status == Lifecycle.COMPLETED
+
+
+def test_historical_run_all_renders_multiple_grids_and_numbers(app, window, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import skia
+
+    from recognition_lab.recognition.results import Crop, NumericRecognition
+    from recognition_lab.recognition.trace import ExecutionTrace, TraceSpan
+    from recognition_lab.viewer.viewport import ViewportTransform
+    from tests.support.cells import board, grids_result, recognition
+
+    recorder, context = prepare(window, tmp_path)
+    repository = recorder.repository
+    store = repository.store
+    window.pipeline.phase, window.pipeline.phase_id = object(), 2
+    window.pipeline.cell, window.pipeline.cell_id = object(), 3
+    window.pipeline.numeric, window.pipeline.numeric_id = object(), 4
+    image = window.session.frame.image
+    boards = (board(), board(offset=10))
+    result = grids_result(*boards)
+    result.detections.append(Detection('mine_counter', .8, (12, 12, 20, 16)))
+    for grid in result.grids:
+        candidate = grid.compact_result.candidate_geometry
+        candidate.x_indices = tuple(range(len(candidate.x_edges)))
+        candidate.y_indices = tuple(range(len(candidate.y_edges)))
+
+    def span(index, parent, name, start, end):
+        return TraceSpan(index, parent, name, start, end, 1, 'worker', 'completed')
+
+    result.execution_trace = ExecutionTrace('all', (
+        span(0, None, 'Run All', 0, 100), span(1, 0, 'Detection stage', 1, 10),
+        span(2, 0, 'Geometry stage', 11, 20), span(3, 0, 'Cell recognition stage', 21, 50),
+        span(4, 3, 'Grid (detection 1)', 22, 30), span(5, 3, 'Grid (detection 2)', 31, 40),
+        span(6, 0, 'Numeric recognition stage', 51, 90),
+        span(7, 6, 'timer (detection 3)', 52, 60), span(8, 6, 'mine_counter (detection 4)', 61, 70),
+    ))
+    numeric = {}
+    for index, value in ((2, '42'), (3, '007')):
+        detection = result.detections[index]
+        inference = SimpleNamespace(text=value, original_size=(8, 8), input_size=(16, 16), frame_path=(4, 2))
+        numeric[index] = NumericRecognition(inference, image, result, index, detection,
+                                            Crop(detection.box, False), None, 4, 'numeric.pt',
+                                            None, 'unavailable', 'cpu', 1.)
+    window.pipeline.run_all = lambda *args, **kwargs: CompleteRecognition(
+        result, 'completed', cell_results={i: recognition(image, result, grid, boards[i])
+                                          for i, grid in enumerate(result.grids)},
+        numeric_results=numeric, numeric_status='completed')
+    window.recognition_controller.run('all')
+    deliver(app, window.operations)
+    execution, = recognition_executions(store, context)
+    operations = store.children(execution.id)
+    panel, canvas = window.history_panel, window.canvas
+    live_selection = window.session.selection.selected
+    live_transform = ViewportTransform(3, 7, 9)
+    canvas.set_transform(live_transform)
+    live_visualization = canvas.visualization
+    live_image = canvas.source_image.tobytes()
+
+    for operation, expected in zip(operations, ((4, 0, 0, 0), (4, 2, 0, 0), (4, 2, 1, 0),
+                                                (4, 2, 1, 0), (4, 0, 0, 1), (4, 0, 0, 1)), strict=True):
+        assert panel.select_record(operation.id)
+        inputs = window.history_viewer.prepared
+        assert tuple(map(len, (inputs.detections, inputs.grids, inputs.boards, inputs.numeric_labels))) == expected
+    assert panel.select_record(execution.id)
+    prepared = window.history_viewer.prepared
+    assert len(prepared.boards) == len(prepared.grids) == 2
+    assert prepared.numeric_labels == ((2, '42'), (3, '007'))
+
+    calls = []
+    payload = repository.payload
+    monkeypatch.setattr(repository, 'payload', lambda identity: (calls.append(identity), payload(identity))[1])
+    canvas.set_transform(ViewportTransform(2, 0, 0))
+    transform, historical_image = canvas.transform, canvas.source_image
+
+    def rendered_pixels():
+        surface = skia.Surface(64, 40)
+        canvas.visualization(surface.getCanvas(), 2, 1)
+        return surface.makeImageSnapshot().tobytes()
+
+    window.cell_visible.setChecked(True)
+    window.cell_overlay.setCurrentText('Predicted states')
+    states = rendered_pixels()
+    window.cell_overlay.setCurrentText('Confidence')
+    assert rendered_pixels() != states
+    window.cell_opacity.setValue(0)
+    assert rendered_pixels() != states
+    window.layer_widgets['detections'].setChecked(False)
+    window.show_overlays.setChecked(False)
+    assert not canvas.overlays_visible
+    window.show_overlays.setChecked(True)
+    window.history_viewer.refresh()
+    assert not calls and window.history_viewer.prepared is prepared
+    assert canvas.transform == transform and canvas.source_image is historical_image
+    assert window.session.result is result and window.session.selection.selected == live_selection
+    assert recognition_executions(store, context) == (execution,)
+    panel.return_to_live()
+    assert canvas.source_image.tobytes() == live_image and canvas.transform == live_transform
+    assert canvas.visualization is not None and canvas.visualization is not live_visualization
+    assert window.session.result is result and window.session.selection.selected == live_selection
+
+    # A standalone numeric API call consumes the exact existing detection set.
+    from dataclasses import replace
+
+    selection = window.session.selection
+    selection.select(selection.snapshot.detection_id(2))
+    trace = ExecutionTrace('numeric', (span(0, None, 'Numeric recognition API', 1, 10),))
+    window.pipeline.recognize_numeric = lambda *args: replace(numeric[2], execution_trace=trace)
+    window.recognition_controller.run_numeric()
+    deliver(app, window.operations)
+    _, numeric_execution = recognition_executions(store, context)
+    numeric_operation, = store.children(numeric_execution.id)
+    detection = window.recognition_history.live_artifact('detection')
+    assert detection in store.input_artifacts(numeric_operation.id)
+    assert panel.select_record(numeric_operation.id)
+    assert window.history_viewer.prepared.numeric_labels == ((2, '42'),)
+    assert not window.history_viewer.prepared.grids

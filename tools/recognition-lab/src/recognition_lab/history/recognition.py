@@ -301,11 +301,12 @@ class RecognitionExecutionRecorder:
         except Exception as exc:
             self._log_failure(operation, exc)
 
-        if kind in ('geometry', 'cell'):
+        if kind in ('geometry', 'cell', 'numeric'):
             reused = getattr(operation, 'history_reused_inputs', None)
-            consumer = find_operation(kind, 'Geometry API' if kind == 'geometry' else 'Cell recognition API')
+            consumer = find_operation(kind, {'geometry': 'Geometry API', 'cell': 'Cell recognition API',
+                                             'numeric': 'Numeric recognition API'}[kind])
             if reused is not None and consumer is not None:
-                for input_kind in (('detection',) if kind == 'geometry' else ('detection', 'geometry')):
+                for input_kind in (('detection', 'geometry') if kind == 'cell' else ('detection',)):
                     try:
                         ref = self._reused_artifact(input_kind, getattr(reused, input_kind), execution.input_context_id)
                         if ref is None:

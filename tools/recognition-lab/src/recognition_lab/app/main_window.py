@@ -1428,8 +1428,7 @@ class MainWindow(QMainWindow):
         self.redraw()
 
     def redraw_annotation_appearance(self, *args):
-        if not self.history_viewer.active:
-            self.redraw()
+        self.redraw()
 
     def update_restore_layers_button(self):
         self.restore_layers_button.setEnabled(
@@ -1505,8 +1504,15 @@ class MainWindow(QMainWindow):
                                    evidence_opacity=self.evidence_opacity.value,
                                    dim_background=self.dim_background.isChecked())
 
+    def draw_viewer_cells(self, canvas, board, mode, opacity, magnification, *, fills, **annotations):
+        transform = self.canvas.transform
+        viewport = (*transform.to_image(0, 0), *transform.to_image(self.canvas.width(), self.canvas.height()))
+        draw_cells(canvas, board, mode, opacity, magnification, viewport,
+                   fills=fills, annotations=not fills, **annotations)
+
     def redraw(self, *args, schedule_prediction=True):
         if hasattr(self, 'history_viewer') and self.history_viewer.active:
+            self.history_viewer.redraw()
             self.overlay.update()
             return
         self.update_geometry_viewer()
@@ -1555,12 +1561,10 @@ class MainWindow(QMainWindow):
         def draw_cell_layer(canvas, magnification, *, fills, annotation_hits=None):
             if not cell_effective:
                 return
-            tr = self.canvas.transform
-            viewport = (*tr.to_image(0, 0), *tr.to_image(self.canvas.width(), self.canvas.height()))
             for owner, recognition in cell_results:
-                draw_cells(canvas, recognition.board, cell_mode, cell_opacity, magnification, viewport,
-                           fills=fills, annotations=not fills, annotation_hits=annotation_hits,
-                           cell_identity=ResultId(owner.snapshot, 'cell', owner.index))
+                self.draw_viewer_cells(canvas, recognition.board, cell_mode, cell_opacity, magnification,
+                                       fills=fills, annotation_hits=annotation_hits,
+                                       cell_identity=ResultId(owner.snapshot, 'cell', owner.index))
 
         def draw_solver_layer(canvas, magnification, dpr, *, fills, annotation_hits=None):
             for value in solver_results:

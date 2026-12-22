@@ -448,7 +448,8 @@ class RecognitionController:
 
         self._start_recognition(lambda: pipeline.recognize_numeric(image, result, index), completed,
                                 operation='numeric recognition',
-                                configuration=lambda: self._history_configuration('numeric', index=index))
+                                configuration=lambda: self._history_configuration('numeric', index=index),
+                                reused_inputs=self.capture_reused('detection'))
 
     def invalidate_cells(self):
         self.session.selection.clear_cells()
