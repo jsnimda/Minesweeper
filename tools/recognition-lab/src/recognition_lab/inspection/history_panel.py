@@ -78,6 +78,7 @@ def _presentation(record, context):
 
 class HistoryPanel(QWidget):
     record_selected = Signal(object)
+    records_refreshed = Signal()
     live_requested = Signal()
     clear_requested = Signal()
 
@@ -152,6 +153,7 @@ class HistoryPanel(QWidget):
         if len(snapshots) == len(self._snapshots) and all(
             record is previous for record, previous in zip(snapshots, self._snapshots)
         ):
+            self.records_refreshed.emit()
             return
         self._snapshots = snapshots
 
@@ -191,6 +193,7 @@ class HistoryPanel(QWidget):
         self.empty.setVisible(not self.items)
         if selected_id is not None and current is self.live_item:
             self.live_requested.emit()
+        self.records_refreshed.emit()
 
     def _set_visibility(self, category):
         for i in range(1, self.tree.topLevelItemCount()):

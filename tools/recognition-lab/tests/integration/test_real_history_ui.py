@@ -425,3 +425,45 @@ def test_history_label_without_readable_identity(window, tmp_path):
     assert label == 'Open image'
     assert summary == 'Open image · Completed'
     assert record.id in tooltip and 'Readable ID' not in tooltip
+
+
+def test_selected_history_refreshes_relationships_and_snapshots(window, tmp_path, monkeypatch):
+    recorder, context = prepare(window, tmp_path)
+    repo = recorder.repository
+    store = repo.store
+    run = store.create_execution(context.id, 'all recognition')
+    store.add_input(run.id, store.initial_artifacts(context.id)[0].id)
+    panel, viewer = window.history_panel, window.history_viewer
+    frame = window.session.frame
+    assert panel.select_record(run.id)
+    saved = viewer.saved
+    original_payload = repo.payload
+    reads = []
+
+    def payload(identity):
+        reads.append(identity)
+        return original_payload(identity)
+
+    def inference(*args):
+        raise AssertionError('Historical inspection invoked inference')
+
+    monkeypatch.setattr(repo, 'payload', payload)
+    monkeypatch.setattr(window.pipeline, 'detect', inference)
+    monkeypatch.setattr(window.solver_controller, 'run', inference)
+    second = repo.record_image_observation(context.id, frame.image)
+    store.add_input(run.id, second.id)
+    panel.refresh()
+    assert viewer.mode.count() == 2 and viewer.mode.currentIndex() == 0
+    assert reads == []
+    viewer.mode.setCurrentIndex(1)
+    assert reads == [second.id]
+    updated = store.transition(run.id, Lifecycle.RUNNING)
+    panel.refresh()
+    assert viewer.record is updated and viewer.mode.currentIndex() == 1
+    panel.refresh()
+    assert reads == [second.id]
+    assert viewer.saved is saved and window.session.frame is frame
+    store.transition(run.id, Lifecycle.COMPLETED)
+    repo.clear()
+    panel.refresh()
+    assert not viewer.active and window.session.frame is frame

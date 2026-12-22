@@ -29,7 +29,7 @@ class HistoryInspector(QWidget):
         layout.addWidget(self.properties)
         self.properties.itemDoubleClicked.connect(self._navigate)
 
-    def set_record(self, record, execution=None, iteration=None):
+    def set_record(self, record, execution=None, iteration=None, *, state=None):
         self.properties.clear()
         def add(parent, name, value):
             if is_dataclass(value): value = asdict(value)
@@ -60,11 +60,26 @@ class HistoryInspector(QWidget):
                      'gameplay_execution_report'):
             if kind not in present:
                 add(self.properties, kind, None)
+        if state is not None:
+            relationships = {}
+            for artifact in state.artifacts:
+                ref = artifact.reference
+                relationships[f'{ref.artifact_type} · {ref.id}'] = {
+                    'Relationship': ', '.join(artifact.roles),
+                    'Producer': ref.producer_id,
+                    'Payload available': artifact.available,
+                    'Image provenance': artifact.observation_status,
+                    'Recorded observations': ', '.join(artifact.observation_ids) or None,
+                    'Supporting artifacts': ', '.join(artifact.supporting_ids) or None,
+                }
+            if relationships:
+                add(self.properties, 'Resolved provenance', relationships)
         for ref in refs:
-            try: payload = self.repository.payload(ref.id)
-            except (KeyError, ValueError): payload = None
             if ref.artifact_type in ('image', 'gameplay_recapture'):
-                payload = 'Recorded image' if payload is not None else None
+                payload = 'Recorded image' if self.repository.has_payload(ref.id) else None
+            else:
+                try: payload = self.repository.payload(ref.id)
+                except (KeyError, ValueError): payload = None
             add(self.properties, f'{ref.artifact_type} · {ref.id}', payload)
 
     def _navigate(self, item, column):

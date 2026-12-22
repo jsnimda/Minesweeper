@@ -1,0 +1,163 @@
+"""Resolve recorded state without reading artifact payloads."""
+from dataclasses import dataclass
+
+from ..execution import ArtifactReference, Execution, InputContext, Iteration, Operation
+
+IMAGE_TYPES = frozenset({'image', 'gameplay_recapture'})
+
+
+@dataclass(frozen=True)
+class ResolvedArtifact:
+    reference: ArtifactReference
+    roles: tuple[str, ...]
+    available: bool
+    supporting_ids: tuple[str, ...]
+    observation_ids: tuple[str, ...]
+
+    @property
+    def observation_status(self):
+        if not self.observation_ids:
+            return 'unavailable'
+        if len(self.observation_ids) > 1:
+            return 'ambiguous'
+        return 'recorded'
+
+
+@dataclass(frozen=True)
+class HistoricalState:
+    record: InputContext | Execution | Iteration | Operation
+    context: InputContext
+    execution: Execution | None
+    iteration: Iteration | None
+    artifacts: tuple[ResolvedArtifact, ...]
+
+    @property
+    def observations(self):
+        return tuple(item for item in self.artifacts if item.reference.artifact_type in IMAGE_TYPES)
+
+    def results_for(self, observation_id):
+        return tuple(item for item in self.artifacts
+                     if item.reference.artifact_type not in IMAGE_TYPES
+                     and item.observation_ids == (observation_id,))
+
+
+def resolve_state(repository, identity: str) -> HistoricalState | None:
+    store = repository.store
+    try:
+        record = store.get(identity)
+    except KeyError:
+        return None
+    if not isinstance(record, (InputContext, Execution, Iteration, Operation)):
+        return None
+
+    execution = record if isinstance(record, Execution) else None
+    iteration = record if isinstance(record, Iteration) else None
+    if isinstance(record, (Iteration, Operation)):
+        execution = store.get(record.execution_id)
+    if isinstance(record, Operation) and record.iteration_id is not None:
+        iteration = store.get(record.iteration_id)
+    context = record if isinstance(record, InputContext) else store.get(execution.input_context_id)
+
+    def acquired(work):
+        return tuple(store.get(key) for event in store.events(work.id)
+                     if event.event_type == 'image_acquired' for key in event.artifact_ids
+                     if store.get(key).artifact_type in IMAGE_TYPES)
+
+    def events(work):
+        for event in store.events(work.id):
+            for key in event.artifact_ids:
+                yield store.get(key)
+        if isinstance(work, Operation) and work.category == 'acquisition':
+            # Acquisition spans describe the accepted acquisition as a whole.
+            yield from acquired(store.get(work.execution_id))
+
+    def inputs(work):
+        return store.input_artifacts(work.id) if isinstance(work, (Execution, Operation)) else ()
+
+    def outputs(work):
+        return store.output_artifacts(work.id) if isinstance(work, (Execution, Operation)) else ()
+
+    def upstream(work, direct_inputs):
+        represented = {ref.producer_id for ref in direct_inputs}
+        pending = list(reversed(store.predecessors(work.id)))
+        seen = {work.id}
+        while pending:
+            predecessor = pending.pop()
+            if predecessor.id in seen:
+                continue
+            seen.add(predecessor.id)
+            if predecessor.id in represented:
+                continue
+            yield from outputs(predecessor)
+            yield from inputs(predecessor)
+            yield from acquired(predecessor)
+            pending.extend(reversed(store.predecessors(predecessor.id)))
+
+    def sources(ref):
+        if ref.artifact_type in IMAGE_TYPES:
+            return ()
+        producer = store.artifact_producer(ref.id)
+        if producer is None:
+            return ()
+        if isinstance(producer, Execution) and producer.name in ('gameplay', 'recapture and analyze'):
+            # The workflow's input image predates its recapture and subsequent analysis.
+            if ref.artifact_type in ('recognition_cells', 'solver_result'):
+                return ()
+        direct_inputs = inputs(producer)
+        return tuple(item for item in (*direct_inputs, *upstream(producer, direct_inputs),
+                                       *acquired(producer)) if item.id != ref.id)
+
+    refs = {}
+    roles = {}
+
+    def include(items, role):
+        for ref in items:
+            refs.setdefault(ref.id, ref)
+            roles.setdefault(ref.id, {})
+            roles[ref.id][role] = None
+
+    if isinstance(record, InputContext):
+        include(store.initial_artifacts(record.id), 'initial')
+    else:
+        owners = [record]
+        if isinstance(record, Iteration):
+            owners.extend(child for child in store.children(record.id)
+                          if isinstance(child, Operation) and child.iteration_id == record.id)
+        for owner in owners:
+            direct_inputs = inputs(owner)
+            include(direct_inputs, 'input')
+            include(events(owner), 'event')
+            owned_outputs = (store.execution_output_artifacts(owner.id)
+                             if isinstance(owner, Execution) else outputs(owner))
+            include(owned_outputs, 'output')
+            include(upstream(owner, direct_inputs), 'support')
+
+    dependencies = {}
+    pending = list(refs.values())
+    for ref in pending:
+        dependencies[ref.id] = sources(ref)
+        for item in dependencies[ref.id]:
+            if item.id not in refs:
+                pending.append(item)
+                include((item,), 'support')
+
+    def observations_for(ref):
+        pending = [ref]
+        seen = set()
+        image_ids = []
+        while pending:
+            item = pending.pop()
+            if item.id in seen:
+                continue
+            seen.add(item.id)
+            if item.artifact_type in IMAGE_TYPES:
+                image_ids.append(item.id)
+            pending.extend(reversed(dependencies[item.id]))
+        return tuple(image_ids)
+
+    return HistoricalState(record, context, execution, iteration, tuple(
+        ResolvedArtifact(ref, tuple(roles[ref.id]), repository.has_payload(ref.id),
+                         tuple(dict.fromkeys(item.id for item in dependencies[ref.id])),
+                         observations_for(ref))
+        for ref in refs.values()
+    ))

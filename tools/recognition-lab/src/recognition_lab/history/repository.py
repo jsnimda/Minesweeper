@@ -89,6 +89,10 @@ class HistoryRepository:
         payload = self.images.encode(image)
         self._payloads[artifact_id] = ('image', payload)
 
+    def has_payload(self, artifact_id: str) -> bool:
+        """Check availability without copying or decoding the payload."""
+        return artifact_id in self._payloads
+
     def payload(self, artifact_id: str):
         self._reference(artifact_id)
         kind, payload = self._payloads[artifact_id]
