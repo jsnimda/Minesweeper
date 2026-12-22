@@ -1213,7 +1213,7 @@ def test_historical_detection_identity_refresh_and_clear(app, window, tmp_path, 
     assert window.inspector_pages.currentWidget() is window._inspector_widgets['properties']
 
 
-def test_historical_observation_switch_and_ambiguous_artifact(window, tmp_path):
+def test_historical_observation_switch_and_ambiguous_artifact(window, tmp_path, monkeypatch):
     from recognition_lab.history.result_snapshots import grid_result_snapshot
 
     recorder, context = prepare(window, tmp_path)
@@ -1257,6 +1257,29 @@ def test_historical_observation_switch_and_ambiguous_artifact(window, tmp_path):
     assert tree.currentItem() is second_root
     tree.setCurrentItem(second_root.child(0).child(0))
     assert viewer.presentation.selected.snapshot[0] != first_id.snapshot[0]
+    from recognition_lab.inspection import history_viewer
+    from recognition_lab.viewer.viewport import ViewportTransform
+
+    def unexpected_resolution(*args):
+        pytest.fail('Reordering should not resolve historical artifacts')
+
+    canvas = window.canvas
+    canvas.set_transform(ViewportTransform(2, 7, 11))
+    inspector = window.history_inspector.properties.topLevelItem(0)
+    image, overlay, transform = canvas.source_image, canvas.visualization, canvas.transform
+    selection = tree.currentItem()
+    presentation = viewer.presentation
+    with monkeypatch.context() as patch:
+        patch.setattr(history_viewer, 'resolve_state', unexpected_resolution)
+        for _ in range(2):
+            panel.order_button.click()
+            assert panel.tree.currentItem() is panel.items[run.id]
+            assert viewer.mode.currentIndex() == 1
+            assert viewer.presentation is presentation and tree.currentItem() is selection
+            assert window.history_inspector.properties.topLevelItem(0) is inspector
+            assert canvas.source_image is image and canvas.visualization is overlay
+            assert canvas.transform == transform
+
     for operation in store.children(run.id)[-2:]:
         assert panel.select_record(operation.id)
         assert tree.topLevelItemCount() == 0

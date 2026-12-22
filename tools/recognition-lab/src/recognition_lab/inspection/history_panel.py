@@ -3,7 +3,8 @@ from html import escape
 
 from PySide6.QtCore import Qt, Signal, QSignalBlocker
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QPushButton,
-                               QStyle, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+                               QStyle, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from ..app.icons import icon
 from ..execution import Execution, InputContext, Iteration, Lifecycle, Operation
 
 
@@ -30,6 +31,8 @@ _STATUS_ICONS = {
     Lifecycle.CANCELLED: QStyle.StandardPixmap.SP_MediaStop,
     Lifecycle.SKIPPED: QStyle.StandardPixmap.SP_MediaSkipForward,
 }
+
+_ORDER_KEY = 'history/order'
 
 _SUMMARY_ROLE = Qt.ItemDataRole.UserRole + 2
 _LIVE_SUMMARY = 'Live view · no history item selected'
@@ -82,9 +85,11 @@ class HistoryPanel(QWidget):
     live_requested = Signal()
     clear_requested = Signal()
 
-    def __init__(self, repository, parent=None):
+    def __init__(self, repository, parent=None, *, settings=None):
         super().__init__(parent)
         self.repository = repository
+        self._settings = settings
+        self._newest_first = settings is not None and settings.value(_ORDER_KEY) == 'newest_first'
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
         controls = QHBoxLayout()
@@ -92,6 +97,11 @@ class HistoryPanel(QWidget):
         self.filter = QComboBox()
         self.filter.addItems(['All', 'Acquisition', 'Recognition', 'Solver', 'Gameplay'])
         controls.addWidget(self.filter, 1)
+        self.order_button = QToolButton()
+        self.order_button.setAutoRaise(True)
+        self.update_order_icon()
+        self.order_button.clicked.connect(self._toggle_order)
+        controls.addWidget(self.order_button)
         layout.addLayout(controls)
         buttons = QHBoxLayout()
         self.live_button = QPushButton('Return to live')
@@ -135,25 +145,46 @@ class HistoryPanel(QWidget):
             return 'Gameplay'
         return 'Recognition'
 
+    def update_order_icon(self):
+        current, alternate = ('Newest first', 'Oldest first') if self._newest_first else ('Oldest first', 'Newest first')
+        name = 'arrow-up-narrow-wide' if self._newest_first else 'arrow-down-narrow-wide'
+        self.order_button.setIcon(icon(name, self.palette()))
+        self.order_button.setAccessibleName(f'History order: {current}')
+        self.order_button.setToolTip(f'{current} · Click for {alternate.lower()}')
+
+    def _toggle_order(self):
+        self._newest_first = not self._newest_first
+        if self._settings is not None:
+            self._settings.setValue(_ORDER_KEY, 'newest_first' if self._newest_first else 'oldest_first')
+        self.update_order_icon()
+        self._refresh_tree(reordered=True)
+
     def refresh(self):
+        self._refresh_tree()
+        self.records_refreshed.emit()
+
+    def _refresh_tree(self, *, reordered=False):
         store = self.repository.store
         rows = []
 
+        def siblings(parent_id):
+            children = store.children(parent_id)
+            return reversed(children) if self._newest_first else children
+
         def visit(record, parent_id, context):
             rows.append((record, parent_id, context))
-            for child in store.children(record.id):
+            for child in siblings(record.id):
                 if isinstance(child, (Execution, Iteration, Operation)):
                     visit(child, record.id, context)
 
-        for context in reversed(store.children(self.repository.session.id)):
+        for context in siblings(self.repository.session.id):
             if isinstance(context, InputContext):
                 visit(context, None, context)
         # Retain snapshot references so replacement is detectable without comparing payloads.
         snapshots = tuple(record for record, _, _ in rows)
-        if len(snapshots) == len(self._snapshots) and all(
+        if not reordered and len(snapshots) == len(self._snapshots) and all(
             record is previous for record, previous in zip(snapshots, self._snapshots)
         ):
-            self.records_refreshed.emit()
             return
         self._snapshots = snapshots
 
@@ -190,10 +221,12 @@ class HistoryPanel(QWidget):
             self.tree.doItemsLayout()
             vertical.setValue(scroll[0])
             horizontal.setValue(scroll[1])
+            if reordered and self.tree.visualItemRect(current).isValid():
+                self.tree.scrollToItem(current)
+                horizontal.setValue(scroll[1])
         self.empty.setVisible(not self.items)
         if selected_id is not None and current is self.live_item:
             self.live_requested.emit()
-        self.records_refreshed.emit()
 
     def _set_visibility(self, category):
         for i in range(1, self.tree.topLevelItemCount()):

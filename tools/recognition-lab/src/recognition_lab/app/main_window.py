@@ -355,7 +355,7 @@ class MainWindow(QMainWindow):
         self.recognition_explorer = explorer
         self.explorer_tabs.addTab(explorer, 'Recognition')
         self.explorer_tabs.addTab(self.performance_panel.explorer, 'Performance')
-        self.history_panel = HistoryPanel(self.history_recorder.repository)
+        self.history_panel = HistoryPanel(self.history_recorder.repository, settings=self.app_settings)
         self.history_panel.clear_requested.connect(self._confirm_clear_history)
         self.explorer_tabs.addTab(self.history_panel, 'History')
         self.explorer_dock = self.make_dock('Explorer', self.explorer_tabs, Qt.DockWidgetArea.LeftDockWidgetArea)
@@ -1166,6 +1166,7 @@ class MainWindow(QMainWindow):
                  'all': 'play', 'fit': 'maximize', 'actual': 'scaling',
                  'focus': 'panels-top-left', 'configuration': 'settings-2', 'preferences': 'settings', 'save': 'save'}
         palette = QApplication.palette()
+        self.history_panel.update_order_icon()
         self.minimap_toggle.setIcon(icon('map', palette))
         self.zoom_out.setIcon(icon('zoom-out', palette))
         self.zoom_in.setIcon(icon('zoom-in', palette))

@@ -165,12 +165,15 @@ def test_actual_tree_categories_and_operation_timing(app, window, tmp_path):
     assert timeline.canvas.trace.spans[1].duration_ms == 0.0002
     assert 'separately by clock domain' in window.history_timeline.summary.text()
     panel.filter.setCurrentText('Recognition')
-    panel.items[iteration.id].setExpanded(False)
-    timeline.span_selected.emit('measured:trace:worker-clock', 1)
-    assert panel.filter.currentText() == 'Recognition'
-    assert panel.items[iteration.id].isExpanded()
-    assert panel.tree.currentItem() is panel.items[op.id]
-    assert window.history_viewer.record.id == op.id
+    for direction in ('Oldest first', 'Newest first'):
+        assert panel.order_button.toolTip().startswith(direction)
+        panel.items[iteration.id].setExpanded(False)
+        timeline.span_selected.emit('measured:trace:worker-clock', 1)
+        assert panel.filter.currentText() == 'Recognition'
+        assert panel.items[iteration.id].isExpanded()
+        assert panel.tree.currentItem() is panel.items[op.id]
+        assert window.history_viewer.record.id == op.id
+        panel.order_button.click()
     panel.return_to_live()
 
 
@@ -226,7 +229,7 @@ def test_history_presentation_and_refresh_preferences(window, tmp_path):
     window.update_action_states()
 
     assert [panel.tree.topLevelItem(i).data(0, Qt.ItemDataRole.UserRole) for i in range(1, 3)] == [
-        newer.id, context.id,
+        context.id, newer.id,
     ]
     assert panel.items[newer.id].isExpanded()
     older_item = panel.items[context.id]
@@ -551,3 +554,85 @@ def test_incompatible_attempts_on_one_observation_are_not_combined(window, tmp_p
         assert window.history_panel.select_record(operation.id)
         detection, = window.history_viewer.prepared.detections
         assert detection.confidence == confidence
+
+
+def test_history_order_switch_refresh_and_persistence(app, window, tmp_path, widget_parent):
+    from PySide6.QtCore import QSettings
+    from recognition_lab.execution import Outcome
+    from recognition_lab.inspection.history_panel import HistoryPanel
+
+    recorder, context = prepare(window, tmp_path)
+    repository = recorder.repository
+    store = repository.store
+    panel = window.history_panel
+    acquisition, = store.children(context.id)
+    second_context = recorder.record_capture(window.session.frame, region=False)
+    store.create_execution(second_context.id, 'geometry recognition')
+    run = store.create_execution(context.id, 'all recognition')
+    other_run = store.create_execution(context.id, 'cell recognition')
+    iteration = store.create_iteration(run.id, 'First')
+    other_iteration = store.create_iteration(run.id, 'Second')
+    first = store.create_operation(iteration.id, 'First')
+    second = store.create_operation(iteration.id, 'Second')
+    panel.filter.setCurrentText('Recognition')
+    assert panel.select_record(first.id)
+    panel.items[second_context.id].setExpanded(False)
+    window.explorer_tabs.setCurrentWidget(panel)
+    window.show()
+    app.processEvents()
+
+    def assert_order(newest, extra=()):
+        assert panel.tree.topLevelItem(0) is panel.live_item
+        for parent, expected in (
+            (None, (context, second_context)),
+            (context, (acquisition, run, other_run, *extra)),
+            (run, (iteration, other_iteration)),
+            (iteration, (first, second)),
+        ):
+            order = tuple(record.id for record in expected)
+            parent_id = repository.session.id if parent is None else parent.id
+            assert tuple(record.id for record in store.children(parent_id)) == order
+            item = panel.tree.invisibleRootItem() if parent is None else panel.items[parent.id]
+            offset = int(parent is None)
+            assert tuple(item.child(i).data(0, Qt.ItemDataRole.UserRole)
+                         for i in range(offset, item.childCount())) == (order[::-1] if newest else order)
+        assert panel.tree.currentItem() is panel.items[first.id]
+        assert panel.items[iteration.id].isExpanded()
+        assert not panel.items[second_context.id].isExpanded()
+        assert not panel.items[second_context.id].isHidden()
+        assert panel.filter.currentText() == 'Recognition'
+        assert panel.items[acquisition.id].isHidden()
+
+    assert window.app_settings.value('history/order') is None
+    assert_order(False)
+    for newest in (True, False, True):
+        panel.order_button.click()
+        assert_order(newest)
+        assert panel.tree.viewport().rect().intersects(panel.tree.visualItemRect(panel.items[first.id]))
+
+    store.transition(run.id, Lifecycle.RUNNING)
+    store.transition(iteration.id, Lifecycle.RUNNING)
+    store.transition(first.id, Lifecycle.RUNNING)
+    store.transition(first.id, Lifecycle.COMPLETED, outcome=Outcome('ok'))
+    store.transition(second.id, Lifecycle.SKIPPED)
+    store.transition(iteration.id, Lifecycle.COMPLETED)
+    store.transition(other_iteration.id, Lifecycle.SKIPPED)
+    store.transition(run.id, Lifecycle.COMPLETED)
+    extra = (store.create_execution(context.id, 'numeric recognition'),)
+    panel.refresh()
+    assert_order(True, extra)
+    panel.order_button.click()
+    assert_order(False, extra)
+    panel.order_button.click()
+
+    window.app_settings.sync()
+    reopened_settings = QSettings(window.app_settings.fileName(), QSettings.Format.IniFormat)
+    reopened = HistoryPanel(repository, widget_parent, settings=reopened_settings)
+    assert reopened.order_button.toolTip().startswith('Newest first')
+    assert reopened.tree.topLevelItem(1) is reopened.items[second_context.id]
+    window.clear_history()
+    assert panel.tree.currentItem() is panel.live_item
+    assert reopened_settings.value('history/order') == 'newest_first'
+    reopened_settings.setValue('history/order', 'unsupported')
+    fallback = HistoryPanel(repository, widget_parent, settings=reopened_settings)
+    assert fallback.order_button.toolTip().startswith('Oldest first')
