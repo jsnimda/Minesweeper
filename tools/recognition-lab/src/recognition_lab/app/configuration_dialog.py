@@ -6,11 +6,7 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QFormLayout, QGroupBox,
                                QVBoxLayout, QWidget)
 
 
-from ..execution.evidence import RecordingPolicy
 from ..wheel_safe import WheelSafeComboBox, WheelSafeSpinBox
-
-
-EVIDENCE_POLICY_SETTING = 'history/recognition_evidence_policy'
 
 
 CATEGORIES = ('Capture', 'Recognition', 'Validation', 'Solver', 'Gameplay', 'History', 'Performance')
@@ -64,37 +60,7 @@ class ConfigurationDialog(QDialog):
             self.forms[category].addRow(button)
         self._note('Solver', 'The current solver backend is Python. Analysis mode, mine count and node budget are in the Solver tab.')
         self._note('Gameplay', 'Single-step play, auto-flag and click / capture delays are configured in the Solver tab.')
-        self._add_history_policy(parent.app_settings, parent.history_recorder)
         self._note('Performance', 'Retained recognition and solver execution traces are recorded automatically when available.')
-
-    def _add_history_policy(self, settings, recorder):
-        descriptions = {
-            RecordingPolicy.ESSENTIAL: 'Record observations, recognition results, solver decisions and execution evidence.',
-            RecordingPolicy.DETAILED: 'Additionally request prepared model inputs, extraction metadata and recognition diagnostics.',
-            RecordingPolicy.FULL: 'Additionally request available original dense model predictions, with potentially higher memory consumption.',
-        }
-        self.evidence_policy = combo = WheelSafeComboBox()
-        description = QLabel()
-        description.setWordWrap(True)
-        for policy in RecordingPolicy:
-            combo.addItem(policy.value.title(), policy.value)
-        initial = RecordingPolicy.from_preference(settings.value(EVIDENCE_POLICY_SETTING))
-        recorder.recognition_evidence_policy = initial
-        combo.setCurrentIndex(combo.findData(initial.value))
-        description.setText(descriptions[initial])
-
-        def apply(index):
-            policy = RecordingPolicy(combo.itemData(index))
-            recorder.recognition_evidence_policy = policy
-            settings.setValue(EVIDENCE_POLICY_SETTING, policy.value)
-            description.setText(descriptions[policy])
-
-        combo.currentIndexChanged.connect(apply)
-        self.forms['History'].addRow('Recognition evidence recording', combo)
-        self.forms['History'].addRow(description)
-        self._note('History', 'Changes apply to subsequent executions and leave existing History intact. '
-                   'Additional retention for Detailed and Full is planned. '
-                   'Explicit Inspect prediction continues to record its diagnostic evidence at every level.')
 
     def _note(self, category, text):
         label = QLabel(text); label.setWordWrap(True)

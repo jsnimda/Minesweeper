@@ -47,7 +47,7 @@ class GameplayExecutionRecorder:
         repo = self.recorder.repository
         execution = repo.store.create_execution(
             context.id, 'gameplay' if executor is not None else 'recapture and analyze',
-            configuration=configuration, recognition_evidence_policy=self.recorder.recognition_evidence_policy)
+            configuration=configuration)
         self._job = (context.id, execution.id)
         repo.store.transition(execution.id, Lifecycle.RUNNING)
         iteration = repo.store.create_iteration(execution.id, 'Gameplay step' if executor is not None else 'Refresh cycle')

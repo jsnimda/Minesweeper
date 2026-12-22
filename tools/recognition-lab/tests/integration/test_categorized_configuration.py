@@ -253,34 +253,18 @@ def test_run_configuration_naming_and_preference_ownership(app, isolate_window_p
         window.close(); app.processEvents()
 
 
-def test_evidence_policy_preference_restores(app, isolate_window_project_root):
-    from recognition_lab.app.configuration_dialog import EVIDENCE_POLICY_SETTING
-    from recognition_lab.execution.evidence import RecordingPolicy
-
+def test_obsolete_evidence_preference_is_ignored_and_other_settings_restore(app, isolate_window_project_root):
     window = MainWindow()
     try:
-        assert not window.app_settings.contains(EVIDENCE_POLICY_SETTING)
-        assert window.history_recorder.recognition_evidence_policy is RecordingPolicy.ESSENTIAL
-        combo = window.configuration_dialog.evidence_policy
-        for policy in RecordingPolicy:
-            combo.setCurrentIndex(combo.findData(policy.value))
-            assert window.history_recorder.recognition_evidence_policy is policy
-            assert combo.currentText() == policy.value.title()
+        window.app_settings.setValue('history/recognition_evidence_policy', 'full')
         window.model_controls.batch_size.setValue(7)
         restored = MainWindow()
         try:
-            assert restored.configuration_dialog.evidence_policy.currentData() == 'full'
-            assert restored.history_recorder.recognition_evidence_policy is RecordingPolicy.FULL
             assert restored.model_controls.batch_size.value() == 7
-        finally:
-            restored.close()
-
-        window.app_settings.setValue(EVIDENCE_POLICY_SETTING, 'unsupported')
-        restored = MainWindow()
-        try:
-            assert restored.configuration_dialog.evidence_policy.currentData() == 'essential'
-            assert restored.history_recorder.recognition_evidence_policy is RecordingPolicy.ESSENTIAL
-            assert restored.model_controls.batch_size.value() == 7
+            assert not hasattr(restored.configuration_dialog, 'evidence_policy')
+            assert restored.app_settings.value('history/recognition_evidence_policy') == 'full'
+            assert 'History' in [restored.configuration_dialog.categories.item(i).text()
+                                 for i in range(restored.configuration_dialog.categories.count())]
         finally:
             restored.close()
     finally:
