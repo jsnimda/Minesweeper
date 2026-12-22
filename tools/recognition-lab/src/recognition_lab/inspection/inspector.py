@@ -134,33 +134,67 @@ def _inspector_sections(snapshot, identity):
     if compact is not None:
         geometry = compact.candidate_geometry
         lattice = compact.final_lattice
-        sections = [_section('Compact geometry', [
-            ('Geometry inference method', INFERENCE_POLICIES.get(getattr(compact, 'inference_policy', None))),
-            ('Status', compact.status), ('Accepted', compact.accepted),
-            ('Reasons', _reasons(compact.reasons)), ('Coordinate space', 'Screenshot pixels'),
-            ('Rows', None if geometry is None else geometry.rows),
-            ('Columns', None if geometry is None else geometry.columns),
-            ('Physical box (px)', compact.physical_box),
-            ('Origin X (px)', getattr(lattice, 'origin_x', None)),
-            ('Origin Y (px)', getattr(lattice, 'origin_y', None)),
-            ('Pitch X (px)', getattr(lattice, 'pitch_x', None)),
-            ('Pitch Y (px)', getattr(lattice, 'pitch_y', None)),
-            ('Selected scale', compact.selected_scale),
-            ('Search termination', compact.search.termination),
-        ])]
+        sections = [compact_geometry_section(
+            status=compact.status, accepted=compact.accepted, reasons=compact.reasons,
+            rows=None if geometry is None else geometry.rows,
+            columns=None if geometry is None else geometry.columns,
+            inference_method=INFERENCE_POLICIES.get(getattr(compact, 'inference_policy', None)),
+            physical_box=compact.physical_box,
+            origin_x=getattr(lattice, 'origin_x', None), origin_y=getattr(lattice, 'origin_y', None),
+            pitch_x=getattr(lattice, 'pitch_x', None), pitch_y=getattr(lattice, 'pitch_y', None),
+            selected_scale=compact.selected_scale, termination=compact.search.termination,
+        )]
         if compact.validation is not None:
             consensus = compact.validation.consensus
             sections.append(_section('Boundary consensus', [('Total disagreement (cells)', consensus.total_disagreement)]))
             for side, vote in consensus.sides.items():
-                sections.append(_section(side.title(), [('Status', vote.status), ('Index', vote.lattice_index),
-                    ('Position (px)', vote.physical_position), ('Votes', vote.vote_count),
-                    ('Disagreement (cells)', vote.disagreement)]))
+                sections.append(boundary_side_section(
+                    side, status=vote.status, index=vote.lattice_index, position=vote.physical_position,
+                    votes=vote.vote_count, disagreement=vote.disagreement,
+                ))
         return tuple(sections)
-    return (_section('Geometry result', [
-        ('Originating detection index (zero-based)', snapshot.detection_index(identity)),
-        ('Stored detection index (zero-based)', grid.detection_index),
-        ('Status', 'Unavailable'),
-    ]),)
+    return (geometry_result_section(snapshot.detection_index(identity), grid.detection_index),)
+
+
+def geometry_result_section(associated_index, stored_index):
+    return _section('Geometry result', [
+        ('Originating detection index (zero-based)', associated_index),
+        ('Stored detection index (zero-based)', stored_index),
+        ('Status', None),
+    ])
+
+
+def compact_geometry_section(*, status, accepted, reasons, rows, columns,
+                             inference_method=None, physical_box=None,
+                             origin_x=None, origin_y=None, pitch_x=None, pitch_y=None,
+                             selected_scale=None, termination=None):
+    return _section('Compact geometry', [
+        ('Geometry inference method', inference_method),
+        ('Status', status), ('Accepted', accepted),
+        ('Reasons', _reasons(reasons)), ('Coordinate space', 'Screenshot pixels'),
+        ('Rows', rows), ('Columns', columns), ('Physical box (px)', physical_box),
+        ('Origin X (px)', origin_x), ('Origin Y (px)', origin_y),
+        ('Pitch X (px)', pitch_x), ('Pitch Y (px)', pitch_y),
+        ('Selected scale', selected_scale), ('Search termination', termination),
+    ])
+
+
+def boundary_side_section(side, *, status=None, index=None, position=None, votes=None,
+                          disagreement=None):
+    return _section(side.title(), [('Status', status), ('Index', index),
+                    ('Position (px)', position), ('Votes', votes),
+                    ('Disagreement (cells)', disagreement)])
+
+
+def group_section(kind, count):
+    label = 'Game' if kind == 'game' else 'Unassociated detections'
+    return _section(label, [('Detections', count)])
+
+
+def cell_recognition_section(rows, columns, valid, summary):
+    return _section('Cell recognition', [
+        ('Rows', rows), ('Columns', columns), ('Valid extractions', valid), ('Result', summary),
+    ])
 
 
 def inspector_sections(snapshot, identity):
@@ -169,11 +203,9 @@ def inspector_sections(snapshot, identity):
         return sections
     if identity.kind == 'cell':
         result = snapshot.resolve(identity)
-        sections = (_section('Cell recognition', [
-            ('Rows', result.board.rows), ('Columns', result.board.columns),
-            ('Valid extractions', int(result.board.extraction_valid.sum())),
-            ('Result', result.summary()),
-        ]),) + sections
+        board = result.board
+        sections = (cell_recognition_section(board.rows, board.columns,
+                                             int(board.extraction_valid.sum()), result.summary()),) + sections
     provenance = (snapshot.result.detection_provenance if identity.kind == 'detection'
                   else snapshot.result.geometry_provenance)
     if provenance is None:

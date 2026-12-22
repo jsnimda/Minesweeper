@@ -6,7 +6,11 @@ import numpy as np
 
 from ..recognition.state import ResultId, ResultNode
 from .explorer import ExplorerItem, explorer_items
-from .inspector import _inspector_sections, _reasons, _section
+from .inspector import (
+    _inspector_sections, _section, boundary_side_section, cell_recognition_section,
+    compact_geometry_section, geometry_result_section, group_section,
+)
+from .numeric_inspection import numeric_value_section
 
 
 class HistoricalRecognition:
@@ -134,45 +138,116 @@ class HistoricalRecognition:
             provenance.append(('Result artifact', identity.snapshot[-1]))
             if identity.kind != 'detection':
                 provenance.append(('Detection artifact', identity.snapshot[1]))
+            if identity.kind in ('geometry', 'lattice') and value.status is not None:
+                provenance.extend([
+                    ('Originating detection index (zero-based)', self.detection_index(identity)),
+                    ('Stored detection index (zero-based)', value.detection_index),
+                ])
             if identity.kind == 'cell':
                 provenance.append(('Geometry artifact', identity.snapshot[2]))
-        heading = _section('Historical · read-only', provenance)
         if identity.kind == 'detection':
-            return (heading, *_inspector_sections(self, identity))
-        if identity.kind == 'numeric':
-            digits = value.text.removeprefix('-')
-            number = None
-            if digits.isascii() and digits.isdecimal():
-                try:
-                    number = int(value.text)
-                except ValueError:
-                    pass
-            pairs = [('Text', value.text), ('Value', number), ('Confidence', None),
-                     ('Detection index (zero-based)', value.detection_index),
-                     ('Crop box (px)', value.crop_box), ('Crop clipped', value.crop_clipped),
-                     ('Original size', value.original_size), ('Input size', value.input_size),
-                     ('Model load ID', value.model_id)]
+            sections = _inspector_sections(self, identity)
+            numeric = [node.id for node in self.node(identity).children if node.id.kind == 'numeric']
+            if len(numeric) == 1:
+                provenance.append(('Numeric artifact', numeric[0].snapshot[-1]))
+                sections += self._numeric_sections(self.resolve(numeric[0]))
+        elif identity.kind == 'numeric':
+            sections = (*_inspector_sections(self, self.detection_id(value.detection_index)),
+                        *self._numeric_sections(value))
+        elif identity.kind in ('game', 'unassociated'):
+            sections = (group_section(identity.kind, len(item.children)),)
         elif identity.kind == 'cell':
-            valid = np.asarray(value.extraction_valid, dtype=bool)
-            confidence = np.asarray(value.visible_probabilities).max(axis=-1)[valid]
-            pairs = [('Rows', len(value.y_edges) - 1), ('Columns', len(value.x_edges) - 1),
-                     ('Valid extractions', int(valid.sum())), ('Scope', value.scope),
-                     ('Detection index (zero-based)', value.detection_index),
-                     ('Carried forward', value.carried_forward), ('Model load ID', value.model_id),
-                     ('Minimum confidence', float(confidence.min()) if confidence.size else None),
-                     ('Maximum confidence', float(confidence.max()) if confidence.size else None)]
+            provenance.append(('Model load ID', value.model_id))
+            sections = (_recorded_cell_section(value), *self._geometry_sections(identity, self.grid(identity)),
+                        _recorded_cell_properties(value))
         elif identity.kind in ('geometry', 'lattice'):
-            crop = value.crop
-            pairs = [('Stored detection index (zero-based)', crop.detection_index),
-                     ('Associated detection index (zero-based)', self.detection_index(identity)),
-                     ('Crop box (px)', crop.crop_box), ('Crop clipped', crop.crop_clipped),
-                     ('Status', crop.status), ('Accepted', None if crop.status is None else value.accepted),
-                     ('Reasons', _reasons(crop.reasons) if crop.status is not None else None),
-                     ('Rows', None if crop.y_edges is None else len(crop.y_edges) - 1),
-                     ('Columns', None if crop.x_edges is None else len(crop.x_edges) - 1)]
-            for axis, edges, indices in (('X', crop.x_edges, crop.x_indices), ('Y', crop.y_edges, crop.y_indices)):
-                pairs.extend([(f'{axis} boundaries (px)', None if edges is None else repr(edges)),
-                              (f'{axis} boundary indices', None if indices is None else repr(indices))])
+            sections = (*self._geometry_sections(identity, value), _recorded_geometry_properties(value.crop))
         else:
-            pairs = [('Results', item.summary)]
-        return heading, _section(item.label, pairs)
+            sections = (_section(item.label, [('Results', item.summary)]),)
+        return _section('Historical · read-only', provenance), *sections
+
+    def _numeric_sections(self, value):
+        detection = self.result.detections[value.detection_index]
+        section = numeric_value_section(
+            text=value.text, detection=detection, crop_box=value.crop_box, clipped=value.crop_clipped,
+            original=value.original_size, prepared=value.input_size, model_id=value.model_id,
+        )
+
+        digits = value.text.removeprefix('-')
+        number = None
+        if digits.isascii() and digits.isdecimal():
+            try:
+                number = int(value.text)
+            except ValueError:
+                pass
+        return section, _section('Recorded numeric properties', [('Value', number)])
+
+    def _geometry_sections(self, identity, grid):
+        crop = grid.crop
+        if crop.status is None:
+            return (geometry_result_section(self.detection_index(identity), crop.detection_index),)
+        origin_x, pitch_x = _fitted_axis(crop.x_edges, crop.x_indices)
+        origin_y, pitch_y = _fitted_axis(crop.y_edges, crop.y_indices)
+        sections = [compact_geometry_section(
+            status=crop.status, accepted=grid.accepted, reasons=crop.reasons,
+            rows=None if crop.y_edges is None else len(crop.y_edges) - 1,
+            columns=None if crop.x_edges is None else len(crop.x_edges) - 1,
+            origin_x=origin_x, origin_y=origin_y, pitch_x=pitch_x, pitch_y=pitch_y,
+        )]
+        if _has_boundary_sides(crop):
+            sections.append(_section('Boundary consensus', [('Total disagreement (cells)', None)]))
+            for side, index in zip(('left', 'right', 'top', 'bottom'), (*crop.x_indices, *crop.y_indices)):
+                sections.append(boundary_side_section(side, status='resolved', index=index))
+        return tuple(sections)
+
+
+def _fitted_axis(edges, indices):
+    if edges is None or len(edges) < 2 or not indices or len(indices) != 2:
+        return None, None
+    if indices[1] - indices[0] != len(edges) - 1:
+        return None, None
+    # Candidate edges are origin + pitch × lattice index, rounded to stored floats.
+    pitch = (edges[-1] - edges[0]) / (len(edges) - 1)
+    origin = edges[0] - pitch * indices[0]
+    fitted = origin + pitch * np.arange(indices[0], indices[1] + 1)
+    if not np.allclose(edges, fitted, rtol=1e-12, atol=1e-12):
+        return None, None
+    return origin, pitch
+
+
+def _recorded_cell_section(value):
+    rows, columns = len(value.y_edges) - 1, len(value.x_edges) - 1
+    valid = int(np.count_nonzero(value.extraction_valid))
+    total = rows * columns
+    if value.carried_forward:
+        summary = f'Carried forward {rows} × {columns} cell predictions from the previous frame'
+    else:
+        summary = f'Recognized {rows} × {columns}: {valid} valid, {total - valid} invalid'
+        if value.requested_indices is not None and value.encoded_indices is not None:
+            checked, encoded = len(value.requested_indices), len(value.encoded_indices)
+            summary += f'; checked {checked}, encoded {encoded}/{total}, reused {total - encoded}'
+    return cell_recognition_section(rows, columns, valid, summary)
+
+
+def _has_boundary_sides(crop):
+    return (crop.status is not None and crop.x_indices and crop.y_indices
+            and len(crop.x_indices) == len(crop.y_indices) == 2)
+
+
+def _recorded_geometry_properties(crop):
+    pairs = [('Crop box (px)', crop.crop_box), ('Crop clipped', crop.crop_clipped)]
+    for axis, edges, indices in (('X', crop.x_edges, crop.x_indices), ('Y', crop.y_edges, crop.y_indices)):
+        pairs.append((f'{axis} boundaries (px)', None if edges is None else repr(edges)))
+        if not _has_boundary_sides(crop):
+            pairs.append((f'{axis} boundary indices', None if indices is None else repr(indices)))
+    return _section('Recorded geometry properties', pairs)
+
+
+def _recorded_cell_properties(value):
+    valid = np.asarray(value.extraction_valid, dtype=bool)
+    confidence = np.asarray(value.visible_probabilities)[valid].max(axis=-1) if valid.any() else None
+    return _section('Recorded cell properties', [
+        ('Scope', value.scope), ('Detection index (zero-based)', value.detection_index),
+        ('Minimum confidence', float(confidence.min()) if confidence is not None else None),
+        ('Maximum confidence', float(confidence.max()) if confidence is not None else None),
+    ])

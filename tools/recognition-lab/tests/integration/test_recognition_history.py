@@ -1123,7 +1123,12 @@ def test_historical_run_all_renders_multiple_grids_and_numbers(app, window, tmp_
     window.result_tree.setCurrentItem(item_for('numeric', 3))
     props = {prop.name: prop.value for section in window.inspector_controller.sections
              for prop in section.properties}
-    assert (props['Text'], props['Value'], props['Confidence']) == ('007', '7', 'Unavailable')
+    assert (props['Recognized text'], props['Detection class'], props['Detection confidence']) == (
+        '007', 'mine_counter', '0.8')
+    assert (props['Original crop size (px)'], props['Model input size (px)']) == ('8 × 8', '16 × 16')
+    assert props['Value'] == '7'
+    assert props['Numeric model load ID'] == '4'
+    assert props['Numeric checkpoint'] == 'Unavailable'
     window.explorer_tabs.setCurrentWidget(panel)
     assert window.inspector_pages.currentWidget() is window.history_inspector
     window.explorer_tabs.setCurrentWidget(window.recognition_explorer)

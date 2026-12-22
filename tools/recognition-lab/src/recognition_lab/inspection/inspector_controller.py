@@ -9,7 +9,7 @@ from ..recognition.game_association import associate_games
 from ..recognition.pipeline import Pipeline
 from ..recognition.session import RecognitionSession
 from .cell_inspector import CellInspector
-from .inspector import _section, inspector_sections, property_report
+from .inspector import group_section, inspector_sections, property_report
 from .image_inspector import ImageInspector
 from .numeric_inspection import NumericPreviews, numeric_section, numeric_status_section
 from .solver_inspection import solver_cell_details
@@ -30,12 +30,10 @@ def inspection_content(session: RecognitionSession, pipeline: Pipeline, group=No
         if group.kind == 'game':
             indices = next((game.detection_indices for game in association.games
                             if game.anchor_index == group.index), ())
-            label = 'Game'
         else:
             indices = association.unassociated_indices
-            label = 'Unassociated detections'
         if indices:
-            sections = (_section(label, [('Detections', len(indices))]),)
+            sections = (group_section(group.kind, len(indices)),)
     numeric = selected_numeric_result(session, pipeline)
     if numeric is not None:
         sections += (numeric_section(numeric),)
