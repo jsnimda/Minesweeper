@@ -74,12 +74,70 @@ class HistoryInspector(QWidget):
                 }
             if relationships:
                 add(self.properties, 'Resolved provenance', relationships)
+        plan = report = None
+        if isinstance(record, Operation) and record.name == 'Mouse execution' and state is not None:
+            from ..history.gameplay_presentation import gameplay_views, is_gameplay, only
+            if is_gameplay(state):
+                view, = gameplay_views(self.repository, state)
+                if view.solver is not None:
+                    solver = self.repository.store.artifact_producer(view.solver.id)
+                    logical = only(self.repository.store.input_artifacts(solver.id), ('solver_input',))
+                    parent = add(self.properties, 'Recorded decision producer', solver.id)
+                    parent.setData(0, Qt.ItemDataRole.UserRole, solver.id)
+                    refs += (logical, view.solver)
+        for ref in refs:
+            if ref.artifact_type in ('gameplay_plan', 'gameplay_execution_report'):
+                try:
+                    value = self.repository.payload(ref.id)
+                except (KeyError, ValueError):
+                    continue
+                if isinstance(value, dict):
+                    if ref.artifact_type == 'gameplay_plan':
+                        plan = value
+                    else:
+                        report = value
+        if plan is not None or report is not None:
+            actions = plan.get('actions', ()) if plan else ()
+            targets = plan.get('targets', ()) if plan else ()
+            outcomes = {entry['index']: entry for entry in report.get('actions', ())} if report else {}
+            batch = add(self.properties, 'Mouse batch', {
+                'Planned': len(actions) if plan is not None else None,
+                'Completed dispatches': len(report['completed']) if report else None,
+                'Skipped': len(report['skipped']) if report else None,
+                'Failed action': report.get('failed') if report else None,
+                'Cancelled': report.get('cancelled') if report else None,
+                'Report finished': report.get('finished') if report else None,
+                'Possible game effect': report.get('may_have_changed') if report else None,
+                'Error': report.get('error') if report else None,
+                'Individual outcomes': 'Recorded' if outcomes else 'Unavailable',
+                'Dispatch evidence': 'Game acceptance unconfirmed',
+            })
+            details = add(batch, 'Actions', 'Expand for ordered details')
+            for index in sorted(set(range(len(actions))) | outcomes.keys()):
+                outcome = outcomes.get(index, {})
+                action = actions[index] if index < len(actions) else outcome.get('action', {})
+                target = targets[index] if index < len(targets) else {}
+                add(details, f"Action {index} · {action.get('kind')} {action.get('cell')}", {
+                    'Decision basis': target.get('basis'),
+                    'Planned source coordinates': target.get('source_position', outcome.get('source_position')),
+                    'Planned desktop coordinates': target.get('desktop_position', outcome.get('planned_desktop')),
+                    'Dispatched desktop coordinates': outcome.get('dispatched_desktop'),
+                    'Processing began': outcome.get('began'),
+                    'Status': outcome.get('status', 'Outcome unavailable'),
+                    'Error': outcome.get('error'),
+                    'Possible game effect': outcome.get('may_have_changed'),
+                })
+            batch.setExpanded(True)
         for ref in refs:
             if ref.artifact_type in ('image', 'gameplay_recapture'):
                 payload = 'Recorded image' if self.repository.has_payload(ref.id) else None
             else:
                 try: payload = self.repository.payload(ref.id)
                 except (KeyError, ValueError): payload = None
+            if isinstance(payload, dict) and ref.artifact_type == 'gameplay_execution_report':
+                payload = {key: value for key, value in payload.items() if key != 'actions'}
+            if isinstance(payload, dict) and ref.artifact_type == 'gameplay_plan':
+                payload = {key: value for key, value in payload.items() if key not in ('actions', 'targets')}
             add(self.properties, f'{ref.artifact_type} · {ref.id}', payload)
 
     def _navigate(self, item, column):

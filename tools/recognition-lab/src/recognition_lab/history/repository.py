@@ -98,6 +98,11 @@ class HistoryRepository:
         kind, payload = self._payloads[artifact_id]
         return self.images.decode(payload) if kind == 'image' else deepcopy(payload)
 
+    def image_dimensions(self, artifact_id: str):
+        """Return stored dimensions without decoding image pixels."""
+        kind, image = self._payloads.get(artifact_id, (None, None))
+        return (image.width, image.height) if kind == 'image' else None
+
     def image_format(self, artifact_id: str):
         self._reference(artifact_id)
         kind, payload = self._payloads[artifact_id]

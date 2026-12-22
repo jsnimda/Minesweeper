@@ -1,10 +1,12 @@
 """Prepare image overlays from the selected record's recognition artifacts."""
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
 from ..execution import Execution, InputContext, Operation
+from .gameplay_presentation import is_gameplay, only, reused_grid
+from .resolution import resolve_state
 from .result_snapshots import CellResultSnapshot, GeometrySnapshot, GridResultSnapshot, NumericResultSnapshot
 
 DETECTION = 'recognition_detection'
@@ -67,6 +69,7 @@ class HistoricalVisualization:
     cell_results: tuple = ()
     numeric_results: tuple = ()
     board_indices: tuple = ()
+    reused_geometry: bool = False
 
 
 def standalone_solver(record):
@@ -75,8 +78,7 @@ def standalone_solver(record):
 
 def visualization_key(repository, state, observation_id):
     """Only recognition relationships relevant to this observation invalidate preparation."""
-    if (isinstance(state.record, InputContext) or
-            (state.execution is not None and state.execution.name in ('gameplay', 'recapture and analyze'))):
+    if isinstance(state.record, InputContext) or is_gameplay(state):
         return ()
     record = state.record
     kinds = KINDS
@@ -98,7 +100,38 @@ def visualization_key(repository, state, observation_id):
     )
 
 
-def prepare_visualization(repository, key, *, consumed_cells=False):
+def gameplay_visualization_key(repository, view):
+    if view is None or view.cell is None or view.observation is None:
+        return (), None
+    cell = view.cell
+    store = repository.store
+    source = resolve_state(repository, cell.producer_id) if cell.producer_id is not None else None
+    if source is None:
+        return (), None
+    inputs = store.input_artifacts(cell.producer_id)
+    reuse = None
+    if is_gameplay(source):
+        reuse = reused_grid(repository, cell, view.observation)
+        if reuse is None:
+            return (), None
+        detection, geometry, _, _ = reuse
+    else:
+        geometry = only(inputs, (GEOMETRY,))
+        detection = only(inputs, (DETECTION,))
+        if detection is None and geometry is not None and geometry.producer_id is not None:
+            detection = only(store.input_artifacts(geometry.producer_id), (DETECTION,))
+    key = tuple(
+        (replace(item, roles=('output',) if item.reference == cell else ('input',)),
+         tuple((ref.artifact_type, ref.id) for ref in store.input_artifacts(item.reference.producer_id)
+               if ref.artifact_type in KINDS))
+        for item in source.artifacts
+        if item.reference in (cell, detection, geometry) and item.reference.producer_id is not None
+        and (reuse is not None or item.observation_ids == (view.observation.id,))
+    )
+    return key, reuse
+
+
+def prepare_visualization(repository, key, *, consumed_cells=False, reuse=None):
     artifacts = tuple(item for item, _ in key)
     by_id = {item.reference.id: item for item in artifacts}
     inputs = {item.reference.id: references for item, references in key}
@@ -120,6 +153,12 @@ def prepare_visualization(repository, key, *, consumed_cells=False):
             except (KeyError, ValueError):
                 return None
             if isinstance(value, expected):
+                if reuse is not None and isinstance(value, GridResultSnapshot):
+                    detection, geometry, index, grid_index = reuse
+                    if item.reference == detection:
+                        value = replace(value, detections=(value.detections[index],))
+                    elif item.reference == geometry:
+                        value = replace(value, grids=(replace(value.grids[grid_index], detection_index=0),))
                 return value
         return None
 
@@ -190,5 +229,5 @@ def prepare_visualization(repository, key, *, consumed_cells=False):
                             if value is not None and 0 <= value.detection_index < len(detections)
                             and detections[value.detection_index].name in ('timer', 'mine_counter')
                             and value.detection_name in (None, detections[value.detection_index].name)),
-        tuple(board_indices),
+        tuple(board_indices), reuse is not None,
     )

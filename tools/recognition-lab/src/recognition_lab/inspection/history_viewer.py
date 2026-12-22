@@ -4,8 +4,10 @@ from PySide6.QtWidgets import QComboBox
 from ..viewer.viewport import reanchor_viewport
 from ..gameplay import select_guess
 from ..history.solver_visualization import prepare_solver
-from ..history.resolution import resolve_state
-from ..history.visualization import prepare_visualization, standalone_solver, visualization_key
+from ..history.resolution import ResolvedArtifact, resolve_state
+from ..history.gameplay_presentation import gameplay_views, is_gameplay
+from ..history.visualization import (gameplay_visualization_key, prepare_visualization,
+                                      standalone_solver, visualization_key)
 from ..viewer.cell_visualization import CONFIDENCE_LEGEND, STATE_LEGEND, draw_cell_outline
 from ..viewer.rendering import RecognitionStyle, draw, draw_selection, rendering_availability
 from ..viewer.solver_visualization import (draw_solver_guess, draw_solver_overlay,
@@ -26,6 +28,8 @@ class HistoryViewer:
         self.selected_cell = self._cell_inspector_key = None
         self.solver = None
         self._images = []
+        self._gameplay_views = {}
+        self._gameplay_keys = {}
         self.mode = QComboBox()
         self.mode.setToolTip('Recorded images associated with the selected record')
         self.mode_action = window.viewer_toolbar.insertWidget(window.actions['geometry_viewer'], self.mode)
@@ -88,18 +92,37 @@ class HistoryViewer:
         same_record = previous is not None and previous.record.id == state.record.id
         self.state = state
         self.record = state.record
+        repo = self.window.history_recorder.repository
+        self._gameplay_views = {}
+        self._gameplay_keys = {}
         self._images = list(state.observations)
+        default_id = None
+        if is_gameplay(state):
+            views = gameplay_views(repo, state)
+            self._gameplay_views = {view.observation.id if view.observation else None: view for view in views}
+            default_id = views[0].observation.id if views[0].observation else None
+            ordered = [self._gameplay_views[item.reference.id] for item in state.observations
+                       if item.reference.id in self._gameplay_views]
+            ordered.extend(view for view in views if view not in ordered)
+            self._images = [ResolvedArtifact(view.observation, (), repo.has_payload(view.observation.id), (),
+                                             (view.observation.id,))
+                            for view in ordered if view.observation is not None]
         with QSignalBlocker(self.mode):
             self.mode.clear()
-            selected_index = 0
+            selected_index = -1 if is_gameplay(state) else 0
             for index, observation in enumerate(self._images):
                 ref = observation.reference
                 label = 'Recaptured image' if ref.artifact_type == 'gameplay_recapture' else 'Input image'
+                view = self._gameplay_views.get(ref.id)
+                if view is not None:
+                    label += f' · {view.status}'
                 self.mode.addItem(f'{label} · {ref.id}')
-                if same_record and selected is not None and ref.id == selected.reference.id:
+                preferred = selected.reference.id if same_record and selected is not None else default_id
+                if ref.id == preferred:
                     selected_index = index
             if not self._images:
                 self.mode.addItem('Image unavailable')
+                selected_index = 0
             self.mode.setCurrentIndex(selected_index)
         self.window.history_inspector.set_record(state.record, state=state)
         self.draw()
@@ -114,11 +137,14 @@ class HistoryViewer:
         # A board-level summary may be shown when its image provenance is unknown.
         result = next((item for item in reversed(refs)
                        if not item.observation_ids or item.observation_ids == (observation_id,)), None)
-        gameplay_summary = (self.state.execution is self.record
-                            and self.record.name in ('gameplay', 'recapture and analyze'))
-        if standalone or gameplay_summary:
+        view = self._gameplay_views.get(observation_id)
+        if is_gameplay(self.state):
+            ref = view.solver if view is not None else None
+            repo = w.history_recorder.repository
+            result = ResolvedArtifact(ref, (), repo.has_payload(ref.id), (), ()) if ref is not None else None
+        elif standalone:
             result = refs[0] if len(refs) == 1 else None
-        key = (result, self.state, observation) if standalone else (result, observation_id)
+        key = (result, observation_id, self._visualization_key)
         if key == self._solver_key:
             return
         self._solver_key = key
@@ -130,7 +156,7 @@ class HistoryViewer:
             except (KeyError, TypeError, ValueError):
                 pass
         self.solver = prepare_solver(w.history_recorder.repository, self.state, result, observation,
-                                     self.prepared, analysis) if w.canvas.source_image is not None else None
+                                     self.prepared, analysis, gameplay=is_gameplay(self.state)) if w.canvas.source_image is not None else None
         dashboard = w.solver_dashboard
         values = {key: 'Unavailable' for key in dashboard.fields}
         if analysis is not None:
@@ -139,7 +165,7 @@ class HistoryViewer:
                           method=text(analysis['method']), completion=text(analysis['status']),
                           consistency=text(analysis['consistency']), nodes=str(analysis['nodes']),
                           search_calls=str(analysis['search_calls']), readiness='Historical · read-only')
-            if standalone:
+            if standalone or view is not None:
                 duration = payload.get('duration_ms')
                 if duration is not None:
                     values['duration'] = f'{duration:.1f} ms'
@@ -157,7 +183,7 @@ class HistoryViewer:
                             values['next_step'] = f'Guess at row {row + 1}, column {column + 1}'
                         elif self.solver.analysis.mines:
                             values['next_step'] = f'{len(self.solver.analysis.mines)} proven mines'
-            compatible = self.solver is not None if standalone else bool(result.observation_ids)
+            compatible = self.solver is not None if standalone or view is not None else bool(result.observation_ids)
             dashboard.status.setText('Historical solver result' if compatible else
                                      'Historical solver result · image provenance unavailable')
         else: dashboard.status.setText('Historical solver result unavailable')
@@ -262,10 +288,17 @@ class HistoryViewer:
             w.image_status.setToolTip('Recorded pixels; historical desktop mapping unavailable')
             w.viewer_content.clear_cursor_status()
         consumed_cells = standalone_solver(self.record)
-        key = (consumed_cells, visualization_key(repository, self.state, image_key[0]))
+        if is_gameplay(self.state):
+            if image_key[0] not in self._gameplay_keys:
+                self._gameplay_keys[image_key[0]] = gameplay_visualization_key(
+                    repository, self._gameplay_views.get(image_key[0]))
+            evidence, reuse = self._gameplay_keys[image_key[0]]
+        else:
+            evidence, reuse = visualization_key(repository, self.state, image_key[0]), None
+        key = (consumed_cells, evidence, reuse)
         if key != self._visualization_key:
             self._visualization_key = key
-            self.prepared = prepare_visualization(repository, key[1], consumed_cells=consumed_cells)
+            self.prepared = prepare_visualization(repository, key[1], consumed_cells=consumed_cells, reuse=reuse)
         self.update_solver(observation)
         presentation_key = (image_key, key)
         if self.presentation is None or self._presentation_key != presentation_key:
@@ -340,6 +373,8 @@ class HistoryViewer:
             ('cell', 'cell results'), ('crops', 'crop regions'), ('solver', 'solver results')) if availability[key]]
         w.legend_label.setText('Recorded overlays available · ' + ', '.join(labels) if labels else
                                'No recorded overlays available for this image')
+        if result.reused_geometry:
+            w.legend_label.setText(w.legend_label.text() + ' · Reused detection and geometry')
         w.legend_label.show()
 
         layers = {key: w.visualization_state.effective(key) for key in w.layer_widgets}
@@ -402,6 +437,8 @@ class HistoryViewer:
         self.selected_cell = self._cell_inspector_key = None
         self.solver = None
         self._images = []
+        self._gameplay_views = {}
+        self._gameplay_keys = {}
         self.mode_action.setVisible(False)
         w.canvas.set_image(image)
         w.canvas.set_contextual_evidence(evidence)

@@ -5,9 +5,9 @@ from types import SimpleNamespace
 
 from minesweeper.solver.analysis import AnalysisMethod, AnalysisStatus, Consistency
 
-from ..execution import Lifecycle
+from ..execution import Lifecycle, Operation
 from ..solver_adapter import board_from_recognition
-from .resolution import IMAGE_TYPES
+from .resolution import IMAGE_TYPES, resolve_state
 from .visualization import CELLS, DETECTION, GEOMETRY, standalone_solver
 
 
@@ -29,11 +29,20 @@ class HistoricalSolver:
                 and self.analysis.consistency != Consistency.CONTRADICTORY)
 
 
-def prepare_solver(repository, state, result, observation, recognition, analysis):
-    if (not standalone_solver(state.record) or state.record.status != Lifecycle.COMPLETED
-            or observation is None or not observation.available or result is None
-            or result.reference.producer_id != state.record.id
-            or result.observation_ids != (observation.reference.id,) or analysis is None):
+def prepare_solver(repository, state, result, observation, recognition, analysis, *, gameplay=False):
+    if observation is None or not observation.available or result is None or analysis is None:
+        return None
+    store = repository.store
+    producer = store.artifact_producer(result.reference.id)
+    if producer is None or producer.status != Lifecycle.COMPLETED:
+        return None
+    if gameplay:
+        if not (standalone_solver(producer) or
+                isinstance(producer, Operation) and producer.name == 'Solver analysis'):
+            return None
+        state = resolve_state(repository, producer.id)
+    elif (not standalone_solver(state.record) or producer.id != state.record.id
+          or result.observation_ids != (observation.reference.id,)):
         return None
 
     def exact_input(kinds):
@@ -48,10 +57,17 @@ def prepare_solver(repository, state, result, observation, recognition, analysis
     detection = exact_input((DETECTION,))
     cell = exact_input((CELLS,))
     logical = exact_input(('solver_input',))
-    if (image != observation or any(item is None for item in (geometry, detection, cell, logical))
-            or geometry.reference.id != recognition.geometry_artifact
-            or detection.reference.id != recognition.detection_artifact
-            or any(item.observation_ids != result.observation_ids for item in (geometry, detection, cell))):
+    observation_id = observation.reference.id
+    if cell is None or logical is None or cell.observation_ids != (observation_id,):
+        return None
+    if standalone_solver(producer):
+        if (image is None or image.reference != observation.reference or geometry is None or detection is None
+                or geometry.reference.id != recognition.geometry_artifact
+                or detection.reference.id != recognition.detection_artifact
+                or (not recognition.reused_geometry and
+                    any(item.observation_ids != (observation_id,) for item in (geometry, detection)))):
+            return None
+    elif not recognition.reused_geometry:
         return None
 
     snapshot = next((value for identity, value in recognition.cell_results if identity == cell.reference.id), None)

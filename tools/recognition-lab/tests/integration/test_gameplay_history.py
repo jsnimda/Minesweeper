@@ -130,6 +130,21 @@ def test_cancelled_before_batch_keeps_plan_and_report(app, game, monkeypatch):
     assert 'gameplay_plan' in artifacts and 'gameplay_recapture' not in artifacts
     assert not game.mouse.clicks
     assert stages_for(repo, execution, Lifecycle.CANCELLED) == ()
+    properties = game.window.history_inspector.properties
+    original_payload = repo.payload
+
+    def aggregate_only(identity):
+        value = original_payload(identity)
+        return dict(value, actions=()) if identity == artifacts['gameplay_execution_report'].id else value
+
+    with monkeypatch.context() as patch:
+        patch.setattr(repo, 'payload', aggregate_only)
+        game.window.history_inspector.set_record(execution)
+        batch = next(properties.topLevelItem(i) for i in range(properties.topLevelItemCount())
+                     if properties.topLevelItem(i).text(0) == 'Mouse batch')
+        details = {batch.child(i).text(0): batch.child(i).text(1) for i in range(batch.childCount())}
+        assert details['Cancelled'] == 'True'
+        assert details['Individual outcomes'] == 'Unavailable'
     before = repo.store.events(execution.id)
     pending[0]()
     assert repo.store.get(execution.id) == execution and repo.store.events(execution.id) == before
@@ -201,6 +216,16 @@ def test_refresh_stage_failure_preserves_prior_evidence(app, game, monkeypatch, 
     assert tuple(op.name for op in stages) == expected_names
     assert all(op.status == Lifecycle.COMPLETED for op in stages[:-1])
     assert stages[-1].status == Lifecycle.FAILED and detail in stages[-1].outcome.detail
+    viewer = w.history_viewer
+    viewer.select(execution.id)
+    initial = repo.store.initial_artifacts(context.id)[0]
+    expected = artifacts['gameplay_recapture'] if failure not in ('capture', 'mapping') else initial
+    assert viewer._image_key[0] == expected.id and viewer.solver is None
+    if failure == 'mapping':
+        viewer.select(stages[0].id)
+        assert viewer._image_key[0] == artifacts['gameplay_recapture'].id
+        assert 'Rejected' in viewer.mode.currentText()
+    viewer.return_to_live()
     assert w.solver_controller.current_result is None
 
 
@@ -322,7 +347,9 @@ def test_gameplay_history_tree_preserves_order_inspection_and_summary(app, game)
 
 
 def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, game, monkeypatch):
+    from recognition_lab.history.gameplay_presentation import gameplay_views
     from recognition_lab.history.resolution import resolve_state
+    from recognition_lab.history.visualization import gameplay_visualization_key
     from tests.integration.test_gameplay_workflow import board
     from tests.support.cells import grids_result, recognition
 
@@ -415,6 +442,54 @@ def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, gam
         result = artifacts['solver_result']
         resolved = next(item for item in resolve_state(repo, analysis.id).artifacts if item.reference == result)
         assert resolved.observation_ids == (image.id,)
+        viewer = w.history_viewer
+        before_events = store.events(execution.id)
+        viewer.select(batch.id)
+        assert viewer._image_key[0] == original_image.id
+        assert viewer.solver is not None and viewer.solver.cell_artifact == original_cell.id
+        assert viewer.solver.analysis.safe == decision.analysis.safe
+        properties = w.history_inspector.properties
+        batch_summary = next(properties.topLevelItem(i) for i in range(properties.topLevelItemCount())
+                             if properties.topLevelItem(i).text(0) == 'Mouse batch')
+        actions = next(batch_summary.child(i) for i in range(batch_summary.childCount())
+                       if batch_summary.child(i).text(0) == 'Actions')
+        assert actions.child(0).text(0).startswith('Action 0 · reveal')
+        viewer.select(recapture.id)
+        assert viewer._image_key[0] == image.id
+        assert not viewer.prepared.boards and viewer.solver is None
+        viewer.select(cell_operation.id)
+        assert viewer.prepared.reused_geometry and viewer.prepared.boards
+        assert viewer.solver is None and not viewer.prepared.numeric_results
+        transform, prepared_image = w.canvas.transform, w.canvas.source_image
+        w.canvas.clicked.emit(transform.to_viewport(8, 4))
+        selected = viewer.selected_cell
+        assert selected is not None
+        viewer.select(analysis.id)
+        assert viewer.selected_cell == selected
+        assert w.canvas.source_image is prepared_image and w.canvas.transform == transform
+        assert viewer.solver is not None and viewer.solver.cell_artifact == cell.id
+        assert viewer.solver.analysis.probabilities == accepted.analysis.probabilities
+        for owner in (execution, store.get(batch.iteration_id)):
+            viewer.select(owner.id)
+            assert viewer._image_key[0] == image.id and viewer.solver is not None
+        viewer.mode.setCurrentIndex(next(i for i, item in enumerate(viewer._images)
+                                         if item.reference == original_image))
+        assert viewer.solver is not None and viewer.solver.cell_artifact == original_cell.id
+        assert viewer.selected_cell is None
+        assert store.events(execution.id) == before_events
+        viewer.return_to_live()
+        view, = gameplay_views(repo, resolve_state(repo, cell_operation.id))
+        original_payload = repo.payload
+
+        def conflicting_binding(identity):
+            value = original_payload(identity)
+            if identity == artifacts['gameplay_recognition_binding'].id:
+                return dict(value, reused_grid=dict(value['reused_grid'], detection_index=99))
+            return value
+
+        with monkeypatch.context() as patch:
+            patch.setattr(repo, 'payload', conflicting_binding)
+            assert gameplay_visualization_key(repo, view) == ((), None)
         original_image, original_cell, original_board, original_result = image, cell, board, result
     assert len(game.mouse.clicks) == 2
 
@@ -427,4 +502,8 @@ def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, gam
     assert decision_inputs['observation'] is None
     assert decision_inputs['recognition'] == original_cell.id
     assert decision_inputs['solver_result'] == original_result.id
+    view, = gameplay_views(repo, resolve_state(repo, conflicting.id))
+    assert view.observation != original_image
+    assert view.solver is None and view.cell is None
+    assert 'physical game may have changed' in view.status
     assert len(game.mouse.clicks) == 2
