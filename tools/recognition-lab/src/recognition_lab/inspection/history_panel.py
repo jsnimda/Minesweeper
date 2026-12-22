@@ -1,8 +1,77 @@
 """Browser for recorded input contexts and work."""
+from html import escape
+
 from PySide6.QtCore import Qt, Signal, QSignalBlocker
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QPushButton,
-                               QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
-from ..execution import Execution, InputContext, Iteration, Operation
+                               QStyle, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from ..execution import Execution, InputContext, Iteration, Lifecycle, Operation
+
+
+_EXECUTION_NAMES = {
+    'Open Image': 'Open image',
+    'all recognition': 'Run All',
+    'yolo recognition': 'Detection',
+    'geometry recognition': 'Geometry recognition',
+    'cell recognition': 'Cell recognition',
+    'numeric recognition': 'Numeric recognition',
+    'dense inspection': 'Dense inspection',
+    'solver analysis': 'Analyze board',
+    'gameplay': 'Play next step',
+    'recapture and analyze': 'Recapture and analyze',
+}
+
+_STATUS_ICONS = {
+    Lifecycle.PENDING: QStyle.StandardPixmap.SP_BrowserReload,
+    Lifecycle.RUNNING: QStyle.StandardPixmap.SP_MediaPlay,
+    Lifecycle.COMPLETED: QStyle.StandardPixmap.SP_FileIcon,
+    Lifecycle.FAILED: QStyle.StandardPixmap.SP_MessageBoxCritical,
+    Lifecycle.CANCELLED: QStyle.StandardPixmap.SP_MediaStop,
+    Lifecycle.SKIPPED: QStyle.StandardPixmap.SP_MediaSkipForward,
+}
+
+_SUMMARY_ROLE = Qt.ItemDataRole.UserRole + 2
+_LIVE_SUMMARY = 'Live view · no history item selected'
+
+
+def _presentation(record, context):
+    if isinstance(record, InputContext):
+        name = record.source_description or record.source_type
+    elif isinstance(record, Execution):
+        name = _EXECUTION_NAMES.get(record.name, record.name)
+    else:
+        name = record.name
+    readable_id = getattr(record, 'readable_id', None)
+    label = f'{name} · {readable_id}' if readable_id else name
+    summary = label
+    details = [f'Record: {name}']
+    if readable_id:
+        details.append(f'Readable ID: {readable_id}')
+    details.extend([
+        f'UUID: {record.id}',
+        f'Source: {context.source_description or context.source_type}',
+        f'Created: {record.created_at.isoformat()}',
+    ])
+    if not isinstance(record, InputContext):
+        status = record.status.value.capitalize()
+        summary = f'{summary} · {status}'
+        details.append(f'Lifecycle: {status}')
+        if record.outcome:
+            outcome = record.outcome.code
+            if record.outcome.detail:
+                outcome = f'{outcome} ({record.outcome.detail})'
+            summary = f'{summary} · Outcome: {record.outcome.code}'
+            details.append(f'Outcome: {outcome}')
+        if record.started_at is not None:
+            details.append(f'Started: {record.started_at.isoformat()}')
+        if record.finished_at is not None:
+            details.append(f'Finished: {record.finished_at.isoformat()}')
+        if record.duration_ns is not None:
+            details.append(f'Lifecycle duration: {record.duration_ns / 1e6:.6g} ms')
+        if isinstance(record, Operation) and record.occurrence is not None:
+            timing = record.occurrence.occurrence
+            details.append(f'Measured duration: {timing.duration_ns / 1e6:.6g} ms')
+            details.append(f'Measurement recorded: {record.occurrence.recorded_at.isoformat()}')
+    return label, summary, '<br>'.join(escape(detail) for detail in details)
 
 
 class HistoryPanel(QWidget):
@@ -33,7 +102,7 @@ class HistoryPanel(QWidget):
         self.tree.setIndentation(12)
         self.tree.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         layout.addWidget(self.tree, 1)
-        self.summary = QLabel('Live view · no history item selected')
+        self.summary = QLabel(_LIVE_SUMMARY)
         self.summary.setWordWrap(True)
         self.summary.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.summary)
@@ -56,30 +125,34 @@ class HistoryPanel(QWidget):
         store = self.repository.store
         selected = self.tree.currentItem()
         selected_id = selected.data(0, Qt.ItemDataRole.UserRole) if selected else None
-        expanded = {key for key, item in self.items.items() if item.isExpanded()}
-        first = not self.items
+        expansion = {key: item.isExpanded() for key, item in self.items.items()}
         with QSignalBlocker(self.tree):
-            self.tree.clear(); self.items = {}
-            def add(parent, record):
-                if isinstance(record, InputContext):
-                    detail = f'{record.source_description} · {record.created_at.isoformat()}'
-                    name = 'Input Context'
-                else:
-                    outcome = f' · {record.outcome.code}' if record.outcome else ''
-                    detail = f'{record.status.value}{outcome} · {record.created_at.isoformat()}'
-                    name = record.name
-                item = QTreeWidgetItem(parent, [f'{name} · {record.id} · {detail}'])
+            self.tree.clear()
+            self.items = {}
+
+            def add(parent, record, context):
+                label, summary, tooltip = _presentation(record, context)
+                item = QTreeWidgetItem(parent, [label])
                 item.setData(0, Qt.ItemDataRole.UserRole, record.id)
                 item.setData(0, Qt.ItemDataRole.UserRole + 1, self.category(record))
-                item.setToolTip(0, item.text(0)); self.items[record.id] = item
+                item.setData(0, _SUMMARY_ROLE, summary)
+                item.setToolTip(0, tooltip)
+                if not isinstance(record, InputContext):
+                    item.setIcon(0, self.tree.style().standardIcon(_STATUS_ICONS[record.status]))
+                    item.setData(0, Qt.ItemDataRole.AccessibleTextRole, summary)
+                self.items[record.id] = item
                 for child in store.children(record.id):
                     if isinstance(child, (Execution, Iteration, Operation)):
-                        add(item, child)
-                item.setExpanded(record.id in expanded or (first and isinstance(record, InputContext)))
-            for context in store.children(self.repository.session.id):
-                if isinstance(context, InputContext): add(self.tree, context)
-            if selected_id in self.items:
-                self.tree.setCurrentItem(self.items[selected_id])
+                        add(item, child, context)
+                item.setExpanded(expansion.get(record.id, isinstance(record, InputContext)))
+
+            for context in reversed(store.children(self.repository.session.id)):
+                if isinstance(context, InputContext):
+                    add(self.tree, context, context)
+            current = self.items.get(selected_id)
+            if current is not None:
+                self.tree.setCurrentItem(current)
+            self.summary.setText(current.data(0, _SUMMARY_ROLE) if current else _LIVE_SUMMARY)
         self.empty.setVisible(not self.items)
         self._apply_filter(self.filter.currentText())
 
@@ -95,10 +168,10 @@ class HistoryPanel(QWidget):
 
     def _selection_changed(self, current, previous):
         if current is None:
-            self.summary.setText('Live view · no history item selected')
+            self.summary.setText(_LIVE_SUMMARY)
             self.live_requested.emit()
         else:
-            self.summary.setText(current.text(0))
+            self.summary.setText(current.data(0, _SUMMARY_ROLE))
             self.record_selected.emit(current.data(0, Qt.ItemDataRole.UserRole))
 
     def select_record(self, identity):

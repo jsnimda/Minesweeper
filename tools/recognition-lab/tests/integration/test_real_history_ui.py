@@ -176,3 +176,74 @@ def test_historical_gameplay_shows_report_and_recognition(app, game):
     for prefix in ('gameplay_plan', 'gameplay_execution_report', 'recognition_cells', 'solver_result'):
         assert any(name.startswith(prefix) for name in names)
     assert not w.actions['play_next_step'].isEnabled()
+
+
+def test_history_presentation_and_refresh_preferences(window, tmp_path):
+    from recognition_lab.execution import Outcome
+
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    panel = window.history_panel
+    acquisition, = store.children(context.id)
+    assert panel.items[context.id].text(0) == f'board.png · {context.readable_id}'
+    assert panel.items[acquisition.id].text(0) == f'Open image · {acquisition.readable_id}'
+    assert panel.items[context.id].isExpanded()
+    assert not panel.items[acquisition.id].isExpanded()
+    assert panel.tree.currentItem() is None
+    panel.items[context.id].setExpanded(False)
+    panel.items[acquisition.id].setExpanded(True)
+    names = {
+        'all recognition': 'Run All',
+        'yolo recognition': 'Detection',
+        'geometry recognition': 'Geometry recognition',
+        'cell recognition': 'Cell recognition',
+        'numeric recognition': 'Numeric recognition',
+        'dense inspection': 'Dense inspection',
+        'solver analysis': 'Analyze board',
+        'gameplay': 'Play next step',
+        'recapture and analyze': 'Recapture and analyze',
+        'Custom analysis': 'Custom analysis',
+    }
+    executions = [store.create_execution(context.id, name) for name in names]
+    run = executions[0]
+    store.transition(run.id, Lifecycle.RUNNING)
+    first = store.create_operation(run.id, 'Detection')
+    second = store.create_operation(run.id, 'Geometry recognition')
+    store.transition(first.id, Lifecycle.RUNNING)
+    store.transition(first.id, Lifecycle.FAILED)
+    store.transition(second.id, Lifecycle.SKIPPED)
+    store.transition(run.id, Lifecycle.COMPLETED, outcome=Outcome('no_grid', 'No usable grid'))
+    newer = recorder.record_capture(window.session.frame, region=False)
+    window.update_action_states()
+
+    assert [panel.tree.topLevelItem(i).data(0, Qt.ItemDataRole.UserRole) for i in range(2)] == [
+        newer.id, context.id,
+    ]
+    assert panel.items[newer.id].isExpanded()
+    older_item = panel.items[context.id]
+    assert not older_item.isExpanded()
+    assert panel.items[acquisition.id].isExpanded()
+    assert panel.tree.currentItem() is None
+    assert [older_item.child(i).data(0, Qt.ItemDataRole.UserRole) for i in range(older_item.childCount())] == [
+        acquisition.id, *(execution.id for execution in executions),
+    ]
+    for execution, label in zip(executions, names.values()):
+        item = panel.items[execution.id]
+        assert item.text(0) == f'{label} · {execution.readable_id}'
+        assert not item.isExpanded()
+        assert not item.icon(0).isNull()
+    item = panel.items[run.id]
+    assert item.child(0).text(0) == f'Detection · {first.readable_id}'
+    assert item.child(1).text(0) == f'Geometry recognition · {second.readable_id}'
+    assert 'Lifecycle: Failed' in item.child(0).toolTip(0)
+    assert 'Lifecycle: Skipped' in item.child(1).toolTip(0)
+    for detail in (
+        'Record: Run All', run.readable_id, run.id, 'Source: board.png', 'Lifecycle: Completed',
+        'Outcome: no_grid (No usable grid)', 'Created:', 'Started:', 'Finished:', 'Lifecycle duration:',
+    ):
+        assert detail in item.toolTip(0)
+    assert panel.select_record(run.id)
+    assert panel.summary.text() == f'Run All · {run.readable_id} · Completed · Outcome: no_grid'
+    panel.refresh()
+    assert panel.tree.currentItem().data(0, Qt.ItemDataRole.UserRole) == run.id
+    assert run.id not in panel.summary.text()
