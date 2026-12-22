@@ -75,7 +75,8 @@ def standalone_solver(record):
 
 def visualization_key(repository, state, observation_id):
     """Only recognition relationships relevant to this observation invalidate preparation."""
-    if isinstance(state.record, InputContext):
+    if (isinstance(state.record, InputContext) or
+            (state.execution is not None and state.execution.name in ('gameplay', 'recapture and analyze'))):
         return ()
     record = state.record
     kinds = KINDS

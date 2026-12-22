@@ -31,6 +31,7 @@ class SolverResult:
     analysis: BoardAnalysis
     duration_ms: float
     execution_trace: ExecutionTrace | None = None
+    logical_board: object = None
 
 
 @traced_job('Solver analysis', lambda result, trace: replace(result, execution_trace=trace))
@@ -42,7 +43,7 @@ def _analyze_request(request: SolverRequest, board_holder=None) -> SolverResult:
             board_holder.append(board)
     analysis = analyze_board(board, node_budget=request.settings.node_budget,
                              mode=request.settings.mode, scope=trace_scope)
-    return SolverResult(request, analysis, (perf_counter() - start) * 1000)
+    return SolverResult(request, analysis, (perf_counter() - start) * 1000, logical_board=board)
 
 
 def describe_analysis(result: SolverResult) -> str:

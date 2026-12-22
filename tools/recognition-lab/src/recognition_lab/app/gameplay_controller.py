@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QMessageBox
 
 from ..gameplay_execution import GameplayExecutor
 from ..history.gameplay import GameplayExecutionRecorder
-from ..gameplay_readiness import gameplay_readiness
+from ..gameplay_readiness import bound_gameplay_readiness
 from ..solver_controller import SolverRequest, _analyze_request
 from ..solver_adapter import board_from_recognition
 from ..recognition.results import validate_region
@@ -142,15 +142,19 @@ class GameplayController:
         w = self.window
         if self.active:
             return
-        errors, plan = gameplay_readiness(w.session, w.solver_controller, w.pipeline,
-                                          busy=w.operations.active or w.capture_in_progress,
-                                          auto_flag=w.solver_dashboard.auto_flag.isChecked())
+        decision = w.solver_controller.current_result
+        frame = w.session.frame
+        auto_flag = w.solver_dashboard.auto_flag.isChecked()
+        errors, plan = bound_gameplay_readiness(w.session, decision, w.pipeline,
+                                                busy=w.operations.active or w.capture_in_progress,
+                                                auto_flag=auto_flag)
         try:
             primary = w.verified_primary_mapping()
             if errors:
                 raise ValueError(', '.join(errors))
-            frame = w.session.frame
-            recognition = w.solver_controller.current_result.request.recognition
+            if w.session.frame is not frame or w.solver_controller.current_result is not decision:
+                raise ValueError('Gameplay request became obsolete')
+            recognition = decision.request.recognition
             executor = GameplayExecutor(plan, recognition.board, frame.mapping, primary, mouse=self.mouse,
                                         hold_ms=w.solver_dashboard.mouse_hold.value(),
                                         pre_click_ms=w.solver_dashboard.pre_click_delay.value())
@@ -162,7 +166,7 @@ class GameplayController:
         except Exception as exc:
             QMessageBox.warning(w, 'Play next step', str(exc))
             return
-        self._begin(frame, executor, mouse, cursor_position)
+        self._begin(frame, executor, mouse, cursor_position, decision=decision, plan=plan, auto_flag=auto_flag)
         self.initial_delay = w.solver_dashboard.initial_delay.value()
         self._game_activation = None
         if _requires_game_activation():
@@ -187,7 +191,7 @@ class GameplayController:
         self._begin(self.window.session.frame, None, mouse, cursor_position)
         self._schedule(self._refresh, self.capture_delay)
 
-    def _begin(self, frame, executor, mouse, cursor_position):
+    def _begin(self, frame, executor, mouse, cursor_position, *, decision=None, plan=None, auto_flag=None):
         w = self.window
         self.timings = GameplayTimings()
         if executor is not None:
@@ -201,7 +205,7 @@ class GameplayController:
         self._outcome = self._error = None
         self._invalidated = False
         self.executor = executor
-        self.auto_flag = w.solver_dashboard.auto_flag.isChecked()
+        self.auto_flag = auto_flag
         self._cursor_mouse = mouse
         self._cursor_position = cursor_position
         self.capture_delay = w.solver_dashboard.capture_delay.value()
@@ -221,7 +225,7 @@ class GameplayController:
         self.selected_cell = w.session.selection.selected_cell
         self.panel_visible, self.overlay_visible = w.isVisible(), w.overlay.isVisible()
         self.configuration_visible = w.configuration_dialog.isVisible()
-        self._record_history('started', self)
+        self._record_history('started', self, decision, plan)
         w.capture_in_progress = True
         w.overlay.hide()
         w.configuration_dialog.hide()
@@ -340,6 +344,7 @@ class GameplayController:
             return
         stage, value = self._stage, self._outcome
         if stage == 'batch':
+            self._record_history('batch_result', value)
             if value.error or value.cancelled:
                 self._finish(value.error or 'Gameplay cancelled', cancelled=value.cancelled)
             else:
@@ -367,7 +372,9 @@ class GameplayController:
         if frame.size != self.frame.size or frame.mapping != self.frame.mapping:
             raise ValueError('Refresh capture dimensions or mapping changed')
         w = self.window
+        self._record_history('bind_reused', w.recognition_history, self.identity, self.generation, self.grid)
         w.session.refresh_frame(frame, before_replace=w.overlay.hide)
+        self._record_history('accept_recapture', frame, w.recognition_history, w.session.result)
         w.session.selection._pending_inspected_cell = self.selected_cell
         self.frame, self.result = frame, w.session.result
         self.grid = w.session.selection.grid()
@@ -389,7 +396,7 @@ class GameplayController:
             raise ValueError('Refreshed recognition is obsolete')
         self.cell_version = w.session.selection.cell_version(self.identity)
         self._recognition = value
-        self._record_history('recognition', value)
+        self._record_history('recognition', value, self.identity, self.generation, w.recognition_history)
         self._complete_stage()
         request = SolverRequest(self.identity, value, self.generation, w.solver_controller.revision,
                                 w.session.selection.cell_version(self.identity), self.solver_settings)

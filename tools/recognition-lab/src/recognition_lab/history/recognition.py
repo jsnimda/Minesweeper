@@ -49,17 +49,21 @@ class RecognitionExecutionRecorder:
         self._session = session
         self._live_artifacts = {}
 
+    def cell_artifact(self, recognition, context_id):
+        association = self._live_artifacts.get(('cell', recognition.grid.detection_index))
+        if association is not None:
+            value, source_context, artifact_id = association
+            if value() is recognition and source_context == context_id:
+                return self.recorder.repository.store.get(artifact_id)
+        return None
+
     def solver_sources(self, recognition, context_id):
         """Resolve references recorded for this exact published cell result."""
-        association = self._live_artifacts.get(('cell', recognition.grid.detection_index))
-        if association is None:
-            return ()
-        value, source_context, artifact_id = association
-        if value() is not recognition or source_context != context_id:
+        cell = self.cell_artifact(recognition, context_id)
+        if cell is None:
             return ()
         repository = self.recorder.repository
         store = repository.store
-        cell = store.get(artifact_id)
         producer = store.artifact_producer(cell.id)
         state = resolve_state(repository, producer.id)
         resolved = next(item for item in state.artifacts if item.reference == cell)
@@ -77,7 +81,10 @@ class RecognitionExecutionRecorder:
 
     def _record_cell(self, record, value, build, producer, context_id):
         artifact = record('recognition_cells', build, producer)
-        if artifact is not None and self._session is not None:
+        self.associate_cell(value, artifact, context_id)
+
+    def associate_cell(self, value, artifact, context_id):
+        if artifact is not None and self._session is not None and not value.carried_forward:
             self._live_artifacts['cell', value.grid.detection_index] = (ref(value), context_id, artifact.id)
 
     def live_artifact(self, kind):
@@ -109,6 +116,11 @@ class RecognitionExecutionRecorder:
         context = self.recorder.current_context
         if artifact is not None and identity is not None and context is not None and context.id == context_id:
             self._live_artifacts[kind] = (identity, context_id, artifact.id)
+
+    def associate_carried_geometry(self, result, reused, context_id):
+        for kind in ('detection', 'geometry'):
+            artifact = self._reused_artifact(kind, getattr(reused, kind), context_id)
+            self._associate(kind, result, artifact, context_id)
 
     def capture_reused(self, *kinds):
         """Capture IDs while the live inputs are being bound to a request."""

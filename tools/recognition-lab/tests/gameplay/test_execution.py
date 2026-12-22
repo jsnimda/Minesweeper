@@ -49,6 +49,12 @@ def test_order_deduplication_and_fractional_mapping():
     assert [(c['x'], c['y'], c['button']) for c in desktop.clicks] == [
         (35, 25, 'right'), (35, 25, 'left'), (45, 25, 'left'), (25, 25, 'right'), (15, 25, 'right')]
     assert report.completed == value.actions and not report.error and report.may_have_changed
+    assert tuple(entry.action for entry in report.actions) == value.actions
+    assert [entry.index for entry in report.actions] == list(range(5))
+    first = report.actions[0]
+    assert first.source_position == (50, 10)
+    assert first.planned_desktop == first.dispatched_desktop == (35, 25)
+    assert first.began and first.status == 'completed' and first.may_have_changed
     assert desktop.PAUSE == .1 and desktop.FAILSAFE
 
 
@@ -67,6 +73,12 @@ def test_failure_and_cancellation_stop_batch_and_restore_pause():
     report = value.execute()
     assert report.failed == Action('reveal', (0, 0)) and 'mouse failed' in report.error
     assert report.may_have_changed and not report.completed and len(desktop.clicks) == 1
+    failed, remaining = report.actions
+    assert failed.began and failed.status == 'failed' and failed.may_have_changed
+    assert failed.error == report.error and failed.dispatched_desktop == (15, 25)
+    assert not remaining.began and remaining.status == 'not_attempted'
+    assert not remaining.may_have_changed and remaining.dispatched_desktop is None
+    assert report.skipped == ()
     assert desktop.PAUSE == .1
 
 
@@ -245,3 +257,8 @@ def test_cancel_during_pre_click_wait_does_not_press(monkeypatch):
     report = value.execute()
     assert events == ['move', ('wait', .01)]
     assert report.cancelled and not report.completed and not report.may_have_changed
+
+    cancelled, remaining = report.actions
+    assert cancelled.began and cancelled.status == 'cancelled'
+    assert cancelled.dispatched_desktop == (15, 25) and not cancelled.may_have_changed
+    assert not remaining.began and remaining.status == 'not_attempted'

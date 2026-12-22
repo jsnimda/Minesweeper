@@ -8,6 +8,7 @@ The hierarchy holds only metadata and references the authoritative result.
 """
 from collections.abc import Callable
 from dataclasses import dataclass
+from uuid import uuid4
 
 from .results import CellRecognition, GeometryResult, NumericFailure, NumericRecognition, RecognitionResult
 
@@ -31,7 +32,7 @@ class ResultSnapshot:
     def __init__(self, result: RecognitionResult, selection=None):
         self.result = result
         self._selection = selection
-        self._token = object()
+        self._token = uuid4()
         self._nodes = {}
         self._data = {}
         self._detection_indices = {}

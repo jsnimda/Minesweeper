@@ -18,6 +18,7 @@ class HistoryRecorder:
         self._frame_ref = None
         self._image_artifact_id = None
         self._resume_source = None
+        self._solver_artifacts = {}
         self.acquisition_execution_id = None
 
     @property
@@ -39,6 +40,7 @@ class HistoryRecorder:
         self._current_id = None
         self._frame_ref = None
         self._image_artifact_id = None
+        self._solver_artifacts.clear()
         self.acquisition_execution_id = None
 
     def clear(self) -> None:
@@ -79,6 +81,21 @@ class HistoryRecorder:
         self._frame_ref = ref(frame)
         self._image_artifact_id = self.repository.store.initial_artifacts(context.id)[0].id
         return context
+
+    def associate_solver(self, result, board, artifact):
+        self._solver_artifacts[result.request.identity.index] = (ref(result), board.id if board else None, artifact.id)
+
+    def solver_artifacts(self, result, context_id):
+        association = self._solver_artifacts.get(result.request.identity.index)
+        if association is None or association[0]() is not result:
+            return ()
+        artifacts = tuple(self.repository.store.get(identity) for identity in association[1:] if identity is not None)
+        return tuple(item.id for item in artifacts if item.input_context_id == context_id)
+
+    def associate_observation(self, frame, artifact):
+        if self.current_context is not None and artifact.input_context_id == self.current_context.id:
+            self._frame_ref = ref(frame)
+            self._image_artifact_id = artifact.id
 
     def image_for_frame(self, frame):
         """Find or snapshot the actual frame within the current input context.

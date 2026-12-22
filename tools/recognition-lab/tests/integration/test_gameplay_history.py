@@ -47,12 +47,15 @@ def test_single_step_records_plan_report_and_results(app, game):
     assert repo.payload(artifacts['gameplay_plan'].id)['actions'] == ({'kind': 'reveal', 'cell': (0, 1)},)
     report = repo.payload(artifacts['gameplay_execution_report'].id)
     assert report['completed'] == ({'kind': 'reveal', 'cell': (0, 1)},) and report['finished']
+    assert report['actions'][0]['dispatched_desktop'] == (8, 4)
+    plan = repo.payload(artifacts['gameplay_plan'].id)
+    assert all(value is None for value in plan['decision_inputs'].values())
     assert {'gameplay_recapture', 'recognition_cells', 'solver_result'} <= artifacts.keys()
     stages = stages_for(repo, execution, Lifecycle.COMPLETED)
     assert [op.name for op in stages] == ['Mouse execution', 'Recapture', 'Cell recognition', 'Solver analysis']
     assert all(op.status == Lifecycle.COMPLETED for op in stages)
     for op, kind in zip(stages, ('gameplay_execution_report', 'gameplay_recapture', 'recognition_cells', 'solver_result')):
-        assert repo.store.output_artifacts(op.id) == (artifacts[kind],)
+        assert artifacts[kind] in repo.store.output_artifacts(op.id)
         assert artifacts[kind].producer_id == op.id
         occurrence = op.occurrence.occurrence
         assert op.started_ns <= occurrence.start_ns <= occurrence.end_ns <= op.finished_ns
@@ -185,7 +188,15 @@ def test_refresh_stage_failure_preserves_prior_evidence(app, game, monkeypatch, 
     drain(app, w)
     repo, execution, artifacts = record_for(game, context)
     assert execution.status == Lifecycle.FAILED and detail in execution.outcome.detail
+    if 'gameplay_recapture' in outputs:
+        outputs.add('gameplay_capture_metadata')
+    if 'recognition_cells' in outputs:
+        outputs.add('gameplay_recognition_binding')
     assert set(artifacts) == outputs
+    if failure == 'mapping':
+        accepted = w.history_recorder.image_for_frame(w.session.frame)
+        assert accepted.id == repo.store.initial_artifacts(context.id)[0].id
+        assert accepted.id != artifacts['gameplay_recapture'].id
     stages = stages_for(repo, execution, Lifecycle.FAILED)
     assert tuple(op.name for op in stages) == expected_names
     assert all(op.status == Lifecycle.COMPLETED for op in stages[:-1])
@@ -308,3 +319,112 @@ def test_gameplay_history_tree_preserves_order_inspection_and_summary(app, game)
         assert [iteration.child(i) for i in range(iteration.childCount())] == [panel.items[op.id] for op in ordered]
         panel.order_button.click()
     panel.return_to_live()
+
+
+def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, game, monkeypatch):
+    from recognition_lab.history.resolution import resolve_state
+    from tests.integration.test_gameplay_workflow import board
+    from tests.support.cells import grids_result, recognition
+
+    context = context_for(game)
+    w = game.window
+    repo = w.history_recorder.repository
+    store = repo.store
+    controller = w.gameplay_controller
+
+    def drain_operation():
+        for _ in range(30):
+            if not w.operations.active:
+                return
+            QTest.qWait(80)
+        pytest.fail('standalone operation did not finish')
+
+    monkeypatch.setattr(w.lifecycle_controller, 'update_loaded', lambda: None)
+    first, second = board(game.states), board(game.states)
+    source = grids_result(first, second)
+    for grid in source.grids:
+        candidate = grid.compact_result.candidate_geometry
+        candidate.x_indices, candidate.y_indices = (0, 3), (0, 2)
+    monkeypatch.setattr(w.pipeline, 'detect', lambda *args: source)
+    monkeypatch.setattr(w.pipeline, 'geometry', lambda *args: source)
+    monkeypatch.setattr(w.pipeline, 'recognize_cells', lambda image, result, grid: recognition(
+        image, result, grid, (first, second)[grid.detection_index]))
+    w.recognition_controller.run('all')
+    drain_operation()
+    selection = w.session.selection
+    owners = tuple(selection.snapshot.id_for_grid(grid) for grid in source.grids)
+    selection.select(owners[1])
+    w.solver_controller.run()
+    selection.select(owners[0])
+    drain_operation()
+    assert w.solver_controller.current_result is None
+    selection.select(owners[1])
+    cells, solver = store.children(context.id)
+    outputs = store.execution_output_artifacts(cells.id)
+    original_cell = next(a for a in outputs if a.artifact_type == 'recognition_cells'
+                         and repo.payload(a.id).detection_index == 1)
+    detection = next(a for a in outputs if a.artifact_type == 'recognition_detection')
+    geometry = next(a for a in outputs if a.artifact_type == 'recognition_geometry')
+    original_result = next(a for a in store.output_artifacts(solver.id) if a.artifact_type == 'solver_result')
+    original_board = next(a for a in store.input_artifacts(solver.id) if a.artifact_type == 'solver_input')
+    original_image = store.initial_artifacts(context.id)[0]
+    # Keep the fake game stationary so both accepted solver analyses can plan a step.
+    monkeypatch.setattr(game.mouse, 'click', lambda **kwargs: game.mouse.clicks.append(kwargs))
+    original_capture = controller._capture
+
+    def capture():
+        execution = store.children(context.id)[-1]
+        assert sum(a.artifact_type == 'gameplay_execution_report'
+                   for a in store.execution_output_artifacts(execution.id)) == 1
+        return original_capture()
+
+    monkeypatch.setattr(controller, '_capture', capture)
+    for _ in range(2):
+        decision = w.solver_controller.current_result
+        controller.start()
+        # A later replacement for the same grid cannot become the bound decision.
+        assert controller.active
+        w.solver_controller._results[decision.request.identity] = replace(
+            decision, analysis=replace(decision.analysis, safe=((0, 2),)))
+        drain(app, w)
+        execution = store.children(context.id)[-1]
+        assert execution.status == Lifecycle.COMPLETED
+        artifacts = {a.artifact_type: a for a in store.execution_output_artifacts(execution.id)}
+        plan = repo.payload(artifacts['gameplay_plan'].id)
+        assert plan['decision_inputs'] == {
+            'observation': original_image.id, 'detection': detection.id, 'geometry': geometry.id,
+            'recognition': original_cell.id, 'solver_input': original_board.id, 'solver_result': original_result.id,
+        }
+        assert plan['grid']['snapshot'] == str(decision.request.identity.snapshot)
+        batch, recapture, cell_operation, analysis = stages_for(repo, execution, Lifecycle.COMPLETED)
+        assert store.input_artifacts(batch.id) == (artifacts['gameplay_plan'],)
+        assert store.predecessors(recapture.id) == (batch,)
+        image = artifacts['gameplay_recapture']
+        assert store.input_artifacts(cell_operation.id) == (image, detection, geometry)
+        binding = repo.payload(artifacts['gameplay_recognition_binding'].id)
+        assert binding['reused_grid']['snapshot'] == plan['grid']['snapshot']
+        assert binding['geometry_carried'] and binding['grid']['detection_index'] == 0
+        assert w.history_recorder.image_for_frame(w.session.frame) == image
+        assert image.id != original_image.id
+        np.testing.assert_array_equal(repo.payload(image.id), repo.payload(original_image.id))
+        cell, board = store.input_artifacts(analysis.id)
+        assert cell == artifacts['recognition_cells']
+        accepted = w.solver_controller.current_result
+        assert repo.payload(board.id)['cells'] == accepted.logical_board.cells
+        assert repo.payload(board.id)['total_mines'] == accepted.logical_board.total_mines
+        result = artifacts['solver_result']
+        resolved = next(item for item in resolve_state(repo, analysis.id).artifacts if item.reference == result)
+        assert resolved.observation_ids == (image.id,)
+        original_image, original_cell, original_board, original_result = image, cell, board, result
+    assert len(game.mouse.clicks) == 2
+
+    w.session.frame.image[0, 0, 0] ^= 255
+    controller.start()
+    controller.cancel()
+    conflicting = store.children(context.id)[-1]
+    plan_ref, *_ = store.output_artifacts(conflicting.id)
+    decision_inputs = repo.payload(plan_ref.id)['decision_inputs']
+    assert decision_inputs['observation'] is None
+    assert decision_inputs['recognition'] == original_cell.id
+    assert decision_inputs['solver_result'] == original_result.id
+    assert len(game.mouse.clicks) == 2

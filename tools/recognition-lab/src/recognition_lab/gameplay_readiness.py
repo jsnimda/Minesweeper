@@ -6,6 +6,10 @@ from .inspection.cell_inspection import recognition_is_carried
 
 
 def gameplay_readiness(session, solver, pipeline, *, busy=False, auto_flag=True):
+    return bound_gameplay_readiness(session, solver.current_result, pipeline, busy=busy, auto_flag=auto_flag)
+
+
+def bound_gameplay_readiness(session, result, pipeline, *, busy=False, auto_flag=True):
     errors = []
     if busy:
         errors.append('the current operation or capture to finish')
@@ -18,7 +22,6 @@ def gameplay_readiness(session, solver, pipeline, *, busy=False, auto_flag=True)
         errors.append('selected accepted geometry')
     if pipeline.cell is None:
         errors.append('a loaded cell model')
-    result = solver.current_result
     plan = None
     if result is None:
         errors.append('current solver analysis')

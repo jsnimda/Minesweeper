@@ -114,7 +114,9 @@ class HistoryViewer:
         # A board-level summary may be shown when its image provenance is unknown.
         result = next((item for item in reversed(refs)
                        if not item.observation_ids or item.observation_ids == (observation_id,)), None)
-        if standalone:
+        gameplay_summary = (self.state.execution is self.record
+                            and self.record.name in ('gameplay', 'recapture and analyze'))
+        if standalone or gameplay_summary:
             result = refs[0] if len(refs) == 1 else None
         key = (result, self.state, observation) if standalone else (result, observation_id)
         if key == self._solver_key:

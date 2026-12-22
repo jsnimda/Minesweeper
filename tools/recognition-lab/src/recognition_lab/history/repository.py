@@ -113,14 +113,14 @@ class HistoryRepository:
         self._payloads[reference.id] = ('object', snapshot)
         return reference
 
-    def record_image_observation(self, context_id: str, image):
-        """Store a producer-free observation in an existing context.
+    def record_image_observation(self, context_id: str, image, *, artifact_type='image', producer_id=None):
+        """Store an observation in an existing context.
 
         Encoding precedes reference creation so encoding failure leaves no
         artifact. This does not invent a capture operation.
         """
         encoded = self.images.encode(image)
-        reference = self.store.create_artifact(context_id, 'image')
+        reference = self.store.create_artifact(context_id, artifact_type, producer_id=producer_id)
         self._payloads[reference.id] = ('image', encoded)
         return reference
 

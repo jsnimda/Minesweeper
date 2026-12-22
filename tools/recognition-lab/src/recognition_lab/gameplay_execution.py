@@ -1,6 +1,6 @@
 """Ordered batch execution with validated desktop coordinates."""
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import isfinite
 from time import sleep
 
@@ -24,6 +24,23 @@ class Action:
 
 
 @dataclass(frozen=True)
+class ActionExecution:
+    """The dispatched position is the argument to moveTo; buttons use the pointer.
+
+    A button call can affect the game even when the backend raises.
+    """
+    index: int
+    action: Action
+    source_position: tuple[float, float]
+    planned_desktop: tuple[float, float]
+    dispatched_desktop: tuple[float, float] | None = None
+    began: bool = False
+    status: str = 'not_attempted'
+    error: str | None = None
+    may_have_changed: bool = False
+
+
+@dataclass(frozen=True)
 class ExecutionReport:
     completed: tuple[Action, ...]
     skipped: tuple[Action, ...]
@@ -32,6 +49,7 @@ class ExecutionReport:
     cancelled: bool
     finished: bool
     may_have_changed: bool
+    actions: tuple[ActionExecution, ...] = ()
 
 
 def _coordinates(board, mapping, primary, cell):
@@ -61,7 +79,7 @@ def _coordinates(board, mapping, primary, cell):
     x, y = mapping.to_desktop((left + right) / 2, (top + bottom) / 2)
     if not (0 <= x < primary.width and 0 <= y < primary.height):
         raise ValueError(f'Target outside primary monitor at {cell}')
-    return x, y
+    return ((left + right) / 2, (top + bottom) / 2), (x, y)
 
 
 def _release_after_failsafe(mouse, button):
@@ -86,7 +104,11 @@ class GameplayExecutor:
             ('unflag', sorted(unflag & reveal)), ('reveal', sorted(reveal)),
             ('flag', sorted(flag)), ('unflag', sorted(unflag - reveal)),
         ) for cell in cells)
-        self.coordinates = {action: _coordinates(board, mapping, primary, action.cell) for action in self.actions}
+        self.mapping = mapping
+        self.planned = tuple(ActionExecution(index, action, *_coordinates(board, mapping, primary, action.cell))
+                             for index, action in enumerate(self.actions))
+        self.coordinates = {entry.action: entry.planned_desktop for entry in self.planned}
+        self._action_reports = list(self.planned)
         if not self.actions:
             raise ValueError('No gameplay actions')
         if type(hold_ms) is not int or not 0 <= hold_ms <= 1000:
@@ -108,7 +130,7 @@ class GameplayExecutor:
     def report(self):
         return ExecutionReport(tuple(self._completed), (), self._failed, self._error,
                                self._cancelled, self._finished or self._cancelled or self._error is not None,
-                               self._may_have_changed)
+                               self._may_have_changed, tuple(self._action_reports))
 
     def cancel(self):
         if not self.report.finished:
@@ -127,9 +149,11 @@ class GameplayExecutor:
         try:
             if pause is not None:
                 mouse.PAUSE = 0
-            for action in self.actions:
+            for index, action in enumerate(self.actions):
                 if self._cancelled:
                     break
+                entry = replace(self.planned[index], began=True)
+                self._action_reports[index] = entry
                 try:
                     x, y = self.coordinates[action]
                     kwargs = dict(button='left' if action.kind == 'reveal' else 'right')
@@ -139,12 +163,16 @@ class GameplayExecutor:
                         move_kwargs = {'duration': 0}
                         if getattr(mouse, '__name__', None) == 'pyautogui':
                             move_kwargs['_pause'] = False
+                        entry = replace(entry, dispatched_desktop=(x, y))
+                        self._action_reports[index] = entry
                         mouse.moveTo(x, y, **move_kwargs)
                         if self.pre_click_ms:
                             sleep(self.pre_click_ms / 1000)
                         if self._cancelled:
+                            self._action_reports[index] = replace(entry, status='cancelled')
                             break
                         self._may_have_changed = True
+                        entry = replace(entry, may_have_changed=True)
                         if self.hold_ms:
                             pressed = False
                             try:
@@ -164,9 +192,11 @@ class GameplayExecutor:
                         else:
                             mouse.click(**kwargs)
                     self._completed.append(action)
+                    self._action_reports[index] = replace(entry, status='completed')
                 except Exception as exc:
                     self._failed = action
                     self._error = f'{type(exc).__name__}: {exc}'
+                    self._action_reports[index] = replace(entry, status='failed', error=self._error)
                     break
             self._finished = True
             return self.report

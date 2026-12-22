@@ -1,9 +1,9 @@
 """Best-effort snapshots for one gameplay or recapture workflow."""
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 from ..execution import ConfigurationSnapshot, Lifecycle, Outcome, OccurrenceTiming
 from .result_snapshots import cell_result_snapshot
-from .solver import _snapshot
+from .solver import _snapshot, record_solver_input, solver_result_payload
 
 
 _STAGES = {
@@ -21,9 +21,12 @@ class GameplayExecutionRecorder:
         self._job = self._iteration = self._operation = None
         self._batch = None
 
-    def started(self, controller):
+    def started(self, controller, decision, plan):
         self._job = self._iteration = self._operation = None
         self._batch = None
+        self._plan = self._image = self._cell = None
+        self._batch_report_evaluated = False
+        self._reused = self._reused_grid = None
         context = self.recorder.context_for_workflow(controller.frame)
         if context is None:
             return
@@ -49,11 +52,58 @@ class GameplayExecutionRecorder:
         iteration = repo.store.create_iteration(execution.id, 'Gameplay step' if executor is not None else 'Refresh cycle')
         self._iteration = iteration.id
         repo.store.transition(iteration.id, Lifecycle.RUNNING)
-        image = self.recorder.image_for_frame(frame)
+        image = self._attempt(self.recorder.image_for_frame, frame)
         if image is not None:
             repo.store.add_input(execution.id, image.id)
         if executor is not None:
-            self._result('gameplay_plan', {'actions': tuple(asdict(action) for action in executor.actions)})
+            request = decision.request
+            recognition = request.recognition
+            roles = {kind: None for kind in ('observation', 'detection', 'geometry', 'recognition',
+                                             'solver_input', 'solver_result')}
+            sources = self._attempt(w.recognition_history.solver_sources, recognition, context.id) or ()
+            solver_sources = self._attempt(self.recorder.solver_artifacts, decision, context.id) or ()
+            candidates = {role: set() for role in roles}
+            for identity in (*sources, *solver_sources):
+                artifact = repo.store.get(identity)
+                role = {'image': 'observation', 'gameplay_recapture': 'observation',
+                        'recognition_detection': 'detection', 'recognition_geometry': 'geometry',
+                        'recognition_cells': 'recognition'}.get(artifact.artifact_type, artifact.artifact_type)
+                if role != 'observation' or image is None or image.id == identity:
+                    candidates[role].add(identity)
+            for role, identities in candidates.items():
+                if len(identities) == 1:
+                    roles[role], = identities
+                    if image is None or image.id != roles[role]:
+                        self._attempt(self._consume, execution.id, repo.store.get(roles[role]))
+            self._plan = self._result('gameplay_plan', {
+                'actions': tuple(asdict(action) for action in executor.actions),
+                'targets': tuple({
+                    'source_position': item.source_position,
+                    'desktop_position': item.planned_desktop,
+                    'basis': ('gameplay_unflag_policy' if item.action.kind == 'unflag'
+                              else 'solver_mine_with_auto_flag' if item.action.kind == 'flag'
+                              else 'gameplay_guess_policy' if plan.guess_probability is not None
+                              else 'solver_safe'),
+                } for item in executor.planned),
+                'guess_probability': _snapshot(plan.guess_probability),
+                'decision_inputs': roles,
+                'grid': self._grid_identity(request.identity, request.generation, recognition.grid.detection_index),
+                'desktop_mapping': asdict(executor.mapping),
+            })
+
+    @staticmethod
+    def _grid_identity(identity, generation, detection_index):
+        return {'snapshot': str(identity.snapshot), 'kind': identity.kind, 'index': identity.index, 'subindex': identity.subindex,
+                'generation': generation, 'detection_index': detection_index}
+
+    def _consume(self, consumer, artifact):
+        if artifact is None:
+            return
+        store = self.recorder.repository.store
+        store.add_input(consumer, artifact.id)
+        producer = artifact.producer_id
+        if producer is not None and all(item.id != producer for item in store.predecessors(consumer)):
+            store.add_dependency(producer, consumer)
 
     def stage_started(self, stage):
         if self._iteration is None:
@@ -65,31 +115,90 @@ class GameplayExecutionRecorder:
         if stage == 'batch':
             self._batch = operation.id
         store.transition(operation.id, Lifecycle.RUNNING)
+        if stage == 'batch':
+            self._consume(operation.id, self._plan)
+        elif stage == 'recapture' and self._batch is not None:
+            store.add_dependency(self._batch, operation.id)
+        elif stage == 'recognition':
+            self._attempt(self._consume, operation.id, self._image)
+            for identity in (self._reused.detection, self._reused.geometry) if self._reused else ():
+                if identity is not None:
+                    self._attempt(self._consume, operation.id, store.get(identity))
+        elif stage == 'analysis':
+            self._consume(operation.id, self._cell)
 
     def _result(self, kind, payload, *, stage=False):
         if self._job is not None:
             context_id, execution_id = self._job
             producer = self._operation if stage else execution_id
             if producer is not None:
-                self.recorder.repository.record_result_payload(context_id, kind, payload, producer_id=producer)
+                return self.recorder.repository.record_result_payload(context_id, kind, payload, producer_id=producer)
+        return None
+
+    def batch_result(self, report):
+        if not self._batch_report_evaluated:
+            self._batch_report_evaluated = True
+            self._result('gameplay_execution_report', asdict(report), stage=self._batch is not None)
+
+    def bind_reused(self, recognition_history, identity, generation, grid):
+        self._reused_grid = self._grid_identity(identity, generation, grid.detection_index)
+        self._reused = recognition_history.capture_reused('detection', 'geometry')
 
     def recaptured(self, frame):
         if self._operation is not None:
             context_id, _ = self._job
             repo = self.recorder.repository
-            image = repo.store.create_artifact(context_id, 'gameplay_recapture', producer_id=self._operation)
-            repo.register_image(image.id, frame.image)
+            self._image = repo.record_image_observation(context_id, frame.image,
+                artifact_type='gameplay_recapture', producer_id=self._operation)
+            capture = frame.capture
+            self._result('gameplay_capture_metadata', {
+                'observation': self._image.id, 'dimensions': frame.size,
+                'desktop_mapping': asdict(frame.mapping) if frame.mapping is not None else None,
+                'frame_metadata': asdict(frame.metadata) if frame.metadata is not None else None,
+                'backend': capture.backend, 'region': capture.region,
+                'high_resolution': capture.high_resolution,
+            }, stage=True)
 
-    def recognition(self, value):
-        self._result('recognition_cells', cell_result_snapshot(value), stage=True)
+    def accept_recapture(self, frame, recognition_history, result):
+        if self._image is not None:
+            self.recorder.associate_observation(frame, self._image)
+        if self._job is not None and self._reused is not None:
+            context_id, _ = self._job
+            recognition_history.associate_carried_geometry(result, self._reused, context_id)
+
+    def recognition(self, value, identity, generation, recognition_history):
+        if self._job is None:
+            return
+        workload = getattr(value.board, 'incremental_workload', None)
+        snapshot = cell_result_snapshot(value, incremental=bool(workload is not None and workload.targeted))
+        self._cell = self._result('recognition_cells', snapshot, stage=True)
+        if self._cell is not None:
+            recognition_history.associate_cell(value, self._cell, self._job[0])
+            self._result('gameplay_recognition_binding', {
+                'grid': self._grid_identity(identity, generation, value.grid.detection_index),
+                'reused_grid': self._reused_grid,
+                'geometry_carried': value.source_result.carried_geometry,
+                'recognition': self._cell.id,
+            }, stage=True)
 
     def analysis(self, value):
-        self._result('solver_result', {'analysis': _snapshot(asdict(value.analysis)), 'duration_ms': value.duration_ms},
-                     stage=True)
+        if self._operation is None:
+            return
+        repo = self.recorder.repository
+        board = value.logical_board
+        board_ref = None
+        if board is not None:
+            board_ref = self._attempt(record_solver_input, repo, self._job[0], self._operation, board,
+                                      value.request.recognition.grid.detection_index)
+        artifact = self._result('solver_result', solver_result_payload(value), stage=True)
+        if artifact is not None:
+            self.recorder.associate_solver(value, board_ref, artifact)
+        if value.execution_trace is not None:
+            self._result('solver_trace', value.execution_trace, stage=True)
 
     def _attempt(self, fn, *args, **kwargs):
         try:
-            fn(*args, **kwargs)
+            return fn(*args, **kwargs)
         except Exception as exc:
             self.log_event('error', 'history', f'Gameplay recording failed: {type(exc).__name__}: {exc}', None)
 
@@ -120,7 +229,9 @@ class GameplayExecutionRecorder:
         if self._job is None:
             return
         context_id, execution_id = self._job
-        if report is not None:
+        if report is not None and not self._batch_report_evaluated:
+            if self._batch is not None:
+                report = replace(report, actions=())
             self._attempt(self.recorder.repository.record_result_payload, context_id,
                           'gameplay_execution_report', asdict(report), producer_id=self._batch or execution_id)
         self._attempt(self.stage_finished, measurement, error, cancelled)

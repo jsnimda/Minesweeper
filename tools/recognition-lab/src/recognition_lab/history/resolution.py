@@ -83,6 +83,12 @@ def resolve_state(repository, identity: str) -> HistoricalState | None:
         seen = {work.id}
         while pending:
             predecessor = pending.pop()
+            # The batch precedes recapture in the workflow. Its pre-action
+            # observation is unrelated to what the capture backend returned.
+            if (isinstance(work, Operation) and work.name == 'Recapture'
+                    and isinstance(predecessor, Operation) and predecessor.name == 'Mouse execution'
+                    and work.iteration_id == predecessor.iteration_id):
+                continue
             if predecessor.id in seen:
                 continue
             seen.add(predecessor.id)
@@ -152,6 +158,14 @@ def resolve_state(repository, identity: str) -> HistoricalState | None:
             seen.add(item.id)
             if item.artifact_type in IMAGE_TYPES:
                 image_ids.append(item.id)
+            if item.artifact_type == 'recognition_cells' and item.producer_id is not None:
+                producer = store.get(item.producer_id)
+                direct = tuple(source for source in inputs(producer) if source.artifact_type in IMAGE_TYPES)
+                if (isinstance(producer, Operation) and producer.category == 'recognition'
+                        and len(direct) == 1 and direct[0].artifact_type == 'gameplay_recapture'):
+                    # Geometry and detections may originate on another frame.
+                    pending.extend(direct)
+                    continue
             pending.extend(reversed(dependencies[item.id]))
         return tuple(image_ids)
 

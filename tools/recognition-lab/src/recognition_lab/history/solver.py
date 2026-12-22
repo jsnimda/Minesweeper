@@ -15,6 +15,20 @@ def _snapshot(value):
     return value
 
 
+def record_solver_input(repo, context_id, work_id, board, detection_index):
+    artifact = repo.store.create_artifact(context_id, 'solver_input')
+    payload = {'cells': board.cells, 'total_mines': board.total_mines}
+    if detection_index is not None:
+        payload['detection_index'] = detection_index
+    repo.register_payload(artifact.id, payload)
+    repo.store.add_input(work_id, artifact.id)
+    return artifact
+
+
+def solver_result_payload(result):
+    return {'analysis': _snapshot(asdict(result.analysis)), 'duration_ms': result.duration_ms}
+
+
 class SolverExecutionRecorder:
     def __init__(self, recorder, log_event, *, capture_sources=None):
         self.recorder = recorder
@@ -76,18 +90,15 @@ class SolverExecutionRecorder:
         execution_id, context_id, holder, detection_index = job
         repo = self.recorder.repository
         try:
-            if holder:
-                board = holder[0]
-                artifact = repo.store.create_artifact(context_id, 'solver_input')
-                payload = {'cells': board.cells, 'total_mines': board.total_mines}
-                if detection_index is not None:
-                    payload['detection_index'] = detection_index
-                repo.register_payload(artifact.id, payload)
-                repo.store.add_input(execution_id, artifact.id)
+            board = record_solver_input(repo, context_id, execution_id, holder[0], detection_index) if holder else None
+        except Exception as exc:
+            self._error(exc)
+            board = None
+        try:
             if result is not None:
-                repo.record_result_payload(context_id, 'solver_result',
-                    {'analysis': _snapshot(asdict(result.analysis)), 'duration_ms': result.duration_ms},
-                    producer_id=execution_id)
+                artifact = repo.record_result_payload(context_id, 'solver_result',
+                    solver_result_payload(result), producer_id=execution_id)
+                self.recorder.associate_solver(result, board, artifact)
         except Exception as exc:
             self._error(exc)
         if result is not None and result.execution_trace is not None:
