@@ -2,10 +2,15 @@
 
 from dataclasses import dataclass
 
+from numbers import Integral
+
 import numpy as np
+from PIL import Image
 
 from grid_geometry.preprocessing import ImageTransform
-from grid_geometry.recognition.observation_planning import PreparedTile
+from grid_geometry.recognition.observation_planning import (
+    PreparedTile, TileCoordinates, render_tile_canvas, resize_requested_crop,
+)
 
 from ..inspection.dense_inspection import CHANNEL_NAMES
 from .result_snapshots import DenseInspectionSnapshot
@@ -32,15 +37,27 @@ def dense_snapshot(repository, artifact):
     return None
 
 
+@dataclass(frozen=True)
+class RecordedSampling(TileCoordinates):
+    box: tuple[int, int, int, int]
+    known_mask: np.ndarray
+    crop_transform: ImageTransform
+    requested_box: tuple[int, int, int, int]
+
+
 @dataclass(eq=False, frozen=True)
 class RecordedDenseEvidence:
     snapshot: DenseInspectionSnapshot
     fields: np.ndarray
     known_mask: np.ndarray
-    tile: PreparedTile | None
+    tile: PreparedTile | RecordedSampling | None
+
+    @property
+    def model_input(self):
+        return self.tile.image if isinstance(self.tile, PreparedTile) else None
 
     @classmethod
-    def decode(cls, snapshot):
+    def decode(cls, snapshot, source=None):
         try:
             if snapshot.channel_names != CHANNEL_NAMES or len(snapshot.shape) != 3:
                 return None
@@ -51,11 +68,19 @@ class RecordedDenseEvidence:
             return None
         fields.setflags(write=False)
         mask.setflags(write=False)
-        return cls(snapshot, fields, mask, cls._sampling_tile(snapshot, mask))
+        sampling = cls._sampling_tile(snapshot, mask)
+        tile = cls._reconstruct(source, sampling) if sampling is not None else None
+        return cls(snapshot, fields, mask, tile if tile is not None else sampling)
 
     @staticmethod
     def _sampling_tile(snapshot, mask):
         try:
+            vectors = (snapshot.tile_box, snapshot.requested_box, snapshot.source_size,
+                       snapshot.resized_size, snapshot.canvas_size, snapshot.offset)
+            if any(not isinstance(vector, tuple) or any(
+                    not isinstance(value, Integral) or isinstance(value, bool) for value in vector)
+                   for vector in vectors):
+                return None
             x0, y0, x1, y1 = snapshot.tile_box
             left, top, right, bottom = snapshot.requested_box
             width, height = snapshot.source_size
@@ -73,5 +98,30 @@ class RecordedDenseEvidence:
                                        snapshot.canvas_size, snapshot.offset)
         except (TypeError, ValueError, IndexError, OverflowError):
             return None
-        # PreparedTile supplies Live's coordinate methods. RGB was never retained.
-        return PreparedTile(snapshot.tile_box, None, mask, transform, snapshot.requested_box)
+        return RecordedSampling(snapshot.tile_box, mask, transform, snapshot.requested_box)
+
+    @staticmethod
+    def _reconstruct(source, sampling):
+        if source is None or source.mode != 'RGB':
+            return None
+        transform = sampling.crop_transform
+        left, top, right, bottom = sampling.requested_box
+        width, height = transform.source_size
+        rw, rh = transform.resized_size
+        x0, y0, x1, y1 = sampling.box
+        th, tw = sampling.known_mask.shape
+        # Observation preparation maps into the resized crop. The fixed model
+        # canvas comes from the mask, and tile pixels start at its origin.
+        if (transform.source_size != (right - left, bottom - top)
+                or transform.canvas_size != transform.resized_size
+                or transform.offset != (0, 0) or rw > width or rh > height
+                or (x1, y1) != (min(x0 + tw, rw), min(y0 + th, rh))
+                or sampling.known_mask[y1-y0:, :].any()
+                or sampling.known_mask[:, x1-x0:].any()):
+            return None
+        try:
+            scaled = resize_requested_crop(source, sampling.requested_box, transform.resized_size)
+            image = render_tile_canvas(scaled, sampling.box, (tw, th))
+        except (ValueError, OSError, OverflowError, MemoryError, Image.DecompressionBombError):
+            return None
+        return PreparedTile(sampling.box, image, sampling.known_mask, transform, sampling.requested_box)

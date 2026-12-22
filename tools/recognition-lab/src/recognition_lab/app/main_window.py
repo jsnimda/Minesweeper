@@ -27,7 +27,7 @@ from ..inspection.history_timeline import HistoryTimeline
 from ..inspection.history_panel import HistoryPanel
 from ..inspection.history_viewer import HistoryViewer
 from ..inspection.cell_inspection import hit_recognition, selected_bounds
-from ..inspection.dense_inspection import (CHANNEL_MODES, CHANNEL_NAMES, OVERVIEW_MODE,
+from ..inspection.dense_inspection import (CHANNEL_MODES, CHANNEL_NAMES, OVERVIEW_MODE, PREDICTION_MODES,
                                           unavailable_reason)
 from ..inspection.inspector_controller import InspectorController, selected_numeric_result
 from ..inspection.performance_inspection import recognition_performance, viewer_producer
@@ -1150,7 +1150,9 @@ class MainWindow(QMainWindow):
         if not live:
             mode = self.active_content_mode()
             contextual = self._geometry_in_context(mode)
-            self.evidence_opacity.setEnabled(contextual)
+            dense = self.history_viewer.dense
+            self.evidence_opacity.setEnabled(
+                contextual or (mode in PREDICTION_MODES and dense is not None and dense.model_input is not None))
             self.dim_background.setEnabled(contextual)
             self.geometry_presentation_actions['In context'].setEnabled(
                 self.history_viewer.can_present_in_context and mode in CONTEXTUAL_MODES)

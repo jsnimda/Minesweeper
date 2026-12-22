@@ -171,21 +171,33 @@ class ViewerContent:
                 self._set_image('source', key, source, screenshot_key=observation)
             return
         prediction = mode in PREDICTION_MODES
-        kind = ('prediction_overview' if mode == OVERVIEW_MODE else 'prediction') if prediction else 'mask'
+        if prediction:
+            kind = 'prediction_overview' if mode == OVERVIEW_MODE else 'prediction'
+        else:
+            kind = 'mask' if mode == 'Known mask' else 'observation'
+        background = dense.model_input
         if in_context:
             self._set_context(mode, source, observation, dense.tile, dense if prediction else None,
                               opacity, dim_background)
         else:
-            key = (kind, mode, dense)
+            key = (kind, mode, dense, opacity if prediction and background is not None else None)
             if key != self._view_key:
-                image = self._prediction_image(mode, dense) if prediction else mask_image(dense)
-                self._set_image(kind, key, image)
+                if prediction:
+                    image = self._prediction_image(mode, dense, background=background, opacity=opacity)
+                else:
+                    image = mask_image(dense) if kind == 'mask' else background
+                if self._view_key is not None and key[:-1] == self._view_key[:-1]:
+                    self._view_key = key
+                    self.canvas.update_image_pixels(image)
+                else:
+                    self._set_image(kind, key, image)
         snapshot = dense.snapshot
         coordinates = ('In context · Screenshot pixels' if in_context else
                        'Montage pixels' if mode == OVERVIEW_MODE else 'Model-input pixels')
         origin = snapshot.origin.value.replace('_', ' ').capitalize()
-        detail = (' · White = known, black = unknown' if not prediction else
-                  ' · Full strength (prepared RGB unavailable)' if not in_context else '')
+        detail = (' · White = known, black = unknown' if kind == 'mask' else
+                  ' · Full strength (prepared RGB unavailable)'
+                  if prediction and not in_context and background is None else '')
         if dense.tile is None:
             detail += ' · Sampling transform unavailable'
         self.content_label.setText(

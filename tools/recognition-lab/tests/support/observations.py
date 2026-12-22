@@ -10,8 +10,9 @@ from grid_geometry.recognition.observation_planning import prepare_observations,
 from recognition_lab.recognition.results import Crop, Detection, GeometryResult, RecognitionResult
 
 
-def example():
-    image = Image.new('RGB', (200, 200), (12, 34, 56))
+def example(image=None):
+    if image is None:
+        image = Image.new('RGB', (200, 200), (12, 34, 56))
     initial = prepare_observations(image, (-10, 20, 70, 100), scale=.5, tile_size=(40, 40))
     retry = prepare_observations(image, (60, 80, 140, 160), scale=.5, tile_size=(40, 40))
     empty = prepare_observations(image, (240, 240, 320, 320), scale=.5, tile_size=(40, 40))

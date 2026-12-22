@@ -1047,9 +1047,12 @@ def test_recorded_dense_uses_shared_viewer_and_exact_artifact(app, window, previ
     from recognition_lab.viewer.viewport import ViewportTransform
 
     _, store, _ = preview
-    result = window.session.result
+    from tests.support.observations import example
     path = tmp_path / 'dense-source.png'
-    Image.new('RGB', (200, 200), (21, 42, 63)).save(path)
+    source = Image.fromarray(np.arange(200 * 200 * 3, dtype=np.uint8).reshape(200, 200, 3))
+    source.save(path)
+    result, _, _ = example(source)
+    result.geometry_provenance = window.session.result.geometry_provenance
     calls = []
 
     def predict(_, request):
@@ -1146,18 +1149,34 @@ def test_recorded_dense_uses_shared_viewer_and_exact_artifact(app, window, previ
     for index, mode in enumerate(CHANNEL_MODES):
         select_mode(window, mode)
         np.testing.assert_array_equal(np.asarray(canvas.source_image)[..., :3],
-                                      np.asarray(channel_image(live_prediction.fields, index)))
-    assert not window.evidence_opacity.isEnabled()
+                                      np.asarray(channel_image(live_prediction.fields, index,
+                                                               background=live_prediction.request.tile.image,
+                                                               opacity=window.evidence_opacity.value)))
+    assert window.evidence_opacity.isEnabled()
     select_mode(window, OVERVIEW_MODE)
+    for opacity in (0, 37, 100):
+        window.evidence_opacity._edit_value(opacity)
+        np.testing.assert_array_equal(np.asarray(canvas.source_image)[..., :3],
+                                      np.asarray(prediction_overview(live_prediction.fields,
+                                                                     background=live_prediction.request.tile.image,
+                                                                     opacity=opacity)))
+    select_mode(window, 'Model input')
     np.testing.assert_array_equal(np.asarray(canvas.source_image)[..., :3],
-                                  np.asarray(prediction_overview(live_prediction.fields)))
+                                  np.asarray(live_prediction.request.tile.image))
+    contextual.trigger()
+    input_evidence = canvas.contextual_evidence
+    assert input_evidence.destination == pytest.approx(original_overlay.destination)
+    x0, y0, x1, y1 = live_prediction.request.tile.box
+    np.testing.assert_array_equal(np.asarray(input_evidence.image)[..., :3],
+                                  np.asarray(live_prediction.request.tile.image)[:y1-y0, :x1-x0])
+    isolated.trigger()
     select_mode(window, 'Known mask')
     np.testing.assert_array_equal(np.asarray(canvas.source_image)[..., 0],
                                   live_prediction.request.tile.known_mask * 255)
     contextual.trigger()
     assert canvas.contextual_evidence.destination == pytest.approx(original_overlay.destination)
     assert canvas.transform == transform
-    assert not window.geometry_evidence_actions['Model input'].isEnabled()
+    assert window.geometry_evidence_actions['Model input'].isEnabled()
     selected = viewer.presentation.selected
     window.explorer_tabs.setCurrentWidget(window.recognition_explorer)
     viewer.refresh()
@@ -1176,8 +1195,25 @@ def test_recorded_dense_uses_shared_viewer_and_exact_artifact(app, window, previ
     assert window.active_content_mode() == live_content and contextual.isChecked()
     assert canvas.contextual_evidence.tile is live_prediction.request.tile
 
+    window.pipeline.phase = None
+    live.replace(None)
     viewer.select(executions[-1].id)
-    window.history_recorder.repository._payloads.pop(artifact_ids[-1])
+    assert viewer.dense.model_input is not None
+    payloads = window.history_recorder.repository._payloads
+    assert image_ids[-1] in payloads
+    source_payload = payloads.pop(image_ids[-1])
+    viewer.refresh()
+    assert viewer.dense.model_input is None
+    assert not window.geometry_evidence_actions['Model input'].isEnabled()
+    assert window.geometry_evidence_actions['Known mask'].isEnabled()
+    select_mode(window, CHANNEL_MODES[0])
+    assert not window.evidence_opacity.isEnabled()
+    np.testing.assert_array_equal(np.asarray(canvas.source_image)[..., :3],
+                                  channel_image(live_prediction.fields, 0))
+    payloads[image_ids[-1]] = source_payload
+    viewer.refresh()
+    assert viewer.dense.model_input is not None
+    payloads.pop(artifact_ids[-1])
     viewer.refresh()
     assert viewer.dense is None and not window.geometry_evidence_actions['Model output'].isEnabled()
     assert window.active_content_mode() == 'Source image' and canvas.contextual_evidence is None

@@ -292,7 +292,7 @@ class HistoryViewer:
         if image_changed:
             self._image_key = image_key
             image = None
-            if image_key[1]:
+            if image_key[1] and repository.image_dimensions(image_key[0]) is not None:
                 try:
                     image = Image.fromarray(repository.payload(image_key[0]))
                 except (KeyError, ValueError):
@@ -335,17 +335,19 @@ class HistoryViewer:
     def update_content(self):
         w = self.window
         selected = self.presentation.selected if self.presentation is not None else None
-        key = selected if selected is not None and selected.kind == 'dense' else None
+        identity = selected if selected is not None and selected.kind == 'dense' else None
+        key = (self._image_key, identity) if identity is not None else None
         if key != self._dense_key:
             self._dense_key = key
-            self.dense = RecordedDenseEvidence.decode(self.presentation.resolve(key)) if key is not None else None
+            self.dense = (RecordedDenseEvidence.decode(self.presentation.resolve(identity), self._source)
+                          if identity is not None else None)
         available = self.dense is not None
         actions = w.geometry_evidence_actions
-        actions['Model input'].setEnabled(False)
+        actions['Model input'].setEnabled(available and self.dense.model_input is not None)
         actions['Model output'].setEnabled(available)
         actions['Known mask'].setEnabled(available)
-        (actions[self.evidence_mode] if available and self.evidence_mode != 'Model input'
-         else actions['Source image']).setChecked(True)
+        preferred = actions[self.evidence_mode]
+        (preferred if preferred.isEnabled() else actions['Source image']).setChecked(True)
         mode = w.active_content_mode()
         in_context = w._geometry_in_context(mode)
         w.update_secondary_viewer_toolbar()

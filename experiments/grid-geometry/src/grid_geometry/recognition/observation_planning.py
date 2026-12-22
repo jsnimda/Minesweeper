@@ -16,16 +16,10 @@ from .inference_policy import FULL_TILES, SPARSE_TILES, validate_inference_polic
 from .tile_layout import adaptive_tile_starts, five_point_starts
 
 
-@dataclass(frozen=True)
-class PreparedTile:
-    """A scaled-crop tile, top-left aligned on a fixed model canvas.
+class TileCoordinates:
+    """Coordinate mapping shared by prepared tiles and recorded sampling data."""
 
-    ``known_mask`` covers the entire canvas, including model padding. Only
-    true pixels are guaranteed to derive exclusively from screenshot pixels.
-    ``box`` is in scaled-crop coordinates, excluding model padding.
-    """
     box: tuple[int, int, int, int]
-    image: Image.Image
     known_mask: np.ndarray
     crop_transform: ImageTransform
     requested_box: tuple[int, int, int, int]
@@ -66,6 +60,21 @@ class PreparedTile:
 
 
 @dataclass(frozen=True)
+class PreparedTile(TileCoordinates):
+    """A scaled-crop tile, top-left aligned on a fixed model canvas.
+
+    ``known_mask`` covers the entire canvas, including model padding. Only
+    true pixels are guaranteed to derive exclusively from screenshot pixels.
+    ``box`` is in scaled-crop coordinates, excluding model padding.
+    """
+    box: tuple[int, int, int, int]
+    image: Image.Image
+    known_mask: np.ndarray
+    crop_transform: ImageTransform
+    requested_box: tuple[int, int, int, int]
+
+
+@dataclass(frozen=True)
 class PreparedObservations:
     """Tile boxes give the actual positions in the resized raster.
 
@@ -95,6 +104,19 @@ def _known_axis(source_length, resized_length, known_start, known_end):
     return left & right
 
 
+def resize_requested_crop(image, requested_box, resized_size):
+    """Convert to RGB and resize an integer crop with black off-image padding."""
+    source = (image if image.mode == "RGB" else image.convert("RGB")).crop(requested_box)
+    return source if resized_size == source.size else source.resize(resized_size, Image.Resampling.BILINEAR)
+
+
+def render_tile_canvas(scaled, box, tile_size):
+    """Place a scaled-crop tile at the top left of a black RGB model canvas."""
+    canvas = Image.new('RGB', tile_size)
+    canvas.paste(scaled.crop(box), (0, 0))
+    return canvas
+
+
 def prepare_observations(image, requested_box, *, scale=1., tile_size=DEFAULT_CANVAS_SIZE,
                          overlap=0, inference_policy=FULL_TILES):
     """Extract an unclipped crop and prepare adaptive fixed-size model inputs.
@@ -119,9 +141,7 @@ def prepare_observations(image, requested_box, *, scale=1., tile_size=DEFAULT_CA
     width, height = x1-x0, y1-y0
     resized = (max(1, round(width * scale)), max(1, round(height * scale)))
     transform = ImageTransform((width, height), resized, resized, (0, 0))
-    # Pillow crop fills off-image areas with black and preserves the requested extent.
-    source = (image if image.mode == "RGB" else image.convert("RGB")).crop((x0, y0, x1, y1))
-    scaled = source if resized == source.size else source.resize(resized, Image.Resampling.BILINEAR)
+    scaled = resize_requested_crop(image, (x0, y0, x1, y1), resized)
     kx0, ky0 = max(0, -x0), max(0, -y0)
     kx1, ky1 = min(width, image.width-x0), min(height, image.height-y0)
     kx = _known_axis(width, resized[0], kx0, kx1)
@@ -139,8 +159,7 @@ def prepare_observations(image, requested_box, *, scale=1., tile_size=DEFAULT_CA
     for x, y in starts:
         right, bottom = min(x+tw, resized[0]), min(y+th, resized[1])
         box = (x, y, right, bottom)
-        canvas = Image.new('RGB', (tw, th))
-        canvas.paste(scaled.crop(box), (0, 0))
+        canvas = render_tile_canvas(scaled, box, (tw, th))
         mask = np.zeros((th, tw), dtype=bool)
         mask[:bottom-y, :right-x] = ky[y:bottom, None] & kx[None, x:right]
         tiles.append(PreparedTile(box, canvas, mask, transform, (x0, y0, x1, y1)))
