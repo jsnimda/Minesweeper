@@ -677,7 +677,7 @@ def test_numeric_replacement_preserves_other_producers_and_run_all_history(app, 
     assert window.inspector_pages.currentWidget() is window.inspector_controller.numeric_diagnostics
     window.select_inspector_page('performance')
     window.history_panel.select_record(original_record.id)
-    assert not performance_visible(window)
+    assert performance_visible(window)
     assert window.inspector_pages.currentWidget() is window.history_inspector
     assert current(selected_index) is previous
     window.history_panel.return_to_live()

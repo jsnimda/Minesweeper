@@ -95,10 +95,9 @@ def test_solver_gameplay_images_and_restore(app, game):
     assert w.inspection_tabs.currentWidget() is w.layers_panel
     tabs = w.inspector_pages
     assert tabs.currentWidget() is w.history_inspector
-    assert [tabs.tabText(i) for i in range(tabs.count()) if tabs.isTabVisible(i)] == ['History']
-    assert not tabs.tabBar().isEnabled() and w.history_inspector.isEnabled()
+    assert [tabs.tabText(i) for i in range(tabs.count()) if tabs.isTabVisible(i)] == ['Performance', 'History']
+    assert tabs.tabBar().isEnabled() and w.history_inspector.isEnabled()
     QTest.keyClick(w.history_inspector.properties, Qt.Key.Key_Tab, Qt.KeyboardModifier.ControlModifier)
-    assert tabs.currentWidget() is w.history_inspector
     assert w.canvas.source_image is None
     assert 'unavailable' in w.content_label.text().lower()
     assert 'safe' in w.solver_dashboard.fields['counts'].text()
@@ -138,8 +137,22 @@ def test_clear_confirmation_and_record_again(app, window, tmp_path, monkeypatch)
 
 
 def test_actual_tree_categories_and_operation_timing(app, window, tmp_path):
-    from recognition_lab.execution import ConfigurationSnapshot, OccurrenceTiming
+    from recognition_lab.diagnostics.performance_tree import trace_node
+    from tests.integration.test_timeline_panel import trace
+
     recorder, context = prepare(window, tmp_path)
+    live = trace("live-view", "Open Image")
+    performance = window.performance_panel
+    timeline = window.diagnostics_panel.timeline
+    performance.set_executions((trace_node(live),), (live,))
+    performance.select_trace_span(live.id, 2)
+    timeline.canvas.zoom(2)
+    live_view = timeline.view_state()
+    live_key = performance.selected_key
+    diagnostics = window.diagnostics_panel
+    live_tab = diagnostics.currentWidget()
+    assert sum(diagnostics.tabText(i) == "Timeline" for i in range(diagnostics.count())) == 1
+    from recognition_lab.execution import ConfigurationSnapshot, OccurrenceTiming
     store = recorder.repository.store
     execution = store.create_execution(context.id, 'cell recognition', configuration=ConfigurationSnapshot({'device': 'cpu'}))
     store.transition(execution.id, Lifecycle.RUNNING)
@@ -161,6 +174,23 @@ def test_actual_tree_categories_and_operation_timing(app, window, tmp_path):
     assert panel.items[execution.id].isHidden() and not panel.items[solver.id].isHidden()
     assert panel.select_record(op.id)
     assert window.canvas.source_image is None
+    assert diagnostics.currentWidget() is live_tab
+    assert performance.historical
+    assert performance.inspector.title.text().startswith('Inference')
+    assert window.history_timeline.panel is timeline
+    projected = performance.tree.topLevelItem(0)
+    execution_key = performance.selected_key
+    selected = timeline.selected_identity
+    performance.tree.setCurrentItem(projected)
+    assert window.history_viewer.record.id == execution.id
+    assert timeline.selected_identity[0].startswith('lifecycle:')
+    performance.tree.setCurrentItem(projected.child(0))
+    assert window.history_viewer.record.id == iteration.id
+    performance.tree.setCurrentItem(projected.child(1))
+    assert window.history_viewer.record.id == iteration.id
+    performance.tree.setCurrentItem(performance._items[execution_key])
+    assert window.history_viewer.record.id == op.id and timeline.selected_identity == selected
+    assert performance.tree.topLevelItem(0) is projected
     timeline = window.history_timeline.panel
     assert timeline.jobs.count() == 2
     assert timeline.canvas.trace.root.name.startswith('Measured interval bounds')
@@ -170,7 +200,7 @@ def test_actual_tree_categories_and_operation_timing(app, window, tmp_path):
     for direction in ('Oldest first', 'Newest first'):
         assert panel.order_button.toolTip().startswith(direction)
         panel.items[iteration.id].setExpanded(False)
-        timeline.span_selected.emit('measured:trace:worker-clock', 1)
+        timeline.span_selected.emit(timeline.active_trace_id, 1)
         assert panel.filter.currentText() == 'Recognition'
         assert panel.items[iteration.id].isExpanded()
         assert panel.tree.currentItem() is panel.items[op.id]
@@ -275,7 +305,8 @@ def test_live_and_filter_navigation(window, tmp_path):
         assert panel.tree.currentItem() is panel.live_item
         assert not window.history_viewer.active
         assert not panel.live_button.isEnabled()
-        assert not window.diagnostics_panel.isTabEnabled(window.history_timeline.index)
+        assert window.history_timeline.panel is window.diagnostics_panel.timeline
+        assert not window.performance_panel.historical
         assert panel.summary.text().startswith('Live view')
 
     categories = [panel.filter.itemText(i) for i in range(panel.filter.count())]

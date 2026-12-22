@@ -442,6 +442,7 @@ class HistoryViewer:
         self.mode_action.setVisible(False)
         w.canvas.set_image(image)
         w.canvas.set_contextual_evidence(evidence)
+        w.history_timeline.return_to_live()
         w.workspace.setCurrentWidget(workspace); w.refresh_inspector_tabs(restore=inspector)
         w.inspection_tabs.setCurrentWidget(inspection_panel)
         w.update_action_states()

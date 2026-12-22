@@ -50,6 +50,8 @@ def layout_trace(trace: ExecutionTrace, *, group_by_category=False) -> tuple[Tim
         depth = 0 if parent is None else depths[parent] + 1
         group = span.id if depth <= 1 else groups[parent]
         depths[span.id], groups[span.id] = depth, group
+        if span.status == 'bounds':
+            continue
         key = span.category if group_by_category else span.thread_id
         threads.setdefault(key, key if group_by_category else span.thread_name)
         event = TimelineEvent(span, (span.start_ns - origin) / 1e6,

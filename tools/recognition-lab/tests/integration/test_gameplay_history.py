@@ -308,6 +308,13 @@ def test_cancel_during_worker_closes_history_and_ignores_late_result(app, game, 
         assert not game.mouse.clicks
     else:
         assert execution == cancelled and operations[-1].occurrence is None
+        assert w.history_panel.select_record(operations[-1].id)
+        performance = w.performance_panel
+        node, _, _ = performance._nodes[performance.selected_key]
+        assert node.measurement == 'Operation lifecycle' and node.status == 'cancelled'
+        assert dict(node.details)['Measured occurrence'] == 'Unavailable'
+        assert w.history_timeline.span_records[w.diagnostics_panel.timeline.selected_identity] == node.key
+        w.history_panel.return_to_live()
 
 
 def test_gameplay_history_tree_preserves_order_inspection_and_summary(app, game):
@@ -324,6 +331,19 @@ def test_gameplay_history_tree_preserves_order_inspection_and_summary(app, game)
     panel.filter.setCurrentText('Gameplay')
     assert panel.select_record(execution.id)
     assert 'Play next step' in panel.summary.text() and 'Completed' in panel.summary.text()
+    diagnostics = w.history_timeline
+    performance = w.performance_panel
+    root, = performance._roots
+    assert root.duration_ms == execution.duration_ns / 1e6
+    assert 'Scheduled waiting:' in dict(root.details)['Gameplay timing summary (recorded aggregates and total elapsed)']
+    iteration = root.children[0]
+    assert iteration.measurement == 'Iteration lifecycle'
+    assert [node.key for node in iteration.children] == [operation.id for operation in operations]
+    for operation in operations:
+        source_identity = diagnostics.preferred[operation.id]
+        node, _, _ = performance._nodes[performance.trace_key(source_identity)]
+        assert node.duration_ms == operation.occurrence.occurrence.duration_ns / 1e6
+        assert dict(node.details)['Operation lifecycle'] == f'{operation.duration_ns / 1e6:.3f} ms'
     assert w.history_viewer.mode.count() == 2
     assert w.solver_dashboard.fields['readiness'].text() == 'Historical · read-only'
     assert w.history_viewer.solver is None
@@ -507,3 +527,28 @@ def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, gam
     assert view.solver is None and view.cell is None
     assert 'physical game may have changed' in view.status
     assert len(game.mouse.clicks) == 2
+
+
+def test_standalone_solver_history_timing_and_workload(app, game):
+    from tests.support.operations import deliver
+
+    context = context_for(game)
+    window = game.window
+    window.solver_controller.run()
+    deliver(app, window.operations)
+    repo, execution, artifacts = record_for(game, context)
+    panel = window.history_panel
+    assert panel.select_record(execution.id)
+    performance = window.performance_panel
+    timeline = window.diagnostics_panel.timeline
+    root, = performance._roots
+    assert root.measurement == 'Execution lifecycle'
+    assert dict(root.details)['Solver nodes'] == str(repo.payload(artifacts['solver_result'].id)['analysis']['nodes'])
+    lifecycle, worker = performance._traces
+    assert timeline.selected_identity == (lifecycle.id, lifecycle.root.id)
+    assert any(span.parent_id == worker.root.id for span in worker.spans)
+    timeline.span_selected.emit(worker.id, worker.root.id)
+    assert window.history_viewer.record.id == execution.id
+    assert timeline.selected_identity == (worker.id, worker.root.id)
+    assert window.inspector_pages.currentWidget() is performance.inspector
+    panel.return_to_live()

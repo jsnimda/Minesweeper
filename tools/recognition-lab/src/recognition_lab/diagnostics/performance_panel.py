@@ -97,7 +97,7 @@ class PerformanceInspector(QWidget):
         if node is None:
             return
         fields = [('Measurement', node.measurement),
-                  ('Wall time', 'Unavailable' if node.duration_ms is None else f'{node.duration_ms:,.3f} ms'),
+                  (('Wall time' if node.share_enabled else 'Duration'), 'Unavailable' if node.duration_ms is None else f'{node.duration_ms:,.3f} ms'),
                   ('Share of parent', 'Unavailable' if node.share(parent) is None else f'{node.share(parent):.1f}%'),
                   ('Model inputs', _number(node.inputs)), ('Forward passes', _number(node.passes))]
         if node.status is not None:
@@ -168,6 +168,8 @@ class PerformancePanel:
         self._trace_keys = {}
         self._traces = ()
         self._timeline = None
+        self._history_navigation = None
+        self._saved_live = None
         self._inspect_selection = None
         self._selection_enabled = lambda: True
         self.tree.currentItemChanged.connect(self._current_changed)
@@ -178,6 +180,63 @@ class PerformancePanel:
         self._inspect_selection = inspect_selection
         self._selection_enabled = selection_enabled
 
+    @property
+    def historical(self):
+        return self._history_navigation is not None
+
+    def enter_history(self, navigate):
+        self._saved_live = (
+            self._roots, self._traces, self.selected_key,
+            {key: item.isExpanded() for key, item in self._items.items()},
+            self.tree.verticalScrollBar().value(), self.tree.horizontalScrollBar().value(),
+            self._timeline.view_state())
+        self._history_navigation = navigate
+        self.note.setText('History · lifecycle and measured durations are inclusive. — unavailable.')
+        self._live_share_hidden = self.tree.isColumnHidden(2)
+        self.tree.setColumnHidden(2, True)
+
+    def update_live(self, roots, traces):
+        if self.historical:
+            self._saved_live = (roots, traces, *self._saved_live[2:])
+        else:
+            self.set_executions(roots, traces)
+
+    def leave_history(self):
+        roots, traces, key, expansion, vertical, horizontal, view = self._saved_live
+        self._history_navigation = self._saved_live = None
+        self.note.setText('Host wall timings · — unavailable or unrecorded. Expand operations for details.')
+        self.tree.setColumnHidden(2, self._live_share_hidden)
+        self.set_executions(roots, traces)
+        with QSignalBlocker(self.tree):
+            for item_key, expanded in expansion.items():
+                if item_key in self._items:
+                    self._items[item_key].setExpanded(expanded)
+            if key in self._items:
+                self.tree.setCurrentItem(self._items[key])
+        self.tree.verticalScrollBar().setValue(vertical)
+        self.tree.horizontalScrollBar().setValue(horizontal)
+        self._timeline.restore_view(view)
+
+    def trace_key(self, identity):
+        return self._trace_keys.get(identity)
+
+    def select_key(self, key):
+        item = self._items.get(key)
+        if item is None:
+            with QSignalBlocker(self.tree):
+                self.tree.setCurrentItem(None)
+            self._display_selection(None)
+        else:
+            self._reveal_operation(item)
+
+    def _notify_selection(self, *, reveal=False):
+        if self.historical:
+            node, _, _ = self._nodes.get(self.selected_key, (None, None, None))
+            if node is not None:
+                self._history_navigation(node, reveal=reveal)
+        elif self._inspect_selection is not None:
+            self._inspect_selection(reveal=reveal)
+
     def bind_timeline(self, timeline):
         self._timeline = timeline
         timeline.span_selected.connect(self.select_trace_span)
@@ -187,11 +246,10 @@ class PerformancePanel:
     def select_trace_span(self, trace_id, span_id):
         """An explicit timeline action selects and reveals its measured tree node."""
         item = self._items.get(self._trace_keys.get((trace_id, span_id)))
-        if item is None or not self._selection_enabled():
+        if item is None or not (self.historical or self._selection_enabled()):
             return
         self._reveal_operation(item)
-        if self._inspect_selection is not None:
-            self._inspect_selection(reveal=True)
+        self._notify_selection(reveal=True)
 
     def _reveal_operation(self, item):
         parent = item.parent()
@@ -204,11 +262,10 @@ class PerformancePanel:
         self._display_selection(item, reveal=True)
 
     def _item_clicked(self, item, column):
-        if not self._selection_enabled():
+        if not (self.historical or self._selection_enabled()):
             return
         self._display_selection(item, reveal=True)
-        if self._inspect_selection is not None:
-            self._inspect_selection(reveal=True)
+        self._notify_selection(reveal=True)
 
     def _column_menu(self, position):
         menu = QMenu(self.tree)
@@ -229,16 +286,15 @@ class PerformancePanel:
         return self._key(self.tree.currentItem())
 
     def _current_changed(self, current, previous):
-        if not self._selection_enabled():
+        if not (self.historical or self._selection_enabled()):
             with QSignalBlocker(self.tree):
                 self.tree.setCurrentItem(previous)
             return
         self._display_selection(current)
-        if self._inspect_selection is not None:
-            self._inspect_selection()
+        self._notify_selection()
 
     def _display_selection(self, current, *, reveal=False):
-        if self._inspect_selection is None:
+        if self.historical or self._inspect_selection is None:
             self.show_operation(self._key(current))
         if self._timeline is not None:
             node, _, _ = self._nodes.get(self._key(current), (None, None, None))
@@ -264,7 +320,7 @@ class PerformancePanel:
 
     def select_operation(self, reference):
         """Highlight a viewer's producer without changing the inspection target."""
-        if reference is not None and (key := self._operation_key(reference)) is not None:
+        if not self.historical and reference is not None and (key := self._operation_key(reference)) is not None:
             self._reveal_operation(self._items[key])
 
     def inspection_for(self, reference, path, scope, selection_key):

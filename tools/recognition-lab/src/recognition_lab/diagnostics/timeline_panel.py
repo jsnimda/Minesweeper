@@ -26,6 +26,7 @@ class TimelineCanvas(QAbstractScrollArea):
         super().__init__()
         self.trace = None
         self.preview = False
+        self.historical = False
         self.lanes = self.visible_lanes = ()
         self.max_depth = None
         self.selected_span_id = None
@@ -282,8 +283,10 @@ class TimelineCanvas(QAbstractScrollArea):
                          f'Duration: {span.duration_ms:.3f} ms', f'Category: {span.category}',
                          f'Illustrative thread: {span.thread_name} ({span.thread_id})', f'Outcome: {span.status}']
             else:
-                lines = [span.name, f'{value.start_ms:.6f} – {value.end_ms:.6f} ms from job start',
-                         f'Wall time: {span.duration_ms:.6f} ms', f'Thread: {span.thread_name} ({span.thread_id})',
+                origin = 'axis origin' if self.historical else 'job start'
+                duration = 'Duration' if self.historical else 'Wall time'
+                lines = [span.name, f'{value.start_ms:.6f} – {value.end_ms:.6f} ms from {origin}',
+                         f'{duration}: {span.duration_ms:.6f} ms', f'Thread: {span.thread_name} ({span.thread_id})',
                          f'Status: {span.status}']
             for label, metadata in (('Inputs', span.inputs), ('Forward calls', span.passes),
                                     ('Logical inputs', span.logical_inputs), ('Padded inputs', span.padded_inputs),
@@ -354,6 +357,30 @@ class TimelinePanel(QWidget):
         span_id = self.canvas.selected_span_id
         return (self.active_trace_id, span_id) if span_id is not None else None
 
+    def set_historical(self, historical):
+        self.canvas.historical = historical
+        note = ('Lifecycle and measured intervals use separate axes. Bounds indicate the display extent.'
+                if historical else _HOST_NOTE)
+        self.note.setToolTip(note)
+        self.canvas.setToolTip(note)
+
+    def view_state(self):
+        return (self.canvas.trace, self.canvas.selected_span_id, self.canvas.max_depth,
+                self.canvas.time_range, self.canvas.verticalScrollBar().value())
+
+    def restore_view(self, view):
+        old_trace, span, depth, time_range, vertical = view
+        if old_trace is None or old_trace.id not in self._by_id:
+            return
+        self.select_span(old_trace.id, old_trace.root.id)
+        trace = self._by_id[old_trace.id]
+        self.canvas.select_span(span if any(value.id == span for value in trace.spans) else None)
+        index = self.levels.findData(depth)
+        self.levels.setCurrentIndex(max(0, index))
+        if trace == old_trace:
+            self.canvas._set_range(time_range)
+            self.canvas.verticalScrollBar().setValue(vertical)
+
     def set_traces(self, traces):
         traces = tuple(traces)
         if traces == self._traces:
@@ -365,7 +392,8 @@ class TimelinePanel(QWidget):
         with QSignalBlocker(self.jobs):
             self.jobs.clear()
             for index, trace in enumerate(traces, 1):
-                self.jobs.addItem(f'{index}. {trace.root.name} · {trace.root.duration_ms:.3f} ms', trace.id)
+                suffix = '' if trace.root.status == 'bounds' else f' · {trace.root.duration_ms:.3f} ms'
+                self.jobs.addItem(f'{index}. {trace.root.name}{suffix}', trace.id)
             if active is not None:
                 self.jobs.setCurrentIndex(self.jobs.findData(active.id))
             else:
@@ -380,7 +408,7 @@ class TimelinePanel(QWidget):
             self.levels.addItem('All levels', -1)
             if trace is not None:
                 self.canvas.set_trace(trace)
-                depth = max(lane.depth for lane in self.canvas.lanes)
+                depth = max((lane.depth for lane in self.canvas.lanes), default=0)
                 for level in range(depth):
                     self.levels.addItem(f'Levels 0–{level}', level)
             else:
@@ -392,7 +420,8 @@ class TimelinePanel(QWidget):
         trace = self._by_id.get(self.jobs.itemData(index))
         self._load_trace(trace)
         if trace is not None:
-            self.span_selected.emit(trace.id, trace.root.id)
+            if trace.root.status != 'bounds':
+                self.span_selected.emit(trace.id, trace.root.id)
 
     def _level_changed(self, index):
         value = self.levels.itemData(index)

@@ -25,9 +25,11 @@ class PerformanceNode:
     execution_id: str | int | None = None
     session_execution_id: str | None = None
 
+    share_enabled: bool = True
+
     def share(self, parent):
         """A percentage of a measured enclosing scope, not of an unrelated job."""
-        if (parent is None or parent.duration_ms is None or parent.duration_ms <= 0
+        if (not self.share_enabled or parent is None or not parent.share_enabled or parent.duration_ms is None or parent.duration_ms <= 0
                 or self.duration_ms is None or self.duration_ms > parent.duration_ms):
             return None
         return 100 * self.duration_ms / parent.duration_ms

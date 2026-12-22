@@ -123,6 +123,7 @@ class MainWindow(QMainWindow):
         self.actions['exit_focus'].triggered.connect(self.workspace_controller.exit_focus)
         self._build_status_bar()
         self.history_viewer = HistoryViewer(self)
+        self.history_timeline = HistoryTimeline(self)
         self._restore_session()
         self._connect_configuration_signals()
         self._refresh_initial_ui()
@@ -412,6 +413,8 @@ class MainWindow(QMainWindow):
         if history is not None and history.active:
             key = ('history', history.record.id)
             available = {'history'}
+            if self.performance_panel.historical and self.performance_panel.selected_key is not None:
+                available.add('performance')
             preferred = 'history'
             if history.inspecting_recognition:
                 available.add('properties')
@@ -765,7 +768,6 @@ class MainWindow(QMainWindow):
     def _build_diagnostics_dock(self):
         self.diagnostics_panel = DiagnosticsPanel(self.session_log)
         self.performance_panel.bind_timeline(self.diagnostics_panel.timeline)
-        self.history_timeline = HistoryTimeline(self.history_panel, self.diagnostics_panel, self.explorer_tabs)
         self.diagnostics_panel.overlay_changed.connect(self.redraw)
         self.diagnostics_dock = self.make_dock('Diagnostics', self.diagnostics_panel, Qt.DockWidgetArea.BottomDockWidgetArea)
 
@@ -2223,7 +2225,7 @@ class MainWindow(QMainWindow):
         roots, traces = self.live_performance.view(self.session.generation, selection, cells, numerics,
                                                    selection.dense_prediction, solvers,
                                                    image=frame.image if frame is not None else None)
-        self.performance_panel.set_executions(roots, traces)
+        self.performance_panel.update_live(roots, traces)
         self.refresh_inspector_tabs()
 
     def toggle_overlay(self):

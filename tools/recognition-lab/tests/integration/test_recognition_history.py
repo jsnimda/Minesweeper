@@ -875,6 +875,22 @@ def test_independent_trace_recording_and_missing_evidence(app, window, tmp_path)
     assert store.children(second.id) == ()
     assert [a.artifact_type for a in store.output_artifacts(second.id)] == ['recognition_detection']
 
+    panel = window.history_panel
+    acquisition = store.children(context.id)[0]
+    assert panel.select_record(acquisition.id)
+    performance = window.performance_panel
+    timeline = window.diagnostics_panel.timeline
+    assert len(performance._traces) == 2
+    assert timeline.selected_identity[0].startswith('lifecycle:')
+    assert panel.select_record(op.id)
+    assert timeline.canvas.trace.root.duration_ms == 14 / 1e6
+    assert len(timeline.canvas.trace.spans) == 1
+    assert window.history_timeline.span_records[timeline.selected_identity] == op.id
+    assert panel.select_record(second.id)
+    assert len(performance._traces) == 1
+    assert recognition_executions(store, context) == (first, second)
+    panel.return_to_live()
+
 
 def test_trace_registration_failure_does_not_block_execution(app, window, tmp_path, monkeypatch):
     from recognition_lab.recognition.trace import ExecutionTrace, TraceSpan
