@@ -5,7 +5,7 @@ Records returned by the store are immutable snapshots. After a transition, get()
 IDs and organizational child order remain stable. No causality is implied.
 """
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from enum import Enum
 from time import monotonic_ns
@@ -78,6 +78,7 @@ class Outcome:
 class Session:
     id: str
     created_at: datetime
+    readable_id: str | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +88,7 @@ class InputContext:
     created_at: datetime
     source_type: str
     source_description: str
+    readable_id: str | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -99,6 +101,7 @@ class Work:
     finished_at: datetime | None = None
     finished_ns: int | None = None
     outcome: Outcome | None = None
+    readable_id: str | None = field(default=None, kw_only=True)
 
     @property
     def duration_ns(self) -> int | None:
@@ -158,6 +161,14 @@ class ArtifactReference:
 Entity = Session | InputContext | Execution | Iteration | Operation | Event | ArtifactReference
 T = TypeVar('T', bound=Entity)
 
+_READABLE_PREFIXES = {
+    Session: 'SES',
+    InputContext: 'CTX',
+    Execution: 'E',
+    Iteration: 'I',
+    Operation: 'OP',
+}
+
 
 class ExecutionStore:
     """Create records, traverse children, and transition work explicitly.
@@ -175,6 +186,9 @@ class ExecutionStore:
         self._last_tick: int | None = None
         self._entities: dict[str, Entity] = {}
         self._used_ids: set[str] = set()
+        # Session numbers are store-wide. Descendant numbers are scoped to
+        # their session UUID. These counters survive history clearing.
+        self._readable_counters: dict[tuple[str | None, str], int] = {}
         self._history_payloads: dict | None = None
         self._children: dict[str, list[str]] = {}
         self._events: dict[str, list[str]] = {}
@@ -228,11 +242,29 @@ class ExecutionStore:
             raise ValueError(f'Parent {entity_id!r} must be {kind.__name__}')
         return parent
 
+    def _with_readable_id(self, entity: T) -> T:
+        if isinstance(entity, Session):
+            session_id = None
+        elif isinstance(entity, InputContext):
+            session_id = entity.session_id
+        elif isinstance(entity, (Execution, Iteration, Operation)):
+            context = self._parent(self._context_id(entity), InputContext)
+            session_id = context.session_id
+        else:
+            return entity
+        prefix = _READABLE_PREFIXES[type(entity)]
+        key = (session_id, prefix)
+        number = self._readable_counters.get(key, 0) + 1
+        entity = replace(entity, readable_id=f'{prefix}{number:04d}')
+        self._readable_counters[key] = number
+        return entity
+
     def _add(self, entity: T, parent_id: str | None = None) -> T:
         if not isinstance(entity.id, str) or not entity.id:
             raise ValueError('Identity must be a nonempty string')
         if entity.id in self._used_ids:
             raise ValueError(f'Duplicate identity: {entity.id!r}')
+        entity = self._with_readable_id(entity)
         if isinstance(entity, Work):
             self._last_tick = entity.created_ns
         self._entities[entity.id] = entity
@@ -281,7 +313,7 @@ class ExecutionStore:
         context = InputContext(ids[0], session_id, self._clock(), source_type, source_description)
         artifacts = tuple(ArtifactReference(identity, kind, context.id)
                           for identity, kind in zip(ids[1:], artifact_types))
-        self._add(context, session_id)
+        context = self._add(context, session_id)
         for artifact in artifacts:
             self._add(artifact)
         self._initial_artifacts[context.id] = [artifact.id for artifact in artifacts]
