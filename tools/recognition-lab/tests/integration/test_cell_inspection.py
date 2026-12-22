@@ -205,6 +205,7 @@ def test_inspector_empty_valid_and_invalid_states_without_rebuilding(monkeypatch
     panel = SimpleNamespace(_initialized=False, _result=None, _selected=None, prediction_layout=Layout(),
                             summary=Label(), preview_title=Label(), preview=Label(),
                             _add_probabilities=lambda title, rows: sections.append((title, rows)))
+    panel.set_details = lambda *args, **kwargs: module.CellInspector.set_details(panel, *args, **kwargs)
     module.CellInspector.set_selection(panel, None, None)
     assert 'No cell recognition result' in panel.summary.text
     result = SimpleNamespace(board=board())

@@ -49,6 +49,10 @@ class HistoricalRecognition:
                 geometries[detection_index].append(node)
             else:
                 orphans.append(node)
+        boards = dict(zip(result.board_indices, result.boards, strict=True))
+        cell_ids = {value.detection_index: identity for identity, value in self._values.items()
+                    if identity.kind == 'cell' and value.detection_index in boards}
+        self.cell_boards = {cell_ids[index]: board for index, board in boards.items() if index in cell_ids}
         roots = []
         for index, detection in enumerate(result.detections):
             identity = ResultId(detection_token, 'detection', index)

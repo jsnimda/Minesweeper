@@ -416,7 +416,11 @@ class MainWindow(QMainWindow):
             if history.inspecting_recognition:
                 available.add('properties')
                 preferred = 'properties'
-                key = ('historical recognition', history.record.id, history.presentation.selected)
+                cell = history.inspected_cell
+                key = ('historical recognition', history.record.id, history.presentation.selected, cell)
+                if cell is not None:
+                    available.add('cell')
+                    preferred = 'cell'
         elif (self._inspected_operation is not None
               and self.performance_panel.show_operation(self._inspected_operation)):
             key = ('performance', self._inspected_operation)
@@ -2141,6 +2145,7 @@ class MainWindow(QMainWindow):
 
     def viewer_clicked(self, point, *, extend=False):
         if hasattr(self, 'history_viewer') and self.history_viewer.active:
+            self.history_viewer.click(point)
             return
         if self.active_content_mode() != 'Source image':
             return

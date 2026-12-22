@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMessageBox
 from recognition_lab.execution import Lifecycle
@@ -653,10 +654,11 @@ def test_recorded_solver_overlay_uses_bound_grid_and_observation(app, window, tm
     repo = recorder.repository
     store = repo.store
     frame = window.session.frame
-    first, second = board(), board(offset=15)
+    first, second = board(), board(offset=5)
     for prediction in (first, second):
         prediction.extraction_valid[:] = True
         prediction.visible_predictions[:] = VISIBLE_CLASSES.index('hidden')
+    first.extraction_valid[0, 1] = False
     source = grids_result(first, second)
     for grid in source.grids:
         candidate = grid.compact_result.candidate_geometry
@@ -703,6 +705,9 @@ def test_recorded_solver_overlay_uses_bound_grid_and_observation(app, window, tm
     monkeypatch.setattr(window.pipeline, 'recognize_cells', inference)
     monkeypatch.setattr(window.solver_controller, 'run', inference)
     monkeypatch.setattr('recognition_lab.solver_controller.analyze_board', inference)
+    assert selection.select_cell(1, 1)
+    selection.select_refresh_cell(1, 0)
+    live_selection = selection.selected, selection.selected_cell, selection.refresh_cells
     records = store.children(context.id)
     transform = ViewportTransform(2, 19, 27)
     window.canvas.set_transform(transform)
@@ -717,6 +722,29 @@ def test_recorded_solver_overlay_uses_bound_grid_and_observation(app, window, tm
     assert select_guess(prepared.analysis, prepared.request.recognition.board) == (Fraction(1, 6), (0, 0))
     assert window.solver_dashboard.fields['guess'].text() == '16.67%'
     historical_transform = window.canvas.transform
+    inspector = window.inspector_controller.cell_inspector
+    history_image = window.canvas.source_image
+    point = QPointF(*historical_transform.to_viewport(8, 2))
+    left = Qt.MouseButton.LeftButton
+    no_modifier = Qt.KeyboardModifier.NoModifier
+    window.canvas.mousePressEvent(QMouseEvent(
+        QEvent.Type.MouseButtonPress, point, point, left, left, no_modifier))
+    window.canvas.mouseReleaseEvent(QMouseEvent(
+        QEvent.Type.MouseButtonRelease, point, point, left, Qt.MouseButton.NoButton, no_modifier))
+    cell_identity, cell = viewer.selected_cell
+    assert cell == (0, 0)
+    assert cell_identity == window.result_tree_controller.current_identity()
+    assert viewer.presentation.resolve(cell_identity).detection_index == 1
+    assert window.inspector_pages.currentWidget() is inspector
+    assert '1/6 (exact)' in inspector.solver_summary.text()
+    assert 'Historical · read-only' in inspector.summary.text()
+    assert 'Maximum canonical probability: 0.5' in inspector.summary.text()
+    assert 'not retained' in inspector.summary.text()
+    assert inspector.preview_title.text() == 'Source image crop (3 × 3 RGB)'
+    assert window.canvas.source_image is history_image
+    assert window.canvas.transform == historical_transform
+    window.history_panel.order_button.click()
+    assert viewer.selected_cell == (cell_identity, cell)
     assert window.solver_overlay.isEnabled() and window.solver_probability_labels.isEnabled()
     window.solver_overlay.setChecked(True)
     window.solver_probability_labels.setChecked(True)
@@ -732,20 +760,56 @@ def test_recorded_solver_overlay_uses_bound_grid_and_observation(app, window, tm
     monkeypatch.setattr('recognition_lab.inspection.history_viewer.draw_solver_overlay', draw_overlay)
     surface = skia.Surface(320, 200)
     surface.getCanvas().scale(10, 10)
+    outlines = []
+    monkeypatch.setattr('recognition_lab.inspection.history_viewer.draw_cell_outline',
+                        lambda canvas, bounds, *scale: outlines.append(bounds))
     window.canvas.visualization(surface.getCanvas(), 10, 1)
+    assert outlines == [(7.25, 1.5, 9.5, 3.25)]
+    assert viewer.selected_cell == (cell_identity, cell)
     assert passes == [(tuple(second.x_edges), True, False), (tuple(second.x_edges), False, True)]
     viewer.presentation.select(viewer.presentation.geometry_id(0))
     assert not window.solver_overlay.isEnabled()
+    window.canvas.visualization(surface.getCanvas(), 10, 1)
+    assert outlines[-1] is None
     viewer.presentation.select(viewer.presentation.geometry_id(1))
     assert window.solver_overlay.isEnabled()
     panel.order_button.click()
     assert viewer.solver is prepared and window.canvas.transform == historical_transform
+    window.canvas.clicked.emit(window.canvas.transform.to_viewport(8, 2))
+    assert panel.select_record(run.id)
+    assert viewer.selected_cell == (cell_identity, cell)
+    assert viewer.solver is None
+    assert 'unavailable' in inspector.solver_summary.text()
+    viewer.presentation.select(viewer.presentation.overview)
+    window.canvas.clicked.emit(window.canvas.transform.to_viewport(8, 2))
+    assert viewer.selected_cell == (cell_identity, cell)
+    viewer.presentation.select(viewer.presentation.overview)
+    window.canvas.clicked.emit(window.canvas.transform.to_viewport(4.5, 2))
+    first_identity, first_cell = viewer.selected_cell
+    assert first_cell == (0, 1)
+    assert viewer.presentation.resolve(first_identity).detection_index == 0
+    assert 'Extraction: invalid' in inspector.summary.text()
+    assert inspector.prediction_layout.count() == 0
+    window.canvas.clicked.emit(window.canvas.transform.to_viewport(8.25, 3.25))
+    assert viewer.selected_cell == (first_identity, (1, 2))
+    titles = [inspector.prediction_layout.itemAt(i).widget().layout().itemAt(0).widget().text()
+              for i in (0, 2, 3)]
+    assert 'canonical visible probabilities' in titles[0]
+    assert titles[1:] == ['Surface head probabilities', 'Content head probabilities']
     assert store.children(context.id) == records
+    assert (selection.selected, selection.selected_cell, selection.refresh_cells) == live_selection
     panel.return_to_live()
+    assert (selection.selected, selection.selected_cell, selection.refresh_cells) == live_selection
+    assert 'Extracted model input' in inspector.preview_title.text()
     assert selection.geometry_id() == owners[0] and window.session.frame is frame
     assert window.solver_controller.result_for(owners[1]) is live_result
     assert not window.solver_overlay.isChecked() and not window.solver_probability_labels.isChecked()
     assert window.canvas.transform == transform
+
+    assert panel.select_record(run.id)
+    viewer.presentation.select(viewer.presentation.overview)
+    window.canvas.clicked.emit(window.canvas.transform.to_viewport(8, 2))
+    assert viewer.selected_cell == (cell_identity, cell)
 
     # Conflicting inputs suppress placement and keep the board-level result available.
     if conflict == 'image':
@@ -762,5 +826,10 @@ def test_recorded_solver_overlay_uses_bound_grid_and_observation(app, window, tm
     for index in range(viewer.mode.count()):
         viewer.mode.setCurrentIndex(index)
         assert viewer.solver is None and not window.solver_overlay.isEnabled()
+        if cell_identity in viewer.presentation.cell_boards:
+            window.canvas.clicked.emit(window.canvas.transform.to_viewport(8, 2))
+            assert 'unavailable' in inspector.solver_summary.text()
+        else:
+            assert viewer.selected_cell is None
         assert 'image provenance unavailable' in window.solver_dashboard.status.text()
         assert '6 unresolved' in window.solver_dashboard.fields['counts'].text()

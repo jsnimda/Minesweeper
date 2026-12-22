@@ -158,9 +158,7 @@ class ResultTreeController:
                 self.tree.scrollToItem(selected_item)
 
     def sync_selection(self):
-        if self.presentation is not None:
-            return
-        identity = self.selection.selected
+        identity = self.presentation.selected if self.presentation is not None else self.selection.selected
         item = None
         if identity is not None:
             iterator = QTreeWidgetItemIterator(self.tree)

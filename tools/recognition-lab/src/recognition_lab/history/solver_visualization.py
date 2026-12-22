@@ -14,6 +14,7 @@ from .visualization import CELLS, DETECTION, GEOMETRY, standalone_solver
 @dataclass(frozen=True)
 class HistoricalSolver:
     detection_index: int
+    cell_artifact: object
     analysis: object
     request: object
 
@@ -84,4 +85,4 @@ def prepare_solver(repository, state, result, observation, recognition, analysis
         )
     except (KeyError, TypeError, ValueError, ZeroDivisionError):
         return None
-    return HistoricalSolver(index, overlay, SimpleNamespace(recognition=SimpleNamespace(board=board)))
+    return HistoricalSolver(index, cell.reference.id, overlay, SimpleNamespace(recognition=SimpleNamespace(board=board)))

@@ -41,6 +41,10 @@ class GeometrySnapshot:
     x_indices: tuple[int, ...] | None
     y_indices: tuple[int, ...] | None
 
+    @property
+    def box(self):
+        return self.crop_box
+
 
 @dataclass(frozen=True, slots=True)
 class GridResultSnapshot:

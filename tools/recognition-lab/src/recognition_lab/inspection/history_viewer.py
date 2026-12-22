@@ -6,11 +6,13 @@ from ..gameplay import select_guess
 from ..history.solver_visualization import prepare_solver
 from ..history.resolution import resolve_state
 from ..history.visualization import prepare_visualization, standalone_solver, visualization_key
-from ..viewer.cell_visualization import CONFIDENCE_LEGEND, STATE_LEGEND
+from ..viewer.cell_visualization import CONFIDENCE_LEGEND, STATE_LEGEND, draw_cell_outline
 from ..viewer.rendering import RecognitionStyle, draw, draw_selection, rendering_availability
 from ..viewer.solver_visualization import (draw_solver_guess, draw_solver_overlay,
                                            solver_overlay_description)
-from ..viewer.selection import selection_region
+from ..viewer.selection import image_point, selection_region
+from .cell_inspection import hit_cell, recorded_cell_details, selected_bounds
+from .solver_inspection import solver_cell_details
 from .historical_recognition import HistoricalRecognition
 
 
@@ -21,6 +23,7 @@ class HistoryViewer:
         self._solver_key = self._image_key = self._visualization_key = None
         self.prepared = self.presentation = self._inspector_key = None
         self._saved_layers = ()
+        self.selected_cell = self._cell_inspector_key = None
         self.solver = None
         self._images = []
         self.mode = QComboBox()
@@ -113,7 +116,7 @@ class HistoryViewer:
                        if not item.observation_ids or item.observation_ids == (observation_id,)), None)
         if standalone:
             result = refs[0] if len(refs) == 1 else None
-        key = (result, self.state, observation) if standalone else (result,)
+        key = (result, self.state, observation) if standalone else (result, observation_id)
         if key == self._solver_key:
             return
         self._solver_key = key
@@ -164,7 +167,39 @@ class HistoryViewer:
                 and bool(self.presentation.items)
                 and self.window.explorer_tabs.currentWidget() is self.window.recognition_explorer)
 
-    def inspect_selection(self, *args, reveal=False):
+    @property
+    def inspected_cell(self):
+        if self.selected_cell is not None and self.presentation is not None:
+            identity, cell = self.selected_cell
+            if identity == self.presentation.selected and identity in self.presentation.cell_boards:
+                return cell
+        return None
+
+    def click(self, point):
+        if not self.can_inspect():
+            return
+        w = self.window
+        position = image_point(w.canvas.transform, point, w.canvas.image_size)
+        scope = w.visualization_state.scope.grids
+        if position is not None and self.presentation is not None:
+            for identity, board in reversed(self.presentation.cell_boards.items()):
+                if scope is not None and identity.index not in scope:
+                    continue
+                cell = hit_cell(board, *position)
+                if cell is not None:
+                    self.selected_cell = (identity, cell)
+                    self.presentation.select(identity)
+                    w.result_tree_controller.sync_selection()
+                    w.explorer_tabs.setCurrentWidget(w.recognition_explorer)
+                    self.inspect_selection(restore=w._inspector_widgets['cell'])
+                    self.redraw()
+                    return
+        if self.selected_cell is not None:
+            self.selected_cell = None
+            self.inspect_selection()
+            self.redraw()
+
+    def inspect_selection(self, *args, reveal=False, restore=None):
         if not self.active:
             return
         w = self.window
@@ -174,7 +209,28 @@ class HistoryViewer:
                 self._inspector_key = key
                 w.inspector_controller.numeric_previews.set_result(None)
                 w.inspector_controller.show_properties(self.presentation.sections(self.record.id))
-        restore = w._inspector_widgets['properties'] if reveal and self.inspecting_recognition else None
+            cell = self.inspected_cell
+            if cell is not None:
+                identity = self.presentation.selected
+                cell_key = (key, cell, self._image_key, self._solver_key)
+                if cell_key != self._cell_inspector_key:
+                    self._cell_inspector_key = cell_key
+                    snapshot = self.presentation.resolve(identity)
+                    board = self.presentation.cell_boards[identity]
+                    inspector = w.inspector_controller.cell_inspector
+                    inspector.set_details(
+                        recorded_cell_details(snapshot, board, cell, w.canvas.source_image),
+                        provenance=(f'Grid {identity.index} · detection {snapshot.detection_index} (zero-based)\n'
+                                    f'Cell artifact {identity.snapshot[-1]} · model load ID {snapshot.model_id}'),
+                    )
+                    solver = self.solver
+                    if solver is not None and solver.cell_artifact == identity.snapshot[-1]:
+                        details = solver_cell_details(solver.request.recognition, cell, solver)
+                        inspector.set_solver_details(details)
+                    else:
+                        inspector.solver_summary.setText('Compatible recorded solver result unavailable.')
+        if reveal and self.inspecting_recognition:
+            restore = w._inspector_widgets['properties']
         w.refresh_inspector_tabs(restore=restore)
 
     def select_object(self):
@@ -209,18 +265,24 @@ class HistoryViewer:
             self._visualization_key = key
             self.prepared = prepare_visualization(repository, key[1], consumed_cells=consumed_cells)
         self.update_solver(observation)
-        presentation_key = (image_key[0], key)
+        presentation_key = (image_key, key)
         if self.presentation is None or self._presentation_key != presentation_key:
             self._presentation_key = presentation_key
             selected = self.presentation.selected if self.presentation is not None else None
             self.presentation = HistoricalRecognition(
                 self.prepared, image_key[0], selected, self.select_object)
+            if self.selected_cell is not None:
+                identity, cell = self.selected_cell
+                if (w.canvas.source_image is None or
+                        selected_bounds(self.presentation.cell_boards.get(identity), cell) is None):
+                    self.selected_cell = None
             w.result_tree_controller.set_presentation(self.presentation)
             w.update_empty_states()
             w.result_tree.setEnabled(self.can_inspect() and bool(self.presentation.items))
             self.inspect_selection()
             self.redraw()
         else:
+            self.inspect_selection()
             self.redraw()
         w.content_label.setText('Historical · ' + (self.mode.currentText() if w.canvas.source_image is not None
                                                     else 'Image unavailable'))
@@ -287,6 +349,11 @@ class HistoryViewer:
         bounds = selection_region(presentation, identity,
                                   None if identity is not None and identity.kind in ('detection', 'numeric') else layers)
 
+        cell_bounds = None
+        if (self.inspected_cell is not None
+                and (scope.grids is None or identity.index in scope.grids)):
+            cell_bounds = selected_bounds(presentation.cell_boards[identity], self.inspected_cell)
+
         def visualize(canvas, magnification, dpr):
             if cell_visible:
                 for board in boards:
@@ -306,8 +373,9 @@ class HistoryViewer:
                                     fills=False, labels=True, guess_outline=False)
 
             draw_selection(canvas, bounds, magnification, dpr, style.opacity)
+            draw_cell_outline(canvas, cell_bounds, magnification, dpr)
 
-        w.canvas.set_visualization(visualize if image_size is not None and (labels or bounds) else None)
+        w.canvas.set_visualization(visualize if image_size is not None and (labels or bounds or cell_bounds) else None)
 
     def cursor(self, inspection):
         if not self.active: self.window.viewer_content.update_cursor_status(inspection)
@@ -325,10 +393,11 @@ class HistoryViewer:
         self.prepared = self.presentation = self._inspector_key = None
         w.result_tree_controller.set_presentation(None)
         w.update_empty_states()
-        w.inspector_controller.refresh_properties()
+        w.inspector_controller.refresh()
         for widget in (*w.visualization_state.widgets.values(), w.cell_overlay, w.cell_opacity,
                        w.solver_probability_labels):
             widget.setEnabled(True)
+        self.selected_cell = self._cell_inspector_key = None
         self.solver = None
         self._images = []
         self.mode_action.setVisible(False)

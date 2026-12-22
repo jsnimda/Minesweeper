@@ -42,35 +42,52 @@ class CellInspector(QWidget):
             return
         self._initialized = True
         self._result, self._selected = result, selected
+        self.set_details(cell_details(result.board, selected) if result is not None else None,
+                         recognition_available=result is not None)
+
+    def set_details(self, detail, *, recognition_available=True, provenance=None):
+        historical = provenance is not None
+        if historical:
+            self._initialized = False
         while self.prediction_layout.count():
             item = self.prediction_layout.takeAt(0)
             if item.widget() is not None:
                 item.widget().deleteLater()
-        detail = cell_details(result.board, selected) if result is not None else None
         self.preview_title.setVisible(detail is not None)
-        self.preview.setVisible(detail is not None)
+        self.preview.setVisible(detail is not None and detail.patch is not None)
         self.preview.clear()
-        if result is None:
+        if not recognition_available:
             self.summary.setText('No cell recognition result available.')
             return
         if detail is None:
             self.summary.setText('Recognition available; select a cell to inspect it.')
             return
         rect = ', '.join(repr(value) for value in detail.rectangle)
+        bounds_label = 'Fitted cell bounds' if historical else 'Source rectangle'
         text = (f'Row {detail.row}, column {detail.column} (zero-based)\n'
-                f'Source rectangle (left, top, right, bottom): ({rect})\n'
+                f'{bounds_label} (left, top, right, bottom): ({rect})\n'
                 f'Extraction: {"valid" if detail.valid else "invalid"}')
         if not detail.valid:
             text += '\nPrediction and probabilities are not meaningful for an invalid extraction slot.'
         else:
             text += f'\nPredicted visible state: {detail.prediction}\nMaximum canonical probability: {detail.confidence:.9g}'
+        if historical:
+            text = f'Historical · read-only\n{provenance}\n{text}\nModel input and extraction rectangle were not retained.'
+            if detail.valid and (detail.surface is None or detail.content is None):
+                text += '\nFactorized-head evidence is incomplete or was not retained.'
+            if detail.valid:
+                text += '\nInvalid probability mass was not retained.'
         self.summary.setText(text)
-        patch = np.ascontiguousarray(detail.patch)
-        height, width = patch.shape[:2]
-        self.preview_title.setText(f'Extracted model input ({width} × {height} RGB)')
-        image = QImage(patch.data, width, height, patch.strides[0], QImage.Format.Format_RGB888).copy()
-        self.preview.setPixmap(QPixmap.fromImage(image).scaled(128, 128, Qt.AspectRatioMode.KeepAspectRatio,
-                                                               Qt.TransformationMode.FastTransformation))
+        if detail.patch is None:
+            self.preview_title.setText('Source image crop unavailable')
+        else:
+            patch = np.ascontiguousarray(detail.patch)
+            height, width = patch.shape[:2]
+            label = 'Source image crop' if historical else 'Extracted model input'
+            self.preview_title.setText(f'{label} ({width} × {height} RGB)')
+            image = QImage(patch.data, width, height, patch.strides[0], QImage.Format.Format_RGB888).copy()
+            self.preview.setPixmap(QPixmap.fromImage(image).scaled(128, 128, Qt.AspectRatioMode.KeepAspectRatio,
+                                                                   Qt.TransformationMode.FastTransformation))
         if not detail.valid:
             return
         conditional = detail.surface is not None or detail.content is not None or detail.invalid_mass is not None
