@@ -15,6 +15,7 @@ class HistoryViewer:
         self.mode_action = window.viewer_toolbar.insertWidget(window.actions['geometry_viewer'], self.mode)
         self.mode_action.setVisible(False)
         self.mode.currentIndexChanged.connect(self.draw)
+        window.history_panel.can_inspect = self.can_inspect
         window.history_panel.record_selected.connect(self.select)
         window.history_panel.live_requested.connect(self.return_to_live)
         window.history_inspector.navigate.connect(window.history_panel.select_record)
@@ -22,12 +23,20 @@ class HistoryViewer:
     @property
     def active(self): return self.record is not None
 
+    def can_inspect(self):
+        w = self.window
+        return not (w.operations.active or w.capture_in_progress or w.gameplay_controller.active)
+
     def select(self, identity):
         w = self.window
-        if w.operations.active or w.capture_in_progress or w.gameplay_controller.active:
-            w.history_panel.return_to_live(); return
-        try: record = w.history_recorder.repository.store.get(identity)
-        except KeyError: return
+        if not self.can_inspect():
+            w.history_panel.return_to_live()
+            return
+        try:
+            record = w.history_recorder.repository.store.get(identity)
+        except KeyError:
+            w.history_panel.return_to_live()
+            return
         if not self.active:
             self.saved = (w.canvas.source_image, w.canvas.transform, w.canvas.mode,
                           w.workspace.currentWidget(), w.inspector_pages.currentWidget(),

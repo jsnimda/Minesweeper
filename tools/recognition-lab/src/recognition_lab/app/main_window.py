@@ -1358,9 +1358,9 @@ class MainWindow(QMainWindow):
         self.configuration_controller.update_profile_actions()
         if not hasattr(self, 'history_viewer'):
             return
+        self.history_panel.refresh()
         historical = self.history_viewer.active
         self.configuration_dialog.setEnabled(idle and not historical)
-        self.history_panel.refresh()
         self.history_panel.clear_button.setEnabled(bool(self.history_panel.items) and not busy and not capturing and not self.gameplay_controller.active)
         if historical:
             for key, action in self.actions.items():
@@ -2019,9 +2019,6 @@ class MainWindow(QMainWindow):
         except ValueError as exc:
             QMessageBox.warning(self, 'Clear History', str(exc))
             return
-        self.history_panel.return_to_live()
-        self.history_panel.refresh()
-        self.update_action_states()
 
     def clear_history(self):
         """Clear recorded history while leaving the live workspace untouched.
@@ -2034,7 +2031,7 @@ class MainWindow(QMainWindow):
         self.recognition_history._live_artifacts.clear()
         if hasattr(self, 'history_viewer'):
             self.history_panel.return_to_live()
-            self.history_panel.refresh()
+            self.update_action_states()
 
     def settings(self) -> Settings:
         controls = self.model_controls

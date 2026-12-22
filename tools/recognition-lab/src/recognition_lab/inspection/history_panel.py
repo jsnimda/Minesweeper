@@ -20,6 +20,8 @@ _EXECUTION_NAMES = {
     'recapture and analyze': 'Recapture and analyze',
 }
 
+_ACQUISITION_EXECUTIONS = {'Open Image', 'Capture Screen', 'Capture Region'}
+
 _STATUS_ICONS = {
     Lifecycle.PENDING: QStyle.StandardPixmap.SP_BrowserReload,
     Lifecycle.RUNNING: QStyle.StandardPixmap.SP_MediaPlay,
@@ -87,7 +89,7 @@ class HistoryPanel(QWidget):
         controls = QHBoxLayout()
         controls.addWidget(QLabel('Execution'))
         self.filter = QComboBox()
-        self.filter.addItems(['All', 'Recognition', 'Solver', 'Gameplay'])
+        self.filter.addItems(['All', 'Acquisition', 'Recognition', 'Solver', 'Gameplay'])
         controls.addWidget(self.filter, 1)
         layout.addLayout(controls)
         buttons = QHBoxLayout()
@@ -107,6 +109,13 @@ class HistoryPanel(QWidget):
         self.summary.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.summary)
         self.items = {}
+        self._snapshots = ()
+        self.can_inspect = lambda: True
+        self.live_item = QTreeWidgetItem(self.tree, ['Live'])
+        self.live_item.setIcon(0, self.tree.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon))
+        self.live_item.setToolTip(0, 'Current live workspace')
+        self.tree.setCurrentItem(self.live_item)
+        self.live_button.setEnabled(False)
         self.filter.currentTextChanged.connect(self._apply_filter)
         self.tree.currentItemChanged.connect(self._selection_changed)
         self.live_button.clicked.connect(self.return_to_live)
@@ -117,21 +126,48 @@ class HistoryPanel(QWidget):
     def category(record):
         if not isinstance(record, Execution):
             return ''
-        if record.name == 'solver analysis': return 'Solver'
-        if record.name in ('gameplay', 'recapture and analyze'): return 'Gameplay'
+        if record.name in _ACQUISITION_EXECUTIONS:
+            return 'Acquisition'
+        if record.name == 'solver analysis':
+            return 'Solver'
+        if record.name in ('gameplay', 'recapture and analyze'):
+            return 'Gameplay'
         return 'Recognition'
 
     def refresh(self):
         store = self.repository.store
-        selected = self.tree.currentItem()
-        selected_id = selected.data(0, Qt.ItemDataRole.UserRole) if selected else None
-        expansion = {key: item.isExpanded() for key, item in self.items.items()}
-        with QSignalBlocker(self.tree):
-            self.tree.clear()
-            self.items = {}
+        rows = []
 
-            def add(parent, record, context):
+        def visit(record, parent_id, context):
+            rows.append((record, parent_id, context))
+            for child in store.children(record.id):
+                if isinstance(child, (Execution, Iteration, Operation)):
+                    visit(child, record.id, context)
+
+        for context in reversed(store.children(self.repository.session.id)):
+            if isinstance(context, InputContext):
+                visit(context, None, context)
+        # Retain snapshot references so replacement is detectable without comparing payloads.
+        snapshots = tuple(record for record, _, _ in rows)
+        if len(snapshots) == len(self._snapshots) and all(
+            record is previous for record, previous in zip(snapshots, self._snapshots)
+        ):
+            return
+        self._snapshots = snapshots
+
+        selected = self.tree.currentItem()
+        selected_id = selected.data(0, Qt.ItemDataRole.UserRole) if selected is not None else None
+        expansion = {key: item.isExpanded() for key, item in self.items.items()}
+        vertical = self.tree.verticalScrollBar()
+        horizontal = self.tree.horizontalScrollBar()
+        scroll = vertical.value(), horizontal.value()
+        with QSignalBlocker(self.tree):
+            while self.tree.topLevelItemCount() > 1:
+                self.tree.takeTopLevelItem(1)
+            self.items = {}
+            for record, parent_id, context in rows:
                 label, summary, tooltip = _presentation(record, context)
+                parent = self.tree if parent_id is None else self.items[parent_id]
                 item = QTreeWidgetItem(parent, [label])
                 item.setData(0, Qt.ItemDataRole.UserRole, record.id)
                 item.setData(0, Qt.ItemDataRole.UserRole + 1, self.category(record))
@@ -141,50 +177,89 @@ class HistoryPanel(QWidget):
                     item.setIcon(0, self.tree.style().standardIcon(_STATUS_ICONS[record.status]))
                     item.setData(0, Qt.ItemDataRole.AccessibleTextRole, summary)
                 self.items[record.id] = item
-                for child in store.children(record.id):
-                    if isinstance(child, (Execution, Iteration, Operation)):
-                        add(item, child, context)
-                item.setExpanded(expansion.get(record.id, isinstance(record, InputContext)))
-
-            for context in reversed(store.children(self.repository.session.id)):
-                if isinstance(context, InputContext):
-                    add(self.tree, context, context)
+            for record, _, _ in rows:
+                self.items[record.id].setExpanded(expansion.get(record.id, isinstance(record, InputContext)))
+            self._set_visibility(self.filter.currentText())
             current = self.items.get(selected_id)
-            if current is not None:
-                self.tree.setCurrentItem(current)
-            self.summary.setText(current.data(0, _SUMMARY_ROLE) if current else _LIVE_SUMMARY)
+            if current is None or not self._is_visible(current):
+                current = self.live_item
+            self.tree.setCurrentItem(current)
+            self._update_summary(current)
+            self.tree.doItemsLayout()
+            vertical.setValue(scroll[0])
+            horizontal.setValue(scroll[1])
         self.empty.setVisible(not self.items)
-        self._apply_filter(self.filter.currentText())
+        if selected_id is not None and current is self.live_item:
+            self.live_requested.emit()
 
-    def _apply_filter(self, category):
-        for i in range(self.tree.topLevelItemCount()):
+    def _set_visibility(self, category):
+        for i in range(1, self.tree.topLevelItemCount()):
             context = self.tree.topLevelItem(i)
             visible = category == 'All'
             for j in range(context.childCount()):
                 item = context.child(j)
                 show = category == 'All' or item.data(0, Qt.ItemDataRole.UserRole + 1) == category
-                item.setHidden(not show); visible |= show
+                item.setHidden(not show)
+                visible |= show
             context.setHidden(not visible)
 
+    @staticmethod
+    def _is_visible(item):
+        while item is not None:
+            if item.isHidden():
+                return False
+            item = item.parent()
+        return True
+
+    def _apply_filter(self, category):
+        previous = self.tree.currentItem()
+        with QSignalBlocker(self.tree):
+            self._set_visibility(category)
+            current = previous if previous is not None and self._is_visible(previous) else self.live_item
+            self.tree.setCurrentItem(current)
+        if current is not previous:
+            self._selection_changed(current, previous)
+
+    def _update_summary(self, item):
+        live = item is self.live_item
+        self.summary.setText(_LIVE_SUMMARY if live else item.data(0, _SUMMARY_ROLE))
+        self.live_button.setEnabled(not live)
+
     def _selection_changed(self, current, previous):
-        if current is None:
-            self.summary.setText(_LIVE_SUMMARY)
-            self.live_requested.emit()
+        if current is None or (
+            current is not self.live_item
+            and (not self.can_inspect() or not self._is_visible(current))
+        ):
+            current = self.live_item
+            with QSignalBlocker(self.tree):
+                self.tree.setCurrentItem(current)
+        self._update_summary(current)
+        if current is self.live_item:
+            if previous is not None and previous is not self.live_item:
+                self.live_requested.emit()
         else:
-            self.summary.setText(current.data(0, _SUMMARY_ROLE))
             self.record_selected.emit(current.data(0, Qt.ItemDataRole.UserRole))
 
     def select_record(self, identity):
+        self.refresh()
         item = self.items.get(identity)
-        if item is None: return False
-        self.filter.setCurrentText('All')
+        if item is None:
+            return False
+        if not self.can_inspect():
+            self.return_to_live()
+            return False
+        if not self._is_visible(item):
+            self.filter.setCurrentText('All')
         parent = item.parent()
         while parent is not None:
-            parent.setExpanded(True); parent = parent.parent()
+            parent.setExpanded(True)
+            parent = parent.parent()
         self.tree.setCurrentItem(item)
-        if identity in self.items:
-            self.tree.scrollToItem(self.items[identity])
-        return True
+        current = self.items.get(identity)
+        if current is not None and self.tree.currentItem() is current:
+            self.tree.scrollToItem(current)
+            return True
+        return False
 
     def return_to_live(self):
-        self.tree.clearSelection(); self.tree.setCurrentItem(None)
+        self.tree.setCurrentItem(self.live_item)

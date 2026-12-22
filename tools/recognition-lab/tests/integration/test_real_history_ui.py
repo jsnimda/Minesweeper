@@ -127,6 +127,8 @@ def test_clear_confirmation_and_record_again(app, window, tmp_path, monkeypatch)
     monkeypatch.setattr(QMessageBox, 'question', lambda *args: QMessageBox.StandardButton.Yes)
     window.history_panel.clear_button.click()
     assert not window.history_panel.items and not window.history_viewer.active
+    assert window.history_panel.tree.currentItem() is window.history_panel.live_item
+    assert not window.history_panel.clear_button.isEnabled()
     window.recognition_controller.run('yolo'); deliver(app, window.operations)
     current = recorder.current_context
     assert current.id != context.id
@@ -162,6 +164,13 @@ def test_actual_tree_categories_and_operation_timing(app, window, tmp_path):
     assert timeline.canvas.trace.root.name.startswith('Measured interval bounds')
     assert timeline.canvas.trace.spans[1].duration_ms == 0.0002
     assert 'separately by clock domain' in window.history_timeline.summary.text()
+    panel.filter.setCurrentText('Recognition')
+    panel.items[iteration.id].setExpanded(False)
+    timeline.span_selected.emit('measured:trace:worker-clock', 1)
+    assert panel.filter.currentText() == 'Recognition'
+    assert panel.items[iteration.id].isExpanded()
+    assert panel.tree.currentItem() is panel.items[op.id]
+    assert window.history_viewer.record.id == op.id
     panel.return_to_live()
 
 
@@ -189,7 +198,7 @@ def test_history_presentation_and_refresh_preferences(window, tmp_path):
     assert panel.items[acquisition.id].text(0) == f'Open image · {acquisition.readable_id}'
     assert panel.items[context.id].isExpanded()
     assert not panel.items[acquisition.id].isExpanded()
-    assert panel.tree.currentItem() is None
+    assert panel.tree.currentItem() is panel.live_item
     panel.items[context.id].setExpanded(False)
     panel.items[acquisition.id].setExpanded(True)
     names = {
@@ -216,14 +225,14 @@ def test_history_presentation_and_refresh_preferences(window, tmp_path):
     newer = recorder.record_capture(window.session.frame, region=False)
     window.update_action_states()
 
-    assert [panel.tree.topLevelItem(i).data(0, Qt.ItemDataRole.UserRole) for i in range(2)] == [
+    assert [panel.tree.topLevelItem(i).data(0, Qt.ItemDataRole.UserRole) for i in range(1, 3)] == [
         newer.id, context.id,
     ]
     assert panel.items[newer.id].isExpanded()
     older_item = panel.items[context.id]
     assert not older_item.isExpanded()
     assert panel.items[acquisition.id].isExpanded()
-    assert panel.tree.currentItem() is None
+    assert panel.tree.currentItem() is panel.live_item
     assert [older_item.child(i).data(0, Qt.ItemDataRole.UserRole) for i in range(older_item.childCount())] == [
         acquisition.id, *(execution.id for execution in executions),
     ]
@@ -247,3 +256,172 @@ def test_history_presentation_and_refresh_preferences(window, tmp_path):
     panel.refresh()
     assert panel.tree.currentItem().data(0, Qt.ItemDataRole.UserRole) == run.id
     assert run.id not in panel.summary.text()
+
+
+def test_live_and_filter_navigation(window, tmp_path):
+    from recognition_lab.recognition.trace import TraceRecorder
+
+    panel = window.history_panel
+
+    def assert_live():
+        assert panel.tree.topLevelItem(0) is panel.live_item
+        assert panel.live_item.data(0, Qt.ItemDataRole.UserRole) is None
+        assert not panel.live_item.isHidden()
+        assert panel.tree.currentItem() is panel.live_item
+        assert not window.history_viewer.active
+        assert not panel.live_button.isEnabled()
+        assert not window.diagnostics_panel.isTabEnabled(window.history_timeline.index)
+        assert panel.summary.text().startswith('Live view')
+
+    categories = [panel.filter.itemText(i) for i in range(panel.filter.count())]
+    assert categories == ['All', 'Acquisition', 'Recognition', 'Solver', 'Gameplay']
+    for category in categories:
+        panel.filter.setCurrentText(category)
+        assert_live()
+
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    images = [recorder.acquisition_execution_id]
+    for region, name in ((False, 'Capture Screen'), (True, 'Capture Region')):
+        trace = TraceRecorder()
+        with trace.span(name):
+            pass
+        recorder.record_capture(window.session.frame, region=region, trace=trace.snapshot())
+        images.append(recorder.acquisition_execution_id)
+    recognition = store.create_execution(context.id, 'all recognition')
+    solver = store.create_execution(context.id, 'solver analysis')
+    gameplay = store.create_execution(context.id, 'gameplay')
+    recapture = store.create_operation(gameplay.id, 'Capture Screen')
+    panel.refresh()
+
+    for category in categories:
+        panel.filter.setCurrentText(category)
+        assert_live()
+        for identity in images:
+            assert panel.items[identity].isHidden() == (category not in ('All', 'Acquisition'))
+        assert panel.items[gameplay.id].isHidden() == (category not in ('All', 'Gameplay'))
+        assert panel.items[recapture.id].parent() is panel.items[gameplay.id]
+
+    panel.filter.setCurrentText('All')
+    assert panel.select_record(recognition.id)
+    panel.filter.setCurrentText('Recognition')
+    assert panel.tree.currentItem() is panel.items[recognition.id]
+    assert window.history_viewer.record.id == recognition.id
+    assert panel.select_record(recognition.id)
+    assert panel.filter.currentText() == 'Recognition'
+    panel.filter.setCurrentText('Solver')
+    assert_live()
+    assert panel.select_record(solver.id)
+    assert panel.filter.currentText() == 'Solver'
+    assert panel.select_record(recapture.id)
+    assert panel.filter.currentText() == 'All'
+    assert panel.items[gameplay.id].isExpanded()
+    assert panel.tree.currentItem() is panel.items[recapture.id]
+    assert window.history_viewer.record.id == recapture.id
+    panel.tree.setCurrentItem(panel.live_item)
+    assert_live()
+
+    window.capture_in_progress = True
+    try:
+        panel.tree.setCurrentItem(panel.items[recognition.id])
+        assert_live()
+        assert not panel.select_record(recognition.id)
+        assert_live()
+    finally:
+        window.capture_in_progress = False
+
+    assert panel.select_record(recognition.id)
+    store.clear_history()
+    window.update_action_states()
+    assert_live()
+    assert not panel.items
+    assert not panel.clear_button.isEnabled()
+    assert not panel.select_record(recognition.id)
+
+
+def test_history_snapshot_refresh_and_scroll(app, window, tmp_path):
+    from PySide6.QtWidgets import QHeaderView, QStyle
+    from recognition_lab.execution import Outcome
+    from recognition_lab.execution.timing import OccurrenceTiming
+
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    panel = window.history_panel
+    execution = store.create_execution(context.id, 'all recognition')
+    operation = store.create_operation(execution.id, 'Detection')
+    for index in range(100):
+        store.create_execution(context.id, f'Recognition {index}')
+    panel.refresh()
+    assert panel.select_record(operation.id)
+    parent = panel.items[execution.id]
+    panel.filter.setCurrentText('Solver')
+    panel.filter.setCurrentText('Recognition')
+    assert parent.isExpanded()
+    assert panel.select_record(operation.id)
+    selected = panel.items[operation.id]
+    panel.refresh()
+    assert panel.items[operation.id] is selected
+
+    window.explorer_tabs.setCurrentWidget(panel)
+    window.show()
+    panel.tree.header().setStretchLastSection(False)
+    panel.tree.header().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+    panel.tree.setColumnWidth(0, 2000)
+    app.processEvents()
+    bars = panel.tree.verticalScrollBar(), panel.tree.horizontalScrollBar()
+    assert all(bar.maximum() > 1 for bar in bars)
+    for bar in bars:
+        bar.setValue(1)
+
+    store.transition(execution.id, Lifecycle.RUNNING)
+    store.transition(operation.id, Lifecycle.RUNNING)
+    panel.refresh()
+    assert panel.items[operation.id] is not selected
+    assert panel.items[execution.id].isExpanded()
+    assert panel.summary.text().endswith(' · Running')
+    icon = panel.tree.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay)
+    assert panel.items[operation.id].icon(0).pixmap(16, 16).toImage() == icon.pixmap(16, 16).toImage()
+    app.processEvents()
+    assert [bar.value() for bar in bars] == [1, 1]
+
+    running_item = panel.items[operation.id]
+    timing = OccurrenceTiming('worker-clock', 100, 300, 'trace', 1, None)
+    store.record_operation_occurrence(operation.id, timing)
+    panel.refresh()
+    assert panel.items[operation.id] is not running_item
+    assert 'Measured duration: 0.0002 ms' in panel.items[operation.id].toolTip(0)
+
+    store.transition(operation.id, Lifecycle.COMPLETED, outcome=Outcome('ok'))
+    store.transition(execution.id, Lifecycle.COMPLETED)
+    panel.filter.setCurrentText('Solver')
+    extra = store.create_execution(context.id, 'solver analysis')
+    panel.refresh()
+    panel.filter.setCurrentText('Recognition')
+    assert panel.items[execution.id].isExpanded()
+    assert panel.tree.currentItem() is panel.live_item
+    assert panel.items[extra.id].isHidden()
+    assert panel.select_record(operation.id)
+    item = panel.items[operation.id]
+    assert 'Outcome: ok' in panel.summary.text()
+    assert 'Lifecycle duration:' in item.toolTip(0)
+    assert 'Measured duration:' in item.toolTip(0)
+    store.create_execution(context.id, 'new recognition')
+    panel.refresh()
+    assert panel.tree.currentItem() is panel.items[operation.id]
+    assert window.history_viewer.record.id == operation.id
+
+    window.clear_history()
+    assert panel.tree.currentItem() is panel.live_item
+    assert not window.history_viewer.active and not panel.items
+
+
+def test_history_label_without_readable_identity(window, tmp_path):
+    from dataclasses import replace
+    from recognition_lab.inspection.history_panel import _presentation
+
+    recorder, context = prepare(window, tmp_path)
+    record = recorder.repository.store.get(recorder.acquisition_execution_id)
+    label, summary, tooltip = _presentation(replace(record, readable_id=None), context)
+    assert label == 'Open image'
+    assert summary == 'Open image · Completed'
+    assert record.id in tooltip and 'Readable ID' not in tooltip
