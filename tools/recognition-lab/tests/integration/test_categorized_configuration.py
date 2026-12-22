@@ -164,7 +164,6 @@ def test_planned_options_examples_and_functional_settings_remain_separate(app, i
             ('Solver', 'Solver backend'): ('Python', 'Rust'),
             ('Solver', 'Probability method'): ('Auto', 'Local', 'Global', 'Prior-weighted local'),
             ('Gameplay', 'Gameplay execution'): ('Single step', 'Iteration-limited', 'Time-limited', 'Continuous'),
-            ('History', 'Recording level'): ('Minimal', 'Standard', 'Full'),
             ('History', 'Image storage'): ('Lossless WebP', 'PNG', 'Raw'),
         }
         for key, expected in options.items():
@@ -222,7 +221,7 @@ def test_run_configuration_naming_and_preference_ownership(app, isolate_window_p
         planned = window.configuration_dialog.planned_controls
         assert ('History', 'History memory budget') not in planned
         assert not any(category == 'General' for category, _ in planned)
-        for name in ('Recording level', 'Image storage', 'Deduplication', 'Checkpoint interval'):
+        for name in ('Image storage', 'Deduplication', 'Checkpoint interval'):
             assert ('History', name) in planned
         captured = {}
 
@@ -252,3 +251,38 @@ def test_run_configuration_naming_and_preference_ownership(app, isolate_window_p
         assert not window.configuration_dialog.isModal()
     finally:
         window.close(); app.processEvents()
+
+
+def test_evidence_policy_preference_restores(app, isolate_window_project_root):
+    from recognition_lab.app.configuration_dialog import EVIDENCE_POLICY_SETTING
+    from recognition_lab.execution.evidence import RecordingPolicy
+
+    window = MainWindow()
+    try:
+        assert not window.app_settings.contains(EVIDENCE_POLICY_SETTING)
+        assert window.history_recorder.recognition_evidence_policy is RecordingPolicy.ESSENTIAL
+        combo = window.configuration_dialog.evidence_policy
+        for policy in RecordingPolicy:
+            combo.setCurrentIndex(combo.findData(policy.value))
+            assert window.history_recorder.recognition_evidence_policy is policy
+            assert combo.currentText() == policy.value.title()
+        window.model_controls.batch_size.setValue(7)
+        restored = MainWindow()
+        try:
+            assert restored.configuration_dialog.evidence_policy.currentData() == 'full'
+            assert restored.history_recorder.recognition_evidence_policy is RecordingPolicy.FULL
+            assert restored.model_controls.batch_size.value() == 7
+        finally:
+            restored.close()
+
+        window.app_settings.setValue(EVIDENCE_POLICY_SETTING, 'unsupported')
+        restored = MainWindow()
+        try:
+            assert restored.configuration_dialog.evidence_policy.currentData() == 'essential'
+            assert restored.history_recorder.recognition_evidence_policy is RecordingPolicy.ESSENTIAL
+            assert restored.model_controls.batch_size.value() == 7
+        finally:
+            restored.close()
+    finally:
+        window.close()
+        app.processEvents()

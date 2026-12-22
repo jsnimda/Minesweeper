@@ -3,9 +3,11 @@ from threading import Event, get_ident
 
 import numpy as np
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 
 from recognition_lab.execution import Lifecycle
+from recognition_lab.execution.evidence import RecordingPolicy
 from tests.integration.test_gameplay_workflow import game, drain, set_analysis
 from tests.integration.test_capture_continuation import window
 
@@ -32,13 +34,18 @@ def stages_for(repo, execution, status):
     return operations
 
 
-def test_single_step_records_plan_report_and_results(app, game):
+@pytest.mark.parametrize('policy', tuple(RecordingPolicy))
+def test_single_step_records_plan_report_and_results(app, game, policy):
     context = context_for(game)
     original = game.window.session.frame.image.copy()
+    combo = game.window.configuration_dialog.evidence_policy
+    combo.setCurrentIndex(combo.findData(policy.value))
     game.window.gameplay_controller.start()
+    combo.setCurrentIndex(combo.findData('full' if policy is RecordingPolicy.ESSENTIAL else 'essential'))
     drain(app, game.window)
     repo, execution, artifacts = record_for(game, context)
     assert execution.status == Lifecycle.COMPLETED and execution.duration_ns is not None
+    assert execution.recognition_evidence_policy is policy
     assert execution.configuration.values['workflow'] == 'single_step'
     assert execution.configuration.values['capture']['backend'] == 'MSS'
     assert execution.configuration.values['solver']['mode']
@@ -54,6 +61,11 @@ def test_single_step_records_plan_report_and_results(app, game):
     stages = stages_for(repo, execution, Lifecycle.COMPLETED)
     assert [op.name for op in stages] == ['Mouse execution', 'Recapture', 'Cell recognition', 'Solver analysis']
     assert all(op.status == Lifecycle.COMPLETED for op in stages)
+    inspector = game.window.history_inspector
+    for record in (repo.store.get(stages[2].iteration_id), stages[2]):
+        inspector.set_record(record)
+        item, = inspector.properties.findItems('Recognition evidence recording', Qt.MatchFlag.MatchExactly)
+        assert item.text(1) == policy.value.title()
     for op, kind in zip(stages, ('gameplay_execution_report', 'gameplay_recapture', 'recognition_cells', 'solver_result')):
         assert artifacts[kind] in repo.store.output_artifacts(op.id)
         assert artifacts[kind].producer_id == op.id

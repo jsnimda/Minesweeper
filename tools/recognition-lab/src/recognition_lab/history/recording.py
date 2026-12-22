@@ -6,6 +6,7 @@ from weakref import ref
 import numpy as np
 
 from ..execution import InputContext, Lifecycle, Outcome
+from ..execution.evidence import RecordingPolicy
 from .repository import HistoryRepository
 from .trace_timing import occurrence_from_trace_span
 
@@ -14,6 +15,7 @@ class HistoryRecorder:
     """Track the current input context; never owns or changes live frame state."""
     def __init__(self, repository: HistoryRepository | None = None):
         self.repository = repository if repository is not None else HistoryRepository()
+        self.recognition_evidence_policy = RecordingPolicy.ESSENTIAL
         self._current_id = None
         self._frame_ref = None
         self._image_artifact_id = None

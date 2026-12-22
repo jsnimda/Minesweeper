@@ -165,7 +165,9 @@ class RecognitionExecutionRecorder:
             if supplier is None:
                 raise ValueError('Recognition request has no configuration supplier')
             configuration = ConfigurationSnapshot(supplier())
-            execution = store.create_execution(context.id, operation.label, configuration=configuration)
+            execution = store.create_execution(
+                context.id, operation.label, configuration=configuration,
+                recognition_evidence_policy=self.recorder.recognition_evidence_policy)
             self._jobs[operation.job] = _Job(operation, execution.id)
             store.add_input(execution.id, artifact.id)
             store.transition(execution.id, Lifecycle.RUNNING)

@@ -51,6 +51,9 @@ class HistoryInspector(QWidget):
             parent = add(self.properties, 'Parent execution', execution.id)
             parent.setData(0, Qt.ItemDataRole.UserRole, execution.id)
         if execution is not None:
+            policy = execution.recognition_evidence_policy
+            add(self.properties, 'Recognition evidence recording',
+                policy.value.title() if policy is not None else 'Not recorded')
             add(self.properties, 'Configuration', dict(execution.configuration.values) if execution.configuration else None)
         refs = artifacts(self.repository.store, record)
         if not refs: add(self.properties, 'Artifacts', None)

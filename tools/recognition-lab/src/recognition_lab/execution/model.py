@@ -13,6 +13,7 @@ from types import MappingProxyType
 from typing import TypeVar
 from uuid import uuid4
 
+from .evidence import RecordingPolicy
 from .timing import OccurrenceTiming, RecordedOccurrence
 
 
@@ -117,6 +118,7 @@ class Execution(Work):
     input_context_id: str
     name: str
     configuration: ConfigurationSnapshot | None = None
+    recognition_evidence_policy: RecordingPolicy | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -320,11 +322,15 @@ class ExecutionStore:
         return context, artifacts
 
     def create_execution(self, input_context_id: str, name: str, *,
-                         configuration: ConfigurationSnapshot | None = None) -> Execution:
+                         configuration: ConfigurationSnapshot | None = None,
+                         recognition_evidence_policy: RecordingPolicy | None = None) -> Execution:
         self._parent(input_context_id, InputContext)
         if configuration is not None and not isinstance(configuration, ConfigurationSnapshot):
             raise TypeError('configuration must be a ConfigurationSnapshot')
+        if recognition_evidence_policy is not None and not isinstance(recognition_evidence_policy, RecordingPolicy):
+            raise TypeError('recognition_evidence_policy must be a RecordingPolicy')
         return self._add(Execution(self._id_factory(), input_context_id, name, configuration,
+                                   recognition_evidence_policy=recognition_evidence_policy,
                                    **self._creation_time()), input_context_id)
 
     def create_iteration(self, execution_id: str, name: str) -> Iteration:

@@ -7,6 +7,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..execution.evidence import EvidenceOrigin
+
 
 def _values(array):
     """Convert numeric arrays to immutable nested tuples of Python scalars."""
@@ -149,6 +151,7 @@ class DenseInspectionSnapshot:
     model_id: int
     device: str
     duration_ms: float
+    origin: EvidenceOrigin = EvidenceOrigin.DIAGNOSTIC_REINFERENCE
 
     def fields(self):
         """Return independently owned channel-first values for inspection."""

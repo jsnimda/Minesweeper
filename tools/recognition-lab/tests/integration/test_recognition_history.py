@@ -5,6 +5,7 @@ from PIL import Image
 from recognition_lab.app import main_window as ui
 from recognition_lab.capture.frame import Frame
 from recognition_lab.execution import Lifecycle
+from recognition_lab.execution.evidence import EvidenceOrigin, RecordingPolicy
 from recognition_lab.recognition.results import CompleteRecognition, Detection, RecognitionResult
 from tests.integration.test_capture_continuation import window
 from tests.support.operations import deliver
@@ -647,13 +648,22 @@ def setup_dense(window, tmp_path):
     return recorder, context
 
 
-def test_dense_accepted_delivery_records_independent_values(app, window, tmp_path, monkeypatch):
+@pytest.mark.parametrize('policy', tuple(RecordingPolicy))
+def test_dense_accepted_delivery_records_independent_values(app, window, tmp_path, monkeypatch, policy):
     import recognition_lab.recognition.controller as controller_module
     from recognition_lab.inspection.dense_inspection import DensePrediction
 
     recorder, context = setup_dense(window, tmp_path)
     fields = np.arange(9 * 40 * 40, dtype=np.float32).reshape(9, 40, 40)
-    monkeypatch.setattr(controller_module, 'predict_dense', lambda pipeline, request: DensePrediction(request, fields, 12.5))
+    calls = []
+
+    def predict(pipeline, request):
+        calls.append(request)
+        return DensePrediction(request, fields, 12.5)
+
+    window.configuration_dialog.evidence_policy.setCurrentIndex(
+        window.configuration_dialog.evidence_policy.findData(policy.value))
+    monkeypatch.setattr(controller_module, 'predict_dense', predict)
     window.recognition_controller.run_dense_inspection()
     deliver(app, window.operations)
     store = recorder.repository.store
@@ -664,6 +674,9 @@ def test_dense_accepted_delivery_records_independent_values(app, window, tmp_pat
     assert store.artifact_producer(output.id) == execution
     assert store.input_artifacts(execution.id) == (store.initial_artifacts(context.id)[0],)
     assert execution.configuration.values['dense']['device'] == 'cpu'
+    assert execution.recognition_evidence_policy is policy
+    assert len(calls) == 1
+    assert value.origin is EvidenceOrigin.DIAGNOSTIC_REINFERENCE
     assert value.shape == (9, 40, 40) and value.selection_kind == 'trial'
     np.testing.assert_array_equal(value.fields(), fields)
     assert value.known_mask().shape == (40, 40)
@@ -1299,3 +1312,51 @@ def test_historical_observation_switch_and_ambiguous_artifact(window, tmp_path, 
     for operation in store.children(run.id)[-2:]:
         assert panel.select_record(operation.id)
         assert tree.topLevelItemCount() == 0
+
+
+def test_execution_captures_evidence_policy_before_async_delivery(app, window, tmp_path):
+    from dataclasses import FrozenInstanceError
+
+    recorder, context = prepare(window, tmp_path)
+    store = recorder.repository.store
+    calls = []
+
+    def detect(*args):
+        result = RecognitionResult([Detection('grid', .9, (1, 2, 10, 12))])
+        calls.append(result)
+        return result
+
+    window.pipeline.detect = detect
+    combo = window.configuration_dialog.evidence_policy
+    acquisition, = store.children(context.id)
+    assert acquisition.recognition_evidence_policy is None
+    window.history_inspector.set_record(acquisition)
+    properties = window.history_inspector.properties
+    assert properties.findItems('Recognition evidence recording', ui.Qt.MatchFlag.MatchExactly)[0].text(1) == 'Not recorded'
+
+    for current, subsequent in zip(
+        (RecordingPolicy.ESSENTIAL, RecordingPolicy.FULL, RecordingPolicy.DETAILED),
+        (RecordingPolicy.FULL, RecordingPolicy.DETAILED, RecordingPolicy.ESSENTIAL),
+    ):
+        assert combo.currentData() == current.value
+        window.recognition_controller.run('yolo')
+        running = recognition_executions(store, context)[-1]
+        assert running.recognition_evidence_policy is current
+        with pytest.raises(FrozenInstanceError):
+            running.recognition_evidence_policy = subsequent
+        combo.setCurrentIndex(combo.findData(subsequent.value))
+        deliver(app, window.operations)
+        completed = store.get(running.id)
+        assert completed.status == Lifecycle.COMPLETED
+        assert completed.recognition_evidence_policy is current
+        assert window.session.result.detections == calls[-1].detections
+        assert 'recognition_detection' in {
+            item.artifact_type for item in store.execution_output_artifacts(completed.id)
+        }
+        window.history_inspector.set_record(completed)
+        assert properties.findItems('Recognition evidence recording', ui.Qt.MatchFlag.MatchExactly)[0].text(1) == current.value.title()
+
+    executions = recognition_executions(store, context)
+    assert len(calls) == len(executions) == 3
+    assert len({tuple(artifact.artifact_type for artifact in store.execution_output_artifacts(execution.id))
+                for execution in executions}) == 1
