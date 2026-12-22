@@ -1,8 +1,8 @@
 """One guarded gameplay cycle, coordinating GUI capture and worker inference."""
 from contextlib import contextmanager
 import sys
-from threading import Lock
-from time import perf_counter
+from threading import Lock, get_ident
+from time import perf_counter, perf_counter_ns
 
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QMessageBox
@@ -17,6 +17,7 @@ from .macos_game_activation import MacGameActivation
 
 
 _TIMING_LABELS = (
+    ('activation', 'Game activation'),
     ('capture', 'Screen capture'),
     ('mouse', 'Mouse execution'),
     ('waiting', 'Scheduled waiting'),
@@ -34,6 +35,20 @@ class GameplayTimings:
         self._counts = {key: 0 for key, _ in _TIMING_LABELS}
         self._durations = dict.fromkeys(self._counts, 0.0)
         self._running = {}
+        self._measurements = {}
+
+    @contextmanager
+    def occurrence(self, stage):
+        start = perf_counter_ns()
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._measurements[stage] = (start, perf_counter_ns(), get_ident())
+
+    def measurement(self, stage):
+        with self._lock:
+            return self._measurements.get(stage)
 
     def begin(self, key):
         token = object()
@@ -176,10 +191,13 @@ class GameplayController:
         w = self.window
         self.timings = GameplayTimings()
         if executor is not None:
-            executor.measure_action = lambda: self.timings.measure('mouse')
+            timings = self.timings
+            executor.measure_action = lambda: timings.measure('mouse')
         self._serial += 1
         self.active = True
         self._stage = None
+        self._activation_timing = None
+        self._waiting = None
         self._outcome = self._error = None
         self._invalidated = False
         self.executor = executor
@@ -228,11 +246,12 @@ class GameplayController:
     def _schedule(self, fn, delay=0):
         serial = self._serial
         timings = self.timings
-        waiting = timings.begin('waiting')
+        waiting = self._waiting = timings.begin('waiting')
         def run():
             timings.end(waiting)
             if not self.active or serial != self._serial:
                 return
+            self._waiting = None
             if not self._current():
                 self._finish('Gameplay request became obsolete')
                 return
@@ -243,6 +262,7 @@ class GameplayController:
         QTimer.singleShot(delay, run)
 
     def _activate_game(self):
+        self._activation_timing = self.timings.begin('activation')
         self._game_activation = MacGameActivation(self.frame, self.grid, self.executor)
         self._game_activation.start()
         self._focus_checks_remaining = 20
@@ -250,6 +270,7 @@ class GameplayController:
 
     def _check_game_activation(self):
         if self._game_activation.confirmed():
+            self.timings.end(self._activation_timing)
             self._schedule(self._execute_batch, self.initial_delay)
             return
         self._focus_checks_remaining -= 1
@@ -272,14 +293,35 @@ class GameplayController:
         if self._game_activation is not None and not self._game_activation.confirmed():
             raise ValueError('Game application is no longer frontmost')
         self._invalidate()
-        self._stage = 'batch'
-        self._outcome = None
-        self.window.operations.start_worker(self.executor.execute, self._accept_worker,
-                                            operation='gameplay batch')
+        self._start_worker('batch', self.executor.execute)
 
-    def _accept_worker(self, value):
-        if self._current():
-            self._outcome = value
+    def _start_worker(self, stage, work, timing_key=None):
+        operations = self.window.operations
+        if operations.active:
+            raise RuntimeError('Another operation is active')
+        self._start_stage(stage)
+        serial, timings = self._serial, self.timings
+
+        def compute():
+            with timings.occurrence(stage):
+                if timing_key is None:
+                    return work()
+                return _timed_call(timings, timing_key, work)
+
+        def accept(value):
+            if serial == self._serial and self._current():
+                self._outcome = value
+
+        operations.start_worker(compute, accept, operation=f'gameplay {stage}')
+
+    def _start_stage(self, stage):
+        self._stage = stage
+        self._outcome = None
+        self._record_history('stage_started', stage)
+
+    def _complete_stage(self):
+        self._record_history('stage_finished', self.timings.measurement(self._stage))
+        self._stage = self._outcome = None
 
     def handle_failure(self, operation, error, details):
         if operation.label not in ('gameplay batch', 'gameplay recognition', 'gameplay analysis'):
@@ -288,7 +330,7 @@ class GameplayController:
         return True
 
     def operation_finished(self):
-        if not self.active or self._stage is None:
+        if not self.active or self._stage not in ('batch', 'recognition', 'analysis'):
             return
         if not self._current():
             self._finish('Gameplay request became obsolete')
@@ -297,11 +339,11 @@ class GameplayController:
             self._finish(self._error or 'Gameplay worker did not produce a current result')
             return
         stage, value = self._stage, self._outcome
-        self._stage = self._outcome = None
         if stage == 'batch':
             if value.error or value.cancelled:
                 self._finish(value.error or 'Gameplay cancelled', cancelled=value.cancelled)
             else:
+                self._complete_stage()
                 self._schedule(self._refresh, self.capture_delay)
         elif stage == 'recognition':
             self._schedule(lambda: self._accept_recognition(value))
@@ -318,7 +360,8 @@ class GameplayController:
 
     def _refresh(self):
         self._invalidate()
-        with self.timings.measure('final_capture'):
+        self._start_stage('recapture')
+        with self.timings.occurrence('recapture'), self.timings.measure('final_capture'):
             frame = self._capture()
         self._record_history('recaptured', frame)
         if frame.size != self.frame.size or frame.mapping != self.frame.mapping:
@@ -334,11 +377,10 @@ class GameplayController:
         self.cell_version = w.session.selection.cell_version(self.identity)
         w.result_tree_controller.rebuild()
         w.refresh_selection()
-        self._stage = 'recognition'
-        timings = self.timings
-        w.operations.start_worker(lambda: _timed_call(timings, 'final_recognition',
-                                                       lambda: w.pipeline.recognize_cells(frame.image, self.result, self.grid)),
-                                  self._accept_worker, operation='gameplay recognition')
+        self._complete_stage()
+        result, grid = self.result, self.grid
+        self._start_worker('recognition', lambda: w.pipeline.recognize_cells(frame.image, result, grid),
+                           'final_recognition')
 
     def _accept_recognition(self, value):
         w = self.window
@@ -348,13 +390,11 @@ class GameplayController:
         self.cell_version = w.session.selection.cell_version(self.identity)
         self._recognition = value
         self._record_history('recognition', value)
+        self._complete_stage()
         request = SolverRequest(self.identity, value, self.generation, w.solver_controller.revision,
                                 w.session.selection.cell_version(self.identity), self.solver_settings)
         self._solver_request = request
-        self._stage = 'analysis'
-        timings = self.timings
-        w.operations.start_worker(lambda: _timed_call(timings, 'final_analysis', lambda: _analyze_request(request)),
-                                  self._accept_worker, operation='gameplay analysis')
+        self._start_worker('analysis', lambda: _analyze_request(request), 'final_analysis')
 
     def _accept_analysis(self, value):
         w = self.window
@@ -362,6 +402,7 @@ class GameplayController:
             raise ValueError('Refreshed solver analysis is obsolete')
         w.solver_controller._results[self.identity] = value
         self._record_history('analysis', value)
+        self._complete_stage()
         w.refresh_selection()
         self._finish(None)
 
@@ -378,17 +419,21 @@ class GameplayController:
             return
         self.active = False
         self._serial += 1
+        self.timings.end(self._waiting)
+        self.timings.end(self._activation_timing)
         counts, durations, total = self.timings.snapshot()
         report = self.executor.report if self.executor is not None else None
-        self._record_history('finished', report, error, cancelled or (report is not None and report.cancelled))
         outcome = 'completed' if error is None else ('cancelled' if cancelled or (report is not None and report.cancelled) else f'failed: {error}')
         summary = '; '.join(f'{label}: {counts[key]} / {durations[key] * 1000:.1f} ms'
                             for key, label in _TIMING_LABELS)
         actions = (f'actions: {len(report.completed)} completed, {len(report.skipped)} skipped, '
                    f'{len(self.executor.actions)} planned; ' if report is not None else '')
+        timing_summary = (f'{summary}; total: 1 / {total * 1000:.1f} ms; '
+                          'stage durations may overlap; screen capture includes final recapture')
+        self._record_history('finished', report, error, cancelled or (report is not None and report.cancelled),
+                             self.timings.measurement(self._stage), timing_summary)
         w.log_event('info' if error is None else 'warning', 'gameplay',
-                    f'{outcome}; {actions}{summary}; total: 1 / {total * 1000:.1f} ms; '
-                    'stage durations may overlap; screen capture includes final recapture')
+                    f'{outcome}; {actions}{timing_summary}')
         if error and self.window.session.frame is self.frame and self.window.session.selection.geometry_id() == self.identity:
             self._invalidate()
         w.capture_in_progress = False

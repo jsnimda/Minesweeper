@@ -1,7 +1,12 @@
+from dataclasses import replace
+from threading import Event, get_ident
+
 import numpy as np
+import pytest
+from PySide6.QtTest import QTest
 
 from recognition_lab.execution import Lifecycle
-from tests.integration.test_gameplay_workflow import game, drain
+from tests.integration.test_gameplay_workflow import game, drain, set_analysis
 from tests.integration.test_capture_continuation import window
 
 
@@ -13,8 +18,18 @@ def context_for(game):
 def record_for(game, context):
     repo = game.window.history_recorder.repository
     execution, = repo.store.children(context.id)
-    artifacts = {item.artifact_type: item for item in repo.store.output_artifacts(execution.id)}
+    artifacts = {item.artifact_type: item for item in repo.store.execution_output_artifacts(execution.id)}
     return repo, execution, artifacts
+
+
+def stages_for(repo, execution, status):
+    iteration, = repo.store.children(execution.id)
+    assert iteration.readable_id.startswith('I')
+    assert iteration.status == status and iteration.duration_ns is not None
+    operations = repo.store.children(iteration.id)
+    assert all(op.iteration_id == iteration.id and op.execution_id == execution.id
+               and op.readable_id.startswith('OP') and op.duration_ns is not None for op in operations)
+    return operations
 
 
 def test_single_step_records_plan_report_and_results(app, game):
@@ -33,6 +48,18 @@ def test_single_step_records_plan_report_and_results(app, game):
     report = repo.payload(artifacts['gameplay_execution_report'].id)
     assert report['completed'] == ({'kind': 'reveal', 'cell': (0, 1)},) and report['finished']
     assert {'gameplay_recapture', 'recognition_cells', 'solver_result'} <= artifacts.keys()
+    stages = stages_for(repo, execution, Lifecycle.COMPLETED)
+    assert [op.name for op in stages] == ['Mouse execution', 'Recapture', 'Cell recognition', 'Solver analysis']
+    assert all(op.status == Lifecycle.COMPLETED for op in stages)
+    for op, kind in zip(stages, ('gameplay_execution_report', 'gameplay_recapture', 'recognition_cells', 'solver_result')):
+        assert repo.store.output_artifacts(op.id) == (artifacts[kind],)
+        assert artifacts[kind].producer_id == op.id
+        occurrence = op.occurrence.occurrence
+        assert op.started_ns <= occurrence.start_ns <= occurrence.end_ns <= op.finished_ns
+        assert (occurrence.thread_id == get_ident()) == (op.name == 'Recapture')
+    assert repo.store.output_artifacts(execution.id) == (artifacts['gameplay_plan'],)
+    timing, = repo.store.events(execution.id)
+    assert timing.event_type == 'gameplay_timing' and 'Scheduled waiting:' in timing.detail
     assert np.array_equal(repo.payload(artifacts['gameplay_recapture'].id), game.pixels)
     assert game.window.history_recorder.current_context.id == context.id
     assert len(repo.store.children(repo.session.id)) == 1
@@ -47,6 +74,8 @@ def test_recapture_analyze_has_no_actions(app, game):
     assert execution.configuration.values['workflow'] == 'recapture_analyze'
     assert {'gameplay_recapture', 'recognition_cells', 'solver_result'} <= artifacts.keys()
     assert 'gameplay_plan' not in artifacts and 'gameplay_execution_report' not in artifacts
+    stages = stages_for(repo, execution, Lifecycle.COMPLETED)
+    assert [op.name for op in stages] == ['Recapture', 'Cell recognition', 'Solver analysis']
     assert not game.mouse.clicks and game.window.history_recorder.current_context.id == context.id
 
 
@@ -62,6 +91,9 @@ def test_partial_failure_keeps_report_and_recapture(app, game, monkeypatch):
     assert {'gameplay_plan', 'gameplay_execution_report', 'gameplay_recapture'} <= artifacts.keys()
     assert len(repo.payload(artifacts['gameplay_execution_report'].id)['completed']) == 1
     assert 'recognition_cells' not in artifacts
+    stages = stages_for(repo, execution, Lifecycle.FAILED)
+    assert [op.status for op in stages] == [Lifecycle.COMPLETED, Lifecycle.COMPLETED, Lifecycle.FAILED]
+    assert stages[-1].occurrence is not None
 
 
 def test_recording_failure_does_not_disrupt_workflow(app, game, monkeypatch):
@@ -94,6 +126,10 @@ def test_cancelled_before_batch_keeps_plan_and_report(app, game, monkeypatch):
     assert not repo.payload(artifacts['gameplay_execution_report'].id)['completed']
     assert 'gameplay_plan' in artifacts and 'gameplay_recapture' not in artifacts
     assert not game.mouse.clicks
+    assert stages_for(repo, execution, Lifecycle.CANCELLED) == ()
+    before = repo.store.events(execution.id)
+    pending[0]()
+    assert repo.store.get(execution.id) == execution and repo.store.events(execution.id) == before
 
 
 def test_no_context_does_not_block_refresh(app, game):
@@ -103,3 +139,172 @@ def test_no_context_does_not_block_refresh(app, game):
     drain(app, game.window)
     assert game.window.solver_controller.current_result is not None
     assert recorder.repository.store.children(recorder.repository.session.id) == ()
+
+
+@pytest.mark.parametrize(('failure', 'expected_names', 'outputs', 'detail'), [
+    ('capture', ('Recapture',), set(), 'capture failed'),
+    ('mapping', ('Recapture',), {'gameplay_recapture'}, 'mapping changed'),
+    ('recognition', ('Recapture', 'Cell recognition'), {'gameplay_recapture'}, 'recognition is obsolete'),
+    ('solver', ('Recapture', 'Cell recognition', 'Solver analysis'),
+     {'gameplay_recapture', 'recognition_cells'}, 'solver failed'),
+    ('solver_rejection', ('Recapture', 'Cell recognition', 'Solver analysis'),
+     {'gameplay_recapture', 'recognition_cells'}, 'analysis is obsolete'),
+])
+def test_refresh_stage_failure_preserves_prior_evidence(app, game, monkeypatch, failure, expected_names, outputs, detail):
+    from recognition_lab.app import gameplay_controller, main_window
+
+    context = context_for(game)
+    w = game.window
+
+    def fail_capture(*args):
+        raise RuntimeError('capture failed')
+
+    def fail_solver(*args):
+        raise RuntimeError('solver failed')
+
+    if failure == 'capture':
+        monkeypatch.setattr(main_window, 'capture_frame', fail_capture)
+    elif failure == 'mapping':
+        capture = main_window.capture_frame
+
+        def incompatible(*args):
+            frame = capture(*args)
+            return replace(frame, mapping=replace(frame.mapping, origin_x=1))
+
+        monkeypatch.setattr(main_window, 'capture_frame', incompatible)
+    elif failure == 'recognition':
+        monkeypatch.setattr(w.session.selection, 'publish_cell_result', lambda *args: False)
+    elif failure == 'solver':
+        monkeypatch.setattr(gameplay_controller, '_analyze_request', fail_solver)
+    else:
+        analyze = gameplay_controller._analyze_request
+        monkeypatch.setattr(gameplay_controller, '_analyze_request',
+                            lambda request: replace(analyze(request), request=replace(request)))
+
+    w.gameplay_controller.start_refresh()
+    drain(app, w)
+    repo, execution, artifacts = record_for(game, context)
+    assert execution.status == Lifecycle.FAILED and detail in execution.outcome.detail
+    assert set(artifacts) == outputs
+    stages = stages_for(repo, execution, Lifecycle.FAILED)
+    assert tuple(op.name for op in stages) == expected_names
+    assert all(op.status == Lifecycle.COMPLETED for op in stages[:-1])
+    assert stages[-1].status == Lifecycle.FAILED and detail in stages[-1].outcome.detail
+    assert w.solver_controller.current_result is None
+
+
+def test_partial_mouse_failure_records_completed_action(app, game, monkeypatch):
+    context = context_for(game)
+    set_analysis(game.window, safe=((0, 1), (0, 2)))
+    click = game.mouse.click
+
+    def fail_second(**kwargs):
+        if game.mouse.clicks:
+            raise RuntimeError('second click failed')
+        click(**kwargs)
+
+    monkeypatch.setattr(game.mouse, 'click', fail_second)
+    game.window.gameplay_controller.start()
+    drain(app, game.window)
+    repo, execution, artifacts = record_for(game, context)
+    stage, = stages_for(repo, execution, Lifecycle.FAILED)
+    assert stage.status == Lifecycle.FAILED and 'second click failed' in stage.outcome.detail
+    report = repo.payload(artifacts['gameplay_execution_report'].id)
+    assert report['completed'] == ({'kind': 'reveal', 'cell': (0, 1)},)
+    assert report['failed'] == {'kind': 'reveal', 'cell': (0, 2)}
+    assert set(artifacts) == {'gameplay_plan', 'gameplay_execution_report'}
+
+
+@pytest.mark.parametrize('stage', ['batch', 'recognition', 'analysis'])
+def test_cancel_during_worker_closes_history_and_ignores_late_result(app, game, monkeypatch, stage):
+    from recognition_lab.app import gameplay_controller
+    from recognition_lab.gameplay_execution import GameplayExecutor
+
+    context = context_for(game)
+    w = game.window
+    controller = w.gameplay_controller
+    entered, release = Event(), Event()
+    owner, name = {
+        'batch': (GameplayExecutor, 'execute'),
+        'recognition': (w.pipeline, 'recognize_cells'),
+        'analysis': (gameplay_controller, '_analyze_request'),
+    }[stage]
+    original = getattr(owner, name)
+
+    def blocked(*args):
+        entered.set()
+        if not release.wait(5):
+            raise RuntimeError('test did not release worker')
+        return original(*args)
+
+    monkeypatch.setattr(owner, name, blocked)
+    (controller.start if stage == 'batch' else controller.start_refresh)()
+    try:
+        for _ in range(30):
+            if entered.is_set():
+                break
+            QTest.qWait(80)
+        assert entered.is_set()
+        repo, execution, _ = record_for(game, context)
+        iteration, = repo.store.children(execution.id)
+        active = repo.store.children(iteration.id)[-1]
+        assert execution.status == iteration.status == active.status == Lifecycle.RUNNING
+        controller.cancel()
+        cancelled = repo.store.get(execution.id)
+        assert cancelled.status == (Lifecycle.RUNNING if stage == 'batch' else Lifecycle.CANCELLED)
+    finally:
+        release.set()
+
+    drain(app, w)
+    for _ in range(30):
+        if not w.operations.active:
+            break
+        QTest.qWait(80)
+    assert not w.operations.active
+    repo, execution, artifacts = record_for(game, context)
+    assert execution.status == Lifecycle.CANCELLED
+    operations = stages_for(repo, execution, Lifecycle.CANCELLED)
+    assert operations[-1].status == Lifecycle.CANCELLED
+    assert all(op.status == Lifecycle.COMPLETED for op in operations[:-1])
+    assert 'solver_result' not in artifacts
+    if stage == 'batch':
+        assert repo.payload(artifacts['gameplay_execution_report'].id)['cancelled']
+        assert not game.mouse.clicks
+    else:
+        assert execution == cancelled and operations[-1].occurrence is None
+
+
+def test_gameplay_history_tree_preserves_order_inspection_and_summary(app, game):
+    context = context_for(game)
+    w = game.window
+    w.gameplay_controller.start()
+    drain(app, w)
+    repo, execution, artifacts = record_for(game, context)
+    operations = stages_for(repo, execution, Lifecycle.COMPLETED)
+    panel = w.history_panel
+    panel.refresh()
+    panel.filter.setCurrentText('Recognition')
+    assert panel.items[execution.id].isHidden()
+    panel.filter.setCurrentText('Gameplay')
+    assert panel.select_record(execution.id)
+    assert 'Play next step' in panel.summary.text() and 'Completed' in panel.summary.text()
+    assert w.history_viewer.mode.count() == 2
+    assert w.solver_dashboard.fields['readiness'].text() == 'Historical · read-only'
+    assert w.history_viewer.solver is None
+    properties = w.history_inspector.properties
+    labels = {properties.topLevelItem(i).text(0) for i in range(properties.topLevelItemCount())}
+    for kind, ref in artifacts.items():
+        assert f'{kind} · {ref.id}' in labels
+
+    assert panel.select_record(operations[1].id)
+    assert w.history_viewer.mode.count() == 1
+    assert w.history_viewer.mode.currentText().startswith('Recaptured image')
+    assert panel.items[operations[1].id].parent().parent() is panel.items[execution.id]
+    for ordered in (operations, tuple(reversed(operations))):
+        assert panel.tree.topLevelItem(0) is panel.live_item
+        assert panel.tree.currentItem() is panel.items[operations[1].id]
+        iteration = panel.items[operations[1].iteration_id]
+        assert iteration.isExpanded() and iteration.parent().isExpanded()
+        assert [iteration.child(i) for i in range(iteration.childCount())] == [panel.items[op.id] for op in ordered]
+        panel.order_button.click()
+    panel.return_to_live()

@@ -74,7 +74,8 @@ def test_gameplay_resumes_after_clear(app, game):
     context = recorder.current_context
     execution, = recorder.repository.store.children(context.id)
     assert context.id != old.id and execution.status == Lifecycle.COMPLETED
-    assert {a.artifact_type for a in recorder.repository.store.output_artifacts(execution.id)} >= {'gameplay_recapture', 'solver_result'}
+    outputs = recorder.repository.store.execution_output_artifacts(execution.id)
+    assert {artifact.artifact_type for artifact in outputs} >= {'gameplay_recapture', 'solver_result'}
     w.clear_history()
 
 
