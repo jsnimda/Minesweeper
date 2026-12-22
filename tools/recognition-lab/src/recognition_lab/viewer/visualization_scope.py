@@ -25,7 +25,7 @@ def resolve_visualization(snapshot, identity, *, association=None):
     detections = snapshot.result.detections
     token = (snapshot.detection_id(0).snapshot if detections else
              snapshot.geometry_id(0).snapshot if snapshot.result.grids else None)
-    if identity.snapshot is not token:
+    if identity.kind in ('game', 'unassociated') and identity.snapshot != token:
         return overview
     if identity.kind in ('game', 'unassociated') and association is None:
         association = associate_games(detections)

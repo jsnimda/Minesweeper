@@ -104,6 +104,10 @@ class InspectorController:
         sections, numeric = inspection_content(self.session, self.pipeline, self.current_group())
         self.numeric_previews.set_result(numeric)
         self.numeric_diagnostics.set_result(numeric)
+        self.show_properties(sections)
+
+    def show_properties(self, sections):
+        self.sections = sections
         self.inspect.clear()
         for section in sections:
             heading = QTreeWidgetItem(self.inspect, [section.title, ''])
@@ -127,9 +131,8 @@ class InspectorController:
             QApplication.clipboard().setText(value)
 
     def copy_inspect_report(self):
-        sections, _ = inspection_content(self.session, self.pipeline, self.current_group())
-        if sections:
-            QApplication.clipboard().setText(property_report(sections))
+        if self.sections:
+            QApplication.clipboard().setText(property_report(self.sections))
 
     def inspect_context_menu(self, position):
         item = self.inspect.itemAt(position)

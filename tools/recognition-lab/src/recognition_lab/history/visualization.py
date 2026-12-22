@@ -23,6 +23,10 @@ class RecordedGeometry:
     boundary_search = None
 
     @property
+    def detection_index(self):
+        return self.crop.detection_index
+
+    @property
     def compact_result(self):
         return self
 
@@ -58,6 +62,11 @@ class HistoricalVisualization:
     grids: tuple = ()
     boards: tuple = ()
     numeric_labels: tuple = ()
+    detection_artifact: str | None = None
+    geometry_artifact: str | None = None
+    cell_results: tuple = ()
+    numeric_results: tuple = ()
+    board_indices: tuple = ()
 
 
 def visualization_key(repository, state, observation_id):
@@ -136,27 +145,41 @@ def prepare_visualization(repository, key):
                 if grid.accepted and grid_counts[grid.crop.detection_index] == 1}
 
     boards = []
+    board_indices = []
+    cells = []
     if geometry is not None and detection is not None:
-        values = [load(item, CellResultSnapshot) for item in cell_items
+        values = [(item.reference.id, load(item, CellResultSnapshot)) for item in cell_items
                   if dependency(item, GEOMETRY) == geometry
                   and (dependency(item, DETECTION) == detection
                        or (not any(kind == DETECTION for kind, _ in inputs[item.reference.id])
                            and dependency(geometry, DETECTION) == detection))]
-        counts = Counter(value.detection_index for value in values if value is not None)
-        for value in values:
+        counts = Counter(value.detection_index for _, value in values if value is not None)
+        for artifact, value in values:
+            if value is not None:
+                cells.append((artifact, value))
             if (value is not None and value.scope == 'full' and not value.carried_forward
                     and counts[value.detection_index] == 1
                     and accepted.get(value.detection_index) == (value.x_edges, value.y_edges)):
+                board_indices.append(value.detection_index)
                 boards.append(RecordedBoard(value.x_edges, value.y_edges, np.asarray(value.extraction_valid),
                                             np.asarray(value.predictions),
                                             np.asarray(value.visible_probabilities).max(axis=-1)))
 
-    values = [load(item, NumericResultSnapshot) for item in numeric_items
+    values = [(item.reference.id, load(item, NumericResultSnapshot)) for item in numeric_items
               if detection is not None and dependency(item, DETECTION) == detection]
-    counts = Counter(value.detection_index for value in values if value is not None)
-    labels = tuple((value.detection_index, value.text) for value in values
+    counts = Counter(value.detection_index for _, value in values if value is not None)
+    labels = tuple((value.detection_index, value.text) for _, value in values
                    if value is not None and counts[value.detection_index] == 1
                    and 0 <= value.detection_index < len(detections)
                    and detections[value.detection_index].name in ('timer', 'mine_counter')
                    and value.detection_name in (None, detections[value.detection_index].name))
-    return HistoricalVisualization(detections, grids, tuple(boards), labels)
+    return HistoricalVisualization(
+        detections, grids, tuple(boards), labels,
+        detection.reference.id if detected is not None else None,
+        geometry.reference.id if fitted is not None else None,
+        tuple(cells), tuple((artifact, value) for artifact, value in values
+                            if value is not None and 0 <= value.detection_index < len(detections)
+                            and detections[value.detection_index].name in ('timer', 'mine_counter')
+                            and value.detection_name in (None, detections[value.detection_index].name)),
+        tuple(board_indices),
+    )

@@ -5,8 +5,9 @@ from ..viewer.viewport import reanchor_viewport
 from ..history.resolution import resolve_state
 from ..history.visualization import prepare_visualization, visualization_key
 from ..viewer.cell_visualization import CONFIDENCE_LEGEND, STATE_LEGEND
-from ..viewer.rendering import RecognitionStyle, draw, rendering_availability
-from ..viewer.visualization_scope import VisualizationScope
+from ..viewer.rendering import RecognitionStyle, draw, draw_selection, rendering_availability
+from ..viewer.selection import selection_region
+from .historical_recognition import HistoricalRecognition
 
 
 class HistoryViewer:
@@ -14,7 +15,7 @@ class HistoryViewer:
         self.window = window
         self.record = self.saved = self.state = None
         self._solver_key = self._image_key = self._visualization_key = None
-        self.prepared = None
+        self.prepared = self.presentation = self._inspector_key = None
         self._images = []
         self.mode = QComboBox()
         self.mode.setToolTip('Recorded images associated with the selected record')
@@ -26,6 +27,7 @@ class HistoryViewer:
         window.history_panel.records_refreshed.connect(self.refresh)
         window.history_panel.live_requested.connect(self.return_to_live)
         window.history_inspector.navigate.connect(window.history_panel.select_record)
+        window.explorer_tabs.currentChanged.connect(self.inspect_selection)
 
     @property
     def active(self): return self.record is not None
@@ -89,6 +91,7 @@ class HistoryViewer:
             self.mode.setCurrentIndex(selected_index)
         self.window.history_inspector.set_record(state.record, state=state)
         self.draw()
+        self.inspect_selection()
 
     def update_solver(self):
         w = self.window
@@ -120,6 +123,30 @@ class HistoryViewer:
         else: dashboard.status.setText('Historical solver result unavailable')
         for key, value in values.items(): dashboard.fields[key].setText(value)
 
+    @property
+    def inspecting_recognition(self):
+        return (self.active and self.presentation is not None
+                and bool(self.presentation.items)
+                and self.window.explorer_tabs.currentWidget() is self.window.recognition_explorer)
+
+    def inspect_selection(self, *args, reveal=False):
+        if not self.active:
+            return
+        w = self.window
+        if self.inspecting_recognition:
+            key = (self.presentation, self.presentation.selected, self.record.id)
+            if key != self._inspector_key:
+                self._inspector_key = key
+                w.inspector_controller.numeric_previews.set_result(None)
+                w.inspector_controller.show_properties(self.presentation.sections(self.record.id))
+        restore = w._inspector_widgets['properties'] if reveal and self.inspecting_recognition else None
+        w.refresh_inspector_tabs(restore=restore)
+
+    def select_object(self):
+        if self.can_inspect():
+            self.inspect_selection()
+            self.redraw()
+
     def draw(self, *args):
         if not self.active: return
         w = self.window
@@ -141,10 +168,20 @@ class HistoryViewer:
                                    'Historical image unavailable')
             w.image_status.setToolTip('Recorded pixels; historical desktop mapping unavailable')
             w.viewer_content.clear_cursor_status()
-        key = visualization_key(repository, self.state, image_key[0]) if w.canvas.source_image is not None else ()
+        key = visualization_key(repository, self.state, image_key[0])
         if key != self._visualization_key:
             self._visualization_key = key
             self.prepared = prepare_visualization(repository, key)
+        presentation_key = (image_key[0], key)
+        if self.presentation is None or self._presentation_key != presentation_key:
+            self._presentation_key = presentation_key
+            selected = self.presentation.selected if self.presentation is not None else None
+            self.presentation = HistoricalRecognition(
+                self.prepared, image_key[0], selected, self.select_object)
+            w.result_tree_controller.set_presentation(self.presentation)
+            w.update_empty_states()
+            w.result_tree.setEnabled(self.can_inspect() and bool(self.presentation.items))
+            self.inspect_selection()
             self.redraw()
         elif image_changed:
             self.redraw()
@@ -157,10 +194,28 @@ class HistoryViewer:
         result = self.prepared
         if result is None:
             return
-        scope = VisualizationScope()
+        presentation = self.presentation
+        identity = presentation.selected if presentation is not None else None
+        w.visualization_state.sync(presentation, identity)
+        scope = w.visualization_state.scope
+        grid_indices = (None if scope.grids is None else
+                        {result.grids[index].detection_index for index in scope.grids})
+        boards = tuple(board for index, board in zip(result.board_indices, result.boards, strict=True)
+                       if grid_indices is None or index in grid_indices)
+        numeric_labels = result.numeric_labels
+        if identity is not None and identity.kind == 'numeric':
+            value = presentation.resolve(identity)
+            numeric_labels = ((value.detection_index, value.text),)
+
         image_size = w.canvas.image_size
-        availability = rendering_availability(result, scope, result.numeric_labels, source_image=image_size is not None)
-        availability['cell'] = bool(result.boards)
+        availability = rendering_availability(result, scope, numeric_labels, source_image=image_size is not None)
+        availability['cell'] = image_size is not None and bool(boards)
+        if scope.detections is not None:
+            availability['detections'] &= bool(scope.detections)
+        if scope.grids is not None:
+            has_edges = any(result.grids[index].candidate_edges is not None for index in scope.grids)
+            availability['boundaries'] &= has_edges
+            availability['centers'] &= has_edges
         w.visualization_state.set_availability(availability)
         w.update_layer_tips(source_image=image_size is not None, content_mode='Source image')
         for key, widget in w.visualization_state.widgets.items():
@@ -187,17 +242,22 @@ class HistoryViewer:
         annotation_opacity = w.annotation_opacity.value() / 100
         overlap_opacity = w.annotation_overlap_opacity.value() / 100
 
+        bounds = selection_region(presentation, identity,
+                                  None if identity is not None and identity.kind in ('detection', 'numeric') else layers)
+
         def visualize(canvas, magnification, dpr):
             if cell_visible:
-                for board in result.boards:
+                for board in boards:
                     w.draw_viewer_cells(canvas, board, cell_mode, cell_opacity, magnification, fills=True)
-            draw(canvas, result, layers, style, magnification, dpr, result.numeric_labels, image_size, scope,
-                 annotation_opacity=annotation_opacity, overlap_opacity=overlap_opacity)
+            draw(canvas, result, layers, style, magnification, dpr, numeric_labels, image_size, scope,
+                 annotation_opacity=annotation_opacity, overlap_opacity=overlap_opacity, restrict_grid_lines=True)
             if cell_visible:
-                for board in result.boards:
+                for board in boards:
                     w.draw_viewer_cells(canvas, board, cell_mode, cell_opacity, magnification, fills=False)
 
-        w.canvas.set_visualization(visualize if labels else None)
+            draw_selection(canvas, bounds, magnification, dpr, style.opacity)
+
+        w.canvas.set_visualization(visualize if image_size is not None and (labels or bounds) else None)
 
     def cursor(self, inspection):
         if not self.active: self.window.viewer_content.update_cursor_status(inspection)
@@ -209,7 +269,10 @@ class HistoryViewer:
         image, transform, mode, workspace, inspector, inspection_panel, evidence, size, dpr, window_size = self.saved
         self.record = self.saved = self.state = None
         self._solver_key = self._image_key = self._visualization_key = None
-        self.prepared = None
+        self.prepared = self.presentation = self._inspector_key = None
+        w.result_tree_controller.set_presentation(None)
+        w.update_empty_states()
+        w.inspector_controller.refresh_properties()
         for widget in (*w.visualization_state.widgets.values(), w.cell_overlay, w.cell_opacity,
                        w.solver_probability_labels):
             widget.setEnabled(True)

@@ -28,7 +28,7 @@ def _validation_status(validation):
     return 'Unavailable'
 
 
-def explorer_items(snapshot, selection=None):
+def explorer_items(snapshot, selection=None, *, describe_recorded=None):
     """Describe the snapshot's actual nodes, retaining each complete ID."""
     if snapshot is None:
         return ()
@@ -37,7 +37,9 @@ def explorer_items(snapshot, selection=None):
     def describe(node):
         identity = node.id
         data = snapshot.resolve(identity)
-        if identity.kind == 'detection':
+        if describe_recorded is not None and identity.kind != 'detection':
+            label, summary = describe_recorded(identity, data)
+        elif identity.kind == 'detection':
             counts[data.name] = counts.get(data.name, 0) + 1
             label = f'{data.name.replace("_", " ").title()} {counts[data.name]}'
             summary = f'Confidence {data.confidence:.3f}'

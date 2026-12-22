@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 from PIL import Image
 
 from recognition_lab.app import main_window as ui
@@ -1052,6 +1053,60 @@ def test_historical_run_all_renders_multiple_grids_and_numbers(app, window, tmp_
     assert len(prepared.boards) == len(prepared.grids) == 2
     assert prepared.numeric_labels == ((2, '42'), (3, '007'))
 
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QTreeWidgetItemIterator
+
+    def item_for(kind, index):
+        iterator = QTreeWidgetItemIterator(window.result_tree)
+        while (item := iterator.value()) is not None:
+            identity = item.data(0, Qt.ItemDataRole.UserRole)
+            if (identity.kind, identity.index) == (kind, index):
+                return item
+            iterator += 1
+        raise AssertionError((kind, index))
+
+    # The second cell operation has no first-grid output in its filtered view.
+    assert panel.select_record(operations[3].id)
+    assert window.history_viewer.prepared.board_indices == (1,)
+    assert item_for('cell', 1).parent() is item_for('geometry', 1)
+    assert panel.select_record(execution.id)
+    window.explorer_tabs.setCurrentWidget(window.recognition_explorer)
+    historical_transform = ViewportTransform(4, 11, 13)
+    canvas.set_transform(historical_transform)
+    geometry = item_for('geometry', 1)
+    window.result_tree.setCurrentItem(geometry)
+    assert window.visualization_state.scope.grids == frozenset({1})
+    window.result_tree.setCurrentItem(item_for('lattice', 1))
+    assert window.visualization_state.scope.grids == frozenset({1})
+    from recognition_lab.viewer import rendering
+
+    with monkeypatch.context() as patch:
+        rendered_edges = []
+        patch.setattr(rendering, 'draw_grid_geometry',
+                      lambda canvas, edges, *args: rendered_edges.append(edges))
+        window.layer_widgets['boundaries'].setChecked(True)
+        canvas.visualization(skia.Surface(64, 40).getCanvas(), 4, 1)
+        assert rendered_edges == [window.history_viewer.prepared.grids[1].candidate_edges]
+    assert canvas.transform == historical_transform
+    assert panel.tree.currentItem() is panel.items[execution.id]
+    assert window.session.selection.selected == live_selection
+    assert window.inspector_pages.currentWidget() is window._inspector_widgets['properties']
+    cells = item_for('cell', 1)
+    window.result_tree.setCurrentItem(cells)
+    assert window.visualization_state.scope.detections == frozenset({1})
+    assert any(section.title == 'Cell recognition' for section in window.inspector_controller.sections)
+    window.result_tree.setCurrentItem(item_for('numeric', 3))
+    props = {prop.name: prop.value for section in window.inspector_controller.sections
+             for prop in section.properties}
+    assert (props['Text'], props['Value'], props['Confidence']) == ('007', '7', 'Unavailable')
+    window.explorer_tabs.setCurrentWidget(panel)
+    assert window.inspector_pages.currentWidget() is window.history_inspector
+    window.explorer_tabs.setCurrentWidget(window.recognition_explorer)
+    assert window.result_tree.currentItem() is item_for('numeric', 3)
+    assert window.history_viewer.active
+    window.result_tree.setCurrentItem(item_for('overview', 0))
+    tree_root = window.result_tree.topLevelItem(0)
+
     calls = []
     payload = repository.payload
     monkeypatch.setattr(repository, 'payload', lambda identity: (calls.append(identity), payload(identity))[1])
@@ -1075,7 +1130,8 @@ def test_historical_run_all_renders_multiple_grids_and_numbers(app, window, tmp_
     assert not canvas.overlays_visible
     window.show_overlays.setChecked(True)
     window.history_viewer.refresh()
-    assert not calls and window.history_viewer.prepared is prepared
+    assert not calls and window.history_viewer.prepared.numeric_labels == prepared.numeric_labels
+    assert window.result_tree.topLevelItem(0) is tree_root
     assert canvas.transform == transform and canvas.source_image is historical_image
     assert window.session.result is result and window.session.selection.selected == live_selection
     assert recognition_executions(store, context) == (execution,)
@@ -1100,3 +1156,107 @@ def test_historical_run_all_renders_multiple_grids_and_numbers(app, window, tmp_
     assert panel.select_record(numeric_operation.id)
     assert window.history_viewer.prepared.numeric_labels == ((2, '42'),)
     assert not window.history_viewer.prepared.grids
+
+
+def test_historical_detection_identity_refresh_and_clear(app, window, tmp_path, monkeypatch):
+    recorder, context = prepare(window, tmp_path)
+    repository = recorder.repository
+    store = repository.store
+    panel = window.history_panel
+    tree = window.result_tree
+    window.pipeline.detect = lambda *args: RecognitionResult([Detection('timer', 0., (1, 2, 6, 9))])
+    for _ in range(2):
+        window.recognition_controller.run('yolo')
+        deliver(app, window.operations)
+    first, second = recognition_executions(store, context)
+    window.load_image(tmp_path / 'board.png')
+    next_context = recorder.current_context
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    third, = recognition_executions(store, next_context)
+    live = window.session.selection
+    snapshot = live.snapshot
+    live.select(snapshot.detection_id(0))
+    window.refresh_snapshot()
+    monkeypatch.setattr(window.pipeline, 'detect', lambda *args: pytest.fail('Historical inference'))
+
+    assert panel.select_record(context.id)
+    assert tree.topLevelItemCount() == 0
+    window.explorer_tabs.setCurrentWidget(window.recognition_explorer)
+    identities = []
+    for record in (first, second, third):
+        assert panel.select_record(record.id)
+        root = tree.topLevelItem(0)
+        assert tree.currentItem() is root
+        tree.setCurrentItem(root.child(0).child(0))
+        identities.append(window.history_viewer.presentation.selected)
+        props = {prop.name: prop.value for section in window.inspector_controller.sections
+                 for prop in section.properties}
+        assert props['Confidence'] == '0.0'
+        assert props['Class ID'] == 'Unavailable'
+        window.history_viewer.refresh()
+        assert tree.topLevelItem(0) is root
+    assert len(set(identities)) == 3
+    assert identities[0].snapshot[0] == identities[1].snapshot[0] != identities[2].snapshot[0]
+    artifact, = store.execution_output_artifacts(third.id)
+    repository._payloads.pop(artifact.id)
+    window.history_viewer.refresh()
+    assert window.history_viewer.active
+    assert tree.topLevelItemCount() == 0
+
+    assert panel.select_record(first.id)
+    root = tree.topLevelItem(0)
+    tree.setCurrentItem(root.child(0).child(0))
+    window.clear_history()
+    assert not window.history_viewer.active
+    assert live.snapshot is snapshot and live.selected == snapshot.detection_id(0)
+    assert window.inspector_pages.currentWidget() is window._inspector_widgets['properties']
+
+
+def test_historical_observation_switch_and_ambiguous_artifact(window, tmp_path):
+    from recognition_lab.history.result_snapshots import grid_result_snapshot
+
+    recorder, context = prepare(window, tmp_path)
+    repo = recorder.repository
+    store = repo.store
+    image, *_ = store.initial_artifacts(context.id)
+    equal_image = repo.record_image_observation(context.id, window.session.frame.image)
+    run = store.create_execution(context.id, 'Recognition')
+    store.transition(run.id, Lifecycle.RUNNING)
+    for observation in (image, equal_image):
+        store.add_input(run.id, observation.id)
+        operation = store.create_operation(run.id, 'Detection', category='detection')
+        store.add_input(operation.id, observation.id)
+        store.transition(operation.id, Lifecycle.RUNNING)
+        result = RecognitionResult([Detection('timer', 0.5, (1, 2, 6, 9))])
+        repo.record_result_payload(context.id, 'recognition_detection',
+                                   grid_result_snapshot(result), producer_id=operation.id)
+        store.transition(operation.id, Lifecycle.FAILED)
+    for status in (Lifecycle.SKIPPED, Lifecycle.CANCELLED):
+        operation = store.create_operation(run.id, status.value, category='detection')
+        store.add_input(operation.id, image.id)
+        store.transition(operation.id, status)
+
+    ambiguous = repo.record_result_payload(
+        context.id, 'recognition_detection',
+        grid_result_snapshot(RecognitionResult([Detection('grid', 0.9, (1, 2, 6, 9))])),
+        producer_id=run.id)
+    store.transition(run.id, Lifecycle.FAILED)
+    panel, viewer, tree = window.history_panel, window.history_viewer, window.result_tree
+    assert panel.select_record(run.id)
+    assert any(item.reference == ambiguous and item.observation_status == 'ambiguous'
+               for item in viewer.state.artifacts)
+    assert viewer.prepared.detections[0].name == 'timer'
+    first_root = tree.topLevelItem(0)
+    tree.setCurrentItem(first_root.child(0).child(0))
+    first_id = viewer.presentation.selected
+    viewer.mode.setCurrentIndex(1)
+    assert viewer.record.id == run.id
+    assert viewer.prepared.detections[0].name == 'timer'
+    second_root = tree.topLevelItem(0)
+    assert tree.currentItem() is second_root
+    tree.setCurrentItem(second_root.child(0).child(0))
+    assert viewer.presentation.selected.snapshot[0] != first_id.snapshot[0]
+    for operation in store.children(run.id)[-2:]:
+        assert panel.select_record(operation.id)
+        assert tree.topLevelItemCount() == 0

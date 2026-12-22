@@ -377,7 +377,9 @@ class MainWindow(QMainWindow):
         return history is None or not history.active
 
     def _reinspect_recognition_item(self, item, column):
-        if self._inspected_operation is not None and self._live_inspection_enabled():
+        if not self._live_inspection_enabled():
+            self.history_viewer.inspect_selection(reveal=True)
+        elif self._inspected_operation is not None:
             self.inspect_recognition_selection()
 
     def inspect_recognition_selection(self, *, page=None):
@@ -410,6 +412,10 @@ class MainWindow(QMainWindow):
             key = ('history', history.record.id)
             available = {'history'}
             preferred = 'history'
+            if history.inspecting_recognition:
+                available.add('properties')
+                preferred = 'properties'
+                key = ('historical recognition', history.record.id, history.presentation.selected)
         elif (self._inspected_operation is not None
               and self.performance_panel.show_operation(self._inspected_operation)):
             key = ('performance', self._inspected_operation)
@@ -455,6 +461,7 @@ class MainWindow(QMainWindow):
                 available.add('performance')
 
         tabs = self.inspector_pages
+        tabs.tabBar().setEnabled(history is None or not history.active or len(available) > 1)
         current = tabs.currentWidget()
         widgets = {self._inspector_widgets[mode] for mode in available}
         same_recognition_object = (
@@ -1292,7 +1299,11 @@ class MainWindow(QMainWindow):
         self.images_empty.setVisible(not self.folder_files)
         self.open_folder_empty.setVisible(not self.folder_files)
         self.file_list.setVisible(bool(self.folder_files))
-        self.results_empty.setText('No detections or geometry results.' if self.session.result is not None else 'No recognition results available.')
+        if not self._live_inspection_enabled():
+            self.results_empty.setText('No recorded recognition results for this observation.')
+        else:
+            self.results_empty.setText('No detections or geometry results.' if self.session.result is not None
+                                       else 'No recognition results available.')
         has_results = self.result_tree.topLevelItemCount() > 0
         self.results_empty.setVisible(not has_results)
         self.result_tree.setVisible(has_results)
@@ -1371,8 +1382,8 @@ class MainWindow(QMainWindow):
             for widget in (self.zoom_out, self.zoom_in, self.zoom_selector, self.toolbar_pixel_grid):
                 widget.setEnabled(True)
         self.file_list.setEnabled(not historical and not capturing)
-        self.result_tree.setEnabled(not historical)
-        self.inspector_pages.tabBar().setEnabled(not historical)
+        self.result_tree.setEnabled(not historical or (
+            self.history_viewer.can_inspect() and self.result_tree.topLevelItemCount() > 0))
         self.solver_dashboard.settings_panel.setEnabled(not historical)
         self.solver_dashboard.settings_toggle.setEnabled(not historical)
         if historical:
@@ -2183,7 +2194,8 @@ class MainWindow(QMainWindow):
     def show_diagnostics(self):
         selection = self.session.selection
         self.diagnostics_panel.set_context(selection.snapshot, selection.selected)
-        self.inspector_controller.refresh()
+        if self._live_inspection_enabled():
+            self.inspector_controller.refresh()
         self.model_controls.cell_status.setText(selection.cell_status)
         frame, result = self.session.frame, self.session.result
         model_ids = (*self.pipeline.model_ids(), self.pipeline.numeric_id)

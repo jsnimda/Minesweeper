@@ -224,7 +224,8 @@ def draw_grid_geometry(canvas, edges, accepted, color, layers, style, magnificat
 
 def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=None,
          numeric_labels=(), image_size=None, scope=None, *, boundary_overlay=None,
-         snapshot=None, annotation_hits=None, annotation_opacity=1.0, overlap_opacity=0.6):
+         snapshot=None, annotation_hits=None, annotation_opacity=1.0, overlap_opacity=0.6,
+         restrict_grid_lines=False):
     if result is None:
         if dpr is not None:
             draw_boundary_diagnostics(canvas, boundary_overlay, style, magnification, dpr)
@@ -376,7 +377,9 @@ def draw(canvas, result, layers, style=DESKTOP_STYLE, magnification=1.0, dpr=Non
     if interactive:
         draw_boundary_diagnostics(canvas, boundary_overlay, style, magnification, dpr)
         if layers.get('boundaries') or layers.get('centers'):
-            for grid in result.grids:
+            for index, grid in enumerate(result.grids):
+                if restrict_grid_lines and scope is not None and scope.grids is not None and index not in scope.grids:
+                    continue
                 if (edges := grid.candidate_edges) is not None:
                     compact = grid.compact_result
                     draw_grid_geometry(canvas, edges, compact.accepted, COLORS.get(compact.status, 0xffffc34d),
