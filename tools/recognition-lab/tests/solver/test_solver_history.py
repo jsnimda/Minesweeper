@@ -79,3 +79,19 @@ def test_missing_context_and_recorder_exception_do_not_block_solver(setup, monke
     setup.controller.run()
     result = complete(setup)
     assert setup.controller.current_result is result
+
+
+def test_cancelled_solver_attempt_keeps_input_and_has_no_result(setup):
+    from recognition_lab.app.operations import Operation
+
+    recorder = attach(setup)
+    setup.controller.run()
+    worker, _, _ = setup.pending.pop()
+    worker()
+    setup.controller.handle_failure(Operation(7, 'solver analysis', True, lambda _: None),
+                                    'cancelled', 'details', cancelled=True)
+    record = execution(recorder)
+    store = recorder.repository.store
+    assert record.status == Lifecycle.CANCELLED and record.outcome.code == 'worker_cancelled'
+    assert [item.artifact_type for item in store.input_artifacts(record.id)] == ['solver_input']
+    assert not store.output_artifacts(record.id)

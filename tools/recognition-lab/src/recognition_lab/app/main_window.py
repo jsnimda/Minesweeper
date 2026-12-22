@@ -133,7 +133,8 @@ class MainWindow(QMainWindow):
         self.live_performance = LivePerformance()
         self.history_recorder = HistoryRecorder()
         self.recognition_history = RecognitionExecutionRecorder(self.history_recorder, self.log_event, self.session)
-        self.solver_history = SolverExecutionRecorder(self.history_recorder, self.log_event)
+        self.solver_history = SolverExecutionRecorder(
+            self.history_recorder, self.log_event, capture_sources=self.recognition_history.solver_sources)
         self._display_screens = set()
         application = QApplication.instance()
         application.screenAdded.connect(self._display_changed)
@@ -1350,8 +1351,9 @@ class MainWindow(QMainWindow):
                 self.verified_primary_mapping()
             except Exception as exc:
                 errors.append(str(exc))
-        self.solver_dashboard.update_summary(self.session.selection.grid(), self.solver_controller.current_result,
-                                             self.solver_controller.status, errors, plan)
+        if not (hasattr(self, 'history_viewer') and self.history_viewer.active):
+            self.solver_dashboard.update_summary(self.session.selection.grid(), self.solver_controller.current_result,
+                                                 self.solver_controller.status, errors, plan)
         refresh_errors = self.gameplay_controller.refresh_prerequisites()
         self.actions['recapture_analyze'].setEnabled(not refresh_errors)
         self.actions['recapture_analyze'].setToolTip('Requires: ' + ', '.join(refresh_errors) if refresh_errors else 'Recapture and analyze the selected grid')
@@ -1387,9 +1389,7 @@ class MainWindow(QMainWindow):
             self.history_viewer.can_inspect() and self.result_tree.topLevelItemCount() > 0))
         self.solver_dashboard.settings_panel.setEnabled(not historical)
         self.solver_dashboard.settings_toggle.setEnabled(not historical)
-        if historical:
-            self.history_viewer.update_solver()
-        elif idle:
+        if idle and not historical:
             self._schedule_dense_preview()
 
     def _prediction_preview_active(self):
@@ -2097,6 +2097,7 @@ class MainWindow(QMainWindow):
 
     @Slot(object, str, str)
     def operation_failed(self, operation, error, details):
+        cancelled = False
         if getattr(self, 'recognition_history', None) is not None:
             worker = self.operations.worker
             cancelled = worker is not None and worker.cancelled
@@ -2108,7 +2109,7 @@ class MainWindow(QMainWindow):
             self.refresh_performance()
         if getattr(self, 'gameplay_controller', None) is not None and self.gameplay_controller.handle_failure(operation, error, details):
             return
-        if getattr(self, 'solver_controller', None) is not None and self.solver_controller.handle_failure(operation, error, details):
+        if getattr(self, 'solver_controller', None) is not None and self.solver_controller.handle_failure(operation, error, details, cancelled=cancelled):
             return
         if self.recognition_controller.handle_failure(operation, error, details):
             return

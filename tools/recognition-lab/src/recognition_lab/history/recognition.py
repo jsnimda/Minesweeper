@@ -1,10 +1,12 @@
 """GUI-thread lifecycle recording for independently scheduled recognition jobs."""
 from dataclasses import dataclass, field, replace
+from weakref import ref
 
 from ..execution import ConfigurationSnapshot, Lifecycle, Outcome
 from ..execution.model import ArtifactReference
 from .result_snapshots import (cell_result_snapshot, dense_inspection_snapshot,
                                grid_result_snapshot, numeric_result_snapshot, NumericResultsSnapshot)
+from .resolution import resolve_state
 from .stage_traces import stage_evidence
 from .trace_timing import occurrence_from_trace_span
 
@@ -46,6 +48,37 @@ class RecognitionExecutionRecorder:
         self._jobs = {}
         self._session = session
         self._live_artifacts = {}
+
+    def solver_sources(self, recognition, context_id):
+        """Resolve references recorded for this exact published cell result."""
+        association = self._live_artifacts.get(('cell', recognition.grid.detection_index))
+        if association is None:
+            return ()
+        value, source_context, artifact_id = association
+        if value() is not recognition or source_context != context_id:
+            return ()
+        repository = self.recorder.repository
+        store = repository.store
+        cell = store.get(artifact_id)
+        producer = store.artifact_producer(cell.id)
+        state = resolve_state(repository, producer.id)
+        resolved = next(item for item in state.artifacts if item.reference == cell)
+        inputs = tuple(item for item in store.input_artifacts(producer.id)
+                       if item.artifact_type in ('recognition_detection', 'recognition_geometry'))
+        if len(inputs) == 1 and inputs[0].artifact_type == 'recognition_geometry':
+            geometry_producer = store.artifact_producer(inputs[0].id)
+            if geometry_producer is not None:
+                detections = tuple(item for item in store.input_artifacts(geometry_producer.id)
+                                   if item.artifact_type == 'recognition_detection')
+                if len(detections) == 1:
+                    inputs += detections
+        observations = resolved.observation_ids if len(resolved.observation_ids) == 1 else ()
+        return (cell.id, *observations, *(item.id for item in inputs))
+
+    def _record_cell(self, record, value, build, producer, context_id):
+        artifact = record('recognition_cells', build, producer)
+        if artifact is not None and self._session is not None:
+            self._live_artifacts['cell', value.grid.detection_index] = (ref(value), context_id, artifact.id)
 
     def live_artifact(self, kind):
         """Resolve the current detection or geometry artifact, if still valid."""
@@ -353,7 +386,8 @@ class RecognitionExecutionRecorder:
                     consume(consumer, geometry_ref, geometry)
                 value = values.get(index)
                 if value is not None and not value.carried_forward:
-                    record('recognition_cells', lambda value=value: cell_result_snapshot(value), producer)
+                    self._record_cell(record, value, lambda: cell_result_snapshot(value),
+                                      producer, execution.input_context_id)
             for index, detection in enumerate(grid.detections):
                 if detection.name in ('timer', 'mine_counter'):
                     consumer = find_operation('numeric', f'{detection.name} (detection {index + 1})')
@@ -388,9 +422,9 @@ class RecognitionExecutionRecorder:
                    find_operation('geometry', 'Geometry API', producer=True))
             self._associate('geometry', result, ref, execution.input_context_id)
         elif kind == 'cell' and not result.carried_forward:
-            record('recognition_cells', lambda: cell_result_snapshot(
+            self._record_cell(record, result, lambda: cell_result_snapshot(
                 result, incremental=execution.configuration.values['cell']['incremental']),
-                find_operation('cell', 'Cell recognition API', producer=True))
+                find_operation('cell', 'Cell recognition API', producer=True), execution.input_context_id)
         elif kind == 'numeric':
             record('recognition_numeric', lambda: numeric_result_snapshot(result),
                    find_operation('numeric', 'Numeric recognition API', producer=True))

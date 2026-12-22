@@ -141,10 +141,9 @@ class SolverController:
                                 selection.cell_version(selection.geometry_id()), self.settings())
         self._request = request
         self._results.pop(request.identity, None)
-        self.changed()
-
         board_holder = []
         self._record_history('started', request, board_holder, self.session.frame)
+        self.changed()
 
         def action():
             return _analyze_request(request, board_holder)
@@ -161,10 +160,13 @@ class SolverController:
 
         self.operations.start_worker(action, completed, operation='solver analysis')
 
-    def handle_failure(self, operation, error, details):
+    def handle_failure(self, operation, error, details, *, cancelled=False):
         if operation.label != 'solver analysis':
             return False
-        self._record_history('failed', error)
+        if cancelled:
+            self._record_history('cancelled', error)
+        else:
+            self._record_history('failed', error)
         if not self._current(self._request):
             self.log_event('warning', operation.label, f'Obsolete failure ignored: {details}', operation.job)
             return True

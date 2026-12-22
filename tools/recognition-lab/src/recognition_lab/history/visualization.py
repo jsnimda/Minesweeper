@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..execution import InputContext, Operation
+from ..execution import Execution, InputContext, Operation
 from .result_snapshots import CellResultSnapshot, GeometrySnapshot, GridResultSnapshot, NumericResultSnapshot
 
 DETECTION = 'recognition_detection'
@@ -69,6 +69,10 @@ class HistoricalVisualization:
     board_indices: tuple = ()
 
 
+def standalone_solver(record):
+    return isinstance(record, Execution) and record.name == 'solver analysis'
+
+
 def visualization_key(repository, state, observation_id):
     """Only recognition relationships relevant to this observation invalidate preparation."""
     if isinstance(state.record, InputContext):
@@ -83,22 +87,26 @@ def visualization_key(repository, state, observation_id):
             'cell': (DETECTION, GEOMETRY, CELLS),
             'numeric': (DETECTION, NUMERIC),
         }.get(record.category, ())
+    solver = standalone_solver(record)
     return tuple(
         (item, tuple((ref.artifact_type, ref.id) for ref in
                      repository.store.input_artifacts(item.reference.producer_id)
                      if ref.artifact_type in KINDS) if item.reference.producer_id is not None else ())
         for item in state.results_for(observation_id) if item.reference.artifact_type in kinds
+        and (not solver or 'input' in item.roles)
     )
 
 
-def prepare_visualization(repository, key):
+def prepare_visualization(repository, key, *, consumed_cells=False):
     artifacts = tuple(item for item, _ in key)
     by_id = {item.reference.id: item for item in artifacts}
     inputs = {item.reference.id: references for item, references in key}
 
+    input_kinds = (DETECTION, GEOMETRY, CELLS) if consumed_cells else (DETECTION, GEOMETRY)
+
     def candidates(kind):
         return [item for item in artifacts if item.reference.artifact_type == kind
-                and ('output' in item.roles or ('input' in item.roles and kind in (DETECTION, GEOMETRY)))]
+                and ('output' in item.roles or ('input' in item.roles and kind in input_kinds))]
 
     def dependency(item, kind):
         matches = [identity for artifact_type, identity in inputs[item.reference.id] if artifact_type == kind]

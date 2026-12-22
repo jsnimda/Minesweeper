@@ -16,9 +16,10 @@ def _snapshot(value):
 
 
 class SolverExecutionRecorder:
-    def __init__(self, recorder, log_event):
+    def __init__(self, recorder, log_event, *, capture_sources=None):
         self.recorder = recorder
         self.log_event = log_event
+        self.capture_sources = capture_sources
         self._job = None
 
     def _error(self, exc):
@@ -37,12 +38,22 @@ class SolverExecutionRecorder:
                                                    'node_budget': settings.node_budget})
             store = self.recorder.repository.store
             execution = store.create_execution(context.id, 'solver analysis', configuration=configuration)
-            self._job = (execution.id, context.id, board_holder)
+            self._job = (execution.id, context.id, board_holder, None)
             store.transition(execution.id, Lifecycle.RUNNING)
         except Exception as exc:
             self._error(exc)
             if execution is not None:
                 self._finish(Lifecycle.CANCELLED, Outcome('recording_failed'))
+            return
+        try:
+            recognition = request.recognition
+            detection_index = recognition.grid.detection_index
+            self._job = (execution.id, context.id, board_holder, detection_index)
+            if self.capture_sources is not None:
+                for identity in self.capture_sources(recognition, context.id):
+                    store.add_input(execution.id, identity)
+        except Exception as exc:
+            self._error(exc)
 
     @property
     def execution_id(self):
@@ -51,7 +62,7 @@ class SolverExecutionRecorder:
     def record_attempt_trace(self, trace):
         if self._job is None or trace is None:
             return
-        execution_id, context_id, _ = self._job
+        execution_id, context_id, _, _ = self._job
         try:
             self.recorder.repository.record_result_payload(context_id, 'solver_trace', trace,
                                                            producer_id=execution_id)
@@ -62,13 +73,16 @@ class SolverExecutionRecorder:
         job, self._job = self._job, None
         if job is None:
             return
-        execution_id, context_id, holder = job
+        execution_id, context_id, holder, detection_index = job
         repo = self.recorder.repository
         try:
             if holder:
                 board = holder[0]
                 artifact = repo.store.create_artifact(context_id, 'solver_input')
-                repo.register_payload(artifact.id, {'cells': board.cells, 'total_mines': board.total_mines})
+                payload = {'cells': board.cells, 'total_mines': board.total_mines}
+                if detection_index is not None:
+                    payload['detection_index'] = detection_index
+                repo.register_payload(artifact.id, payload)
                 repo.store.add_input(execution_id, artifact.id)
             if result is not None:
                 repo.record_result_payload(context_id, 'solver_result',
@@ -91,6 +105,9 @@ class SolverExecutionRecorder:
 
     def failed(self, error):
         self._finish(Lifecycle.FAILED, Outcome('worker_failure', error))
+
+    def cancelled(self, error):
+        self._finish(Lifecycle.CANCELLED, Outcome('worker_cancelled', error))
 
     def finished(self):
         self._finish(Lifecycle.CANCELLED, Outcome('result_not_delivered'))

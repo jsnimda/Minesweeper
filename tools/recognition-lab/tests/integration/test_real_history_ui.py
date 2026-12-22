@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMessageBox
@@ -636,3 +637,130 @@ def test_history_order_switch_refresh_and_persistence(app, window, tmp_path, wid
     reopened_settings.setValue('history/order', 'unsupported')
     fallback = HistoryPanel(repository, widget_parent, settings=reopened_settings)
     assert fallback.order_button.toolTip().startswith('Oldest first')
+
+
+@pytest.mark.parametrize('conflict', ['image', 'recognition_cells', 'recognition_geometry'])
+def test_recorded_solver_overlay_uses_bound_grid_and_observation(app, window, tmp_path, monkeypatch, conflict):
+    from fractions import Fraction
+
+    from cell_recognition.labels import VISIBLE_CLASSES
+
+    from recognition_lab.gameplay import select_guess
+    from tests.support.cells import board, grids_result, recognition
+
+    monkeypatch.setattr(window.lifecycle_controller, 'update_loaded', lambda: None)
+    recorder, context = prepare(window, tmp_path)
+    repo = recorder.repository
+    store = repo.store
+    frame = window.session.frame
+    first, second = board(), board(offset=15)
+    for prediction in (first, second):
+        prediction.extraction_valid[:] = True
+        prediction.visible_predictions[:] = VISIBLE_CLASSES.index('hidden')
+    source = grids_result(first, second)
+    for grid in source.grids:
+        candidate = grid.compact_result.candidate_geometry
+        candidate.x_indices, candidate.y_indices = (0, 3), (0, 2)
+    window.pipeline.phase, window.pipeline.phase_id = object(), 2
+    window.pipeline.cell, window.pipeline.cell_id = object(), 3
+    window.pipeline.detect = lambda *args: source
+    window.pipeline.geometry = lambda *args: source
+    window.pipeline.recognize_cells = lambda image, result, grid: recognition(
+        image, result, grid, (first, second)[grid.detection_index])
+    window.recognition_controller.run('all')
+    deliver(app, window.operations)
+    run, = recognition_executions(store, context)
+    selection = window.session.selection
+    owners = tuple(selection.snapshot.id_for_grid(grid) for grid in source.grids)
+    selection.select(owners[1])
+    window.solver_dashboard.manual_mines.setChecked(True)
+    window.solver_dashboard.mines.setValue(1)
+    window.solver_controller.run()
+    _, solver_run = recognition_executions(store, context)
+    # The worker has been dispatched. Move to the other equal-sized grid
+    # before delivering its result. Both grids have identical logical cells.
+    selection.select(owners[0])
+    deliver(app, window.operations)
+    live_result = window.solver_controller.result_for(owners[1])
+    assert live_result is not None and selection.geometry_id() == owners[0]
+
+    inputs = {ref.artifact_type: ref for ref in store.input_artifacts(solver_run.id)}
+    assert inputs.keys() == {'image', 'recognition_detection', 'recognition_geometry',
+                             'recognition_cells', 'solver_input'}
+    assert inputs['image'] == store.initial_artifacts(context.id)[0]
+    assert inputs['recognition_cells'] in store.execution_output_artifacts(run.id)
+    assert repo.payload(inputs['recognition_cells'].id).detection_index == 1
+    assert repo.payload(inputs['solver_input'].id) == {
+        'cells': ((-1, -1, -1), (-1, -1, -1)), 'total_mines': 1, 'detection_index': 1}
+    outputs = {ref.artifact_type: ref for ref in store.output_artifacts(solver_run.id)}
+    assert outputs.keys() == {'solver_result', 'solver_trace'}
+    assert repo.payload(outputs['solver_result'].id)['analysis']['probabilities'][0] == (
+        (0, 0), {'numerator': 1, 'denominator': 6})
+
+    def inference(*args, **kwargs):
+        pytest.fail('History must only read recorded results')
+
+    monkeypatch.setattr(window.pipeline, 'recognize_cells', inference)
+    monkeypatch.setattr(window.solver_controller, 'run', inference)
+    monkeypatch.setattr('recognition_lab.solver_controller.analyze_board', inference)
+    records = store.children(context.id)
+    transform = ViewportTransform(2, 19, 27)
+    window.canvas.set_transform(transform)
+    panel, viewer = window.history_panel, window.history_viewer
+    window.solver_overlay.setChecked(False)
+    window.solver_probability_labels.setChecked(False)
+    assert panel.select_record(solver_run.id)
+    assert np.array_equal(np.asarray(window.canvas.source_image.convert('RGB')), frame.image)
+    assert viewer.prepared.board_indices == (1,)
+    prepared = viewer.solver
+    assert prepared.detection_index == 1 and prepared.drawable
+    assert select_guess(prepared.analysis, prepared.request.recognition.board) == (Fraction(1, 6), (0, 0))
+    assert window.solver_dashboard.fields['guess'].text() == '16.67%'
+    historical_transform = window.canvas.transform
+    assert window.solver_overlay.isEnabled() and window.solver_probability_labels.isEnabled()
+    window.solver_overlay.setChecked(True)
+    window.solver_probability_labels.setChecked(True)
+    import skia
+    from recognition_lab.viewer.solver_visualization import draw_solver_overlay
+    passes = []
+
+    def draw_overlay(canvas, result, **options):
+        edges = tuple(result.request.recognition.board.x_edges)
+        passes.append((edges, options.get('fills', True), options.get('labels', False)))
+        draw_solver_overlay(canvas, result, **options)
+
+    monkeypatch.setattr('recognition_lab.inspection.history_viewer.draw_solver_overlay', draw_overlay)
+    surface = skia.Surface(320, 200)
+    surface.getCanvas().scale(10, 10)
+    window.canvas.visualization(surface.getCanvas(), 10, 1)
+    assert passes == [(tuple(second.x_edges), True, False), (tuple(second.x_edges), False, True)]
+    viewer.presentation.select(viewer.presentation.geometry_id(0))
+    assert not window.solver_overlay.isEnabled()
+    viewer.presentation.select(viewer.presentation.geometry_id(1))
+    assert window.solver_overlay.isEnabled()
+    panel.order_button.click()
+    assert viewer.solver is prepared and window.canvas.transform == historical_transform
+    assert store.children(context.id) == records
+    panel.return_to_live()
+    assert selection.geometry_id() == owners[0] and window.session.frame is frame
+    assert window.solver_controller.result_for(owners[1]) is live_result
+    assert not window.solver_overlay.isChecked() and not window.solver_probability_labels.isChecked()
+    assert window.canvas.transform == transform
+
+    # Conflicting inputs suppress placement and keep the board-level result available.
+    if conflict == 'image':
+        conflicting = repo.record_image_observation(context.id, np.full_like(frame.image, 42))
+    elif conflict == 'recognition_cells':
+        conflicting = next(ref for ref in store.execution_output_artifacts(run.id)
+                           if ref.artifact_type == conflict and ref != inputs[conflict])
+    else:
+        conflicting = repo.record_result_payload(context.id, conflict, repo.payload(inputs[conflict].id),
+                                                 producer_id=run.id)
+    store.add_input(solver_run.id, conflicting.id)
+    panel.refresh()
+    assert panel.select_record(solver_run.id)
+    for index in range(viewer.mode.count()):
+        viewer.mode.setCurrentIndex(index)
+        assert viewer.solver is None and not window.solver_overlay.isEnabled()
+        assert 'image provenance unavailable' in window.solver_dashboard.status.text()
+        assert '6 unresolved' in window.solver_dashboard.fields['counts'].text()
