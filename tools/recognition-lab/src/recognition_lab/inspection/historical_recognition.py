@@ -14,7 +14,7 @@ from .numeric_inspection import numeric_value_section
 
 
 class HistoricalRecognition:
-    def __init__(self, result, observation, selected, changed):
+    def __init__(self, result, observation, selected, changed, dense=()):
         self.result = result
         self.changed = changed
         self._nodes = {}
@@ -65,6 +65,16 @@ class HistoricalRecognition:
                                    children=geometries[index] + numerics[index]))
         self.roots = tuple(roots + orphans)
         items = explorer_items(self, describe_recorded=self._describe)
+        dense_items = []
+        for artifact, value in dense:
+            identity = ResultId((observation, artifact), 'dense', value.selection_index,
+                                value.selection_subindex)
+            self._add(identity, value, None)
+            leaf = 'Trial' if value.selection_kind == 'trial' else 'Observation'
+            dense_items.append(ExplorerItem(
+                identity, f'Recorded prediction · Grid {identity.index + 1} · {leaf} {identity.subindex}',
+                f'{artifact} · Model load ID {value.model_id}'))
+        items = (*items, *dense_items)
         self.overview = ResultId((observation,), 'overview', 0)
         self.items = (ExplorerItem(self.overview, 'Recognition overview', 'Historical · read-only', items),) if items else ()
         self._items = {}
@@ -75,7 +85,8 @@ class HistoricalRecognition:
                 index_items(entry.children)
 
         index_items(self.items)
-        self.selected = selected if selected in self._items else self.overview if items else None
+        default = dense_items[0].identity if len(dense_items) == 1 else self.overview if items else None
+        self.selected = selected if selected in self._items else default
 
     def _add(self, identity, value, detection_index, owner=None, children=()):
         node = ResultNode(identity, tuple(children))
@@ -134,6 +145,15 @@ class HistoricalRecognition:
             return ()
         value = self.resolve(identity)
         provenance = [('Record', record), ('Image artifact', identity.snapshot[0])]
+        if identity.kind == 'dense':
+            provenance.extend([
+                ('Result artifact', identity.snapshot[-1]),
+                ('Evidence origin', value.origin.value),
+                ('Model load ID', value.model_id),
+                ('Device', value.device),
+                ('Duration', f'{value.duration_ms:.1f} ms'),
+            ])
+            return _section('Historical · read-only', provenance),
         if value is not None:
             provenance.append(('Result artifact', identity.snapshot[-1]))
             if identity.kind != 'detection':

@@ -161,6 +161,7 @@ class MainWindow(QMainWindow):
             warn=lambda title, message: QMessageBox.warning(self, title, message),
             derived_changed=self.refresh_derived_results,
             show_prediction=self.show_dense_prediction,
+            dense_inspection_enabled=self._live_inspection_enabled,
             before_replace=lambda: self.canvas.cancel_pointer(),
             snapshot_changed=self.refresh_snapshot, status_changed=self.show_diagnostics,
             clear_result_selection=self.clear_run_all_result_selection,
@@ -1070,12 +1071,17 @@ class MainWindow(QMainWindow):
             self._syncing_viewer_tool = False
 
     def _geometry_evidence_selected(self, action):
-        self._preferred_geometry_evidence = action.data()
+        if self._live_inspection_enabled():
+            self._preferred_geometry_evidence = action.data()
+        else:
+            self.history_viewer.evidence_mode = action.data()
         self.redraw()
 
     def geometry_viewer_active(self):
+        if not self._live_inspection_enabled():
+            return self.history_viewer.dense is not None
         action = self.actions['geometry_viewer']
-        return self._live_inspection_enabled() and action.isChecked() and action.isEnabled()
+        return action.isChecked() and action.isEnabled()
 
     def update_geometry_viewer(self):
         if not self._live_inspection_enabled():
@@ -1140,8 +1146,16 @@ class MainWindow(QMainWindow):
         self.evidence_opacity_separator.setVisible(geometry)
         self.evidence_opacity.setVisible(geometry)
         self.dim_background.setVisible(geometry)
-        self.prediction_retry.setEnabled(not self.operations.active and not self.capture_in_progress)
-        if not output:
+        self.prediction_retry.setEnabled(live and not self.operations.active and not self.capture_in_progress)
+        if not live:
+            mode = self.active_content_mode()
+            contextual = self._geometry_in_context(mode)
+            self.evidence_opacity.setEnabled(contextual)
+            self.dim_background.setEnabled(contextual)
+            self.geometry_presentation_actions['In context'].setEnabled(
+                self.history_viewer.can_present_in_context and mode in CONTEXTUAL_MODES)
+            self.geometry_presentation_actions['Isolated'].setEnabled(mode in CONTEXTUAL_MODES)
+        if not output or not live:
             self.prediction_retry.hide()
             self._dense_preview_timer.stop()
         self.secondary_viewer_toolbar.setVisible(cells or geometry)
@@ -1399,7 +1413,7 @@ class MainWindow(QMainWindow):
             self._schedule_dense_preview()
 
     def _prediction_preview_active(self):
-        return (not self._closing and self.geometry_viewer_active()
+        return (self._live_inspection_enabled() and not self._closing and self.geometry_viewer_active()
                 and self.geometry_evidence.checkedAction().data() == 'Model output')
 
     def _schedule_dense_preview(self):
@@ -1474,7 +1488,8 @@ class MainWindow(QMainWindow):
         self.redraw()
 
     def _geometry_presentation_selected(self, action):
-        self.app_settings.setValue(_EVIDENCE_PRESENTATION_KEY, action.text())
+        if self._live_inspection_enabled():
+            self.app_settings.setValue(_EVIDENCE_PRESENTATION_KEY, action.text())
         mode = self.active_content_mode()
         self.evidence_opacity.set_value(self._active_opacity(mode))
         if mode in CONTEXTUAL_MODES:
@@ -1484,14 +1499,19 @@ class MainWindow(QMainWindow):
         self.app_settings.setValue(_DIM_BACKGROUND_KEY, checked)
         mode = self.active_content_mode()
         if self._geometry_in_context(mode):
-            self._update_viewer_content(mode, schedule_prediction=False)
+            if self._live_inspection_enabled():
+                self._update_viewer_content(mode, schedule_prediction=False)
+            else:
+                self.history_viewer.update_content()
 
     def _evidence_opacity_changed(self, value):
         mode = self.active_content_mode()
         presentation = self._opacity_presentation(mode)
         self._opacity_preferences[presentation] = value
         self.app_settings.setValue(_OPACITY_PREFERENCES[presentation][0], value)
-        if self._prediction_preview_active() or self._geometry_in_context(mode):
+        if not self._live_inspection_enabled():
+            self.history_viewer.update_content()
+        elif self._prediction_preview_active() or self._geometry_in_context(mode):
             self._update_viewer_content(mode, schedule_prediction=False)
 
     def _opacity_presentation(self, mode):
@@ -1503,7 +1523,8 @@ class MainWindow(QMainWindow):
         return self._opacity_preferences[self._opacity_presentation(mode)]
 
     def _geometry_in_context(self, mode):
-        return (self.geometry_viewer_active() and mode in CONTEXTUAL_MODES
+        return ((self._live_inspection_enabled() or self.history_viewer.can_present_in_context)
+                and self.geometry_viewer_active() and mode in CONTEXTUAL_MODES
                 and self.geometry_presentation_actions['In context'].isChecked())
 
     def _update_viewer_content(self, content_mode, *, schedule_prediction):

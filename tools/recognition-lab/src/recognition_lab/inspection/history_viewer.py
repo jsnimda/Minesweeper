@@ -1,8 +1,11 @@
 """Read-only viewing of images and results explicitly associated with a record."""
+from PIL import Image
 from PySide6.QtCore import QSignalBlocker
 from PySide6.QtWidgets import QComboBox
 from ..viewer.viewport import reanchor_viewport
 from ..gameplay import select_guess
+from ..history.dense_presentation import RecordedDenseEvidence, dense_outputs, dense_snapshot
+from ..viewer.content import ViewerContent
 from ..history.solver_visualization import prepare_solver
 from ..history.resolution import ResolvedArtifact, resolve_state
 from ..history.gameplay_presentation import gameplay_views, is_gameplay
@@ -28,6 +31,7 @@ class HistoryViewer:
         self.selected_cell = self._cell_inspector_key = None
         self.solver = None
         self._images = []
+        self._source = self._dense_key = self.dense = self.content = None
         self._gameplay_views = {}
         self._gameplay_keys = {}
         self.mode = QComboBox()
@@ -44,6 +48,10 @@ class HistoryViewer:
 
     @property
     def active(self): return self.record is not None
+
+    @property
+    def can_present_in_context(self):
+        return self._source is not None and self.dense is not None and self.dense.tile is not None
 
     def can_inspect(self):
         w = self.window
@@ -65,6 +73,11 @@ class HistoryViewer:
                           (w.canvas.width(), w.canvas.height()) if w.canvas.isVisible() else None,
                           w.canvas.tracked_dpr, w.size())
             checks = (w.show_overlays, *w.layer_default_checks)
+            self._saved_channel = w.prediction_views.checkedAction()
+            self._saved_presentation = w.geometry_presentation.checkedAction()
+            self.evidence_mode = w._preferred_geometry_evidence
+            self.content = ViewerContent(w.session, w.canvas, w.content_label, w.legend_label,
+                                         w.image_status, w.cursor_status)
             self._saved_layers = tuple((check.setChecked, check.isChecked()) for check in checks) + tuple(
                 (setter, getter()) for _, _, _, getter, setter, _ in w.layer_default_settings)
             self.mode_action.setVisible(True)
@@ -156,7 +169,7 @@ class HistoryViewer:
             except (KeyError, TypeError, ValueError):
                 pass
         self.solver = prepare_solver(w.history_recorder.repository, self.state, result, observation,
-                                     self.prepared, analysis, gameplay=is_gameplay(self.state)) if w.canvas.source_image is not None else None
+                                     self.prepared, analysis, gameplay=is_gameplay(self.state)) if self._source is not None else None
         dashboard = w.solver_dashboard
         values = {key: 'Unavailable' for key in dashboard.fields}
         if analysis is not None:
@@ -207,6 +220,8 @@ class HistoryViewer:
         if not self.can_inspect():
             return
         w = self.window
+        if self.content.kind != 'source':
+            return
         position = image_point(w.canvas.transform, point, w.canvas.image_size)
         scope = w.visualization_state.scope.grids
         if position is not None and self.presentation is not None:
@@ -247,7 +262,7 @@ class HistoryViewer:
                     board = self.presentation.cell_boards[identity]
                     inspector = w.inspector_controller.cell_inspector
                     inspector.set_details(
-                        recorded_cell_details(snapshot, board, cell, w.canvas.source_image),
+                        recorded_cell_details(snapshot, board, cell, self._source),
                         provenance=(f'Grid {identity.index} · detection {snapshot.detection_index} (zero-based)\n'
                                     f'Cell artifact {identity.snapshot[-1]} · model load ID {snapshot.model_id}'),
                     )
@@ -279,14 +294,11 @@ class HistoryViewer:
             image = None
             if image_key[1]:
                 try:
-                    image = repository.payload(image_key[0])
+                    image = Image.fromarray(repository.payload(image_key[0]))
                 except (KeyError, ValueError):
                     pass
-            w.canvas.set_image(image)
-            w.image_status.setText(f'Historical: {image.shape[1]} × {image.shape[0]}' if image is not None else
-                                   'Historical image unavailable')
-            w.image_status.setToolTip('Recorded pixels; historical desktop mapping unavailable')
-            w.viewer_content.clear_cursor_status()
+            self._source = image
+            self.content.reset_navigation()
         consumed_cells = standalone_solver(self.record)
         if is_gameplay(self.state):
             if image_key[0] not in self._gameplay_keys:
@@ -300,33 +312,59 @@ class HistoryViewer:
             self._visualization_key = key
             self.prepared = prepare_visualization(repository, key[1], consumed_cells=consumed_cells, reuse=reuse)
         self.update_solver(observation)
-        presentation_key = (image_key, key)
+        outputs = dense_outputs(self.state, image_key[0])
+        presentation_key = (image_key, key, outputs)
         if self.presentation is None or self._presentation_key != presentation_key:
             self._presentation_key = presentation_key
             selected = self.presentation.selected if self.presentation is not None else None
             self.presentation = HistoricalRecognition(
-                self.prepared, image_key[0], selected, self.select_object)
+                self.prepared, image_key[0], selected, self.select_object,
+                dense=tuple((item.reference.id, value) for item in outputs
+                            if (value := dense_snapshot(repository, item)) is not None))
             if self.selected_cell is not None:
                 identity, cell = self.selected_cell
-                if (w.canvas.source_image is None or
+                if (self._source is None or
                         selected_bounds(self.presentation.cell_boards.get(identity), cell) is None):
                     self.selected_cell = None
             w.result_tree_controller.set_presentation(self.presentation)
             w.update_empty_states()
             w.result_tree.setEnabled(self.can_inspect() and bool(self.presentation.items))
-            self.inspect_selection()
-            self.redraw()
-        else:
-            self.inspect_selection()
-            self.redraw()
-        w.content_label.setText('Historical · ' + (self.mode.currentText() if w.canvas.source_image is not None
-                                                    else 'Image unavailable'))
+        self.inspect_selection()
+        self.redraw()
+
+    def update_content(self):
+        w = self.window
+        selected = self.presentation.selected if self.presentation is not None else None
+        key = selected if selected is not None and selected.kind == 'dense' else None
+        if key != self._dense_key:
+            self._dense_key = key
+            self.dense = RecordedDenseEvidence.decode(self.presentation.resolve(key)) if key is not None else None
+        available = self.dense is not None
+        actions = w.geometry_evidence_actions
+        actions['Model input'].setEnabled(False)
+        actions['Model output'].setEnabled(available)
+        actions['Known mask'].setEnabled(available)
+        (actions[self.evidence_mode] if available and self.evidence_mode != 'Model input'
+         else actions['Source image']).setChecked(True)
+        mode = w.active_content_mode()
+        in_context = w._geometry_in_context(mode)
+        w.update_secondary_viewer_toolbar()
+        w.evidence_opacity.set_value(w._active_opacity(mode))
+        self.content.update_recorded(self._source, self._image_key, self.dense, mode=mode,
+                                     in_context=in_context, opacity=w.evidence_opacity.value,
+                                     dim_background=w.dim_background.isChecked())
+        if mode == 'Source image':
+            size = w.canvas.image_size
+            w.content_label.setText('Historical · ' + (self.mode.currentText() if size else 'Image unavailable'))
+            w.image_status.setText(f'Historical: {size[0]} × {size[1]}' if size else 'Historical image unavailable')
+            w.image_status.setToolTip('Recorded pixels; historical desktop mapping unavailable')
 
     def redraw(self):
         w = self.window
         result = self.prepared
         if result is None:
             return
+        self.update_content()
         presentation = self.presentation
         identity = presentation.selected if presentation is not None else None
         w.visualization_state.sync(presentation, identity)
@@ -340,7 +378,7 @@ class HistoryViewer:
             value = presentation.resolve(identity)
             numeric_labels = ((value.detection_index, value.text),)
 
-        image_size = w.canvas.image_size
+        image_size = w.canvas.image_size if self.content.kind == 'source' else None
         availability = rendering_availability(result, scope, numeric_labels, source_image=image_size is not None)
         availability['cell'] = image_size is not None and bool(boards)
         solver = self.solver
@@ -353,7 +391,7 @@ class HistoryViewer:
             availability['boundaries'] &= has_edges
             availability['centers'] &= has_edges
         w.visualization_state.set_availability(availability)
-        w.update_layer_tips(source_image=image_size is not None, content_mode='Source image')
+        w.update_layer_tips(source_image=image_size is not None, content_mode=w.active_content_mode())
         for key, widget in w.visualization_state.widgets.items():
             widget.setEnabled(bool(availability.get(key)))
         w.cell_overlay.setEnabled(availability['cell'])
@@ -368,6 +406,9 @@ class HistoryViewer:
         w.cell_legend.setText('Cell visualization unavailable for this content' if not availability['cell'] else
                               'Cell visualization off' if not cell_visible else
                               STATE_LEGEND if cell_mode == 'Predicted states' else CONFIDENCE_LEGEND)
+        if self.content.kind != 'source':
+            w.canvas.set_visualization(None)
+            return
         labels = [label for key, label in (
             ('detections', 'detections'), ('numeric', 'numeric results'), ('boundaries', 'grid geometry'),
             ('cell', 'cell results'), ('crops', 'crop regions'), ('solver', 'solver results')) if availability[key]]
@@ -416,6 +457,8 @@ class HistoryViewer:
 
     def cursor(self, inspection):
         if not self.active: self.window.viewer_content.update_cursor_status(inspection)
+        elif self.content.kind != 'source':
+            self.content.update_cursor_status(inspection, recorded=self.dense)
         else: self.window.cursor_status.setText(f'Historical pixels: {inspection.x:.3f}, {inspection.y:.3f} | Pixel: {inspection.pixel}')
 
     def return_to_live(self):
@@ -428,6 +471,13 @@ class HistoryViewer:
         self.record = self.saved = self.state = None
         self._solver_key = self._image_key = self._visualization_key = None
         self.prepared = self.presentation = self._inspector_key = None
+        self._source = self._dense_key = self.dense = self.content = None
+        self._saved_channel.setChecked(True)
+        self._saved_presentation.setChecked(True)
+        w.evidence_opacity.setEnabled(True)
+        w.dim_background.setEnabled(True)
+        for action in w.geometry_presentation_actions.values():
+            action.setEnabled(True)
         w.result_tree_controller.set_presentation(None)
         w.update_empty_states()
         w.inspector_controller.refresh()

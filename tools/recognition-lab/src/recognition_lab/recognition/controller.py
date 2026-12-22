@@ -57,7 +57,8 @@ class RecognitionController:
                  derived_changed: Callable[[], None], status_changed: Callable[[], None],
                  show_prediction: Callable[[], None], record_result: Callable | None = None,
                  capture_reused: Callable | None = None,
-                 clear_result_selection: Callable[[], None] | None = None):
+                 clear_result_selection: Callable[[], None] | None = None,
+                 dense_inspection_enabled: Callable[[], bool] = lambda: True):
         self.session = session
         self.pipeline = pipeline
         self.operations = operations
@@ -67,6 +68,7 @@ class RecognitionController:
         self.warn = warn
         self.derived_changed = derived_changed
         self.show_prediction = show_prediction
+        self.dense_inspection_enabled = dense_inspection_enabled
         self.record_result = record_result or (lambda *args: None)
         self.capture_reused = capture_reused or (lambda *args: None)
         self.clear_result_selection = clear_result_selection or (lambda: None)
@@ -313,7 +315,8 @@ class RecognitionController:
         self._run_dense_inspection(automatic=False)
 
     def _run_dense_inspection(self, *, automatic):
-        if self.operations.active or self.capture_in_progress() or self._dense_request is not None:
+        if (not self.dense_inspection_enabled() or self.operations.active
+                or self.capture_in_progress() or self._dense_request is not None):
             return
         selection = self.session.selection
         reason = unavailable_reason(selection, self.pipeline)

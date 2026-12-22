@@ -1036,3 +1036,149 @@ def test_dim_background_persists_and_updates_context_in_place(app, window, conte
         assert restored.evidence_opacity.value == 27
     finally:
         restored.close()
+
+
+def test_recorded_dense_uses_shared_viewer_and_exact_artifact(app, window, preview, tmp_path, monkeypatch):
+    from PIL import Image
+
+    from recognition_lab.history.result_snapshots import DenseInspectionSnapshot
+    from recognition_lab.inspection.dense_inspection import channel_image, prediction_overview
+    from recognition_lab.viewer.pixel_inspection import inspect_pixel
+    from recognition_lab.viewer.viewport import ViewportTransform
+
+    _, store, _ = preview
+    result = window.session.result
+    path = tmp_path / 'dense-source.png'
+    Image.new('RGB', (200, 200), (21, 42, 63)).save(path)
+    calls = []
+
+    def predict(_, request):
+        width, height = request.tile.image.size
+        fields = np.linspace(-1, 1, 9 * height * width, dtype=np.float32).reshape(9, height, width)
+        fields += len(calls) / 32
+        value = DensePrediction(request, fields, 12.5)
+        calls.append(value)
+        return value
+
+    monkeypatch.setattr(controller, 'predict_dense', predict)
+    context_ids = []
+    executions = []
+    selections = (0, 1, 0)
+    for index, selection_index in enumerate(selections):
+        if index in (0, 2):
+            window.load_image(path)
+            context_ids.append(window.history_recorder.current_context.id)
+        window.session.selection.replace(result)
+        select_observation(window, selection_index)
+        window.refresh_snapshot()
+        window.recognition_controller.run_dense_inspection()
+        deliver(app, window.operations)
+        executions.append(store.children(context_ids[-1])[-1])
+
+    live = window.session.selection
+    live_prediction = live.dense_prediction
+    live_identity = live.selected
+    contextual = window.geometry_presentation_actions['In context']
+    isolated = window.geometry_presentation_actions['Isolated']
+    contextual.trigger()
+    select_mode(window, CHANNEL_MODES[0])
+    original_overlay = window.canvas.contextual_evidence
+    live_content = window.active_content_mode()
+    before = tuple(store.children(context_id) for context_id in context_ids)
+    decoded = []
+    decode_fields = DenseInspectionSnapshot.fields
+
+    def track(snapshot):
+        decoded.append(snapshot)
+        return decode_fields(snapshot)
+
+    monkeypatch.setattr(DenseInspectionSnapshot, 'fields', track)
+    viewer = window.history_viewer
+    viewer.select(context_ids[0])
+    assert viewer.dense is None
+    assert not window.geometry_evidence_actions['Model output'].isEnabled()
+
+    artifact_ids = []
+    image_ids = []
+    for execution, prediction in zip(executions, calls, strict=True):
+        viewer.select(execution.id)
+        selected = viewer.presentation.selected
+        assert selected.kind == 'dense'
+        artifact_ids.append(selected.snapshot[-1])
+        image_ids.append(selected.snapshot[0])
+        snapshot = viewer.dense.snapshot
+        assert snapshot.selection_subindex == prediction.request.identity.subindex
+        assert snapshot.model_id == 7 and snapshot.device == 'cpu'
+        assert snapshot.origin.value == 'diagnostic_reinference'
+        assert viewer.dense.fields.dtype == prediction.fields.dtype
+        np.testing.assert_array_equal(viewer.dense.fields, prediction.fields)
+        np.testing.assert_array_equal(viewer.dense.tile.known_mask, prediction.request.tile.known_mask)
+
+    assert len(set(artifact_ids)) == 3 and len(decoded) == 3
+    assert image_ids[0] == image_ids[1] != image_ids[2]
+    assert viewer.dense.snapshot.channel_names == tuple(mode.removeprefix('Prediction: ') for mode in CHANNEL_MODES)
+
+    canvas = window.canvas
+    select_mode(window, CHANNEL_MODES[0])
+    evidence = canvas.contextual_evidence
+    assert evidence.destination == pytest.approx(original_overlay.destination)
+    np.testing.assert_array_equal(np.asarray(evidence.image), np.asarray(original_overlay.image))
+    np.testing.assert_array_equal(np.asarray(canvas.source_image)[..., :3], np.asarray(Image.open(path)))
+    for x, y in ((1.5, 21.5), (6.5, 23.5), (75., 25.)):
+        inspection = inspect_pixel(canvas.source_image, x, y)
+        viewer.cursor(inspection)
+        history_text = window.cursor_status.text()
+        mapped = original_overlay.inspect(x, y)
+        if mapped is None:
+            assert 'Value:' not in history_text
+        else:
+            i, j = mapped.pixel
+            assert f'Value: {live_prediction.fields[0, j, i]:.6f}' in history_text
+            assert ('Known' if live_prediction.request.tile.known_mask[j, i] else 'Unknown') in history_text
+
+    transform = ViewportTransform(2, 11, 17)
+    canvas.set_transform(transform)
+    window.evidence_opacity._edit_value(73)
+    assert evidence.evidence_opacity == 73 and canvas.transform == transform
+    window.dim_background.trigger()
+    assert evidence.dim_background and canvas.transform == transform
+    isolated.trigger()
+    for index, mode in enumerate(CHANNEL_MODES):
+        select_mode(window, mode)
+        np.testing.assert_array_equal(np.asarray(canvas.source_image)[..., :3],
+                                      np.asarray(channel_image(live_prediction.fields, index)))
+    assert not window.evidence_opacity.isEnabled()
+    select_mode(window, OVERVIEW_MODE)
+    np.testing.assert_array_equal(np.asarray(canvas.source_image)[..., :3],
+                                  np.asarray(prediction_overview(live_prediction.fields)))
+    select_mode(window, 'Known mask')
+    np.testing.assert_array_equal(np.asarray(canvas.source_image)[..., 0],
+                                  live_prediction.request.tile.known_mask * 255)
+    contextual.trigger()
+    assert canvas.contextual_evidence.destination == pytest.approx(original_overlay.destination)
+    assert canvas.transform == transform
+    assert not window.geometry_evidence_actions['Model input'].isEnabled()
+    selected = viewer.presentation.selected
+    window.explorer_tabs.setCurrentWidget(window.recognition_explorer)
+    viewer.refresh()
+    assert viewer.presentation.selected == selected and len(decoded) == 3
+    assert window.prediction_retry.isHidden() and not window.prediction_retry.isEnabled()
+    window._schedule_dense_preview()
+    window._request_dense_preview()
+    window._retry_dense_preview()
+    window.recognition_controller.run_dense_inspection()
+    app.processEvents()
+    assert len(calls) == 3 and not window.operations.active
+    assert tuple(store.children(context_id) for context_id in context_ids) == before
+
+    viewer.return_to_live()
+    assert live.dense_prediction is live_prediction and live.selected == live_identity
+    assert window.active_content_mode() == live_content and contextual.isChecked()
+    assert canvas.contextual_evidence.tile is live_prediction.request.tile
+
+    viewer.select(executions[-1].id)
+    window.history_recorder.repository._payloads.pop(artifact_ids[-1])
+    viewer.refresh()
+    assert viewer.dense is None and not window.geometry_evidence_actions['Model output'].isEnabled()
+    assert window.active_content_mode() == 'Source image' and canvas.contextual_evidence is None
+    viewer.return_to_live()

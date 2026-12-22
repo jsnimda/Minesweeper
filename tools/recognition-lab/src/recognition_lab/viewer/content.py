@@ -96,8 +96,7 @@ class ViewerContent:
                 dimensions = overview_size(w, h) if mode == OVERVIEW_MODE else (w, h)
                 if key != self._view_key:
                     blend = dict(background=dense.request.tile.image, opacity=evidence_opacity)
-                    image = (prediction_overview(dense.fields, **blend) if mode == OVERVIEW_MODE
-                             else channel_image(dense.fields, CHANNEL_MODES.index(mode), **blend))
+                    image = self._prediction_image(mode, dense, **blend)
                     if self._view_key is not None and key[:-1] == self._view_key[:-1]:
                         self._view_key = key
                         self.canvas.update_image_pixels(image)
@@ -130,27 +129,81 @@ class ViewerContent:
         tile = (dense.request.tile if dense is not None else
                 snapshot.prepared(selection.selected) if snapshot is not None and mode not in CHANNEL_MODES else None)
         kind = 'mask' if mode == 'Known mask' else 'observation'
-        key = ('context', mode, id(frame), id(tile), dense)
-        if key != self._view_key:
-            image = None
-            if dense is not None:
-                image = channel_image(dense.fields, CHANNEL_MODES.index(mode))
-            elif tile is not None:
-                image = mask_image(tile) if kind == 'mask' else tile.image
-            evidence = None if frame is None else ContextualEvidence(
-                frame.size, tile, image, evidence_opacity=evidence_opacity, dim_background=dim_background)
-            self._set_image('context', key, None if frame is None else frame.image,
-                            screenshot_key=None if frame is None else id(frame), evidence=evidence)
-        elif (evidence := self.canvas.contextual_evidence) is not None:
-            if (evidence.evidence_opacity, evidence.dim_background) != (evidence_opacity, dim_background):
-                evidence.evidence_opacity = evidence_opacity
-                evidence.dim_background = dim_background
-                self.canvas.update()
+        self._set_context(mode, None if frame is None else frame.image,
+                          None if frame is None else id(frame), tile, dense,
+                          evidence_opacity, dim_background)
         self._update_labels(mode, kind, dense, tile, prediction_status,
                             coordinates='In context · Screenshot pixels')
         dimensions = '—' if frame is None else f'{frame.size[0]} × {frame.size[1]}'
         self.image_status.setText(f'In context · Screenshot: {dimensions}')
         self.image_status.setToolTip('Evidence mapped into the original screenshot coordinates.')
+
+    @staticmethod
+    def _prediction_image(mode, dense, **blend):
+        if mode == OVERVIEW_MODE:
+            return prediction_overview(dense.fields, **blend)
+        return channel_image(dense.fields, CHANNEL_MODES.index(mode), **blend)
+
+    def _set_context(self, mode, source, source_key, tile, dense, opacity, dim_background):
+        key = ('context', mode, source_key, id(tile), dense)
+        if key != self._view_key:
+            image = None
+            if dense is not None:
+                image = self._prediction_image(mode, dense)
+            elif tile is not None:
+                image = mask_image(tile) if mode == 'Known mask' else tile.image
+            size = (source.shape[1], source.shape[0]) if isinstance(source, np.ndarray) else (
+                source.size if source is not None else None)
+            evidence = None if size is None else ContextualEvidence(
+                size, tile, image, evidence_opacity=opacity, dim_background=dim_background)
+            self._set_image('context', key, source, screenshot_key=source_key, evidence=evidence)
+        elif (evidence := self.canvas.contextual_evidence) is not None:
+            if (evidence.evidence_opacity, evidence.dim_background) != (opacity, dim_background):
+                evidence.evidence_opacity = opacity
+                evidence.dim_background = dim_background
+                self.canvas.update()
+
+    def update_recorded(self, source, observation, dense, *, mode, in_context, opacity, dim_background):
+        """Present a resolved recording without consulting the Live session."""
+        if dense is None or mode == 'Source image':
+            key = ('source', observation)
+            if key != self._view_key:
+                self._set_image('source', key, source, screenshot_key=observation)
+            return
+        prediction = mode in PREDICTION_MODES
+        kind = ('prediction_overview' if mode == OVERVIEW_MODE else 'prediction') if prediction else 'mask'
+        if in_context:
+            self._set_context(mode, source, observation, dense.tile, dense if prediction else None,
+                              opacity, dim_background)
+        else:
+            key = (kind, mode, dense)
+            if key != self._view_key:
+                image = self._prediction_image(mode, dense) if prediction else mask_image(dense)
+                self._set_image(kind, key, image)
+        snapshot = dense.snapshot
+        coordinates = ('In context · Screenshot pixels' if in_context else
+                       'Montage pixels' if mode == OVERVIEW_MODE else 'Model-input pixels')
+        origin = snapshot.origin.value.replace('_', ' ').capitalize()
+        detail = (' · White = known, black = unknown' if not prediction else
+                  ' · Full strength (prepared RGB unavailable)' if not in_context else '')
+        if dense.tile is None:
+            detail += ' · Sampling transform unavailable'
+        self.content_label.setText(
+            f'Recorded {mode} · {origin} · Model load ID {snapshot.model_id} · '
+            f'{snapshot.device} · {snapshot.duration_ms:.1f} ms · {coordinates}{detail}')
+        self.legend_label.setVisible(prediction)
+        if prediction:
+            self.legend_label.setText(self._prediction_legend(mode))
+        space = 'Screenshot' if in_context else 'Montage' if mode == OVERVIEW_MODE else 'Model input'
+        width, height = self.canvas.image_size
+        self.image_status.setText(f'Historical · {space}: {width} × {height}')
+        self.image_status.setToolTip(f'Recorded image artifact {observation[0]}')
+
+    @staticmethod
+    def _prediction_legend(mode):
+        legend = (PHASE_LEGEND + '; ' + PROBABILITY_LEGEND if mode == OVERVIEW_MODE else
+                  PHASE_LEGEND if mode in CHANNEL_MODES[:4] else PROBABILITY_LEGEND)
+        return legend + ' · Unknown pixels shown unmasked'
 
     def _update_labels(self, mode, kind, dense, tile, prediction_status, *, coordinates='Model-input pixels'):
         if kind == 'source':
@@ -167,12 +220,10 @@ class ViewerContent:
             else:
                 request = dense.request
                 leaf = 'Trial' if request.identity.kind == 'trial' else 'Observation'
-                legend = (PHASE_LEGEND + '; ' + PROBABILITY_LEGEND if mode == OVERVIEW_MODE else
-                          PHASE_LEGEND if mode in CHANNEL_MODES[:4] else PROBABILITY_LEGEND)
                 self.content_label.setText(f'{mode} · {leaf} {request.identity.subindex} · Diagnostic re-inference · '
                                            f'{request.provenance.resolved_device} · {dense.duration_ms:.1f} ms · '
                                            f'{"Montage pixels" if mode == OVERVIEW_MODE else coordinates}')
-                self.legend_label.setText(legend + ' · Unknown pixels shown unmasked')
+                self.legend_label.setText(self._prediction_legend(mode))
                 self.legend_label.show()
         else:
             self.legend_label.clear()
@@ -185,7 +236,7 @@ class ViewerContent:
                 detail = ' · White = known, black = unknown' if kind == 'mask' else ' · Retained RGB canvas'
                 self.content_label.setText(f'{mode} · {leaf} {identity.subindex} · {coordinates}{detail}')
 
-    def update_cursor_status(self, inspection):
+    def update_cursor_status(self, inspection, *, recorded=None):
         if self.kind == 'context':
             self._update_context_cursor(inspection)
             return
@@ -200,10 +251,14 @@ class ViewerContent:
             self.cursor_status.setToolTip('The montage contains labels and gutters, not a model-input coordinate space.')
             return
         if self.kind in ('observation', 'mask', 'prediction'):
-            snapshot = self.session.selection.snapshot
-            tile = None if snapshot is None else snapshot.prepared(self.session.selection.selected)
+            if recorded is None:
+                selection = self.session.selection
+                snapshot = selection.snapshot
+                tile = None if snapshot is None else snapshot.prepared(selection.selected)
+                dense = selection.dense_prediction
+            else:
+                tile, dense = recorded.tile, recorded
             if self.kind == 'prediction' and inspection.pixel is not None:
-                dense = self.session.selection.dense_prediction
                 if dense is not None:
                     x, y = inspection.pixel
                     channel = CHANNEL_MODES.index(self._view_key[1])
@@ -213,8 +268,13 @@ class ViewerContent:
                 sx, sy = tile.input_to_screen((inspection.x, inspection.y))
                 x, y = inspection.pixel
                 text += f' | Screenshot: {sx:.3f}, {sy:.3f} | {"Known" if tile.known_mask[y, x] else "Unknown"}'
+            elif recorded is not None and inspection.pixel is not None:
+                x, y = inspection.pixel
+                text += f' | {"Known" if recorded.known_mask[y, x] else "Unknown"}'
             self.cursor_status.setText(text)
-            self.cursor_status.setToolTip('Model-input coordinates; screenshot mapping uses this observation’s transform.')
+            self.cursor_status.setToolTip(
+                'Model-input coordinates; screenshot mapping uses this observation’s transform.'
+                if tile is not None else 'Model-input coordinates.')
             return
         text = f'Image pixels: {inspection.x:.3f}, {inspection.y:.3f} | {detail}'
         if self.kind == 'source':
