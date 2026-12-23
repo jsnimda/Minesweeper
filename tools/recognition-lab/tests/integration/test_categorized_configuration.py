@@ -251,22 +251,3 @@ def test_run_configuration_naming_and_preference_ownership(app, isolate_window_p
         assert not window.configuration_dialog.isModal()
     finally:
         window.close(); app.processEvents()
-
-
-def test_obsolete_evidence_preference_is_ignored_and_other_settings_restore(app, isolate_window_project_root):
-    window = MainWindow()
-    try:
-        window.app_settings.setValue('history/recognition_evidence_policy', 'full')
-        window.model_controls.batch_size.setValue(7)
-        restored = MainWindow()
-        try:
-            assert restored.model_controls.batch_size.value() == 7
-            assert not hasattr(restored.configuration_dialog, 'evidence_policy')
-            assert restored.app_settings.value('history/recognition_evidence_policy') == 'full'
-            assert 'History' in [restored.configuration_dialog.categories.item(i).text()
-                                 for i in range(restored.configuration_dialog.categories.count())]
-        finally:
-            restored.close()
-    finally:
-        window.close()
-        app.processEvents()

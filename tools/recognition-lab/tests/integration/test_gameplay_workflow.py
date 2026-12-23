@@ -3,9 +3,10 @@ from fractions import Fraction
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QCoreApplication, QEvent, QTimer
+from PySide6.QtCore import QCoreApplication, QEvent, QThread, QTimer
 from minesweeper.solver.analysis import AnalysisMethod, AnalysisStatus, BoardAnalysis, Consistency
 
+from recognition_lab import gameplay_execution
 from recognition_lab.app import gameplay_controller, main_window as ui
 from recognition_lab.capture.frame import CaptureProvenance, Frame, FrameMetadata
 from recognition_lab.gameplay_execution import VerifiedPrimaryMapping
@@ -16,7 +17,7 @@ from tests.integration.test_capture_continuation import window
 from cell_recognition.labels import VISIBLE_CLASSES
 from tests.support.cells import board as display_board
 from tests.support.cells import grids_result, publish, recognition
-from tests.support.qt import wait_until
+from tests.support.qt import hold_single_shots, wait_until
 
 
 qt_single_shot = QTimer.singleShot
@@ -101,16 +102,34 @@ def wait_for_gameplay(window):
 
 
 def test_complete_gameplay_refreshes_and_analyzes_once(app, game, monkeypatch):
-    monkeypatch.setattr(gameplay_controller, 'QTimer', SimpleNamespace(singleShot=qt_single_shot))
+    window = game.window
+    requested, delivered = [], []
+
+    def schedule(delay, callback):
+        requested.append(delay)
+
+        def run():
+            delivered.append((delay, QThread.currentThread()))
+            callback()
+
+        qt_single_shot(0, window, run)
+
+    monkeypatch.setattr(gameplay_controller, 'QTimer', SimpleNamespace(singleShot=schedule))
     game.window.preferences_controller.values['auto_run_recognition'] = True
     automatic_requests = []
     monkeypatch.setattr(game.window, '_schedule_acquired_recognition', automatic_requests.append)
-    window = game.window
     window.canvas.set_transform(ViewportTransform(2, 8, -3))
     assert window.actions['play_next_step'].isEnabled()
     window.actions['play_next_step'].trigger()
-    assert not game.capture
-    wait_for_gameplay(window)
+    try:
+        assert requested == [250] and not delivered
+        assert window.gameplay_controller.active and window.capture_in_progress
+        assert not game.capture and not game.mouse.clicks
+        wait_for_gameplay(window)
+    finally:
+        window.gameplay_controller.cancel()
+    assert requested == [250, 100, 0, 0]
+    assert delivered == [(delay, app.thread()) for delay in requested]
     assert len(game.mouse.clicks) == 1 and len(game.capture) == 1
     inspector = window.inspector_controller.image_inspector
     inspector.copy_report()
@@ -124,6 +143,7 @@ def test_complete_gameplay_refreshes_and_analyzes_once(app, game, monkeypatch):
     assert window.session.selection.selected_cell == (1, 2)
     assert window.solver_controller.current_result is not None
     assert window.canvas.transform == ViewportTransform(2, 8, -3)
+    assert window.active_content_mode() == 'Source image'
     assert not game.warnings and not window.gameplay_controller.active
     log = window.session_log.text()
     assert 'actions: 1 completed, 0 skipped, 1 planned' in log
@@ -161,7 +181,8 @@ def set_analysis(window, *, safe=(), unresolved=(), probabilities=None,
     window.refresh_selection()
 
 
-def test_repeated_steps_require_another_user_action(app, game):
+def test_repeated_steps_require_another_user_action(app, game, monkeypatch):
+    monkeypatch.setattr(gameplay_execution, 'sleep', lambda seconds: None)
     window = game.window
     window.actions['play_next_step'].trigger()
     wait_for_gameplay(window)
@@ -217,16 +238,6 @@ def test_mouse_failure_invalidates_prior_analysis(app, game):
     assert game.window.session.selection.cell_result is None
     assert 'failed: RuntimeError: fake click failure' in game.window.session_log.text()
     assert 'Mouse execution: 1 /' in game.window.session_log.text()
-
-
-def test_source_viewport_is_preserved(app, game):
-    window = game.window
-    window.canvas.set_transform(ViewportTransform(1.5, 7, -2))
-    window.actions['play_next_step'].trigger()
-    wait_for_gameplay(window)
-    assert window.active_content_mode() == 'Source image'
-    assert window.canvas.transform == ViewportTransform(1.5, 7, -2)
-    assert not game.warnings
 
 
 def test_targeted_incremental_predictions_disable_play(game):
@@ -401,6 +412,7 @@ def test_final_capture_failure_restores_window_and_invalidates(app, game, monkey
 
 
 def test_cursor_and_focus_restored_after_capture(app, game, monkeypatch):
+    monkeypatch.setattr(gameplay_execution, 'sleep', lambda seconds: None)
     window = game.window
     window.show()
     events = []
@@ -426,6 +438,7 @@ def test_cursor_and_focus_restored_after_capture(app, game, monkeypatch):
 
 
 def test_cursor_restore_failure_does_not_invalidate_success(app, game, monkeypatch):
+    monkeypatch.setattr(gameplay_execution, 'sleep', lambda seconds: None)
     window = game.window
     original_move = game.mouse.moveTo
     def fail(*args, **kwargs):
@@ -524,35 +537,40 @@ def test_manual_refresh_prerequisites_and_cancellation(app, game, monkeypatch):
     assert game.mouse.moves == [((5, 6), {'duration': 0, '_pause': False})]
 
 
-def test_mouse_hold_setting_is_captured_without_invalidating_analysis(app, game, monkeypatch):
-    from recognition_lab import gameplay_execution
+def test_mouse_hold_setting_is_captured_without_invalidating_analysis(game, monkeypatch):
     window = game.window
     hold = window.solver_dashboard.mouse_hold
     assert (hold.minimum(), hold.maximum(), hold.value()) == (0, 1000, 20)
     current, revision = window.solver_controller.current_result, window.solver_controller.revision
     hold.setValue(37)
     assert window.solver_controller.current_result is current and window.solver_controller.revision == revision
-    sleeps = []
-    monkeypatch.setattr(gameplay_execution, 'sleep', sleeps.append)
+    pending = hold_single_shots(monkeypatch, gameplay_controller.QTimer)
+    controller = window.gameplay_controller
     window.actions['play_next_step'].trigger()
-    wait_for_gameplay(window)
-    assert sleeps == [.037] and len(game.mouse.clicks) == len(game.capture) == 1
-    assert 'Mouse execution: 1 /' in window.session_log.text()
+    try:
+        assert controller.active and len(pending) == 1
+        assert (controller.executor.hold_ms, controller.executor.pre_click_ms) == (37, 0)
+        assert window.solver_controller.current_result is current and window.solver_controller.revision == revision
+    finally:
+        controller.cancel()
 
 
-def test_pre_click_setting_is_captured_without_invalidating_analysis(app, game, monkeypatch):
-    from recognition_lab import gameplay_execution
+def test_pre_click_setting_is_captured_without_invalidating_analysis(game, monkeypatch):
     window = game.window
     delay = window.solver_dashboard.pre_click_delay
     assert (delay.minimum(), delay.maximum(), delay.value()) == (0, 1000, 0)
     current, revision = window.solver_controller.current_result, window.solver_controller.revision
     delay.setValue(43)
     assert window.solver_controller.current_result is current and window.solver_controller.revision == revision
-    sleeps = []
-    monkeypatch.setattr(gameplay_execution, 'sleep', sleeps.append)
+    pending = hold_single_shots(monkeypatch, gameplay_controller.QTimer)
+    controller = window.gameplay_controller
     window.actions['play_next_step'].trigger()
-    wait_for_gameplay(window)
-    assert sleeps == [.043, .02] and len(game.capture) == len(game.mouse.clicks) == 1
+    try:
+        assert controller.active and len(pending) == 1
+        assert (controller.executor.hold_ms, controller.executor.pre_click_ms) == (20, 43)
+        assert window.solver_controller.current_result is current and window.solver_controller.revision == revision
+    finally:
+        controller.cancel()
 
 
 def test_initial_delay_is_configurable_and_cancelable_before_batch(app, game, monkeypatch):

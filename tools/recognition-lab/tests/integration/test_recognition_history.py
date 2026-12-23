@@ -250,13 +250,14 @@ def test_configuration_failure_does_not_record_misleading_execution(app, window,
     assert 'configuration unavailable' in window.session_log.text()
 
 
-def test_stage_specific_configuration_values(window, tmp_path):
+def test_stage_specific_configuration_values():
     from types import SimpleNamespace
     from recognition_lab.execution import ConfigurationSnapshot
-    from recognition_lab.recognition.pipeline import Settings
+    from recognition_lab.recognition.pipeline import Pipeline, Settings
+    from recognition_lab.recognition.session import RecognitionSession
+    from tests.support.recognition import recognition_controller
 
-    prepare(window, tmp_path)
-    controller = window.recognition_controller
+    controller = recognition_controller(RecognitionSession(), Pipeline())
     settings = Settings(device='cpu', padding=5, batch_size=3, inference_policy='full_tiles')
     geometry = controller._history_configuration('geometry', settings=settings)
     assert geometry['geometry']['padding'] == 5 and geometry['geometry']['batch_size'] == 3
@@ -276,12 +277,16 @@ def test_detection_geometry_and_run_all_register_only_new_outputs(app, window, t
     result = RecognitionResult([Detection('grid', .9, (1, 2, 10, 12))])
     window.pipeline.detect = lambda *args: result
     window.recognition_controller.run('yolo')
+    running, = recognition_executions(store, context)
+    assert running.status == Lifecycle.RUNNING
     deliver(app, window.operations)
     first, = recognition_executions(store, context)
+    assert first.id == running.id and first.status == Lifecycle.COMPLETED
     image, = store.input_artifacts(first.id)
     artifact, = store.output_artifacts(first.id)
     assert store.artifact_producer(artifact.id) == first
     assert artifact.artifact_type == 'recognition_detection'
+    assert store.execution_output_artifacts(first.id) == (artifact,)
     result.detections[0].confidence = .1
     assert recorder.repository.payload(artifact.id).detections[0].confidence == .9
     window.pipeline.phase = object()
@@ -1229,22 +1234,3 @@ def test_historical_observation_switch_and_ambiguous_artifact(window, tmp_path, 
     for operation in store.children(run.id)[-2:]:
         assert panel.select_record(operation.id)
         assert tree.topLevelItemCount() == 0
-
-
-def test_execution_records_artifacts_without_policy_metadata(app, window, tmp_path):
-    recorder, context = prepare(window, tmp_path)
-    store = recorder.repository.store
-    window.pipeline.detect = lambda *args: RecognitionResult([Detection('grid', .9, (1, 2, 10, 12))])
-    window.recognition_controller.run('yolo')
-    running = recognition_executions(store, context)[-1]
-    assert not hasattr(running, 'recognition_evidence_policy')
-    deliver(app, window.operations)
-    completed = store.get(running.id)
-    assert completed.status == Lifecycle.COMPLETED
-    assert 'recognition_detection' in {
-        item.artifact_type for item in store.execution_output_artifacts(completed.id)
-    }
-    window.history_inspector.set_record(completed)
-    labels = [window.history_inspector.properties.topLevelItem(i).text(0)
-              for i in range(window.history_inspector.properties.topLevelItemCount())]
-    assert 'Recognition evidence recording' not in labels

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 from PIL import Image
+from PySide6.QtCore import QThread
 
 from cell_recognition.incremental import IncrementalWorkload
 from cell_recognition.models.architecture import INDEPENDENT_ARCHITECTURE
@@ -64,10 +65,23 @@ def test_capture_continue_preserves_selection_and_updates_from_new_frame(app, wi
                        incremental_session=session, carried_forward=False)
     monkeypatch.setattr(window.pipeline, 'recognize_cells', recognize)
     assert window.actions['capture_continue'].isEnabled()
-    monkeypatch.setattr(ui.QTimer, 'singleShot', qt_single_shot)
+    requested, delivered = [], []
+
+    def schedule(delay, callback):
+        requested.append(delay)
+
+        def run():
+            delivered.append(QThread.currentThread())
+            callback()
+
+        qt_single_shot(0, window, run)
+
+    monkeypatch.setattr(ui.QTimer, 'singleShot', schedule)
     window.actions['capture_continue'].trigger()
     assert window.capture_in_progress and window.session.frame is not frame
+    assert requested == [250] and not delivered
     wait_until(lambda: not window.capture_in_progress, 'Qt capture timer to deliver')
+    assert requested == [250] and delivered == [app.thread()]
     state = window.session.selection
     assert window.session.frame is frame and window.canvas.source_image.convert("RGB").tobytes() == frame.image.tobytes()
     assert state.selected_cell == (1, 2) and state.refresh_cells == ((0, 1),)
