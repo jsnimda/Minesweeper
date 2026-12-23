@@ -230,7 +230,9 @@ class HistoryTimeline:
                 target.append((ref.producer_id, repository.payload(ref.id)))
             roots, traces, self.span_records, self.preferred, self.record_keys = _presentation(
                 records, events, raw, solver_results)
-            self.performance.set_executions(roots, traces)
+            self.performance.set_executions(
+                roots, traces,
+                trace_execution_ids={trace.id: execution.readable_id for trace in traces})
         if not self.navigating and (changed or not refresh):
             preferred = self.preferred.get(identity)
             key = self.performance.trace_key(preferred) if preferred else self.record_keys.get(identity)

@@ -326,6 +326,7 @@ class TimelinePanel(QWidget):
         self.note = QLabel('Host, not GPU'); self.note.setToolTip(_HOST_NOTE); controls.addWidget(self.note)
         self.canvas = TimelineCanvas(); self.canvas.setToolTip(_HOST_NOTE); layout.addWidget(self.canvas, 1)
         self._traces = ()
+        self._trace_labels = ()
         self._by_id = {}
         self.jobs.currentIndexChanged.connect(self._job_changed)
         self.levels.currentIndexChanged.connect(self._level_changed)
@@ -369,19 +370,29 @@ class TimelinePanel(QWidget):
             self.canvas._set_range(time_range)
             self.canvas.verticalScrollBar().setValue(vertical)
 
-    def set_traces(self, traces):
+    def set_traces(self, traces, execution_ids=None):
         traces = tuple(traces)
-        if traces == self._traces:
+        execution_ids = execution_ids or {}
+        labels = []
+        for trace in traces:
+            name = trace.root.name
+            identity = execution_ids.get(trace.id)
+            if identity is not None and identity not in name.split(' · '):
+                name = f'{name} · {identity}'
+            suffix = '' if trace.root.status == 'bounds' else f' · {trace.root.duration_ms:.3f} ms'
+            labels.append(f'{name}{suffix}')
+        labels = tuple(labels)
+        if traces == self._traces and labels == self._trace_labels:
             return
         old_trace = self.canvas.trace
         self._traces = traces
+        self._trace_labels = labels
         self._by_id = {trace.id: trace for trace in traces}
         active = self._by_id.get(self.active_trace_id, traces[-1] if traces else None)
         with QSignalBlocker(self.jobs):
             self.jobs.clear()
-            for index, trace in enumerate(traces, 1):
-                suffix = '' if trace.root.status == 'bounds' else f' · {trace.root.duration_ms:.3f} ms'
-                self.jobs.addItem(f'{index}. {trace.root.name}{suffix}', trace.id)
+            for trace, label in zip(traces, labels):
+                self.jobs.addItem(label, trace.id)
             if active is not None:
                 self.jobs.setCurrentIndex(self.jobs.findData(active.id))
             else:

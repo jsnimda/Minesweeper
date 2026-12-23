@@ -341,7 +341,7 @@ def test_solver_performance_tree_timeline_and_multiple_grid_invalidation(setup):
 
     state.clear_cell_result(a)
     roots, traces = view()
-    assert traces == (second.execution_trace,) and roots[0].label == '#2 Solver analysis'
+    assert traces == (second.execution_trace,) and roots[0].label == 'Solver analysis · Unrecorded'
     setup.controller.settings_changed()
     assert view() == ((), ())
 

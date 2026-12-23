@@ -123,7 +123,7 @@ def test_capture_execution_waits_and_restores(app, window, monkeypatch, region):
     assert timeline.selected_identity == (retained.id, waiting_span.id)
     panel.tree.setCurrentItem(panel.tree.topLevelItem(0))
     assert timeline.selected_identity == (retained.id, retained.root.id)
-    assert measurement(window, 'Execution ID') == '#1'
+    assert measurement(window, 'Execution ID') == execution.readable_id
     window.explorer_tabs.setCurrentWidget(window.recognition_explorer)
     assert tabs.currentWidget() is panel.inspector
 
@@ -139,6 +139,11 @@ def test_capture_execution_waits_and_restores(app, window, monkeypatch, region):
     window.select_inspector_page('performance')
     assert tabs.currentWidget() is panel.inspector
     assert measurement(window, 'Measurement') == 'Execution lifecycle'
+    assert measurement(window, 'Execution ID') == execution.readable_id
+    assert panel._roots[0].session_execution_id == execution.readable_id
+    assert timeline.jobs.count() > 1
+    for index in range(timeline.jobs.count()):
+        assert timeline.jobs.itemText(index).split(' · ').count(execution.readable_id) == 1
 
     window.history_panel.return_to_live()
     assert window.workspace.currentWidget() is workspace
@@ -147,7 +152,7 @@ def test_capture_execution_waits_and_restores(app, window, monkeypatch, region):
     assert panel.selected_key == live_key and timeline.selected_identity == live_span
     assert window.diagnostics_panel.currentWidget() is timeline
     assert tabs.currentWidget() is panel.inspector
-    assert measurement(window, 'Execution ID') == '#1'
+    assert measurement(window, 'Execution ID') == execution.readable_id
     assert panel.inspector.title.text() == panel.tree.currentItem().text(0)
 
 

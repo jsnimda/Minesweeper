@@ -1734,6 +1734,13 @@ class MainWindow(QMainWindow):
                 self.history_recorder.invalidate()
             raise
 
+    def _execution_readable_id(self, identity):
+        if identity is not None:
+            try:
+                return self.history_recorder.repository.store.get(identity).readable_id
+            except KeyError:
+                pass
+
     def _record_acquisition(self, frame, trace, record):
         # Acquisition has already become live; recording must not prevent use.
         try:
@@ -1744,13 +1751,13 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             self.history_recorder.invalidate()
             self.log_event('error', 'history', f'Acquisition recording failed: {type(exc).__name__}: {exc}')
-            return
 
         execution_id = self.history_recorder.acquisition_execution_id
-        if frame is not self.session.frame or execution_id is None:
+        if frame is not self.session.frame:
             return
         try:
-            self.live_performance.acquired(self.session.generation, frame.image, execution_id, trace)
+            self.live_performance.acquired(self.session.generation, frame.image, execution_id, trace,
+                                           readable_id=self._execution_readable_id(execution_id))
             self.refresh_performance()
         except Exception as exc:
             self.log_event('error', 'performance', f'Acquisition performance update failed: {type(exc).__name__}: {exc}')
@@ -2032,7 +2039,8 @@ class MainWindow(QMainWindow):
         self.recognition_history.started(operation, self.session.frame)
         identity = (self.solver_history.execution_id if operation.label == 'solver analysis'
                     else self.recognition_history.execution_id(operation.job))
-        self.live_performance.started(operation.job, operation.label, self.session.generation, identity)
+        self.live_performance.started(operation.job, operation.label, self.session.generation, identity,
+                                      readable_id=self._execution_readable_id(identity))
         self.refresh_performance()
         self.lifecycle_controller.consume_preparation_summary()
         self.statusBar().showMessage('Processing…')

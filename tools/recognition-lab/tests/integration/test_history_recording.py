@@ -36,6 +36,9 @@ def test_files_folder_and_recording_failure(window, tmp_path, monkeypatch):
     monkeypatch.setattr(recorder.repository.images, 'encode', lambda image: (_ for _ in ()).throw(ValueError('encode failed')))
     window.load_image(path)
     assert recorder.current_context is None
+    root, = window.performance_panel._roots
+    assert root.label == 'Open Image · Unrecorded' and root.session_execution_id is None
+    assert window.live_performance.operation_for(window.session.frame.image).execution_id == root.execution_id
     assert len(recorder.repository.store.children(recorder.repository.session.id)) == 2
     assert tuple(window.session.frame.image[0, 0]) == (3, 4, 5)
 

@@ -58,9 +58,10 @@ def test_recognition_resumes_after_clear(app, window, tmp_path):
     execution, = recorder.repository.store.children(new_context.id)
     assert new_context.id != context.id and execution.id != old_execution.id
     assert execution.status == Lifecycle.COMPLETED
+    assert int(execution.readable_id[1:]) > int(old_execution.readable_id[1:])
     assert recorder.repository.store.input_artifacts(execution.id)[0].input_context_id == new_context.id
     assert window.performance_panel._roots[0] == acquisition_root
-    assert window.performance_panel._roots[1].label == '#3 Detection'
+    assert window.performance_panel._roots[1].label == f'Detection · {execution.readable_id}'
     window.clear_history()
 
 

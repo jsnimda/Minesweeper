@@ -1,7 +1,6 @@
 """Live execution retention driven by published result identities."""
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
-from itertools import count
 
 from ..recognition.trace import ExecutionTrace
 from .performance_tree import PerformanceNode, acquisition_details, execution_measurements, trace_node
@@ -27,7 +26,7 @@ class OperationReference:
 class _Execution:
     identity: str | int
     label: str
-    number: int
+    readable_id: str | None
     trace: ExecutionTrace | None = None
     status: str = 'running'
     error: str | None = None
@@ -37,7 +36,6 @@ class _Execution:
 
 class LivePerformance:
     def __init__(self):
-        self._numbers = count(1)
         self._executions = {}
         self._results = {}
         self._latest = None
@@ -50,17 +48,19 @@ class LivePerformance:
             self._results.clear()
             self._latest = None
 
-    def started(self, job, label, generation, execution_id=None):
+    def started(self, job, label, generation, execution_id=None, *, readable_id=None):
         self._use_generation(generation)
         if label in _LABELS:
             self._latest = job
             identity = job if execution_id is None else execution_id
-            self._executions[job] = _Execution(identity, _LABELS[label], next(self._numbers))
+            self._executions[job] = _Execution(identity, _LABELS[label], readable_id)
 
-    def acquired(self, generation, image, execution_id, trace):
+    def acquired(self, generation, image, execution_id, trace, *, readable_id=None):
+        if execution_id is None:
+            execution_id = id(image)
         self._use_generation(generation)
         self._executions[execution_id] = _Execution(
-            execution_id, trace.root.name, next(self._numbers), trace, 'completed', acquisition=True)
+            execution_id, trace.root.name, readable_id, trace, 'completed', acquisition=True)
         self._results[id(image)] = (image, execution_id, OperationReference(execution_id, trace.root.id))
 
     def published(self, job, kind, value, selection):
@@ -127,8 +127,8 @@ class LivePerformance:
             if job not in live and execution.status not in ('failed', 'cancelled'):
                 continue
             trace = execution.trace
-            session_execution_id = f'#{execution.number}'
-            label = f'{session_execution_id} {execution.label}'
+            session_execution_id = execution.readable_id
+            label = f'{execution.label} · {session_execution_id or 'Unrecorded'}'
             if trace is not None:
                 traces.append(trace)
                 root = trace_node(trace, execution.measurements)

@@ -98,11 +98,11 @@ def test_explorer_tabs_and_inspector_do_not_change_recognition_selection(app, is
         window.explorer_tabs.setCurrentWidget(panel.explorer)
         assert window.inspection_tabs.currentWidget() is window.layers_panel
         assert window.inspector_pages.currentWidget() is recognition_inspector
-        item = find(panel.tree, '#2 Cell recognition')
-        assert item is not None
+        item = panel.tree.topLevelItem(1)
+        assert item.text(0) == 'Cell recognition · Unrecorded'
         panel.tree.setCurrentItem(item)
         panel.tree.itemClicked.emit(item, 0)
-        assert panel.inspector.title.text() == '#2 Cell recognition'
+        assert panel.inspector.title.text() == 'Cell recognition · Unrecorded'
         assert window.inspection_tabs.currentWidget() is window.layers_panel
         tabs = window.inspector_pages
         assert [tabs.tabText(i) for i in range(tabs.count()) if tabs.isTabVisible(i)] == ['Performance', 'Image']

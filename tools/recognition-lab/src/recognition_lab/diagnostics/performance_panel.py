@@ -102,8 +102,7 @@ class PerformanceInspector(QWidget):
                   ('Model inputs', _number(node.inputs)), ('Forward passes', _number(node.passes))]
         if node.status is not None:
             fields.append(('Status', node.status))
-        if execution_id is not None:
-            fields.insert(0, ('Execution ID', str(execution_id)))
+        fields.insert(0, ('Execution ID', execution_id or 'Unavailable'))
         if scope is not None:
             fields.insert(1, ('Scope', scope))
         def add_fields(parent_item, values):
@@ -167,6 +166,7 @@ class PerformancePanel:
         self._execution_roots = {}
         self._trace_keys = {}
         self._traces = ()
+        self._trace_execution_ids = {}
         self._timeline = None
         self._history_navigation = None
         self._saved_live = None
@@ -240,7 +240,7 @@ class PerformancePanel:
     def bind_timeline(self, timeline):
         self._timeline = timeline
         timeline.span_selected.connect(self.select_trace_span)
-        timeline.set_traces(self._traces)
+        timeline.set_traces(self._traces, self._trace_execution_ids)
         self._display_selection(self.tree.currentItem())
 
     def select_trace_span(self, trace_id, span_id):
@@ -351,10 +351,13 @@ class PerformancePanel:
         if _has_timing(node):
             return PerformanceInspection(selection_key, label, root.session_execution_id, scope, node, parent)
 
-    def set_executions(self, roots, traces):
+    def set_executions(self, roots, traces, *, trace_execution_ids=None):
         self._traces = traces
+        self._trace_execution_ids = (trace_execution_ids if trace_execution_ids is not None else
+                                     {root.trace_id: root.session_execution_id for root in roots
+                                      if root.trace_id is not None})
         if self._timeline is not None:
-            self._timeline.set_traces(self._traces)
+            self._timeline.set_traces(self._traces, self._trace_execution_ids)
         if roots != self._roots:
             self._rebuild(roots)
 

@@ -56,7 +56,7 @@ def test_acquisition(app, window, requests, tmp_path, monkeypatch, source, enabl
     panel = window.performance_panel
     root, = panel._roots
     trace, = panel._traces
-    assert (root.execution_id, root.label) == (acquisition.id, f'#1 {acquisition.name}')
+    assert (root.execution_id, root.label) == (acquisition.id, f'{acquisition.name} · {acquisition.readable_id}')
     assert window.live_performance.operation_for(frame.image).execution_id == acquisition.id
     assert [span.id for span in trace.spans] == [
         operation.occurrence.occurrence.span_id for operation in store.children(acquisition.id)]
@@ -84,7 +84,7 @@ def test_acquisition(app, window, requests, tmp_path, monkeypatch, source, enabl
     assert store.children(context.id)[:len(acquisitions)] == acquisitions
     assert execution.status == Lifecycle.COMPLETED
     assert panel._roots[0] == root and panel._traces[0] == trace
-    assert panel._roots[1].label == '#2 Run All'
+    assert panel._roots[1].label == f'Run All · {execution.readable_id}'
     assert panel._roots[1].execution_id == execution.id
     assert store.input_artifacts(execution.id) == store.initial_artifacts(context.id)[:1]
     assert window.session.result is result
@@ -111,7 +111,7 @@ def test_acquisition_diagnostics_failure_preserves_history_and_auto_run(
     monkeypatch.setattr(ui.QMessageBox, 'warning', lambda *args: warnings.append(args))
     recorder = window.history_recorder
 
-    def fail(*args):
+    def fail(*args, **kwargs):
         assert recorder.acquisition_execution_id is not None
         raise RuntimeError(f'{stage} failed')
 
