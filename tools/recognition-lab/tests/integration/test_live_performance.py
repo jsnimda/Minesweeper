@@ -381,6 +381,14 @@ def test_viewer_targets_keep_their_inspector_context_across_outer_tabs(app, wind
     window.canvas.set_transform(transform)
     layers = window.layers()
 
+    # Toolbars can move the canvas while its image stays anchored to the window.
+    def window_transform():
+        canvas = window.canvas
+        return canvas.transform.panned(*canvas.window_origin())
+
+    live_transform = window_transform()
+    live_image, live_size = window.canvas.source_image, window.canvas.image_size
+
     def assert_producer(owner):
         reference = window.live_performance.operation_for(owner)
         trace = next(root.trace_id for root in panel._roots if root.execution_id == reference.execution_id)
@@ -388,7 +396,11 @@ def test_viewer_targets_keep_their_inspector_context_across_outer_tabs(app, wind
         assert timeline.selected_identity == (trace, reference.span_id)
         assert window.explorer_tabs.currentWidget() is panel.explorer
         assert window.inspection_tabs.currentWidget() is window.layers_panel
-        assert window.canvas.transform == transform
+        app.processEvents()
+        assert window.canvas.source_image is live_image
+        assert window.canvas.image_size == live_size
+        assert window.canvas.mode == 'manual'
+        assert window_transform() == live_transform
         assert window.layers() == layers
 
     def visible_pages():
@@ -464,27 +476,37 @@ def test_viewer_targets_keep_their_inspector_context_across_outer_tabs(app, wind
     assert window.explorer_tabs.currentWidget() is panel.explorer
     assert window.inspection_tabs.currentWidget() is window.layers_panel
 
+    app.processEvents()
+    live_transform = window_transform()
+    live_key = panel.selected_key
     execution, = recognition_executions(recorder.repository.store, context)
     window.history_panel.select_record(execution.id)
-    window.canvas.set_transform(transform)
+    window.canvas.set_transform(ViewportTransform(10, 18, 22))
     click_viewer(window, 5, 15)
     assert state.selected == state.snapshot.geometry_id(0)
-    assert panel.tree.currentItem() is item and timeline.selected_identity == span
+    assert panel.historical and panel.selected_key is not None
+    historical_item, historical_span = panel.tree.currentItem(), timeline.selected_identity
     assert tabs.currentWidget() is window.history_inspector
-    assert visible_pages() == ['History']
+    assert visible_pages() == ['Performance', 'History']
     assert window.inspection_tabs.currentWidget() is window.layers_panel
     window.explorer_tabs.setCurrentWidget(window.recognition_explorer)
     window.result_tree.setCurrentItem(window.result_tree.topLevelItem(0))
     window.explorer_tabs.setCurrentWidget(panel.explorer)
-    panel.tree.setCurrentItem(panel.tree.topLevelItem(0))
-    panel.tree.itemClicked.emit(panel.tree.currentItem(), 0)
     assert state.selected == state.snapshot.geometry_id(0)
-    assert panel.tree.currentItem() is item and timeline.selected_identity == span
-    assert visible_pages() == ['History']
+    assert panel.tree.currentItem() is historical_item and timeline.selected_identity == historical_span
+    assert visible_pages() == ['Performance', 'History']
+    panel.tree.itemClicked.emit(historical_item, 0)
+    assert tabs.currentWidget() is panel.inspector
+    assert window.history_viewer.record == execution
     window.history_panel.return_to_live()
     assert tabs.currentWidget() is window._inspector_widgets['properties']
     assert window.inspection_tabs.currentWidget() is window.layers_panel
     assert window.explorer_tabs.currentWidget() is panel.explorer
+    app.processEvents()
+    assert not panel.historical and panel.selected_key == live_key
+    assert timeline.selected_identity == span
+    assert window.canvas.mode == 'manual'
+    assert window_transform() == live_transform
 
 
 def test_trials_and_observations_require_current_explicit_measurements(window, monkeypatch):

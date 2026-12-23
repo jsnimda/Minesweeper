@@ -127,10 +127,25 @@ def test_capture_execution_waits_and_restores(app, window, monkeypatch, region):
     window.explorer_tabs.setCurrentWidget(window.recognition_explorer)
     assert tabs.currentWidget() is panel.inspector
 
+    workspace = window.workspace.currentWidget()
+    live_key, live_span = panel.selected_key, timeline.selected_identity
     window.history_panel.select_record(execution.id)
-    assert tabs.currentWidget() is window.history_inspector and not performance_visible(window)
-    assert window.session.frame is frame and panel._traces == (retained,)
+    assert window.history_viewer.record == execution
+    assert tabs.currentWidget() is window.history_inspector
+    assert performance_visible(window) and panel.historical
+    assert window.session.frame is frame
+    assert panel._traces and retained not in panel._traces
+    assert timeline.selected_identity == window.history_timeline.preferred[execution.id]
+    window.select_inspector_page('performance')
+    assert tabs.currentWidget() is panel.inspector
+    assert measurement(window, 'Measurement') == 'Execution lifecycle'
+
     window.history_panel.return_to_live()
+    assert window.workspace.currentWidget() is workspace
+    assert window.session.frame is frame
+    assert not panel.historical and panel._traces == (retained,)
+    assert panel.selected_key == live_key and timeline.selected_identity == live_span
+    assert window.diagnostics_panel.currentWidget() is timeline
     assert tabs.currentWidget() is panel.inspector
     assert measurement(window, 'Execution ID') == '#1'
     assert panel.inspector.title.text() == panel.tree.currentItem().text(0)
