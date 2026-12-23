@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.support.callback_exceptions import pytest_sessionstart
 from tests.support.qt import delete_widget
 
 
