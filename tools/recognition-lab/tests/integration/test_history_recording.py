@@ -6,8 +6,7 @@ from recognition_lab.app import main_window as ui
 from recognition_lab.capture.frame import Frame, FrameMetadata
 from recognition_lab.history import HistoryRepository
 from recognition_lab.recognition.results import DesktopMapping
-from tests.integration.test_capture_continuation import window
-from tests.integration.test_geometry_recapture import captured_region, initialized
+from tests.integration.test_capture_continuation import initialized, window
 
 
 def test_files_folder_and_recording_failure(window, tmp_path, monkeypatch):
@@ -62,18 +61,6 @@ def test_independent_capture_and_cancel(window, monkeypatch, region):
     monkeypatch.setattr(ui, 'select_region', lambda *args: None)
     window.capture(True)
     assert recorder.current_context == context
-
-
-def test_internal_recapture_and_clear(window, monkeypatch):
-    captured_region(window, monkeypatch)
-    recorder = window.history_recorder
-    context = recorder.current_context
-    initialized(window)
-    window.recapture_selected_geometry()
-    assert recorder.current_context == context
-    assert recorder.current_context == context
-    recorder.repository.clear()
-    assert recorder.current_context is None
 
 
 @pytest.mark.parametrize('region', [False, True])

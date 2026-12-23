@@ -1092,7 +1092,7 @@ class MainWindow(QMainWindow):
         selection_key = (identity, selection.selection_revision)
         previous = self._geometry_selection[0]
         detection = selection.detection()
-        # A stationary recapture remaps the selected grid into a new snapshot.
+        # Gameplay recapture remaps the selected grid into a new snapshot.
         carried_selection = (identity is not None and previous is not None
                              and identity.kind == previous.kind == 'geometry'
                              and identity.snapshot is not previous.snapshot
@@ -1979,71 +1979,6 @@ class MainWindow(QMainWindow):
             callback_consumed = True
             waiting.close()
             failed(restore(exc))
-
-    def recapture_selected_geometry(self):
-        """Refresh a stationary board using the original capture without prompting.
-
-        Capture metadata and mapping do not prove that the board stayed stationary;
-        a gameplay caller must independently check the live board before acting.
-        """
-        frame = self.session.frame
-        selection = self.session.selection
-        if self.capture_in_progress or self.operations.active:
-            raise ValueError('Wait for the current operation or capture to finish')
-        if frame is None or frame.capture is None:
-            raise ValueError('Capture provenance is unavailable')
-        if frame.mapping is None or selection.grid() is None or selection.grid().accepted_geometry is None:
-            raise ValueError('A mapped capture and selected accepted geometry are required')
-        generation = self.session.generation
-        snapshot = selection.snapshot
-        identity = selection.geometry_id()
-        revision = selection.selection_revision
-        cell_version = selection.cell_version(identity)
-        provenance = frame.capture
-
-        def current():
-            return (self.session.generation == generation and self.session.frame is frame
-                    and selection.snapshot is snapshot and selection.geometry_id() == identity
-                    and selection.selection_revision == revision
-                    and selection.cell_version(identity) == cell_version and not self.operations.active)
-
-        self.capture_in_progress = True
-        self.update_action_states()
-        overlay_visible = self.overlay.isVisible()
-        panel_visible = self.isVisible()
-        configuration_visible = self.configuration_dialog.isVisible()
-        hide_panel = self.hide_panel.isChecked()
-        self.overlay.hide()
-        if hide_panel:
-            self.configuration_dialog.hide()
-            self.hide()
-
-        def finish():
-            try:
-                if not current():
-                    raise ValueError('Refresh capture request is obsolete')
-                captured = capture_frame(provenance.backend, provenance.monitor, provenance.region,
-                                         provenance.high_resolution)
-                captured.capture = provenance
-                if not current():
-                    raise ValueError('Refresh capture request is obsolete')
-                self.session.refresh_frame(captured, before_replace=self.overlay.hide)
-                self.solver_controller._results.clear()
-                self.result_tree_controller.rebuild()
-                self.refresh_selection()
-            except Exception as exc:
-                if overlay_visible:
-                    self.overlay.show()
-                self.log_event('error', 'capture', f'{type(exc).__name__}: {exc}')
-                QMessageBox.warning(self, 'Refresh capture failed', str(exc))
-            finally:
-                self.capture_in_progress = False
-                if panel_visible:
-                    self.show()
-                if hide_panel and configuration_visible:
-                    self.configuration_dialog.show()
-                self.update_action_states()
-        QTimer.singleShot(250, finish)
 
     def _confirm_clear_history(self):
         answer = QMessageBox.question(self, 'Clear History', 'Clear all recorded history?',

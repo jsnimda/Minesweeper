@@ -55,25 +55,19 @@ def test_cursor_mapping_and_cleanup(window):
     assert 'Desktop logical' not in window.cursor_status.text()
 
 
-def test_continuation_and_refresh_capture_update_inspector(window, monkeypatch):
+def test_continuation_capture_updates_inspector(window, monkeypatch):
     from recognition_lab.app import main_window as ui
-    from tests.integration.test_geometry_recapture import MAPPING
+    mapping = DesktopMapping(2, 3, 16, 10, 32, 20)
     initialized(window)
     provenance = CaptureProvenance('Qt', window.monitor.currentData(), (2, 3, 16, 10), True)
-    first = Frame(np.zeros((20, 32, 3), dtype=np.uint8), MAPPING, 'first', provenance,
+    first = Frame(np.zeros((20, 32, 3), dtype=np.uint8), mapping, 'first', provenance,
                   FrameMetadata('full-screen capture', capture_duration_ms=1.0))
     monkeypatch.setattr(ui, 'capture_frame', lambda *args: first)
     window.capture(False, continuation=True)
     inspector = window.inspector_controller.image_inspector
     inspector.copy_report()
     assert 'Duration (ms): 1.0' in QApplication.clipboard().text()
-    second = Frame(np.zeros((20, 32, 3), dtype=np.uint8), MAPPING, 'second', first.capture,
-                   FrameMetadata('full-screen capture', capture_duration_ms=2.0))
-    monkeypatch.setattr(ui, 'capture_frame', lambda *args: second)
-    window.recapture_selected_geometry()
-    inspector.copy_report()
-    assert 'Duration (ms): 2.0' in QApplication.clipboard().text()
-    assert window.session.frame is second
+    assert window.session.frame is first
 
 
 def test_invalid_mapping_is_not_presented_as_desktop_coordinates(window):
