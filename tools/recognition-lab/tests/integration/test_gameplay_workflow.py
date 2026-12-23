@@ -3,10 +3,10 @@ from fractions import Fraction
 
 import numpy as np
 import pytest
-from PySide6.QtTest import QTest
+from PySide6.QtCore import QCoreApplication, QEvent, QTimer
 from minesweeper.solver.analysis import AnalysisMethod, AnalysisStatus, BoardAnalysis, Consistency
 
-from recognition_lab.app import main_window as ui
+from recognition_lab.app import gameplay_controller, main_window as ui
 from recognition_lab.capture.frame import CaptureProvenance, Frame, FrameMetadata
 from recognition_lab.gameplay_execution import VerifiedPrimaryMapping
 from recognition_lab.recognition.results import DesktopMapping
@@ -16,6 +16,10 @@ from tests.integration.test_capture_continuation import window
 from cell_recognition.labels import VISIBLE_CLASSES
 from tests.support.cells import board as display_board
 from tests.support.cells import grids_result, publish, recognition
+from tests.support.qt import wait_until
+
+
+qt_single_shot = QTimer.singleShot
 
 
 def board(states):
@@ -32,6 +36,9 @@ def board(states):
 
 @pytest.fixture
 def game(app, window, monkeypatch):
+    # Keep callbacks deferred on the GUI thread without paying gameplay delays.
+    monkeypatch.setattr(gameplay_controller, 'QTimer', SimpleNamespace(
+        singleShot=lambda delay, callback: qt_single_shot(0, window, callback)))
     # All capture, activation and mouse operations are fakes.
     monkeypatch.setattr("recognition_lab.app.gameplay_controller._requires_game_activation", lambda: False)
     states = [['hidden', 'hidden', 'hidden'], ['one', 'hidden', 'hidden']]
@@ -89,16 +96,12 @@ def game(app, window, monkeypatch):
                            warnings=warnings, result=result, initial=value)
 
 
-def drain(app, window):
-    for _ in range(30):
-        if not window.gameplay_controller.active:
-            return
-        QTest.qWait(80)
-        app.processEvents()
-    pytest.fail('gameplay did not finish')
+def wait_for_gameplay(window):
+    wait_until(lambda: not window.gameplay_controller.active, 'gameplay to finish')
 
 
 def test_complete_gameplay_refreshes_and_analyzes_once(app, game, monkeypatch):
+    monkeypatch.setattr(gameplay_controller, 'QTimer', SimpleNamespace(singleShot=qt_single_shot))
     game.window.preferences_controller.values['auto_run_recognition'] = True
     automatic_requests = []
     monkeypatch.setattr(game.window, '_schedule_acquired_recognition', automatic_requests.append)
@@ -106,7 +109,8 @@ def test_complete_gameplay_refreshes_and_analyzes_once(app, game, monkeypatch):
     window.canvas.set_transform(ViewportTransform(2, 8, -3))
     assert window.actions['play_next_step'].isEnabled()
     window.actions['play_next_step'].trigger()
-    drain(app, window)
+    assert not game.capture
+    wait_for_gameplay(window)
     assert len(game.mouse.clicks) == 1 and len(game.capture) == 1
     inspector = window.inspector_controller.image_inspector
     inspector.copy_report()
@@ -140,7 +144,7 @@ def test_changed_mapping_rejected_before_click(app, game, monkeypatch):
         return VerifiedPrimaryMapping(16, 12, True)
     monkeypatch.setattr(game.window, 'verified_primary_mapping', calibration)
     game.window.gameplay_controller.start()
-    drain(app, game.window)
+    wait_for_gameplay(game.window)
     assert not game.mouse.clicks and game.warnings
 
 
@@ -160,12 +164,12 @@ def set_analysis(window, *, safe=(), unresolved=(), probabilities=None,
 def test_repeated_steps_require_another_user_action(app, game):
     window = game.window
     window.actions['play_next_step'].trigger()
-    drain(app, window)
+    wait_for_gameplay(window)
     assert len(game.mouse.clicks) == 1
     set_analysis(window, safe=((0, 2),))
     assert len(game.mouse.clicks) == 1
     window.actions['play_next_step'].trigger()
-    drain(app, window)
+    wait_for_gameplay(window)
     assert len(game.mouse.clicks) == 2 and not game.warnings
     summaries = [entry for entry in window.session_log.entries if '| gameplay | completed;' in entry]
     assert len(summaries) == 2
@@ -179,7 +183,7 @@ def test_guess_executes_only_lowest_known_risk(app, game):
                  probabilities=(((0, 1), Fraction(1, 3)), ((0, 2), Fraction(1, 2))),
                  consistency=Consistency.CONSISTENT, method=AnalysisMethod.LOCAL_PROBABILITY)
     window.actions['play_next_step'].trigger()
-    drain(app, window)
+    wait_for_gameplay(window)
     assert len(game.mouse.clicks) == 1 and game.mouse.clicks[0]['x'] == 8
 
 
@@ -187,7 +191,7 @@ def test_batch_reveals_all_planned_safe_cells(app, game):
     window = game.window
     set_analysis(window, safe=((0, 1), (0, 2)))
     window.actions['play_next_step'].trigger()
-    drain(app, window)
+    wait_for_gameplay(window)
     assert len(game.mouse.clicks) == 2 and not game.warnings
     assert len(game.capture) == 1
     assert 'actions: 2 completed, 0 skipped, 2 planned' in window.session_log.text()
@@ -195,7 +199,7 @@ def test_batch_reveals_all_planned_safe_cells(app, game):
 
 def test_stale_scheduled_callback_does_not_capture_or_click(app, game, monkeypatch):
     pending = []
-    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, callback: pending.append(callback))
+    monkeypatch.setattr(gameplay_controller.QTimer, 'singleShot', lambda delay, callback: pending.append(callback))
     game.window.gameplay_controller.start()
     game.window.solver_controller.revision += 1
     pending.pop(0)()
@@ -208,7 +212,7 @@ def test_mouse_failure_invalidates_prior_analysis(app, game):
         raise RuntimeError('fake click failure')
     game.mouse.click = fail
     game.window.actions['play_next_step'].trigger()
-    drain(app, game.window)
+    wait_for_gameplay(game.window)
     assert game.warnings and game.window.solver_controller.current_result is None
     assert game.window.session.selection.cell_result is None
     assert 'failed: RuntimeError: fake click failure' in game.window.session_log.text()
@@ -219,7 +223,7 @@ def test_source_viewport_is_preserved(app, game):
     window = game.window
     window.canvas.set_transform(ViewportTransform(1.5, 7, -2))
     window.actions['play_next_step'].trigger()
-    drain(app, window)
+    wait_for_gameplay(window)
     assert window.active_content_mode() == 'Source image'
     assert window.canvas.transform == ViewportTransform(1.5, 7, -2)
     assert not game.warnings
@@ -239,7 +243,7 @@ def test_worker_failure_after_click_stops_and_clears_analysis(app, game, monkeyp
         return original(image, result, grid)
     monkeypatch.setattr(game.window.pipeline, 'recognize_cells', recognize)
     game.window.actions['play_next_step'].trigger()
-    drain(app, game.window)
+    wait_for_gameplay(game.window)
     assert len(game.mouse.clicks) == 1 and game.warnings
     assert game.window.solver_controller.current_result is None
     assert game.window.session.selection.cell_result is None
@@ -247,7 +251,7 @@ def test_worker_failure_after_click_stops_and_clears_analysis(app, game, monkeyp
 
 def test_cancellation_invalidates_scheduled_capture(game, monkeypatch):
     pending = []
-    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, callback: pending.append(callback))
+    monkeypatch.setattr(gameplay_controller.QTimer, 'singleShot', lambda delay, callback: pending.append(callback))
     game.window.gameplay_controller.start()
     game.window.gameplay_controller.cancel()
     pending.pop(0)()
@@ -287,11 +291,7 @@ def test_cancellation_after_executor_finishes_during_final_refresh(app, game, mo
             schedule(fn, delay)
     monkeypatch.setattr(controller, '_schedule', defer_final_refresh)
     controller.start()
-    for _ in range(30):
-        if pending or not controller.active:
-            break
-        QTest.qWait(80)
-        app.processEvents()
+    wait_until(lambda: pending or not controller.active, 'final refresh to be scheduled')
     assert pending and controller.active and controller.executor.report.finished
     assert len(controller.executor.report.completed) == 1
     controller.cancel()
@@ -348,11 +348,11 @@ def test_batch_has_one_delayed_capture_recognition_and_analysis(app, game, monke
         return analyze(request)
     monkeypatch.setattr(window.pipeline, 'recognize_cells', record_recognition)
     monkeypatch.setattr(gameplay, '_analyze_request', record_analysis)
-    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, callback: (delays.append(delay), callback()))
+    monkeypatch.setattr(gameplay_controller.QTimer, 'singleShot', lambda delay, callback: (delays.append(delay), callback()))
     window.show()
     window.layer_widgets['boundaries'].setChecked(False)
     window.actions['play_next_step'].trigger()
-    drain(app, window)
+    wait_for_gameplay(window)
     assert len(game.capture) == len(recognition_calls) == len(analysis_calls) == 1
     assert delays.count(250) == 1 and delays.count(100) == 1 and set(delays) <= {0, 100, 250}
     assert window.isVisible() and not window.layer_widgets['boundaries'].isChecked()
@@ -368,11 +368,13 @@ def test_cancellation_during_batch_stops_remaining_clicks(app, game):
     def blocked_click(**kwargs):
         original(**kwargs)
         entered.set()
+        # Wake the GUI loop while the worker is still blocked at the gate.
+        QCoreApplication.postEvent(window, QEvent(QEvent.Type.User))
         assert release.wait(5)
     game.mouse.click = blocked_click
     window.gameplay_controller.start()
     try:
-        assert entered.wait(5)
+        wait_until(entered.is_set, 'mouse worker to reach its gate')
         window.gameplay_controller.cancel()
     finally:
         release.set()
@@ -391,7 +393,7 @@ def test_final_capture_failure_restores_window_and_invalidates(app, game, monkey
         raise RuntimeError('fake capture failure')
     monkeypatch.setattr(ui, 'capture_frame', fail)
     window.actions['play_next_step'].trigger()
-    drain(app, window)
+    wait_for_gameplay(window)
     assert len(game.mouse.clicks) == 1 and game.warnings and window.isVisible()
     assert window.session.selection.cell_result is None
     assert window.solver_controller.current_result is None
@@ -417,7 +419,7 @@ def test_cursor_and_focus_restored_after_capture(app, game, monkeypatch):
     monkeypatch.setattr(window, 'raise_', lambda: events.append(('raise', window.isVisible())))
     monkeypatch.setattr(window, 'activateWindow', lambda: events.append(('activate', window.isVisible())))
     window.gameplay_controller.start()
-    drain(app, window)
+    wait_for_gameplay(window)
     assert events == [('position', True), ('move', (8.0, 4.0), {'duration': 0}), ('capture', False), ('raise', True), ('activate', True),
                       ('move', (5, 6), {'duration': 0, '_pause': False})]
     assert window.solver_controller.current_result is not None
@@ -432,7 +434,7 @@ def test_cursor_restore_failure_does_not_invalidate_success(app, game, monkeypat
         original_move(*args, **kwargs)
     monkeypatch.setattr(game.mouse, 'moveTo', fail)
     window.gameplay_controller.start()
-    drain(app, window)
+    wait_for_gameplay(window)
     assert window.solver_controller.current_result is not None
     assert window.session.selection.cell_result is not None and not game.warnings
     assert 'Cursor restoration failed: RuntimeError: fake fail-safe' in window.session_log.text()
@@ -448,9 +450,9 @@ def test_capture_delay_is_configurable_without_invalidating_analysis(app, game, 
     delay.setValue(735)
     assert window.solver_controller.current_result is current and window.solver_controller.revision == revision
     delays = []
-    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda ms, callback: (delays.append(ms), callback()))
+    monkeypatch.setattr(gameplay_controller.QTimer, 'singleShot', lambda ms, callback: (delays.append(ms), callback()))
     window.actions['play_next_step'].trigger()
-    drain(app, window)
+    wait_for_gameplay(window)
     assert delays.count(735) == 1 and len(game.capture) == 1
 
 
@@ -481,13 +483,13 @@ def test_manual_refresh_without_solver_result_or_cell_recognition(app, game, mon
         return analyze(request)
     monkeypatch.setattr(window.pipeline, 'recognize_cells', record_recognition)
     monkeypatch.setattr(gameplay, '_analyze_request', record_analysis)
-    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda ms, callback: (delays.append(ms), callback()))
+    monkeypatch.setattr(gameplay_controller.QTimer, 'singleShot', lambda ms, callback: (delays.append(ms), callback()))
     window.solver_dashboard.capture_delay.setValue(0)
     before_size = (window.canvas.width(), window.canvas.height())
     before_center = window.canvas.transform.to_image(before_size[0] / 2, before_size[1] / 2)
     assert window.canvas.image_size == (16, 12)
     window.actions['recapture_analyze'].trigger()
-    drain(app, window)
+    wait_for_gameplay(window)
     assert not game.mouse.clicks and len(game.capture) == 1
     assert calls == ['recognition', 'analysis'] and 0 in delays
     assert selection.cell_result is not None and window.solver_controller.current_result is not None
@@ -511,7 +513,7 @@ def test_manual_refresh_prerequisites_and_cancellation(app, game, monkeypatch):
     window.update_action_states()
     assert window.actions['recapture_analyze'].isEnabled()
     pending = []
-    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, fn: pending.append((delay, fn)))
+    monkeypatch.setattr(gameplay_controller.QTimer, 'singleShot', lambda delay, fn: pending.append((delay, fn)))
     window.solver_dashboard.capture_delay.setValue(10000)
     window.actions['recapture_analyze'].trigger()
     assert pending[0][0] == 10000 and window.gameplay_controller.active
@@ -533,7 +535,7 @@ def test_mouse_hold_setting_is_captured_without_invalidating_analysis(app, game,
     sleeps = []
     monkeypatch.setattr(gameplay_execution, 'sleep', sleeps.append)
     window.actions['play_next_step'].trigger()
-    drain(app, window)
+    wait_for_gameplay(window)
     assert sleeps == [.037] and len(game.mouse.clicks) == len(game.capture) == 1
     assert 'Mouse execution: 1 /' in window.session_log.text()
 
@@ -549,7 +551,7 @@ def test_pre_click_setting_is_captured_without_invalidating_analysis(app, game, 
     sleeps = []
     monkeypatch.setattr(gameplay_execution, 'sleep', sleeps.append)
     window.actions['play_next_step'].trigger()
-    drain(app, window)
+    wait_for_gameplay(window)
     assert sleeps == [.043, .02] and len(game.capture) == len(game.mouse.clicks) == 1
 
 
@@ -562,7 +564,7 @@ def test_initial_delay_is_configurable_and_cancelable_before_batch(app, game, mo
     delay.setValue(4321)
     assert window.solver_controller.current_result is current and window.solver_controller.revision == revision
     pending = []
-    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda ms, callback: pending.append((ms, callback, window.isVisible())))
+    monkeypatch.setattr(gameplay_controller.QTimer, 'singleShot', lambda ms, callback: pending.append((ms, callback, window.isVisible())))
     window.gameplay_controller.start()
     assert len(pending) == 1 and pending[0][0] == 4321 and pending[0][2] is False
     assert window.gameplay_controller.active and not game.mouse.clicks and not game.capture
@@ -578,9 +580,9 @@ def test_initial_delay_runs_once_for_multiple_clicks(app, game, monkeypatch):
     set_analysis(window, safe=((0, 1), (0, 2)))
     window.solver_dashboard.initial_delay.setValue(1234)
     delays = []
-    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda ms, callback: (delays.append(ms), callback()))
+    monkeypatch.setattr(gameplay_controller.QTimer, 'singleShot', lambda ms, callback: (delays.append(ms), callback()))
     window.gameplay_controller.start()
-    drain(app, window)
+    wait_for_gameplay(window)
     assert delays.count(1234) == 1 and len(game.mouse.clicks) == 2 and len(game.capture) == 1
 
 
@@ -598,7 +600,7 @@ def test_macos_activation_confirms_before_initial_delay_and_batch(app, game, mon
             return self.checks >= 2
     monkeypatch.setattr(gameplay, '_requires_game_activation', lambda: True)
     monkeypatch.setattr(gameplay, 'MacGameActivation', Activation)
-    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, callback: pending.append((delay, callback)))
+    monkeypatch.setattr(gameplay_controller.QTimer, 'singleShot', lambda delay, callback: pending.append((delay, callback)))
     window = game.window
     window.show()
     window.solver_dashboard.initial_delay.setValue(321)
@@ -612,9 +614,9 @@ def test_macos_activation_confirms_before_initial_delay_and_batch(app, game, mon
     callback()
     delay, callback = pending.pop(0)
     assert delay == 321 and not game.mouse.clicks
-    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, callback: callback())
+    monkeypatch.setattr(gameplay_controller.QTimer, 'singleShot', lambda delay, callback: callback())
     callback()
-    drain(app, window)
+    wait_for_gameplay(window)
     assert events.count('confirm') == 3
     assert len(game.mouse.clicks) == len(game.capture) == 1 and not game.warnings
 
@@ -628,7 +630,7 @@ def test_macos_activation_timeout_aborts_without_click_or_capture(app, game, mon
         def confirmed(self): return False
     monkeypatch.setattr(gameplay, '_requires_game_activation', lambda: True)
     monkeypatch.setattr(gameplay, 'MacGameActivation', Activation)
-    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, callback: pending.append((delay, callback)))
+    monkeypatch.setattr(gameplay_controller.QTimer, 'singleShot', lambda delay, callback: pending.append((delay, callback)))
     game.window.show()
     game.window.gameplay_controller.start()
     delays = []
@@ -651,7 +653,7 @@ def test_macos_activation_can_be_cancelled_while_waiting(app, game, monkeypatch)
         def confirmed(self): return False
     monkeypatch.setattr(gameplay, '_requires_game_activation', lambda: True)
     monkeypatch.setattr(gameplay, 'MacGameActivation', Activation)
-    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, callback: pending.append((delay, callback)))
+    monkeypatch.setattr(gameplay_controller.QTimer, 'singleShot', lambda delay, callback: pending.append((delay, callback)))
     game.window.gameplay_controller.start()
     pending.pop(0)[1]()
     assert pending[0][0] == 50
@@ -690,7 +692,7 @@ def test_auto_flag_toggle_updates_preview_and_executed_batch(app, game):
     game.mouse.click = click
     window.gameplay_controller.start()
     assert window.gameplay_controller.executor.actions == (Action('unflag', (0, 1)), Action('reveal', (0, 1)))
-    drain(app, window)
+    wait_for_gameplay(window)
     assert [click['button'] for click in game.mouse.clicks] == ['right', 'left']
     assert len(game.capture) == 1 and not game.warnings
 
@@ -713,7 +715,7 @@ def test_auto_flag_toggle_updates_readiness_for_mines_only(game):
 
 def test_auto_flag_change_during_pending_batch_invalidates_plan(game, monkeypatch):
     pending = []
-    monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, callback: pending.append(callback))
+    monkeypatch.setattr(gameplay_controller.QTimer, 'singleShot', lambda delay, callback: pending.append(callback))
     game.window.gameplay_controller.start()
     game.window.solver_dashboard.auto_flag.setChecked(False)
     pending.pop(0)()

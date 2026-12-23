@@ -3,12 +3,12 @@ from threading import Event, get_ident
 
 import numpy as np
 import pytest
-from PySide6.QtCore import Qt
-from PySide6.QtTest import QTest
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
 
 from recognition_lab.execution import Lifecycle
-from tests.integration.test_gameplay_workflow import game, drain, set_analysis
 from tests.integration.test_capture_continuation import window
+from tests.integration.test_gameplay_workflow import game, set_analysis, wait_for_gameplay
+from tests.support.qt import wait_until
 
 
 def context_for(game):
@@ -37,7 +37,7 @@ def test_single_step_records_plan_report_and_results(app, game):
     context = context_for(game)
     original = game.window.session.frame.image.copy()
     game.window.gameplay_controller.start()
-    drain(app, game.window)
+    wait_for_gameplay(game.window)
     repo, execution, artifacts = record_for(game, context)
     assert execution.status == Lifecycle.COMPLETED and execution.duration_ns is not None
     assert execution.configuration.values['workflow'] == 'single_step'
@@ -72,7 +72,7 @@ def test_single_step_records_plan_report_and_results(app, game):
 def test_recapture_analyze_has_no_actions(app, game):
     context = context_for(game)
     game.window.gameplay_controller.start_refresh()
-    drain(app, game.window)
+    wait_for_gameplay(game.window)
     repo, execution, artifacts = record_for(game, context)
     assert execution.status == Lifecycle.COMPLETED
     assert execution.configuration.values['workflow'] == 'recapture_analyze'
@@ -89,7 +89,7 @@ def test_partial_failure_keeps_report_and_recapture(app, game, monkeypatch):
         raise RuntimeError('recognition failed')
     monkeypatch.setattr(game.window.pipeline, 'recognize_cells', fail)
     game.window.gameplay_controller.start()
-    drain(app, game.window)
+    wait_for_gameplay(game.window)
     repo, execution, artifacts = record_for(game, context)
     assert execution.status == Lifecycle.FAILED and 'recognition failed' in execution.outcome.detail
     assert {'gameplay_plan', 'gameplay_execution_report', 'gameplay_recapture'} <= artifacts.keys()
@@ -110,7 +110,7 @@ def test_recording_failure_does_not_disrupt_workflow(app, game, monkeypatch):
         return original(context_id, kind, payload, **kwargs)
     monkeypatch.setattr(repo, 'record_result_payload', fail)
     game.window.gameplay_controller.start()
-    drain(app, game.window)
+    wait_for_gameplay(game.window)
     _, execution, artifacts = record_for(game, context)
     assert execution.status == Lifecycle.COMPLETED
     assert len(game.mouse.clicks) == 1 and game.window.solver_controller.current_result is not None
@@ -155,7 +155,7 @@ def test_no_context_does_not_block_refresh(app, game):
     recorder = game.window.history_recorder
     assert recorder.current_context is None
     game.window.gameplay_controller.start_refresh()
-    drain(app, game.window)
+    wait_for_gameplay(game.window)
     assert game.window.solver_controller.current_result is not None
     assert recorder.repository.store.children(recorder.repository.session.id) == ()
 
@@ -201,7 +201,7 @@ def test_refresh_stage_failure_preserves_prior_evidence(app, game, monkeypatch, 
                             lambda request: replace(analyze(request), request=replace(request)))
 
     w.gameplay_controller.start_refresh()
-    drain(app, w)
+    wait_for_gameplay(w)
     repo, execution, artifacts = record_for(game, context)
     assert execution.status == Lifecycle.FAILED and detail in execution.outcome.detail
     if 'gameplay_recapture' in outputs:
@@ -242,7 +242,7 @@ def test_partial_mouse_failure_records_completed_action(app, game, monkeypatch):
 
     monkeypatch.setattr(game.mouse, 'click', fail_second)
     game.window.gameplay_controller.start()
-    drain(app, game.window)
+    wait_for_gameplay(game.window)
     repo, execution, artifacts = record_for(game, context)
     stage, = stages_for(repo, execution, Lifecycle.FAILED)
     assert stage.status == Lifecycle.FAILED and 'second click failed' in stage.outcome.detail
@@ -270,6 +270,8 @@ def test_cancel_during_worker_closes_history_and_ignores_late_result(app, game, 
 
     def blocked(*args):
         entered.set()
+        # Wake the GUI loop while the worker is still blocked at the gate.
+        QCoreApplication.postEvent(w, QEvent(QEvent.Type.User))
         if not release.wait(5):
             raise RuntimeError('test did not release worker')
         return original(*args)
@@ -277,10 +279,7 @@ def test_cancel_during_worker_closes_history_and_ignores_late_result(app, game, 
     monkeypatch.setattr(owner, name, blocked)
     (controller.start if stage == 'batch' else controller.start_refresh)()
     try:
-        for _ in range(30):
-            if entered.is_set():
-                break
-            QTest.qWait(80)
+        wait_until(entered.is_set, f'{stage} worker to reach its gate')
         assert entered.is_set()
         repo, execution, _ = record_for(game, context)
         iteration, = repo.store.children(execution.id)
@@ -292,11 +291,8 @@ def test_cancel_during_worker_closes_history_and_ignores_late_result(app, game, 
     finally:
         release.set()
 
-    drain(app, w)
-    for _ in range(30):
-        if not w.operations.active:
-            break
-        QTest.qWait(80)
+    wait_for_gameplay(w)
+    wait_until(lambda: not w.operations.active, 'cancelled worker result to be delivered')
     assert not w.operations.active
     repo, execution, artifacts = record_for(game, context)
     assert execution.status == Lifecycle.CANCELLED
@@ -322,7 +318,7 @@ def test_gameplay_history_tree_preserves_order_inspection_and_summary(app, game)
     context = context_for(game)
     w = game.window
     w.gameplay_controller.start()
-    drain(app, w)
+    wait_for_gameplay(w)
     repo, execution, artifacts = record_for(game, context)
     operations = stages_for(repo, execution, Lifecycle.COMPLETED)
     panel = w.history_panel
@@ -381,11 +377,7 @@ def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, gam
     controller = w.gameplay_controller
 
     def drain_operation():
-        for _ in range(30):
-            if not w.operations.active:
-                return
-            QTest.qWait(80)
-        pytest.fail('standalone operation did not finish')
+        wait_until(lambda: not w.operations.active, 'standalone operation to finish')
 
     monkeypatch.setattr(w.lifecycle_controller, 'update_loaded', lambda: None)
     first, second = board(game.states), board(game.states)
@@ -434,7 +426,7 @@ def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, gam
         assert controller.active
         w.solver_controller._results[decision.request.identity] = replace(
             decision, analysis=replace(decision.analysis, safe=((0, 2),)))
-        drain(app, w)
+        wait_for_gameplay(w)
         execution = store.children(context.id)[-1]
         assert execution.status == Lifecycle.COMPLETED
         artifacts = {a.artifact_type: a for a in store.execution_output_artifacts(execution.id)}

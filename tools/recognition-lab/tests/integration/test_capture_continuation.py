@@ -4,7 +4,6 @@ from types import SimpleNamespace
 
 import pytest
 from PIL import Image
-from PySide6.QtTest import QTest
 
 from cell_recognition.incremental import IncrementalWorkload
 
@@ -12,8 +11,10 @@ from recognition_lab.app import main_window as ui
 from recognition_lab.capture.frame import Frame
 from tests.support.cells import board, grids_result, publish, recognition
 from tests.support.operations import deliver
+from tests.support.qt import hold_single_shots, wait_until
 
-real_single_shot = ui.QTimer.singleShot
+
+qt_single_shot = ui.QTimer.singleShot
 
 
 @pytest.fixture
@@ -60,7 +61,10 @@ def test_capture_continue_preserves_selection_and_updates_from_new_frame(app, wi
                        incremental_session=session, carried_forward=False)
     monkeypatch.setattr(window.pipeline, 'recognize_cells', recognize)
     assert window.actions['capture_continue'].isEnabled()
+    monkeypatch.setattr(ui.QTimer, 'singleShot', qt_single_shot)
     window.actions['capture_continue'].trigger()
+    assert window.capture_in_progress and window.session.frame is not frame
+    wait_until(lambda: not window.capture_in_progress, 'Qt capture timer to deliver')
     state = window.session.selection
     assert window.session.frame is frame and window.canvas.source_image.convert("RGB").tobytes() == frame.image.tobytes()
     assert state.selected_cell == (1, 2) and state.refresh_cells == ((0, 1),)
@@ -172,7 +176,7 @@ def test_region_continue_uses_existing_region_capture(window, monkeypatch):
 
 
 @pytest.mark.parametrize('change', ['generation', 'grid', 'session'])
-def test_delayed_capture_rejects_obsolete_request(app, window, monkeypatch, change):
+def test_delayed_capture_rejects_obsolete_request(window, monkeypatch, change):
     first = initialized(window)
     state = window.session.selection
     if change == 'grid':
@@ -183,11 +187,13 @@ def test_delayed_capture_rejects_obsolete_request(app, window, monkeypatch, chan
             publish(state, replace(value, incremental_session=SimpleNamespace(loaded_model=window.pipeline.cell)))
         state.select(state.snapshot.geometry_id(0))
     warnings, captures = [], []
-    monkeypatch.setattr(ui.QTimer, 'singleShot', real_single_shot)
+    pending = hold_single_shots(monkeypatch, ui.QTimer)
     monkeypatch.setattr(ui.QMessageBox, 'warning', lambda *args: warnings.append(args))
     monkeypatch.setattr(ui, 'capture_frame', lambda *args: captures.append(args))
     window.capture(False, continuation=True)
-    assert window.capture_in_progress
+    assert window.capture_in_progress and not captures and not warnings
+    (delay, callback), = pending
+    assert delay == 250
     if change == 'generation':
         window.set_frame(Frame(np.array(Image.new('RGB', (32, 20))), None, 'replacement'))
     elif change == 'grid':
@@ -195,7 +201,7 @@ def test_delayed_capture_rejects_obsolete_request(app, window, monkeypatch, chan
     else:
         publish(state, replace(first, incremental_session=SimpleNamespace(loaded_model=window.pipeline.cell)))
     before = (window.session.frame, window.session.generation, state.snapshot, state.cell_result, state.selected)
-    QTest.qWait(400)
+    callback()
     assert not window.capture_in_progress and not captures
     assert warnings and 'obsolete' in warnings[0][2]
     assert (window.session.frame, window.session.generation, state.snapshot, state.cell_result, state.selected) == before

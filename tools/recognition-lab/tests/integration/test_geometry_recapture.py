@@ -3,14 +3,14 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from PySide6.QtTest import QTest
 
 from recognition_lab.app import main_window as ui
 from recognition_lab.capture.frame import Frame
 from recognition_lab.recognition.results import DesktopMapping
 from recognition_lab.viewer.viewport import ViewportTransform
-from tests.integration.test_capture_continuation import initialized, window, real_single_shot
+from tests.integration.test_capture_continuation import initialized, window
 from tests.support.cells import board, grids_result, publish, recognition
+from tests.support.qt import hold_single_shots
 
 
 MAPPING = DesktopMapping(2, 3, 16, 10, 32, 20)
@@ -100,14 +100,20 @@ def test_incompatible_refresh_leaves_state_unchanged(window, monkeypatch, proble
     assert (window.session.frame, window.session.generation, window.session.selection.snapshot) == old
 
 
-def test_obsolete_refresh_does_not_capture(app, window, monkeypatch):
+def test_obsolete_refresh_does_not_capture(window, monkeypatch):
     captured_region(window, monkeypatch)
     initialized(window)
     warnings, captures = [], []
-    monkeypatch.setattr(ui.QTimer, 'singleShot', real_single_shot)
+    pending = hold_single_shots(monkeypatch, ui.QTimer)
     monkeypatch.setattr(ui.QMessageBox, 'warning', lambda *args: warnings.append(args))
     monkeypatch.setattr(ui, 'capture_frame', lambda *args: captures.append(args))
     window.recapture_selected_geometry()
+    assert window.capture_in_progress and not captures and not warnings
+    (delay, deliver), = pending
+    assert delay == 250
     window.set_frame(frame())
-    QTest.qWait(400)
+    before = (window.session.frame, window.session.generation, window.session.selection.snapshot)
+    deliver()
+    assert not window.capture_in_progress
+    assert (window.session.frame, window.session.generation, window.session.selection.snapshot) == before
     assert not captures and warnings and 'obsolete' in warnings[0][2]

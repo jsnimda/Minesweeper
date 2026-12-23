@@ -6,7 +6,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMessageBox
 from recognition_lab.execution import Lifecycle
 from tests.integration.test_capture_continuation import window
-from tests.integration.test_gameplay_workflow import game, drain
+from tests.integration.test_gameplay_workflow import game, wait_for_gameplay
 from tests.integration.test_recognition_history import prepare, recognition_executions
 from tests.support.operations import deliver
 from recognition_lab.recognition.results import RecognitionResult
@@ -79,7 +79,8 @@ def test_solver_gameplay_images_and_restore(app, game):
     recorder = w.history_recorder
     context = recorder.record_capture(w.session.frame, region=False)
     w.solver_controller.run(); deliver(app, w.operations)
-    w.gameplay_controller.start(); drain(app, w)
+    w.gameplay_controller.start()
+    wait_for_gameplay(w)
     solver, gameplay = recorder.repository.store.children(context.id)
     panel = w.history_panel
     assert solver.id in panel.items and gameplay.id in panel.items
@@ -212,7 +213,8 @@ def test_actual_tree_categories_and_operation_timing(app, window, tmp_path):
 def test_historical_gameplay_shows_report_and_recognition(app, game):
     w = game.window
     context = w.history_recorder.record_capture(w.session.frame, region=False)
-    w.gameplay_controller.start(); drain(app, w)
+    w.gameplay_controller.start()
+    wait_for_gameplay(w)
     execution, = w.history_recorder.repository.store.children(context.id)
     w.history_panel.select_record(execution.id)
     props = w.history_inspector.properties

@@ -2,7 +2,7 @@ import pytest
 
 from recognition_lab.execution import Lifecycle
 from recognition_lab.recognition.results import RecognitionResult
-from tests.integration.test_gameplay_workflow import game, drain
+from tests.integration.test_gameplay_workflow import game, wait_for_gameplay
 from tests.integration.test_capture_continuation import window
 from tests.integration.test_recognition_history import prepare, recognition_executions
 from tests.support.operations import deliver
@@ -70,7 +70,7 @@ def test_gameplay_resumes_after_clear(app, game):
     old = recorder.record_capture(w.session.frame, region=False)
     w.clear_history()
     w.gameplay_controller.start()
-    drain(app, w)
+    wait_for_gameplay(w)
     context = recorder.current_context
     execution, = recorder.repository.store.children(context.id)
     assert context.id != old.id and execution.status == Lifecycle.COMPLETED
