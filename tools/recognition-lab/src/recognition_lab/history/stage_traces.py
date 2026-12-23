@@ -7,7 +7,6 @@ _STANDALONE = {
     'geometry': ('Geometry API', 'geometry'),
     'cell': ('Cell recognition API', 'cell'),
     'numeric': ('Numeric recognition API', 'numeric'),
-    'dense': ('Dense diagnostic re-inference', 'dense_inspection'),
 }
 _STAGES = {'Detection stage': 'detection', 'Geometry stage': 'geometry',
            'Cell recognition stage': 'cell'}

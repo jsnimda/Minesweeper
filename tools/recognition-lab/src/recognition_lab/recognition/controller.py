@@ -55,7 +55,7 @@ class RecognitionController:
                  log_event: Callable, warn: Callable[[str, str], None],
                  before_replace: Callable[[], None], snapshot_changed: Callable[[], None],
                  derived_changed: Callable[[], None], status_changed: Callable[[], None],
-                 show_prediction: Callable[[], None], record_result: Callable | None = None,
+                 record_result: Callable | None = None,
                  capture_reused: Callable | None = None,
                  clear_result_selection: Callable[[], None] | None = None,
                  dense_inspection_enabled: Callable[[], bool] = lambda: True):
@@ -67,7 +67,6 @@ class RecognitionController:
         self.log_event = log_event
         self.warn = warn
         self.derived_changed = derived_changed
-        self.show_prediction = show_prediction
         self.dense_inspection_enabled = dense_inspection_enabled
         self.record_result = record_result or (lambda *args: None)
         self.capture_reused = capture_reused or (lambda *args: None)
@@ -89,10 +88,10 @@ class RecognitionController:
     def handle_failure(self, operation: Operation, error: str, details: str) -> bool:
         """Handle derived jobs after the operation's job and generation checks."""
         label, job = operation.label, operation.job
-        if label not in ('dense inspection', DENSE_PREVIEW_OPERATION, 'numeric recognition', 'cell recognition'):
+        if label not in (DENSE_PREVIEW_OPERATION, 'numeric recognition', 'cell recognition'):
             return False
         selection = self.session.selection
-        if label in ('dense inspection', DENSE_PREVIEW_OPERATION) and (
+        if label == DENSE_PREVIEW_OPERATION and (
                 self._dense_request is None or not self._dense_request.is_current(selection, self.pipeline)):
             self.log_event('warning', label, f'Obsolete observation failure ignored: {details}', job)
             return True
@@ -104,11 +103,10 @@ class RecognitionController:
             return True
 
         self.log_event('error', label, details, job)
-        if label in ('dense inspection', DENSE_PREVIEW_OPERATION):
+        if label == DENSE_PREVIEW_OPERATION:
             self._dense_error = (self._dense_request, error)
             self.derived_changed()
-            if label == DENSE_PREVIEW_OPERATION:
-                return True
+            return True
         if label == 'numeric recognition' and self._numeric_failure_handler is not None:
             self._numeric_failure_handler(error, details)
         if label == 'cell recognition':
@@ -195,7 +193,7 @@ class RecognitionController:
         pipeline = self.pipeline
         models = {'all': ('yolo', 'phase', 'cell', 'numeric'), 'yolo': ('yolo',),
                   'geometry': ('yolo', 'phase'), 'cell': ('yolo', 'phase', 'cell'),
-                  'numeric': ('yolo', 'numeric'), 'dense': ('phase',)}[mode]
+                  'numeric': ('yolo', 'numeric')}[mode]
         values = {'workflow': mode, 'models': {}}
         for key in models:
             identity = getattr(pipeline, key + '_identity', None)
@@ -225,12 +223,6 @@ class RecognitionController:
             values['numeric'] = {'requested_device': pipeline.numeric_requested_device}
             if index is not None:
                 values['numeric']['detection_index'] = index
-        if mode == 'dense':
-            values['dense'] = {'device': request.provenance.resolved_device,
-                               'model_id': request.provenance.model_id,
-                               'selection_kind': request.identity.kind,
-                               'selection_index': request.identity.index,
-                               'selection_subindex': request.identity.subindex}
         return values
 
     def run(self, mode):
@@ -308,14 +300,7 @@ class RecognitionController:
 
     def request_dense_preview(self, *, retry=False):
         can_request = self.dense_preview_failed() if retry else self.dense_preview_status() is None
-        if can_request:
-            self._run_dense_inspection(automatic=True)
-
-    def run_dense_inspection(self):
-        self._run_dense_inspection(automatic=False)
-
-    def _run_dense_inspection(self, *, automatic):
-        if (not self.dense_inspection_enabled() or self.operations.active
+        if (not can_request or not self.dense_inspection_enabled() or self.operations.active
                 or self.capture_in_progress() or self._dense_request is not None):
             return
         selection = self.session.selection
@@ -329,28 +314,20 @@ class RecognitionController:
         request = DenseRequest.capture(selection, pipeline)
         self._dense_request = request
         self._dense_error = None
-        operation = DENSE_PREVIEW_OPERATION if automatic else 'dense inspection'
+        operation = DENSE_PREVIEW_OPERATION
 
         def completed(value):
             if value.request is not request or not request.is_current(selection, self.pipeline):
                 self.log_event('info', operation, 'Obsolete observation or model; completion ignored', self.operations.current_job)
                 return
             selection.dense_prediction = value
-            if not automatic:
-                self.record_result(getattr(self.operations, 'current_job', None), 'dense', value)
-                self.show_prediction()
             self.derived_changed()
             self.log_event('info', operation,
                            f'Diagnostic re-inference: {value.duration_ms:.1f} ms; {value.payload_bytes} host bytes; '
                            f'load ID {request.provenance.model_id}; SHA-256 '
                            f'{request.provenance.checkpoint_sha256 or request.provenance.fingerprint_status}', self.operations.current_job)
 
-        predict = lambda: predict_dense(pipeline, request)
-        if automatic:
-            self.operations.start_worker(predict, completed, operation=operation)
-        else:
-            self._start_recognition(predict, completed, operation=operation,
-                                    configuration=lambda: self._history_configuration('dense', request=request))
+        self.operations.start_worker(lambda: predict_dense(pipeline, request), completed, operation=operation)
         self.derived_changed()
 
     def run_incremental_cells(self):

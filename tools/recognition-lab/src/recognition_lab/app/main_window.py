@@ -160,7 +160,6 @@ class MainWindow(QMainWindow):
             capture_in_progress=lambda: self.capture_in_progress, log_event=self.log_event,
             warn=lambda title, message: QMessageBox.warning(self, title, message),
             derived_changed=self.refresh_derived_results,
-            show_prediction=self.show_dense_prediction,
             dense_inspection_enabled=self._live_inspection_enabled,
             before_replace=lambda: self.canvas.cancel_pointer(),
             snapshot_changed=self.refresh_snapshot, status_changed=self.show_diagnostics,
@@ -1161,12 +1160,6 @@ class MainWindow(QMainWindow):
             self._dense_preview_timer.stop()
         self.secondary_viewer_toolbar.setVisible(cells or geometry)
         self.prediction_viewer_toolbar.setVisible(output)
-
-    def show_dense_prediction(self):
-        output = self.geometry_evidence_actions['Model output']
-        if self.geometry_viewer_active() and output.isEnabled():
-            self._preferred_geometry_evidence = output.data()
-            output.setChecked(True)
 
     def setup_shortcuts(self):
         for key, shortcut in [('open_image', QKeySequence.StandardKey.Open),

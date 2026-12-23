@@ -13,7 +13,6 @@ _LABELS = {
     'geometry recognition': 'Geometry',
     'cell recognition': 'Cell recognition',
     'numeric recognition': 'Numeric recognition',
-    'dense inspection': 'Dense inspection',
     'solver analysis': 'Solver analysis',
 }
 

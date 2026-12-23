@@ -73,13 +73,6 @@ def test_preview_coalesces_channels_and_stays_out_of_history(app, window, previe
     assert window.session.selection.dense_prediction is result and len(requests) == 1
     assert store.children(context.id) == before
 
-    window.recognition_controller.run_dense_inspection()
-    deliver(app, window.operations)
-    execution, = [entry for entry in store.children(context.id) if entry not in before]
-    artifact, = store.output_artifacts(execution.id)
-    assert artifact.artifact_type == 'dense_inspection'
-    assert len(requests) == 2 and window.active_content_mode() == CHANNEL_MODES[4]
-
 
 def test_preview_defers_and_rechecks_latest_selection_after_stale_completion(app, window, preview, monkeypatch):
     requests, _, _ = preview
@@ -1038,11 +1031,12 @@ def test_dim_background_persists_and_updates_context_in_place(app, window, conte
         restored.close()
 
 
-def test_recorded_dense_uses_shared_viewer_and_exact_artifact(app, window, preview, tmp_path, monkeypatch):
+def test_historical_dense_presentation_uses_exact_artifact(app, window, preview, tmp_path, monkeypatch):
     from PIL import Image
 
+    from recognition_lab.execution import Lifecycle
     from recognition_lab.history.result_snapshots import DenseInspectionSnapshot
-    from recognition_lab.inspection.dense_inspection import channel_image, prediction_overview
+    from recognition_lab.inspection.dense_inspection import CHANNEL_NAMES, DenseRequest, channel_image, prediction_overview
     from recognition_lab.viewer.pixel_inspection import inspect_pixel
     from recognition_lab.viewer.viewport import ViewportTransform
 
@@ -1053,30 +1047,49 @@ def test_recorded_dense_uses_shared_viewer_and_exact_artifact(app, window, previ
     source.save(path)
     result, _, _ = example(source)
     result.geometry_provenance = window.session.result.geometry_provenance
+    predictions = []
+    context_ids = []
+    executions = []
+    recorder = window.history_recorder
+    for index, observation in enumerate((0, 1, 0)):
+        if index in (0, 2):
+            window.load_image(path)
+            context_ids.append(recorder.current_context.id)
+        selection = window.session.selection
+        selection.replace(result)
+        select_observation(window, observation)
+        window.refresh_snapshot()
+        request = DenseRequest.capture(selection, window.pipeline)
+        tile = request.tile
+        width, height = tile.image.size
+        fields = np.linspace(-1, 1, 9 * height * width, dtype=np.float32).reshape(9, height, width)
+        fields += index / 32
+        predictions.append(DensePrediction(request, fields, 12.5))
+        transform = tile.crop_transform
+        snapshot = DenseInspectionSnapshot(
+            request.identity.kind, request.identity.index, request.identity.subindex,
+            CHANNEL_NAMES, fields.shape, fields.dtype.str, fields.tobytes(), tile.known_mask.tobytes(),
+            tuple(tile.box), tuple(tile.requested_box), tuple(transform.source_size),
+            tuple(transform.resized_size), tuple(transform.canvas_size), tuple(transform.offset),
+            request.provenance.model_id, request.provenance.resolved_device, 12.5)
+        execution = store.create_execution(context_ids[-1], 'dense inspection')
+        store.add_input(execution.id, recorder.image_for_frame(window.session.frame).id)
+        store.transition(execution.id, Lifecycle.RUNNING)
+        recorder.repository.record_result_payload(context_ids[-1], 'dense_inspection', snapshot,
+                                                  producer_id=execution.id)
+        store.transition(execution.id, Lifecycle.COMPLETED)
+        executions.append(execution)
+
     calls = []
 
     def predict(_, request):
-        width, height = request.tile.image.size
-        fields = np.linspace(-1, 1, 9 * height * width, dtype=np.float32).reshape(9, height, width)
-        fields += len(calls) / 32
-        value = DensePrediction(request, fields, 12.5)
-        calls.append(value)
-        return value
+        calls.append(request)
+        return DensePrediction(request, predictions[-1].fields, 12.5)
 
     monkeypatch.setattr(controller, 'predict_dense', predict)
-    context_ids = []
-    executions = []
-    selections = (0, 1, 0)
-    for index, selection_index in enumerate(selections):
-        if index in (0, 2):
-            window.load_image(path)
-            context_ids.append(window.history_recorder.current_context.id)
-        window.session.selection.replace(result)
-        select_observation(window, selection_index)
-        window.refresh_snapshot()
-        window.recognition_controller.run_dense_inspection()
-        deliver(app, window.operations)
-        executions.append(store.children(context_ids[-1])[-1])
+    select_mode(window, CHANNEL_MODES[0])
+    app.processEvents()
+    deliver(app, window.operations)
 
     live = window.session.selection
     live_prediction = live.dense_prediction
@@ -1103,7 +1116,7 @@ def test_recorded_dense_uses_shared_viewer_and_exact_artifact(app, window, previ
 
     artifact_ids = []
     image_ids = []
-    for execution, prediction in zip(executions, calls, strict=True):
+    for execution, prediction in zip(executions, predictions, strict=True):
         viewer.select(execution.id)
         selected = viewer.presentation.selected
         assert selected.kind == 'dense'
@@ -1185,9 +1198,8 @@ def test_recorded_dense_uses_shared_viewer_and_exact_artifact(app, window, previ
     window._schedule_dense_preview()
     window._request_dense_preview()
     window._retry_dense_preview()
-    window.recognition_controller.run_dense_inspection()
     app.processEvents()
-    assert len(calls) == 3 and not window.operations.active
+    assert len(calls) == 1 and not window.operations.active
     assert tuple(store.children(context_id) for context_id in context_ids) == before
 
     viewer.return_to_live()

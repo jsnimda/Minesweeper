@@ -122,12 +122,8 @@ def test_failed_operation_registration_falls_back_and_preserves_live_status(monk
     ('geometry', 'geometry recognition', 'Geometry API', 'recognition_geometry'),
     ('cell', 'cell recognition', 'Cell recognition API', 'recognition_cells'),
     ('numeric', 'numeric recognition', 'Numeric recognition API', 'recognition_numeric'),
-    ('dense', 'dense inspection', 'Dense diagnostic re-inference', 'dense_inspection'),
 ])
 def test_individual_operation_producers(kind, label, span_name, artifact_type):
-    from recognition_lab.inspection.dense_inspection import DensePrediction, DenseRequest
-    from tests.inspection.test_dense_inspection import fixture
-
     recorder, frame, context, tracker, logs = setup()
     store = recorder.repository.store
     operation = NS(job=1, label=label, history_configuration=lambda: {'cell': {'incremental': False}})
@@ -139,13 +135,9 @@ def test_individual_operation_producers(kind, label, span_name, artifact_type):
         prediction = board()
         source = grids_result(prediction)
         result = replace(recognition(frame.image, source, source.grids[0], prediction), execution_trace=trace)
-    elif kind == 'numeric':
+    else:
         result = numeric(0, '2')
         result.execution_trace = trace
-    else:
-        selection, pipeline, _, _, _ = fixture()
-        request = DenseRequest.capture(selection, pipeline)
-        result = DensePrediction(request, np.zeros((9, 40, 40), dtype=np.float32), 1., trace)
     tracker.record_result(1, kind, result)
     tracker.succeeded(operation)
     execution, = store.children(context.id)

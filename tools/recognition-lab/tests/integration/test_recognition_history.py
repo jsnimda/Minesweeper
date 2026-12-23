@@ -5,7 +5,6 @@ from PIL import Image
 from recognition_lab.app import main_window as ui
 from recognition_lab.capture.frame import Frame
 from recognition_lab.execution import Lifecycle
-from recognition_lab.execution.evidence import EvidenceOrigin
 from recognition_lab.recognition.results import CompleteRecognition, Detection, RecognitionResult
 from tests.integration.test_capture_continuation import window
 from tests.support.operations import deliver
@@ -269,10 +268,6 @@ def test_stage_specific_configuration_values(window, tmp_path):
     assert cell.values['cell']['batch_policy']['buckets'] == (16, 32)
     numeric = controller._history_configuration('numeric', index=2)
     assert numeric['numeric']['detection_index'] == 2
-    dense_request = SimpleNamespace(provenance=SimpleNamespace(resolved_device='cpu', model_id=4),
-                                    identity=SimpleNamespace(kind='trial', index=1, subindex=3))
-    dense = controller._history_configuration('dense', request=dense_request)
-    assert dense['dense']['device'] == 'cpu' and dense['dense']['selection_subindex'] == 3
 
 
 def test_detection_geometry_and_run_all_register_only_new_outputs(app, window, tmp_path):
@@ -648,69 +643,6 @@ def setup_dense(window, tmp_path):
     return recorder, context
 
 
-def test_dense_accepted_delivery_records_independent_values(app, window, tmp_path, monkeypatch):
-    import recognition_lab.recognition.controller as controller_module
-    from recognition_lab.inspection.dense_inspection import DensePrediction
-
-    recorder, context = setup_dense(window, tmp_path)
-    fields = np.arange(9 * 40 * 40, dtype=np.float32).reshape(9, 40, 40)
-    calls = []
-
-    def predict(pipeline, request):
-        calls.append(request)
-        return DensePrediction(request, fields, 12.5)
-
-    monkeypatch.setattr(controller_module, 'predict_dense', predict)
-    window.recognition_controller.run_dense_inspection()
-    deliver(app, window.operations)
-    store = recorder.repository.store
-    execution, = recognition_executions(store, context)
-    output, = store.output_artifacts(execution.id)
-    value = recorder.repository.payload(output.id)
-    assert execution.status == Lifecycle.COMPLETED and output.artifact_type == 'dense_inspection'
-    assert store.artifact_producer(output.id) == execution
-    assert store.input_artifacts(execution.id) == (store.initial_artifacts(context.id)[0],)
-    assert execution.configuration.values['dense']['device'] == 'cpu'
-    assert len(calls) == 1
-    assert value.origin is EvidenceOrigin.DIAGNOSTIC_REINFERENCE
-    assert value.shape == (9, 40, 40) and value.selection_kind == 'trial'
-    np.testing.assert_array_equal(value.fields(), fields)
-    assert value.known_mask().shape == (40, 40)
-    fields[:] = 0
-    assert value.fields()[1, 0, 0] == 1600
-    recovered = value.fields()
-    recovered[:] = 0
-    assert recorder.repository.payload(output.id).fields()[1, 0, 0] == 1600
-
-
-def test_dense_failure_and_obsolete_delivery_are_isolated(app, window, tmp_path, monkeypatch):
-    import recognition_lab.recognition.controller as controller_module
-    import recognition_lab.history.recognition as history_module
-    from recognition_lab.inspection.dense_inspection import DensePrediction
-
-    recorder, context = setup_dense(window, tmp_path)
-    fields = np.ones((9, 40, 40), dtype=np.float32)
-    monkeypatch.setattr(controller_module, 'predict_dense', lambda pipeline, request: DensePrediction(request, fields, 2.))
-    monkeypatch.setattr(history_module, 'dense_inspection_snapshot', lambda value: (_ for _ in ()).throw(ValueError('dense snapshot failed')))
-    window.recognition_controller.run_dense_inspection()
-    deliver(app, window.operations)
-    store = recorder.repository.store
-    first, = recognition_executions(store, context)
-    assert first.status == Lifecycle.COMPLETED and store.output_artifacts(first.id) == ()
-    assert window.session.selection.dense_prediction is not None
-    assert 'dense snapshot failed' in window.session_log.text()
-    attempts = []
-    def track(value):
-        attempts.append(value)
-        raise ValueError('obsolete snapshot unexpectedly attempted')
-    monkeypatch.setattr(history_module, 'dense_inspection_snapshot', track)
-    window.recognition_controller.run_dense_inspection()
-    window.session.selection.select(None)
-    deliver(app, window.operations)
-    second = recognition_executions(store, context)[1]
-    assert store.output_artifacts(second.id) == () and attempts == []
-
-
 def test_independent_and_incremental_cell_delivery(app, window, tmp_path):
     from dataclasses import replace
     from types import SimpleNamespace
@@ -781,28 +713,6 @@ def test_independent_numeric_delivery(app, window, tmp_path):
     assert store.input_artifacts(execution.id) == (store.initial_artifacts(context.id)[0],)
     inference.text = '99'
     assert recorder.repository.payload(output.id).text == '42'
-
-
-def test_dense_terminal_retry_does_not_duplicate_artifact(app, window, tmp_path, monkeypatch):
-    import recognition_lab.recognition.controller as controller_module
-    from recognition_lab.inspection.dense_inspection import DensePrediction
-
-    recorder, context = setup_dense(window, tmp_path)
-    store = recorder.repository.store
-    monkeypatch.setattr(controller_module, 'predict_dense', lambda pipeline, request: DensePrediction(request, np.zeros((9, 40, 40), dtype=np.float32), 1.))
-    original = store.transition
-    calls = []
-    def transition(identity, status, *, outcome=None):
-        if status == Lifecycle.COMPLETED and not calls:
-            calls.append(identity)
-            raise ValueError('temporary transition failure')
-        return original(identity, status, outcome=outcome)
-    monkeypatch.setattr(store, 'transition', transition)
-    window.recognition_controller.run_dense_inspection()
-    deliver(app, window.operations)
-    execution, = recognition_executions(store, context)
-    assert execution.status == Lifecycle.COMPLETED
-    assert len(store.output_artifacts(execution.id)) == 1
 
 
 def test_recorded_trace_stages_outcomes_and_terminal_retry(app, window, tmp_path, monkeypatch):

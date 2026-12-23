@@ -93,7 +93,6 @@ def test_retained_cells_and_numeric_are_independent_and_units_are_correct():
     crop = Image.new('RGB', (4, 2))
     numeric = NumericRecognition(NS(original_size=crop.size, input_size=(8, 4)), image, result, 2,
                                  result.detections[2], Crop((0, 0, 4, 2), False), crop, 4, 'p', 'h', 'available', 'cpu', 2.)
-    dense = NS(duration_ms=9., payload_bytes=128)
     one, = measurements('cell', first)
     two, = measurements('cell', second)
     assert one.key != two.key and one.label.startswith('Grid 1') and two.label.startswith('Grid 2')
@@ -103,5 +102,3 @@ def test_retained_cells_and_numeric_are_independent_and_units_are_correct():
     assert dict(child(one, 'forward').details)['Outputs'] == 'Visible logits or surface/content logits'
     assert two.children == ()
     assert measurements('numeric', numeric)[0].duration_ms == 2.
-    diagnostic, = measurements('dense', dense)
-    assert diagnostic.passes == 1 and diagnostic.duration_ms == 9.

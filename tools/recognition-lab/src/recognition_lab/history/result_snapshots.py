@@ -159,23 +159,3 @@ class DenseInspectionSnapshot:
 
     def known_mask(self):
         return np.frombuffer(self.known_mask_bytes, dtype=np.bool_).reshape(self.shape[1:]).copy()
-
-
-def dense_inspection_snapshot(result):
-    from ..inspection.dense_inspection import CHANNEL_NAMES
-
-    request = result.request
-    tile, identity, provenance = request.tile, request.identity, request.provenance
-    fields = np.asarray(result.fields)
-    mask = np.asarray(tile.known_mask)
-    if fields.ndim != 3 or fields.shape[0] != len(CHANNEL_NAMES) or fields.dtype != np.float32:
-        raise ValueError('Expected float32 channel-first dense predictions')
-    if mask.dtype != np.bool_ or mask.shape != fields.shape[1:]:
-        raise ValueError('Known mask must match dense prediction dimensions')
-    transform = tile.crop_transform
-    return DenseInspectionSnapshot(identity.kind, identity.index, identity.subindex, CHANNEL_NAMES,
-                                   tuple(fields.shape), fields.dtype.str, fields.tobytes(order='C'),
-                                   mask.tobytes(order='C'), tuple(tile.box), tuple(tile.requested_box),
-                                   tuple(transform.source_size), tuple(transform.resized_size),
-                                   tuple(transform.canvas_size), tuple(transform.offset),
-                                   provenance.model_id, provenance.resolved_device, float(result.duration_ms))

@@ -25,7 +25,7 @@ def recognition_controller(session, pipeline, operations=None, **overrides):
 
     callbacks = dict(settings=lambda: Settings(device='cpu'), capture_in_progress=lambda: False,
                      log_event=ignore, warn=unexpected_warning, derived_changed=ignore,
-                     show_prediction=ignore, before_replace=ignore, snapshot_changed=ignore, status_changed=ignore)
+                     before_replace=ignore, snapshot_changed=ignore, status_changed=ignore)
     callbacks.update(overrides)
     if operations is None:
         from recognition_lab.app.operations import OperationController

@@ -40,7 +40,7 @@ def test_prerequisite_order_and_direct_request_guards():
     pipeline.phase = object()
     controller.run('all')
     controller.run_cells()
-    controller.run_dense_inspection()
+    controller.request_dense_preview()
     controller.run_numeric()
     assert warnings == [('Recognition', 'Open or capture an image first'),
                         ('Recognition', 'Run detection and obtain a grid first'),
@@ -267,13 +267,14 @@ def test_dense_failure_is_suppressed_only_for_obsolete_observations(obsolete):
     controller = recognition_controller(SimpleNamespace(selection=selection), pipeline, operations,
                                         log_event=lambda *args: logs.append(args),
                                         warn=lambda *args: warnings.append(args))
-    controller.run_dense_inspection()
+    controller.request_dense_preview()
     if obsolete:
         selection.select(groups['observations'].children[0].id)
-    operation = Operation(7, 'dense inspection', True, lambda value: None)
+    operation = Operation(7, 'dense prediction preview', True, lambda value: None)
     assert controller.handle_failure(operation, 'failed', 'trace')
-    assert warnings == ([] if obsolete else [('dense inspection failed', 'failed')])
-    assert logs == [('warning' if obsolete else 'error', 'dense inspection',
+    assert warnings == []
+    assert controller.dense_preview_failed() is (not obsolete)
+    assert logs == [('warning' if obsolete else 'error', 'dense prediction preview',
                      'Obsolete observation failure ignored: trace' if obsolete else 'trace', 7)]
     controller.operation_finished()
     assert controller._dense_request is None

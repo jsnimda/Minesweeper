@@ -4,7 +4,7 @@ from weakref import ref
 
 from ..execution import ConfigurationSnapshot, Lifecycle, Outcome
 from ..execution.model import ArtifactReference
-from .result_snapshots import (cell_result_snapshot, dense_inspection_snapshot,
+from .result_snapshots import (cell_result_snapshot,
                                grid_result_snapshot, numeric_result_snapshot, NumericResultsSnapshot)
 from .resolution import resolve_state
 from .stage_traces import stage_evidence
@@ -13,7 +13,7 @@ from .trace_timing import occurrence_from_trace_span
 
 RECOGNITION_LABELS = frozenset({
     'all recognition', 'yolo recognition', 'geometry recognition',
-    'cell recognition', 'numeric recognition', 'dense inspection',
+    'cell recognition', 'numeric recognition',
 })
 
 
@@ -321,8 +321,7 @@ class RecognitionExecutionRecorder:
                 return False
             if kind != 'all':
                 expected = {'yolo': ('detection', 'Detection API'), 'geometry': ('geometry', 'Geometry API'),
-                            'cell': ('cell', 'Cell recognition API'), 'numeric': ('numeric', 'Numeric recognition API'),
-                            'dense': ('dense_inspection', 'Dense diagnostic re-inference')}.get(kind)
+                            'cell': ('cell', 'Cell recognition API'), 'numeric': ('numeric', 'Numeric recognition API')}.get(kind)
                 # A delivered standalone result establishes a successful call.
                 return status == Lifecycle.COMPLETED and expected == (category, name)
             grid = result.result
@@ -441,9 +440,6 @@ class RecognitionExecutionRecorder:
         elif kind == 'numeric':
             record('recognition_numeric', lambda: numeric_result_snapshot(result),
                    find_operation('numeric', 'Numeric recognition API', producer=True))
-        elif kind == 'dense':
-            record('dense_inspection', lambda: dense_inspection_snapshot(result),
-                   find_operation('dense_inspection', 'Dense diagnostic re-inference', producer=True))
 
     def succeeded(self, operation):
         self._finish(operation, Lifecycle.COMPLETED)

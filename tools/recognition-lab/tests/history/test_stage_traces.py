@@ -14,7 +14,6 @@ def span(identity, parent, name, status='completed'):
 @pytest.mark.parametrize(('kind', 'name', 'category'), [
     ('yolo', 'Detection API', 'detection'), ('geometry', 'Geometry API', 'geometry'),
     ('cell', 'Cell recognition API', 'cell'), ('numeric', 'Numeric recognition API', 'numeric'),
-    ('dense', 'Dense diagnostic re-inference', 'dense_inspection'),
 ])
 @pytest.mark.parametrize('status', ['completed', 'failed'])
 def test_independent_stage_mapping(kind, name, category, status):

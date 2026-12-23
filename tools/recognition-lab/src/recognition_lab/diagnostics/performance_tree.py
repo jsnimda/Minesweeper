@@ -481,9 +481,5 @@ def execution_measurements(kind, value):
         yield None, _cell_node(value.grid.detection_index, value)
     elif kind == 'numeric':
         yield None, _numeric_node(value)
-    elif kind == 'dense':
-        yield None, _node('dense', 'Dense output', 'Diagnostic inference and host output.',
-                          value.duration_ms, inputs=1, passes=1,
-                          details=_details(Dense_host_output=_bytes(value.payload_bytes)))
     elif kind == 'solver':
         yield None, _solver_node(value.request.identity.index, value)

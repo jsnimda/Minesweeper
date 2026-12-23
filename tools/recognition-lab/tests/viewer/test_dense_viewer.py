@@ -20,12 +20,6 @@ class Label:
     def show(self): self.visible = True
 
 
-class Choice:
-    def __init__(self, text): self.text = text
-    def currentText(self): return self.text
-    def setCurrentText(self, text): self.text = text
-
-
 class Canvas:
     image_size = None
     transform = ViewportTransform()
@@ -100,16 +94,15 @@ def test_dense_worker_publication_is_explicit_and_guarded(obsolete):
     state, pipeline, groups, _, _ = fixture()
     pending = []
     logs = []
-    content_mode = Choice('Source image')
     operations = SimpleNamespace(active=False, current_job=1,
                                  start_worker=lambda fn, done, **kwargs: pending.append((fn, done, kwargs)))
     controller = recognition_controller(
         SimpleNamespace(selection=state), pipeline, operations,
-        log_event=lambda *args: logs.append(args), show_prediction=lambda: content_mode.setCurrentText(OVERVIEW_MODE))
-    controller.run_dense_inspection()
+        log_event=lambda *args: logs.append(args))
+    controller.request_dense_preview()
     assert len(pending) == 1 and not pipeline.phase.inputs and state.dense_prediction is None
     fn, done, options = pending[0]
-    assert options['operation'] == 'dense inspection'
+    assert options['operation'] == 'dense prediction preview'
     value = fn()
     if obsolete in ('selection', 'away_back'):
         previous = state.selected
@@ -119,10 +112,10 @@ def test_dense_worker_publication_is_explicit_and_guarded(obsolete):
     elif obsolete == 'model': pipeline.phase_id += 1
     done(value)
     if obsolete:
-        assert state.dense_prediction is None and content_mode.text == 'Source image'
+        assert state.dense_prediction is None
         assert 'ignored' in logs[-1][2]
     else:
-        assert state.dense_prediction is value and content_mode.text == OVERVIEW_MODE
+        assert state.dense_prediction is value
         assert 'host bytes' in logs[-1][2]
 
 
