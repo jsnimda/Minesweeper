@@ -20,13 +20,12 @@ class TimelineEvent:
 
 @dataclass(frozen=True)
 class TimelineLane:
-    thread_id: int | None
+    thread_id: int
     thread_name: str
     thread_index: int
     depth: int
     track: int
     events: tuple[TimelineEvent, ...]
-    category: str | None = None
 
     @property
     def label(self):
@@ -34,7 +33,7 @@ class TimelineLane:
         return f'T{self.thread_index} L{self.depth}{track} · {self.thread_name}'
 
 
-def layout_trace(trace: ExecutionTrace, *, group_by_category=False) -> tuple[TimelineLane, ...]:
+def layout_trace(trace: ExecutionTrace) -> tuple[TimelineLane, ...]:
     """Preserve measured offsets; group by thread, hierarchy level and overlap.
 
     The recorder assigns parents before children. Multiple overlapping spans
@@ -52,8 +51,8 @@ def layout_trace(trace: ExecutionTrace, *, group_by_category=False) -> tuple[Tim
         depths[span.id], groups[span.id] = depth, group
         if span.status == 'bounds':
             continue
-        key = span.category if group_by_category else span.thread_id
-        threads.setdefault(key, key if group_by_category else span.thread_name)
+        key = span.thread_id
+        threads.setdefault(key, span.thread_name)
         event = TimelineEvent(span, (span.start_ns - origin) / 1e6,
                               (span.end_ns - origin) / 1e6, depth, group)
         buckets.setdefault((key, depth), []).append(event)
@@ -72,8 +71,7 @@ def layout_trace(trace: ExecutionTrace, *, group_by_category=False) -> tuple[Tim
                         break
                 else:
                     tracks.append([event])
-            lanes.extend(TimelineLane(None if group_by_category else key_value, '' if group_by_category else name,
-                                      index, depth, i, tuple(track), name if group_by_category else None)
+            lanes.extend(TimelineLane(key_value, name, index, depth, i, tuple(track))
                          for i, track in enumerate(tracks))
     return tuple(lanes)
 
