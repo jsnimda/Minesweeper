@@ -1,5 +1,8 @@
 """Exercise worker delivery guards without starting a thread or Qt application."""
 from types import SimpleNamespace
+from unittest.mock import Mock
+
+from recognition_lab.history.recognition import RecognitionExecutionRecorder
 
 from recognition_lab.recognition.pipeline import Pipeline, Settings
 from recognition_lab.recognition.provenance import DetectionProvenance, GeometryProvenance, stage_mismatches
@@ -14,6 +17,7 @@ def pending_operation(monkeypatch, window, fn, done, **options):
     operations = OperationController(lambda: window.generation, window.log_event)
     from tests.support.recognition import recognition_controller
     from recognition_lab.recognition.session import RecognitionSession
+    window.operations = operations
     window.recognition_controller = recognition_controller(RecognitionSession(), Pipeline(), operations)
     operations.succeeded.connect(lambda op, result: MainWindow.operation_succeeded(window, op, result))
     operations.failed.connect(lambda op, error, details: MainWindow.operation_failed(window, op, error, details))
@@ -90,9 +94,14 @@ def test_model_load_is_not_invalidated_by_image_generation(monkeypatch):
     window = SimpleNamespace(generation=4, log_event=lambda *args: logs.append(args))
     operations = pending_operation(monkeypatch, window, lambda: 'loaded', delivered.append,
                                    operation='model load', guard_generation=False)
+    window.recognition_history = Mock(spec=RecognitionExecutionRecorder)
+    worker, operation = operations.worker, operations.operation
     window.generation = 5
-    operations.worker.run()
+    worker.run()
     assert delivered == ['loaded']
+    window.recognition_history.record_attempt_trace.assert_called_once_with(operation.job, worker.trace)
+    window.recognition_history.succeeded.assert_called_once_with(operation)
+    assert ('info', 'model load', 'Completed', operation.job) in logs
 
 
 def test_finished_only_clears_own_worker(monkeypatch):

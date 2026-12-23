@@ -1046,12 +1046,15 @@ def test_historical_run_all_renders_multiple_grids_and_numbers(app, window, tmp_
         span(6, 0, 'Numeric recognition stage', 51, 90),
         span(7, 6, 'timer (detection 3)', 52, 60), span(8, 6, 'mine_counter (detection 4)', 61, 70),
     ))
+    from tests.support.numeric import numeric_inference
+
     numeric = {}
     for index, value in ((2, '42'), (3, '007')):
         detection = result.detections[index]
-        inference = SimpleNamespace(text=value, original_size=(8, 8), input_size=(16, 16), frame_path=(4, 2))
+        crop = Image.new('RGB', (8, 8))
+        inference = numeric_inference(crop, crop.resize((16, 16)), value)
         numeric[index] = NumericRecognition(inference, image, result, index, detection,
-                                            Crop(detection.box, False), None, 4, 'numeric.pt',
+                                            Crop(detection.box, False), crop, 4, 'numeric.pt',
                                             None, 'unavailable', 'cpu', 1.)
     window.pipeline.run_all = lambda *args, **kwargs: CompleteRecognition(
         result, 'completed', cell_results={i: recognition(image, result, grid, boards[i])
@@ -1179,6 +1182,9 @@ def test_historical_run_all_renders_multiple_grids_and_numbers(app, window, tmp_
     window.pipeline.recognize_numeric = lambda *args: replace(numeric[2], execution_trace=trace)
     window.recognition_controller.run_numeric()
     deliver(app, window.operations)
+    inspector = window.inspector_controller
+    assert inspector.numeric_previews.input_preview.image.size().toTuple() == (16, 16)
+    assert inspector.numeric_diagnostics.canvas.data.text == '42'
     _, numeric_execution = recognition_executions(store, context)
     numeric_operation, = store.children(numeric_execution.id)
     detection = window.recognition_history.live_artifact('detection')

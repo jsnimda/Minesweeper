@@ -1,5 +1,6 @@
 import numpy as np
 """Offscreen interaction with real tree, inspector, canvas, and worker delivery."""
+from fractions import Fraction
 from types import SimpleNamespace
 
 import pytest
@@ -746,6 +747,7 @@ def test_source_labels_select_displaced_detections_and_numeric_results(window):
     from recognition_lab.recognition.results import Detection
     from tests.integration.test_numeric_inspection import result_for
     from dataclasses import replace
+    from tests.support.numeric import numeric_inference
 
     prediction = board()
     prediction.y_edges[-1] = 15
@@ -759,6 +761,7 @@ def test_source_labels_select_displaced_detections_and_numeric_results(window):
     window.pipeline.numeric, window.pipeline.numeric_id = object(), 42
     result.detection_provenance = DetectionProvenance('auto', 'cpu', None, window.pipeline.yolo_id, 640, .25)
     state.numeric_results[1] = replace(result_for(crop, result, 1, '123', crop),
+                                       inference=numeric_inference(crop, crop, '123'),
                                        source_image=window.session.frame.image,
                                        source_result=result, model_id=window.pipeline.numeric_id)
     window.layer_widgets['detections'].setChecked(True)
@@ -797,6 +800,7 @@ def test_source_labels_select_displaced_detections_and_numeric_results(window):
     assert state.selected == numeric
     assert window.result_tree_controller.current_identity() == numeric
     assert state.resolve() is state.numeric_results[1]
+    assert window.inspector_controller.numeric_diagnostics.canvas.data.text == '123'
 
     window.result_tree.setCurrentItem(None)
     window.layer_widgets['boundaries'].setChecked(True)
@@ -1156,7 +1160,7 @@ def test_cell_and_solver_layers_follow_displayed_boards(window, monkeypatch):
         cell = (0, 0)
         analysis = SimpleNamespace(method=method, status=AnalysisStatus.COMPLETE,
                                    consistency=Consistency.CONSISTENT, safe=(), mines=(),
-                                   unresolved=(cell,), probabilities=((cell, (.2, .4)[i]),),
+                                   unresolved=(cell,), probabilities=((cell, Fraction(i + 1, 5)),),
                                    nodes=0, search_calls=0)
         controller._results[identity] = SolverResult(request, analysis, 1)
     analyses = dict(controller._results)
@@ -1232,4 +1236,5 @@ def test_cell_and_solver_layers_follow_displayed_boards(window, monkeypatch):
 
     click(window, 15, 2)
     assert selection.geometry_id() == identities[1] and selection.selected_cell == (0, 0)
+    assert '2/5 (exact)' in window.inspector_controller.cell_inspector.solver_summary.text()
     assert controller._results == analyses

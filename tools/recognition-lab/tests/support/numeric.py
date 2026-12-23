@@ -4,10 +4,29 @@ from types import SimpleNamespace
 
 from PIL import Image
 
+from numeric_recognition.inference import NumericInference
+from numeric_recognition.labels import CTC_BLANK_INDEX, NUM_CLASSES, encode_text
+
 from recognition_lab.recognition.pipeline import Pipeline
 from recognition_lab.recognition.provenance import DetectionProvenance
 from recognition_lab.recognition.results import Detection, RecognitionResult
 from tests.support.recognition import recognition_controller, recognition_session
+
+
+def numeric_inference(crop, input_image, text):
+    """Build deterministic CTC evidence for a known literal transcription."""
+    import torch
+
+    path = []
+    for token in encode_text(text):
+        if path and path[-1] == token:
+            path.append(CTC_BLANK_INDEX)
+        path.append(token)
+    assert len(path) <= input_image.width
+    path.extend([CTC_BLANK_INDEX] * (input_image.width - len(path)))
+    logits = torch.zeros((input_image.width, NUM_CLASSES))
+    logits[torch.arange(input_image.width), path] = 4
+    return NumericInference(text, crop.size, input_image.size, input_image, logits, tuple(path))
 
 
 def make_window():
