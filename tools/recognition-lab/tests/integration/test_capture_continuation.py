@@ -6,9 +6,11 @@ import pytest
 from PIL import Image
 
 from cell_recognition.incremental import IncrementalWorkload
+from cell_recognition.models.architecture import INDEPENDENT_ARCHITECTURE
 
 from recognition_lab.app import main_window as ui
 from recognition_lab.capture.frame import Frame
+from tests.integration.test_cell_pipeline import pipeline_for
 from tests.support.cells import board, grids_result, publish, recognition
 from tests.support.operations import deliver
 from tests.support.qt import hold_single_shots, wait_until
@@ -26,7 +28,8 @@ def window(app, isolate_window_project_root, monkeypatch):
     window.set_frame(Frame(np.array(Image.new('RGB', (32, 20))), None, 'old'))
     window.pipeline.yolo, window.pipeline.yolo_id = object(), 1
     window.pipeline.phase, window.pipeline.phase_id = object(), 2
-    window.pipeline.cell, window.pipeline.cell_id = object(), 3
+    cell_pipeline = pipeline_for(INDEPENDENT_ARCHITECTURE)
+    window.pipeline.cell, window.pipeline.cell_id = cell_pipeline.cell, cell_pipeline.cell_id
     monkeypatch.setattr(ui.QTimer, 'singleShot', lambda delay, fn: fn())
     yield window
     if window.operations.active:
@@ -89,7 +92,6 @@ def test_capture_new_invalidates(window, monkeypatch):
 
 def test_protonet_actions_explain_incremental_unavailability(window):
     from cell_recognition.models.architecture import ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
-    from tests.integration.test_cell_pipeline import pipeline_for
 
     window.pipeline.cell = pipeline_for(ADAPTIVE_SURFACE_PROTO_ARCHITECTURE).cell
     prediction = board()
@@ -108,7 +110,6 @@ def test_protonet_actions_explain_incremental_unavailability(window):
 
 def test_film_context_switch_invalidates_results_and_sessions(window):
     from cell_recognition.models.architecture import ADAPTIVE_SURFACE_FILM_ARCHITECTURE
-    from tests.integration.test_cell_pipeline import pipeline_for
 
     window.pipeline.cell = pipeline_for(ADAPTIVE_SURFACE_FILM_ARCHITECTURE).cell
     prediction = board()

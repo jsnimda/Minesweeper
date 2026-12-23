@@ -8,7 +8,7 @@ from .profiles import ModelProfiles, stored_inference_policy
 class ModelConfigurationController:
     def __init__(self, controls, settings, project_root, actions, dialog_parent,
                  operation_available, checkpoint_changed, device_changed,
-                 update_device_status, configuration_changed, show_status):
+                 configuration_changed, show_status):
         self.controls = controls
         self.settings = settings
         self.project_root = project_root
@@ -17,7 +17,6 @@ class ModelConfigurationController:
         self.operation_available = operation_available
         self.checkpoint_changed = checkpoint_changed
         self.device_changed = device_changed
-        self.update_device_status = update_device_status
         self.configuration_changed = configuration_changed
         self.show_status = show_status
         self.profiles: ModelProfiles | None = None

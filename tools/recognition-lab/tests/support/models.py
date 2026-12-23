@@ -20,7 +20,7 @@ def make_configuration_controller(widget_parent, project):
     controller = ModelConfigurationController(
         controls, settings, project, actions, parent, lambda: True,
         lambda key: events.append(('path', key)), lambda *args: events.append(('device',)),
-        lambda device: events.append(('label', device)), lambda *args: events.append(('refresh',)),
+        lambda *args: events.append(('refresh',)),
         lambda message: events.append(('status', message)))
     return controller, events
 

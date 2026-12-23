@@ -6,8 +6,8 @@ import numpy as np
 from PySide6.QtCore import QEvent, QSettings, QSignalBlocker, QSize, Qt, QTimer, Slot
 from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QKeySequence, QPalette
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QDialog, QDialogButtonBox, QDockWidget, QFileDialog, QFormLayout,
-    QGroupBox, QHBoxLayout, QHeaderView, QLabel, QListWidget, QMainWindow, QMenu, QMessageBox,
+    QApplication, QCheckBox, QDialogButtonBox, QDockWidget, QFileDialog, QFormLayout,
+    QGroupBox, QHBoxLayout, QHeaderView, QLabel, QListWidget, QMainWindow, QMessageBox,
     QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QTabWidget, QToolBar,
     QToolButton, QTreeWidget, QVBoxLayout, QWidget,
 )
@@ -851,7 +851,6 @@ class MainWindow(QMainWindow):
             lambda: not self.operations.active and not self.capture_in_progress,
             lambda key: self.lifecycle_controller.checkpoint_changed(key),
             lambda *args: self.lifecycle_controller.device_changed(*args),
-            lambda device: self.device_status.setText(f'Device setting: {device}'),
             lambda *_: self.lifecycle_controller.update_loaded(), self.statusBar().showMessage)
         self.lifecycle_controller = ModelLifecycleController(
             self.model_controls, self.configuration_controller, self.pipeline, PROJECT_ROOT, self.actions,

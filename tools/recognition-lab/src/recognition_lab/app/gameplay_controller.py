@@ -395,7 +395,6 @@ class GameplayController:
         if not w.session.selection.publish_cell_result(self.identity, value):
             raise ValueError('Refreshed recognition is obsolete')
         self.cell_version = w.session.selection.cell_version(self.identity)
-        self._recognition = value
         self._record_history('recognition', value, self.identity, self.generation, w.recognition_history)
         self._complete_stage()
         request = SolverRequest(self.identity, value, self.generation, w.solver_controller.revision,
