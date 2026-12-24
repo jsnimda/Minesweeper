@@ -53,20 +53,3 @@ def test_overlay_color_invalid_and_opacity():
     assert np.all(actual[:, :, :3] == 255)
     for array, expected in zip((b.visible_predictions, b.extraction_valid, b.confidence, b.x_edges, b.y_edges), before):
         np.testing.assert_array_equal(array, expected)
-
-
-
-
-def test_refresh_selection_uses_coalesced_source_bounds():
-    from recognition_lab.viewer.cell_visualization import draw_refresh_cells
-
-    class Canvas:
-        def __init__(self): self.rects = []
-        def drawRect(self, rect, paint):
-            self.rects.append((rect.left(), rect.top(), rect.right(), rect.bottom()))
-
-    b = board()
-    cells = ((0, 1), (0, 2), (1, 4))
-    canvas = Canvas()
-    draw_refresh_cells(canvas, b, cells, 2, 1)
-    assert canvas.rects == [(2.5, .5, 9., 3.25)] * 2 + [(14., 3.25, 20., 9.5)] * 2

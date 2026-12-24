@@ -379,75 +379,6 @@ def test_geometry_follows_actual_tree_selection_and_respects_manual_deactivation
     assert not requests
 
 
-def test_geometry_and_cell_tools_are_optional_and_cell_tool_takes_priority(app, window):
-    from recognition_lab.viewer.viewport import ViewportTransform
-    from tests.integration.test_capture_continuation import initialized
-
-    initialized(window)
-    state = window.session.selection
-    geometry = window.actions['geometry_viewer']
-    cells = window.actions['select_cells']
-    retained = state.refresh_cells
-    geometry_button = next(button for button in window.viewer_toolbar.findChildren(QToolButton)
-                           if button.defaultAction() is geometry)
-    cell_button = next(button for button in window.viewer_toolbar.findChildren(QToolButton)
-                       if button.defaultAction() is cells)
-    assert not geometry_button.autoRaise() and not cell_button.autoRaise()
-    assert geometry.isChecked() and geometry_button.isChecked()
-
-    window.resize(1650, 900)
-    window.show()
-    app.processEvents()
-    toolbar = window.viewer_toolbar
-
-    def positions():
-        toolbar.layout().activate()
-        assert geometry_button.isVisible() and cell_button.isVisible()
-        return geometry_button.x(), cell_button.x()
-
-    initial_positions = positions()
-    canvas = window.canvas
-    canvas.set_transform(ViewportTransform(3, 11, 17))
-    source_landmarks = window_landmarks(canvas)
-    cells.trigger()
-    assert positions() == initial_positions
-    assert cells.isChecked() and not geometry.isChecked()
-    assert cell_button.isChecked() and not geometry_button.isChecked()
-    # Detection and geometry both refer to the same grid.
-    for identity in (state.snapshot.detection_id(0), state.snapshot.geometry_id(0)):
-        state.select(identity)
-        window.refresh_selection()
-    assert cells.isChecked() and geometry.isEnabled() and not geometry.isChecked()
-    assert state.refresh_cells == retained
-
-    geometry.trigger()
-    assert positions() == initial_positions
-    assert geometry.isChecked() and not cells.isChecked()
-    assert geometry_button.isChecked() and not cell_button.isChecked()
-    cells.setEnabled(False)
-    assert not cell_button.isEnabled()
-    assert window.active_content_mode() == 'Source image'
-    geometry.trigger()
-    assert positions() == initial_positions
-    window.refresh_selection()
-    app.processEvents()
-    assert canvas.transform.scale == 3
-    assert np.asarray(window_landmarks(canvas)) == pytest.approx(np.asarray(source_landmarks))
-    assert not geometry.isChecked() and not cells.isChecked()
-    assert window.secondary_viewer_toolbar.isHidden() and state.refresh_cells == retained
-    assert window.viewer_content.kind == 'source' and window.active_content_mode() == 'Source image'
-    canvas.fit()
-    cells.setEnabled(True)
-    cells.trigger()
-    app.processEvents()
-    assert canvas.mode == 'fit'
-    assert canvas.transform == ViewportTransform.fit(*canvas.image_size, canvas.width(), canvas.height())
-    cells.trigger()
-    app.processEvents()
-    assert canvas.mode == 'fit' and window.secondary_viewer_toolbar.isHidden()
-    assert canvas.transform == ViewportTransform.fit(*canvas.image_size, canvas.width(), canvas.height())
-
-
 def test_geometry_retains_model_input_without_original_model(app, window, preview):
     requests, _, _ = preview
     evidence_actions = window.geometry_evidence_actions
@@ -844,47 +775,7 @@ def test_observation_evidence_opacity_updates_in_place(app, window, contextual_p
     assert not requests and store.children(context.id) == records
 
 
-def test_direct_switch_to_cells_cancels_preview(app, window, preview, monkeypatch):
-    from recognition_lab.recognition import state as selection_state
-    from tests.support.cells import board, publish, recognition
-
-    requests, _, _ = preview
-    state = window.session.selection
-    result = state.snapshot.result
-    # The retained-evidence fixture has rejected geometry. Supply an eligible
-    # cell result to exercise the two tools without running a cell model.
-    monkeypatch.setattr(selection_state, 'cell_requirements', lambda *args: [])
-    publish(state, recognition(window.session.frame.image, result, result.grids[0], board()))
-    window.refresh_selection()
-    cells = window.actions['select_cells']
-    geometry = window.actions['geometry_viewer']
-    select_mode(window, OVERVIEW_MODE)
-    assert window._dense_preview_timer.isActive() and cells.isEnabled()
-
-    cells.trigger()
-    assert cells.isChecked() and not geometry.isChecked()
-    assert not window.secondary_viewer_toolbar.isHidden()
-    assert all(action.isVisible() for action in window.cell_tool_controls)
-    assert not any(action.isVisible() for action in (
-        *window.geometry_presentation_actions.values(), window.geometry_presentation_separator,
-        window.evidence_opacity, window.evidence_opacity_separator,
-    ))
-    assert not window._dense_preview_timer.isActive()
-    app.processEvents()
-    assert not requests and not window.operations.active
-
-    state.clear_cell_result(state.geometry_id())
-    window.refresh_selection()
-    assert not cells.isChecked() and window.secondary_viewer_toolbar.isHidden()
-    state.select(state.snapshot.geometry_id(0))
-    window.refresh_selection()
-    assert geometry.isChecked() and window.active_content_mode() == 'Source image'
-    select_observation(window, 0)
-    assert window.active_content_mode() == OVERVIEW_MODE
-    assert window._dense_preview_timer.isActive()
-
-
-@pytest.mark.parametrize('tool', ['normal', 'cells', 'isolated'])
+@pytest.mark.parametrize('tool', ['normal', 'isolated'])
 def test_history_preserves_live_state_and_viewport_center(app, window, contextual_preview, tool):
     from recognition_lab.viewer.viewport import ViewportTransform
     from tests.integration.test_capture_continuation import initialized
@@ -896,7 +787,7 @@ def test_history_preserves_live_state_and_viewport_center(app, window, contextua
     else:
         window.pipeline.phase_id = 2
         initialized(window)
-        window.actions['select_cells' if tool == 'cells' else 'geometry_viewer'].trigger()
+        window.actions['geometry_viewer'].trigger()
 
     window.resize(1600, 850)
     window.show()
@@ -913,8 +804,8 @@ def test_history_preserves_live_state_and_viewport_center(app, window, contextua
 
     def live_state():
         state = window.session.selection
-        return (state.selected, state.selected_cell, state.refresh_cells,
-                window.geometry_viewer_active(), window.actions['select_cells'].isChecked(),
+        return (state.selected, state.selected_cell,
+                window.geometry_viewer_active(),
                 window.active_content_mode(), window.prediction_views.checkedAction().data(),
                 window.prediction_viewer_toolbar.isHidden(), window.layers())
 
@@ -924,7 +815,7 @@ def test_history_preserves_live_state_and_viewport_center(app, window, contextua
     assert window.prediction_viewer_toolbar.isHidden()
     assert window.secondary_viewer_toolbar.isHidden()
     assert canvas.visualization is None and canvas.contextual_evidence is None
-    assert not window.actions['select_cells'].isEnabled() and not window.result_tree.isEnabled()
+    assert not window.result_tree.isEnabled()
     window.viewer_clicked((20, 20))
     window.resize(1680, 930)
     app.processEvents()

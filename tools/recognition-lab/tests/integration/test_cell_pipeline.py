@@ -52,7 +52,6 @@ def test_native_frame_accepted_geometry_and_row_major_cells(architecture):
     size = 9 if architecture == ADAPTIVE_SURFACE_FILM_ARCHITECTURE else 32
     handle.remove()
     assert calls == [(6, 3, size, size)]
-    assert output.incremental_session.loaded_model is pipeline.cell
     board = output.board
     spans = output.execution_trace.spans
     forward = [span for span in spans if span.passes == 1]
@@ -74,27 +73,24 @@ def test_pipeline_passes_full_rgb_image_and_global_edges(monkeypatch):
     pipeline = pipeline_for(INDEPENDENT_ARCHITECTURE)
     observed = []
     board = object()
-    def recognize(session, pixels, x, y, *, trace=None):
-        observed.append((session.loaded_model, pixels, x, y))
+    def recognize(loaded, pixels, x, y, *, trace=None):
+        observed.append((loaded, pixels, x, y))
         return board
-    monkeypatch.setattr('cell_recognition.incremental.IncrementalBoardSession.recognize_full', recognize)
+    monkeypatch.setattr('cell_recognition.inference.recognize_board', recognize)
     output = pipeline.recognize_cells(image, result, grid)
     assert output.board is board and observed[0][0] is pipeline.cell
     assert observed[0][1] is image
     assert observed[0][2] is grid.candidate_edges[0] and observed[0][3] is grid.candidate_edges[1]
 
 
-def test_protonet_full_board_and_targeted_guard():
+def test_protonet_full_board():
     image, result, grid = fixture()
     pipeline = pipeline_for(ADAPTIVE_SURFACE_PROTO_ARCHITECTURE)
     output = pipeline.recognize_cells(image, result, grid)
-    assert output.incremental_session is None
     assert output.source_image is image and output.source_result is result and output.grid is grid
     assert output.board.visible_predictions.shape == (2, 3)
     np.testing.assert_array_equal(output.board.x_edges, grid.candidate_edges[0])
     assert output.execution_trace.spans and output.duration_ms >= 0
-    with pytest.raises(ValueError, match='Incremental recognition is unsupported'):
-        pipeline.recognize_cells(image, result, grid, cells=[(0, 0)])
 
 
 def test_prerequisites_and_rejected_or_foreign_geometry():
@@ -169,7 +165,7 @@ def test_async_result_retained_after_deselection_and_failure_clears_target():
     selection.select(selection.snapshot.roots[0].id)
     pending = []
     warnings = []
-    operations = SimpleNamespace(active=False, start_worker=lambda action, done, **kwargs: pending.append((action, done)))
+    operations = SimpleNamespace(active=False, current_job=1, start_worker=lambda action, done, **kwargs: pending.append((action, done)))
     controller = recognition_controller(session, pipeline, operations, warn=lambda *args: warnings.append(args))
     publish(selection, pipeline.recognize_cells(image, result, grid))
     controller.run_cells()
@@ -186,6 +182,13 @@ def test_async_result_retained_after_deselection_and_failure_clears_target():
     assert controller.handle_failure(operation, 'failure', 'details')
     assert selection.cell_result is None and 'failed' in selection.cell_status and warnings
 
+    # A worker bound to the previous frame must not republish its result.
+    controller.run_cells()
+    action, done = pending[-1]
+    session.replace_frame(replace(session.frame, image=image.copy()))
+    done(action())
+    assert not selection.cell_results()
+
 
 def test_success_status_retains_board_and_upstream_results():
     image, result, grid = fixture()
@@ -194,7 +197,7 @@ def test_success_status_retains_board_and_upstream_results():
     selection = session.selection
     selection.select(selection.snapshot.roots[0].id)
     redraws = []
-    operations = SimpleNamespace(active=False, start_worker=lambda action, done, **kwargs: done(action()))
+    operations = SimpleNamespace(active=False, current_job=1, start_worker=lambda action, done, **kwargs: done(action()))
     controller = recognition_controller(session, pipeline, operations,
                                         derived_changed=lambda: redraws.append(selection.cell_result))
     controller.run_cells()
@@ -241,7 +244,7 @@ def test_model_load_failure_preserves_cells_success_and_unload_clear_them():
     assert selection.snapshot.result is result and result.grids[0] is grid
 
 
-def test_run_all_initializes_session_with_one_encoder_call(monkeypatch):
+def test_run_all_recognizes_every_slot_with_one_encoder_call(monkeypatch):
     image, result, grid = fixture()
     pipeline = pipeline_for(ADAPTIVE_SURFACE_FILM_ARCHITECTURE)
     monkeypatch.setattr(pipeline, 'detect', lambda *args: result)
@@ -250,9 +253,6 @@ def test_run_all_initializes_session_with_one_encoder_call(monkeypatch):
     handle = pipeline.cell.model.encoder.register_forward_pre_hook(lambda _, args: calls.append(len(args[0])))
     full = pipeline.run_all(image, Settings(device='cpu'), pipeline.model_ids())
     assert full.cell_status == 'completed'
-    session = full.cell.incremental_session
-    updated = pipeline.recognize_cells(image, full.result, grid, session=session, cells=[(0, 2)])
-    assert updated.board.incremental_workload.reused_cpu_predictions
     assert calls == [6]
     handle.remove()
 
@@ -266,16 +266,6 @@ def test_native_rgb_conversion_matches_pillow(mode):
     expected = np.asarray(image.convert('RGB'))
     np.testing.assert_array_equal(_native_rgb_array(image), expected)
     assert (_rgb_image(image) is image) == (mode == 'RGB')
-
-
-def test_empty_targeted_request_never_converts_image(monkeypatch):
-    image, result, grid = fixture()
-    pipeline = pipeline_for(INDEPENDENT_ARCHITECTURE)
-    first = pipeline.recognize_cells(image, result, grid)
-    monkeypatch.setattr('recognition_lab.recognition.pipeline._native_rgb_array',
-                        lambda image: pytest.fail('empty request converted screenshot'))
-    with pytest.raises(ValueError, match='at least one cell'):
-        pipeline.recognize_cells(image, result, grid, session=first.incremental_session, cells=[])
 
 
 @pytest.mark.parametrize('mode', ['RGB', 'RGBA', 'L', 'P'])

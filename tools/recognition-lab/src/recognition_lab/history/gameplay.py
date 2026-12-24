@@ -212,8 +212,7 @@ class GameplayExecutionRecorder:
     def recognition(self, value, identity, generation, recognition_history):
         if self._job is None:
             return
-        workload = getattr(value.board, 'incremental_workload', None)
-        snapshot = cell_result_snapshot(value, incremental=bool(workload is not None and workload.targeted))
+        snapshot = cell_result_snapshot(value)
         self._cell = self._result('recognition_cells', snapshot, stage=True)
         if self._cell is not None:
             recognition_history.associate_cell(value, self._cell, self._job[0])

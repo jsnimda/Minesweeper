@@ -148,12 +148,11 @@ def test_protonet_run_all_publishes_full_board():
     pipeline.recognize_cells = Pipeline.recognize_cells.__get__(pipeline)
     image = np.zeros((20, 32, 3), dtype=np.uint8)
     outcome = pipeline.run_all(image, Settings(), pipeline.model_ids())
-    assert outcome.cell_status == 'completed' and outcome.cell.incremental_session is None
+    assert outcome.cell_status == 'completed'
     assert result.run_performance.cell.status == 'completed'
     controller, _, _ = publication_controller(image, pipeline)
     controller.publish_complete(outcome, image, pipeline.model_ids())
     assert controller.session.selection.selected is None
-    assert not controller.session.can_continue_frame()
 
 
 def test_film_context_bypass_applies_to_run_all():
@@ -167,7 +166,7 @@ def test_film_context_bypass_applies_to_run_all():
     image = np.zeros((20, 32, 3), dtype=np.uint8)
     outcome = pipeline.run_all(image, Settings(), pipeline.model_ids())
     assert outcome.cell_status == 'completed'
-    assert outcome.cell.film_surface_context_enabled is False and outcome.cell.incremental_session is None
+    assert outcome.cell.film_surface_context_enabled is False
     controller, _, _ = publication_controller(image, pipeline)
     controller.publish_complete(outcome, image, pipeline.model_ids())
     assert controller.session.selection.selected is None

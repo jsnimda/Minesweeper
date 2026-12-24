@@ -102,3 +102,36 @@ def test_retained_cells_and_numeric_are_independent_and_units_are_correct():
     assert dict(child(one, 'forward').details)['Outputs'] == 'Visible logits or surface/content logits'
     assert two.children == ()
     assert measurements('numeric', numeric)[0].duration_ms == 2.
+
+
+def test_run_all_cell_measurements_use_each_grids_forward_spans():
+    from recognition_lab.recognition.trace import TraceRecorder
+
+    first, second = board(), board(offset=12)
+    first.timing = second.timing = NS(extraction=.001, forward=.003)
+    result = grids_result(first, second)
+    image = object()
+    recorder = TraceRecorder()
+    roots = {}
+    with recorder.span('Run All'):
+        for index, calls in enumerate((((2, 1), (4, 1)), ((None, None),))):
+            with recorder.span('Grid') as root:
+                roots['cell', index] = root
+                with recorder.span('Extraction', inputs=6, device='cpu'):
+                    pass
+                with recorder.span('Forward (synchronized)', device='cpu'):
+                    for inputs, passes in calls:
+                        with recorder.span('Cell model forward (host call)', inputs=inputs, passes=passes, device='cpu'):
+                            pass
+    result.execution_trace = recorder.snapshot()
+    completed = CompleteRecognition(result, 'completed',
+                                    cell_results={i: recognition(image, result, grid, prediction)
+                                                  for i, (grid, prediction) in enumerate(zip(result.grids, (first, second)))},
+                                    operation_spans=roots)
+    nodes = dict(execution_measurements('all', completed))
+    measured, unavailable = (nodes['cell', i] for i in range(2))
+    assert (measured.inputs, measured.passes) == (6, 2)
+    assert (child(measured, 'forward').inputs, child(measured, 'forward').passes) == (6, 2)
+    assert child(measured, 'extraction').inputs == 6
+    assert dict(measured.details)['Extraction valid'] == '5'
+    assert unavailable.inputs is None and unavailable.passes is None

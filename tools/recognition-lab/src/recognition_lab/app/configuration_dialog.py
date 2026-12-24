@@ -51,7 +51,7 @@ class ConfigurationDialog(QDialog):
         self.categories.setCurrentRow(0)
 
         self._note('Capture', 'Full-source capture and manually selected regions are available from the Capture actions.')
-        self._note('Recognition', 'Full-board and selected-cell recognition are available. Frame continuation can reuse compatible geometry.')
+        self._note('Recognition', 'Cell recognition processes the full grid.')
         self._note('Validation', 'Geometry validation and solver consistency checks run where applicable; the policies below are not configurable.')
         for category in ('Solver', 'Gameplay'):
             self._note(category, 'Current solver and gameplay settings are in the Solver tab of Inspection.')

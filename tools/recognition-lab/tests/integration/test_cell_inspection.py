@@ -90,7 +90,6 @@ def test_click_priority_modes_and_detection_fallback():
     content.currentText = lambda: content.value
     window = SimpleNamespace(active_content_mode=content.currentText, canvas=SimpleNamespace(transform=ViewportTransform(), image_size=(10, 10), annotation_at=lambda *_: None),
         explorer_tabs=SimpleNamespace(currentWidget=object), performance_panel=SimpleNamespace(explorer=object()),
-        actions={'select_cells': SimpleNamespace(isEnabled=lambda: False, isChecked=lambda: False)},
         session=SimpleNamespace(selection=selection), inspect_recognition_selection=lambda *, page=None: (
             (events.append('tab') if page else None), events.extend(['diagnostics', 'redraw'])),
         inspector_controller=SimpleNamespace(cell_inspector=object()), show_diagnostics=lambda: events.append('diagnostics'), redraw=lambda: events.append('redraw'),
@@ -122,7 +121,6 @@ def _inspection_window(selection, events):
         active_content_mode=content.currentText,
         explorer_tabs=SimpleNamespace(currentWidget=object), performance_panel=SimpleNamespace(explorer=object()),
         canvas=SimpleNamespace(transform=ViewportTransform(), image_size=(40, 20), annotation_at=lambda *_: None),
-        actions={'select_cells': SimpleNamespace(isEnabled=lambda: False, isChecked=lambda: False)},
         session=SimpleNamespace(selection=selection),
         inspect_recognition_selection=lambda *, page=None: events.append(
             'inspector' if page else ('follow', selection.selected)),
@@ -228,41 +226,3 @@ def test_inspector_empty_valid_and_invalid_states_without_rebuilding(monkeypatch
     np.testing.assert_array_equal(np.asarray(images[-1][0]), variable.cell_images[1, 1])
     assert scales[-1] == (128, 128, module.Qt.AspectRatioMode.KeepAspectRatio,
                           module.Qt.TransformationMode.FastTransformation)
-
-
-@pytest.mark.parametrize('annotation_over_cell', [True, False])
-def test_select_cells_ignores_non_cell_annotations(annotation_over_cell):
-    from recognition_lab.viewer.selection import AnnotationHit
-
-    selection = recognized_selection(board())
-    events = []
-    identity = selection.snapshot.detection_id(1)
-    # This is a non-cell result annotation. Place it over a valid cell or outside
-    # every valid cell while remaining in the source image.
-    bounds = (4.5, 3.25, 8.25, 8.75) if annotation_over_cell else (12, 12, 14, 14)
-    canvas = SimpleNamespace(transform=ViewportTransform(), image_size=(40, 20),
-                             annotation_at=lambda *_: AnnotationHit(bounds, identity))
-    action = SimpleNamespace(isEnabled=lambda: True, isChecked=lambda: True)
-    window = SimpleNamespace(
-        active_content_mode=lambda: 'Source image', canvas=canvas,
-        explorer_tabs=SimpleNamespace(currentWidget=object), performance_panel=SimpleNamespace(explorer=object()),
-        actions={'select_cells': action}, session=SimpleNamespace(selection=selection),
-        inspect_recognition_selection=lambda *, page=None: (
-            (events.append('inspector') if page else None), events.append('refresh')),
-        inspector_controller=SimpleNamespace(cell_inspector=object()),
-        result_tree_controller=SimpleNamespace(sync_selection=lambda: events.append('tree')),
-        refresh_selection=lambda **kwargs: events.append('refresh'),
-        show_diagnostics=lambda: events.append('diagnostics'), redraw=lambda: events.append('redraw'),
-    )
-    if annotation_over_cell:
-        MainWindow.viewer_clicked(window, (5, 4), extend=True)
-        assert selection.selected_cell == (1, 1)
-        assert selection.refresh_cells == ((1, 1),)
-        assert selection.selected.kind == 'cell'
-        assert events == ['tree', 'inspector', 'refresh']
-    else:
-        previous = selection.selected_cell
-        MainWindow.viewer_clicked(window, (13, 13), extend=True)
-        assert selection.selected_cell == previous
-        assert selection.selected != identity
-        assert events == []

@@ -234,11 +234,7 @@ def test_stale_request(window, requests, tmp_path, monkeypatch, interruption):
         assert window.history_recorder.current_context is None
 
 
-def test_continuation_and_visual_changes_do_not_schedule(window, requests, monkeypatch):
-    initialized(window)
-    monkeypatch.setattr(ui, 'capture_frame', lambda *args: Frame(np.zeros((20, 32, 3), dtype=np.uint8), None, 'continued'))
-    window.capture(False, continuation=True)
-    assert window.performance_panel._roots == ()
+def test_visual_changes_do_not_schedule(window, requests):
     window.model_controls.device.setCurrentText('cpu')
     assert not requests
 

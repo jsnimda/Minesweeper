@@ -757,8 +757,7 @@ def test_recorded_solver_overlay_uses_bound_grid_and_observation(app, window, tm
     monkeypatch.setattr(window.solver_controller, 'run', inference)
     monkeypatch.setattr('recognition_lab.solver_controller.analyze_board', inference)
     assert selection.select_cell(1, 1)
-    selection.select_refresh_cell(1, 0)
-    live_selection = selection.selected, selection.selected_cell, selection.refresh_cells
+    live_selection = selection.selected, selection.selected_cell
     records = store.children(context.id)
     transform = ViewportTransform(2, 19, 27)
     window.canvas.set_transform(transform)
@@ -848,9 +847,9 @@ def test_recorded_solver_overlay_uses_bound_grid_and_observation(app, window, tm
     assert 'canonical visible probabilities' in titles[0]
     assert titles[1:] == ['Surface head probabilities', 'Content head probabilities']
     assert store.children(context.id) == records
-    assert (selection.selected, selection.selected_cell, selection.refresh_cells) == live_selection
+    assert (selection.selected, selection.selected_cell) == live_selection
     panel.return_to_live()
-    assert (selection.selected, selection.selected_cell, selection.refresh_cells) == live_selection
+    assert (selection.selected, selection.selected_cell) == live_selection
     assert 'Extracted model input' in inspector.preview_title.text()
     assert selection.geometry_id() == owners[0] and window.session.frame is frame
     assert window.solver_controller.result_for(owners[1]) is live_result

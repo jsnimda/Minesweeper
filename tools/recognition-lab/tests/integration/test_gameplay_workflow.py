@@ -240,12 +240,6 @@ def test_mouse_failure_invalidates_prior_analysis(app, game):
     assert 'Mouse execution: 1 /' in game.window.session_log.text()
 
 
-def test_targeted_incremental_predictions_disable_play(game):
-    game.initial.board.incremental_workload = SimpleNamespace(targeted=True, unrequested_slots=0)
-    game.window.update_action_states()
-    assert not game.window.actions['play_next_step'].isEnabled()
-
-
 def test_worker_failure_after_click_stops_and_clears_analysis(app, game, monkeypatch):
     original = game.window.pipeline.recognize_cells
     def recognize(image, result, grid):

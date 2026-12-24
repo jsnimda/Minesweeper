@@ -48,7 +48,8 @@ def test_run_all_producers_data_flow_and_numeric_identity():
         span(0, None, 'Run All'), span(1, 0, 'Detection stage'), span(2, 0, 'Geometry stage'),
         span(3, 0, 'Numeric recognition stage'), span(4, 3, 'timer (detection 2)'),
         span(5, 3, 'mine_counter (detection 3)'), span(6, 0, 'Cell recognition stage')))
-    outcome = CompleteRecognition(result, 'completed', cell_results={cell.grid.detection_index: cell}, numeric_results={2: numeric(2, '9'), 1: numeric(1, '8')})
+    outcome = CompleteRecognition(result, 'completed', cell_results={cell.grid.detection_index: cell},
+                                  numeric_results={2: numeric(2, '9'), 1: numeric(1, '8')})
     tracker.record_result(1, 'all', outcome)
     tracker.succeeded(op)
     execution, = store.children(context.id)
@@ -133,7 +134,7 @@ def test_failed_operation_registration_falls_back_and_preserves_live_status(monk
 def test_individual_operation_producers(kind, label, span_name, artifact_type):
     recorder, frame, context, tracker, logs = setup()
     store = recorder.repository.store
-    operation = NS(job=1, label=label, history_configuration=lambda: {'cell': {'incremental': False}})
+    operation = NS(job=1, label=label, history_configuration=lambda: {})
     tracker.started(operation, frame)
     trace = ExecutionTrace('trace', (span(0, None, span_name),))
     if kind in ('yolo', 'geometry'):
@@ -157,7 +158,7 @@ def test_individual_operation_producers(kind, label, span_name, artifact_type):
     assert not logs
 
 
-def test_carried_cell_not_registered_and_ambiguous_numeric_is_aggregated():
+def test_ambiguous_numeric_is_aggregated():
     recorder, frame, context, tracker, _ = setup()
     store = recorder.repository.store
     op = NS(job=1, label='all recognition', history_configuration=lambda: {})
@@ -166,8 +167,7 @@ def test_carried_cell_not_registered_and_ambiguous_numeric_is_aggregated():
     result.execution_trace = ExecutionTrace('trace', (span(0, None, 'Run All'),
         span(1, 0, 'Detection stage'), span(2, 0, 'Numeric recognition stage'),
         span(3, 2, 'timer (detection 1)'), span(4, 2, 'timer (detection 1)')))
-    cell = NS(carried_forward=True, grid=NS(detection_index=0))
-    tracker.record_result(1, 'all', CompleteRecognition(result, 'completed', cell_results={cell.grid.detection_index: cell}, numeric_results={0: numeric(0, '5')}))
+    tracker.record_result(1, 'all', CompleteRecognition(result, 'completed', numeric_results={0: numeric(0, '5')}))
     tracker.succeeded(op)
     execution, = store.children(context.id)
     artifacts = store.execution_output_artifacts(execution.id)

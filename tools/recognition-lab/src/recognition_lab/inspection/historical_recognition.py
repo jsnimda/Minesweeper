@@ -240,13 +240,7 @@ def _recorded_cell_section(value):
     rows, columns = len(value.y_edges) - 1, len(value.x_edges) - 1
     valid = int(np.count_nonzero(value.extraction_valid))
     total = rows * columns
-    if value.carried_forward:
-        summary = f'Carried forward {rows} × {columns} cell predictions from the previous frame'
-    else:
-        summary = f'Recognized {rows} × {columns}: {valid} valid, {total - valid} invalid'
-        if value.requested_indices is not None and value.encoded_indices is not None:
-            checked, encoded = len(value.requested_indices), len(value.encoded_indices)
-            summary += f'; checked {checked}, encoded {encoded}/{total}, reused {total - encoded}'
+    summary = f'Recognized {rows} × {columns}: {valid} valid, {total - valid} invalid'
     return cell_recognition_section(rows, columns, valid, summary)
 
 
@@ -276,7 +270,7 @@ def _recorded_cell_properties(value):
     valid = np.asarray(value.extraction_valid, dtype=bool)
     confidence = np.asarray(value.visible_probabilities)[valid].max(axis=-1) if valid.any() else None
     return _section('Recorded cell properties', [
-        ('Scope', value.scope), ('Detection index (zero-based)', value.detection_index),
+        ('Detection index (zero-based)', value.detection_index),
         ('Minimum confidence', float(confidence.min()) if confidence is not None else None),
         ('Maximum confidence', float(confidence.max()) if confidence is not None else None),
     ])

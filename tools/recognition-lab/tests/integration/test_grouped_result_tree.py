@@ -178,9 +178,8 @@ def test_derived_resolution_lifecycle_without_tree(monkeypatch):
     state._selected_cell = (1, 1)
     state._cell_selection_owner = 'cell 2'
     state._refresh_owner = 'cell 2'
-    state._refresh_cells = {(1, 1)}
     state.clear_cell_result(geom_id)
-    assert state._selected_cell is None and not state._refresh_cells
+    assert state._selected_cell is None
     state.clear_numeric()
     assert snapshot.node(numeric_id) is None and snapshot.node(cell_id) is None
     assert snapshot.detection_index(numeric_id) is None and snapshot.detection_index(cell_id) is None

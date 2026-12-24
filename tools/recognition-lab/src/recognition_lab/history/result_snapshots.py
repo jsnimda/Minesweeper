@@ -34,23 +34,13 @@ class CellResultSnapshot:
     surface_probabilities: tuple | None
     content_probabilities: tuple | None
     model_id: int
-    carried_forward: bool
-    scope: str = 'full'
-    requested_indices: tuple[int, ...] | None = None
-    encoded_indices: tuple[int, ...] | None = None
 
-
-def cell_result_snapshot(result, *, incremental=False):
+def cell_result_snapshot(result):
     board = result.board
-    workload = getattr(board, 'incremental_workload', None)
-    if incremental and (workload is None or not workload.targeted):
-        raise ValueError('Incremental result lacks workload scope')
     return CellResultSnapshot(result.grid.detection_index, _values(board.x_edges), _values(board.y_edges),
                               _values(board.extraction_valid), _values(board.visible_predictions),
                               _values(board.visible_probabilities), _values(board.surface_probabilities),
-                              _values(board.content_probabilities), result.model_id, result.carried_forward, 'incremental' if incremental else 'full',
-                              tuple(workload.requested_indices) if incremental else None,
-                              tuple(workload.encoded_indices) if incremental else None)
+                              _values(board.content_probabilities), result.model_id)
 
 
 @dataclass(frozen=True, slots=True)

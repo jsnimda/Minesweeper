@@ -55,7 +55,7 @@ def test_cursor_mapping_and_cleanup(window):
     assert 'Desktop logical' not in window.cursor_status.text()
 
 
-def test_continuation_capture_updates_inspector(window, monkeypatch):
+def test_capture_updates_inspector(window, monkeypatch):
     from recognition_lab.app import main_window as ui
     mapping = DesktopMapping(2, 3, 16, 10, 32, 20)
     initialized(window)
@@ -63,7 +63,7 @@ def test_continuation_capture_updates_inspector(window, monkeypatch):
     first = Frame(np.zeros((20, 32, 3), dtype=np.uint8), mapping, 'first', provenance,
                   FrameMetadata('full-screen capture', capture_duration_ms=1.0))
     monkeypatch.setattr(ui, 'capture_frame', lambda *args: first)
-    window.capture(False, continuation=True)
+    window.capture(False)
     inspector = window.inspector_controller.image_inspector
     inspector.copy_report()
     assert 'Duration (ms): 1.0' in QApplication.clipboard().text()

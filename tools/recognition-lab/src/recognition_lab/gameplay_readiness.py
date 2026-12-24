@@ -2,7 +2,6 @@
 from minesweeper.solver.analysis import AnalysisStatus, Consistency
 
 from .gameplay import plan_step
-from .inspection.cell_inspection import recognition_is_carried
 
 
 def gameplay_readiness(session, solver, pipeline, *, busy=False, auto_flag=True):
@@ -26,17 +25,12 @@ def bound_gameplay_readiness(session, result, pipeline, *, busy=False, auto_flag
     if result is None:
         errors.append('current solver analysis')
     else:
-        recognition = result.request.recognition
-        workload = getattr(recognition.board, 'incremental_workload', None)
-        if (recognition_is_carried(recognition, carried_geometry=session.result.carried_geometry)
-                or (workload is not None and getattr(workload, 'targeted', False))):
-            errors.append('fresh cell predictions')
         analysis = result.analysis
         if analysis.status != AnalysisStatus.COMPLETE or analysis.consistency == Consistency.CONTRADICTORY:
             errors.append('complete, noncontradictory analysis')
         else:
             try:
-                plan = plan_step(analysis, recognition.board, auto_flag=auto_flag)
+                plan = plan_step(analysis, result.request.recognition.board, auto_flag=auto_flag)
             except ValueError as exc:
                 errors.append(str(exc))
             if plan is not None and not (plan.unflag or plan.flag or plan.reveal):

@@ -19,11 +19,10 @@ class Canvas:
         self.rects.append(((rect.left(), rect.top(), rect.right(), rect.bottom()), paint.getColor()))
 
 
-def result(*, status=AnalysisStatus.COMPLETE, consistency=Consistency.CONSISTENT,
-           carried=False, workload=None):
+def result(*, status=AnalysisStatus.COMPLETE, consistency=Consistency.CONSISTENT):
     board = SimpleNamespace(rows=2, columns=3, x_edges=np.array([1.25, 3.5, 8.75, 12.]),
-                            y_edges=np.array([.5, 4.25, 11.5]), incremental_workload=workload)
-    recognition = SimpleNamespace(board=board, carried_forward=carried)
+                            y_edges=np.array([.5, 4.25, 11.5]))
+    recognition = SimpleNamespace(board=board)
     return SimpleNamespace(request=SimpleNamespace(recognition=recognition),
                            analysis=SimpleNamespace(method=AnalysisMethod.DEDUCTION, safe=((0, 2), (1, 0)), mines=((1, 1),),
                                                     unresolved=((1, 2),), status=status,
@@ -50,20 +49,14 @@ def test_visibility_and_contradictions():
     assert visible_solver_results(controller) == ()
 
 
-def test_budget_exhaustion_and_unknown_or_carried_recognition_are_explained():
-    value = result(status=AnalysisStatus.BUDGET_EXHAUSTED, consistency=Consistency.UNKNOWN,
-                   carried=True)
+def test_budget_exhaustion_and_unknown_consistency_are_explained():
+    value = result(status=AnalysisStatus.BUDGET_EXHAUSTED, consistency=Consistency.UNKNOWN)
     canvas = Canvas()
     draw_solver_overlay(canvas, value)
     assert len(canvas.rects) == 3
     text = solver_overlay_description(value)
     assert 'consistency is unknown' in text
-    assert 'carried forward' in text
     assert 'incomplete' in text
-    assert 'carried forward' in solver_overlay_description(
-        result(workload=SimpleNamespace(targeted=True, unrequested_slots=2)), carried_geometry=True)
-    assert 'carried forward' not in solver_overlay_description(
-        result(workload=SimpleNamespace(targeted=True, unrequested_slots=2)), carried_geometry=False)
     assert solver_overlay_description(None).endswith('unavailable or off.')
 
 

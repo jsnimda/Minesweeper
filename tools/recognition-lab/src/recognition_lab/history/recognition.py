@@ -103,9 +103,8 @@ class RecognitionExecutionRecorder:
     def retain_cell_input(self, recognition, frame, context_id):
         """Retain an exact live input when its historical snapshot is absent."""
         artifact = self.cell_artifact(recognition, context_id)
-        if artifact is None and recognition.source_image is frame.image and not recognition.carried_forward:
-            workload = getattr(recognition.board, 'incremental_workload', None)
-            snapshot = cell_result_snapshot(recognition, incremental=bool(workload and workload.targeted))
+        if artifact is None and recognition.source_image is frame.image:
+            snapshot = cell_result_snapshot(recognition)
             artifact = self.recorder.repository.record_result_payload(context_id, 'recognition_cells', snapshot)
             self.associate_cell(recognition, artifact, context_id)
         return artifact
@@ -115,7 +114,7 @@ class RecognitionExecutionRecorder:
         self.associate_cell(value, artifact, context_id)
 
     def associate_cell(self, value, artifact, context_id):
-        if artifact is not None and self._session is not None and not value.carried_forward:
+        if artifact is not None and self._session is not None:
             self._live_artifacts['cell', value.grid.detection_index] = (weakref(value), context_id, artifact.id)
 
     def _retain_detection_input(self, result, frame, context_id, *, retain=True):
@@ -535,7 +534,7 @@ class RecognitionExecutionRecorder:
                     consume(consumer, detection_ref, detected)
                     consume(consumer, geometry_ref, geometry)
                 value = values.get(index)
-                if value is not None and not value.carried_forward:
+                if value is not None:
                     self._record_cell(record, value, lambda: cell_result_snapshot(value),
                                       producer, execution.input_context_id)
             for index, detection in enumerate(grid.detections):
@@ -587,9 +586,8 @@ class RecognitionExecutionRecorder:
                 result, self._execution_frame(execution), execution, producer,
                 detections[0] if len(detections) == 1 else None))
             self._associate('geometry', result, ref, execution.input_context_id)
-        elif kind == 'cell' and not result.carried_forward:
-            self._record_cell(record, result, lambda: cell_result_snapshot(
-                result, incremental=execution.configuration.values['cell']['incremental']),
+        elif kind == 'cell':
+            self._record_cell(record, result, lambda: cell_result_snapshot(result),
                 find_operation('cell', 'Cell recognition API', producer=True), execution.input_context_id)
         elif kind == 'numeric':
             record_numeric(result, find_operation('numeric', 'Numeric recognition API', producer=True))

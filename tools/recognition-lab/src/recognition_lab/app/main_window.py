@@ -1,5 +1,5 @@
 import sys
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack
 from pathlib import Path
 from dataclasses import replace
 from PIL import Image
@@ -50,7 +50,7 @@ from ..history.recognition import RecognitionExecutionRecorder
 from ..history.solver import SolverExecutionRecorder
 from ..solver_controller import SolverController, SolverSettings
 from ..viewer.cell_visualization import (CONFIDENCE_LEGEND, STATE_LEGEND, draw_cell_outline,
-                                         draw_cells, draw_refresh_cells)
+                                         draw_cells)
 from ..viewer.content import CONTEXTUAL_MODES, ViewerContent
 from ..viewer.desktop_overlay import Overlay, OverlayState
 from ..viewer.image_viewer import ImageViewer
@@ -201,7 +201,6 @@ class MainWindow(QMainWindow):
         self.overlay = Overlay(self.overlay_state)
         self.canvas = ImageViewer()
         self.canvas.clicked.connect(self.viewer_clicked)
-        self.canvas.range_clicked.connect(lambda point: self.viewer_clicked(point, extend=True))
         self.workspace = QStackedWidget()
         self.setCentralWidget(self.workspace)
         self.viewer_container = QWidget()
@@ -246,18 +245,13 @@ class MainWindow(QMainWindow):
             ('open_image', 'Open image…', self.open_image),
             ('open_folder', 'Open folder…', self.open_folder),
             ('capture_screen', 'Capture screen', lambda: self.capture(False)),
-            ('capture_continue', 'Capture screen and continue', lambda: self.capture(False, continuation=True)),
             ('capture_region', 'Capture new region…', lambda: self.capture(True)),
-            ('capture_region_continue', 'Capture region and continue…', lambda: self.capture(True, continuation=True)),
             ('save', 'Save screenshot…', self.save_image),
             ('yolo', 'Run detection', lambda: self.recognition_controller.run('yolo')),
             ('geometry', 'Run geometry', lambda: self.recognition_controller.run('geometry')),
             ('all', 'Run all', lambda: self.recognition_controller.run('all')),
             ('cells', 'Recognize cells', self.recognition_controller.run_cells),
-            ('incremental_cells', 'Update selected cells', self.recognition_controller.run_incremental_cells),
             ('geometry_viewer', 'Geometry', None),
-            ('select_cells', 'Select cells', None),
-            ('clear_refresh_cells', 'Clear cell selection', self.clear_refresh_selection),
             ('numeric', 'Recognize numeric display', self.recognition_controller.run_numeric),
             ('analyze_board', 'Analyze board', self.solver_controller.run),
             ('play_next_step', 'Play next step', self.gameplay_controller.start),
@@ -298,7 +292,6 @@ class MainWindow(QMainWindow):
         self.actions['focus'].setCheckable(True)
         self.actions['show_overlays'].setCheckable(True)
         self.actions['geometry_viewer'].setCheckable(True)
-        self.actions['select_cells'].setCheckable(True)
 
     def _build_welcome_page(self):
         welcome = QWidget(); welcome.setAutoFillBackground(True)
@@ -777,7 +770,7 @@ class MainWindow(QMainWindow):
     def _build_menus(self):
         menu_bar = self.menuBar()
         file_menu = menu_bar.addMenu('File')
-        for key in ('open_image', 'open_folder', 'capture_screen', 'capture_continue', 'capture_region', 'capture_region_continue', 'save'): file_menu.addAction(self.actions[key])
+        for key in ('open_image', 'open_folder', 'capture_screen', 'capture_region', 'save'): file_menu.addAction(self.actions[key])
         file_menu.addSeparator(); file_menu.addAction(self.actions['preferences']); file_menu.addAction(self.actions['quit'])
         view_menu = menu_bar.addMenu('View')
         for key in ('fit', 'actual', 'show_overlays', 'overlay', 'focus', 'reset_layout'): view_menu.addAction(self.actions[key])
@@ -791,10 +784,7 @@ class MainWindow(QMainWindow):
             action.triggered.connect(lambda checked, panel=panel: self._show_inspection_panel(panel))
             self.actions[key] = action
         recognition_menu = menu_bar.addMenu('Recognition')
-        for key in ('yolo', 'geometry', 'all', 'cells', 'incremental_cells', 'numeric', 'analyze_board'):
-            recognition_menu.addAction(self.actions[key])
-        recognition_menu.addSeparator()
-        for key in ('select_cells', 'clear_refresh_cells'):
+        for key in ('yolo', 'geometry', 'all', 'cells', 'numeric', 'analyze_board'):
             recognition_menu.addAction(self.actions[key])
         models_menu = menu_bar.addMenu('Models')
         models_menu.addAction(self.actions['configuration']); models_menu.addSeparator()
@@ -806,12 +796,12 @@ class MainWindow(QMainWindow):
         self.bar = QToolBar('Main', self); self.bar.setObjectName('mainToolbar'); self.addToolBar(self.bar)
         self.bar.setIconSize(QSize(18, 18))
         for key, label in [('open_image', 'Open image'), ('open_folder', 'Open folder'),
-                           ('capture_screen', 'Capture screen'), ('capture_continue', 'Capture and continue'), ('capture_region', 'Capture region'),
+                           ('capture_screen', 'Capture screen'), ('capture_region', 'Capture region'),
                            ('yolo', 'Detect'), ('geometry', 'Geometry'), ('all', 'Run all'),
                            ('fit', 'Fit'), ('focus', 'Focus'),
                            ('configuration', 'Run Configuration'), ('preferences', 'Preferences')]:
             self.actions[key].setIconText(label)
-        for group in (('open_image', 'open_folder', 'capture_screen', 'capture_continue', 'capture_region'),
+        for group in (('open_image', 'open_folder', 'capture_screen', 'capture_region'),
                       ('yolo', 'geometry', 'all', 'numeric'), ('configuration', 'preferences')):
             if self.bar.actions(): self.bar.addSeparator()
             for key in group:
@@ -944,33 +934,18 @@ class MainWindow(QMainWindow):
         bar.addAction(self.minimap_toggle)
         bar.addAction(self.actions['focus'])
         bar.addSeparator()
-        for key in ('geometry_viewer', 'select_cells'):
-            action = self.actions[key]
-            # Disable the toolbar's auto-raised appearance for these toggle buttons.
-            bar.addAction(action)
-            button = bar.widgetForAction(action)
-            style_text_button(button)
-            button.ensurePolished()
-            button.setAutoRaise(False)
+        action = self.actions['geometry_viewer']
+        bar.addAction(action)
+        button = bar.widgetForAction(action)
+        style_text_button(button)
+        button.ensurePolished()
+        button.setAutoRaise(False)
 
         self.setup_secondary_viewer_toolbar()
 
     def setup_secondary_viewer_toolbar(self):
         bar = self.secondary_viewer_toolbar
         bar.setIconSize(self.viewer_toolbar.iconSize())
-        self.actions['incremental_cells'].setIconText('Update selected cells')
-        self.actions['clear_refresh_cells'].setIconText('Clear cells')
-        # These commands also belong to menus, so hide only their toolbar widgets.
-        self.cell_tool_controls = []
-        for key in ('incremental_cells', 'clear_refresh_cells'):
-            button = QToolButton(bar)
-            button.setDefaultAction(self.actions[key])
-            style_text_button(button)
-            button.setAutoRaise(True)
-            self.cell_tool_controls.append(bar.addWidget(button))
-        self.refresh_selection_label = QLabel('0 selected')
-        self.cell_tool_controls.append(bar.addWidget(self.refresh_selection_label))
-
         self.geometry_evidence = QActionGroup(bar)
         self.geometry_evidence_actions = {}
         for mode, description in (
@@ -1029,11 +1004,9 @@ class MainWindow(QMainWindow):
         self._syncing_viewer_tool = False
         self._geometry_selection = (None, 0)
         self._geometry_detection = None
-        for key in ('geometry_viewer', 'select_cells'):
-            action = self.actions[key]
-            action.setChecked(False)
-            action.toggled.connect(lambda checked, tool=key: self.viewer_tool_toggled(tool, checked))
-            action.enabledChanged.connect(self.update_secondary_viewer_toolbar)
+        action = self.actions['geometry_viewer']
+        action.toggled.connect(self.viewer_tool_toggled)
+        action.enabledChanged.connect(self.update_secondary_viewer_toolbar)
         self.update_secondary_viewer_toolbar()
 
     def setup_prediction_viewer_toolbar(self):
@@ -1053,12 +1026,9 @@ class MainWindow(QMainWindow):
         self.prediction_view_actions[OVERVIEW_MODE].setChecked(True)
         self.prediction_views.triggered.connect(self.redraw)
 
-    def viewer_tool_toggled(self, tool, checked):
+    def viewer_tool_toggled(self):
         if self._syncing_viewer_tool:
             return
-        if checked:
-            other = self.actions['select_cells' if tool == 'geometry_viewer' else 'geometry_viewer']
-            self.set_viewer_tool_checked(other, False)
         self.update_secondary_viewer_toolbar()
         self.redraw()
         self.update_action_states()
@@ -1086,9 +1056,6 @@ class MainWindow(QMainWindow):
         if not self._live_inspection_enabled():
             return
         selection = self.session.selection
-        cells = self.actions['select_cells']
-        if cells.isChecked() and selection.cell_result is None and not self.operations.active:
-            self.set_viewer_tool_checked(cells, False)
         identity = selection.selected
         selection_key = (identity, selection.selection_revision)
         previous = self._geometry_selection[0]
@@ -1106,7 +1073,7 @@ class MainWindow(QMainWindow):
             'geometry', 'preliminary', 'trial', 'plan', 'observations', 'observation', 'lattice', 'validation')
         action = self.actions['geometry_viewer']
         action.setEnabled(relevant)
-        activate = relevant and changed and not cells.isChecked()
+        activate = relevant and changed
         if (activate or not relevant) and action.isChecked() != activate:
             self.set_viewer_tool_checked(action, activate)
 
@@ -1132,10 +1099,6 @@ class MainWindow(QMainWindow):
     def update_secondary_viewer_toolbar(self):
         live = self._live_inspection_enabled()
         geometry = self.geometry_viewer_active()
-        select = self.actions['select_cells']
-        cells = live and select.isChecked() and select.isEnabled()
-        for action in self.cell_tool_controls:
-            action.setVisible(cells)
         for action in self.geometry_evidence_actions.values():
             action.setVisible(geometry)
         output = geometry and self.geometry_evidence.checkedAction().data() == 'Model output'
@@ -1149,7 +1112,7 @@ class MainWindow(QMainWindow):
         if not output or not live:
             self.prediction_retry.hide()
             self._dense_preview_timer.stop()
-        self.secondary_viewer_toolbar.setVisible(cells or geometry)
+        self.secondary_viewer_toolbar.setVisible(geometry)
         self.prediction_viewer_toolbar.setVisible(output)
 
     def setup_shortcuts(self):
@@ -1168,7 +1131,7 @@ class MainWindow(QMainWindow):
 
     def update_action_icons(self, *args):
         names = {'open_image': 'folder-open', 'open_folder': 'folder', 'capture_screen': 'monitor',
-                 'capture_region': 'scan-line', 'capture_continue': 'monitor', 'yolo': 'scan', 'geometry': 'grid-3x3',
+                 'capture_region': 'scan-line', 'yolo': 'scan', 'geometry': 'grid-3x3',
                  'all': 'play', 'fit': 'maximize', 'actual': 'scaling',
                  'focus': 'panels-top-left', 'configuration': 'settings-2', 'preferences': 'settings', 'save': 'save'}
         palette = QApplication.palette()
@@ -1255,36 +1218,23 @@ class MainWindow(QMainWindow):
         action.setStatusTip(tip)
 
     def update_command_tips(self, prerequisites=None):
-        from cell_recognition.models.architecture import ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
-        proto = getattr(getattr(self.pipeline.cell, 'spec', None), 'architecture', None) == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
         from cell_recognition.models.architecture import ADAPTIVE_SURFACE_FILM_ARCHITECTURE
         bypass = (getattr(getattr(self.pipeline.cell, 'spec', None), 'architecture', None) == ADAPTIVE_SURFACE_FILM_ARCHITECTURE
                   and not self.pipeline.film_surface_context_enabled)
         descriptions = {'open_image': 'Open an image file', 'open_folder': 'Browse images in a folder',
                         'capture_screen': 'Capture a new screen and clear recognition', 'capture_region': 'Capture a new region and clear recognition',
-                        'capture_continue': 'Capture the selected screen and continue the selected grid; board position and geometry must be unchanged',
-                        'capture_region_continue': 'Capture a region and continue the selected grid; board position and geometry must be unchanged',
                         'yolo': 'Run grid detection', 'geometry': 'Run geometry on detected grids',
                         'all': 'Run detection and geometry; recognize the first accepted grid when a cell model is loaded',
-                        'cells': 'Recognize the entire grid and initialize it for selected updates',
-                        'incremental_cells': 'Check selected cells and encode only those whose extracted inputs changed',
+                        'cells': 'Recognize the entire grid',
                         'geometry_viewer': 'Inspect geometry evidence for the selected result',
-                        'select_cells': 'Click a cell to toggle selection or Shift-click to add a rectangle',
-                        'clear_refresh_cells': 'Clear the current grid’s cell selection',
                         'numeric': 'Recognize the selected numeric display',
                         'analyze_board': 'Analyze the selected grid using its cell predictions',
                         'fit': 'Fit the image to the workspace',
                         'actual': 'View the image at actual size', 'focus': 'Show or hide the workspace panels',
                         'configuration': 'Change execution settings in Run Configuration',
                         'preferences': 'Change application-wide preferences', 'save': 'Save the original image'}
-        if proto:
-            descriptions['cells'] = 'Recognize the entire grid; incremental recognition is unsupported for ProtoNet'
-            for key in ('capture_continue', 'capture_region_continue'):
-                descriptions[key] = 'Incremental recognition is unsupported for ProtoNet'
-        elif bypass:
+        if bypass:
             descriptions['cells'] = 'Recognize the entire grid with FiLM surface board context bypassed'
-            for key in ('capture_continue', 'capture_region_continue'):
-                descriptions[key] = 'Incremental recognition is unavailable when FiLM surface board context is bypassed'
         for key, description in descriptions.items():
             missing = prerequisites.get(key, []) if prerequisites else []
             tip = description + ('. Requires: ' + ', '.join(missing) if missing else '')
@@ -1328,8 +1278,6 @@ class MainWindow(QMainWindow):
         mapped = image and self.session.frame.mapping is not None
         for key in ('open_image', 'open_folder', 'capture_screen', 'capture_region'):
             self.actions[key].setEnabled(not capturing)
-        for key in ('capture_continue', 'capture_region_continue'):
-            self.actions[key].setEnabled(not capturing and not busy and self.session.can_continue_frame())
         self.actions['save'].setEnabled(image and not capturing)
         idle = not busy and not capturing
         self.configuration_dialog.setEnabled(idle)
@@ -1342,11 +1290,8 @@ class MainWindow(QMainWindow):
         prerequisites = self.recognition_controller.action_prerequisites(settings, idle)
         for key, missing in prerequisites.items():
             self.actions[key].setEnabled(not missing)
-        selection = self.session.selection
         prerequisites['analyze_board'] = self.solver_controller.prerequisites()
         self.actions['analyze_board'].setEnabled(not prerequisites['analyze_board'])
-        self.actions['select_cells'].setEnabled(idle and selection.cell_result is not None)
-        self.actions['clear_refresh_cells'].setEnabled(idle and bool(selection.refresh_cells))
         self.update_command_tips(prerequisites)
         self.update_model_indicator()
         errors, plan = gameplay_readiness(self.session, self.solver_controller, self.pipeline, busy=not idle,
@@ -1549,8 +1494,6 @@ class MainWindow(QMainWindow):
         self._update_viewer_content(content_mode, schedule_prediction=schedule_prediction)
         cell_result = selection.cell_result
         cell_selection = selection.selected_cell
-        refresh_cells = selection.refresh_cells
-        self.refresh_selection_label.setText(f'{len(refresh_cells):,} selected')
         cell_mode = self.cell_overlay.currentText()
         source_image = self.viewer_content.kind == 'source' and self.session.frame is not None
         cell_results = selection.cell_results() if source_image else ()
@@ -1570,8 +1513,7 @@ class MainWindow(QMainWindow):
         cell_opacity = self.cell_opacity.value() / 100
         if not self.visualization_state.effective('solver'):
             solver_results = ()
-        carried_geometry = bool(selection.snapshot and selection.snapshot.result.carried_geometry)
-        descriptions = dict.fromkeys(solver_overlay_description(value, carried_geometry=carried_geometry)
+        descriptions = dict.fromkeys(solver_overlay_description(value)
                                      for value in solver_results)
         solver_note = ' · '.join(descriptions) if descriptions else solver_overlay_description(None)
         self.solver_overlay_legend.setText(solver_note)
@@ -1619,8 +1561,6 @@ class MainWindow(QMainWindow):
                 draw_solver_layer(canvas, magnification, dpr, fills=False, annotation_hits=annotation_hits)
                 draw_boundary_selection(canvas, boundary_overlay, style, magnification, dpr)
                 draw_selection(canvas, bounds, magnification, dpr, style.opacity)
-                draw_refresh_cells(canvas, cell_result.board if cell_result else None, refresh_cells,
-                                   magnification, dpr)
                 draw_cell_outline(canvas, selected_bounds(cell_result.board if cell_result else None, cell_selection), magnification, dpr)
                 return annotation_hits
             self.canvas.set_visualization(visualize)
@@ -1700,12 +1640,8 @@ class MainWindow(QMainWindow):
             self.log_event('error', 'capture', f'Monitor enumeration failed: {type(exc).__name__}: {exc}')
             self.diagnostics_panel.show_message(f'Monitor enumeration failed: {exc}')
 
-    def set_frame(self, frame: Frame, *, continuation=False):
-        if continuation:
-            self.session.continue_frame(frame, before_replace=self.overlay.hide)
-        else:
-            self.session.replace_frame(frame, before_replace=self.overlay.hide)
-            self.actions['select_cells'].setChecked(False)
+    def set_frame(self, frame: Frame):
+        self.session.replace_frame(frame, before_replace=self.overlay.hide)
         self.viewer_content.reset_navigation()
         self.canvas.set_image(frame.image)
         self.result_tree_controller.rebuild()
@@ -1716,11 +1652,11 @@ class MainWindow(QMainWindow):
         self.update_empty_states()
         self.update_action_states()
 
-    def _accept_acquired_frame(self, frame, *, continuation=False):
+    def _accept_acquired_frame(self, frame):
         try:
-            self.set_frame(frame, continuation=continuation)
+            self.set_frame(frame)
         except Exception:
-            if not continuation and self.session.frame is frame:
+            if self.session.frame is frame:
                 self.history_recorder.invalidate()
             raise
 
@@ -1816,34 +1752,17 @@ class MainWindow(QMainWindow):
         if self.session.frame:
             path, _ = QFileDialog.getSaveFileName(self, 'Save original image', '', 'PNG (*.png)')
             if path: Image.fromarray(self.session.frame.image).save(path)
-    def capture(self, region, *, continuation=False):
+    def capture(self, region):
         if self.capture_in_progress: return
-        if continuation and (self.operations.active or not self.session.can_continue_frame()):
-            QMessageBox.warning(self, 'Capture and continue', 'Select a grid with an initialized cell recognition session and wait for any operation to finish.')
-            return
-        selection = self.session.selection
-        if continuation:
-            generation = self.session.generation
-            geometry_id = selection.geometry_id()
-            selection_revision = selection.selection_revision
-            incremental_session = selection.cell_result.incremental_session
-
-            def continuation_is_current():
-                value = selection.cell_result
-                return (self.session.generation == generation and selection.geometry_id() == geometry_id
-                        and selection.selection_revision == selection_revision and value is not None
-                        and value.incremental_session is incremental_session
-                        and self.session.can_continue_frame() and not self.operations.active)
         monitor = self.monitor.currentData()
         if monitor is None: QMessageBox.warning(self, 'Capture', 'No monitor selected'); return
-        trace = TraceRecorder() if not continuation else None
+        trace = TraceRecorder()
         capture_name = 'Capture Region' if region else 'Capture Screen'
         capture_timing = ExitStack()
-        root = (capture_timing.enter_context(trace.span(capture_name, detached=True))
-                if trace is not None else None)
+        root = capture_timing.enter_context(trace.span(capture_name, detached=True))
 
         def stage(name):
-            return trace.span(name, parent_id=root, detached=True) if trace is not None else nullcontext()
+            return trace.span(name, parent_id=root, detached=True)
 
         overlay_visible = False
         hidden_windows = []
@@ -1932,8 +1851,6 @@ class MainWindow(QMainWindow):
             error = None
             frame = None
             try:
-                if continuation and not continuation_is_current():
-                    raise ValueError('Capture request is obsolete; the frame, selected grid, or cell session changed.')
                 if region:
                     with stage('Validate capture monitor'):
                         current_screen = screen_for_monitor(backend, monitor)
@@ -1945,30 +1862,26 @@ class MainWindow(QMainWindow):
                             raise ValueError('Selected capture monitor is no longer uniquely available')
                 with stage('Acquire screen'):
                     frame = capture_frame(backend, monitor, rect, highres)
-                if continuation and not continuation_is_current():
-                    raise ValueError('Capture request is obsolete; the frame, selected grid, or cell session changed.')
                 with stage('Prepare image'):
                     provenance = capture_provenance(backend, monitor, rect, highres)
                     if frame.capture != provenance:
                         frame = replace(frame, capture=provenance)
                 with stage('Publish image'):
-                    self._accept_acquired_frame(frame, continuation=continuation)
+                    self._accept_acquired_frame(frame)
             except Exception as exc:
                 error = exc
             finally:
                 restoration_error = restore(error)
                 if error is None and restoration_error is not None:
-                    if trace is not None and frame is not None and self.session.frame is frame:
+                    if frame is not None and self.session.frame is frame:
                         self.history_recorder.invalidate()
                 error = restoration_error
             if error is not None:
                 failed(error, backend_failure=True)
                 return
-            if trace is not None:
-                self._record_acquisition(frame, trace.snapshot(), lambda snapshot:
-                                         self.history_recorder.record_capture(frame, region=region, trace=snapshot))
-            if not continuation:
-                self._schedule_acquired_recognition(frame)
+            self._record_acquisition(frame, trace.snapshot(), lambda snapshot:
+                                     self.history_recorder.record_capture(frame, region=region, trace=snapshot))
+            self._schedule_acquired_recognition(frame)
 
         try:
             QTimer.singleShot(250, finish)
@@ -2098,11 +2011,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f'{key}: {message}')
         self.log_event('info', 'cell recognition' if key == 'cell recognition' else 'load all models', f'{key}: {message}', job)
 
-    def clear_refresh_selection(self):
-        self.session.selection.clear_refresh_cells()
-        self.refresh_selection()
-
-    def viewer_clicked(self, point, *, extend=False):
+    def viewer_clicked(self, point):
         if hasattr(self, 'history_viewer') and self.history_viewer.active:
             self.history_viewer.click(point)
             return
@@ -2112,13 +2021,11 @@ class MainWindow(QMainWindow):
         position = image_point(self.canvas.transform, point, self.canvas.image_size)
         selection = self.session.selection
         annotation = self.canvas.annotation_at(selection.snapshot, point)
-        action = self.actions['select_cells']
-        selecting = action.isEnabled() and action.isChecked()
         performance_active = self.explorer_tabs.currentWidget() is self.performance_panel.explorer
         hit = None
         if annotation is not None and annotation.cell is not None:
             hit = annotation.identity, annotation.cell
-        elif position is not None and (selecting or annotation is None):
+        elif position is not None and annotation is None:
             hit = hit_recognition(selection, *position)
         if hit is not None:
             identity, cell = hit
@@ -2126,14 +2033,10 @@ class MainWindow(QMainWindow):
             if selection.selected != cell_identity:
                 selection.select(cell_identity)
                 self.result_tree_controller.sync_selection()
-            if selecting:
-                selection.select_refresh_cell(*cell, extend=extend)
             selection.select_cell(*cell)
             self.inspect_recognition_selection(page='cell')
             if performance_active:
                 self.select_viewer_producer()
-            return
-        if selecting:
             return
         selection.clear_selected_cell()
         # Detection selection is an inspection action, independent of whether

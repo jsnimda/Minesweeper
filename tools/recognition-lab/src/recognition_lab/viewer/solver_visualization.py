@@ -5,7 +5,7 @@ from cell_recognition.labels import VISIBLE_CLASSES
 from minesweeper.solver.analysis import AnalysisMethod, AnalysisStatus, Consistency
 
 from ..gameplay import select_guess
-from ..inspection.cell_inspection import recognition_is_carried, selected_bounds
+from ..inspection.cell_inspection import selected_bounds
 from .rendering import label_typeface
 from .selection import AnnotationHit
 from ..recognition.state import ResultId
@@ -23,8 +23,8 @@ def visible_solver_results(controller):
                  and result.analysis.consistency != Consistency.CONTRADICTORY)
 
 
-def solver_overlay_description(result, *, carried_geometry=False):
-    """Describe uncertainty and any predictions carried from an earlier frame."""
+def solver_overlay_description(result):
+    """Describe solver uncertainty."""
     if result is None:
         return 'Solver overlay unavailable or off.'
     analysis = result.analysis
@@ -36,8 +36,6 @@ def solver_overlay_description(result, *, carried_geometry=False):
         message = 'Green: solver-proven safe cells; red: proven mines. Yellow outline: lowest known risk. Conditional on recognition.'
     if analysis.consistency == Consistency.UNKNOWN:
         message += ' Board consistency is unknown.'
-    if recognition_is_carried(result.request.recognition, carried_geometry=carried_geometry):
-        message += ' Recognition data carried forward from a previous frame.'
     if analysis.status == AnalysisStatus.BUDGET_EXHAUSTED:
         message += ' Analysis is incomplete; retained proofs are shown.'
     return message

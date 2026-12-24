@@ -5,7 +5,6 @@ from fractions import Fraction
 from cell_recognition.labels import VISIBLE_CLASSES
 from minesweeper.solver.analysis import AnalysisStatus, Consistency
 
-from .cell_inspection import recognition_is_carried
 
 
 @dataclass(frozen=True)
@@ -18,7 +17,7 @@ class SolverCellDetails:
     warnings: tuple[str, ...]
 
 
-def solver_cell_details(recognition, selected, solver_result, *, carried_geometry=False):
+def solver_cell_details(recognition, selected, solver_result):
     """Resolve cell details from a current result; never start solver work."""
     unavailable = SolverCellDetails('unavailable', None, None, None, None, ())
     if recognition is None or selected is None:
@@ -34,8 +33,6 @@ def solver_cell_details(recognition, selected, solver_result, *, carried_geometr
     revealed = name in ('revealed_empty', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight')
     state = 'revealed' if revealed else 'unavailable'
     warnings = []
-    if recognition_is_carried(recognition, carried_geometry=carried_geometry):
-        warnings.append('Recognition data carried forward from a previous frame.')
     if solver_result is None or solver_result.request.recognition is not recognition:
         return SolverCellDetails(state, None, None, None, None, tuple(warnings))
     analysis = solver_result.analysis

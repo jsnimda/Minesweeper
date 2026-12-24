@@ -211,7 +211,7 @@ def reused_grid(repo, cell, image, *, seen=frozenset()):
         return None
     metadata = payload(repo, only(store.output_artifacts(capture.id), ('gameplay_capture_metadata',)))
     dimensions = repo.image_dimensions(image.id)
-    if (not isinstance(snapshot, CellResultSnapshot) or snapshot.scope != 'full' or snapshot.carried_forward
+    if (not isinstance(snapshot, CellResultSnapshot)
             or snapshot.detection_index != binding['grid'].get('detection_index')
             or not isinstance(fitted, GeometryEvidence) or not isinstance(detected, DetectionResult)
             or dimensions is None or dimensions != repo.image_dimensions(base.id)

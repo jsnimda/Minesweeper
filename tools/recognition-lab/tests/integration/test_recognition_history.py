@@ -92,29 +92,6 @@ def test_missing_context_rejected_request_and_recording_failure(app, window, tmp
     assert store.children(recorder.repository.session.id) == ()
 
 
-def test_continued_frame_becomes_execution_input(app, window, tmp_path, monkeypatch):
-    from tests.integration.test_capture_continuation import initialized
-
-    recorder, context = prepare(window, tmp_path)
-    window.pipeline.phase, window.pipeline.phase_id = object(), 2
-    window.pipeline.cell, window.pipeline.cell_id = object(), 3
-    initialized(window)
-    frame = Frame(np.full((20, 32, 3), 42, dtype=np.uint8), None, 'continued')
-    monkeypatch.setattr(ui, 'capture_frame', lambda *args: frame)
-    window.capture(False, continuation=True)
-    assert window.session.frame.image is frame.image
-    window.pipeline.detect = lambda *args: RecognitionResult()
-    window.recognition_controller.run('yolo')
-    deliver(app, window.operations)
-    store = recorder.repository.store
-    execution, = recognition_executions(store, context)
-    image, = store.input_artifacts(execution.id)
-    assert image.id != store.initial_artifacts(context.id)[0].id
-    assert image.producer_id is None
-    assert recorder.repository.source(image.id) is window.session.frame
-    assert recorder.repository.payload(image.id) is frame.image
-
-
 def test_failed_association_cancels_pending_record_without_affecting_live_result(app, window, tmp_path, monkeypatch):
     recorder, context = prepare(window, tmp_path)
     store = recorder.repository.store
@@ -267,11 +244,8 @@ def test_stage_specific_configuration_values():
     geometry = controller._history_configuration('geometry', settings=settings)
     assert geometry['geometry']['padding'] == 5 and geometry['geometry']['batch_size'] == 3
     assert 'detection' not in geometry
-    policy = SimpleNamespace(mode='bucketed', buckets=(16, 32))
-    request = SimpleNamespace(cells=((1, 2),))
-    cell = ConfigurationSnapshot(controller._history_configuration('cell', request=request, incremental=True, batch_policy=policy))
-    assert cell.values['cell']['cells'] == ((1, 2),)
-    assert cell.values['cell']['batch_policy']['buckets'] == (16, 32)
+    cell = ConfigurationSnapshot(controller._history_configuration('cell'))
+    assert set(cell.values['cell']) == {'requested_device', 'film_surface_context_enabled'}
     numeric = controller._history_configuration('numeric', index=2)
     assert numeric['numeric']['detection_index'] == 2
 
@@ -671,10 +645,9 @@ def setup_dense(window, tmp_path):
     return recorder, context
 
 
-def test_independent_and_incremental_cell_delivery(app, window, tmp_path):
+def test_independent_full_board_cell_delivery(app, window, tmp_path):
     from dataclasses import replace
     from types import SimpleNamespace
-    from cell_recognition.incremental import IncrementalWorkload
     from tests.support.cells import board, grids_result, recognition
 
     recorder, context = prepare(window, tmp_path)
@@ -686,31 +659,17 @@ def test_independent_and_incremental_cell_delivery(app, window, tmp_path):
     selection = window.session.selection
     selection.replace(result)
     selection.select(selection.snapshot.geometry_id(0))
-    live_session = SimpleNamespace(loaded_model=window.pipeline.cell)
-    def recognize(image, source, grid, **options):
-        if options.get('cells') is not None:
-            prediction.incremental_workload = IncrementalWorkload(6, (0, 1), (1,))
-        return replace(recognition(image, source, grid, prediction), incremental_session=live_session)
-    window.pipeline.recognize_cells = recognize
+    window.pipeline.recognize_cells = lambda image, source, grid: recognition(image, source, grid, prediction)
     window.recognition_controller.run_cells()
     deliver(app, window.operations)
     first, = recognition_executions(store, context)
     first_ref, = store.output_artifacts(first.id)
     assert first.status == Lifecycle.COMPLETED and first_ref.artifact_type == 'recognition_cells'
-    assert not first.configuration.values['cell']['incremental']
     assert store.artifact_producer(first_ref.id) == first
     assert store.input_artifacts(first.id) == (store.initial_artifacts(context.id)[0],)
     original = recorder.repository.payload(first_ref.id).predictions
     prediction.visible_predictions[:] = 5
     assert recorder.repository.payload(first_ref.id).predictions == original
-    selection.select_refresh_cell(0, 0)
-    window.recognition_controller.run_incremental_cells()
-    deliver(app, window.operations)
-    second = recognition_executions(store, context)[1]
-    second_ref, = store.output_artifacts(second.id)
-    payload = recorder.repository.payload(second_ref.id)
-    assert second.status == Lifecycle.COMPLETED and second.configuration.values['cell']['incremental']
-    assert payload.scope == 'incremental' and payload.requested_indices == (0, 1) and payload.encoded_indices == (1,)
 
 
 def test_independent_numeric_delivery(app, window, tmp_path):

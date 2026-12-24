@@ -94,9 +94,8 @@ class InspectorController:
         selection = self.session.selection
         self.cell_inspector.set_selection(selection.cell_result, selection.selected_cell)
         solver = self.solver_controller.current_result if self.solver_controller is not None else None
-        carried = bool(selection.snapshot and selection.snapshot.result.carried_geometry)
         self.cell_inspector.set_solver_details(solver_cell_details(
-            selection.cell_result, selection.selected_cell, solver, carried_geometry=carried))
+            selection.cell_result, selection.selected_cell, solver))
 
     def refresh_properties(self):
         sections, numeric = inspection_content(self.session, self.pipeline, self.current_group())

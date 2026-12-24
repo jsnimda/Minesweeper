@@ -134,7 +134,6 @@ class RecognitionController:
             'geometry': common + grids + phase + self._settings_errors('geometry', settings) + device,
             'all': common + detector + self._settings_errors('all', settings) + device,
             'cells': busy + self.cell_prerequisites(),
-            'incremental_cells': busy + self.cell_prerequisites(incremental=True),
             'numeric': busy + self.numeric_prerequisites(),
         }
 
@@ -154,24 +153,11 @@ class RecognitionController:
             errors.append('a selected numeric detection')
         return errors
 
-    def cell_prerequisites(self, *, incremental=False):
+    def cell_prerequisites(self):
         selection = self.session.selection
         grid = selection.snapshot.cell_grid(selection.geometry_id()) if selection.snapshot is not None else None
         image = self.session.frame.image if self.session.frame is not None else None
         errors = cell_requirements(image, self.session.result, grid, self.pipeline)
-        if incremental:
-            from cell_recognition.models.architecture import ADAPTIVE_SURFACE_FILM_ARCHITECTURE, ADAPTIVE_SURFACE_PROTO_ARCHITECTURE
-            if getattr(getattr(self.pipeline.cell, 'spec', None), 'architecture', None) == ADAPTIVE_SURFACE_PROTO_ARCHITECTURE:
-                return errors + ['incremental recognition is unsupported for ProtoNet']
-            if (getattr(getattr(self.pipeline.cell, 'spec', None), 'architecture', None) == ADAPTIVE_SURFACE_FILM_ARCHITECTURE
-                    and not self.pipeline.film_surface_context_enabled):
-                return errors + ['incremental recognition is unavailable when FiLM surface board context is bypassed']
-            result = selection.cell_result
-            session = result.incremental_session if result is not None else None
-            if session is None or session.loaded_model is not self.pipeline.cell:
-                errors.append('full recognition first (Recognize cells)')
-            if not selection.refresh_cells:
-                errors.append('at least one selected cell')
         return errors
 
     def _start_recognition(self, fn, done, *, operation, configuration, reused_inputs=None, with_progress=False):
@@ -188,7 +174,7 @@ class RecognitionController:
             else:
                 start(fn, done, operation=operation, configuration=configuration, reused_inputs=reused_inputs)
 
-    def _history_configuration(self, mode, *, settings=None, request=None, index=None, incremental=False, batch_policy=None):
+    def _history_configuration(self, mode, *, settings=None, index=None):
         """Describe request values synchronously before the worker starts."""
         pipeline = self.pipeline
         models = {'all': ('yolo', 'phase', 'cell', 'numeric'), 'yolo': ('yolo',),
@@ -213,12 +199,6 @@ class RecognitionController:
         if mode in ('all', 'cell'):
             values['cell'] = {'requested_device': pipeline.cell_requested_device,
                               'film_surface_context_enabled': pipeline.film_surface_context_enabled}
-            if mode == 'cell':
-                values['cell']['incremental'] = incremental
-                if incremental:
-                    values['cell']['cells'] = request.cells
-                    values['cell']['batch_policy'] = None if batch_policy is None else {
-                        'mode': batch_policy.mode, 'buckets': batch_policy.buckets}
         if mode in ('all', 'numeric'):
             values['numeric'] = {'requested_device': pipeline.numeric_requested_device}
             if index is not None:
@@ -337,19 +317,11 @@ class RecognitionController:
         self.operations.start_worker(lambda: predict_dense(pipeline, request), completed, operation=operation)
         self.derived_changed()
 
-    def run_incremental_cells(self):
-        if self.capture_in_progress():
-            return
-        self._run_cells(incremental=True)
-
     def run_cells(self):
-        self._run_cells(incremental=False)
-
-    def _run_cells(self, *, incremental):
         if self.operations.active:
             return
         selection = self.session.selection
-        errors = self.cell_prerequisites(incremental=incremental)
+        errors = self.cell_prerequisites()
         if errors:
             if not selection.cell_results():
                 selection.cell_notice = 'Cell recognition unavailable: ' + ', '.join(errors)
@@ -357,8 +329,7 @@ class RecognitionController:
             self.warn('Cell recognition', 'Requires: ' + ', '.join(errors))
             return
         pipeline = self.pipeline
-        batch_policy = pipeline.cell_batch_policy if incremental else None
-        request = selection.begin_cells(incremental=incremental)
+        request = selection.begin_cells()
         reused = self.capture_reused('detection', 'geometry')
         self._cell_request = request
         self.derived_changed()
@@ -374,21 +345,15 @@ class RecognitionController:
                 self.log_event('error', 'cell recognition', 'Cell result identity mismatch; completion ignored',
                                self.operations.current_job)
             else:
-                if incremental and selection.geometry_id() == request.identity:
-                    selection.restore_refresh_cells(request.cells)
                 self.record_result(getattr(self.operations, 'current_job', None), 'cell', value)
             self.derived_changed()
 
         def action():
-            if incremental:
-                return pipeline.recognize_cells(request.image, request.result, request.grid,
-                                                session=request.incremental_session, cells=request.cells,
-                                                batch_policy=batch_policy)
             return pipeline.recognize_cells(request.image, request.result, request.grid)
 
         self._start_recognition(action, completed, operation='cell recognition',
-                                configuration=lambda: self._history_configuration('cell', request=request,
-                                    incremental=incremental, batch_policy=batch_policy), reused_inputs=reused)
+                                configuration=lambda: self._history_configuration('cell'),
+                                reused_inputs=reused)
 
     def run_numeric(self):
         if self.operations.active or self.capture_in_progress():

@@ -5,9 +5,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDockWidget, QTabWidget, QToolButton
 
 from recognition_lab.app.main_window import MainWindow
-from recognition_lab.viewer.viewport import ViewportTransform
 from tests.integration.test_capture_continuation import initialized, window
-from tests.integration.test_recognition_history import prepare
 
 
 pytestmark = pytest.mark.usefixtures('isolate_window_project_root')
@@ -81,7 +79,7 @@ def test_viewer_toolbar_order_presentation_and_shared_actions(window):
     focus = actions['focus']
     assert entries[2:] == [
         window.zoom_in, actions['fit'], actions['actual'], grid, minimap, focus,
-        actions['geometry_viewer'], actions['select_cells'],
+        actions['geometry_viewer'],
     ]
 
     assert overlays not in toolbar.actions()
@@ -114,62 +112,18 @@ def test_viewer_toolbar_order_presentation_and_shared_actions(window):
     assert not focus.isChecked() and not window.workspace_controller.focus_active
 
 
-def test_cell_selection_toolbar_tracks_mode_count_and_availability(window):
-    bar = window.secondary_viewer_toolbar
-    select = window.actions['select_cells']
-    update = window.actions['incremental_cells']
-    clear = window.actions['clear_refresh_cells']
-    assert select in window.viewer_toolbar.actions()
-    assert [bar.widgetForAction(control).defaultAction() for control in bar.actions()[:2]] == [update, clear]
-    assert update not in window.viewer_toolbar.actions() and clear not in window.viewer_toolbar.actions()
-    assert bar.widgetForAction(bar.actions()[2]) is window.refresh_selection_label
-    assert window.viewer_layout.indexOf(bar) == window.viewer_layout.indexOf(window.viewer_toolbar) + 1
-    assert window.viewer_layout.itemAt(window.viewer_layout.indexOf(bar)).isEmpty()
-    assert bar.isHidden() and not select.isEnabled()
-
-    initialized(window)
-    state = window.session.selection
-    assert select.isEnabled() and window.geometry_viewer_active() and not bar.isHidden()
-    select.trigger()
-    assert select.isChecked() and not bar.isHidden()
-    assert window.refresh_selection_label.text() == '1 selected'
-
-    state.select_refresh_cell(1, 1)
-    window.refresh_selection()
-    assert window.refresh_selection_label.text() == '2 selected'
-    retained = state.refresh_cells
-    select.trigger()
-    assert bar.isHidden() and state.refresh_cells == retained
-    select.trigger()
-    assert not bar.isHidden() and window.refresh_selection_label.text() == '2 selected'
-
-    window.capture_in_progress = True
-    window.update_action_states()
-    assert select.isChecked() and not select.isEnabled() and bar.isHidden()
-    assert not update.isEnabled() and not clear.isEnabled()
-    window.capture_in_progress = False
-    window.update_action_states()
-    assert select.isEnabled() and not bar.isHidden()
-    assert update.isEnabled() and clear.isEnabled()
-    clear.trigger()
-    assert window.refresh_selection_label.text() == '0 selected'
-    assert not state.refresh_cells and not bar.isHidden()
-    assert not update.isEnabled() and not clear.isEnabled()
-
-
 def test_viewer_controls_share_descriptions_with_the_status_bar(window):
     actions = window.actions
     primary = window.viewer_toolbar
     secondary = window.secondary_viewer_toolbar
     primary_actions = [window.zoom_out, window.zoom_in, window.toolbar_pixel_grid, window.minimap_toggle]
-    primary_actions.extend(actions[key] for key in ('fit', 'actual', 'focus', 'geometry_viewer', 'select_cells'))
+    primary_actions.extend(actions[key] for key in ('fit', 'actual', 'focus', 'geometry_viewer'))
     secondary_actions = [*window.geometry_evidence_actions.values(),
                          *window.geometry_presentation_actions.values(), window.dim_background]
     prediction_actions = list(window.prediction_view_actions.values())
     buttons = [primary.widgetForAction(action) for action in primary_actions]
     buttons.extend(secondary.widgetForAction(action) for action in secondary_actions)
     buttons.extend(window.prediction_viewer_toolbar.widgetForAction(action) for action in prediction_actions)
-    buttons.extend(secondary.widgetForAction(control) for control in window.cell_tool_controls[:2])
     for button in buttons:
         action = button.defaultAction()
         tip = action.statusTip()
@@ -194,7 +148,7 @@ def test_viewer_toolbar_styles_only_text_buttons_and_preserves_evidence_checks(w
     evidence = window.geometry_evidence_actions
     presentation = window.geometry_presentation_actions
     text_actions = {
-        primary: [window.actions[key] for key in ('fit', 'actual', 'geometry_viewer', 'select_cells')],
+        primary: [window.actions[key] for key in ('fit', 'actual', 'geometry_viewer')],
         secondary: [*evidence.values(), *presentation.values(), window.dim_background],
         window.prediction_viewer_toolbar: list(window.prediction_view_actions.values()),
     }
@@ -223,42 +177,6 @@ def test_viewer_toolbar_styles_only_text_buttons_and_preserves_evidence_checks(w
         first.setChecked(True)
         assert first.isChecked() and first_button.isChecked()
         assert not second.isChecked() and not second_button.isChecked()
-
-
-def test_cell_selection_toolbar_restores_live_mode_after_history(app, window, tmp_path):
-    cell_model = window.pipeline.cell
-    window.pipeline.cell = None
-    _, context = prepare(window, tmp_path)
-    window.pipeline.cell = cell_model
-    initialized(window)
-    select = window.actions['select_cells']
-    select.trigger()
-    state = window.session.selection
-    retained = state.refresh_cells
-    assert not window.secondary_viewer_toolbar.isHidden()
-    window.show()
-    app.processEvents()
-    transform = ViewportTransform(2, 17, 23)
-    window.canvas.set_transform(transform)
-
-    assert window.history_panel.select_record(context.id)
-    assert window.history_viewer.active
-    assert select.isChecked() and not select.isEnabled()
-    assert window.secondary_viewer_toolbar.isHidden()
-    assert not window.actions['incremental_cells'].isEnabled()
-    assert not window.actions['clear_refresh_cells'].isEnabled()
-
-    app.processEvents()
-    window.history_panel.return_to_live()
-    app.processEvents()
-    assert window.canvas.transform == transform
-    assert not window.history_viewer.active
-    assert select.isChecked() and select.isEnabled()
-    assert not window.secondary_viewer_toolbar.isHidden()
-    assert state.refresh_cells == retained
-    assert window.refresh_selection_label.text() == '1 selected'
-    assert window.actions['incremental_cells'].isEnabled()
-    assert window.actions['clear_refresh_cells'].isEnabled()
 
 
 def test_actual_size_button_reuses_action_and_refreshes_percentage(window):
@@ -313,7 +231,7 @@ def test_monitor_selection_and_offscreen_capture(app, widget_parent):
 def test_inspector_tabs_reuse_pages_and_support_manual_and_programmatic_navigation(app, window):
     initialized(window)
     state = window.session.selection
-    selected = state.selected, state.selected_cell, state.refresh_cells
+    selected = state.selected, state.selected_cell
     window.show()
     window.resizeDocks([window.inspection_dock], [650], Qt.Orientation.Horizontal)
     app.processEvents()
@@ -336,7 +254,7 @@ def test_inspector_tabs_reuse_pages_and_support_manual_and_programmatic_navigati
         QTest.mouseClick(bar, Qt.MouseButton.LeftButton, pos=bar.tabRect(index).center())
         window.refresh_selection()
         assert tabs.currentWidget() is page and page.isVisible()
-        assert (state.selected, state.selected_cell, state.refresh_cells) == selected
+        assert (state.selected, state.selected_cell) == selected
         assert (window.canvas.transform, window.layers(), window.visualization_state.scope) == (
             transform, layers, scope)
 
@@ -352,7 +270,7 @@ def test_inspector_tabs_reuse_pages_and_support_manual_and_programmatic_navigati
         assert window.inspection_tabs.currentWidget() is window.solver_panel
         window.actions['show_inspector'].trigger()
         assert tabs.currentWidget() is page
-        assert (state.selected, state.selected_cell, state.refresh_cells) == selected
+        assert (state.selected, state.selected_cell) == selected
 
     window.actions['show_solver'].trigger()
     state.select_cell(0, 0)

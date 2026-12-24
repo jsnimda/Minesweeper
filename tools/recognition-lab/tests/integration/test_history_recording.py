@@ -70,30 +70,7 @@ def test_independent_capture_and_cancel(window, monkeypatch, region):
     assert recorder.current_context == context
 
 
-@pytest.mark.parametrize('region', [False, True])
-def test_continuation_capture_keeps_context_and_initial_artifacts(window, tmp_path, monkeypatch, region):
-    path = tmp_path / 'board.png'
-    Image.new('RGB', (32, 20)).save(path)
-    window.load_image(path)
-    initialized(window)
-    recorder = window.history_recorder
-    store = recorder.repository.store
-    context = recorder.current_context
-    contexts = store.children(recorder.repository.session.id)
-    artifacts = store.initial_artifacts(context.id)
-    executions = store.children(context.id)
-    frame = Frame(np.ones((20, 32, 3), dtype=np.uint8), None, 'continued')
-    monkeypatch.setattr(ui, 'capture_frame', lambda *args: frame)
-    monkeypatch.setattr(ui, 'select_region', lambda *args: (0, 0, 32, 20))
-    window.capture(region, continuation=True)
-    assert window.session.frame.image is frame.image
-    assert recorder.current_context == context
-    assert store.children(recorder.repository.session.id) == contexts
-    assert store.initial_artifacts(context.id) == artifacts
-    assert store.children(context.id) == executions
-
-
-def test_continuation_cancellation_failure_and_deleted_context(window, tmp_path, monkeypatch):
+def test_capture_cancellation_and_failure_keep_context(window, tmp_path, monkeypatch):
     path = tmp_path / 'board.png'
     Image.new('RGB', (32, 20)).save(path)
     window.load_image(path)
@@ -104,21 +81,14 @@ def test_continuation_cancellation_failure_and_deleted_context(window, tmp_path,
     original = store.children(recorder.repository.session.id)
     monkeypatch.setattr(ui.QMessageBox, 'warning', lambda *args: None)
     monkeypatch.setattr(ui, 'select_region', lambda *args: None)
-    window.capture(True, continuation=True)
+    window.capture(True)
     assert recorder.current_context == context
     def fail(*args):
         raise ValueError('capture failed')
     monkeypatch.setattr(ui, 'capture_frame', fail)
-    window.capture(False, continuation=True)
+    window.capture(False)
     assert recorder.current_context == context
     assert store.children(recorder.repository.session.id) == original
-    recorder.repository.clear()
-    monkeypatch.setattr(ui, 'capture_frame', lambda *args: Frame(np.ones((20, 32, 3), dtype=np.uint8), None, 'continued'))
-    window.capture(False, continuation=True)
-    assert recorder.current_context is None
-    assert store.children(recorder.repository.session.id) == ()
-
-
 @pytest.mark.parametrize('source', ['file', 'folder'])
 def test_open_image_execution(window, tmp_path, monkeypatch, source):
     from recognition_lab.execution import Lifecycle

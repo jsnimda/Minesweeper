@@ -88,12 +88,10 @@ def test_geometry_and_cell_sections_use_recorded_grid_values():
                      for grid, prediction in zip(source.grids, (first, second), strict=True))
     second.board.visible_probabilities[0, 0, 0] = .75
     second.board.visible_probabilities[0, 1, 0] = .99  # Invalid extraction.
-    second.board.incremental_workload = SimpleNamespace(
-        targeted=True, requested_indices=(0, 1, 2), encoded_indices=(0,))
     result = HistoricalVisualization(
         detections=tuple(source.detections), detection_artifact='detections', geometry_artifact='geometry',
         grids=tuple(RecordedGeometry(grid, grid.detection_index) for grid in source.grids),
-        cell_results=(('cells-2', cell_result_snapshot(second, incremental=True)),),
+        cell_results=(('cells-2', cell_result_snapshot(second)),),
     )
     historical = HistoricalRecognition(result, 'image', None, lambda: None)
     live = RecognitionSelection()
@@ -132,20 +130,20 @@ def test_geometry_and_cell_sections_use_recorded_grid_values():
     assert properties(provenance)['Model load ID'] == '3'
     assert properties(summary) == {
         'Rows': '2', 'Columns': '3', 'Valid extractions': '5',
-        'Result': 'Recognized 2 × 3: 5 valid, 1 invalid; checked 3, encoded 1/6, reused 5',
+        'Result': 'Recognized 2 × 3: 5 valid, 1 invalid',
     }
     assert properties(compact)['Origin X (px)'] == '12.0'
     assert properties(historical.sections('record')[-1]) == {
-        'Scope': 'incremental', 'Detection index (zero-based)': '1',
+        'Detection index (zero-based)': '1',
         'Minimum confidence': '0.5', 'Maximum confidence': '0.75',
     }
 
     second.board.extraction_valid[:] = False
-    carried = cell_result_snapshot(replace(second, carried_forward=True), incremental=True)
-    historical = HistoricalRecognition(replace(result, cell_results=(('cells-2', carried),)),
+    invalid = cell_result_snapshot(second)
+    historical = HistoricalRecognition(replace(result, cell_results=(('cells-2', invalid),)),
                                        'image', cell, lambda: None)
     _, summary, *_, supplemental = historical.sections('record')
-    assert properties(summary)['Result'] == 'Carried forward 2 × 3 cell predictions from the previous frame'
+    assert properties(summary)['Result'] == 'Recognized 2 × 3: 0 valid, 6 invalid'
     assert properties(supplemental)['Minimum confidence'] == 'Unavailable'
     assert properties(supplemental)['Maximum confidence'] == 'Unavailable'
 

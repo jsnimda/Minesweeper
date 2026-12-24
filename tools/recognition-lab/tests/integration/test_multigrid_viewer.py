@@ -494,67 +494,20 @@ def test_release_resolves_current_cells_after_replacement(window):
     assert state.selected == state.snapshot.detection_id(0) and state.selected_cell is None
 
 
-def test_refresh_selection_gestures_and_independent_inspection(window):
-    prediction = board()
-    result = grids_result(prediction)
-    window.recognition_controller.accept_result(result)
+def test_targeted_actions_are_absent_and_shift_click_inspects_a_cell(window):
+    assert not {'select_cells', 'clear_refresh_cells', 'incremental_cells',
+                'capture_continue', 'capture_region_continue'}.intersection(window.actions)
     state = window.session.selection
-    value = publish(state, recognition(window.session.frame.image, result, result.grids[0], prediction))
+    result = grids_result(board())
+    window.pipeline.cell, window.pipeline.cell_id = object(), 3
+    window.recognition_controller.accept_result(result)
+    state.select(state.snapshot.geometry_id(0))
+    publish(state, recognition(window.session.frame.image, result, result.grids[0], board()))
     window.refresh_selection()
     window.canvas.set_transform(ViewportTransform())
-    action = window.actions['select_cells']
-    assert action.isEnabled() and not action.isChecked()
-    action.trigger()
-    assert action.isChecked()
-    QTest.mouseClick(window.canvas, Qt.MouseButton.LeftButton, pos=QPoint(3, 2))
-    QTest.mouseClick(window.canvas, Qt.MouseButton.LeftButton,
-                     Qt.KeyboardModifier.ShiftModifier, QPoint(6, 5))
-    cell_identity = ResultId(state.snapshot.detection_id(0).snapshot, 'cell', 0)
-    assert state.selected == cell_identity and state.grid() is result.grids[0]
-    assert state.refresh_cells == ((0, 0), (0, 1), (1, 0), (1, 1))
-    assert state.selected_cell == (1, 1) and state.cell_result is value
-    assert window.refresh_selection_label.text() == '4 selected'
-    QTest.mouseClick(window.canvas, Qt.MouseButton.LeftButton, pos=QPoint(3, 2))
-    assert state.selected == cell_identity and state.grid() is result.grids[0]
-    assert state.refresh_cells == ((0, 1), (1, 0), (1, 1))
-    action.trigger()
-    QTest.mouseClick(window.canvas, Qt.MouseButton.LeftButton, pos=QPoint(9, 5))
-    assert state.selected_cell == (1, 2) and len(state.refresh_cells) == 3
-    window.actions['clear_refresh_cells'].trigger()
-    assert state.refresh_cells == () and state.selected_cell == (1, 2)
-    assert window.refresh_selection_label.text() == '0 selected'
-    action.trigger()
-    click(window, 3, 2)
-    window.set_frame(Frame(np.array(Image.new('RGB', (32, 20))), None, 'next'))
-    assert not action.isChecked() and not action.isEnabled() and state.refresh_cells == ()
-
-
-def test_update_selected_action_requires_full_result_and_selection(window, app):
-    from cell_recognition.checkpoints import LoadedModel, TORCH_EXTRACTOR
-    from cell_recognition.models import ModelSpec, create_model
-
-    spec = ModelSpec()
-    window.pipeline.cell = LoadedModel(create_model(spec), spec, {'extraction_implementation': TORCH_EXTRACTOR})
-    window.recognition_controller.accept_result(grids_result(board()))
-    action = window.actions['incremental_cells']
-    assert action.text() == 'Update selected cells'
-    assert not action.isEnabled() and 'Recognize cells' in action.toolTip()
-    window.actions['cells'].trigger()
-    deliver(app, window.operations)
-    state = window.session.selection
-    session = state.cell_result.incremental_session
-    assert session is not None and not action.isEnabled()
-    state.select_refresh_cell(0, 1)
-    window.refresh_selection()
-    assert action.isEnabled()
-    action.trigger()
-    deliver(app, window.operations)
-    assert state.cell_result.incremental_session is session
-    work = state.cell_result.board.incremental_workload
-    assert work.extracted_slots == work.compared_slots == 1 and work.encoded_slots == 0
-    assert state.refresh_cells == ((0, 1),)
-    window.actions['clear_refresh_cells'].trigger()
-    assert not action.isEnabled()
+    QTest.mouseClick(window.canvas, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, QPoint(3, 2))
+    assert state.selected_cell == (0, 0)
+    assert state.selected.kind == 'cell'
 
 
 def test_cell_inspection_paints_fills_outlines_geometry_and_selection_in_order(window, monkeypatch):
@@ -583,7 +536,6 @@ def test_cell_inspection_paints_fills_outlines_geometry_and_selection_in_order(w
     monkeypatch.setattr(window.diagnostics_panel, 'boundary_overlay', lambda *_: overlay)
     window.canvas.set_transform(ViewportTransform())
     click(window, 3, 2)
-    state.select_refresh_cell(0, 0)
     solver_result = SimpleNamespace(request=SimpleNamespace(recognition=value, identity=state.geometry_id()), analysis=analysis)
     monkeypatch.setattr(window.solver_controller, 'results', lambda: ((solver_result.request.identity, solver_result),))
     for key in ('cell', 'solver', 'detections', 'detection_labels', 'numeric',

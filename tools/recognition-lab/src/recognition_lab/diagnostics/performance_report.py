@@ -201,50 +201,23 @@ def performance_report(result, grid=None, cell=None, dense=None, current_model_i
                 value('Geometry inference method', INFERENCE_POLICIES[compact.inference_policy])
             lines.extend(_workload_lines(work))
 
-    if cell is not None and cell.source_result is result and not cell.carried_forward:
+    if cell is not None and cell.source_result is result:
         heading('CURRENT CELL RESULT (may be a separate job)')
         value('Grid', cell.grid.detection_index + 1)
         if cell.film_surface_context_enabled is not None:
             value('FiLM surface board context', 'Enabled' if cell.film_surface_context_enabled else 'Bypassed')
         total = timing('Cell wall (inclusive)', cell.duration_ms)
-        work = getattr(cell.board, 'incremental_workload', None)
-        if work is not None:
-            value('Inference mode', 'Targeted' if work.targeted else 'Full session initialization')
-            value('Total slots', work.total_slots)
-            value('Requested slots', work.requested_slots)
-            value('Extracted slots', work.extracted_slots)
-            value('Compared slots', work.compared_slots)
-            value('Changed requested slots', work.changed_slots if work.targeted else 'N/A')
-            value('Verified unchanged slots', work.verified_unchanged_slots)
-            value('Unrequested slots', work.unrequested_slots)
-            value('Normalized inputs', work.normalized_slots)
-            value('Batch policy', work.batch_policy)
-            value('Selected bucket', work.bucket_size or 'None')
-            value('Logical encoder inputs', work.encoded_slots)
-            value('Physical encoder inputs', work.physical_encoder_inputs)
-            value('Padded encoder inputs', work.padded_encoder_inputs)
-            value('Batch utilization', f'{work.batch_utilization:.2%}' if work.encoder_calls else 'N/A')
-            value('Encoder calls', work.encoder_calls)
-            value('Reused embeddings', work.reused_slots)
-            value('Context slots', work.context_slots)
-            value('Surface classified slots', work.surface_classified_slots)
-            value('Content classified slots', work.content_classified_slots)
-            value('Visible classified slots', work.visible_classified_slots)
-            value('Prediction materialization', 'Cached CPU copies' if work.reused_cpu_predictions else 'Fresh model outputs')
+        slots = getattr(getattr(cell.board, 'extraction_valid', None), 'size', None)
+        if slots is not None:
+            value('Extracted slots', slots)
+            value('Cell model inputs', slots)
         board_timing = getattr(cell.board, 'timing', None)
         if board_timing is not None:
             stages = []
             keys = ['extraction', 'input_preparation', 'forward', 'decoding', 'output_materialization']
-            if work is not None:
-                keys.insert(1, 'change_detection')
             for key in keys:
                 seconds = _ms(getattr(board_timing, key, None))
-                label = 'Selected input comparison' if key == 'change_detection' else key.replace('_', ' ').capitalize()
-                if work is not None and ((key == 'change_detection' and not work.compared_slots)
-                                         or (key == 'extraction' and not work.extracted_slots)
-                                         or (key in ('input_preparation', 'forward', 'decoding') and not work.encoded_slots)):
-                    label += ' (skipped)'
-                stages.append(timing(label, None if seconds is None else seconds * 1000, 2))
+                stages.append(timing(key.replace('_', ' ').capitalize(), None if seconds is None else seconds * 1000, 2))
             timing('Other cell work (derived remainder)', _difference(total, stages), 2)
     if dense is not None:
         heading('DENSE DIAGNOSTIC RE-INFERENCE (separate)')

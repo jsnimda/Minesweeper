@@ -28,7 +28,7 @@ def test_geometry_refresh_invalidates_old_cell_result_and_restores_inspected_cel
     assert window.session.result.carried_geometry
     assert len(window.session.result.grids) == len(window.session.result.detections) == 1
     assert window.session.result.grids[0].accepted_geometry is not None
-    assert selection.cell_result is None and not selection.refresh_cells
+    assert selection.cell_result is None
     assert not selection.publish_cell_result(selection.geometry_id(), original)
     fresh = recognition(window.session.frame.image, window.session.result,
                         window.session.result.grids[0], board())

@@ -160,7 +160,7 @@ def prepare_visualization(repository, key, *, reuse=None):
         for artifact, value in values:
             if value is not None:
                 cells.append((artifact, value))
-            if (value is not None and value.scope == 'full' and not value.carried_forward
+            if (value is not None
                     and counts[value.detection_index] == 1
                     and accepted.get(value.detection_index) == (value.x_edges, value.y_edges)):
                 board_indices.append(value.detection_index)

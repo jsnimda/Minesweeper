@@ -455,13 +455,11 @@ def test_viewer_targets_keep_their_inspector_context_across_outer_tabs(app, wind
     window.explorer_tabs.setCurrentWidget(window.recognition_explorer)
     assert visible_pages() == ['Performance', 'Image']
     window.explorer_tabs.setCurrentWidget(panel.explorer)
-    window.actions['select_cells'].setChecked(True)
     click_viewer(window, 3, 2, modifiers=Qt.KeyboardModifier.ShiftModifier)
-    assert state.selected_cell == (0, 0) and state.refresh_cells == ((0, 0),)
+    assert state.selected_cell == (0, 0)
     assert visible_pages() == cell_pages
     assert tabs.currentWidget() is window.inspector_controller.cell_inspector
     assert_producer(state.cell_result)
-    window.actions['select_cells'].setChecked(False)
 
     transform = ViewportTransform(12, 20, 25)
     window.canvas.set_transform(transform)

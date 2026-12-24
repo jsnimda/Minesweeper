@@ -9,13 +9,12 @@ from minesweeper.solver.analysis import AnalysisMethod, AnalysisStatus, Consiste
 from recognition_lab.inspection.solver_inspection import format_solver_cell_details, solver_cell_details
 
 
-def fixture_result(*, status=AnalysisStatus.COMPLETE, consistency=Consistency.CONSISTENT,
-                   carried=False, workload=None):
+def fixture_result(*, status=AnalysisStatus.COMPLETE, consistency=Consistency.CONSISTENT):
     board = SimpleNamespace(rows=1, columns=5,
         visible_predictions=np.array([[VISIBLE_CLASSES.index(x) for x in
                                        ('one', 'hidden', 'flag', 'question_mark', 'hidden')]]),
-        extraction_valid=np.ones((1, 5), dtype=bool), incremental_workload=workload)
-    recognition = SimpleNamespace(board=board, carried_forward=carried)
+        extraction_valid=np.ones((1, 5), dtype=bool))
+    recognition = SimpleNamespace(board=board)
     analysis = SimpleNamespace(method=AnalysisMethod.LOCAL_PROBABILITY, status=status,
         consistency=consistency, safe=((0, 1),), mines=((0, 2),),
         unresolved=((0, 3), (0, 4)),
@@ -62,15 +61,10 @@ def test_unavailable_selection_missing_analysis_and_contradiction():
     assert solver_cell_details(recognition, (0, 1), result).state == 'unavailable'
 
 
-def test_budget_carried_and_unknown_consistency_warnings():
+def test_budget_and_unknown_consistency_warnings():
     recognition, result = fixture_result(status=AnalysisStatus.BUDGET_EXHAUSTED,
-                                         consistency=Consistency.UNKNOWN, carried=True)
+                                         consistency=Consistency.UNKNOWN)
     details = solver_cell_details(recognition, (0, 1), result)
     text = format_solver_cell_details(details)
     assert details.state == 'proven safe' and details.probability == 0
     assert 'budget exhausted' in text and 'consistency is unknown' in text
-    assert 'carried forward' in text
-    recognition.carried_forward = False
-    recognition.board.incremental_workload = SimpleNamespace(targeted=True, unrequested_slots=2)
-    assert 'carried forward' in format_solver_cell_details(
-        solver_cell_details(recognition, (0, 1), result, carried_geometry=True))
