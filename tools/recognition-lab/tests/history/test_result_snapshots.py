@@ -6,7 +6,6 @@ import pytest
 from recognition_lab.capture.frame import Frame
 from recognition_lab.history.repository import GeometryBinding, HistoryRepository
 
-from recognition_lab.history.result_snapshots import numeric_result_snapshot
 from recognition_lab.recognition.results import Crop, Detection, GeometryResult, RecognitionResult
 
 
@@ -37,12 +36,6 @@ def test_shared_geometry_retains_fractional_edges_and_rejected_evidence():
         grid.diagnostics['status'] = 'accepted'
     repo.clear()
     assert result.publish_geometry(frame) is evidence
-
-
-def test_numeric_snapshot_copies_value_evidence():
-    inference = SimpleNamespace(text='123', original_size=(10, 8), input_size=(20, 16), frame_path=(1, 2, 3))
-    numeric = SimpleNamespace(inference=inference, detection_index=1, crop=Crop((1, 2, 3, 4), False), model_id=7)
-    assert numeric_result_snapshot(numeric).text == '123'
 
 
 def test_cell_and_numeric_result_registration():
@@ -81,16 +74,26 @@ def test_cell_and_numeric_result_registration():
         value = getattr(evidence.board, name)
         assert value is getattr(prediction, name)
         assert not value.flags.writeable
-    operation2 = SimpleNamespace(job=2, label='numeric recognition', history_configuration=lambda: {})
+    from recognition_lab.history.recognition import ReusedArtifacts
+    from tests.support.numeric import numeric_value
+
+    result = RecognitionResult([Detection('timer', .8, (0, 0, 2, 2))])
+    value = numeric_value(frame.image, result, 0, '000')
+    evidence = value.publish(frame)
+    operation2 = SimpleNamespace(job=2, label='numeric recognition', history_configuration=lambda: {},
+                                 history_reused_inputs=ReusedArtifacts(result=result, frame=frame, kinds=('detection',)))
     tracker.started(operation2, frame)
-    inference = SimpleNamespace(text='123', original_size=(10, 8), input_size=(20, 16), frame_path=(1, 2, 3))
-    numeric = SimpleNamespace(inference=inference, detection_index=1, crop=Crop((1, 2, 3, 4), False), model_id=7)
-    tracker.record_result(2, 'numeric', numeric)
+    tracker.record_result(2, 'numeric', value)
     tracker.succeeded(operation2)
     execution2 = recorder.repository.store.children(context.id)[1]
-    result, = recorder.repository.store.output_artifacts(execution2.id)
-    assert result.artifact_type == 'recognition_numeric'
-    assert recorder.repository.payload(result.id).text == '123'
+    artifact, = recorder.repository.store.output_artifacts(execution2.id)
+    assert artifact.artifact_type == 'recognition_numeric'
+    assert recorder.repository.payload(artifact.id) is value.evidence is evidence
+    assert evidence.value == 0 and evidence.text == '000'
+    assert evidence.recognition.crop is value.crop
+    assert evidence.recognition.inference is value.inference
+    assert not value.inference.frame_logits.flags.writeable
+    assert numeric_value(frame.image, result, 0, '000').publish(frame) is not evidence
 
 
 def test_delayed_cell_recording_uses_the_request_acquisition():

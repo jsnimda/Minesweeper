@@ -9,7 +9,7 @@ from numeric_recognition.labels import CTC_BLANK_INDEX, NUM_CLASSES, encode_text
 
 from recognition_lab.recognition.pipeline import Pipeline
 from recognition_lab.recognition.provenance import DetectionProvenance
-from recognition_lab.recognition.results import Detection, RecognitionResult
+from recognition_lab.recognition.results import Crop, Detection, NumericRecognition, RecognitionResult
 from tests.support.recognition import recognition_controller, recognition_session
 
 
@@ -50,10 +50,16 @@ def make_window():
 
 
 def value(window, index):
-    return SimpleNamespace(source_image=window.session.frame.image, source_result=window.session.result,
-                           detection_index=index, detection=window.session.result.detections[index],
-                           model_id=window.pipeline.numeric_id,
-                           inference=SimpleNamespace(text='007', original_size=(10, 10), input_size=(10, 10)),
-                           crop=SimpleNamespace(box=(0, 0, 10, 10), clipped=False),
-                           checkpoint_path='model.pt', checkpoint_sha256='hash', fingerprint_status='available',
-                           checkpoint_epoch=1, execution_device='cpu', duration_ms=1.)
+    return numeric_value(window.session.frame.image, window.session.result, index, '007',
+                         model_id=window.pipeline.numeric_id)
+
+
+def numeric_value(image, result, index, text, *, model_id=4, trace=None):
+    crop = Image.new('RGB', (10, 10))
+    prepared = crop.resize((20, 20))
+    inference = SimpleNamespace(text=text, original_size=crop.size, input_size=prepared.size,
+                                input_image=prepared, frame_logits=np.ones((20, NUM_CLASSES)),
+                                frame_path=(1, 2, 3))
+    return NumericRecognition(inference, image, result, index, result.detections[index],
+                              Crop((0, 0, 10, 10), False), crop, model_id, 'model.pt', 'hash',
+                              'available', 'cpu', 1., 1, trace)

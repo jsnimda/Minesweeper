@@ -131,8 +131,9 @@ def test_inspector_checks_numeric_freshness_after_geometry_updates(change, modul
     session, pipeline = window.session, window.pipeline
     session.result.publish_detection(session.frame)
     result = value(window, 0)
-    result.crop_image = Image.fromarray(session.frame.image).crop(result.crop.box)
+    result = replace(result, crop_image=Image.fromarray(session.frame.image).crop(result.crop.box))
     result.inference.input_image = result.crop_image
+    result.inference.input_size = result.crop_image.size
     result.inference.frame_logits = torch.zeros(10, NUM_CLASSES)
     result.inference.frame_path = (0,) * 10
     session.selection.numeric_results[0] = result
@@ -146,19 +147,21 @@ def test_inspector_checks_numeric_freshness_after_geometry_updates(change, modul
     assert inspector.numeric_diagnostics.canvas.data.text == '007'
     assert not inspector.numeric_previews.crop_preview.image.isNull()
     if change == 'missing':
-        result.source_result = replace(session.result, detection_provenance=None)
+        result = replace(result, source_result=replace(session.result, detection_provenance=None))
     elif change == 'frame':
-        result.source_image = object()
+        result = replace(result, source_image=object())
     elif change == 'detection':
-        result.detection = replace(result.detection)
+        result = replace(result, detection=replace(result.detection))
     elif change == 'provenance':
-        result.source_result = replace(session.result, detection_provenance=replace(session.result.detection_provenance))
+        result = replace(result, source_result=replace(
+            session.result, detection_provenance=replace(session.result.detection_provenance)))
     elif change == 'numeric_id':
         pipeline.numeric_id += 1
     elif change == 'yolo_id':
         pipeline.yolo_id += 1
     else:
         pipeline.numeric = None
+    session.selection.numeric_results[0] = result
     sections, numeric = inspection_content(session, pipeline)
     assert current_numeric_labels(session.selection, session.frame.image, pipeline) == ()
     inspector.refresh_properties()

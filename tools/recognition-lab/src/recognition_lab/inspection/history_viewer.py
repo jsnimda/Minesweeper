@@ -247,7 +247,7 @@ class HistoryViewer:
             key = (self.presentation, self.presentation.selected, self.record.id)
             if key != self._inspector_key:
                 self._inspector_key = key
-                w.inspector_controller.numeric_previews.set_result(None)
+                w.inspector_controller.numeric_previews.set_result(self.presentation.numeric_preview())
                 w.inspector_controller.show_properties(self.presentation.sections(self.record.id))
             cell = self.inspected_cell
             if cell is not None:

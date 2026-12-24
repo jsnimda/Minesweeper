@@ -2,6 +2,8 @@
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+import numpy as np
+
 from .geometry_ownership import lock_arrays, lock_mapping, seal_compact
 from .provenance import DetectionProvenance, GeometryProvenance
 from .trace import ExecutionTrace
@@ -350,6 +352,61 @@ class NumericRecognition:
     duration_ms: float
     checkpoint_epoch: int | None = None
     execution_trace: ExecutionTrace | None = None
+
+    evidence: "NumericEvidence | None" = field(default=None, init=False, repr=False, compare=False)
+
+    def publish(self, source: "Frame"):
+        if self.source_image is not source.image:
+            raise ValueError('Numeric recognition belongs to another acquisition')
+        if self.evidence is not None:
+            if self.evidence.source is not source:
+                raise ValueError('Numeric recognition belongs to another acquisition')
+            return self.evidence
+        index = self.detection_index
+        result = self.source_result
+        if (type(index) is not int or not 0 <= index < len(result.detections)
+                or result.detections[index] is not self.detection
+                or self.detection.name not in ('timer', 'mine_counter')):
+            raise ValueError('Numeric recognition belongs to another detection')
+        detected = result.publish_detection(source)
+        original = index if result.detection_indices is None else result.detection_indices[index]
+        logits = getattr(self.inference, 'frame_logits', None)
+        if isinstance(logits, np.ndarray):
+            logits.setflags(write=False)
+        evidence = NumericEvidence(self, source, detected, original)
+        object.__setattr__(self, 'evidence', evidence)
+        return evidence
+
+
+@dataclass(frozen=True, eq=False)
+class NumericEvidence:
+    """Bind a numeric delivery to its extraction and original detection.
+
+    Pillow inputs and the inference package's CPU tensor are borrowed for
+    reading. Consumers must copy them before editing.
+    """
+    recognition: NumericRecognition
+    source: "Frame"
+    detection: DetectionResult
+    original_detection_index: int
+    value: int | None = field(init=False, default=None)
+
+    def __post_init__(self):
+        digits = self.text.removeprefix('-')
+        if digits.isascii() and digits.isdecimal():
+            try:
+                value = int(self.text)
+            except ValueError:
+                return
+            object.__setattr__(self, 'value', value)
+
+    @property
+    def detection_index(self):
+        return self.recognition.detection_index
+
+    @property
+    def text(self):
+        return self.recognition.inference.text
 
 
 @dataclass(frozen=True)

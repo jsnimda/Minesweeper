@@ -78,7 +78,7 @@ def test_stale_numeric_completion(change):
     elif change == 'numeric_model': window.pipeline.numeric_id += 1
     elif change == 'detection_model': window.pipeline.yolo_id += 1
     elif change == 'revision': window.session.selection.clear_numeric()
-    else: completion.detection = window.session.result.detections[1]
+    else: completion = replace(completion, detection=window.session.result.detections[1])
     pending.pop()[1](completion)
     assert not window.session.selection.numeric_results
 

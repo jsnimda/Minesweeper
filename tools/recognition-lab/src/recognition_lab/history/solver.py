@@ -31,11 +31,13 @@ def solver_result_payload(result):
 
 
 class SolverExecutionRecorder:
-    def __init__(self, recorder, log_event, *, capture_sources=None, retain_cell_input=None):
+    def __init__(self, recorder, log_event, *, capture_sources=None, retain_cell_input=None, display_numeric=None):
         self.recorder = recorder
         self.log_event = log_event
         self.capture_sources = capture_sources
         self.retain_cell_input = retain_cell_input
+        self.display_numeric = display_numeric
+        self._displayed_numeric = ()
         self._fallback_input = None
         self._job = None
 
@@ -44,6 +46,7 @@ class SolverExecutionRecorder:
 
     def started(self, request, board_holder, frame=None):
         self._job = self._fallback_input = None
+        self._displayed_numeric = ()
         execution = None
         try:
             context = self.recorder.context_for_workflow(frame)
@@ -62,6 +65,11 @@ class SolverExecutionRecorder:
             if execution is not None:
                 self._finish(Lifecycle.CANCELLED, Outcome('recording_failed'))
             return
+        try:
+            if self.display_numeric is not None:
+                self._displayed_numeric = self.display_numeric(frame, context.id)
+        except Exception as exc:
+            self._error(exc)
         try:
             recognition = request.recognition
             detection_index = recognition.grid.detection_index
@@ -94,6 +102,7 @@ class SolverExecutionRecorder:
     def _finish(self, status, outcome=None, result=None, *, obsolete=False):
         job, self._job = self._job, None
         fallback, self._fallback_input = self._fallback_input, None
+        displayed, self._displayed_numeric = self._displayed_numeric, ()
         if job is None:
             return
         execution_id, context_id, holder, detection_index = job
@@ -124,6 +133,7 @@ class SolverExecutionRecorder:
                 'recognition_detection', 'recognition_geometry', 'recognition_cells', 'solver_input')
                 and repo.has_payload(item.id))
             evidence += tuple(gameplay_cell_binding(repo, inputs))
+            evidence += displayed
             if fallback is not None and not obsolete and (artifact is not None or board is not None):
                 source, recognition, frame = fallback
                 if self.retain_cell_input is not None:

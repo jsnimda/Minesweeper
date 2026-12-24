@@ -10,7 +10,7 @@ from .inspector import (
     _inspector_sections, _section, boundary_side_section, cell_recognition_section,
     compact_geometry_section, geometry_result_section, group_section,
 )
-from .numeric_inspection import numeric_value_section
+from .numeric_inspection import numeric_section
 
 
 class HistoricalRecognition:
@@ -187,21 +187,18 @@ class HistoricalRecognition:
             sections = (_section(item.label, [('Results', item.summary)]),)
         return _section('Historical · read-only', provenance), *sections
 
-    def _numeric_sections(self, value):
-        detection = self.result.detections[value.detection_index]
-        section = numeric_value_section(
-            text=value.text, detection=detection, crop_box=value.crop_box, clipped=value.crop_clipped,
-            original=value.original_size, prepared=value.input_size, model_id=value.model_id,
-        )
+    @staticmethod
+    def _numeric_sections(value):
+        return numeric_section(value.recognition), _section('Recorded numeric properties', [('Value', value.value)])
 
-        digits = value.text.removeprefix('-')
-        number = None
-        if digits.isascii() and digits.isdecimal():
-            try:
-                number = int(value.text)
-            except ValueError:
-                pass
-        return section, _section('Recorded numeric properties', [('Value', number)])
+    def numeric_preview(self):
+        identity = self.selected
+        if identity is None:
+            return None
+        if identity.kind == 'detection':
+            children = [node.id for node in self.node(identity).children if node.id.kind == 'numeric']
+            identity = children[0] if len(children) == 1 else identity
+        return self.resolve(identity).recognition if identity.kind == 'numeric' else None
 
     def _geometry_sections(self, identity, grid):
         if grid.status is None:

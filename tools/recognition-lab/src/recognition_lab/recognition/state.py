@@ -231,9 +231,10 @@ class RecognitionSelection:
         self.numeric_revision = 0
         self.selection_revision = 0
 
-    def current_numeric_result(self, index: int | None, image, pipeline) -> NumericRecognition | None:
+    def current_numeric_result(self, index: int | None, image, pipeline=None) -> NumericRecognition | None:
         """Geometry-only updates retain the detection objects and their provenance."""
-        if self.snapshot is None or index is None or image is None:
+        pipeline = self._pipeline if pipeline is None else pipeline
+        if pipeline is None or self.snapshot is None or index is None or image is None:
             return None
         value = self.numeric_results.get(index)
         if value is None or isinstance(value, NumericFailure):

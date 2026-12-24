@@ -58,7 +58,7 @@ def test_run_all_and_reused_inputs(history, monkeypatch):
         store.add_dependency(geometry.id, work.id)
     cell_refs = [result(repo, context, work, 'recognition_cells') for work in cells]
     numeric_refs = [result(repo, context, work, 'recognition_numeric') for work in numbers]
-    fallback = result(repo, context, run, 'recognition_numeric_aggregate')
+    fallback = result(repo, context, run, 'recognition_numeric')
 
     def fail(*args):
         pytest.fail('Resolving metadata read a payload')

@@ -116,6 +116,10 @@ class GameplayExecutionRecorder:
                     evidence.append(artifact.id)
         evidence.extend(gameplay_cell_binding(repo, refs))
         evidence.extend(solver_sources)
+        numeric = self._attempt(recognition_history.display_numeric, frame, context_id) or ()
+        for identity in numeric:
+            _, detection_id = repo.numeric_sources(identity)
+            evidence.extend((detection_id, identity))
         if decision is not None and not solver_sources:
             board = decision.logical_board
             board_ref = None

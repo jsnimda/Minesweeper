@@ -3,15 +3,13 @@ from collections import Counter
 from dataclasses import dataclass
 
 from ..execution import Execution
-from ..recognition.results import CellEvidence, DetectionResult, GeometryEvidence, GeometryResult
-from .result_snapshots import NumericResultSnapshot, NumericResultsSnapshot
+from ..recognition.results import CellEvidence, DetectionResult, GeometryEvidence, GeometryResult, NumericEvidence
 
 DETECTION = 'recognition_detection'
 GEOMETRY = 'recognition_geometry'
 CELLS = 'recognition_cells'
 NUMERIC = 'recognition_numeric'
-NUMERIC_AGGREGATE = 'recognition_numeric_aggregate'
-KINDS = (DETECTION, GEOMETRY, CELLS, NUMERIC, NUMERIC_AGGREGATE)
+KINDS = (DETECTION, GEOMETRY, CELLS, NUMERIC)
 
 
 @dataclass(frozen=True)
@@ -62,7 +60,7 @@ def standalone_solver(record):
 def visualization_key(repository, state, observation_id):
     """Only recognition relationships relevant to this observation invalidate preparation."""
     def inputs(reference):
-        if sources := repository.cell_sources(reference.id):
+        if sources := (repository.cell_sources(reference.id) or repository.numeric_sources(reference.id)):
             return tuple((repository.store.get(key).artifact_type, key) for key in sources if key is not None)
         if reference.producer_id is None:
             return ()
@@ -150,21 +148,18 @@ def prepare_visualization(repository, key, *, reuse=None):
                 board_indices.append(value.detection_index)
                 boards.append(value.board)
 
-    def compatible_numeric(value):
-        return (value is not None and 0 <= value.detection_index < len(detections)
-                and detections[value.detection_index].name in ('timer', 'mine_counter')
-                and value.detection_name in (None, detections[value.detection_index].name))
-
-    values = [(item.reference.id, value) for item in numeric_items
-              if detection is not None and dependency(item, DETECTION) == detection
-              and compatible_numeric(value := load(item, NumericResultSnapshot))]
-    individual_indices = {value.detection_index for _, value in values}
-    if detected is not None:
-        for item in candidates(NUMERIC_AGGREGATE):
-            aggregate = load(item, NumericResultsSnapshot)
-            if aggregate is not None and aggregate.detection_artifact == detection.reference.id:
-                values.extend((item.reference.id, value) for value in aggregate.results
-                              if compatible_numeric(value) and value.detection_index not in individual_indices)
+    values = []
+    for item in numeric_items:
+        if detected is None or dependency(item, DETECTION) != detection:
+            continue
+        value = load(item, NumericEvidence)
+        if (value is not None and value.detection is detected
+                and 0 <= value.detection_index < len(detections)
+                and value.original_detection_index == (value.detection_index if indices is None
+                                                       else indices[value.detection_index])
+                and detections[value.detection_index] is value.recognition.detection):
+            values.append((item.reference.id, value))
+    values.sort(key=lambda entry: entry[1].detection_index)
     counts = Counter(value.detection_index for _, value in values)
     labels = tuple((value.detection_index, value.text) for _, value in values
                    if counts[value.detection_index] == 1)

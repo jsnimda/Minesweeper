@@ -1,11 +1,10 @@
 """GUI-thread lifecycle recording for independently scheduled recognition jobs."""
 from dataclasses import dataclass, field
-from weakref import WeakKeyDictionary, ref as weakref
+from weakref import WeakKeyDictionary
 
 from ..execution import ConfigurationSnapshot, Lifecycle, Outcome
 from ..execution.model import ArtifactReference
 from .repository import GeometryBinding
-from .result_snapshots import numeric_result_snapshot, NumericResultsSnapshot
 from .resolution import IMAGE_TYPES, resolve_state
 from .stage_traces import stage_evidence
 from .trace_timing import occurrence_from_trace_span
@@ -36,9 +35,9 @@ class _Job:
     trace_processed: bool = False
     stage_operations: list = field(default_factory=list)
     disposition: str | None = None
-    unbound_artifacts: set = field(default_factory=set)
     display_geometry: str | None = None
     displayed_cells: tuple[str, ...] = ()
+    displayed_numeric: tuple[str, ...] = ()
 
 
 class RecognitionExecutionRecorder:
@@ -54,6 +53,7 @@ class RecognitionExecutionRecorder:
         self._session = session
         self._live_artifacts = {}
         self._cells = WeakKeyDictionary()
+        self._numeric = WeakKeyDictionary()
         self._detections = WeakKeyDictionary()
         self._geometries = WeakKeyDictionary()
 
@@ -61,6 +61,7 @@ class RecognitionExecutionRecorder:
         """Drop recorded IDs and request bindings after History has been cleared."""
         self._live_artifacts.clear()
         self._cells.clear()
+        self._numeric.clear()
         self._detections.clear()
         self._geometries.clear()
         self._jobs.clear()
@@ -112,6 +113,46 @@ class RecognitionExecutionRecorder:
             )
             self._cells.setdefault(evidence, {})[context_id] = artifact.id
         return artifact
+
+    def _record_numeric(self, value, source, detection, *, producer=None):
+        repository = self.recorder.repository
+        evidence = value.publish(repository.source(source.id))
+        context_id = source.input_context_id
+        bindings = self._numeric.setdefault(evidence, {})
+        identity = bindings.get(context_id)
+        if identity is not None and repository.has_payload(identity):
+            if repository.numeric_sources(identity) != (source.id, detection.id):
+                raise ValueError('Numeric evidence belongs to different upstream recognition')
+            return repository.store.get(identity)
+        ref = repository.record_numeric(evidence, source.id, detection.id, producer_id=producer)
+        bindings[context_id] = ref.id
+        return ref
+
+    def display_numeric(self, frame, context_id, *, exclude_index=None):
+        """Capture compatible Live evidence for display at workflow startup."""
+        if self._session is None or self._session.frame is not frame:
+            return ()
+        result = self._session.result
+        if result is None or result.detection_result is None:
+            return ()
+        source = self.recorder.image_for_frame(frame)
+        if source is None or source.input_context_id != context_id:
+            return ()
+        identities = []
+        selection = self._session.selection
+        for index in sorted(selection.numeric_results):
+            if index == exclude_index:
+                continue
+            value = selection.current_numeric_result(index, frame.image)
+            evidence = getattr(value, 'evidence', None)
+            if (evidence is None or evidence.source is not frame
+                    or evidence.detection is not result.detection_result):
+                continue
+            detection = self._retain_detection_input(result, frame, context_id)
+            if detection is not None:
+                ref = self._record_numeric(value, source, detection)
+                identities.append(ref.id)
+        return tuple(identities)
 
     def _retain_detection_input(self, result, frame, context_id, *, retain=True):
         detection = result.detection_result if result is not None else None
@@ -296,6 +337,12 @@ class RecognitionExecutionRecorder:
                     except Exception as exc:
                         self._log_failure(operation, exc)
                 item.displayed_cells = tuple(displayed)
+            if operation.label in ('geometry recognition', 'cell recognition', 'numeric recognition'):
+                target = configuration.values.get('numeric', {}).get('detection_index')
+                try:
+                    item.displayed_numeric = self.display_numeric(frame, context.id, exclude_index=target)
+                except Exception as exc:
+                    self._log_failure(operation, exc)
         except Exception as exc:
             self._log_failure(operation, exc)
             if execution is not None:
@@ -434,10 +481,6 @@ class RecognitionExecutionRecorder:
                 self._log_failure(operation, exc)
                 return None
 
-        def record(artifact_type, build, producer=None):
-            return attempt(lambda: repository.record_result_payload(
-                execution.input_context_id, artifact_type, build(), producer_id=producer or execution.id))
-
         def record_cell(value, producer, detection, geometry):
             def publish():
                 source, = (ref for ref in store.input_artifacts(execution.id) if ref.artifact_type in IMAGE_TYPES)
@@ -519,12 +562,11 @@ class RecognitionExecutionRecorder:
                     except Exception as exc:
                         self._log_failure(operation, exc)
 
-        numeric_refs = []
-
-        def record_numeric(value, producer=None):
-            artifact = record('recognition_numeric', lambda: numeric_result_snapshot(value), producer)
-            if artifact is not None:
-                numeric_refs.append((artifact.id, (value,)))
+        def record_numeric(value, detection, producer=None):
+            if detection is None:
+                raise ValueError('Numeric output requires its detection artifact')
+            source, = (ref for ref in store.input_artifacts(execution.id) if ref.artifact_type in IMAGE_TYPES)
+            return self._record_numeric(value, source, detection, producer=producer or execution.id)
 
         if kind == 'all':
             detected = find_operation('detection', 'Detection stage', producer=True)
@@ -562,41 +604,15 @@ class RecognitionExecutionRecorder:
                 if detection.name in ('timer', 'mine_counter'):
                     consumer = find_operation('numeric', f'{detection.name} (detection {index + 1})')
                     consume(consumer, detection_ref, detected)
-            unattributed = []
-            unattributed_values = []
-            aggregate_is_coherent = True
             for index, value in result.numeric_results.items():
-                numeric = None
-                matched_detection = False
-                try:
-                    value_index = value.detection_index
-                    if (type(index) is int and 0 <= index < len(grid.detections)
-                            and type(value_index) is int and value_index == index
-                            and (getattr(value, 'detection', None) is None
-                                 or value.detection.name == grid.detections[index].name)):
-                        matched_detection = True
-                        expected = f'{grid.detections[index].name} (detection {index + 1})'
-                        numeric = find_operation('numeric', expected, producer=True)
-                except Exception as exc:
-                    self._log_failure(operation, exc)
-                if numeric is None:
-                    snapshot = attempt(lambda value=value: numeric_result_snapshot(value))
-                    if snapshot is not None:
-                        unattributed.append(snapshot)
-                        unattributed_values.append(value)
-                        aggregate_is_coherent &= matched_detection
-                else:
-                    record_numeric(value, numeric)
-            if unattributed:
-                detection_id = detection_ref.id if detection_ref is not None and aggregate_is_coherent else None
-                artifact = record('recognition_numeric_aggregate',
-                                  lambda: NumericResultsSnapshot(tuple(unattributed), detection_id))
-                if artifact is not None:
-                    if aggregate_is_coherent:
-                        numeric_refs.append((artifact.id, tuple(unattributed_values)))
-                    else:
-                        item.unbound_artifacts.add(artifact.id)
-                        item.disposition = 'partial'
+                def publish():
+                    if (value.source_result is not grid or value.detection_index != index
+                            or type(index) is not int or not 0 <= index < len(grid.detections)):
+                        raise ValueError('Numeric output does not match its detection')
+                    expected = f'{grid.detections[index].name} (detection {index + 1})'
+                    return record_numeric(value, detection_ref, find_operation('numeric', expected, producer=True))
+                if attempt(publish) is None:
+                    item.disposition = 'partial'
         elif kind == 'yolo':
             record_detection(result, find_operation('detection', 'Detection API', producer=True))
         elif kind == 'geometry':
@@ -617,17 +633,10 @@ class RecognitionExecutionRecorder:
             if artifact is not None and geometry is not None and result.source_result.carried_geometry:
                 self._associate('geometry', result.source_result, geometry, execution.input_context_id)
         elif kind == 'numeric':
-            record_numeric(result, find_operation('numeric', 'Numeric recognition API', producer=True))
-
-        if self._session is not None:
-            selection = self._session.selection
-            current = selection.numeric_results
-            for identity, values in numeric_refs:
-                if all(current.get(value.detection_index) is value for value in values):
-                    group = tuple((value.detection_index, weakref(value)) for value in values)
-                    entry = (group, execution.input_context_id, identity)
-                    for index, _ in group:
-                        self._live_artifacts['numeric', index] = entry
+            detection = next((ref for ref in store.input_artifacts(execution.id)
+                              if ref.artifact_type == 'recognition_detection'), None)
+            attempt(lambda: record_numeric(result, detection,
+                                           find_operation('numeric', 'Numeric recognition API', producer=True)))
 
     def _execution_frame(self, execution):
         repository = self.recorder.repository
@@ -654,10 +663,9 @@ class RecognitionExecutionRecorder:
         source, = (ref for ref in store.input_artifacts(execution.id) if ref.artifact_type in IMAGE_TYPES)
         outputs = tuple(entry for entry in state.artifacts
                         if entry.available and 'output' in entry.roles
-                        and entry.reference.id not in item.unbound_artifacts
                         and entry.reference.artifact_type in (
                             'recognition_detection', 'recognition_geometry', 'recognition_cells',
-                            'recognition_numeric', 'recognition_numeric_aggregate'))
+                            'recognition_numeric'))
         if not outputs:
             repository.link_result(execution.id, disposition='unavailable')
             return
@@ -677,17 +685,7 @@ class RecognitionExecutionRecorder:
                     and entry.observation_ids == (source.id,)):
                 identities.append(entry.reference.id)
         identities.extend(item.displayed_cells)
-        if self._session is not None:
-            selection = self._session.selection
-            for index in selection.numeric_results:
-                saved = self._live_artifacts.get(('numeric', index))
-                if saved is None:
-                    continue
-                group, context_id, artifact_id = saved
-                if (context_id == execution.input_context_id and repository.has_payload(artifact_id)
-                        and all(value() is selection.numeric_results.get(key) and key in selection.numeric_results
-                                for key, value in group)):
-                    identities.append(artifact_id)
+        identities.extend(item.displayed_numeric)
         repository.link_result(execution.id, disposition=item.disposition, source_id=source.id, artifacts=identities)
 
     def succeeded(self, operation):

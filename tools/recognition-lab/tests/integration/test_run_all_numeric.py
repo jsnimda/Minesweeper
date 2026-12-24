@@ -8,6 +8,7 @@ from recognition_lab.recognition.pipeline import Pipeline, Settings
 from recognition_lab.recognition.provenance import DetectionProvenance
 from recognition_lab.recognition.results import Detection, RecognitionResult, NumericFailure
 from recognition_lab.inspection.inspector_controller import selected_numeric_result
+from tests.support.numeric import numeric_value
 from tests.integration.test_run_all_cells import setup_pipeline, publication_controller
 
 
@@ -23,9 +24,7 @@ def configure(*, phase=True, cell=True, names=('mine_counter', 'timer', 'mine_co
     pipeline.detect = lambda image, settings: detected
     def recognize(image, source, index):
         calls.append(('numeric', index))
-        return SimpleNamespace(source_image=image, source_result=source, detection_index=index,
-                               detection=source.detections[index], model_id=4,
-                               inference=SimpleNamespace(text=''))
+        return numeric_value(image, source, index, '')
     pipeline.recognize_numeric = recognize
     return pipeline, calls
 

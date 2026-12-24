@@ -6,7 +6,6 @@ from PIL import Image
 import numpy as np
 
 from recognition_lab.capture.frame import Frame
-from recognition_lab.history.result_snapshots import numeric_result_snapshot
 from recognition_lab.history.visualization import HistoricalVisualization, RecordedGeometry
 from recognition_lab.inspection.cell_inspection import cell_details
 from recognition_lab.inspection.historical_recognition import HistoricalRecognition
@@ -31,10 +30,12 @@ def test_recorded_numeric_and_group_sections_use_the_original_detections():
                     for index, text in ((1, '-007'), (2, '')))
     for result in results:
         result.inference.frame_path = (0,)
+    frame = Frame(np.zeros((20, 20, 3), dtype=np.uint8), None, 'test')
+    results = tuple(replace(result, source_image=frame.image) for result in results)
     expected = tuple(numeric_section(result) for result in results)
     recorded = HistoricalVisualization(
         detections=tuple(source.detections), detection_artifact='detections',
-        numeric_results=tuple((f'numeric-{r.detection_index}', numeric_result_snapshot(r)) for r in results),
+        numeric_results=tuple((f'numeric-{r.detection_index}', r.publish(frame)) for r in results),
     )
     historical = HistoricalRecognition(recorded, 'image', None, lambda: None)
     state = RecognitionSelection()
@@ -46,7 +47,6 @@ def test_recorded_numeric_and_group_sections_use_the_original_detections():
     assert historical.sections('record')[1:] == sections
     live_detections = {r.detection_index: inspector_sections(
         state.snapshot, state.snapshot.detection_id(r.detection_index))[0] for r in results}
-    source.detections[1] = replace(source.detections[1], confidence=.123)
     state.replace(grids_result(board(offset=20)))
     for result, live in zip(results, expected, strict=True):
         index = result.detection_index
@@ -61,11 +61,7 @@ def test_recorded_numeric_and_group_sections_use_the_original_detections():
             assert properties(provenance)['Image artifact'] == 'image'
             assert number.title == live.title
             assert [p.name for p in number.properties] == [p.name for p in live.properties]
-            missing = {'Numeric checkpoint', 'Checkpoint SHA-256', 'Checkpoint epoch',
-                       'Execution device', 'Recognition duration (ms)'}
-            assert properties(number) == {
-                p.name: 'Unavailable' if p.name in missing else p.value for p in live.properties
-            }
+            assert number == live
 
 
 def test_geometry_and_cell_sections_use_recorded_grid_values():

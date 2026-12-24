@@ -70,7 +70,7 @@ def resolve_workflow_result(repository, owner, link):
                           and binding.detection_indices is not None and binding.display_id == source}
     def observations(identity):
         # The viewer validates gameplay remapping against the explicit binding.
-        if cell := repository.cell_sources(identity):
+        if cell := (repository.cell_sources(identity) or repository.numeric_sources(identity)):
             return (cell[0],)
         binding = repository.geometry_binding(identity)
         recorded = (None if carried or identity in carried_detections else
@@ -146,7 +146,7 @@ def resolve_state(repository, identity: str) -> HistoricalState | None:
     def sources(ref):
         if ref.artifact_type in IMAGE_TYPES:
             return ()
-        if cell := repository.cell_sources(ref.id):
+        if cell := (repository.cell_sources(ref.id) or repository.numeric_sources(ref.id)):
             return tuple(store.get(identity) for identity in cell if identity is not None)
         if binding := repository.geometry_binding(ref.id):
             return tuple(store.get(identity) for identity in
@@ -213,7 +213,7 @@ def resolve_state(repository, identity: str) -> HistoricalState | None:
             if binding := repository.geometry_binding(item.id):
                 image_ids.append(binding.display_id)
                 continue
-            if cell := repository.cell_sources(item.id):
+            if cell := (repository.cell_sources(item.id) or repository.numeric_sources(item.id)):
                 image_ids.append(cell[0])
                 continue
             if item.artifact_type == 'recognition_cells' and item.producer_id is not None:

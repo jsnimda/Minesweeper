@@ -68,8 +68,9 @@ def test_stale_labels_are_rejected(change):
     if change == 'frame': window.session._frame = replace(window.session.frame, image=window.session.frame.image.copy())
     elif change == 'numeric_model': window.pipeline.numeric_id += 1
     elif change == 'detection_model': window.pipeline.yolo_id += 1
-    elif change == 'index': prediction.detection_index = 1
-    elif change == 'detection': prediction.detection = window.session.result.detections[1]
+    elif change == 'index': window.session.selection.numeric_results[0] = replace(prediction, detection_index=1)
+    elif change == 'detection':
+        window.session.selection.numeric_results[0] = replace(prediction, detection=window.session.result.detections[1])
     elif change == 'unload_numeric': window.pipeline.numeric = None
     else: window.pipeline.yolo = None
     assert labels(window) == ()

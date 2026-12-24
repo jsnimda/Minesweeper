@@ -29,11 +29,8 @@ def test_complete_run_has_operation_scoped_stage_and_numeric_timings(clock):
     original = pipeline.recognize_numeric
     def numeric(image, result, index):
         value = original(image, result, index)
-        value.duration_ms = .5
-        value.crop_image = Image.new('RGB', (4, 2))
         value.inference.input_size = (8, 4)
-        value.execution_device = 'cpu'
-        return value
+        return replace(value, duration_ms=.5, crop_image=Image.new('RGB', (4, 2)), execution_device='cpu')
     pipeline.recognize_numeric = numeric
     image = np.array(Image.new('RGB', (200, 100)))
     outcome = pipeline.run_all(image, Settings(), pipeline.model_ids(), 4)

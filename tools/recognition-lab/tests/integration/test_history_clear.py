@@ -175,3 +175,40 @@ def test_geometry_after_clear_reuses_detection_without_recreating_its_execution(
         assert retained.id in link.artifact_ids and old_ref.id not in link.artifact_ids
     with pytest.raises(KeyError):
         store.get(original.id)
+
+
+def test_solver_and_gameplay_retain_numeric_only_for_compatible_display(app, game):
+    from tests.support.numeric import numeric_inference, numeric_value
+    from dataclasses import replace
+
+    w = game.window
+    recorder = w.history_recorder
+    repo, store = recorder.repository, recorder.repository.store
+    frame, result = w.session.frame, w.session.result
+    w.pipeline.numeric, w.pipeline.numeric_id = object(), 4
+    value = numeric_value(frame.image, result, 1, '007')
+    value = replace(value, inference=numeric_inference(value.crop_image, value.inference.input_image, '007'))
+    evidence = value.publish(frame)
+    w.session.selection.numeric_results[1] = value
+    recorder.record_capture(frame, region=False)
+    w.clear_history()
+    assert w.session.selection.numeric_results[1].evidence is evidence
+
+    w.solver_controller.run()
+    deliver(app, w.operations)
+    context = recorder.current_context
+    solver, = store.children(context.id)
+    linked, = solver.recognition_results
+    numeric, = (store.get(key) for key in linked.artifact_ids if store.get(key).artifact_type == 'recognition_numeric')
+    assert numeric.producer_id is None
+    assert repo.payload(numeric.id) is evidence
+    assert numeric not in store.input_artifacts(solver.id)
+    assert w.solver_controller.current_result.logical_board.total_mines == w.solver_settings().total_mines
+
+    w.gameplay_controller.start()
+    wait_for_gameplay(w)
+    execution = store.children(context.id)[-1]
+    before, after = execution.recognition_results
+    assert numeric.id in before.artifact_ids
+    assert all(store.get(key).artifact_type != 'recognition_numeric' for key in after.artifact_ids)
+    assert not w.session.selection.numeric_results

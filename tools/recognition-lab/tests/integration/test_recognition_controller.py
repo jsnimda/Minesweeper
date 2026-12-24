@@ -170,17 +170,17 @@ def test_complete_rejects_mismatched_identities_before_replacement(mismatch):
     elif mismatch == 'cell model':
         outcome = replace(outcome, cell_results={cell.grid.detection_index: replace(cell, model_id=42)})
     elif mismatch == 'numeric image':
-        numeric.source_image = object()
+        outcome.numeric_results[1] = replace(numeric, source_image=object())
     elif mismatch == 'numeric result':
-        numeric.source_result = replace(outcome.result)
+        outcome.numeric_results[1] = replace(numeric, source_result=replace(outcome.result))
     elif mismatch == 'numeric index':
-        numeric.detection_index = 2
+        outcome.numeric_results[1] = replace(numeric, detection_index=2)
     elif mismatch == 'numeric key':
         outcome.numeric_results[-1] = numeric
     elif mismatch == 'numeric detection':
-        numeric.detection = replace(numeric.detection)
+        outcome.numeric_results[1] = replace(numeric, detection=replace(numeric.detection))
     elif mismatch == 'numeric model':
-        numeric.model_id = 42
+        outcome.numeric_results[1] = replace(numeric, model_id=42)
     elif mismatch == 'detection provenance':
         outcome.result.detection_provenance = SimpleNamespace(model_id=42)
     else:

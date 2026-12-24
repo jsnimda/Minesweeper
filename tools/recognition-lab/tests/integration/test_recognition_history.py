@@ -580,11 +580,12 @@ def test_run_all_multiple_outputs_and_partial_failure(app, window, tmp_path):
     deliver(app, window.operations)
     execution, = recognition_executions(store, context)
     artifacts = store.output_artifacts(execution.id)
-    assert [item.artifact_type for item in artifacts] == ['recognition_detection', 'recognition_geometry', 'recognition_cells', 'recognition_numeric_aggregate']
+    assert [item.artifact_type for item in artifacts] == ['recognition_detection', 'recognition_geometry', 'recognition_cells', 'recognition_numeric']
     assert all(store.artifact_producer(item.id) == execution for item in artifacts)
-    aggregate = recorder.repository.payload(artifacts[3].id)
-    assert aggregate.results[0].text == '42'
-    assert aggregate.detection_artifact == artifacts[0].id
+    evidence = recorder.repository.payload(artifacts[3].id)
+    assert evidence is window.session.selection.numeric_results[1].evidence
+    assert evidence.text == '42'
+    assert recorder.repository.numeric_sources(artifacts[3].id)[1] == artifacts[0].id
     assert window.history_panel.select_record(execution.id)
     assert window.history_viewer.prepared.numeric_labels == ((1, '42'),)
     link, = execution.recognition_results
@@ -701,9 +702,12 @@ def test_independent_numeric_delivery(app, window, tmp_path):
     assert execution.status == Lifecycle.COMPLETED and output.artifact_type == 'recognition_numeric'
     assert execution.configuration.values['numeric']['detection_index'] == 1
     assert store.artifact_producer(output.id) == execution
-    assert store.input_artifacts(execution.id) == (store.initial_artifacts(context.id)[0],)
-    inference.text = '99'
-    assert recorder.repository.payload(output.id).text == '42'
+    source, detection = store.input_artifacts(execution.id)
+    evidence = recorder.repository.payload(output.id)
+    assert evidence is selection.numeric_results[1].evidence
+    assert recorder.repository.numeric_sources(output.id) == (source.id, detection.id)
+    assert evidence.recognition.inference is inference
+    assert evidence.text == '42'
 
 
 def test_recorded_trace_stages_outcomes_and_terminal_retry(app, window, tmp_path, monkeypatch):
@@ -1045,7 +1049,7 @@ def test_historical_run_all_renders_multiple_grids_and_numbers(app, window, tmp_
     assert (props['Original crop size (px)'], props['Model input size (px)']) == ('8 × 8', '16 × 16')
     assert props['Value'] == '7'
     assert props['Numeric model load ID'] == '4'
-    assert props['Numeric checkpoint'] == 'Unavailable'
+    assert props['Numeric checkpoint'] == 'numeric.pt'
     window.explorer_tabs.setCurrentWidget(panel)
     assert window.inspector_pages.currentWidget() is window.history_inspector
     window.explorer_tabs.setCurrentWidget(window.recognition_explorer)
@@ -1324,3 +1328,113 @@ def test_standalone_cell_replacement_keeps_unaffected_grid(app, window, tmp_path
     else:
         assert unaffected.producer_id == original_run.id
         assert {evidence for _, evidence in linked_cells(original_run)} == {value.evidence for value in values.values()}
+
+
+@pytest.mark.parametrize('clear', [False, True])
+def test_numeric_replacement_links_request_bound_unaffected_evidence(app, window, tmp_path, monkeypatch, clear):
+    from recognition_lab.recognition.provenance import DetectionProvenance
+    from tests.support.numeric import numeric_inference, numeric_value
+
+    recorder, context = prepare(window, tmp_path)
+    repo, store = recorder.repository, recorder.repository.store
+    frame = window.session.frame
+    window.pipeline.numeric, window.pipeline.numeric_id = object(), 4
+    result = RecognitionResult([Detection('timer', .9, (0, 0, 10, 10)),
+                                Detection('mine_counter', .9, (10, 0, 20, 10))],
+                               detection_provenance=DetectionProvenance('cpu', 'cpu', 'detector.pt', 1, 1280, .25))
+    def recognize(index, text):
+        value = numeric_value(frame.image, result, index, text)
+        return replace(value, inference=numeric_inference(value.crop_image, value.inference.input_image, text))
+
+    timer, counter = recognize(0, '001'), recognize(1, '0')
+    window.pipeline.run_all = lambda *args, **kwargs: CompleteRecognition(
+        result, 'no_geometry', numeric_results={0: timer, 1: counter}, numeric_status='completed')
+    window.recognition_controller.run('all')
+    deliver(app, window.operations)
+    old_run, = recognition_executions(store, context)
+    monkeypatch.setattr(window.pipeline, 'numeric_id', 5)
+    assert window.recognition_history.display_numeric(frame, context.id) == ()
+    monkeypatch.setattr(window.pipeline, 'numeric_id', 4)
+
+
+    if clear:
+        window.clear_history()
+    selection = window.session.selection
+    selection.select(selection.snapshot.detection_id(0))
+    replacement = recognize(0, '001')
+    window.pipeline.recognize_numeric = lambda *args: replacement
+    link = window.recognition_history._link_result
+
+    def delay(item):
+        # Simulate Live invalidation before the final result link settles.
+        selection.clear_numeric()
+        link(item)
+
+    monkeypatch.setattr(window.recognition_history, '_link_result', delay)
+    window.recognition_controller.run_numeric()
+    deliver(app, window.operations)
+
+    run = store.children(recorder.current_context.id)[-1]
+    linked, = run.recognition_results
+    refs = [store.get(key) for key in linked.artifact_ids if store.get(key).artifact_type == 'recognition_numeric']
+    evidence = {repo.payload(ref.id): ref for ref in refs}
+    assert set(evidence) == {replacement.evidence, counter.evidence}
+    assert replacement.evidence is not timer.evidence
+    assert evidence[counter.evidence].producer_id == (None if clear else old_run.id)
+    assert repo.payload(evidence[counter.evidence].id).recognition.inference.frame_logits is counter.inference.frame_logits
+    assert repo.payload(evidence[counter.evidence].id).recognition.inference.input_image is counter.inference.input_image
+    assert window.history_panel.select_record(run.id)
+    assert window.history_viewer.prepared.numeric_labels == ((0, '001'), (1, '0'))
+
+
+@pytest.mark.parametrize('standalone', [False, True])
+def test_numeric_publication_rejection_settles_without_recording_rejected_evidence(
+        app, window, tmp_path, monkeypatch, standalone):
+    from recognition_lab.recognition.results import NumericFailure, NumericRecognition
+    from tests.support.cells import board, grids_result, recognition
+    from tests.support.numeric import numeric_value
+
+    recorder, context = prepare(window, tmp_path)
+    repo, store = recorder.repository, recorder.repository.store
+    frame = window.session.frame
+    window.pipeline.numeric, window.pipeline.numeric_id = object(), 4
+    prediction = board()
+    result = grids_result(prediction)
+    cell = recognition(frame.image, result, result.grids[0], prediction)
+    rejected = numeric_value(frame.image, result, 1, '12')
+    publish = NumericRecognition.publish
+
+    def reject_source(value, source):
+        if value is rejected:
+            return publish(value, replace(source, image=source.image.copy()))
+        return publish(value, source)
+
+    monkeypatch.setattr(NumericRecognition, 'publish', reject_source)
+    selection = window.session.selection
+    if standalone:
+        window.recognition_controller.accept_result(result)
+        selection.select(selection.snapshot.detection_id(1))
+        window.pipeline.recognize_numeric = lambda *args: rejected
+        window.recognition_controller.run_numeric()
+    else:
+        window.pipeline.run_all = lambda *args, **kwargs: CompleteRecognition(
+            result, 'completed', cell_results={0: cell}, numeric_results={1: rejected},
+            numeric_status='completed')
+        window.recognition_controller.run('all')
+    deliver(app, window.operations)
+
+    execution, = recognition_executions(store, context)
+    linked, = execution.recognition_results
+    assert execution.status == Lifecycle.COMPLETED
+    assert not window.recognition_history._jobs
+    assert rejected.evidence is None
+    assert all(ref.artifact_type != 'recognition_numeric' for ref in store.execution_output_artifacts(execution.id))
+    if standalone:
+        assert linked.disposition == 'obsolete'
+        assert not selection.numeric_results
+    else:
+        assert linked.disposition == 'partial'
+        assert isinstance(selection.numeric_results[1], NumericFailure)
+        assert {store.get(key).artifact_type for key in linked.artifact_ids} == {
+            'recognition_detection', 'recognition_geometry', 'recognition_cells'}
+        assert any(repo.payload(key) is cell.evidence for key in linked.artifact_ids)

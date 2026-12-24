@@ -110,7 +110,7 @@ class NumericPreviews(QWidget):
         self.text.setText(f'Recognized: {text}')
         for title, preview, image, label in (
             (self.crop_title, self.crop_preview, result.crop_image, 'Original crop'),
-            (self.input_title, self.input_preview, result.inference.input_image, 'Model input'),
+            (self.input_title, self.input_preview, getattr(result.inference, 'input_image', None), 'Model input'),
         ):
-            title.setText(f'{label} · {image.width} × {image.height} px')
+            title.setText(label if image is None else f'{label} · {image.width} × {image.height} px')
             preview.set_image(image)

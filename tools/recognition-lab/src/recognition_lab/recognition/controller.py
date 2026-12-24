@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from concurrent.futures import CancelledError
+from dataclasses import replace
 
 from time import perf_counter
 from typing import TYPE_CHECKING
@@ -364,7 +365,8 @@ class RecognitionController:
         if errors:
             self.warn('Numeric recognition', 'Requires: ' + ', '.join(errors))
             return
-        image, result = self.session.frame.image, self.session.result
+        frame, result = self.session.frame, self.session.result
+        image = frame.image
         index = selection.detection_index()
         detection = result.detections[index]
         selected = selection.selected
@@ -375,9 +377,9 @@ class RecognitionController:
         detection_model_id = pipeline.yolo_id
 
         def current():
-            return (selection.numeric_revision == revision and self.session.frame is not None
+            return (selection.numeric_revision == revision and self.session.frame is frame
                     and selection.selection_revision == selection_revision
-                    and self.session.frame.image is image and self.session.result is result
+                    and self.session.result is result
                     and selection.selected == selected and selection.detection_index() == index
                     and 0 <= index < len(result.detections) and result.detections[index] is detection
                     and pipeline.numeric_id == model_id and pipeline.yolo_id == detection_model_id
@@ -394,11 +396,17 @@ class RecognitionController:
             if not current() or not _matches_numeric(value, image, result, index, model_id):
                 self.log_event('info', 'numeric recognition', 'Obsolete completion ignored', self.operations.current_job)
                 return
+            try:
+                value.publish(frame)
+            except ValueError as exc:
+                self.log_event('error', 'numeric recognition', str(exc), self.operations.current_job)
+                return
             selection.numeric_results[index] = value
             selection.numeric_status = 'completed'
             self.record_result(getattr(self.operations, 'current_job', None), 'numeric', value)
             self.derived_changed()
 
+        result.publish_detection(frame)
         self._start_recognition(lambda: pipeline.recognize_numeric(image, result, index), completed,
                                 operation='numeric recognition',
                                 configuration=lambda: self._history_configuration('numeric', index=index),
@@ -472,6 +480,18 @@ class RecognitionController:
         if ((frame is not None and self.session.frame is not frame)
                 or not self._can_publish_complete(outcome, image, model_ids, numeric_id)):
             return
+        published = {}
+        publication_errors = {}
+        for index, value in outcome.numeric_results.items():
+            try:
+                value.publish(self.session.frame)
+            except ValueError as exc:
+                publication_errors[index] = ('Numeric evidence publication failed', str(exc))
+            else:
+                published[index] = value
+        if publication_errors:
+            outcome = replace(outcome, numeric_results=published,
+                              numeric_errors=outcome.numeric_errors | publication_errors)
         cell = outcome.cell
         failures = run_failures(outcome, include_cells=True)
         reset_to_overview = (outcome.cell_status == 'completed' and not failures

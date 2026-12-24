@@ -10,7 +10,7 @@ import numpy as np
 from ..capture.frame import Frame
 from ..execution import ArtifactReference, ExecutionStore
 from ..execution.model import WorkflowResultLink
-from ..recognition.results import CellEvidence, DetectionResult, GeometryEvidence
+from ..recognition.results import CellEvidence, DetectionResult, GeometryEvidence, NumericEvidence
 from .images import ImageStorage, StoredImage
 
 
@@ -53,8 +53,7 @@ class HistoryRepository:
     """Own a store and independent payload snapshots for one application session.
 
     Callers may use store to create contexts, work and relationships. Register
-    payloads through this repository. Source frames and published detection and geometry evidence are
-    shared. Generic object payloads are returned as independent copies. A new
+    payloads through this repository. Source frames and published recognition evidence are shared. Generic object payloads are returned as independent copies. A new
     context and initial artifacts can represent retained live state after clear.
     The repository is single-writer and does not manage live state. An injected
     store is exclusively bound to this repository; either public clear method
@@ -112,7 +111,7 @@ class HistoryRepository:
         kind, payload = self._payloads[artifact_id]
         if kind == 'source':
             return payload.image
-        if kind in ('detection', 'geometry', 'cells'):
+        if kind in ('detection', 'geometry', 'cells', 'numeric'):
             return payload[0]
         return self.images.decode(payload) if kind == 'image' else deepcopy(payload)
 
@@ -161,6 +160,22 @@ class HistoryRepository:
     def cell_sources(self, artifact_id):
         kind, payload = self._payloads.get(artifact_id, (None, None))
         return payload[1] if kind == 'cells' else None
+
+    def record_numeric(self, evidence: NumericEvidence, source_id, detection_id, *, producer_id=None):
+        source = self._reference(source_id)
+        detection = self._reference(detection_id)
+        if (self.source(source_id) is not evidence.source
+                or detection.input_context_id != source.input_context_id
+                or self.payload(detection_id) is not evidence.detection):
+            raise ValueError('Numeric evidence belongs to different upstream recognition')
+        reference = self.store.create_artifact(source.input_context_id, 'recognition_numeric',
+                                               producer_id=producer_id)
+        self._payloads[reference.id] = ('numeric', (evidence, (source_id, detection_id)))
+        return reference
+
+    def numeric_sources(self, artifact_id):
+        kind, payload = self._payloads.get(artifact_id, (None, None))
+        return payload[1] if kind == 'numeric' else None
 
     def record_detection(self, source_id: str, result: DetectionResult, *, producer_id=None):
         source = self._reference(source_id)

@@ -12,6 +12,7 @@ from recognition_lab.history.resolution import resolve_workflow_result
 from recognition_lab.history.visualization import prepare_visualization, visualization_key
 from recognition_lab.recognition.results import CompleteRecognition, Crop, Detection, RecognitionResult
 from recognition_lab.recognition.trace import ExecutionTrace, TraceSpan
+from tests.support.numeric import numeric_value
 from tests.support.cells import board, grids_result, recognition
 
 
@@ -26,11 +27,6 @@ def setup():
     logs = []
     tracker = RecognitionExecutionRecorder(recorder, lambda *args: logs.append(args))
     return recorder, frame, context, tracker, logs
-
-
-def numeric(index, text):
-    return NS(detection_index=index, inference=NS(text=text, original_size=(4, 4), input_size=(8, 8), frame_path=(1,)),
-              crop=Crop((1, 2, 3, 4), False), model_id=4)
 
 
 def test_run_all_producers_data_flow_and_numeric_identity():
@@ -49,7 +45,7 @@ def test_run_all_producers_data_flow_and_numeric_identity():
         span(3, 0, 'Numeric recognition stage'), span(4, 3, 'timer (detection 2)'),
         span(5, 3, 'mine_counter (detection 3)'), span(6, 0, 'Cell recognition stage')))
     outcome = CompleteRecognition(result, 'completed', cell_results={cell.grid.detection_index: cell},
-                                  numeric_results={2: numeric(2, '9'), 1: numeric(1, '8')})
+                                  numeric_results={2: numeric_value(frame.image, result, 2, '9'), 1: numeric_value(frame.image, result, 1, '8')})
     tracker.record_result(1, 'all', outcome)
     tracker.succeeded(op)
     execution, = store.children(context.id)
@@ -95,14 +91,14 @@ def test_fallback_and_trace_failure_leave_execution_producers():
     op = NS(job=1, label='all recognition', history_configuration=lambda: {})
     tracker.started(op, frame)
     result = RecognitionResult([Detection('timer', .9, (0., 0., 2., 2.))])
-    outcome = CompleteRecognition(result, 'no_model', numeric_results={0: numeric(0, '7')})
+    outcome = CompleteRecognition(result, 'no_model', numeric_results={0: numeric_value(frame.image, result, 0, '7')})
     tracker.record_result(1, 'all', outcome)
     tracker.succeeded(op)
     execution, = store.children(context.id)
     artifacts = store.execution_output_artifacts(execution.id)
-    assert [a.artifact_type for a in artifacts] == ['recognition_detection', 'recognition_numeric_aggregate']
+    assert [a.artifact_type for a in artifacts] == ['recognition_detection', 'recognition_numeric']
     assert all(store.artifact_producer(a.id) == execution for a in artifacts)
-    assert recorder.repository.payload(artifacts[1].id).results[0].text == '7'
+    assert recorder.repository.payload(artifacts[1].id).text == '7'
     assert store.children(execution.id) == ()
     assert not logs
 
@@ -135,6 +131,12 @@ def test_individual_operation_producers(kind, label, span_name, artifact_type):
     recorder, frame, context, tracker, logs = setup()
     store = recorder.repository.store
     operation = NS(job=1, label=label, history_configuration=lambda: {})
+    if kind == 'numeric':
+        from recognition_lab.history.recognition import ReusedArtifacts
+
+        source = RecognitionResult([Detection('timer', .9, (0, 0, 10, 10))])
+        source.publish_detection(frame)
+        operation.history_reused_inputs = ReusedArtifacts(result=source, frame=frame, kinds=('detection',))
     tracker.started(operation, frame)
     trace = ExecutionTrace('trace', (span(0, None, span_name),))
     if kind in ('yolo', 'geometry'):
@@ -144,8 +146,7 @@ def test_individual_operation_producers(kind, label, span_name, artifact_type):
         source = grids_result(prediction)
         result = replace(recognition(frame.image, source, source.grids[0], prediction), execution_trace=trace)
     else:
-        result = numeric(0, '2')
-        result.execution_trace = trace
+        result = numeric_value(frame.image, source, 0, '2', trace=trace)
     tracker.record_result(1, kind, result)
     tracker.succeeded(operation)
     execution, = store.children(context.id)
@@ -158,7 +159,7 @@ def test_individual_operation_producers(kind, label, span_name, artifact_type):
     assert not logs
 
 
-def test_ambiguous_numeric_is_aggregated():
+def test_ambiguous_numeric_uses_execution_producer():
     recorder, frame, context, tracker, _ = setup()
     store = recorder.repository.store
     op = NS(job=1, label='all recognition', history_configuration=lambda: {})
@@ -167,11 +168,11 @@ def test_ambiguous_numeric_is_aggregated():
     result.execution_trace = ExecutionTrace('trace', (span(0, None, 'Run All'),
         span(1, 0, 'Detection stage'), span(2, 0, 'Numeric recognition stage'),
         span(3, 2, 'timer (detection 1)'), span(4, 2, 'timer (detection 1)')))
-    tracker.record_result(1, 'all', CompleteRecognition(result, 'completed', numeric_results={0: numeric(0, '5')}))
+    tracker.record_result(1, 'all', CompleteRecognition(result, 'completed', numeric_results={0: numeric_value(frame.image, result, 0, '5')}))
     tracker.succeeded(op)
     execution, = store.children(context.id)
     artifacts = store.execution_output_artifacts(execution.id)
-    assert [a.artifact_type for a in artifacts] == ['recognition_trace', 'recognition_detection', 'recognition_numeric_aggregate']
+    assert [a.artifact_type for a in artifacts] == ['recognition_trace', 'recognition_detection', 'recognition_numeric']
     assert artifacts[-1].producer_id == execution.id
 
 
@@ -184,7 +185,7 @@ def test_relationship_failure_does_not_change_work_outcomes(monkeypatch):
     result.execution_trace = ExecutionTrace('trace', (span(0, None, 'Run All'), span(1, 0, 'Detection stage'),
         span(2, 0, 'Numeric recognition stage'), span(3, 2, 'timer (detection 1)')))
     monkeypatch.setattr(store, 'add_dependency', lambda *args: (_ for _ in ()).throw(ValueError('dependency failed')))
-    tracker.record_result(1, 'all', CompleteRecognition(result, 'no_model', numeric_results={0: numeric(0, '5')}))
+    tracker.record_result(1, 'all', CompleteRecognition(result, 'no_model', numeric_results={0: numeric_value(frame.image, result, 0, '5')}))
     tracker.succeeded(op)
     execution, = store.children(context.id)
     assert execution.status == Lifecycle.COMPLETED
@@ -315,26 +316,6 @@ def test_input_failure_does_not_prevent_dependency(monkeypatch):
     assert any('input failed' in line[2] for line in logs)
 
 
-def test_numeric_aggregate_preserves_identity_and_invalid_attribution():
-    recorder, frame, context, tracker, _ = setup()
-    store = recorder.repository.store
-    job = NS(job=1, label='all recognition', history_configuration=lambda: {})
-    tracker.started(job, frame)
-    result = RecognitionResult([Detection('timer', .9, (0., 0., 2., 2.))])
-    result.execution_trace = ExecutionTrace('trace', (span(0, None, 'Run All'), span(1, 0, 'Detection stage')))
-    bad_index = numeric(12, 'first')
-    bad_index.detection = Detection('mine_counter', .8, (0., 0., 1., 1.))
-    second = numeric(0, 'second')
-    tracker.record_result(1, 'all', CompleteRecognition(result, 'no_model', numeric_results={12: bad_index, 'unknown': second}))
-    tracker.succeeded(job)
-    execution, = store.children(context.id)
-    artifacts = store.execution_output_artifacts(execution.id)
-    aggregate = next(a for a in artifacts if a.artifact_type == 'recognition_numeric_aggregate')
-    values = recorder.repository.payload(aggregate.id).results
-    assert [(v.detection_index, v.detection_name, v.text) for v in values] == [(12, 'mine_counter', 'first'), (0, None, 'second')]
-    assert any(a.artifact_type == 'recognition_detection' for a in artifacts)
-
-
 def test_numeric_conflicting_detection_name_is_not_attributed():
     recorder, frame, context, tracker, _ = setup()
     store = recorder.repository.store
@@ -344,12 +325,11 @@ def test_numeric_conflicting_detection_name_is_not_attributed():
     result.execution_trace = ExecutionTrace('trace', (span(0, None, 'Run All'),
         span(1, 0, 'Detection stage'), span(2, 0, 'Numeric recognition stage'),
         span(3, 2, 'timer (detection 1)')))
-    value = numeric(0, '1')
-    value.detection = Detection('mine_counter', .8, (0., 0., 1., 1.))
+    value = replace(numeric_value(frame.image, result, 0, '1'),
+                    detection=Detection('mine_counter', .8, (0., 0., 1., 1.)))
     tracker.record_result(1, 'all', CompleteRecognition(result, 'no_model', numeric_results={0: value}))
     execution, = store.children(context.id)
     artifacts = store.execution_output_artifacts(execution.id)
-    assert any(a.artifact_type == 'recognition_numeric_aggregate' for a in artifacts)
     assert not any(a.artifact_type == 'recognition_numeric' for a in artifacts)
 
 
@@ -435,40 +415,29 @@ def test_rejected_geometry_links_candidate_evidence():
     assert not logs
 
 
-def test_numeric_aggregate_requires_its_detection_and_yields_to_bound_individual():
-    from recognition_lab.history.result_snapshots import (
-        NumericResultSnapshot, NumericResultsSnapshot,
-    )
-
-    recorder, _, context, _, _ = setup()
+def test_numeric_display_requires_its_exact_detection_result():
+    recorder, frame, context, tracker, _ = setup()
     repo = recorder.repository
     store = repo.store
     image, *_ = store.initial_artifacts(context.id)
-    earlier = store.create_execution(context.id, 'all recognition')
     execution = store.create_execution(context.id, 'all recognition')
-    detections = [Detection('timer', .9, (1, 1, 5, 5)),
-                  Detection('mine_counter', .8, (7, 1, 11, 5))]
-    previous, current = [
-        repo.record_detection(image.id, RecognitionResult(detections).publish_detection(repo.source(image.id)),
-                              producer_id=owner.id)
-        for owner in (earlier, execution)
-    ]
-    operation = store.create_operation(execution.id, 'Numeric recognition', category='numeric')
-    store.add_input(operation.id, current.id)
-    timer = NumericResultSnapshot(0, '12', (4, 4), (8, 8), (), (1, 1, 5, 5), False, 1, 'timer')
-    counter = replace(timer, detection_index=1, text='06', detection_name='mine_counter')
-    individual = repo.record_result_payload(context.id, 'recognition_numeric', timer, producer_id=operation.id)
-    stale = repo.record_result_payload(
-        context.id, 'recognition_numeric_aggregate',
-        NumericResultsSnapshot((replace(counter, text='99'),), previous.id), producer_id=earlier.id)
-    aggregate = repo.record_result_payload(
-        context.id, 'recognition_numeric_aggregate',
-        NumericResultsSnapshot((replace(timer, text='11'), counter), current.id), producer_id=execution.id)
+    detections = [Detection('timer', .9, (1, 1, 5, 5))]
+    current = RecognitionResult(detections)
+    previous = RecognitionResult(detections)
+    detection = repo.record_detection(image.id, current.publish_detection(frame))
+    stale_detection = repo.record_detection(image.id, previous.publish_detection(frame))
+    evidence = numeric_value(frame.image, current, 0, '12').publish(frame)
+    stale = numeric_value(frame.image, previous, 0, '99').publish(frame)
+    with pytest.raises(ValueError, match='upstream recognition'):
+        repo.record_numeric(stale, image.id, detection.id)
+    individual = tracker._record_numeric(evidence.recognition, image, detection)
+    assert tracker._record_numeric(evidence.recognition, image, detection) is individual
+    with pytest.raises(ValueError, match='upstream recognition'):
+        tracker._record_numeric(evidence.recognition, image, stale_detection)
+    unrelated = repo.record_numeric(stale, image.id, stale_detection.id)
     repo.link_result(execution.id, disposition='partial', source_id=image.id,
-                     artifacts=(current.id, individual.id, stale.id, aggregate.id))
-    link, = store.get(execution.id).recognition_results
-    state = resolve_workflow_result(repo, execution, link)
+                                  artifacts=(detection.id, individual.id, unrelated.id))
+    state = resolve_workflow_result(repo, execution, store.get(execution.id).recognition_results[0])
     prepared = prepare_visualization(repo, visualization_key(repo, state, image.id))
-
-    assert prepared.numeric_labels == ((0, '12'), (1, '06'))
-    assert prepared.numeric_results == ((individual.id, timer), (aggregate.id, counter))
+    assert prepared.numeric_labels == ((0, '12'),)
+    assert prepared.numeric_results == ((individual.id, evidence),)
