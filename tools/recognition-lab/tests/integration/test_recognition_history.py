@@ -667,9 +667,13 @@ def test_independent_full_board_cell_delivery(app, window, tmp_path):
     assert first.status == Lifecycle.COMPLETED and first_ref.artifact_type == 'recognition_cells'
     assert store.artifact_producer(first_ref.id) == first
     assert store.input_artifacts(first.id) == (store.initial_artifacts(context.id)[0],)
-    original = recorder.repository.payload(first_ref.id).predictions
-    prediction.visible_predictions[:] = 5
-    assert recorder.repository.payload(first_ref.id).predictions == original
+    evidence = recorder.repository.payload(first_ref.id)
+    assert evidence is selection.cell_result.evidence
+    assert evidence.board is prediction
+    assert evidence.source is window.session.frame
+    assert evidence.grid is result.grids[0]
+    assert evidence.board.cell_images is prediction.cell_images
+    assert not prediction.visible_predictions.flags.writeable
 
 
 def test_independent_numeric_delivery(app, window, tmp_path):
@@ -1269,3 +1273,54 @@ def test_workflow_link_retry_uses_its_evidence_after_live_replacement(app, windo
     if mode == 'all':
         assert repo.payload(replacement[1].id) is window.session.result.geometry_evidence
         assert repo.payload(original[1].id) is not repo.payload(replacement[1].id)
+
+
+@pytest.mark.parametrize('clear', [False, True])
+def test_standalone_cell_replacement_keeps_unaffected_grid(app, window, tmp_path, clear):
+    from tests.support.cells import board, grids_result, recognition
+
+    recorder, context = prepare(window, tmp_path)
+    repo, store = recorder.repository, recorder.repository.store
+    window.pipeline.phase, window.pipeline.phase_id = object(), 2
+    window.pipeline.cell, window.pipeline.cell_id = object(), 3
+    first, second = board(), board(offset=10)
+    result = grids_result(first, second)
+    frame = window.session.frame
+    values = {index: recognition(frame.image, result, grid, prediction)
+              for index, (grid, prediction) in enumerate(zip(result.grids, (first, second), strict=True))}
+    window.pipeline.run_all = lambda *args, **kwargs: CompleteRecognition(result, 'completed', cell_results=values)
+    window.recognition_controller.run('all')
+    deliver(app, window.operations)
+    original_run, = recognition_executions(store, context)
+
+    def linked_cells(run):
+        link, = run.recognition_results
+        return [(ref, repo.payload(ref.id)) for key in link.artifact_ids
+                if (ref := store.get(key)).artifact_type == 'recognition_cells']
+
+    assert {evidence for _, evidence in linked_cells(original_run)} == {value.evidence for value in values.values()}
+
+    if clear:
+        window.clear_history()
+    selection = window.session.selection
+    selection.select(selection.snapshot.geometry_id(0))
+    replacement = recognition(frame.image, result, result.grids[0], board())
+    window.pipeline.recognize_cells = lambda *args: replacement
+    window.recognition_controller.run_cells()
+    deliver(app, window.operations)
+
+    new_context = recorder.current_context
+    run = store.children(new_context.id)[-1]
+    linked = linked_cells(run)
+    assert len(linked) == 2
+    assert {evidence for _, evidence in linked} == {replacement.evidence, values[1].evidence}
+    assert replacement.evidence is not values[0].evidence
+    unaffected, = (ref for ref, evidence in linked if evidence is values[1].evidence)
+    if clear:
+        assert unaffected.producer_id is None
+        assert store.children(new_context.id) == (run,)
+        with pytest.raises(KeyError):
+            store.get(original_run.id)
+    else:
+        assert unaffected.producer_id == original_run.id
+        assert {evidence for _, evidence in linked_cells(original_run)} == {value.evidence for value in values.values()}

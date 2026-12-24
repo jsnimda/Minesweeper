@@ -5,11 +5,10 @@ from types import SimpleNamespace
 from PIL import Image
 import numpy as np
 
-from recognition_lab.history.result_snapshots import (
-    cell_result_snapshot, numeric_result_snapshot,
-)
+from recognition_lab.capture.frame import Frame
+from recognition_lab.history.result_snapshots import numeric_result_snapshot
 from recognition_lab.history.visualization import HistoricalVisualization, RecordedGeometry
-from recognition_lab.inspection.cell_inspection import cell_details, recorded_cell_details
+from recognition_lab.inspection.cell_inspection import cell_details
 from recognition_lab.inspection.historical_recognition import HistoricalRecognition
 from recognition_lab.inspection.inspector import inspector_sections
 from recognition_lab.inspection.inspector_controller import inspection_content
@@ -84,14 +83,15 @@ def test_geometry_and_cell_sections_use_recorded_grid_values():
     source.grids[0].compact_result.status = 'rejected'
     source.grids[0].compact_result.accepted = False
     source.grids[0].compact_result.reasons = ('test rejection',)
-    first, second = (recognition(object(), source, grid, prediction)
+    frame = Frame(np.zeros((20, 30, 3), dtype=np.uint8), None, 'test')
+    first, second = (recognition(frame.image, source, grid, prediction)
                      for grid, prediction in zip(source.grids, (first, second), strict=True))
     second.board.visible_probabilities[0, 0, 0] = .75
     second.board.visible_probabilities[0, 1, 0] = .99  # Invalid extraction.
     result = HistoricalVisualization(
         detections=tuple(source.detections), detection_artifact='detections', geometry_artifact='geometry',
         grids=tuple(RecordedGeometry(grid, grid.detection_index) for grid in source.grids),
-        cell_results=(('cells-2', cell_result_snapshot(second)),),
+        cell_results=(('cells-2', second.publish(frame)),),
     )
     historical = HistoricalRecognition(result, 'image', None, lambda: None)
     live = RecognitionSelection()
@@ -138,8 +138,9 @@ def test_geometry_and_cell_sections_use_recorded_grid_values():
         'Minimum confidence': '0.5', 'Maximum confidence': '0.75',
     }
 
-    second.board.extraction_valid[:] = False
-    invalid = cell_result_snapshot(second)
+    invalid_board = board(offset=10)
+    invalid_board.extraction_valid[:] = False
+    invalid = recognition(frame.image, source, source.grids[1], invalid_board).publish(frame)
     historical = HistoricalRecognition(replace(result, cell_results=(('cells-2', invalid),)),
                                        'image', cell, lambda: None)
     _, summary, *_, supplemental = historical.sections('record')
@@ -151,9 +152,13 @@ def test_geometry_and_cell_sections_use_recorded_grid_values():
 def test_cell_predictions_match_live_and_invalid_slots_have_no_predictions():
     prediction = board()
     source = grids_result(prediction)
-    original = cell_result_snapshot(recognition(object(), source, source.grids[0], prediction))
+    frame = Frame(np.zeros((20, 20, 3), dtype=np.uint8), None, 'test')
+    original = recognition(frame.image, source, source.grids[0], prediction).publish(frame)
     for selected in ((0, 0), (0, 1)):
-        recorded = recorded_cell_details(original, prediction, selected, None)
+        recorded = cell_details(original.board, selected)
         live = cell_details(prediction, selected)
-        assert recorded == replace(live, patch=None, invalid_mass=None)
+        assert recorded.prediction == live.prediction
+        np.testing.assert_array_equal(recorded.patch, live.patch)
+        assert not recorded.patch.flags.writeable
+        assert np.shares_memory(recorded.patch, prediction.cell_images)
     assert recorded.prediction is recorded.visible is recorded.confidence is None

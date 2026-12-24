@@ -85,24 +85,3 @@ def prediction_details(row, col, rect, patch, prediction, visible, surface, cont
         None if content is None else probability_rows(CONTENT_CLASSES, content),
         invalid_mass,
     )
-
-
-def recorded_cell_details(snapshot, board, selected, source):
-    row, col = selected
-    rect = selected_bounds(board, selected)
-    if rect is None:
-        return None
-    patch = None
-    if source is not None:
-        left, top, right, bottom = rect
-        x0, y0 = max(0, math.floor(left)), max(0, math.floor(top))
-        x1, y1 = min(source.width, math.ceil(right)), min(source.height, math.ceil(bottom))
-        if x0 < x1 and y0 < y1:
-            patch = np.asarray(source.crop((x0, y0, x1, y1)).convert("RGB"))
-    if not snapshot.extraction_valid[row][col]:
-        return CellDetails(row, col, rect, patch, False)
-    return prediction_details(
-        row, col, rect, patch, snapshot.predictions[row][col], snapshot.visible_probabilities[row][col],
-        None if snapshot.surface_probabilities is None else snapshot.surface_probabilities[row][col],
-        None if snapshot.content_probabilities is None else snapshot.content_probabilities[row][col],
-    )

@@ -56,7 +56,11 @@ def test_single_step_records_plan_report_and_results(app, game):
     inputs = plan['decision_inputs']
     assert repo.payload(inputs['detection']).source is original
     assert repo.payload(inputs['geometry']) is game.window.session.result.geometry_evidence
-    assert all(value is None for role, value in inputs.items() if role not in ('detection', 'geometry'))
+    assert inputs['observation'] == before.source_id
+    before_cell = repo.payload(inputs['recognition'])
+    assert before_cell is game.initial.evidence
+    assert before_cell.source is original
+    assert inputs['solver_input'] is inputs['solver_result'] is None
     assert {'gameplay_recapture', 'recognition_cells', 'solver_result'} <= artifacts.keys()
     stages = stages_for(repo, execution, Lifecycle.COMPLETED)
     assert [op.name for op in stages] == ['Mouse execution', 'Recapture', 'Cell recognition', 'Solver analysis']
@@ -398,7 +402,7 @@ def test_gameplay_history_tree_preserves_order_inspection_and_summary(app, game)
 def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, game, monkeypatch, clear_history):
     from recognition_lab.history.gameplay_presentation import gameplay_views
     from recognition_lab.history.resolution import resolve_state
-    from tests.integration.test_gameplay_workflow import board
+    from tests.integration.test_gameplay_workflow import board as gameplay_board
     from tests.support.cells import grids_result, recognition
 
     context = context_for(game)
@@ -411,7 +415,7 @@ def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, gam
         wait_until(lambda: not w.operations.active, 'standalone operation to finish')
 
     monkeypatch.setattr(w.lifecycle_controller, 'update_loaded', lambda: None)
-    first, second = board(game.states), board(game.states)
+    first, second = gameplay_board(game.states), gameplay_board(game.states)
     source = grids_result(first, second)
     for grid in source.grids:
         candidate = grid.compact_result.candidate_geometry
@@ -419,7 +423,7 @@ def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, gam
     monkeypatch.setattr(w.pipeline, 'detect', lambda *args: source)
     monkeypatch.setattr(w.pipeline, 'geometry', lambda *args: source)
     monkeypatch.setattr(w.pipeline, 'recognize_cells', lambda image, result, grid: recognition(
-        image, result, grid, (first, second)[grid.detection_index]))
+        image, result, grid, gameplay_board(game.states) if result.carried_geometry else (first, second)[grid.detection_index]))
     w.recognition_controller.run('all')
     drain_operation()
     selection = w.session.selection
@@ -496,6 +500,14 @@ def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, gam
         np.testing.assert_array_equal(repo.payload(image.id), repo.payload(original_image.id))
         cell, board = store.input_artifacts(analysis.id)
         assert cell == artifacts['recognition_cells']
+        before_cell, after_cell = repo.payload(original_cell.id), repo.payload(cell.id)
+        assert after_cell is w.session.selection.cell_result.evidence
+        assert before_cell is not after_cell
+        assert after_cell.source is repo.source(image.id) is w.session.frame
+        assert before_cell.source is repo.source(original_image.id)
+        assert before_cell.board.cell_images is not after_cell.board.cell_images
+        assert after_cell.geometry is source.geometry_evidence
+        assert (after_cell.detection_index, after_cell.original_detection_index, after_cell.geometry_index) == (0, 1, 1)
         accepted = w.solver_controller.current_result
         assert repo.payload(board.id)['cells'] == accepted.logical_board.cells
         assert repo.payload(board.id)['total_mines'] == accepted.logical_board.total_mines
@@ -588,8 +600,10 @@ def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, gam
     assert carried.detection_indices == (1,)
     assert carried.detections[0] is evidence.detections[1]
     original_detections = evidence.detections
+    live_cells = w.session.selection.cell_result.evidence
     removed = tuple(work.id for work in store.children(context.id))
     w.clear_history()
+    assert w.session.selection.cell_result.evidence is live_cells
     w.solver_controller.run()
     drain_operation()
     resumed = w.history_recorder.current_context
@@ -599,6 +613,10 @@ def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, gam
     retained, = (ref for ref in store.input_artifacts(solver.id)
                  if ref.artifact_type == 'recognition_detection')
     assert retained.producer_id is None and retained.id in link.artifact_ids
+    retained_cells, = (ref for ref in store.input_artifacts(solver.id)
+                       if ref.artifact_type == 'recognition_cells')
+    assert retained_cells.producer_id is None and retained_cells.id in link.artifact_ids
+    assert repo.payload(retained_cells.id) is live_cells
     original_source = repo.detection_source(retained.id)
     assert original_source != initial.id == link.source_id
     assert repo.source(original_source) is evidence.source is detection_source
@@ -619,6 +637,22 @@ def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, gam
     for execution_id in removed:
         with pytest.raises(KeyError):
             store.get(execution_id)
+
+    viewer.return_to_live()
+    w.clear_history()
+    monkeypatch.setattr(controller, '_capture', original_capture)
+    controller.start()
+    wait_for_gameplay(w)
+    fresh = w.history_recorder.current_context
+    gameplay, = store.children(fresh.id)
+    before, after = gameplay.recognition_results
+    reused = [store.get(key) for key in before.artifact_ids
+              if store.get(key).artifact_type == 'recognition_cells']
+    reused_cell, = reused
+    assert reused_cell.producer_id is None and repo.payload(reused_cell.id) is live_cells
+    assert repo.source(before.source_id) is live_frame
+    assert repo.source(after.source_id) is w.session.frame
+    assert w.session.selection.cell_result.evidence is not live_cells
 
 
 def test_standalone_solver_history_timing_and_workload(app, game):
@@ -644,3 +678,43 @@ def test_standalone_solver_history_timing_and_workload(app, game):
     assert timeline.selected_identity == (worker.id, worker.root.id)
     assert window.inspector_pages.currentWidget() is performance.inspector
     panel.return_to_live()
+
+
+def test_gameplay_uses_standalone_geometry_binding_after_failed_recapture_recognition(app, game, monkeypatch):
+    from tests.support.operations import deliver
+
+    context = context_for(game)
+    w = game.window
+    repo = w.history_recorder.repository
+    store = repo.store
+    controller = w.gameplay_controller
+    monkeypatch.setattr(game.mouse, 'click', lambda **kwargs: game.mouse.clicks.append(kwargs))
+    with monkeypatch.context() as patch:
+        def fail(*args):
+            raise RuntimeError('recognition failed on recapture')
+
+        patch.setattr(w.pipeline, 'recognize_cells', fail)
+        controller.start()
+        wait_for_gameplay(w)
+
+    failed, = store.children(context.id)
+    assert failed.status == Lifecycle.FAILED
+    assert w.session.result.carried_geometry
+    w.recognition_controller.run_cells()
+    deliver(app, w.operations)
+    standalone = store.children(context.id)[-1]
+    base_geometry, = [ref for ref in store.input_artifacts(standalone.id)
+                      if ref.artifact_type == 'recognition_geometry']
+    base = w.session.frame
+    assert repo.source(repo.geometry_binding(base_geometry.id).display_id) is base
+
+    w.solver_controller.run()
+    deliver(app, w.operations)
+    controller.start()
+    wait_for_gameplay(w)
+    resumed = store.children(context.id)[-1]
+    assert resumed.status == Lifecycle.COMPLETED
+    w.history_viewer.select((resumed.id, 'after'))
+    assert w.history_viewer.prepared.reused_geometry
+    assert w.history_viewer.prepared.boards == (w.session.selection.cell_result.board,)
+    assert w.history_viewer.solver is not None

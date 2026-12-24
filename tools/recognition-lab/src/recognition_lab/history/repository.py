@@ -10,7 +10,7 @@ import numpy as np
 from ..capture.frame import Frame
 from ..execution import ArtifactReference, ExecutionStore
 from ..execution.model import WorkflowResultLink
-from ..recognition.results import DetectionResult, GeometryEvidence
+from ..recognition.results import CellEvidence, DetectionResult, GeometryEvidence
 from .images import ImageStorage, StoredImage
 
 
@@ -112,7 +112,7 @@ class HistoryRepository:
         kind, payload = self._payloads[artifact_id]
         if kind == 'source':
             return payload.image
-        if kind in ('detection', 'geometry'):
+        if kind in ('detection', 'geometry', 'cells'):
             return payload[0]
         return self.images.decode(payload) if kind == 'image' else deepcopy(payload)
 
@@ -143,6 +143,24 @@ class HistoryRepository:
         reference = self.store.create_artifact(context_id, artifact_type, producer_id=producer_id)
         self._payloads[reference.id] = ('object', snapshot)
         return reference
+
+    def record_cells(self, evidence: CellEvidence, source_id, *, detection_id=None,
+                     geometry_id=None, producer_id=None):
+        source = self._reference(source_id)
+        if not isinstance(evidence, CellEvidence) or self.source(source_id) is not evidence.source:
+            raise ValueError('Cell evidence belongs to another acquisition')
+        for identity, expected in ((detection_id, evidence.geometry.detection),
+                                   (geometry_id, evidence.geometry)):
+            if identity is not None and (self._reference(identity).input_context_id != source.input_context_id
+                                         or self.payload(identity) is not expected):
+                raise ValueError('Cell evidence belongs to different upstream recognition')
+        reference = self.store.create_artifact(source.input_context_id, 'recognition_cells', producer_id=producer_id)
+        self._payloads[reference.id] = ('cells', (evidence, (source_id, detection_id, geometry_id)))
+        return reference
+
+    def cell_sources(self, artifact_id):
+        kind, payload = self._payloads.get(artifact_id, (None, None))
+        return payload[1] if kind == 'cells' else None
 
     def record_detection(self, source_id: str, result: DetectionResult, *, producer_id=None):
         source = self._reference(source_id)

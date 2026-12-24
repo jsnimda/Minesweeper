@@ -208,7 +208,8 @@ class CellRequest:
 
 class RecognitionSelection:
     """Owns the current snapshot and selection, independent of any UI widget."""
-    def __init__(self):
+    def __init__(self, *, current_frame=None):
+        self._current_frame = current_frame
         self.snapshot = None
         self.detection_identity = None
         self.geometry_identity = None
@@ -285,6 +286,8 @@ class RecognitionSelection:
     def publish_cell_result(self, identity: ResultId, value: CellRecognition) -> bool:
         if not self._eligible(identity, value):
             return False
+        if self._current_frame is not None:
+            value.publish(self._current_frame())
         if self._cells.get(identity) is not value:
             self.clear_cell_result(identity)
             self._cells[identity] = value

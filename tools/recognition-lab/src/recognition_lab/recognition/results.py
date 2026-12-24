@@ -2,11 +2,13 @@
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from .geometry_ownership import lock_mapping, seal_compact
+from .geometry_ownership import lock_arrays, lock_mapping, seal_compact
 from .provenance import DetectionProvenance, GeometryProvenance
 from .trace import ExecutionTrace
 
 if TYPE_CHECKING:
+    from cell_recognition.inference import BoardRecognitionResult
+
     from ..capture.frame import Frame
 
 
@@ -240,9 +242,50 @@ class RunPerformance:
 
 
 @dataclass(frozen=True)
+class CellModelSettings:
+    architecture: str
+    extraction_implementation: str
+    preprocessing: tuple[tuple[str, str | int], ...]
+    checkpoint_epoch: int | None
+
+
+@dataclass(frozen=True, eq=False)
+class CellEvidence:
+    """Original full-board output and its extraction inputs.
+
+    Arrays transfer to borrowed-read ownership. Consumers making changes must
+    take working copies. NumPy flags guard ordinary writes, including through
+    newly derived cell image views.
+    """
+    board: "BoardRecognitionResult"
+    source: "Frame"
+    geometry: GeometryEvidence
+    grid: GeometryResult
+    geometry_index: int
+    original_detection_index: int
+    model_id: int
+    checkpoint_path: str | None
+    checkpoint_sha256: str | None
+    fingerprint_status: str
+    film_surface_context_enabled: bool | None
+    model_settings: CellModelSettings | None
+
+    @property
+    def class_order(self):
+        """Class IDs index the canonical visible, surface and content heads."""
+        from cell_recognition.labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES
+
+        return VISIBLE_CLASSES, SURFACE_CLASSES, CONTENT_CLASSES
+
+    @property
+    def detection_index(self):
+        return self.grid.detection_index
+
+
+@dataclass(frozen=True)
 class CellRecognition:
     """One inference result linked to its original frame, grid and model load."""
-    board: object
+    board: "BoardRecognitionResult"
     source_image: object
     source_result: RecognitionResult
     grid: GeometryResult
@@ -254,6 +297,30 @@ class CellRecognition:
     execution_device: str | None = None
     execution_trace: ExecutionTrace | None = None
     film_surface_context_enabled: bool | None = None
+
+    model_settings: CellModelSettings | None = None
+    evidence: CellEvidence | None = field(default=None, init=False, repr=False, compare=False)
+
+    def publish(self, frame: "Frame") -> CellEvidence:
+        if self.source_image is not frame.image:
+            raise ValueError('Cell recognition belongs to another acquisition')
+        if self.evidence is None:
+            result = self.source_result
+            geometry = result.publish_geometry(frame)
+            index = next(i for i, grid in enumerate(result.grids) if grid is self.grid)
+            geometry_index = index if result.geometry_indices is None else result.geometry_indices[index]
+            local = self.grid.detection_index
+            original = local if result.detection_indices is None else result.detection_indices[local]
+            lock_arrays(*vars(self.board).values())
+            evidence = CellEvidence(
+                self.board, frame, geometry, self.grid, geometry_index, original, self.model_id,
+                self.checkpoint_path, self.checkpoint_sha256, self.fingerprint_status,
+                self.film_surface_context_enabled, self.model_settings,
+            )
+            object.__setattr__(self, 'evidence', evidence)
+        elif self.evidence.source is not frame:
+            raise ValueError('Cell recognition belongs to another acquisition')
+        return self.evidence
 
     def summary(self):
         board = self.board

@@ -63,28 +63,22 @@ class CellInspector(QWidget):
             self.summary.setText('Recognition available; select a cell to inspect it.')
             return
         rect = ', '.join(repr(value) for value in detail.rectangle)
-        bounds_label = 'Fitted cell bounds' if historical else 'Source rectangle'
         text = (f'Row {detail.row}, column {detail.column} (zero-based)\n'
-                f'{bounds_label} (left, top, right, bottom): ({rect})\n'
+                f'Source rectangle (left, top, right, bottom): ({rect})\n'
                 f'Extraction: {"valid" if detail.valid else "invalid"}')
         if not detail.valid:
             text += '\nPrediction and probabilities are not meaningful for an invalid extraction slot.'
         else:
             text += f'\nPredicted visible state: {detail.prediction}\nMaximum canonical probability: {detail.confidence:.9g}'
         if historical:
-            text = f'Historical · read-only\n{provenance}\n{text}\nModel input and extraction rectangle were not retained.'
-            if detail.valid and (detail.surface is None or detail.content is None):
-                text += '\nFactorized-head evidence is incomplete or was not retained.'
-            if detail.valid:
-                text += '\nInvalid probability mass was not retained.'
+            text = f'Historical · read-only\n{provenance}\n{text}'
         self.summary.setText(text)
         if detail.patch is None:
-            self.preview_title.setText('Source image crop unavailable')
+            self.preview_title.setText('Extracted model input unavailable')
         else:
             patch = np.ascontiguousarray(detail.patch)
             height, width = patch.shape[:2]
-            label = 'Source image crop' if historical else 'Extracted model input'
-            self.preview_title.setText(f'{label} ({width} × {height} RGB)')
+            self.preview_title.setText(f'Extracted model input ({width} × {height} RGB)')
             image = QImage(patch.data, width, height, patch.strides[0], QImage.Format.Format_RGB888).copy()
             self.preview.setPixmap(QPixmap.fromImage(image).scaled(128, 128, Qt.AspectRatioMode.KeepAspectRatio,
                                                                    Qt.TransformationMode.FastTransformation))

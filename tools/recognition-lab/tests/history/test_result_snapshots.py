@@ -6,7 +6,7 @@ import pytest
 from recognition_lab.capture.frame import Frame
 from recognition_lab.history.repository import GeometryBinding, HistoryRepository
 
-from recognition_lab.history.result_snapshots import cell_result_snapshot, numeric_result_snapshot
+from recognition_lab.history.result_snapshots import numeric_result_snapshot
 from recognition_lab.recognition.results import Crop, Detection, GeometryResult, RecognitionResult
 
 
@@ -39,15 +39,7 @@ def test_shared_geometry_retains_fractional_edges_and_rejected_evidence():
     assert result.publish_geometry(frame) is evidence
 
 
-def test_cell_and_numeric_snapshots_copy_only_value_evidence():
-    probs = np.array([[[.25, .75]]])
-    board = SimpleNamespace(x_edges=np.array([1., 4.]), y_edges=np.array([2., 6.]),
-                            extraction_valid=np.array([[True]]), visible_predictions=np.array([[1]]),
-                            visible_probabilities=probs, surface_probabilities=None, content_probabilities=None)
-    cell = SimpleNamespace(board=board, grid=SimpleNamespace(detection_index=2), model_id=4)
-    snapshot = cell_result_snapshot(cell)
-    probs[:] = 0
-    assert snapshot.visible_probabilities == (((.25, .75),),)
+def test_numeric_snapshot_copies_value_evidence():
     inference = SimpleNamespace(text='123', original_size=(10, 8), input_size=(20, 16), frame_path=(1, 2, 3))
     numeric = SimpleNamespace(inference=inference, detection_index=1, crop=Crop((1, 2, 3, 4), False), model_id=7)
     assert numeric_result_snapshot(numeric).text == '123'
@@ -65,17 +57,30 @@ def test_cell_and_numeric_result_registration():
     tracker = RecognitionExecutionRecorder(recorder, lambda *args: None)
     operation = SimpleNamespace(job=1, label='cell recognition', history_configuration=lambda: {})
     tracker.started(operation, frame)
-    board = SimpleNamespace(x_edges=np.array([0., 1.]), y_edges=np.array([0., 1.]),
-                            extraction_valid=np.array([[True]]), visible_predictions=np.array([[1]]),
-                            visible_probabilities=np.array([[[.2, .8]]]), surface_probabilities=None,
-                            content_probabilities=None)
-    cell = SimpleNamespace(board=board, grid=SimpleNamespace(detection_index=0), model_id=4)
+    from tests.support.cells import board, grids_result, recognition
+
+    prediction = board()
+    prediction.visible_logits = np.ones_like(prediction.visible_probabilities)
+    prediction.surface_logits = None
+    source = grids_result(prediction)
+    cell = recognition(frame.image, source, source.grids[0], prediction)
     tracker.record_result(1, 'cell', cell)
     tracker.succeeded(operation)
     execution, = recorder.repository.store.children(context.id)
     artifact, = recorder.repository.store.output_artifacts(execution.id)
     assert execution.status == Lifecycle.COMPLETED
-    assert recorder.repository.payload(artifact.id).predictions == ((1,),)
+    evidence = recorder.repository.payload(artifact.id)
+    assert evidence is cell.evidence
+    assert evidence.source is frame
+    assert evidence.geometry is source.geometry_evidence
+    assert evidence.board is prediction
+    assert evidence.model_id == 3 and evidence.checkpoint_sha256 == 'digest'
+    assert evidence.board.surface_logits is None
+    for name in ('visible_predictions', 'visible_probabilities', 'visible_logits', 'invalid_mass',
+                 'extraction_valid', 'source_rectangles', 'cell_images'):
+        value = getattr(evidence.board, name)
+        assert value is getattr(prediction, name)
+        assert not value.flags.writeable
     operation2 = SimpleNamespace(job=2, label='numeric recognition', history_configuration=lambda: {})
     tracker.started(operation2, frame)
     inference = SimpleNamespace(text='123', original_size=(10, 8), input_size=(20, 16), frame_path=(1, 2, 3))
@@ -86,3 +91,40 @@ def test_cell_and_numeric_result_registration():
     result, = recorder.repository.store.output_artifacts(execution2.id)
     assert result.artifact_type == 'recognition_numeric'
     assert recorder.repository.payload(result.id).text == '123'
+
+
+def test_delayed_cell_recording_uses_the_request_acquisition():
+    from recognition_lab.history.recording import HistoryRecorder
+    from recognition_lab.history.recognition import RecognitionExecutionRecorder
+    from tests.support.cells import board, grids_result, recognition
+
+    recorder = HistoryRecorder()
+    old_frame = Frame(np.zeros((20, 20, 3), dtype=np.uint8), None, 'old')
+    old_context = recorder.record_file(old_frame, 'old.png')
+    tracker = RecognitionExecutionRecorder(recorder, lambda *args: pytest.fail(str(args)))
+    operation = SimpleNamespace(job=1, label='cell recognition', history_configuration=lambda: {})
+    tracker.started(operation, old_frame)
+    original = board()
+    old_result = grids_result(original)
+    old_cell = recognition(old_frame.image, old_result, old_result.grids[0], original)
+    evidence = old_cell.publish(old_frame)
+
+    new_frame = Frame(np.zeros_like(old_frame.image), None, 'new')
+    recorder.record_file(new_frame, 'new.png')
+    replacement = board()
+    new_result = grids_result(replacement)
+    new_cell = recognition(new_frame.image, new_result, new_result.grids[0], replacement)
+    assert new_cell.publish(new_frame) is not evidence
+    np.testing.assert_array_equal(replacement.visible_predictions, original.visible_predictions)
+
+    tracker.record_result(1, 'cell', old_cell)
+    tracker.succeeded(operation)
+    repo = recorder.repository
+    execution, = repo.store.children(old_context.id)
+    artifact, = repo.store.output_artifacts(execution.id)
+    source, *_ = repo.store.initial_artifacts(old_context.id)
+    assert repo.cell_sources(artifact.id)[0] == source.id
+    assert repo.payload(artifact.id) is evidence
+    assert repo.payload(artifact.id).board.cell_images is original.cell_images
+    assert tracker.cell_artifact(old_cell, old_context.id) is artifact
+    assert tracker.cell_artifact(new_cell, old_context.id) is None

@@ -329,13 +329,14 @@ class RecognitionController:
             self.warn('Cell recognition', 'Requires: ' + ', '.join(errors))
             return
         pipeline = self.pipeline
+        frame = self.session.frame
         request = selection.begin_cells()
         reused = self.capture_reused('detection', 'geometry')
         self._cell_request = request
         self.derived_changed()
 
         def completed(value):
-            if not selection.cell_request_is_current(request):
+            if self.session.frame is not frame or not selection.cell_request_is_current(request):
                 if selection.discard_cell_request(request):
                     self.derived_changed()
                 self.log_event('info', 'cell recognition', 'Obsolete completion ignored', self.operations.current_job)

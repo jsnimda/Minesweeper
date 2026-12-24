@@ -139,7 +139,7 @@ class HistoricalRecognition:
         if identity.kind == 'numeric':
             return 'Numeric result', value.text or 'Empty prediction'
         if identity.kind == 'cell':
-            return 'Cell recognition', f'{np.count_nonzero(value.extraction_valid)} valid extractions'
+            return 'Cell recognition', f'{np.count_nonzero(value.board.extraction_valid)} valid extractions'
         status = value.status or 'Validation unavailable'
         if identity.kind == 'lattice':
             xs, ys = value.candidate_edges
@@ -237,8 +237,8 @@ def _fitted_axis(edges, indices):
 
 
 def _recorded_cell_section(value):
-    rows, columns = len(value.y_edges) - 1, len(value.x_edges) - 1
-    valid = int(np.count_nonzero(value.extraction_valid))
+    rows, columns = value.board.rows, value.board.columns
+    valid = int(np.count_nonzero(value.board.extraction_valid))
     total = rows * columns
     summary = f'Recognized {rows} × {columns}: {valid} valid, {total - valid} invalid'
     return cell_recognition_section(rows, columns, valid, summary)
@@ -267,8 +267,8 @@ def _recorded_geometry_properties(grid):
 
 
 def _recorded_cell_properties(value):
-    valid = np.asarray(value.extraction_valid, dtype=bool)
-    confidence = np.asarray(value.visible_probabilities)[valid].max(axis=-1) if valid.any() else None
+    valid = np.asarray(value.board.extraction_valid, dtype=bool)
+    confidence = np.asarray(value.board.visible_probabilities)[valid].max(axis=-1) if valid.any() else None
     return _section('Recorded cell properties', [
         ('Detection index (zero-based)', value.detection_index),
         ('Minimum confidence', float(confidence.min()) if confidence is not None else None),

@@ -144,6 +144,17 @@ class HistoryInspector(QWidget):
                 value = self.repository.payload(ref.id)
                 payload = {'Producing image': self.repository.detection_source(ref.id),
                            'Detections': value.detections, 'Detection configuration': value.provenance}
+            elif ref.artifact_type == 'recognition_cells' and (sources := self.repository.cell_sources(ref.id)):
+                value = self.repository.payload(ref.id)
+                payload = {
+                    'Producing image': sources[0],
+                    'Detection artifact': sources[1],
+                    'Geometry artifact': sources[2],
+                    'Detection index': value.detection_index,
+                    'Model load ID': value.model_id,
+                    'Rows': value.board.rows,
+                    'Columns': value.board.columns,
+                }
             else:
                 try: payload = self.repository.payload(ref.id)
                 except (KeyError, ValueError): payload = None

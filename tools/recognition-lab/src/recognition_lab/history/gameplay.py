@@ -3,7 +3,6 @@ from dataclasses import asdict, replace
 
 from ..execution import ConfigurationSnapshot, Lifecycle, Outcome, OccurrenceTiming
 from .resolution import IMAGE_TYPES, gameplay_cell_binding
-from .result_snapshots import cell_result_snapshot
 from .solver import _snapshot, record_solver_input, solver_result_payload
 
 
@@ -212,10 +211,13 @@ class GameplayExecutionRecorder:
     def recognition(self, value, identity, generation, recognition_history):
         if self._job is None:
             return
-        snapshot = cell_result_snapshot(value)
-        self._cell = self._result('recognition_cells', snapshot, stage=True)
+        store = self.recorder.repository.store
+        inputs = {ref.artifact_type: ref for ref in store.input_artifacts(self._operation)}
+        self._cell = recognition_history.record_cells(
+            value, self._image, inputs.get('recognition_detection'), inputs.get('recognition_geometry'),
+            producer=self._operation,
+        )
         if self._cell is not None:
-            recognition_history.associate_cell(value, self._cell, self._job[0])
             self._binding = self._result('gameplay_recognition_binding', {
                 'grid': self._grid_identity(identity, generation, value.grid.detection_index),
                 'reused_grid': self._reused_grid,

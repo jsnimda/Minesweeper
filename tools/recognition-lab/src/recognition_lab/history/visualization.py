@@ -2,12 +2,9 @@
 from collections import Counter
 from dataclasses import dataclass
 
-import numpy as np
-
 from ..execution import Execution
-from ..recognition.results import DetectionResult, GeometryEvidence, GeometryResult
-from .result_snapshots import (CellResultSnapshot,
-                               NumericResultSnapshot, NumericResultsSnapshot)
+from ..recognition.results import CellEvidence, DetectionResult, GeometryEvidence, GeometryResult
+from .result_snapshots import NumericResultSnapshot, NumericResultsSnapshot
 
 DETECTION = 'recognition_detection'
 GEOMETRY = 'recognition_geometry'
@@ -45,23 +42,6 @@ class RecordedGeometry:
 
 
 @dataclass(frozen=True)
-class RecordedBoard:
-    x_edges: tuple
-    y_edges: tuple
-    extraction_valid: np.ndarray
-    visible_predictions: np.ndarray
-    confidence: np.ndarray
-
-    @property
-    def rows(self):
-        return len(self.y_edges) - 1
-
-    @property
-    def columns(self):
-        return len(self.x_edges) - 1
-
-
-@dataclass(frozen=True)
 class HistoricalVisualization:
     detections: tuple = ()
     grids: tuple = ()
@@ -81,12 +61,16 @@ def standalone_solver(record):
 
 def visualization_key(repository, state, observation_id):
     """Only recognition relationships relevant to this observation invalidate preparation."""
-    return tuple(
-        (item, tuple((ref.artifact_type, ref.id) for ref in
-                     repository.store.input_artifacts(item.reference.producer_id)
-                     if ref.artifact_type in KINDS) if item.reference.producer_id is not None else ())
-        for item in state.results_for(observation_id) if item.reference.artifact_type in KINDS
-    )
+    def inputs(reference):
+        if sources := repository.cell_sources(reference.id):
+            return tuple((repository.store.get(key).artifact_type, key) for key in sources if key is not None)
+        if reference.producer_id is None:
+            return ()
+        return tuple((ref.artifact_type, ref.id) for ref in repository.store.input_artifacts(reference.producer_id)
+                     if ref.artifact_type in KINDS)
+
+    return tuple((item, inputs(item.reference)) for item in state.results_for(observation_id)
+                 if item.reference.artifact_type in KINDS)
 
 
 def prepare_visualization(repository, key, *, reuse=None):
@@ -149,9 +133,9 @@ def prepare_visualization(repository, key, *, reuse=None):
     cells = []
     if geometry is None or detection is None:
         cells = [(item.reference.id, value) for item in cell_items
-                 if (value := load(item, CellResultSnapshot)) is not None]
+                 if (value := load(item, CellEvidence)) is not None]
     else:
-        values = [(item.reference.id, load(item, CellResultSnapshot)) for item in cell_items
+        values = [(item.reference.id, load(item, CellEvidence)) for item in cell_items
                   if dependency(item, GEOMETRY) == geometry
                   and (dependency(item, DETECTION) == detection
                        or (not any(kind == DETECTION for kind, _ in inputs[item.reference.id])
@@ -162,11 +146,9 @@ def prepare_visualization(repository, key, *, reuse=None):
                 cells.append((artifact, value))
             if (value is not None
                     and counts[value.detection_index] == 1
-                    and accepted.get(value.detection_index) == (value.x_edges, value.y_edges)):
+                    and accepted.get(value.detection_index) == tuple(tuple(axis) for axis in (value.board.x_edges, value.board.y_edges))):
                 board_indices.append(value.detection_index)
-                boards.append(RecordedBoard(value.x_edges, value.y_edges, np.asarray(value.extraction_valid),
-                                            np.asarray(value.predictions),
-                                            np.asarray(value.visible_probabilities).max(axis=-1)))
+                boards.append(value.board)
 
     def compatible_numeric(value):
         return (value is not None and 0 <= value.detection_index < len(detections)

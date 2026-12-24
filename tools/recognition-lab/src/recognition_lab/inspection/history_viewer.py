@@ -13,7 +13,7 @@ from ..viewer.rendering import RecognitionStyle, draw, draw_selection, rendering
 from ..viewer.solver_visualization import (draw_solver_guess, draw_solver_overlay,
                                            solver_overlay_description)
 from ..viewer.selection import image_point, selection_region
-from .cell_inspection import hit_cell, recorded_cell_details, selected_bounds
+from .cell_inspection import cell_details, hit_cell, selected_bounds
 from .solver_inspection import solver_cell_details
 from .historical_recognition import HistoricalRecognition
 
@@ -256,10 +256,9 @@ class HistoryViewer:
                 if cell_key != self._cell_inspector_key:
                     self._cell_inspector_key = cell_key
                     snapshot = self.presentation.resolve(identity)
-                    board = self.presentation.cell_boards[identity]
                     inspector = w.inspector_controller.cell_inspector
                     inspector.set_details(
-                        recorded_cell_details(snapshot, board, cell, self._source),
+                        cell_details(snapshot.board, cell),
                         provenance=(f'Grid {identity.index} · detection {snapshot.detection_index} (zero-based)\n'
                                     f'Cell artifact {identity.snapshot[-1]} · model load ID {snapshot.model_id}'),
                     )

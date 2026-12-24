@@ -8,7 +8,7 @@ import math
 import numpy as np
 from PIL import Image
 from grid_geometry.recognition.inference_policy import FULL_TILES
-from .results import (CellRecognition, CompleteRecognition, Crop, Detection, GeometryResult, RecognitionResult,
+from .results import (CellModelSettings, CellRecognition, CompleteRecognition, Crop, Detection, GeometryResult, RecognitionResult,
                       NumericRecognition, NumericAttemptPerformance, RunPerformance, StagePerformance)
 from .trace import trace_scope, traced_job
 from .provenance import DetectionProvenance, GeometryProvenance, require_settings
@@ -330,6 +330,7 @@ class Pipeline:
         edges = grid.accepted_geometry
         if edges is None:
             raise ValueError('Selected grid has no accepted geometry')
+        from cell_recognition.checkpoints import REFERENCE_EXTRACTOR
         from cell_recognition.inference import recognize_board
         from cell_recognition.models.architecture import ADAPTIVE_SURFACE_FILM_ARCHITECTURE
 
@@ -342,11 +343,16 @@ class Pipeline:
         board = recognize_board(self.cell, rgb, *edges, trace=trace_scope, **options)
         duration = (perf_counter() - start) * 1000
         identity = self.cell_identity
+        metadata = getattr(self.cell, 'metadata', {})
+        model_settings = CellModelSettings(
+            self.cell.spec.architecture, metadata.get('extraction_implementation', REFERENCE_EXTRACTOR),
+            tuple(metadata.get('preprocessing', {}).items()), metadata.get('epoch'),
+        )
         return CellRecognition(board, image, result, grid, self.cell_id,
                                str(self.cell_path) if self.cell_path is not None else None,
                                identity.sha256 if identity else None,
                                identity.fingerprint_status if identity else 'unavailable', duration, execution_device,
-                               film_surface_context_enabled=not bypass if film else None)
+                               film_surface_context_enabled=not bypass if film else None, model_settings=model_settings)
 
     def load_phase(self, path):
         import torch

@@ -107,12 +107,21 @@ def test_stale_result_and_prior_result_are_invalidated(setup, change):
     assert old is not value
 
 
+def publish_changed_cell(setup, *, valid=True, state='revealed_empty'):
+    previous = setup.values[0]
+    value = SimpleNamespace(**vars(previous.board))
+    value.extraction_valid = value.extraction_valid.copy()
+    value.visible_predictions = value.visible_predictions.copy()
+    value.extraction_valid[0, 0] = valid
+    value.visible_predictions[0, 0] = VISIBLE_CLASSES.index(state)
+    publish(setup.selection, replace(previous, board=value))
+
+
 def test_invalid_extraction_blocks_dispatch_and_unsupported_class_errors(setup):
-    setup.values[0].board.extraction_valid[0, 0] = False
+    publish_changed_cell(setup, valid=False)
     setup.controller.run()
     assert not setup.pending and 'valid extraction' in setup.warnings[-1][1]
-    setup.values[0].board.extraction_valid[0, 0] = True
-    setup.values[0].board.visible_predictions[0, 0] = VISIBLE_CLASSES.index('mine')
+    publish_changed_cell(setup, state='mine')
     setup.controller.run()
     worker, _, _ = setup.pending.pop()
     with pytest.raises(ValueError, match='terminal-game class') as exc:
@@ -191,7 +200,7 @@ def test_overlay_tracks_displayed_grids_and_invalidations(setup):
         def drawRect(self, rect, paint): self.rects.append((rect.left(), rect.top(), rect.right(), rect.bottom()))
 
     a, b = (setup.selection.snapshot.geometry_id(i) for i in range(2))
-    setup.values[0].board.visible_predictions[0, 0] = VISIBLE_CLASSES.index('revealed_empty')
+    publish_changed_cell(setup)
     setup.controller.run()
     result = complete(setup)
     assert result.analysis.safe
@@ -254,7 +263,7 @@ def test_inspector_refresh_tracks_cells_grids_and_invalidation(setup):
                                  image_inspector=SimpleNamespace(refresh=lambda: None))
     state = setup.selection
     a, b = (state.snapshot.geometry_id(i) for i in range(2))
-    setup.values[0].board.visible_predictions[0, 0] = VISIBLE_CLASSES.index('revealed_empty')
+    publish_changed_cell(setup)
     state.select_cell(0, 1)
     InspectorController.refresh(controller)
     assert recorded[-1].state == 'unavailable'
@@ -278,7 +287,7 @@ def test_inspector_refresh_tracks_cells_grids_and_invalidation(setup):
 def test_solver_job_trace_hierarchy_and_auto_early_return(setup):
     from dataclasses import FrozenInstanceError
 
-    setup.values[0].board.visible_predictions[0, 0] = VISIBLE_CLASSES.index('revealed_empty')
+    publish_changed_cell(setup)
     setup.settings[0] = SolverSettings(mode='auto', node_budget=100)
     setup.controller.run(); value = complete(setup)
     trace = value.execution_trace

@@ -12,7 +12,7 @@ class RecognitionSession:
     def __init__(self):
         self._frame: Frame | None = None
         self._generation = 0
-        self._selection = RecognitionSelection()
+        self._selection = RecognitionSelection(current_frame=lambda: self._frame)
 
     @property
     def selection(self) -> RecognitionSelection:

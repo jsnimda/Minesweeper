@@ -75,7 +75,7 @@ def test_obsolete_completion_cannot_publish(job, change):
     elif change == 'snapshot':
         state.replace(value.source_result, fallback_to_first_grid=True)
     elif change == 'grid':
-        value.source_result.grids[0] = replace(value.grid)
+        state.replace(replace(value.source_result, grids=[replace(value.grid), job.second.grid]))
     elif change == 'rejected':
         value.grid.compact_result.accepted = False
     elif change == 'clear':

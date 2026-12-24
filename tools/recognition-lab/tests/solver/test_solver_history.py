@@ -37,7 +37,7 @@ def test_solver_history_snapshots(setup):
     assert snapshot['analysis']['status'] == result.analysis.status
     for (cell, probability), (_, saved) in zip(result.analysis.probabilities, snapshot['analysis']['probabilities']):
         assert saved is None if probability is None else Fraction(saved['numerator'], saved['denominator']) == probability
-    setup.values[0].board.visible_predictions[:] = 0
+    assert not setup.values[0].board.visible_predictions.flags.writeable
     board['cells'] = ()
     assert repo.payload(repo.store.input_artifacts(record.id)[0].id)['cells'][0][0] == 1
 

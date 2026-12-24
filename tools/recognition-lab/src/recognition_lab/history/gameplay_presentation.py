@@ -5,7 +5,7 @@ from math import isfinite
 from ..execution import ArtifactReference, Execution, Iteration, Lifecycle, Operation
 from .resolution import IMAGE_TYPES, resolve_state
 from ..recognition.results import DetectionResult, GeometryEvidence
-from .result_snapshots import CellResultSnapshot
+from ..recognition.results import CellEvidence
 
 WORKFLOWS = ('gameplay', 'recapture and analyze')
 
@@ -112,25 +112,25 @@ def pre_action(repo, execution, plan_ref):
                 and (resolved is None or any(item.reference == cell and item.observation_ids == (image.id,)
                                              for item in resolved.artifacts))):
             view = replace(view, solver=solver)
-    cell_inputs = store.input_artifacts(cell.producer_id) if resolved is not None else ()
     snapshot = payload(repo, cell)
-    if (resolved is None or resolved.record.status != Lifecycle.COMPLETED
-            or not isinstance(snapshot, CellResultSnapshot) or snapshot.detection_index != grid.get('detection_index')
-            or detection is None or geometry is None or geometry not in cell_inputs
-            or (detection not in cell_inputs and (geometry.producer_id is None
-                or only(store.input_artifacts(geometry.producer_id), ('recognition_detection',)) != detection))
-            or not any(item.reference == cell and item.observation_ids == (image.id,) for item in resolved.artifacts)):
+    if (not isinstance(snapshot, CellEvidence) or snapshot.detection_index != grid.get('detection_index')
+            or detection is None or geometry is None
+            or repo.cell_sources(cell.id) != (image.id, detection.id, geometry.id)
+            or (resolved is not None and resolved.record.status != Lifecycle.COMPLETED)):
         return view
-    if is_gameplay(resolved):
+    if resolved is not None and is_gameplay(resolved):
         binding = recognition_binding(repo, resolved.record, cell)
         if binding is None or binding['grid'] != grid:
             return replace(view, solver=None)
     else:
         fitted = payload(repo, geometry)
         index = grid.get('index')
-        if (not isinstance(fitted, GeometryEvidence) or type(index) is not int
-                or grid.get('kind') != 'geometry' or not 0 <= index < len(fitted.grids)
-                or fitted.grids[index].detection_index != snapshot.detection_index):
+        geometry_binding = repo.geometry_binding(geometry.id)
+        indices = geometry_binding.grid_indices if geometry_binding is not None else None
+        expected_index = snapshot.geometry_index if indices is None else (
+            indices.index(snapshot.geometry_index) if snapshot.geometry_index in indices else None)
+        if (fitted is not snapshot.geometry or type(index) is not int
+                or grid.get('kind') != 'geometry' or expected_index != index):
             return replace(view, solver=None)
     return replace(view, cell=cell)
 
@@ -211,7 +211,9 @@ def reused_grid(repo, cell, image, *, seen=frozenset()):
         return None
     metadata = payload(repo, only(store.output_artifacts(capture.id), ('gameplay_capture_metadata',)))
     dimensions = repo.image_dimensions(image.id)
-    if (not isinstance(snapshot, CellResultSnapshot)
+    if (not isinstance(snapshot, CellEvidence)
+            or repo.cell_sources(cell.id) != (image.id, detection.id, geometry.id)
+            or snapshot.geometry is not fitted
             or snapshot.detection_index != binding['grid'].get('detection_index')
             or not isinstance(fitted, GeometryEvidence) or not isinstance(detected, DetectionResult)
             or dimensions is None or dimensions != repo.image_dimensions(base.id)
@@ -277,7 +279,8 @@ def reused_grid(repo, cell, image, *, seen=frozenset()):
     original_detection = (grid.detection_index if fitted.detection_indices is None
                           else fitted.detection_indices[grid.detection_index])
     if (edges is None or original_detection != index
-            or tuple(tuple(axis) for axis in edges) != (snapshot.x_edges, snapshot.y_edges)
+            or snapshot.geometry_index != original_index or snapshot.original_detection_index != index
+            or tuple(tuple(axis) for axis in edges) != tuple(tuple(axis) for axis in (snapshot.board.x_edges, snapshot.board.y_edges))
             or not (0 <= edges[0][0] < edges[0][-1] <= width
                     and 0 <= edges[1][0] < edges[1][-1] <= height)):
         return None

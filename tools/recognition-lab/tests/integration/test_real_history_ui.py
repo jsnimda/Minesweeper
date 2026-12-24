@@ -789,8 +789,8 @@ def test_recorded_solver_overlay_uses_bound_grid_and_observation(app, window, tm
     assert '1/6 (exact)' in inspector.solver_summary.text()
     assert 'Historical · read-only' in inspector.summary.text()
     assert 'Maximum canonical probability: 0.5' in inspector.summary.text()
-    assert 'not retained' in inspector.summary.text()
-    assert inspector.preview_title.text() == 'Source image crop (3 × 3 RGB)'
+    assert 'Source rectangle' in inspector.summary.text()
+    assert inspector.preview_title.text() == 'Extracted model input (32 × 32 RGB)'
     assert window.canvas.source_image is history_image
     assert window.canvas.transform == historical_transform
     window.history_panel.order_button.click()
@@ -842,8 +842,11 @@ def test_recorded_solver_overlay_uses_bound_grid_and_observation(app, window, tm
     assert inspector.prediction_layout.count() == 0
     window.canvas.clicked.emit(window.canvas.transform.to_viewport(8.25, 3.25))
     assert viewer.selected_cell == (first_identity, (1, 2))
-    titles = [inspector.prediction_layout.itemAt(i).widget().layout().itemAt(0).widget().text()
-              for i in (0, 2, 3)]
+    widgets = [inspector.prediction_layout.itemAt(i).widget()
+               for i in range(inspector.prediction_layout.count())]
+    assert any(widget.layout() is None and widget.text() == 'Invalid probability mass: 0.125'
+               for widget in widgets)
+    titles = [widget.layout().itemAt(0).widget().text() for widget in widgets if widget.layout() is not None]
     assert 'canonical visible probabilities' in titles[0]
     assert titles[1:] == ['Surface head probabilities', 'Content head probabilities']
     assert store.children(context.id) == records
