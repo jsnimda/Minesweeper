@@ -5,6 +5,7 @@ from time import perf_counter
 import numpy as np
 from PIL import Image, ImageDraw
 
+from ..recognition.provenance import matches_loaded_model
 from ..recognition.trace import ExecutionTrace, trace_scope, traced_job
 
 CHANNEL_NAMES = ('Cos X', 'Sin X', 'Cos Y', 'Sin Y', 'Occupancy',
@@ -17,8 +18,8 @@ PROBABILITY_LEGEND = 'Black = 0, white = 1'
 
 
 def model_matches(pipeline, provenance):
-    if (provenance is None or provenance.model_id is None or pipeline.phase is None
-            or pipeline.phase_id != provenance.model_id):
+    if pipeline.phase is None or not matches_loaded_model(
+            provenance, pipeline.phase_id, pipeline.phase_identity):
         return False
     path = None if pipeline.phase_path is None else str(pipeline.phase_path)
     identity = pipeline.phase_identity

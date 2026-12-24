@@ -10,6 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import uuid4
 
+from .provenance import matches_loaded_model
 from .results import CellRecognition, GeometryResult, NumericFailure, NumericRecognition, RecognitionResult
 
 
@@ -215,6 +216,9 @@ class RecognitionSelection:
         self.geometry_identity = None
         self.selected = None
         # Each grid is either pending, successful, failed (message), or absent.
+        self._restored_result = None
+        self._restored_cells = {}
+        self._restored_numerics = {}
         self._cells: dict[ResultId, CellRecognition | CellRequest | str] = {}
         self._cell_versions: dict[ResultId, int] = {}
         self._current_image = None
@@ -231,6 +235,23 @@ class RecognitionSelection:
         self.numeric_revision = 0
         self.selection_revision = 0
 
+    @property
+    def showing_restored_result(self):
+        return self.snapshot is not None and self.snapshot.result is self._restored_result
+
+    def is_restored_cell(self, identity, value):
+        return (value is not None and self.showing_restored_result
+                and self._restored_cells.get(identity) is value)
+
+    def restore(self, result, cells, numerics, numeric_status):
+        self.replace(result)
+        self._restored_result = result
+        self._cells.update((self.snapshot.id_for_grid(cell.grid), cell) for cell in cells.values())
+        self._restored_cells = self._cells.copy()
+        self.numeric_results.update(numerics)
+        self._restored_numerics = numerics.copy()
+        self.numeric_status = numeric_status
+
     def current_numeric_result(self, index: int | None, image, pipeline=None) -> NumericRecognition | None:
         """Geometry-only updates retain the detection objects and their provenance."""
         pipeline = self._pipeline if pipeline is None else pipeline
@@ -239,11 +260,14 @@ class RecognitionSelection:
         value = self.numeric_results.get(index)
         if value is None or isinstance(value, NumericFailure):
             return None
+        if self._restored_numerics.get(index) is value:
+            return value if value.source_image is image else None
         result = self.snapshot.result
         provenance = result.detection_provenance
         evidence = getattr(value, 'evidence', None)
         if (pipeline.yolo is None or pipeline.numeric is None or provenance is None
-                or provenance.model_id != pipeline.yolo_id or value.model_id != pipeline.numeric_id
+                or not matches_loaded_model(provenance, pipeline.yolo_id, getattr(pipeline, 'yolo_identity', None))
+                or value.model_id != pipeline.numeric_id
                 or value.source_image is not image
                 or not 0 <= index < len(result.detections) or value.detection_index != index
                 or value.detection is not result.detections[index]
@@ -258,9 +282,21 @@ class RecognitionSelection:
                 return None
         return value
 
-    def clear_numeric(self):
-        self.numeric_results.clear()
-        self.numeric_status = 'not_attempted'
+    def set_numeric_result(self, index, value):
+        self._restored_numerics.pop(index, None)
+        self.numeric_results[index] = value
+
+    def clear_numeric(self, *, keep_restored=False):
+        if keep_restored:
+            for index, value in tuple(self.numeric_results.items()):
+                if self._restored_numerics.get(index) is not value:
+                    del self.numeric_results[index]
+                    self._restored_numerics.pop(index, None)
+        else:
+            self.numeric_results.clear()
+            self._restored_numerics.clear()
+        if not self.numeric_results:
+            self.numeric_status = 'not_attempted'
         self.numeric_revision += 1
 
     def bind_cell_context(self, current_image: Callable[[], object | None], pipeline):
@@ -276,6 +312,8 @@ class RecognitionSelection:
     def _eligible(self, identity, value):
         if self.snapshot is None or self._pipeline is None:
             return False
+        if self.is_restored_cell(identity, value):
+            return value.source_image is self._current_image()
         return matches_cell(value, self._current_image(), self.snapshot.result,
                             self.snapshot.cell_grid(identity), self._pipeline)
 
@@ -388,15 +426,19 @@ class RecognitionSelection:
             return
         was_selected_grid = identity == self.geometry_id()
         self._cells.pop(identity, None)
+        self._restored_cells.pop(identity, None)
         self._cell_versions[identity] = self.cell_version(identity) + 1
         if was_selected_grid:
             self.clear_selected_cell()
         self.cell_notice = None
 
-    def clear_cells(self):
-        for identity in self._cells:
+    def clear_cells(self, *, keep_restored=False):
+        for identity, value in tuple(self._cells.items()):
+            if keep_restored and self._restored_cells.get(identity) is value:
+                continue
+            del self._cells[identity]
+            self._restored_cells.pop(identity, None)
             self._cell_versions[identity] = self.cell_version(identity) + 1
-        self._cells.clear()
         self._pending_inspected_cell = None
         self.clear_selected_cell()
         self.cell_revision += 1
@@ -420,6 +462,7 @@ class RecognitionSelection:
         return self.selected is not None
 
     def replace(self, result, *, geometry_update=False, fallback_to_first_grid=False):
+        self._restored_result = None
         self.clear_cells()
         self._cell_versions.clear()
         self.clear_dense()

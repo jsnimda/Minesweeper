@@ -18,12 +18,13 @@ _TOOLBAR_STYLES = {
 
 
 class PreferencesController:
-    def __init__(self, settings, dialog_parent, system_style, set_toolbar_style, refresh_icons):
+    def __init__(self, settings, dialog_parent, system_style, set_toolbar_style, refresh_icons, *, persistence_changed=lambda enabled: None):
         self.settings = settings
         self.dialog_parent = dialog_parent
         self.system_style = system_style
         self.set_toolbar_style = set_toolbar_style
         self.refresh_icons = refresh_icons
+        self.persistence_changed = persistence_changed
         self.values = self._read_preferences()
         self._dialog = None
 
@@ -66,6 +67,9 @@ class PreferencesController:
     def restore_workspace_enabled(self):
         return self.values['restore_workspace']
 
+    def preserve_run_all_enabled(self):
+        return self.values['preserve_run_all']
+
     def tooltips_enabled(self):
         return self.values['tooltips']
 
@@ -98,10 +102,14 @@ class PreferencesController:
         original_appearance = (self.values['widget_style'], self.values['color_scheme'])
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
         if accepted:
+            previous = self.preserve_run_all_enabled()
             self.values = dialog.values()
             for key, value in self.values.items():
                 self.settings.setValue('preferences/' + key, value)
             self.apply_preferences()
+            if self.preserve_run_all_enabled() != previous:
+                self.settings.sync()
+                self.persistence_changed(self.preserve_run_all_enabled())
         else:
             apply_appearance(*original_appearance, self.system_style)
             self.set_toolbar_style(_TOOLBAR_STYLES[self.values['toolbar']])

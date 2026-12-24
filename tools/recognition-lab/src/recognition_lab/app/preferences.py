@@ -13,7 +13,7 @@ from ..wheel_safe import WheelSafeComboBox, WheelSafeDoubleSpinBox, WheelSafeSpi
 
 
 DEFAULTS = {'widget_style': 'system', 'color_scheme': 'system', 'toolbar': 'both',
-            'restore_workspace': True, 'tooltips': True, 'auto_load_models': True, 'warm_up_models': True,
+            'restore_workspace': True, 'preserve_run_all': True, 'tooltips': True, 'auto_load_models': True, 'warm_up_models': True,
             'auto_run_recognition': True}
 DEFAULTS.update({f'sampling_{field.name}': getattr(SamplingConfig(), field.name)
                  for field in fields(SamplingConfig)})
@@ -73,6 +73,12 @@ class PreferencesDialog(QDialog):
         forms['Appearance'].addRow('Color scheme', self.color_scheme)
         forms['Appearance'].addRow('Toolbar', self.toolbar)
         forms['Workspace'].addRow(self.restore)
+        self.preserve_run_all = QCheckBox('Preserve latest Run All result between sessions')
+        forms['Workspace'].addRow(self.preserve_run_all)
+        description = QLabel('Automatically save successful Run All recognition results and restore the latest '
+                             'saved result at startup. Solver results and History are not preserved.')
+        description.setWordWrap(True)
+        forms['Workspace'].addRow(description)
         forms['General'].addRow(self.tooltips)
         forms['General'].addRow(self.auto_load_models)
         forms['General'].addRow(self.warm_up_models)
@@ -140,6 +146,7 @@ class PreferencesDialog(QDialog):
         self.color_scheme.setCurrentIndex(self.color_scheme.findData(preferences['color_scheme']))
         self.toolbar.setCurrentIndex(self.toolbar.findData(preferences['toolbar']))
         self.restore.setChecked(preferences['restore_workspace'])
+        self.preserve_run_all.setChecked(preferences.get('preserve_run_all', True))
         self.tooltips.setChecked(preferences['tooltips'])
         self.auto_load_models.setChecked(preferences['auto_load_models'])
         self.auto_run_recognition.setChecked(preferences.get('auto_run_recognition', DEFAULTS['auto_run_recognition']))
@@ -155,6 +162,7 @@ class PreferencesDialog(QDialog):
 
     def values(self):
         return {'widget_style': self.widget_style.currentData(), 'color_scheme': self.color_scheme.currentData(), 'toolbar': self.toolbar.currentData(),
+                'preserve_run_all': self.preserve_run_all.isChecked(),
                 'restore_workspace': self.restore.isChecked(), 'tooltips': self.tooltips.isChecked(),
                 'auto_load_models': self.auto_load_models.isChecked(), 'warm_up_models': self.warm_up_models.isChecked(),
                 'auto_run_recognition': self.auto_run_recognition.isChecked(),

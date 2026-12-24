@@ -11,7 +11,7 @@ from grid_geometry.recognition.inference_policy import FULL_TILES
 from .results import (CellModelSettings, CellRecognition, CompleteRecognition, Crop, Detection, GeometryResult, RecognitionResult,
                       NumericRecognition, NumericAttemptPerformance, RunPerformance, StagePerformance)
 from .trace import trace_scope, traced_job
-from .provenance import DetectionProvenance, GeometryProvenance, require_settings
+from .provenance import DetectionProvenance, GeometryProvenance, matches_loaded_model, require_settings
 from ..devices import device_for
 from ..models.configuration import PreparationState
 from ..models.identity import fingerprint_before_load, identity_after_load
@@ -116,7 +116,8 @@ class Pipeline:
     @traced_job('Numeric recognition API', _attach_value)
     def recognize_numeric(self, image, result, index):
         from numeric_recognition.inference import recognize_numeric
-        if image is None or result is None or self.yolo is None or result.detection_provenance is None or result.detection_provenance.model_id != self.yolo_id:
+        if (image is None or result is None or self.yolo is None
+                or not matches_loaded_model(result.detection_provenance, self.yolo_id, self.yolo_identity)):
             raise ValueError('A screenshot and current detection result are required')
         if self.numeric is None:
             raise RuntimeError('Load a numeric recognition model first')
@@ -168,9 +169,8 @@ class Pipeline:
         if result is None or self.yolo is None or self.phase is None:
             return False
         detection, geometry = result.detection_provenance, result.geometry_provenance
-        return (detection is not None and geometry is not None
-                and detection.model_id is not None and geometry.model_id is not None
-                and detection.model_id == self.yolo_id and geometry.model_id == self.phase_id)
+        return (matches_loaded_model(detection, self.yolo_id, self.yolo_identity)
+                and matches_loaded_model(geometry, self.phase_id, self.phase_identity))
 
     def model_ids(self):
         return self.yolo_id, self.phase_id, self.cell_id

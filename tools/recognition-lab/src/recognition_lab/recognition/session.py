@@ -31,7 +31,7 @@ class RecognitionSession:
         snapshot = self.selection.snapshot
         return snapshot.result if snapshot is not None else None
 
-    def replace_frame(self, frame: Frame, *, before_replace: Callable[[], None] | None = None):
+    def replace_frame(self, frame: Frame | None, *, before_replace: Callable[[], None] | None = None):
         # Invalidate pending work before hiding presentation of the old screenshot.
         self._generation += 1
         if before_replace is not None:

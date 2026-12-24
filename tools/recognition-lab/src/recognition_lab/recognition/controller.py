@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from ..devices import device_for
 from ..inspection.dense_inspection import DenseRequest, predict_dense, unavailable_reason
-from .provenance import validation_errors
+from .provenance import matches_loaded_model, validation_errors
 from .reporting import run_failures
 from .results import CompleteRecognition, NumericFailure, RecognitionResult
 from .state import CellRequest, cell_requirements, matches_cell
@@ -58,6 +58,7 @@ class RecognitionController:
                  derived_changed: Callable[[], None], status_changed: Callable[[], None],
                  record_result: Callable | None = None,
                  capture_reused: Callable | None = None,
+                 save_accepted_run: Callable | None = None,
                  clear_result_selection: Callable[[], None] | None = None,
                  dense_inspection_enabled: Callable[[], bool] = lambda: True):
         self.session = session
@@ -70,6 +71,7 @@ class RecognitionController:
         self.derived_changed = derived_changed
         self.dense_inspection_enabled = dense_inspection_enabled
         self.record_result = record_result or (lambda *args: None)
+        self.save_accepted_run = save_accepted_run
         self.capture_reused = capture_reused or (lambda *args: None)
         self.clear_result_selection = clear_result_selection or (lambda: None)
         self.before_replace = before_replace
@@ -146,8 +148,8 @@ class RecognitionController:
             errors.append('a loaded numeric model')
         result = self.session.result
         provenance = None if result is None else result.detection_provenance
-        if (self.pipeline.yolo is None or provenance is None or provenance.model_id is None
-                or provenance.model_id != self.pipeline.yolo_id):
+        if self.pipeline.yolo is None or not matches_loaded_model(
+                provenance, self.pipeline.yolo_id, getattr(self.pipeline, 'yolo_identity', None)):
             errors.append('a current detection result')
         detection = self.session.selection.detection()
         if detection is None or detection.name not in ('mine_counter', 'timer'):
@@ -387,7 +389,7 @@ class RecognitionController:
 
         def failed(error, details):
             if current():
-                selection.numeric_results[index] = NumericFailure(detection, error, details)
+                selection.set_numeric_result(index, NumericFailure(detection, error, details))
                 self.derived_changed()
 
         self._numeric_failure_handler = failed
@@ -401,7 +403,7 @@ class RecognitionController:
             except ValueError as exc:
                 self.log_event('error', 'numeric recognition', str(exc), self.operations.current_job)
                 return
-            selection.numeric_results[index] = value
+            selection.set_numeric_result(index, value)
             selection.numeric_status = 'completed'
             self.record_result(getattr(self.operations, 'current_job', None), 'numeric', value)
             self.derived_changed()
@@ -425,15 +427,21 @@ class RecognitionController:
         if key == 'phase':
             selection.clear_dense()
         if key in ('numeric', 'yolo'):
-            selection.clear_numeric()
-        if key != 'numeric':
+            selection.clear_numeric(keep_restored=True)
+        if key != 'numeric' and not selection.showing_restored_result:
             self.invalidate_cells()
         else:
+            if key != 'numeric':
+                selection.clear_cells(keep_restored=True)
             self.derived_changed()
 
     def models_unloaded(self):
-        self.session.selection.replace(None)
-        self.snapshot_changed()
+        selection = self.session.selection
+        if selection.showing_restored_result:
+            self.derived_changed()
+        else:
+            selection.replace(None)
+            self.snapshot_changed()
 
     def _can_publish_complete(self, outcome, image, model_ids, numeric_id):
         # Validate the entire outcome before replacing even the upstream snapshot.
@@ -480,6 +488,7 @@ class RecognitionController:
         if ((frame is not None and self.session.frame is not frame)
                 or not self._can_publish_complete(outcome, image, model_ids, numeric_id)):
             return
+        accepted_frame = self.session.frame
         published = {}
         publication_errors = {}
         for index, value in outcome.numeric_results.items():
@@ -508,8 +517,16 @@ class RecognitionController:
             self.log_event('error', 'geometry recognition', outcome.geometry_error_details or outcome.geometry_error,
                            self.operations.current_job)
         cells = outcome.cell_results
+        cells_published = True
         for value in cells.values():
-            selection.publish_cell_result(selection.snapshot.id_for_grid(value.grid), value)
+            if not selection.publish_cell_result(selection.snapshot.id_for_grid(value.grid), value):
+                cells_published = False
+        if (self.save_accepted_run is not None and not failures and cells_published
+                and outcome.cell_status in ('completed', 'no_geometry')
+                and (model_ids[1] is not None or not _has_grid(outcome.result))
+                and (outcome.numeric_status == 'completed' or not any(
+                    detection.name in ('timer', 'mine_counter') for detection in outcome.result.detections))):
+            self.save_accepted_run(accepted_frame, outcome.result, cells, published, outcome.numeric_status)
         for index, (error, details) in outcome.cell_errors.items():
             grid = next((g for g in outcome.result.grids if g.detection_index == index), None)
             if grid is not None:

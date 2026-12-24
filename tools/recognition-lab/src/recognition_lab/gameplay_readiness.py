@@ -1,4 +1,5 @@
 """Read-only prerequisites and plan preview for a single gameplay step."""
+from cell_recognition.models.architecture import ADAPTIVE_SURFACE_FILM_ARCHITECTURE
 from minesweeper.solver.analysis import AnalysisStatus, Consistency
 
 from .gameplay import plan_step
@@ -25,6 +26,11 @@ def bound_gameplay_readiness(session, result, pipeline, *, busy=False, auto_flag
     if result is None:
         errors.append('current solver analysis')
     else:
+        recognition = result.request.recognition
+        if (getattr(selection, 'showing_restored_result', False)
+                and selection.is_restored_cell(selection.geometry_id(), recognition)
+                and not _restored_models_match(session, recognition, pipeline)):
+            errors.append('current detection, geometry and cell models')
         analysis = result.analysis
         if analysis.status != AnalysisStatus.COMPLETE or analysis.consistency == Consistency.CONTRADICTORY:
             errors.append('complete, noncontradictory analysis')
@@ -36,6 +42,15 @@ def bound_gameplay_readiness(session, result, pipeline, *, busy=False, auto_flag
             if plan is not None and not (plan.unflag or plan.flag or plan.reveal):
                 errors.append('executable actions')
     return errors, plan
+
+
+def _restored_models_match(session, recognition, pipeline):
+    if pipeline.cell is None or not pipeline.geometry_is_current(session.result):
+        return False
+    fingerprint = getattr(pipeline.cell_identity, 'sha256', None)
+    film = getattr(getattr(pipeline.cell, 'spec', None), 'architecture', None) == ADAPTIVE_SURFACE_FILM_ARCHITECTURE
+    return bool(fingerprint and fingerprint == recognition.checkpoint_sha256
+                and (not film or recognition.film_surface_context_enabled == pipeline.film_surface_context_enabled))
 
 
 def plan_description(plan):

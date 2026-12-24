@@ -1,5 +1,5 @@
 """Immutable stage provenance, validation and pending-settings comparison."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 from grid_geometry.recognition.inference_policy import FULL_TILES, INFERENCE_POLICIES, supported_inference_policy
 from ..models.configuration import checkpoint_path
@@ -18,6 +18,7 @@ class DetectionProvenance:
     effective_image_size: tuple[int, int] | None = None
     checkpoint_sha256: str | None = None
     fingerprint_status: str = 'unavailable'
+    restored: bool = field(default=False, init=False, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,16 @@ class GeometryProvenance:
     checkpoint_sha256: str | None = None
     fingerprint_status: str = 'unavailable'
     inference_policy: str = FULL_TILES
+    restored: bool = field(default=False, init=False, compare=False, repr=False)
+
+
+def matches_loaded_model(provenance, model_id, identity):
+    if provenance is None or model_id is None:
+        return False
+    if getattr(provenance, 'restored', False):
+        return bool(provenance.checkpoint_sha256
+                    and provenance.checkpoint_sha256 == getattr(identity, 'sha256', None))
+    return provenance.model_id == model_id
 
 
 def validation_errors(settings, stage, available_devices=None):
@@ -85,7 +96,9 @@ def stage_mismatches(settings, provenance, loaded_path, model_id, editable_path)
                                 ('editable checkpoint path', _path(editable_path), _path(loaded_path))]:
         if current != old:
             differences.append(label)
-    if provenance.model_id is None:
+    if getattr(provenance, 'restored', False):
+        differences.append('recorded model load from another session')
+    elif provenance.model_id is None:
         differences.append('recorded model identity unavailable')
     if provenance.checkpoint_path is None:
         differences.append('recorded checkpoint unavailable')

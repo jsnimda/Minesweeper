@@ -50,8 +50,12 @@ class HistoryRecorder:
         self.invalidate()
         self._resume_source = source
 
+    def defer_restored_input(self):
+        """Let the first workflow retain the restored frame as a producerless input."""
+        self._resume_source = ('retained image', 'Restored Run All image')
+
     def context_for_workflow(self, frame):
-        """Recreate only the input baseline after an explicit application clear."""
+        """Create an input baseline when a workflow first uses retained Live evidence."""
         context = self.current_context
         if context is None and self._resume_source is not None and frame is not None:
             source_type, description = self._resume_source

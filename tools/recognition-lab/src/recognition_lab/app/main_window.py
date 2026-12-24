@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 from ..wheel_safe import WheelSafeComboBox, WheelSafeDoubleSpinBox, WheelSafeSpinBox
 from ..capture.frame import Frame, FrameMetadata
 from ..capture.coordinate_verification import DisplayConfiguration, ScreenInfo, validate_primary_mapping
-from ..capture.screen import capture_frame, capture_provenance, monitors, screen_token
+from ..capture.screen import capture_frame, capture_provenance, monitors, rebind_restored_capture, screen_token
 from ..capture.region_selection import screen_for_monitor, select_region
 from ..diagnostics.live_performance import LivePerformance
 from ..diagnostics.panel import DiagnosticsPanel
@@ -40,6 +40,7 @@ from ..models.lifecycle_controller import ModelLifecycleController
 from ..paths import PROJECT_ROOT
 from ..recognition.trace import TraceRecorder
 from ..recognition.controller import RecognitionController
+from ..recognition.persistence import load_run_all, save_run_all
 from ..recognition.pipeline import Pipeline, Settings
 from ..recognition.provenance import stage_summary
 from ..recognition.reporting import completion_summary, grid_validation_messages
@@ -169,7 +170,8 @@ class MainWindow(QMainWindow):
             snapshot_changed=self.refresh_snapshot, status_changed=self.show_diagnostics,
             clear_result_selection=self.clear_run_all_result_selection,
             record_result=self.record_recognition_result,
-            capture_reused=self.recognition_history.capture_reused)
+            capture_reused=self.recognition_history.capture_reused,
+            save_accepted_run=self._save_accepted_run)
 
         self.solver_controller = SolverController(
             self.session, self.operations, settings=self.solver_settings,
@@ -182,13 +184,15 @@ class MainWindow(QMainWindow):
     def _initialize_settings(self):
         settings_dir = PROJECT_ROOT / '.local'
         settings_dir.mkdir(parents=True, exist_ok=True)
+        self._saved_run_all = settings_dir / 'latest-run-all.zip'
         self.app_settings = QSettings(str(settings_dir / 'settings.ini'), QSettings.Format.IniFormat)
         self.app_settings.remove('layers/cell_visible')
         self.app_settings.remove('layers/automatic')
         # The toolbar exists by the time preferences are applied in _restore_session.
         self.preferences_controller = PreferencesController(
             self.app_settings, self, QApplication.style().objectName(),
-            lambda style: self.bar.setToolButtonStyle(style), self.update_action_icons)
+            lambda style: self.bar.setToolButtonStyle(style), self.update_action_icons,
+            persistence_changed=self._run_all_persistence_changed)
         self._startup_load_enabled = self.preferences_controller.auto_load_models()
         self._startup_load_scheduled = False
         self._closing = False
@@ -313,6 +317,7 @@ class MainWindow(QMainWindow):
             button = QToolButton(); button.setDefaultAction(self.actions[key])
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly); welcome_buttons.addWidget(button)
         welcome_buttons.addStretch(); welcome_layout.addLayout(welcome_buttons); welcome_layout.addStretch()
+        self.welcome_page = welcome
         self.workspace.addWidget(welcome); self.workspace.setCurrentWidget(welcome)
 
     def _build_explorer_dock(self):
@@ -855,6 +860,37 @@ class MainWindow(QMainWindow):
         self.preferences_controller.apply_preferences()
         self.workspace_controller.restore_workspace()
         self.configuration_controller.restore()
+        self._restore_saved_run_all()
+
+    def _save_accepted_run(self, frame, result, cells, numerics, numeric_status):
+        if self.preferences_controller.preserve_run_all_enabled():
+            try:
+                save_run_all(self._saved_run_all, frame, result, cells, numerics, numeric_status)
+            except Exception as exc:
+                self.log_event('error', 'workspace', f'Could not save Run All result: {exc}', None)
+
+    def _run_all_persistence_changed(self, enabled):
+        if not enabled:
+            try:
+                self._saved_run_all.unlink(missing_ok=True)
+            except OSError as exc:
+                self.log_event('error', 'workspace', f'Could not remove saved Run All result: {exc}', None)
+
+    def _restore_saved_run_all(self):
+        if not self.preferences_controller.preserve_run_all_enabled():
+            return
+        try:
+            saved = load_run_all(self._saved_run_all, rebind_frame=rebind_restored_capture)
+            if saved is not None:
+                frame, result, cells, numerics, numeric_status = saved
+                self.set_frame(frame)
+                self.session.selection.restore(result, cells, numerics, numeric_status)
+                self.refresh_snapshot()
+                self.history_recorder.defer_restored_input()
+        except Exception as exc:
+            if self.session.frame is not None:
+                self.set_frame(None)
+            self.log_event('error', 'workspace', f'Could not restore Run All result: {exc}', None)
 
     def _connect_configuration_signals(self):
         self.configuration_controller.connect_signals()
@@ -1641,13 +1677,13 @@ class MainWindow(QMainWindow):
             self.log_event('error', 'capture', f'Monitor enumeration failed: {type(exc).__name__}: {exc}')
             self.diagnostics_panel.show_message(f'Monitor enumeration failed: {exc}')
 
-    def set_frame(self, frame: Frame):
+    def set_frame(self, frame: Frame | None):
         self.session.replace_frame(frame, before_replace=self.overlay.hide)
         self.viewer_content.reset_navigation()
-        self.canvas.set_image(frame.image)
+        self.canvas.set_image(frame.image if frame is not None else None)
         self.result_tree_controller.rebuild()
         self.refresh_derived_results()
-        self.workspace.setCurrentWidget(self.viewer_container)
+        self.workspace.setCurrentWidget(self.viewer_container if frame is not None else self.welcome_page)
         self.canvas.fit()
         self.viewer_content.clear_cursor_status()
         self.update_empty_states()

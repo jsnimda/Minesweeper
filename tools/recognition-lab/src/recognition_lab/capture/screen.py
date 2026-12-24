@@ -1,5 +1,6 @@
 """Capture on the Qt thread; mappings are explicit and monitor-specific."""
 import sys
+from dataclasses import replace
 from itertools import count
 from weakref import WeakKeyDictionary
 from time import perf_counter
@@ -28,6 +29,23 @@ def capture_provenance(backend, monitor, region, high_resolution):
                   else tuple(monitor[key] for key in _MONITOR_KEYS))
     return CaptureProvenance(backend, descriptor, tuple(region) if region is not None else None,
                              high_resolution)
+
+
+def rebind_restored_capture(frame):
+    """Resolve a saved Qt monitor using its recorded display properties."""
+    capture, metadata = frame.capture, frame.metadata
+    if capture is None or capture.backend != 'Qt':
+        return frame
+    matches = []
+    if metadata is not None:
+        for screen in QGuiApplication.screens():
+            geometry = screen.geometry()
+            bounds = (geometry.x(), geometry.y(), geometry.width(), geometry.height())
+            if (screen.name() == metadata.monitor_name and bounds == metadata.monitor_bounds
+                    and screen.devicePixelRatio() == metadata.display_dpr):
+                matches.append(screen)
+    monitor = screen_token(matches[0]) if len(matches) == 1 else None
+    return replace(frame, capture=replace(capture, monitor=monitor))
 
 
 def capture_monitor(provenance):
