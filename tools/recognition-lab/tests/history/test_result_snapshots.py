@@ -90,8 +90,8 @@ def test_cell_and_numeric_result_registration():
     assert artifact.artifact_type == 'recognition_numeric'
     assert recorder.repository.payload(artifact.id) is value.evidence is evidence
     assert evidence.value == 0 and evidence.text == '000'
-    assert evidence.recognition.crop is value.crop
-    assert evidence.recognition.inference is value.inference
+    assert evidence.crop is value.crop
+    assert evidence.inference is value.inference
     assert not value.inference.frame_logits.flags.writeable
     assert numeric_value(frame.image, result, 0, '000').publish(frame) is not evidence
 

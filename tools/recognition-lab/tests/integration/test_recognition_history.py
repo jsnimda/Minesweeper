@@ -706,7 +706,7 @@ def test_independent_numeric_delivery(app, window, tmp_path):
     evidence = recorder.repository.payload(output.id)
     assert evidence is selection.numeric_results[1].evidence
     assert recorder.repository.numeric_sources(output.id) == (source.id, detection.id)
-    assert evidence.recognition.inference is inference
+    assert evidence.inference is inference
     assert evidence.text == '42'
 
 
@@ -1097,7 +1097,7 @@ def test_historical_run_all_renders_multiple_grids_and_numbers(app, window, tmp_
     selection = window.session.selection
     selection.select(selection.snapshot.detection_id(2))
     trace = ExecutionTrace('numeric', (span(0, None, 'Numeric recognition API', 1, 10),))
-    window.pipeline.recognize_numeric = lambda *args: replace(numeric[2], execution_trace=trace)
+    window.pipeline.recognize_numeric = lambda *args: replace(numeric[2], source_result=result, execution_trace=trace)
     window.recognition_controller.run_numeric()
     deliver(app, window.operations)
     inspector = window.inspector_controller
@@ -1381,8 +1381,8 @@ def test_numeric_replacement_links_request_bound_unaffected_evidence(app, window
     assert set(evidence) == {replacement.evidence, counter.evidence}
     assert replacement.evidence is not timer.evidence
     assert evidence[counter.evidence].producer_id == (None if clear else old_run.id)
-    assert repo.payload(evidence[counter.evidence].id).recognition.inference.frame_logits is counter.inference.frame_logits
-    assert repo.payload(evidence[counter.evidence].id).recognition.inference.input_image is counter.inference.input_image
+    assert repo.payload(evidence[counter.evidence].id).inference.frame_logits is counter.inference.frame_logits
+    assert repo.payload(evidence[counter.evidence].id).inference.input_image is counter.inference.input_image
     assert window.history_panel.select_record(run.id)
     assert window.history_viewer.prepared.numeric_labels == ((0, '001'), (1, '0'))
 
@@ -1438,3 +1438,54 @@ def test_numeric_publication_rejection_settles_without_recording_rejected_eviden
         assert {store.get(key).artifact_type for key in linked.artifact_ids} == {
             'recognition_detection', 'recognition_geometry', 'recognition_cells'}
         assert any(repo.payload(key) is cell.evidence for key in linked.artifact_ids)
+
+
+def test_numeric_survives_geometry_replacement_and_history_clear(app, window, tmp_path):
+    from gc import collect
+    from weakref import ref
+
+    from tests.support.cells import board, grids_result
+    from tests.support.numeric import numeric_inference, numeric_value
+
+    recorder, _ = prepare(window, tmp_path)
+    controller = window.recognition_controller
+    frame = window.session.frame
+    selection = window.session.selection
+    window.pipeline.numeric, window.pipeline.numeric_id = object(), 4
+    old = grids_result(board())
+    controller.accept_result(old)
+    geometry = ref(old.geometry_evidence)
+    delivery_source = ref(old)
+    source = recorder.image_for_frame(frame)
+    detection = recorder.repository.record_detection(source.id, old.detection_result)
+    geometry_artifact = window.recognition_history._retain_geometry_input(
+        old, frame, source.input_context_id, detection=detection)
+    assert recorder.repository.payload(geometry_artifact.id) is geometry()
+    selection.select(selection.snapshot.detection_id(1))
+    def recognize(image, result, index):
+        value = numeric_value(image, result, index, '007')
+        return replace(value, inference=numeric_inference(value.crop_image, value.inference.input_image, '007'))
+
+    window.pipeline.recognize_numeric = recognize
+    controller.run_numeric()
+    deliver(app, window.operations)
+    value = selection.numeric_results[1]
+    evidence = value.evidence
+    assert evidence.source is frame and evidence.detection is old.detection_result
+    assert evidence.crop_image is value.crop_image
+    assert evidence.inference.input_image is value.inference.input_image
+    assert evidence.inference.frame_logits is value.inference.frame_logits
+
+    replacement = grids_result(board()).reuse_detection(old.detection_result)
+    controller.accept_result(replacement, geometry_update=True)
+    del old
+    collect()
+    assert delivery_source() is None
+    assert geometry() is not None
+    assert selection.current_numeric_result(1, frame.image) is value
+
+    window.clear_history()
+    collect()
+    assert geometry() is None
+    assert selection.current_numeric_result(1, frame.image).evidence is evidence
+    assert evidence.value == 7

@@ -12,7 +12,7 @@ from minesweeper.solver.board import Board
 
 from ..capture.frame import Frame
 
-from ..solver_controller import SolverEvidence
+from ..solver_evidence import SolverEvidence
 from ..execution import ArtifactReference, ExecutionStore
 from ..execution.model import WorkflowResultLink
 from ..recognition.results import CellEvidence, DetectionResult, GeometryEvidence, NumericEvidence

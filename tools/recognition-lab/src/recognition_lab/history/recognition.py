@@ -70,7 +70,8 @@ class RecognitionExecutionRecorder:
         evidence = recognition.evidence
         artifact_id = self._cells.get(evidence, {}).get(context_id) if evidence is not None else None
         repository = self.recorder.repository
-        if artifact_id is not None and repository.has_payload(artifact_id):
+        sources = repository.cell_sources(artifact_id)
+        if sources is not None and all(repository.has_payload(identity) for identity in sources if identity is not None):
             return repository.store.get(artifact_id)
         return None
 
@@ -91,7 +92,7 @@ class RecognitionExecutionRecorder:
         if evidence is None or evidence.source is not frame:
             return None
         artifact = self.cell_artifact(recognition, context_id)
-        if artifact is not None:
+        if artifact is not None and all(self.recorder.repository.cell_sources(artifact.id)):
             return artifact
         source = self.recorder.image_for_frame(frame)
         if source is None or source.input_context_id != context_id:
@@ -106,10 +107,11 @@ class RecognitionExecutionRecorder:
         evidence = recognition.publish(repository.source(source.id))
         context_id = source.input_context_id
         artifact = self.cell_artifact(recognition, context_id)
-        if artifact is None:
+        detection_id = detection.id if detection is not None else None
+        geometry_id = geometry.id if geometry is not None else None
+        if artifact is None or repository.cell_sources(artifact.id) != (source.id, detection_id, geometry_id):
             artifact = repository.record_cells(
-                evidence, source.id, detection_id=detection.id if detection is not None else None,
-                geometry_id=geometry.id if geometry is not None else None, producer_id=producer,
+                evidence, source.id, detection_id=detection_id, geometry_id=geometry_id, producer_id=producer,
             )
             self._cells.setdefault(evidence, {})[context_id] = artifact.id
         return artifact
@@ -606,8 +608,14 @@ class RecognitionExecutionRecorder:
                     consume(consumer, detection_ref, detected)
             for index, value in result.numeric_results.items():
                 def publish():
-                    if (value.source_result is not grid or value.detection_index != index
-                            or type(index) is not int or not 0 <= index < len(grid.detections)):
+                    if (type(index) is not int or not 0 <= index < len(grid.detections)
+                            or value.detection_index != index or value.detection is not grid.detections[index]):
+                        raise ValueError('Numeric output does not match its detection')
+                    evidence = value.evidence
+                    original = index if grid.detection_indices is None else grid.detection_indices[index]
+                    if (value.source_result is not grid if evidence is None else
+                            evidence.detection is not grid.detection_result
+                            or evidence.original_detection_index != original):
                         raise ValueError('Numeric output does not match its detection')
                     expected = f'{grid.detections[index].name} (detection {index + 1})'
                     return record_numeric(value, detection_ref, find_operation('numeric', expected, producer=True))

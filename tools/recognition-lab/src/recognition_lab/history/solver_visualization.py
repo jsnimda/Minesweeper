@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from minesweeper.solver.analysis import AnalysisMethod, AnalysisStatus, Consistency
 
-from ..solver_controller import SolverEvidence
+from ..solver_evidence import SolverEvidence
 from .resolution import IMAGE_TYPES
 from .visualization import standalone_solver
 

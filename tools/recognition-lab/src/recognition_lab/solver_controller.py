@@ -2,19 +2,13 @@
 from dataclasses import dataclass, field, replace
 from time import perf_counter
 
-from minesweeper.solver.analysis import AnalysisMode, BoardAnalysis, analyze_board
+from minesweeper.solver.analysis import BoardAnalysis, analyze_board
 from minesweeper.solver.board import Board
 
 from .recognition.results import CellEvidence
 from .recognition.trace import ExecutionTrace, trace_scope, traced_job
 from .solver_adapter import board_from_recognition
-
-
-@dataclass(frozen=True)
-class SolverSettings:
-    mode: AnalysisMode = AnalysisMode.AUTO
-    total_mines: int | None = None
-    node_budget: int | None = 10_000
+from .solver_evidence import SolverEvidence, SolverSettings
 
 
 @dataclass(frozen=True, eq=False)
@@ -29,15 +23,6 @@ class SolverRequest:
 
     def __post_init__(self):
         object.__setattr__(self, "cell_evidence", getattr(self.recognition, "evidence", None))
-
-
-@dataclass(frozen=True, eq=False)
-class SolverEvidence:
-    """The solver's original immutable input and output, bound to its request."""
-    logical_board: Board
-    analysis: BoardAnalysis
-    cell: CellEvidence | None
-    settings: SolverSettings
 
 
 @dataclass(frozen=True)

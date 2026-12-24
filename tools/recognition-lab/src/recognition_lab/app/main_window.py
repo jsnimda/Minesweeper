@@ -48,7 +48,8 @@ from ..recognition.state import ResultId
 from ..history.recording import HistoryRecorder
 from ..history.recognition import RecognitionExecutionRecorder
 from ..history.solver import SolverExecutionRecorder
-from ..solver_controller import SolverController, SolverSettings
+from ..solver_controller import SolverController
+from ..solver_evidence import SolverSettings
 from ..viewer.cell_visualization import (CONFIDENCE_LEGEND, STATE_LEGEND, draw_cell_outline,
                                          draw_cells)
 from ..viewer.content import CONTEXTUAL_MODES, ViewerContent

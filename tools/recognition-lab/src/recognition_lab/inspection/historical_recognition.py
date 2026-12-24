@@ -189,7 +189,7 @@ class HistoricalRecognition:
 
     @staticmethod
     def _numeric_sections(value):
-        return numeric_section(value.recognition), _section('Recorded numeric properties', [('Value', value.value)])
+        return numeric_section(value), _section('Recorded numeric properties', [('Value', value.value)])
 
     def numeric_preview(self):
         identity = self.selected
@@ -198,7 +198,7 @@ class HistoricalRecognition:
         if identity.kind == 'detection':
             children = [node.id for node in self.node(identity).children if node.id.kind == 'numeric']
             identity = children[0] if len(children) == 1 else identity
-        return self.resolve(identity).recognition if identity.kind == 'numeric' else None
+        return self.resolve(identity) if identity.kind == 'numeric' else None
 
     def _geometry_sections(self, identity, grid):
         if grid.status is None:

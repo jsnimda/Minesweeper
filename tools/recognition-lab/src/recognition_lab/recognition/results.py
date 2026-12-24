@@ -339,7 +339,7 @@ class CellRecognition:
 class NumericRecognition:
     inference: object
     source_image: object
-    source_result: RecognitionResult
+    source_result: RecognitionResult | None
     detection_index: int
     detection: Detection
     crop: Crop
@@ -364,7 +364,7 @@ class NumericRecognition:
             return self.evidence
         index = self.detection_index
         result = self.source_result
-        if (type(index) is not int or not 0 <= index < len(result.detections)
+        if (result is None or type(index) is not int or not 0 <= index < len(result.detections)
                 or result.detections[index] is not self.detection
                 or self.detection.name not in ('timer', 'mine_counter')):
             raise ValueError('Numeric recognition belongs to another detection')
@@ -373,22 +373,38 @@ class NumericRecognition:
         logits = getattr(self.inference, 'frame_logits', None)
         if isinstance(logits, np.ndarray):
             logits.setflags(write=False)
-        evidence = NumericEvidence(self, source, detected, original)
+        evidence = NumericEvidence(
+            source, detected, original, index, self.inference, self.crop, self.crop_image,
+            self.model_id, self.checkpoint_path, self.checkpoint_sha256, self.fingerprint_status,
+            self.execution_device, self.duration_ms, self.checkpoint_epoch,
+        )
         object.__setattr__(self, 'evidence', evidence)
+        # The accepted binding replaces the request envelope for Live lookup.
+        object.__setattr__(self, 'source_result', None)
         return evidence
 
 
 @dataclass(frozen=True, eq=False)
 class NumericEvidence:
-    """Bind a numeric delivery to its extraction and original detection.
+    """Original numeric inference with its extraction and detection binding.
 
     Pillow inputs and the inference package's CPU tensor are borrowed for
     reading. Consumers must copy them before editing.
     """
-    recognition: NumericRecognition
     source: "Frame"
     detection: DetectionResult
     original_detection_index: int
+    detection_index: int
+    inference: object
+    crop: Crop
+    crop_image: object
+    model_id: int
+    checkpoint_path: str
+    checkpoint_sha256: str | None
+    fingerprint_status: str
+    execution_device: str
+    duration_ms: float
+    checkpoint_epoch: int | None
     value: int | None = field(init=False, default=None)
 
     def __post_init__(self):
@@ -401,12 +417,12 @@ class NumericEvidence:
             object.__setattr__(self, 'value', value)
 
     @property
-    def detection_index(self):
-        return self.recognition.detection_index
+    def display_detection(self):
+        return self.detection.detections[self.original_detection_index]
 
     @property
     def text(self):
-        return self.recognition.inference.text
+        return self.inference.text
 
 
 @dataclass(frozen=True)

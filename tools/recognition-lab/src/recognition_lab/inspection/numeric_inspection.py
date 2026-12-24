@@ -4,40 +4,31 @@ from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from .inspector import Property, Section, _section
-from ..recognition.results import NumericFailure
+from ..recognition.results import NumericEvidence, NumericFailure
 
 
 def numeric_section(result):
     inference = result.inference
-    return numeric_value_section(
-        text=inference.text, detection=result.detection, crop_box=result.crop.box,
-        clipped=result.crop.clipped, original=inference.original_size, prepared=inference.input_size,
-        model_id=result.model_id, checkpoint=result.checkpoint_path,
-        fingerprint=result.checkpoint_sha256 or result.fingerprint_status,
-        epoch=result.checkpoint_epoch, device=result.execution_device, duration_ms=result.duration_ms,
-    )
-
-
-def numeric_value_section(*, text, detection, crop_box, clipped, original, prepared, model_id,
-                          checkpoint=None, fingerprint=None, epoch=None, device=None, duration_ms=None):
+    detection = result.display_detection if isinstance(result, NumericEvidence) else result.detection
+    original, prepared = inference.original_size, inference.input_size
     resolution = 'Preserved' if original == prepared else 'Increased' if prepared[1] > original[1] else 'Decreased'
     return _section('Numeric recognition', (
-        ('Recognized text', text or '(empty prediction)'),
+        ('Recognized text', inference.text or '(empty prediction)'),
         ('Detection class', detection.name),
         ('Detection confidence', detection.confidence),
         ('Detection box (screenshot px)', repr(detection.box)),
-        ('Crop box (screenshot px)', repr(crop_box)),
-        ('Crop clipped to screenshot', clipped),
+        ('Crop box (screenshot px)', repr(result.crop.box)),
+        ('Crop clipped to screenshot', result.crop.clipped),
         ('Original crop size (px)', f'{original[0]} × {original[1]}'),
         ('Model input size (px)', f'{prepared[0]} × {prepared[1]}'),
         ('Preprocessing resolution', resolution),
-        ('Numeric checkpoint', checkpoint),
-        ('Numeric model load ID', model_id),
-        ('Checkpoint SHA-256', fingerprint),
-        ('Checkpoint epoch', epoch),
-        ('Execution device', device),
-        ('Recognition duration (ms)', None if duration_ms is None else f'{duration_ms:.3f}'),
-        ('Status', 'Recognized' if text else 'Recognized (empty transcription)'),
+        ('Numeric checkpoint', result.checkpoint_path),
+        ('Numeric model load ID', result.model_id),
+        ('Checkpoint SHA-256', result.checkpoint_sha256 or result.fingerprint_status),
+        ('Checkpoint epoch', result.checkpoint_epoch),
+        ('Execution device', result.execution_device),
+        ('Recognition duration (ms)', f'{result.duration_ms:.3f}'),
+        ('Status', 'Recognized' if inference.text else 'Recognized (empty transcription)'),
     ))
 
 

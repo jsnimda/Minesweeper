@@ -157,7 +157,7 @@ def prepare_visualization(repository, key, *, reuse=None):
                 and 0 <= value.detection_index < len(detections)
                 and value.original_detection_index == (value.detection_index if indices is None
                                                        else indices[value.detection_index])
-                and detections[value.detection_index] is value.recognition.detection):
+                and detections[value.detection_index] is value.display_detection):
             values.append((item.reference.id, value))
     values.sort(key=lambda entry: entry[1].detection_index)
     counts = Counter(value.detection_index for _, value in values)

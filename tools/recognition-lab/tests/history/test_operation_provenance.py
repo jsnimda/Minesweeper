@@ -426,14 +426,15 @@ def test_numeric_display_requires_its_exact_detection_result():
     previous = RecognitionResult(detections)
     detection = repo.record_detection(image.id, current.publish_detection(frame))
     stale_detection = repo.record_detection(image.id, previous.publish_detection(frame))
-    evidence = numeric_value(frame.image, current, 0, '12').publish(frame)
+    value = numeric_value(frame.image, current, 0, '12')
+    evidence = value.publish(frame)
     stale = numeric_value(frame.image, previous, 0, '99').publish(frame)
     with pytest.raises(ValueError, match='upstream recognition'):
         repo.record_numeric(stale, image.id, detection.id)
-    individual = tracker._record_numeric(evidence.recognition, image, detection)
-    assert tracker._record_numeric(evidence.recognition, image, detection) is individual
+    individual = tracker._record_numeric(value, image, detection)
+    assert tracker._record_numeric(value, image, detection) is individual
     with pytest.raises(ValueError, match='upstream recognition'):
-        tracker._record_numeric(evidence.recognition, image, stale_detection)
+        tracker._record_numeric(value, image, stale_detection)
     unrelated = repo.record_numeric(stale, image.id, stale_detection.id)
     repo.link_result(execution.id, disposition='partial', source_id=image.id,
                                   artifacts=(detection.id, individual.id, unrelated.id))
@@ -441,3 +442,29 @@ def test_numeric_display_requires_its_exact_detection_result():
     prepared = prepare_visualization(repo, visualization_key(repo, state, image.id))
     assert prepared.numeric_labels == ((0, '12'),)
     assert prepared.numeric_results == ((individual.id, evidence),)
+
+
+def test_partial_cell_artifact_does_not_hide_a_complete_retained_binding():
+    recorder, frame, context, tracker, _ = setup()
+    repo = recorder.repository
+    source = recorder.image_for_frame(frame)
+    prediction = board()
+    result = grids_result(prediction)
+    cell = recognition(frame.image, result, result.grids[0], prediction)
+    partial = tracker.record_cells(cell, source, None, None)
+
+    retained = tracker.retain_cell_input(cell, frame, context.id)
+    assert retained is not partial and retained.producer_id is None
+    source_id, detection_id, geometry_id = repo.cell_sources(retained.id)
+    assert source_id == source.id
+    assert repo.payload(detection_id) is result.detection_result
+    assert repo.payload(geometry_id) is result.geometry_evidence
+    assert repo.payload(retained.id) is repo.payload(partial.id) is cell.evidence
+    assert repo.cell_sources(partial.id) == (source.id, None, None)
+    assert tracker.retain_cell_input(cell, frame, context.id) is retained
+
+    unrelated = grids_result(prediction).publish_detection(frame)
+    wrong = repo.record_detection(source.id, unrelated)
+    with pytest.raises(ValueError, match='different upstream recognition'):
+        tracker.record_cells(cell, source, wrong, repo.store.get(geometry_id))
+    assert tracker.retain_cell_input(cell, frame, context.id) is retained

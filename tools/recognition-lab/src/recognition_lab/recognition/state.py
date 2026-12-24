@@ -241,13 +241,21 @@ class RecognitionSelection:
             return None
         result = self.snapshot.result
         provenance = result.detection_provenance
+        evidence = getattr(value, 'evidence', None)
         if (pipeline.yolo is None or pipeline.numeric is None or provenance is None
                 or provenance.model_id != pipeline.yolo_id or value.model_id != pipeline.numeric_id
-                or value.source_image is not image or value.source_result.detection_provenance is not provenance
+                or value.source_image is not image
                 or not 0 <= index < len(result.detections) or value.detection_index != index
                 or value.detection is not result.detections[index]
                 or value.detection.name not in ('mine_counter', 'timer')):
             return None
+        if evidence is None:
+            if value.source_result.detection_provenance is not provenance:
+                return None
+        else:
+            original = index if result.detection_indices is None else result.detection_indices[index]
+            if evidence.detection is not result.detection_result or evidence.original_detection_index != original:
+                return None
         return value
 
     def clear_numeric(self):

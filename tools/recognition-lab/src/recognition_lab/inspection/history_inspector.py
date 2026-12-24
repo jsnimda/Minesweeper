@@ -149,7 +149,7 @@ class HistoryInspector(QWidget):
                 value = self.repository.payload(ref.id)
                 payload = {'Producing image': sources[0], 'Detection artifact': sources[1],
                            'Detection index': value.original_detection_index, 'Recognized text': value.text,
-                           'Value': value.value, 'Model load ID': value.recognition.model_id}
+                           'Value': value.value, 'Model load ID': value.model_id}
             elif ref.artifact_type == 'solver_result' and (binding := self.repository.solver_sources(ref.id)):
                 value = self.repository.payload(ref.id)
                 payload = {'Logical input artifact': binding[0], 'Cell evidence artifact': binding[1],
