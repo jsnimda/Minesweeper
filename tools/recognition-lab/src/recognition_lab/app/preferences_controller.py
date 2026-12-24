@@ -1,5 +1,5 @@
 """Application-local preferences and live preview."""
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import QDialog
 
 from dataclasses import fields
@@ -25,6 +25,7 @@ class PreferencesController:
         self.set_toolbar_style = set_toolbar_style
         self.refresh_icons = refresh_icons
         self.values = self._read_preferences()
+        self._dialog = None
 
     def _read_preferences(self):
         values = {}
@@ -68,9 +69,8 @@ class PreferencesController:
     def tooltips_enabled(self):
         return self.values['tooltips']
 
-    def edit_preferences(self):
+    def _create_dialog(self):
         dialog = PreferencesDialog(self.values, self.dialog_parent)
-        original_appearance = (self.values['widget_style'], self.values['color_scheme'])
 
         def preview_appearance():
             apply_appearance(dialog.widget_style.currentData(), dialog.color_scheme.currentData(), self.system_style)
@@ -80,6 +80,22 @@ class PreferencesController:
         dialog.color_scheme.currentIndexChanged.connect(preview_appearance)
         dialog.toolbar.currentIndexChanged.connect(
             lambda: self.set_toolbar_style(_TOOLBAR_STYLES[dialog.toolbar.currentData()]))
+        return dialog
+
+    def edit_preferences(self):
+        if self._dialog is None:
+            self._dialog = self._create_dialog()
+        dialog = self._dialog
+        if dialog.isVisible():
+            dialog.raise_()
+            dialog.activateWindow()
+            return
+
+        # Reload effective values without previewing changes or moving categories.
+        with (QSignalBlocker(dialog.widget_style), QSignalBlocker(dialog.color_scheme),
+              QSignalBlocker(dialog.toolbar)):
+            dialog.set_preferences(self.values)
+        original_appearance = (self.values['widget_style'], self.values['color_scheme'])
         accepted = dialog.exec() == QDialog.DialogCode.Accepted
         if accepted:
             self.values = dialog.values()
@@ -91,6 +107,9 @@ class PreferencesController:
             self.set_toolbar_style(_TOOLBAR_STYLES[self.values['toolbar']])
             self.refresh_icons()
 
+    def close_dialog(self):
+        if self._dialog is not None and self._dialog.isVisible():
+            self._dialog.close()
 
     def sampling_config(self):
         return SamplingConfig(**{field.name: self.values['sampling_' + field.name]

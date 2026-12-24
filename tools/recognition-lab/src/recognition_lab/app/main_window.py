@@ -2262,4 +2262,5 @@ class MainWindow(QMainWindow):
         self.workspace_controller.save_workspace()
         QApplication.instance().removeEventFilter(self)
         self.configuration_dialog.close()
+        self.preferences_controller.close_dialog()
         self.overlay.close(); event.accept()
