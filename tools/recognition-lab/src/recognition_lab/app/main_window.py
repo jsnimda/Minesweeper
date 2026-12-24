@@ -1999,7 +1999,7 @@ class MainWindow(QMainWindow):
         if self.operations.active or self.capture_in_progress or self.gameplay_controller.active:
             raise ValueError('Cannot clear history while a workflow is active or queued')
         self.history_recorder.clear()
-        self.recognition_history._live_artifacts.clear()
+        self.recognition_history.clear_associations()
         if hasattr(self, 'history_viewer'):
             self.history_panel.return_to_live()
             self.update_action_states()

@@ -182,7 +182,7 @@ class HistoricalRecognition:
             sections = (_recorded_cell_section(value), *geometry,
                         _recorded_cell_properties(value))
         elif identity.kind in ('geometry', 'lattice'):
-            sections = (*self._geometry_sections(identity, value), _recorded_geometry_properties(value.crop))
+            sections = (*self._geometry_sections(identity, value), _recorded_geometry_properties(value))
         else:
             sections = (_section(item.label, [('Results', item.summary)]),)
         return _section('Historical · read-only', provenance), *sections
@@ -204,20 +204,20 @@ class HistoricalRecognition:
         return section, _section('Recorded numeric properties', [('Value', number)])
 
     def _geometry_sections(self, identity, grid):
-        crop = grid.crop
-        if crop.status is None:
-            return (geometry_result_section(self.detection_index(identity), crop.detection_index),)
-        origin_x, pitch_x = _fitted_axis(crop.x_edges, crop.x_indices)
-        origin_y, pitch_y = _fitted_axis(crop.y_edges, crop.y_indices)
+        if grid.status is None:
+            return (geometry_result_section(self.detection_index(identity), grid.detection_index),)
+        xs, ys, xi, yi = _candidate_axes(grid)
+        origin_x, pitch_x = _fitted_axis(xs, xi)
+        origin_y, pitch_y = _fitted_axis(ys, yi)
         sections = [compact_geometry_section(
-            status=crop.status, accepted=grid.accepted, reasons=crop.reasons,
-            rows=None if crop.y_edges is None else len(crop.y_edges) - 1,
-            columns=None if crop.x_edges is None else len(crop.x_edges) - 1,
+            status=grid.status, accepted=grid.accepted, reasons=grid.compact_result.reasons,
+            rows=None if ys is None else len(ys) - 1,
+            columns=None if xs is None else len(xs) - 1,
             origin_x=origin_x, origin_y=origin_y, pitch_x=pitch_x, pitch_y=pitch_y,
         )]
-        if _has_boundary_sides(crop):
+        if _has_boundary_sides(xi, yi):
             sections.append(_section('Boundary consensus', [('Total disagreement (cells)', None)]))
-            for side, index in zip(('left', 'right', 'top', 'bottom'), (*crop.x_indices, *crop.y_indices)):
+            for side, index in zip(('left', 'right', 'top', 'bottom'), (*xi, *yi)):
                 sections.append(boundary_side_section(side, status='resolved', index=index))
         return tuple(sections)
 
@@ -250,16 +250,24 @@ def _recorded_cell_section(value):
     return cell_recognition_section(rows, columns, valid, summary)
 
 
-def _has_boundary_sides(crop):
-    return (crop.status is not None and crop.x_indices and crop.y_indices
-            and len(crop.x_indices) == len(crop.y_indices) == 2)
+def _candidate_axes(grid):
+    candidate = None if grid.compact_result is None else grid.compact_result.candidate_geometry
+    if candidate is None:
+        return None, None, None, None
+    xs, ys = grid.candidate_edges
+    return tuple(map(float, xs)), tuple(map(float, ys)), tuple(candidate.x_indices), tuple(candidate.y_indices)
 
 
-def _recorded_geometry_properties(crop):
-    pairs = [('Crop box (px)', crop.crop_box), ('Crop clipped', crop.crop_clipped)]
-    for axis, edges, indices in (('X', crop.x_edges, crop.x_indices), ('Y', crop.y_edges, crop.y_indices)):
+def _has_boundary_sides(x_indices, y_indices):
+    return x_indices and y_indices and len(x_indices) == len(y_indices) == 2
+
+
+def _recorded_geometry_properties(grid):
+    xs, ys, xi, yi = _candidate_axes(grid)
+    pairs = [('Crop box (px)', grid.crop.box), ('Crop clipped', grid.crop.clipped)]
+    for axis, edges, indices in (('X', xs, xi), ('Y', ys, yi)):
         pairs.append((f'{axis} boundaries (px)', None if edges is None else repr(edges)))
-        if not _has_boundary_sides(crop):
+        if not _has_boundary_sides(xi, yi):
             pairs.append((f'{axis} boundary indices', None if indices is None else repr(indices)))
     return _section('Recorded geometry properties', pairs)
 

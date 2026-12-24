@@ -1269,11 +1269,15 @@ def test_historical_observation_switch_and_ambiguous_artifact(window, tmp_path, 
         assert viewer.presentation is presentation and viewer.presentation.selected == first_id
 
 
-def test_workflow_link_retry_uses_its_detection_after_live_replacement(app, window, tmp_path, monkeypatch):
+@pytest.mark.parametrize('mode', ('yolo', 'all'))
+def test_workflow_link_retry_uses_its_evidence_after_live_replacement(app, window, tmp_path, monkeypatch, mode):
+    from tests.support.cells import board, grids_result
     recorder, context = prepare(window, tmp_path)
     repo, store = recorder.repository, recorder.repository.store
     values = iter((.8, .9))
     window.pipeline.detect = lambda *args: RecognitionResult([Detection('grid', next(values), (1, 2, 8, 9))])
+    window.pipeline.cell_id = None
+    window.pipeline.run_all = lambda *args, **kwargs: CompleteRecognition(grids_result(board()), 'no_model')
     link_result, transition = repo.link_result, store.transition
     blocked = True
 
@@ -1289,17 +1293,20 @@ def test_workflow_link_retry_uses_its_detection_after_live_replacement(app, wind
 
     monkeypatch.setattr(repo, 'link_result', link)
     monkeypatch.setattr(store, 'transition', settle)
-    window.recognition_controller.run('yolo')
+    window.recognition_controller.run(mode)
     deliver(app, window.operations)
     first, = recognition_executions(store, context)
-    original, = store.output_artifacts(first.id)
+    original = store.output_artifacts(first.id)
     assert not first.recognition_results
 
     blocked = False
-    window.recognition_controller.run('yolo')
+    window.recognition_controller.run(mode)
     deliver(app, window.operations)
     first, second = recognition_executions(store, context)
-    replacement, = store.output_artifacts(second.id)
-    assert repo.payload(replacement.id) is window.session.result.detection_result
-    assert first.recognition_results[0].artifact_ids == (original.id,)
-    assert second.recognition_results[0].artifact_ids == (replacement.id,)
+    replacement = store.output_artifacts(second.id)
+    assert repo.payload(replacement[0].id) is window.session.result.detection_result
+    assert first.recognition_results[0].artifact_ids == tuple(ref.id for ref in original)
+    assert second.recognition_results[0].artifact_ids == tuple(ref.id for ref in replacement)
+    if mode == 'all':
+        assert repo.payload(replacement[1].id) is window.session.result.geometry_evidence
+        assert repo.payload(original[1].id) is not repo.payload(replacement[1].id)

@@ -2,6 +2,7 @@
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from .geometry_ownership import lock_mapping, seal_compact
 from .provenance import DetectionProvenance, GeometryProvenance
 from .trace import ExecutionTrace
 
@@ -59,6 +60,27 @@ class GeometryResult:
     timings: dict = field(default_factory=dict)
     diagnostics: dict = field(default_factory=dict)
 
+    _published = False
+
+    def __setattr__(self, name, value):
+        if self._published:
+            raise AttributeError('Published grid evidence is immutable')
+        super().__setattr__(name, value)
+
+    def __delattr__(self, name):
+        if self._published:
+            raise AttributeError('Published grid evidence is immutable')
+        super().__delattr__(name)
+
+    def publish(self):
+        if not self._published:
+            if self.compact_result is not None:
+                seal_compact(self.compact_result)
+            lock_mapping(self, 'timings')
+            lock_mapping(self, 'diagnostics')
+            self._published = True
+        return self
+
     @property
     def candidate_edges(self):
         """The shared recognizer's screenshot-coordinate candidate, even if rejected."""
@@ -73,10 +95,20 @@ class GeometryResult:
         return self.candidate_edges
 
 
+@dataclass(frozen=True, eq=False)
+class GeometryEvidence:
+    """Compact inference output and the exact inputs that produced it."""
+    source: "Frame"
+    detection: DetectionResult
+    grids: tuple[GeometryResult, ...]
+    detection_indices: tuple[int, ...] | None
+    provenance: GeometryProvenance | None
+
+
 @dataclass
 class RecognitionResult:
     detections: list[Detection] | tuple[Detection, ...] = field(default_factory=list)
-    grids: list[GeometryResult] = field(default_factory=list)
+    grids: list[GeometryResult] | tuple[GeometryResult, ...] = field(default_factory=list)
     timings: dict = field(default_factory=dict)
     detection_provenance: DetectionProvenance | None = None
     geometry_provenance: GeometryProvenance | None = None
@@ -90,17 +122,45 @@ class RecognitionResult:
     detection_indices: tuple[int, ...] | None = field(default=None, init=False, repr=False, compare=False)
     detection_result: DetectionResult | None = field(default=None, init=False, repr=False, compare=False)
 
-    def _check_detection_write(self, name):
+    geometry_evidence: GeometryEvidence | None = field(default=None, init=False, repr=False, compare=False)
+    geometry_indices: tuple[int, ...] | None = field(default=None, init=False, repr=False, compare=False)
+
+    carried_frame: "Frame | None" = field(default=None, init=False, repr=False, compare=False)
+
+    def publish_geometry(self, source: "Frame", *, completed=False):
+        if self.geometry_evidence is not None:
+            if (self.carried_frame or self.geometry_evidence.source) is not source:
+                raise ValueError('Geometry belongs to another acquisition')
+        elif completed or self.grids or self.geometry_provenance is not None:
+            detection = self.publish_detection(source)
+            self.grids = tuple(grid.publish() for grid in self.grids)
+            self.geometry_evidence = GeometryEvidence(
+                source, detection, self.grids, self.detection_indices, self.geometry_provenance)
+        return self.geometry_evidence
+
+    def carry_geometry(self, previous, grid, source, display):
+        evidence = previous.publish_geometry(source)
+        index = next(i for i, value in enumerate(previous.grids) if value is grid)
+        self.geometry_indices = (index if previous.geometry_indices is None else previous.geometry_indices[index],)
+        self.grids = tuple(value.publish() for value in self.grids)
+        self.carried_frame = display
+        self.geometry_evidence = evidence
+        return self
+
+    def _check_evidence_write(self, name):
+        if (name in ('grids', 'geometry_evidence', 'geometry_indices', 'geometry_provenance', 'carried_frame')
+                and self.geometry_evidence is not None):
+            raise AttributeError('Published geometry evidence is immutable')
         if (name in ('detections', 'detection_provenance', 'detection_result', 'detection_indices')
                 and self.detection_result is not None):
             raise AttributeError('Published detection evidence is immutable')
 
     def __setattr__(self, name, value):
-        self._check_detection_write(name)
+        self._check_evidence_write(name)
         super().__setattr__(name, value)
 
     def __delattr__(self, name):
-        self._check_detection_write(name)
+        self._check_evidence_write(name)
         super().__delattr__(name)
 
     def publish_detection(self, source: "Frame") -> DetectionResult:

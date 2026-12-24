@@ -55,7 +55,8 @@ def test_single_step_records_plan_report_and_results(app, game):
     plan = repo.payload(artifacts['gameplay_plan'].id)
     inputs = plan['decision_inputs']
     assert repo.payload(inputs['detection']).source is original
-    assert all(value is None for role, value in inputs.items() if role != 'detection')
+    assert repo.payload(inputs['geometry']) is game.window.session.result.geometry_evidence
+    assert all(value is None for role, value in inputs.items() if role not in ('detection', 'geometry'))
     assert {'gameplay_recapture', 'recognition_cells', 'solver_result'} <= artifacts.keys()
     stages = stages_for(repo, execution, Lifecycle.COMPLETED)
     assert [op.name for op in stages] == ['Mouse execution', 'Recapture', 'Cell recognition', 'Solver analysis']
@@ -364,7 +365,7 @@ def test_gameplay_history_tree_preserves_order_inspection_and_summary(app, game)
     assert (execution.id, 'before') in panel.items and (execution.id, 'after') in panel.items
     assert 'After' in w.content_label.text()
     assert w.solver_dashboard.fields['readiness'].text() == 'Historical · read-only'
-    assert w.history_viewer.solver is None
+    assert w.history_viewer.solver is not None
     properties = w.history_inspector.properties
     labels = {properties.topLevelItem(i).text(0) for i in range(properties.topLevelItemCount())}
     for kind, ref in artifacts.items():
@@ -462,6 +463,8 @@ def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, gam
         assert w.session.result.detection_result is source.detection_result is repo.payload(detection.id)
         assert source.detection_result.source is detection_source
         assert w.session.result.detections[0] is source.detections[1]
+        assert w.session.result.geometry_evidence is source.geometry_evidence is repo.payload(geometry.id)
+        assert w.session.result.geometry_indices == (1,)
         execution = store.children(context.id)[-1]
         assert execution.status == Lifecycle.COMPLETED
         artifacts = {a.artifact_type: a for a in store.execution_output_artifacts(execution.id)}
@@ -605,7 +608,14 @@ def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, gam
     assert w.session.result.detection_indices == (1,)
     viewer.select(solver.id)
     assert viewer._image_key[0] == initial.id
-    assert not viewer.prepared.detections  # Deleted geometry cannot validate the old remapping.
+    retained_geometry, = (ref for ref in store.input_artifacts(solver.id)
+                          if ref.artifact_type == 'recognition_geometry')
+    assert retained_geometry.producer_id is None
+    assert repo.payload(retained_geometry.id) is source.geometry_evidence is carried.geometry_evidence
+    assert viewer.prepared.reused_geometry
+    assert viewer.prepared.detections == (evidence.detections[1],)
+    shown, = viewer.prepared.grids
+    assert shown.grid is source.grids[1] and shown.detection_index == 0
     for execution_id in removed:
         with pytest.raises(KeyError):
             store.get(execution_id)

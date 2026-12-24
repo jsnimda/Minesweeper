@@ -436,7 +436,7 @@ class RecognitionController:
         self._start_recognition(lambda: pipeline.recognize_numeric(image, result, index), completed,
                                 operation='numeric recognition',
                                 configuration=lambda: self._history_configuration('numeric', index=index),
-                                reused_inputs=self.capture_reused('detection'))
+                                reused_inputs=self.capture_reused('detection', 'geometry'))
 
     def invalidate_cells(self):
         self.session.selection.clear_cells()
@@ -557,6 +557,7 @@ class RecognitionController:
                       clear_selection=False):
         if self.session.frame is not None:
             result.publish_detection(self.session.frame)
+            result.publish_geometry(self.session.frame, completed=result.job_scope == 'geometry')
         self.before_replace()
         selection = self.session.selection
         selection.replace(result, geometry_update=geometry_update, fallback_to_first_grid=True)

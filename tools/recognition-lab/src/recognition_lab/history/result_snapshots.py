@@ -24,46 +24,6 @@ def _values(array):
 
 
 @dataclass(frozen=True, slots=True)
-class GeometrySnapshot:
-    detection_index: int
-    crop_box: tuple[int, ...]
-    crop_clipped: bool
-    status: str | None
-    reasons: tuple[str, ...]
-    x_edges: tuple[float, ...] | None
-    y_edges: tuple[float, ...] | None
-    x_indices: tuple[int, ...] | None
-    y_indices: tuple[int, ...] | None
-
-    @property
-    def box(self):
-        return self.crop_box
-
-
-@dataclass(frozen=True, slots=True)
-class GridResultSnapshot:
-    grids: tuple[GeometrySnapshot, ...]
-    job_scope: str | None
-    carried_geometry: bool
-
-
-def grid_result_snapshot(result):
-    grids = []
-    for grid in result.grids:
-        compact = grid.compact_result
-        candidate = None if compact is None else compact.candidate_geometry
-        grids.append(GeometrySnapshot(
-            int(grid.detection_index), tuple(int(v) for v in grid.crop.box), bool(grid.crop.clipped),
-            None if compact is None else compact.status,
-            () if compact is None else tuple(compact.reasons),
-            None if candidate is None else _values(candidate.x_edges),
-            None if candidate is None else _values(candidate.y_edges),
-            None if candidate is None else tuple(int(v) for v in candidate.x_indices),
-            None if candidate is None else tuple(int(v) for v in candidate.y_indices)))
-    return GridResultSnapshot(tuple(grids), result.job_scope, result.carried_geometry)
-
-
-@dataclass(frozen=True, slots=True)
 class CellResultSnapshot:
     detection_index: int
     x_edges: tuple

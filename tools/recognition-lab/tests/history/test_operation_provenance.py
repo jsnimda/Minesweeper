@@ -424,7 +424,8 @@ def test_rejected_geometry_links_candidate_evidence():
     assert link.source_id == recorder.repository.store.initial_artifacts(context.id)[0].id
     artifact, = link.artifact_ids
     repository = recorder.repository
-    assert repository.payload(artifact).grids[0].x_edges == tuple(candidate.x_edges)
+    assert repository.payload(artifact) is result.geometry_evidence
+    assert repository.payload(artifact).grids[0].candidate_edges[0] is candidate.x_edges
     state = resolve_workflow_result(repository, execution, link)
     result = prepare_visualization(repository, visualization_key(repository, state, link.source_id))
     assert not result.detections

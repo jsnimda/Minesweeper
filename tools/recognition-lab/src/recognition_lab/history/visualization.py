@@ -1,12 +1,12 @@
 """Prepare image overlays from the selected record's recognition artifacts."""
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 import numpy as np
 
 from ..execution import Execution
-from ..recognition.results import DetectionResult
-from .result_snapshots import (CellResultSnapshot, GeometrySnapshot, GridResultSnapshot,
+from ..recognition.results import DetectionResult, GeometryEvidence, GeometryResult
+from .result_snapshots import (CellResultSnapshot,
                                NumericResultSnapshot, NumericResultsSnapshot)
 
 DETECTION = 'recognition_detection'
@@ -19,27 +19,29 @@ KINDS = (DETECTION, GEOMETRY, CELLS, NUMERIC, NUMERIC_AGGREGATE)
 
 @dataclass(frozen=True)
 class RecordedGeometry:
-    crop: GeometrySnapshot
-    candidate_edges: tuple | None
-
-    # Boundary searches are not retained in the geometry snapshot.
-    boundary_search = None
+    grid: GeometryResult
+    detection_index: int
 
     @property
-    def detection_index(self):
-        return self.crop.detection_index
+    def crop(self):
+        return self.grid.crop
 
     @property
     def compact_result(self):
-        return self
+        return self.grid.compact_result
 
     @property
     def status(self):
-        return self.crop.status
+        return None if self.compact_result is None else self.compact_result.status
 
     @property
     def accepted(self):
-        return self.status == 'accepted'
+        return self.grid.accepted_geometry is not None
+
+    @property
+    def candidate_edges(self):
+        edges = self.grid.candidate_edges
+        return None if edges is None else tuple(tuple(axis) for axis in edges)
 
 
 @dataclass(frozen=True)
@@ -106,10 +108,6 @@ def prepare_visualization(repository, key, *, reuse=None):
             except (KeyError, ValueError):
                 return None
             if isinstance(value, expected):
-                if reuse is not None and isinstance(value, GridResultSnapshot):
-                    detection, geometry, index, grid_index = reuse
-                    if item.reference == geometry:
-                        value = replace(value, grids=(replace(value.grids[grid_index], detection_index=0),))
                 return value
         return None
 
@@ -122,20 +120,29 @@ def prepare_visualization(repository, key, *, reuse=None):
     numeric_items = candidates(NUMERIC)
 
     detected = load(detection, DetectionResult)
+    fitted = load(geometry, GeometryEvidence)
+    binding = repository.geometry_binding(geometry.reference.id) if fitted is not None else None
     detections = detected.detections if detected is not None else ()
-    if detected is not None and reuse is not None and detection.reference == reuse[0]:
-        detections = (detections[reuse[2]],)
-    # Isolated fitted edges can be drawn on their established image. When
-    # showing detection too, geometry must reference that exact detection set.
-    fitted = (load(geometry, GridResultSnapshot)
-              if geometry is not None and (not detections or dependency(geometry, DETECTION) == detection)
-              else None)
-    grids = tuple(RecordedGeometry(grid, (grid.x_edges, grid.y_edges) if grid.x_edges is not None
-                                   and grid.y_edges is not None else None)
-                  for grid in fitted.grids) if fitted is not None else ()
-    grid_counts = Counter(grid.crop.detection_index for grid in grids)
-    accepted = {grid.crop.detection_index: grid.candidate_edges for grid in grids
-                if grid.accepted and grid_counts[grid.crop.detection_index] == 1}
+    if fitted is not None and detected is not None and (
+            fitted.detection is not detected or binding.detection_id != detection.reference.id):
+        fitted = binding = None
+    indices = binding.detection_indices if binding is not None else None
+    grid_indices = binding.grid_indices if binding is not None else None
+    carried = grid_indices is not None
+    if reuse is not None and fitted is not None and geometry.reference == reuse[1]:
+        indices, grid_indices = (reuse[2],), (reuse[3],)
+        carried = True
+    if indices is not None and detected is not None:
+        detections = tuple(detections[index] for index in indices)
+    grids = ()
+    if fitted is not None:
+        if grid_indices is None:
+            grids = tuple(RecordedGeometry(grid, grid.detection_index) for grid in fitted.grids)
+        else:
+            grids = tuple(RecordedGeometry(fitted.grids[index], local) for local, index in enumerate(grid_indices))
+    grid_counts = Counter(grid.detection_index for grid in grids)
+    accepted = {grid.detection_index: grid.candidate_edges for grid in grids
+                if grid.accepted and grid_counts[grid.detection_index] == 1}
 
     boards = []
     board_indices = []
@@ -148,7 +155,7 @@ def prepare_visualization(repository, key, *, reuse=None):
                   if dependency(item, GEOMETRY) == geometry
                   and (dependency(item, DETECTION) == detection
                        or (not any(kind == DETECTION for kind, _ in inputs[item.reference.id])
-                           and dependency(geometry, DETECTION) == detection))]
+                           and fitted is not None and fitted.detection is detected))]
         counts = Counter(value.detection_index for _, value in values if value is not None)
         for artifact, value in values:
             if value is not None:
@@ -184,5 +191,5 @@ def prepare_visualization(repository, key, *, reuse=None):
         detection.reference.id if detected is not None else None,
         geometry.reference.id if fitted is not None else None,
         tuple(cells), tuple(values),
-        tuple(board_indices), reuse is not None,
+        tuple(board_indices), carried,
     )

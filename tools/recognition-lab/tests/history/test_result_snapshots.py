@@ -1,20 +1,42 @@
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
-from recognition_lab.history.result_snapshots import cell_result_snapshot, grid_result_snapshot, numeric_result_snapshot
+from recognition_lab.capture.frame import Frame
+from recognition_lab.history.repository import GeometryBinding, HistoryRepository
+
+from recognition_lab.history.result_snapshots import cell_result_snapshot, numeric_result_snapshot
 from recognition_lab.recognition.results import Crop, Detection, GeometryResult, RecognitionResult
 
 
-def test_grid_snapshot_retains_fractional_geometry_independent_of_live_values():
+def test_shared_geometry_retains_fractional_edges_and_rejected_evidence():
     edges = np.array([2.25, 5.75, 9.5])
     candidate = SimpleNamespace(x_edges=edges, y_edges=np.array([1.5, 7.0]), x_indices=(0, 2), y_indices=(0, 1))
-    compact = SimpleNamespace(candidate_geometry=candidate, status='accepted', reasons=())
-    result = RecognitionResult([Detection('grid', .8, (1.25, 2., 10., 8.))],
-                               [GeometryResult(0, Crop((1, 2, 10, 8), False), compact)])
-    snapshot = grid_result_snapshot(result)
-    edges[:] = 0
-    assert snapshot.grids[0].x_edges == (2.25, 5.75, 9.5)
+    compact = SimpleNamespace(candidate_geometry=candidate, status='rejected', accepted=False, reasons=('test',))
+    grid = GeometryResult(0, Crop((1, 2, 10, 8), False), compact)
+    result = RecognitionResult([Detection('grid', .8, (1.25, 2., 10., 8.))], [grid])
+    frame = Frame(np.zeros((10, 12, 3), dtype=np.uint8), None, {})
+    evidence = result.publish_geometry(frame)
+    repo = HistoryRepository()
+    context = repo.record_source_acquisition(source_type='test', source_description='test', source=frame, metadata={})
+    source, _ = repo.store.initial_artifacts(context.id)
+    detection = repo.record_detection(source.id, result.detection_result)
+    binding = GeometryBinding(source.id, source.id, detection.id, None, None)
+    artifact = repo.record_geometry(evidence, binding)
+    assert repo.payload(artifact.id) is result.geometry_evidence is evidence
+    assert evidence.source is frame and evidence.detection is result.detection_result
+    assert evidence.grids[0] is grid and grid.compact_result is compact
+    assert grid.candidate_edges[0] is edges
+    assert tuple(edges) == (2.25, 5.75, 9.5)
+    with pytest.raises(ValueError):
+        edges[:] = 0
+    with pytest.raises(AttributeError):
+        grid.compact_result = None
+    with pytest.raises(TypeError):
+        grid.diagnostics['status'] = 'accepted'
+    repo.clear()
+    assert result.publish_geometry(frame) is evidence
 
 
 def test_cell_and_numeric_snapshots_copy_only_value_evidence():

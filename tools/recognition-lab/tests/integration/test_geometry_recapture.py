@@ -59,14 +59,17 @@ def test_refresh_needs_no_cell_recognition_and_keeps_only_selected_grid(window):
 ])
 def test_incompatible_refresh_leaves_state_unchanged(window, problem, message):
     window.set_frame(frame())
-    initialized(window)
+    if problem == 'geometry':
+        invalid = grids_result(board())
+        invalid.grids[0].compact_result.candidate_geometry.x_edges[-1] = 100
+        window.recognition_controller.accept_result(invalid)
+    else:
+        initialized(window)
     session = window.session
     old = (session.frame, session.generation, session.selection.snapshot)
     new = frame()
     if problem == 'missing':
         new = replace(new, capture=None)
-    elif problem == 'geometry':
-        session.selection.grid().compact_result.candidate_geometry.x_edges[-1] = 100
     elif problem == 'dimensions':
         new = frame(size=(33, 20))
     elif problem == 'mapping':

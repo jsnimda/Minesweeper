@@ -6,7 +6,7 @@ from PIL import Image
 import numpy as np
 
 from recognition_lab.history.result_snapshots import (
-    cell_result_snapshot, grid_result_snapshot, numeric_result_snapshot,
+    cell_result_snapshot, numeric_result_snapshot,
 )
 from recognition_lab.history.visualization import HistoricalVisualization, RecordedGeometry
 from recognition_lab.inspection.cell_inspection import cell_details, recorded_cell_details
@@ -90,10 +90,9 @@ def test_geometry_and_cell_sections_use_recorded_grid_values():
     second.board.visible_probabilities[0, 1, 0] = .99  # Invalid extraction.
     second.board.incremental_workload = SimpleNamespace(
         targeted=True, requested_indices=(0, 1, 2), encoded_indices=(0,))
-    snapshot = grid_result_snapshot(source)
     result = HistoricalVisualization(
         detections=tuple(source.detections), detection_artifact='detections', geometry_artifact='geometry',
-        grids=tuple(RecordedGeometry(crop, (crop.x_edges, crop.y_edges)) for crop in snapshot.grids),
+        grids=tuple(RecordedGeometry(grid, grid.detection_index) for grid in source.grids),
         cell_results=(('cells-2', cell_result_snapshot(second, incremental=True)),),
     )
     historical = HistoricalRecognition(result, 'image', None, lambda: None)
@@ -107,12 +106,12 @@ def test_geometry_and_cell_sections_use_recorded_grid_values():
             historical.select(identity)
             provenance, compact, consensus, left, right, top, bottom, recorded_geometry = (
                 historical.sections('record'))
-            crop = snapshot.grids[index]
+            crop = grid.crop
             assert properties(recorded_geometry) == {
-                'Crop box (px)': ', '.join(map(str, crop.crop_box)),
+                'Crop box (px)': ', '.join(map(str, crop.box)),
                 'Crop clipped': 'Yes' if index == 1 else 'No',
-                'X boundaries (px)': repr(crop.x_edges),
-                'Y boundaries (px)': repr(crop.y_edges),
+                'X boundaries (px)': repr(tuple(map(float, grid.candidate_edges[0]))),
+                'Y boundaries (px)': repr(tuple(map(float, grid.candidate_edges[1]))),
             }
             assert properties(provenance)['Stored detection index (zero-based)'] == str(index)
             assert compact.title == expected.title

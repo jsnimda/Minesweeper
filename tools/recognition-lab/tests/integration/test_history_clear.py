@@ -40,7 +40,7 @@ def test_clear_preserves_live_state_and_solver_resumes(app, game):
     assert recorder.repository.source(link.source_id) is frame
     assert recorder.repository.payload(link.source_id) is frame.image
     assert {store.get(key).artifact_type for key in link.artifact_ids} == {
-        'recognition_detection', 'recognition_cells', 'solver_input', 'solver_result'}
+        'recognition_detection', 'recognition_geometry', 'recognition_cells', 'solver_input', 'solver_result'}
     retained, = (a for a in store.input_artifacts(execution.id) if a.artifact_type == 'recognition_detection')
     assert retained.producer_id is None
     assert recorder.repository.payload(retained.id) is w.session.result.detection_result is detection

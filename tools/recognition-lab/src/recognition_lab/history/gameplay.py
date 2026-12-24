@@ -181,7 +181,11 @@ class GameplayExecutionRecorder:
 
     def bind_reused(self, recognition_history, identity, generation, grid):
         self._reused_grid = self._grid_identity(identity, generation, grid.detection_index)
-        self._reused = recognition_history.capture_reused('detection', 'geometry')
+        reused = recognition_history.capture_reused('detection', 'geometry')
+        if self._job is not None:
+            refs = recognition_history.retain_reused(reused, self._job[0])
+            reused = replace(reused, **{kind: ref.id if ref is not None else None for kind, ref in refs.items()})
+        self._reused = reused
 
     def recaptured(self, frame):
         if self._operation is not None:

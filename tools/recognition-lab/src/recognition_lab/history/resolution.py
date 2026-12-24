@@ -65,9 +65,14 @@ def resolve_workflow_result(repository, owner, link):
     ids = dict.fromkeys((*((source,) if source is not None else ()),
                         *(link.artifact_ids if link is not None else ())))
     carried = any(store.get(identity).artifact_type == 'gameplay_recognition_binding' for identity in ids)
+    carried_detections = {binding.detection_id for identity in ids
+                          if (binding := repository.geometry_binding(identity)) is not None
+                          and binding.detection_indices is not None and binding.display_id == source}
     def observations(identity):
         # The viewer validates gameplay remapping against the explicit binding.
-        recorded = None if carried else repository.detection_source(identity)
+        binding = repository.geometry_binding(identity)
+        recorded = (None if carried or identity in carried_detections else
+                    binding.display_id if binding is not None else repository.detection_source(identity))
         display = recorded or source
         return (display,) if display is not None else ()
 
@@ -139,6 +144,10 @@ def resolve_state(repository, identity: str) -> HistoricalState | None:
     def sources(ref):
         if ref.artifact_type in IMAGE_TYPES:
             return ()
+        if binding := repository.geometry_binding(ref.id):
+            return tuple(store.get(identity) for identity in
+                         dict.fromkeys((binding.display_id, binding.source_id, binding.detection_id))
+                         if identity is not None)
         if source_id := repository.detection_source(ref.id):
             return (store.get(source_id),)
         producer = store.artifact_producer(ref.id)
@@ -197,6 +206,9 @@ def resolve_state(repository, identity: str) -> HistoricalState | None:
             seen.add(item.id)
             if item.artifact_type in IMAGE_TYPES:
                 image_ids.append(item.id)
+            if binding := repository.geometry_binding(item.id):
+                image_ids.append(binding.display_id)
+                continue
             if item.artifact_type == 'recognition_cells' and item.producer_id is not None:
                 producer = store.get(item.producer_id)
                 direct = tuple(source for source in inputs(producer) if source.artifact_type in IMAGE_TYPES)
@@ -206,7 +218,7 @@ def resolve_state(repository, identity: str) -> HistoricalState | None:
                     pending.extend(direct)
                     continue
             pending.extend(reversed(dependencies[item.id]))
-        return tuple(image_ids)
+        return tuple(dict.fromkeys(image_ids))
 
     return HistoricalState(record, context, execution, iteration, tuple(
         ResolvedArtifact(ref, tuple(roles[ref.id]), repository.has_payload(ref.id),

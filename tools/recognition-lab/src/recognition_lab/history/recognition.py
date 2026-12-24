@@ -4,8 +4,8 @@ from weakref import WeakKeyDictionary, ref as weakref
 
 from ..execution import ConfigurationSnapshot, Lifecycle, Outcome
 from ..execution.model import ArtifactReference
-from .result_snapshots import (cell_result_snapshot,
-                               grid_result_snapshot, numeric_result_snapshot, NumericResultsSnapshot)
+from .repository import GeometryBinding
+from .result_snapshots import cell_result_snapshot, numeric_result_snapshot, NumericResultsSnapshot
 from .resolution import IMAGE_TYPES, resolve_state
 from .stage_traces import stage_evidence
 from .trace_timing import occurrence_from_trace_span
@@ -21,6 +21,9 @@ RECOGNITION_LABELS = frozenset({
 class ReusedArtifacts:
     detection: str | None = None
     geometry: str | None = None
+    result: object | None = None
+    frame: object | None = None
+    kinds: tuple[str, ...] = ()
 
 
 @dataclass
@@ -34,6 +37,7 @@ class _Job:
     stage_operations: list = field(default_factory=list)
     disposition: str | None = None
     unbound_artifacts: set = field(default_factory=set)
+    display_geometry: str | None = None
 
 
 class RecognitionExecutionRecorder:
@@ -49,6 +53,14 @@ class RecognitionExecutionRecorder:
         self._session = session
         self._live_artifacts = {}
         self._detections = WeakKeyDictionary()
+        self._geometries = WeakKeyDictionary()
+
+    def clear_associations(self):
+        """Drop recorded IDs and request bindings after History has been cleared."""
+        self._live_artifacts.clear()
+        self._detections.clear()
+        self._geometries.clear()
+        self._jobs.clear()
 
     def cell_artifact(self, recognition, context_id):
         association = self._live_artifacts.get(('cell', recognition.grid.detection_index))
@@ -69,8 +81,11 @@ class RecognitionExecutionRecorder:
         if producer is None:
             result = getattr(recognition, 'source_result', None)
             frame = self._session.frame if self._session is not None else None
+            if frame is None or recognition.source_image is not frame.image:
+                return ()
             detection = self._retain_detection_input(result, frame, context_id)
-            return (detection.id,) if detection is not None else ()
+            geometry = self._retain_geometry_input(result, frame, context_id, detection=detection)
+            return tuple(ref.id for ref in (detection, geometry) if ref is not None)
         state = resolve_state(repository, producer.id)
         resolved = next(item for item in state.artifacts if item.reference == cell)
         inputs = tuple(item for item in store.input_artifacts(producer.id)
@@ -123,6 +138,51 @@ class RecognitionExecutionRecorder:
         self._detections[detection] = ref.id
         return ref
 
+    def _retain_geometry_input(self, result, frame, context_id, *, producer=None, detection=None):
+        if result is None or frame is None or result.geometry_evidence is None:
+            return None
+        evidence = result.geometry_evidence
+        if result.detection_result is not evidence.detection:
+            return None
+        if (result.carried_frame or evidence.source) is not frame:
+            return None
+        source = self.recorder.image_for_frame(evidence.source)
+        display = self.recorder.image_for_frame(frame)
+        if source is None or display is None or source.input_context_id != context_id:
+            return None
+        if detection is None and producer is None:
+            detection = self._retain_detection_input(result, frame, context_id)
+        repository = self.recorder.repository
+        binding = GeometryBinding(source.id, display.id, detection.id if detection is not None else None,
+                                  result.geometry_indices, result.detection_indices)
+        retained = self._geometries.get(evidence)
+        if producer is None and retained is not None:
+            identity, saved = retained
+            if saved == binding and repository.has_payload(identity):
+                return repository.store.get(identity)
+        ref = repository.record_geometry(evidence, binding, producer_id=producer)
+        self._geometries[evidence] = (ref.id, binding)
+        return ref
+
+    def retain_reused(self, reused, context_id, *, kinds=None, bind_display=False):
+        refs = {}
+        for kind in reused.kinds if kinds is None else kinds:
+            ref = self._reused_artifact(kind, getattr(reused, kind), context_id)
+            if ref is not None and kind == 'geometry' and bind_display:
+                binding = self.recorder.repository.geometry_binding(ref.id)
+                if binding is None or self.recorder.repository.source(binding.display_id) is not reused.frame:
+                    ref = None
+            if ref is None:
+                if kind == 'detection' and reused.result is not None:
+                    already_recorded = self._detections.get(reused.result.detection_result) if reused.result.detection_result else None
+                    if already_recorded is not None and self.recorder.repository.has_payload(already_recorded):
+                        refs[kind] = None
+                        continue
+                retain = self._retain_detection_input if kind == 'detection' else self._retain_geometry_input
+                ref = retain(reused.result, reused.frame, context_id)
+            refs[kind] = ref
+        return refs
+
     def live_artifact(self, kind):
         """Resolve the current detection or geometry artifact, if still valid."""
         if kind not in ('detection', 'geometry') or self._session is None:
@@ -171,7 +231,9 @@ class RecognitionExecutionRecorder:
             except Exception as exc:
                 self.log_event('error', 'history',
                                f'Recognition recording failed: {type(exc).__name__}: {exc}', None)
-        return ReusedArtifacts(**captured)
+        return ReusedArtifacts(**captured, kinds=kinds,
+                               result=self._session.result if self._session is not None else None,
+                               frame=self._session.frame if self._session is not None else None)
 
     def _reused_artifact(self, kind, artifact_id, context_id):
         if artifact_id is None:
@@ -211,16 +273,16 @@ class RecognitionExecutionRecorder:
             store.transition(execution.id, Lifecycle.RUNNING)
             reused = getattr(operation, 'history_reused_inputs', None)
             if reused is not None:
-                for kind in ('detection', 'geometry'):
+                if reused.frame is not frame:
+                    return
+                for kind in reused.kinds:
                     try:
-                        ref = self._reused_artifact(kind, getattr(reused, kind), context.id)
-                        if ref is None and kind == 'detection' and self._session is not None:
-                            result = self._session.result
-                            retained = result.detection_result if result is not None else None
-                            previous_id = self._detections.get(retained) if retained is not None else None
-                            if previous_id is None or not self.recorder.repository.has_payload(previous_id):
-                                ref = self._retain_detection_input(result, frame, context.id)
-                        if ref is not None:
+                        ref = self.retain_reused(reused, context.id, kinds=(kind,), bind_display=True)[kind]
+                        if ref is None:
+                            continue
+                        if kind == 'geometry' and operation.label == 'numeric recognition':
+                            self._jobs[operation.job].display_geometry = ref.id
+                        else:
                             store.add_input(execution.id, ref.id)
                     except Exception as exc:
                         self._log_failure(operation, exc)
@@ -451,10 +513,9 @@ class RecognitionExecutionRecorder:
             cell_consumer = find_operation('cell', 'Cell recognition stage')
             grid = result.result
             detection_ref = record_detection(grid, detected)
-            geometry_ref = None
-            if grid.geometry_provenance is not None and not result.geometry_error:
-                geometry_ref = record('recognition_geometry',
-                                      lambda: grid_result_snapshot(grid), geometry)
+            frame = self._execution_frame(execution)
+            geometry_ref = attempt(lambda: self._record_geometry_output(
+                grid, frame, execution, geometry, detection_ref))
             self._associate('geometry', grid, geometry_ref, execution.input_context_id)
             # Run All passes the detected result to geometry and to each numeric
             # attempt; cell recognition is invoked only with an accepted grid.
@@ -519,8 +580,12 @@ class RecognitionExecutionRecorder:
         elif kind == 'yolo':
             record_detection(result, find_operation('detection', 'Detection API', producer=True))
         elif kind == 'geometry':
-            ref = record('recognition_geometry', lambda: grid_result_snapshot(result),
-                   find_operation('geometry', 'Geometry API', producer=True))
+            producer = find_operation('geometry', 'Geometry API', producer=True)
+            detections = [ref for ref in store.input_artifacts(execution.id)
+                          if ref.artifact_type == 'recognition_detection']
+            ref = attempt(lambda: self._record_geometry_output(
+                result, self._execution_frame(execution), execution, producer,
+                detections[0] if len(detections) == 1 else None))
             self._associate('geometry', result, ref, execution.input_context_id)
         elif kind == 'cell' and not result.carried_forward:
             self._record_cell(record, result, lambda: cell_result_snapshot(
@@ -537,6 +602,18 @@ class RecognitionExecutionRecorder:
                     entry = (group, execution.input_context_id, identity)
                     for index, _ in group:
                         self._live_artifacts['numeric', index] = entry
+
+    def _execution_frame(self, execution):
+        repository = self.recorder.repository
+        source, = (ref for ref in repository.store.input_artifacts(execution.id) if ref.artifact_type in IMAGE_TYPES)
+        return repository.source(source.id)
+
+    def _record_geometry_output(self, result, frame, execution, producer, detection):
+        if frame is None:
+            return None
+        result.publish_geometry(frame, completed=execution.name == 'geometry recognition')
+        return self._retain_geometry_input(result, frame, execution.input_context_id,
+                                           producer=producer or execution.id, detection=detection)
 
     def _link_result(self, item):
         repository = self.recorder.repository
@@ -560,17 +637,21 @@ class RecognitionExecutionRecorder:
             return
 
         identities = [entry.reference.id for entry in outputs]
+        inputs = store.input_artifacts(execution.id)
+        if item.display_geometry is not None:
+            inputs += (store.get(item.display_geometry),)
+        for ref in inputs:
+            binding = repository.geometry_binding(ref.id)
+            if binding is not None and binding.display_id == source.id:
+                identities.append(ref.id)
+                if binding.detection_id is not None:
+                    identities.append(binding.detection_id)
         for entry in state.artifacts:
             if (entry.available and entry.reference.artifact_type in ('recognition_detection', 'recognition_geometry')
                     and entry.observation_ids == (source.id,)):
                 identities.append(entry.reference.id)
         if self._session is not None:
             selection = self._session.selection
-            # Detection evidence comes from this execution's inputs and outputs.
-            # Link writes can retry after another workflow publishes to Live.
-            geometry = self.live_artifact('geometry')
-            if geometry is not None and not self._session.result.carried_geometry:
-                identities.append(geometry.id)
             for _, value in selection.cell_results():
                 artifact = self.cell_artifact(value, execution.input_context_id)
                 if artifact is not None:

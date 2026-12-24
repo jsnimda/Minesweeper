@@ -131,6 +131,19 @@ class HistoryInspector(QWidget):
         for ref in refs:
             if ref.artifact_type in ('image', 'gameplay_recapture'):
                 payload = 'Recorded image' if self.repository.has_payload(ref.id) else None
+            elif ref.artifact_type == 'recognition_geometry' and (binding := self.repository.geometry_binding(ref.id)):
+                value = self.repository.payload(ref.id)
+                payload = {
+                    'Producing image': binding.source_id,
+                    'Displayed image': binding.display_id,
+                    'Detection artifact': binding.detection_id,
+                    'Grid count': len(value.grids),
+                    'Geometry configuration': value.provenance,
+                }
+            elif ref.artifact_type == 'recognition_detection' and self.repository.detection_source(ref.id):
+                value = self.repository.payload(ref.id)
+                payload = {'Producing image': self.repository.detection_source(ref.id),
+                           'Detections': value.detections, 'Detection configuration': value.provenance}
             else:
                 try: payload = self.repository.payload(ref.id)
                 except (KeyError, ValueError): payload = None

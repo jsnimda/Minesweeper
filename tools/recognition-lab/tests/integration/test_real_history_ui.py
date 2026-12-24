@@ -96,7 +96,7 @@ def test_solver_gameplay_images_and_restore(app, game):
     assert tabs.tabBar().isEnabled() and w.history_inspector.isEnabled()
     QTest.keyClick(w.history_inspector.properties, Qt.Key.Key_Tab, Qt.KeyboardModifier.ControlModifier)
     assert w.canvas.source_image is not None
-    assert not w.history_viewer.prepared.grids
+    assert w.history_viewer.prepared.grids[0].grid is cell.source_result.geometry_evidence.grids[0]
     assert 'safe' in w.solver_dashboard.fields['counts'].text()
     assert len(w.history_timeline.panel.canvas.trace.spans) == 1
     assert panel.select_record(gameplay.id)
@@ -869,8 +869,8 @@ def test_recorded_solver_overlay_uses_bound_grid_and_observation(app, window, tm
         conflicting = next(ref for ref in store.execution_output_artifacts(run.id)
                            if ref.artifact_type == conflict and ref != inputs[conflict])
     else:
-        conflicting = repo.record_result_payload(context.id, conflict, repo.payload(inputs[conflict].id),
-                                                 producer_id=run.id)
+        geometry = inputs[conflict]
+        conflicting = repo.record_geometry(repo.payload(geometry.id), repo.geometry_binding(geometry.id))
     store.add_input(solver_run.id, conflicting.id)
     panel.refresh()
     assert panel.select_record(solver_run.id)

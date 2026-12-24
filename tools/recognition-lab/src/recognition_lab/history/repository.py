@@ -1,15 +1,16 @@
 """Single-writer in-memory history, independent of live application state."""
 from copy import deepcopy
-from dataclasses import fields, is_dataclass
+from dataclasses import dataclass, fields, is_dataclass
 from datetime import date, datetime, timedelta
 from enum import Enum
+
 
 import numpy as np
 
 from ..capture.frame import Frame
 from ..execution import ArtifactReference, ExecutionStore
 from ..execution.model import WorkflowResultLink
-from ..recognition.results import DetectionResult
+from ..recognition.results import DetectionResult, GeometryEvidence
 from .images import ImageStorage, StoredImage
 
 
@@ -39,11 +40,20 @@ def _validate_payload(value, seen=None):
         raise TypeError(f'Unsupported payload value: {type(value).__name__}')
 
 
+@dataclass(frozen=True)
+class GeometryBinding:
+    source_id: str
+    display_id: str
+    detection_id: str | None
+    grid_indices: tuple[int, ...] | None
+    detection_indices: tuple[int, ...] | None
+
+
 class HistoryRepository:
     """Own a store and independent payload snapshots for one application session.
 
     Callers may use store to create contexts, work and relationships. Register
-    payloads through this repository. Source frames and published detections are
+    payloads through this repository. Source frames and published detection and geometry evidence are
     shared. Generic object payloads are returned as independent copies. A new
     context and initial artifacts can represent retained live state after clear.
     The repository is single-writer and does not manage live state. An injected
@@ -102,7 +112,7 @@ class HistoryRepository:
         kind, payload = self._payloads[artifact_id]
         if kind == 'source':
             return payload.image
-        if kind == 'detection':
+        if kind in ('detection', 'geometry'):
             return payload[0]
         return self.images.decode(payload) if kind == 'image' else deepcopy(payload)
 
@@ -143,6 +153,39 @@ class HistoryRepository:
                                                producer_id=producer_id)
         self._payloads[reference.id] = ('detection', (result, source_id))
         return reference
+
+    def record_geometry(self, evidence: GeometryEvidence, binding: GeometryBinding, *, producer_id=None):
+        source = self._reference(binding.source_id)
+        display = self._reference(binding.display_id)
+        if (self.source(source.id) is not evidence.source or self.source(display.id) is None
+                or source.input_context_id != display.input_context_id):
+            raise ValueError('Geometry belongs to another acquisition')
+        if binding.detection_id is not None:
+            detection = self._reference(binding.detection_id)
+            if detection.input_context_id != source.input_context_id or self.payload(detection.id) is not evidence.detection:
+                raise ValueError('Geometry belongs to another detection result')
+        if binding.grid_indices is None:
+            if source != display or binding.detection_indices != evidence.detection_indices:
+                raise ValueError('Geometry needs an explicit carried binding')
+        elif (len(binding.grid_indices) != 1 or binding.detection_indices is None
+              or len(binding.detection_indices) != 1):
+            raise ValueError('Carried geometry requires one selected grid')
+        else:
+            index, = binding.grid_indices
+            if not 0 <= index < len(evidence.grids):
+                raise ValueError('Invalid carried grid index')
+            original = evidence.grids[index].detection_index
+            if evidence.detection_indices is not None:
+                original = evidence.detection_indices[original]
+            if binding.detection_indices != (original,):
+                raise ValueError('Carried grid does not match its detection')
+        reference = self.store.create_artifact(source.input_context_id, 'recognition_geometry', producer_id=producer_id)
+        self._payloads[reference.id] = ('geometry', (evidence, binding))
+        return reference
+
+    def geometry_binding(self, artifact_id):
+        kind, payload = self._payloads.get(artifact_id, (None, None))
+        return payload[1] if kind == 'geometry' else None
 
     def detection_source(self, artifact_id):
         kind, payload = self._payloads.get(artifact_id, (None, None))

@@ -7,9 +7,11 @@ import pytest
 import torch
 
 from grid_geometry.recognition import boundary_recognition
-from grid_geometry.recognition.adaptive_search import SearchResult
+from grid_geometry.recognition.adaptive_search import (PreliminaryPhaseObservation, SearchResult, SearchTrial)
+from grid_geometry.recognition.observation_planning import prepare_observations
 from grid_geometry.recognition.boundary_recognition import BoundaryAdaptiveResult
 from grid_geometry.recognition.predictor import ModelPredictor
+from recognition_lab.capture.frame import Frame
 from recognition_lab.recognition.pipeline import Pipeline, Settings
 from recognition_lab.recognition.results import Detection, RecognitionResult
 from recognition_lab.recognition.state import ResultSnapshot
@@ -43,9 +45,12 @@ def test_pipeline_calls_shared_recognizer_for_grid_detections(monkeypatch, polic
         assert compact.occupancy_statistics.shape == (5,)
         assert predict.calls == predict.forward_passes == 1
         assert predict.prediction_payload_bytes < 50 * 1024
+        tile, = prepare_observations(image, (0, 0, 100, 100)).tiles
+        trial = SearchTrial(0, 1., (0, 0, 100, 100), True, tile,
+                            PreliminaryPhaseObservation(None, (0, 0, 100, 100), compact), 0., 0.)
         result = BoundaryAdaptiveResult(
             status="search_unresolved",
-            search=SearchResult((0, 0, 100, 100), (), "trial_limit"),
+            search=SearchResult((0, 0, 100, 100), (trial,), "trial_limit"),
             reasons=("trial_limit",),
             inference_policy=inference_policy,
         )
@@ -77,6 +82,9 @@ def test_pipeline_calls_shared_recognizer_for_grid_detections(monkeypatch, polic
     assert [box for box, _ in calls] == [detections[0].box, detections[2].box]
     assert result.geometry_provenance.batch_size == 4
     assert result.geometry_provenance.inference_policy == policy
+    frame = Frame(np.array(image.convert('RGB')), None, {})
+    evidence = result.publish_geometry(frame)
+    assert evidence.grids is result.grids
     for grid, (_, compact) in zip(result.grids, calls):
         assert grid.diagnostics["inference policy"] == policy
         assert grid.compact_result is compact
@@ -84,6 +92,13 @@ def test_pipeline_calls_shared_recognizer_for_grid_detections(monkeypatch, polic
         assert grid.candidate_edges is None
         assert grid.diagnostics["inference inputs"] == 1
         assert grid.compact_result.status == "search_unresolved"
+        trial, = grid.compact_result.search.trials
+        assert not trial.prepared.known_mask.flags.writeable
+        assert trial.prepared.image.readonly
+        prediction = trial.observation.compact_prediction
+        assert not prediction.phase.x.flags.writeable
+        assert all(not boundary.flags.writeable and boundary.size < 384 * 384 for boundary in prediction.boundaries)
+        assert not prediction.occupancy_statistics.flags.writeable
 
 
 @pytest.mark.parametrize("accepted", [False, True])
