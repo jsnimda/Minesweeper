@@ -14,9 +14,7 @@ def test_grid_snapshot_retains_fractional_geometry_independent_of_live_values():
                                [GeometryResult(0, Crop((1, 2, 10, 8), False), compact)])
     snapshot = grid_result_snapshot(result)
     edges[:] = 0
-    result.detections[0].confidence = .1
     assert snapshot.grids[0].x_edges == (2.25, 5.75, 9.5)
-    assert snapshot.detections[0].confidence == .8
 
 
 def test_cell_and_numeric_snapshots_copy_only_value_evidence():

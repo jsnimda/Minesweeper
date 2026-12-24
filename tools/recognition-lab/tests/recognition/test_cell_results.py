@@ -78,7 +78,7 @@ def test_lookup_and_publication_check_live_eligibility(change):
     elif change == 'rejected':
         value.grid.compact_result.accepted = False
     elif change == 'timer':
-        result.detections[0].name = 'timer'
+        result.detections[0] = replace(result.detections[0], name='timer')
     elif change == 'orphan':
         value.grid.detection_index = -1
     elif change == 'detection':

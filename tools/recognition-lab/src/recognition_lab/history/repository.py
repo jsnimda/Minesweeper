@@ -9,6 +9,7 @@ import numpy as np
 from ..capture.frame import Frame
 from ..execution import ArtifactReference, ExecutionStore
 from ..execution.model import WorkflowResultLink
+from ..recognition.results import DetectionResult
 from .images import ImageStorage, StoredImage
 
 
@@ -42,8 +43,8 @@ class HistoryRepository:
     """Own a store and independent payload snapshots for one application session.
 
     Callers may use store to create contexts, work and relationships. Register
-    payloads through this repository. Source frames are shared; other payloads
-    are returned as independent copies. A new
+    payloads through this repository. Source frames and published detections are
+    shared. Generic object payloads are returned as independent copies. A new
     context and initial artifacts can represent retained live state after clear.
     The repository is single-writer and does not manage live state. An injected
     store is exclusively bound to this repository; either public clear method
@@ -101,6 +102,8 @@ class HistoryRepository:
         kind, payload = self._payloads[artifact_id]
         if kind == 'source':
             return payload.image
+        if kind == 'detection':
+            return payload[0]
         return self.images.decode(payload) if kind == 'image' else deepcopy(payload)
 
     def source(self, artifact_id: str) -> Frame | None:
@@ -130,6 +133,20 @@ class HistoryRepository:
         reference = self.store.create_artifact(context_id, artifact_type, producer_id=producer_id)
         self._payloads[reference.id] = ('object', snapshot)
         return reference
+
+    def record_detection(self, source_id: str, result: DetectionResult, *, producer_id=None):
+        source = self._reference(source_id)
+        if (source.artifact_type not in ('image', 'gameplay_recapture')
+                or result.source is None or self.source(source_id) is not result.source):
+            raise ValueError('Detection belongs to another acquisition')
+        reference = self.store.create_artifact(source.input_context_id, 'recognition_detection',
+                                               producer_id=producer_id)
+        self._payloads[reference.id] = ('detection', (result, source_id))
+        return reference
+
+    def detection_source(self, artifact_id):
+        kind, payload = self._payloads.get(artifact_id, (None, None))
+        return payload[1] if kind == 'detection' else None
 
     def record_image_observation(self, context_id: str, image, *, artifact_type='image', producer_id=None):
         """Store an observation in an existing context.

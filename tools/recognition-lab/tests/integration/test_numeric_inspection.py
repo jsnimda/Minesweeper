@@ -129,13 +129,15 @@ def test_inspector_checks_numeric_freshness_after_geometry_updates(change, modul
 
     window, _ = make_window()
     session, pipeline = window.session, window.pipeline
+    session.result.publish_detection(session.frame)
     result = value(window, 0)
     result.crop_image = Image.fromarray(session.frame.image).crop(result.crop.box)
     result.inference.input_image = result.crop_image
     result.inference.frame_logits = torch.zeros(10, NUM_CLASSES)
     result.inference.frame_path = (0,) * 10
     session.selection.numeric_results[0] = result
-    window.recognition_controller.accept_result(replace(session.result), geometry_update=True)
+    window.recognition_controller.accept_result(replace(session.result).reuse_detection(session.result.detection_result),
+                                                geometry_update=True)
     assert selected_numeric_result(session, pipeline) is result
     assert current_numeric_labels(session.selection, session.frame.image, pipeline) == ((0, '007'),)
     tabs = QTabWidget()
@@ -144,7 +146,7 @@ def test_inspector_checks_numeric_freshness_after_geometry_updates(change, modul
     assert inspector.numeric_diagnostics.canvas.data.text == '007'
     assert not inspector.numeric_previews.crop_preview.image.isNull()
     if change == 'missing':
-        session.result.detection_provenance = None
+        result.source_result = replace(session.result, detection_provenance=None)
     elif change == 'frame':
         result.source_image = object()
     elif change == 'detection':
@@ -241,7 +243,7 @@ def test_contextual_numeric_tabs_follow_selection_and_freshness(window, name):
     assert visible() == ['Properties', 'Numeric CTC', 'Image']
     assert tabs.currentWidget() is inspector.image_inspector
 
-    window.recognition_controller.accept_result(replace(source), geometry_update=True)
+    window.recognition_controller.accept_result(replace(source).reuse_detection(source.detection_result), geometry_update=True)
     assert tabs.currentWidget() is inspector.image_inspector
     detection = state.snapshot.detection_id(0)
     window.result_tree.setCurrentItem(window.result_tree.currentItem().child(0))

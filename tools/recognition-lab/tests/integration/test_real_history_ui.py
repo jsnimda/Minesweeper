@@ -525,7 +525,7 @@ def test_shared_source_keeps_viewport_across_artifact_references(window, tmp_pat
     viewer.return_to_live()
 
 def test_observation_switch_and_late_payload_refresh(app, window, tmp_path, monkeypatch):
-    from recognition_lab.history.result_snapshots import DetectionSnapshot, GridResultSnapshot
+    from recognition_lab.recognition.results import Detection, DetectionResult
 
     recorder, context = prepare(window, tmp_path)
     repository = recorder.repository
@@ -538,7 +538,7 @@ def test_observation_switch_and_late_payload_refresh(app, window, tmp_path, monk
     detection = store.create_operation(execution.id, 'Detection', category='detection')
     store.add_input(detection.id, first.id)
     output = store.create_artifact(context.id, 'recognition_detection', producer_id=detection.id)
-    snapshot = GridResultSnapshot((DetectionSnapshot('grid', .8, (2, 3, 8, 10)),), (), None, False)
+    snapshot = DetectionResult((Detection('grid', .8, (2, 3, 8, 10)),))
     # This result has two image sources and is never eligible for either view.
     repository.record_result_payload(context.id, 'recognition_detection', snapshot, producer_id=execution.id)
 
@@ -571,7 +571,7 @@ def test_observation_switch_and_late_payload_refresh(app, window, tmp_path, monk
 
 
 def test_incompatible_attempts_on_one_observation_are_not_combined(window, tmp_path):
-    from recognition_lab.history.result_snapshots import DetectionSnapshot, GridResultSnapshot
+    from recognition_lab.recognition.results import Detection, DetectionResult
 
     recorder, context = prepare(window, tmp_path)
     repository = recorder.repository
@@ -585,7 +585,7 @@ def test_incompatible_attempts_on_one_observation_are_not_combined(window, tmp_p
         store.add_input(operation.id, image.id)
         repository.record_result_payload(
             context.id, 'recognition_detection',
-            GridResultSnapshot((DetectionSnapshot('grid', confidence, (2, 3, 8, 10)),), (), None, False),
+            DetectionResult((Detection('grid', confidence, (2, 3, 8, 10)),)),
             producer_id=operation.id)
     for status in (Lifecycle.FAILED, Lifecycle.SKIPPED, Lifecycle.CANCELLED):
         operation = store.create_operation(execution.id, 'Geometry', category='geometry')

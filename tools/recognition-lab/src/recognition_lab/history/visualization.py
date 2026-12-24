@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from ..execution import Execution
+from ..recognition.results import DetectionResult
 from .result_snapshots import (CellResultSnapshot, GeometrySnapshot, GridResultSnapshot,
                                NumericResultSnapshot, NumericResultsSnapshot)
 
@@ -107,9 +108,7 @@ def prepare_visualization(repository, key, *, reuse=None):
             if isinstance(value, expected):
                 if reuse is not None and isinstance(value, GridResultSnapshot):
                     detection, geometry, index, grid_index = reuse
-                    if item.reference == detection:
-                        value = replace(value, detections=(value.detections[index],))
-                    elif item.reference == geometry:
+                    if item.reference == geometry:
                         value = replace(value, grids=(replace(value.grids[grid_index], detection_index=0),))
                 return value
         return None
@@ -122,8 +121,10 @@ def prepare_visualization(repository, key, *, reuse=None):
     cell_items = candidates(CELLS)
     numeric_items = candidates(NUMERIC)
 
-    detected = load(detection, GridResultSnapshot)
+    detected = load(detection, DetectionResult)
     detections = detected.detections if detected is not None else ()
+    if detected is not None and reuse is not None and detection.reference == reuse[0]:
+        detections = (detections[reuse[2]],)
     # Isolated fitted edges can be drawn on their established image. When
     # showing detection too, geometry must reference that exact detection set.
     fitted = (load(geometry, GridResultSnapshot)

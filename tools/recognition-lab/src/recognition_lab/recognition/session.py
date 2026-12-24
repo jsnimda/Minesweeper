@@ -61,7 +61,8 @@ class RecognitionSession:
         result = RecognitionResult(
             detections=[old_result.detections[grid.detection_index]], grids=[carried_grid],
             detection_provenance=old_result.detection_provenance,
-            geometry_provenance=old_result.geometry_provenance, carried_geometry=True)
+            geometry_provenance=old_result.geometry_provenance, carried_geometry=True
+        ).carry_detection(old_result, grid.detection_index)
         self._generation += 1
         if before_replace is not None:
             before_replace()
@@ -119,7 +120,8 @@ class RecognitionSession:
         result = RecognitionResult(
             detections=[old_result.detections[previous.grid.detection_index]], grids=[grid],
             detection_provenance=old_result.detection_provenance,
-            geometry_provenance=old_result.geometry_provenance, carried_geometry=True)
+            geometry_provenance=old_result.geometry_provenance, carried_geometry=True
+        ).carry_detection(old_result, previous.grid.detection_index)
         carried = replace(previous, source_image=frame.image, source_result=result, grid=grid,
                           execution_trace=None, carried_forward=True)
         self._generation += 1

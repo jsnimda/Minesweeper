@@ -26,7 +26,7 @@ def properties(section):
 
 def test_recorded_numeric_and_group_sections_use_the_original_detections():
     source = grids_result(board())
-    source.detections[1].box = (0., 12., 8., 16.)
+    source.detections[1] = replace(source.detections[1], box=(0., 12., 8., 16.))
     source.detections.append(Detection('mine_counter', .625, (8., 12., 16., 16.)))
     results = tuple(result_for(Image.new('RGB', (2, 1)), source, index, text, Image.new('RGB', (4, 2)))
                     for index, text in ((1, '-007'), (2, '')))
@@ -34,7 +34,7 @@ def test_recorded_numeric_and_group_sections_use_the_original_detections():
         result.inference.frame_path = (0,)
     expected = tuple(numeric_section(result) for result in results)
     recorded = HistoricalVisualization(
-        detections=grid_result_snapshot(source, include_geometry=False).detections, detection_artifact='detections',
+        detections=tuple(source.detections), detection_artifact='detections',
         numeric_results=tuple((f'numeric-{r.detection_index}', numeric_result_snapshot(r)) for r in results),
     )
     historical = HistoricalRecognition(recorded, 'image', None, lambda: None)
@@ -47,7 +47,7 @@ def test_recorded_numeric_and_group_sections_use_the_original_detections():
     assert historical.sections('record')[1:] == sections
     live_detections = {r.detection_index: inspector_sections(
         state.snapshot, state.snapshot.detection_id(r.detection_index))[0] for r in results}
-    source.detections[1].confidence = .123
+    source.detections[1] = replace(source.detections[1], confidence=.123)
     state.replace(grids_result(board(offset=20)))
     for result, live in zip(results, expected, strict=True):
         index = result.detection_index
@@ -92,7 +92,7 @@ def test_geometry_and_cell_sections_use_recorded_grid_values():
         targeted=True, requested_indices=(0, 1, 2), encoded_indices=(0,))
     snapshot = grid_result_snapshot(source)
     result = HistoricalVisualization(
-        detections=snapshot.detections, detection_artifact='detections', geometry_artifact='geometry',
+        detections=tuple(source.detections), detection_artifact='detections', geometry_artifact='geometry',
         grids=tuple(RecordedGeometry(crop, (crop.x_edges, crop.y_edges)) for crop in snapshot.grids),
         cell_results=(('cells-2', cell_result_snapshot(second, incremental=True)),),
     )

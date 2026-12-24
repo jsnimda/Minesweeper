@@ -38,7 +38,7 @@ def test_nonimage_payloads_and_live_data_are_independent():
     ref = repo.store.create_artifact(context.id, 'recognition', initial=True)
     result = RecognitionResult(detections=[Detection('grid', .9, (1, 2, 3, 4))], timings={'a': [1]})
     repo.register_payload(ref.id, result)
-    result.detections[0].name = 'changed'
+    result.detections[0] = Detection('changed', .9, (1, 2, 3, 4))
     result.timings['a'].append(2)
     saved = repo.payload(ref.id)
     assert saved.detections[0].name == 'grid' and saved.timings == {'a': [1]}
@@ -167,3 +167,58 @@ def test_acquisition_duplicate_identity_rejected_without_partial_context():
                                 image=np.zeros((2, 2, 3), dtype=np.uint8), metadata={})
     assert repo.store.children(repo.session.id) == ()
     assert repo._payloads == {}
+
+
+def test_shared_detection_is_bound_to_one_acquisition_and_released_on_clear():
+    from weakref import ref
+
+    from recognition_lab.capture.frame import Frame
+
+    repo, context = make_repo()
+    pixels = np.zeros((10, 10, 3), dtype=np.uint8)
+    source = Frame(pixels, None, 'test')
+    other = Frame(pixels.copy(), None, 'test')
+    first = repo.record_source_observation(context.id, source)
+    second = repo.record_source_observation(context.id, other)
+    detections = [Detection('timer', .9125, (1.25, 2.5, 3.75, 4.875), 4),
+                  Detection('grid', .8, (1, 2, 6, 8), 1)]
+    result = RecognitionResult(detections)
+    evidence = result.publish_detection(source)
+    detections.reverse()
+    assert [d.class_id for d in evidence.detections] == [4, 1]
+    assert result.detections is evidence.detections
+    assert repo.source(first.id) is evidence.source
+    for field in ('detections', 'detection_provenance', 'detection_result', 'detection_indices'):
+        with pytest.raises(AttributeError):
+            setattr(result, field, None)
+        with pytest.raises(AttributeError):
+            delattr(result, field)
+    indices = [1]
+    carried = RecognitionResult().reuse_detection(evidence, indices)
+    indices[0] = 0
+    assert carried.detection_indices == (1,)
+    assert carried.detections[0] is evidence.detections[1]
+    del carried
+    with pytest.raises(AttributeError):
+        evidence.detections[0].box = (1, 2, 3, 4)
+    with pytest.raises(ValueError, match='another acquisition'):
+        repo.record_detection(second.id, evidence)
+    with pytest.raises(ValueError, match='another acquisition'):
+        result.publish_detection(other)
+
+    artifact = repo.record_detection(first.id, evidence)
+    assert repo.payload(artifact.id) is evidence
+    assert repo.detection_source(artifact.id) == first.id
+    from recognition_lab.history.resolution import resolve_workflow_result
+
+    workflow = repo.store.create_execution(context.id, 'geometry recognition')
+    repo.link_result(workflow.id, disposition='partial', source_id=second.id, artifacts=(artifact.id,))
+    workflow = repo.store.get(workflow.id)
+    state = resolve_workflow_result(repo, workflow, workflow.recognition_results[0])
+    assert state.results_for(second.id) == ()
+
+    retained = ref(evidence)
+    del result, evidence
+    assert retained() is not None
+    repo.clear()
+    assert retained() is None

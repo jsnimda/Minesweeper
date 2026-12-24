@@ -53,7 +53,9 @@ def test_single_step_records_plan_report_and_results(app, game):
     assert report['completed'] == ({'kind': 'reveal', 'cell': (0, 1)},) and report['finished']
     assert report['actions'][0]['dispatched_desktop'] == (8, 4)
     plan = repo.payload(artifacts['gameplay_plan'].id)
-    assert all(value is None for value in plan['decision_inputs'].values())
+    inputs = plan['decision_inputs']
+    assert repo.payload(inputs['detection']).source is original
+    assert all(value is None for role, value in inputs.items() if role != 'detection')
     assert {'gameplay_recapture', 'recognition_cells', 'solver_result'} <= artifacts.keys()
     stages = stages_for(repo, execution, Lifecycle.COMPLETED)
     assert [op.name for op in stages] == ['Mouse execution', 'Recapture', 'Cell recognition', 'Solver analysis']
@@ -391,7 +393,8 @@ def test_gameplay_history_tree_preserves_order_inspection_and_summary(app, game)
     panel.return_to_live()
 
 
-def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, game, monkeypatch):
+@pytest.mark.parametrize("clear_history", [False, True], ids=["conflicting-source", "clear-history"])
+def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, game, monkeypatch, clear_history):
     from recognition_lab.history.gameplay_presentation import gameplay_views
     from recognition_lab.history.resolution import resolve_state
     from tests.integration.test_gameplay_workflow import board
@@ -435,6 +438,7 @@ def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, gam
     original_result = next(a for a in store.output_artifacts(solver.id) if a.artifact_type == 'solver_result')
     original_board = next(a for a in store.input_artifacts(solver.id) if a.artifact_type == 'solver_input')
     original_image = store.initial_artifacts(context.id)[0]
+    detection_source = repo.source(original_image.id)
     # Keep the fake game stationary so both accepted solver analyses can plan a step.
     monkeypatch.setattr(game.mouse, 'click', lambda **kwargs: game.mouse.clicks.append(kwargs))
     original_capture = controller._capture
@@ -455,6 +459,9 @@ def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, gam
         w.solver_controller._results[decision.request.identity] = replace(
             decision, analysis=replace(decision.analysis, safe=((0, 2),)))
         wait_for_gameplay(w)
+        assert w.session.result.detection_result is source.detection_result is repo.payload(detection.id)
+        assert source.detection_result.source is detection_source
+        assert w.session.result.detections[0] is source.detections[1]
         execution = store.children(context.id)[-1]
         assert execution.status == Lifecycle.COMPLETED
         artifacts = {a.artifact_type: a for a in store.execution_output_artifacts(execution.id)}
@@ -547,27 +554,61 @@ def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, gam
         original_image, original_cell, original_board, original_result = image, cell, board, result
     assert len(game.mouse.clicks) == 2
 
-    pixels = w.session.frame.image.copy()
-    pixels[0, 0, 0] ^= 255
-    # Supply a different acquisition at the History boundary to exercise the
-    # conflicting-evidence resolver without changing the eligible live decision.
-    replacement = replace(w.session.frame, image=pixels)
-    image_for_frame = w.history_recorder.image_for_frame
-    with monkeypatch.context() as patch:
-        patch.setattr(w.history_recorder, 'image_for_frame', lambda frame: image_for_frame(replacement))
-        controller.start()
-    controller.cancel()
-    conflicting = store.children(context.id)[-1]
-    plan_ref, *_ = store.output_artifacts(conflicting.id)
-    decision_inputs = repo.payload(plan_ref.id)['decision_inputs']
-    assert decision_inputs['observation'] is None
-    assert decision_inputs['recognition'] == original_cell.id
-    assert decision_inputs['solver_result'] == original_result.id
-    view, = gameplay_views(repo, resolve_state(repo, conflicting.id))
-    assert view.observation != original_image
-    assert view.solver is None and view.cell is None
-    assert 'physical game may have changed' in view.status
-    assert len(game.mouse.clicks) == 2
+    if not clear_history:
+        pixels = w.session.frame.image.copy()
+        pixels[0, 0, 0] ^= 255
+        # Supply a different acquisition at the History boundary to exercise the
+        # conflicting-evidence resolver without changing the eligible live decision.
+        replacement = replace(w.session.frame, image=pixels)
+        image_for_frame = w.history_recorder.image_for_frame
+        with monkeypatch.context() as patch:
+            patch.setattr(w.history_recorder, 'image_for_frame', lambda frame: image_for_frame(replacement))
+            controller.start()
+        controller.cancel()
+        conflicting = store.children(context.id)[-1]
+        plan_ref, *_ = store.output_artifacts(conflicting.id)
+        decision_inputs = repo.payload(plan_ref.id)['decision_inputs']
+        assert decision_inputs['observation'] is None
+        assert decision_inputs['recognition'] == original_cell.id
+        assert decision_inputs['solver_result'] == original_result.id
+        view, = gameplay_views(repo, resolve_state(repo, conflicting.id))
+        assert view.observation != original_image
+        assert view.solver is None and view.cell is None
+        assert 'physical game may have changed' in view.status
+        assert len(game.mouse.clicks) == 2
+        return
+
+    # Rebuild History around the second recapture while retaining the original
+    # inference acquisition as a separate observation.
+    live_frame, carried = w.session.frame, w.session.result
+    evidence = carried.detection_result
+    assert carried.detection_indices == (1,)
+    assert carried.detections[0] is evidence.detections[1]
+    original_detections = evidence.detections
+    removed = tuple(work.id for work in store.children(context.id))
+    w.clear_history()
+    w.solver_controller.run()
+    drain_operation()
+    resumed = w.history_recorder.current_context
+    solver, = store.children(resumed.id)
+    initial, *_ = store.initial_artifacts(resumed.id)
+    link, = solver.recognition_results
+    retained, = (ref for ref in store.input_artifacts(solver.id)
+                 if ref.artifact_type == 'recognition_detection')
+    assert retained.producer_id is None and retained.id in link.artifact_ids
+    original_source = repo.detection_source(retained.id)
+    assert original_source != initial.id == link.source_id
+    assert repo.source(original_source) is evidence.source is detection_source
+    assert repo.source(initial.id) is live_frame is w.session.frame
+    assert repo.payload(retained.id) is w.session.result.detection_result is evidence
+    assert evidence.detections is original_detections
+    assert w.session.result.detection_indices == (1,)
+    viewer.select(solver.id)
+    assert viewer._image_key[0] == initial.id
+    assert not viewer.prepared.detections  # Deleted geometry cannot validate the old remapping.
+    for execution_id in removed:
+        with pytest.raises(KeyError):
+            store.get(execution_id)
 
 
 def test_standalone_solver_history_timing_and_workload(app, game):

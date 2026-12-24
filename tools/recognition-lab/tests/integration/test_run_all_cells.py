@@ -267,7 +267,7 @@ def test_run_all_uses_single_guarded_worker_and_clears_old_cells(monkeypatch):
     operations = SimpleNamespace(active=False, start_worker=lambda fn, done, **kwargs: pending.append((fn, done, kwargs)))
     controller = recognition_controller(recognition_session(image), pipeline, operations)
     monkeypatch.setattr(controller, 'invalidate_cells', lambda: invalidated.append(True))
-    controller.publish_complete = lambda value, source, ids, numeric_id: pending.append((value, source, ids))
+    controller.publish_complete = lambda value, source, ids, numeric_id, *, frame: pending.append((value, source, ids))
     controller.run('all')
     assert invalidated == [True] and len(pending) == 1
     action, complete, options = pending[0]
@@ -315,7 +315,7 @@ def test_ineligible_cell_prevents_entire_run_all_publication(change):
     elif change == 'wrong grid':
         outcome = replace(outcome, cell_results={0: replace(outcome.cell, grid=result.grids[1]), 1: outcome.cell_results[1]})
     elif change == 'non-grid':
-        result.detections[0].name = 'timer'
+        result.detections[0] = replace(result.detections[0], name='timer')
     else:
         pipeline.cell = None
     controller.publish_complete(outcome, image, pipeline.model_ids())

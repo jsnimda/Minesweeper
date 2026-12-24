@@ -474,9 +474,9 @@ class RecognitionSelection:
         self.clear_dense()
         old = self.snapshot
         retained_detection = (geometry_update and old is not None and result is not None
-                and old.result.detection_provenance is result.detection_provenance
-                and len(old.result.detections) == len(result.detections)
-                and all(a is b for a, b in zip(old.result.detections, result.detections)))
+                              and result.detection_result is not None
+                              and old.result.detection_result is result.detection_result
+                              and old.result.detection_indices == result.detection_indices)
         if not retained_detection:
             self.clear_numeric()
             self.detection_identity = object() if result is not None else None

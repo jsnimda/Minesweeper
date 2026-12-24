@@ -64,9 +64,15 @@ def resolve_workflow_result(repository, owner, link):
     source = link.source_id if link is not None else None
     ids = dict.fromkeys((*((source,) if source is not None else ()),
                         *(link.artifact_ids if link is not None else ())))
+    carried = any(store.get(identity).artifact_type == 'gameplay_recognition_binding' for identity in ids)
+    def observations(identity):
+        # The viewer validates gameplay remapping against the explicit binding.
+        recorded = None if carried else repository.detection_source(identity)
+        display = recorded or source
+        return (display,) if display is not None else ()
+
     artifacts = tuple(
-        ResolvedArtifact(store.get(identity), ('output',), repository.has_payload(identity), (),
-                         (source,) if source is not None else ())
+        ResolvedArtifact(store.get(identity), ('output',), repository.has_payload(identity), (), observations(identity))
         for identity in ids
     )
     return HistoricalState(owner, context, owner, None, artifacts)
@@ -133,6 +139,8 @@ def resolve_state(repository, identity: str) -> HistoricalState | None:
     def sources(ref):
         if ref.artifact_type in IMAGE_TYPES:
             return ()
+        if source_id := repository.detection_source(ref.id):
+            return (store.get(source_id),)
         producer = store.artifact_producer(ref.id)
         if producer is None:
             return ()

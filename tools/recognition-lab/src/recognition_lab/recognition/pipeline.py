@@ -425,7 +425,7 @@ class Pipeline:
             result = self.yolo.predict(source=source, imgsz=settings.imgsz, conf=settings.confidence,
                                        device=device, verbose=False)[0]
         with trace_scope("Detection output materialization", device=device):
-            detections = [Detection(result.names[int(c)], float(p), tuple(map(float, b)))
+            detections = [Detection(result.names[int(c)], float(p), tuple(map(float, b)), int(c))
                           for b, p, c in zip(result.boxes.xyxy.cpu().numpy(), result.boxes.conf.cpu().numpy(), result.boxes.cls.cpu().numpy())]
         return RecognitionResult(detections, timings={'YOLO wall ms': (perf_counter()-start)*1000,
                                                        **{f'YOLO reported {k} ms': v for k, v in result.speed.items()}},
@@ -444,8 +444,11 @@ class Pipeline:
             checkpoint_sha256=self.phase_identity.sha256 if self.phase_identity else None,
             fingerprint_status=self.phase_identity.fingerprint_status if self.phase_identity else "unavailable",
         )
-        return RecognitionResult(list(result.detections), [], result.detection_timings(),
-                                 result.detection_provenance, provenance, detection_trace=result.detection_trace)
+        detections = list(result.detections) if result.detection_result is None else ()
+        output = RecognitionResult(detections, timings=result.detection_timings(),
+                                   detection_provenance=result.detection_provenance,
+                                   geometry_provenance=provenance, detection_trace=result.detection_trace)
+        return output.reuse_detection(result.detection_result, result.detection_indices)
 
     @traced_job('Geometry API', _attach_upstream)
     def geometry(self, image, result, settings):

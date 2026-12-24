@@ -231,7 +231,8 @@ class RecognitionController:
         if self.session.frame is None:
             self.warn('Recognition', 'Open or capture an image first')
             return
-        image = self.session.frame.image
+        frame = self.session.frame
+        image = frame.image
         settings = self.settings()
         previous = self.session.result
         if mode == 'geometry' and not _has_grid(previous):
@@ -245,15 +246,17 @@ class RecognitionController:
         reused = self.capture_reused('detection') if mode == 'geometry' else None
         self.invalidate_cells()
         if mode in ('geometry', 'all') and previous is not None:
-            self.accept_result(RecognitionResult(list(previous.detections), [], previous.detection_timings(),
-                                                 previous.detection_provenance, None), geometry_update=True)
+            previous.publish_detection(frame)
+            upstream = RecognitionResult(previous.detections, timings=previous.detection_timings())
+            upstream.reuse_detection(previous.detection_result, previous.detection_indices)
+            self.accept_result(upstream, geometry_update=True)
         pipeline = self.pipeline
         if mode == 'all':
             model_ids = pipeline.model_ids()
             numeric_id = pipeline.numeric_id
             self._start_recognition(
                 lambda progress: pipeline.run_all(image, settings, model_ids, numeric_id, progress=progress, check_cancel=_check_worker_interruption),
-                lambda outcome: self.publish_complete(outcome, image, model_ids, numeric_id),
+                lambda outcome: self.publish_complete(outcome, image, model_ids, numeric_id, frame=frame),
                 operation='all recognition', with_progress=True,
                 configuration=lambda: self._history_configuration('all', settings=settings))
             return
@@ -264,11 +267,15 @@ class RecognitionController:
                 result = pipeline.detect(image, settings)
             else:
                 result = pipeline.geometry(image, previous, settings)
+                if result.detection_result is None and previous.detection_result is not None:
+                    result.reuse_detection(previous.detection_result, previous.detection_indices)
             result.timings['job wall ms'] = (perf_counter() - start) * 1000
             result.job_scope = mode
             return result
 
         def completed(result):
+            if self.session.frame is not frame:
+                return
             self.accept_result(result, geometry_update=mode == 'geometry')
             self.record_result(getattr(self.operations, 'current_job', None), mode, result)
 
@@ -495,8 +502,9 @@ class RecognitionController:
                 return False
         return True
 
-    def publish_complete(self, outcome: CompleteRecognition, image, model_ids, numeric_id=None):
-        if not self._can_publish_complete(outcome, image, model_ids, numeric_id):
+    def publish_complete(self, outcome: CompleteRecognition, image, model_ids, numeric_id=None, *, frame=None):
+        if ((frame is not None and self.session.frame is not frame)
+                or not self._can_publish_complete(outcome, image, model_ids, numeric_id)):
             return
         cell = outcome.cell
         failures = run_failures(outcome, include_cells=True)
@@ -547,6 +555,8 @@ class RecognitionController:
 
     def accept_result(self, result: RecognitionResult, *, geometry_update=False, selected_grid=None,
                       clear_selection=False):
+        if self.session.frame is not None:
+            result.publish_detection(self.session.frame)
         self.before_replace()
         selection = self.session.selection
         selection.replace(result, geometry_update=geometry_update, fallback_to_first_grid=True)

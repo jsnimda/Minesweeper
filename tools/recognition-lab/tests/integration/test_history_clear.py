@@ -18,6 +18,7 @@ def test_clear_preserves_live_state_and_solver_resumes(app, game):
     previous, = store.children(old.id)
     deleted = (old.id, previous.id, *[a.id for a in store.input_artifacts(previous.id)],
                *[a.id for a in store.output_artifacts(previous.id)])
+    detection = w.session.result.detection_result
     frame, recognition, solver = w.session.frame, w.session.selection.cell_result, w.solver_controller.current_result
     models = w.pipeline.model_ids()
     viewport = w.canvas.transform
@@ -39,7 +40,10 @@ def test_clear_preserves_live_state_and_solver_resumes(app, game):
     assert recorder.repository.source(link.source_id) is frame
     assert recorder.repository.payload(link.source_id) is frame.image
     assert {store.get(key).artifact_type for key in link.artifact_ids} == {
-        'recognition_cells', 'solver_input', 'solver_result'}
+        'recognition_detection', 'recognition_cells', 'solver_input', 'solver_result'}
+    retained, = (a for a in store.input_artifacts(execution.id) if a.artifact_type == 'recognition_detection')
+    assert retained.producer_id is None
+    assert recorder.repository.payload(retained.id) is w.session.result.detection_result is detection
     assert not ({link.source_id, *link.artifact_ids} & set(deleted))
     assert all(a.input_context_id == context.id and a.id not in deleted
                for a in (*store.initial_artifacts(context.id), *store.input_artifacts(execution.id), *store.output_artifacts(execution.id)))
@@ -128,3 +132,46 @@ def test_failed_cancelled_and_rejected_recognition_can_clear(app, window, tmp_pa
     deliver(app, window.operations)
     assert [item.status for item in recognition_executions(recorder.repository.store, context)] == [Lifecycle.FAILED, Lifecycle.COMPLETED]
     window.clear_history()
+
+
+def test_geometry_after_clear_reuses_detection_without_recreating_its_execution(app, window, tmp_path):
+    from recognition_lab.recognition.results import Detection
+
+    recorder, context = prepare(window, tmp_path)
+    repo, store = recorder.repository, recorder.repository.store
+    attempts = []
+
+    def detect(*args):
+        attempts.append('inference')
+        return RecognitionResult([Detection('grid', .9, (1.25, 2.5, 10, 12), 1)])
+
+    window.pipeline.detect = detect
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    original, = recognition_executions(store, context)
+    old_ref, = store.output_artifacts(original.id)
+    detection = window.session.result.detection_result
+    assert repo.payload(old_ref.id) is detection
+    window.clear_history()
+
+    def geometry(image, previous, settings):
+        assert image is detection.source.image
+        assert previous.detections is detection.detections
+        return RecognitionResult()
+
+    window.pipeline.phase = object()
+    window.pipeline.geometry = geometry
+    for _ in range(2):
+        window.recognition_controller.run('geometry')
+        deliver(app, window.operations)
+    assert attempts == ['inference']
+    first, second = store.children(recorder.current_context.id)
+    assert first.name == second.name == 'geometry recognition'
+    retained, = (a for a in store.input_artifacts(first.id) if a.artifact_type == 'recognition_detection')
+    assert retained.producer_id is None and retained in store.input_artifacts(second.id)
+    assert repo.payload(retained.id) is window.session.result.detection_result is detection
+    for execution in (first, second):
+        link, = execution.recognition_results
+        assert retained.id in link.artifact_ids and old_ref.id not in link.artifact_ids
+    with pytest.raises(KeyError):
+        store.get(original.id)

@@ -4,6 +4,7 @@ from math import isfinite
 
 from ..execution import ArtifactReference, Execution, Iteration, Lifecycle, Operation
 from .resolution import IMAGE_TYPES, resolve_state
+from ..recognition.results import DetectionResult
 from .result_snapshots import CellResultSnapshot, GridResultSnapshot
 
 WORKFLOWS = ('gameplay', 'recapture and analyze')
@@ -212,7 +213,7 @@ def reused_grid(repo, cell, image, *, seen=frozenset()):
     dimensions = repo.image_dimensions(image.id)
     if (not isinstance(snapshot, CellResultSnapshot) or snapshot.scope != 'full' or snapshot.carried_forward
             or snapshot.detection_index != binding['grid'].get('detection_index')
-            or not isinstance(fitted, GridResultSnapshot) or not isinstance(detected, GridResultSnapshot)
+            or not isinstance(fitted, GridResultSnapshot) or not isinstance(detected, DetectionResult)
             or dimensions is None or dimensions != repo.image_dimensions(base.id)
             or metadata.get('dimensions') != dimensions):
         return None

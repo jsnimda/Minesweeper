@@ -103,7 +103,8 @@ def test_numeric_results_follow_detection_dependencies():
     state.numeric_results[0] = value(window, 0)
     state.select(state.snapshot.detection_id(1))
     assert 0 in state.numeric_results and state.cell_result_for(state.snapshot.geometry_id(0)) is cell
-    updated = RecognitionResult(list(result.detections), detection_provenance=result.detection_provenance)
+    result.publish_detection(window.session.frame)
+    updated = RecognitionResult().reuse_detection(result.detection_result)
     state.replace(updated, geometry_update=True)
     assert 0 in state.numeric_results and not state.cell_results()
     state.replace(RecognitionResult(list(updated.detections), detection_provenance=updated.detection_provenance))

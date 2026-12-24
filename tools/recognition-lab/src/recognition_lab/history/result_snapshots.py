@@ -24,13 +24,6 @@ def _values(array):
 
 
 @dataclass(frozen=True, slots=True)
-class DetectionSnapshot:
-    name: str
-    confidence: float
-    box: tuple[float, ...]
-
-
-@dataclass(frozen=True, slots=True)
 class GeometrySnapshot:
     detection_index: int
     crop_box: tuple[int, ...]
@@ -49,17 +42,14 @@ class GeometrySnapshot:
 
 @dataclass(frozen=True, slots=True)
 class GridResultSnapshot:
-    detections: tuple[DetectionSnapshot, ...]
     grids: tuple[GeometrySnapshot, ...]
     job_scope: str | None
     carried_geometry: bool
-    detections_reused: bool = False
 
 
-def grid_result_snapshot(result, *, detections_reused=False, include_geometry=True):
-    detections = () if detections_reused else tuple(DetectionSnapshot(d.name, float(d.confidence), tuple(float(v) for v in d.box)) for d in result.detections)
+def grid_result_snapshot(result):
     grids = []
-    for grid in result.grids if include_geometry else ():
+    for grid in result.grids:
         compact = grid.compact_result
         candidate = None if compact is None else compact.candidate_geometry
         grids.append(GeometrySnapshot(
@@ -70,7 +60,7 @@ def grid_result_snapshot(result, *, detections_reused=False, include_geometry=Tr
             None if candidate is None else _values(candidate.y_edges),
             None if candidate is None else tuple(int(v) for v in candidate.x_indices),
             None if candidate is None else tuple(int(v) for v in candidate.y_indices)))
-    return GridResultSnapshot(detections, tuple(grids), result.job_scope, result.carried_geometry, detections_reused)
+    return GridResultSnapshot(tuple(grids), result.job_scope, result.carried_geometry)
 
 
 @dataclass(frozen=True, slots=True)

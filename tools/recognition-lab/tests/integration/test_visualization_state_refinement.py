@@ -29,7 +29,7 @@ def geometry_update(window, extra=False):
     grids = list(old.grids)
     if extra:
         grids.append(GeometryResult(1, Crop((5, 30, 95, 90), False), None))
-    state.replace(RecognitionResult(old.detections, grids, detection_provenance=old.detection_provenance),
+    state.replace(RecognitionResult(grids=grids).reuse_detection(old.detection_result),
                   geometry_update=True, fallback_to_first_grid=True)
     window.refresh_snapshot()
 
@@ -64,7 +64,7 @@ def test_overview_and_detection_context_continuity(window):
     assert window.result_tree_controller.current_identity() is None
     assert window.layer_widgets['boundaries'].isChecked() == False
     assert window.visualization_state.scope.detections is None
-    state.replace(fixture(), fallback_to_first_grid=True)
+    window.recognition_controller.accept_result(fixture())
     window.refresh_snapshot()
     assert window.result_tree_controller.current_identity() is None
     assert window.layer_widgets['boundaries'].isChecked() == False

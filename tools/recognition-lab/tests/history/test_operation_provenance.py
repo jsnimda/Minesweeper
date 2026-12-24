@@ -69,8 +69,8 @@ def test_run_all_producers_data_flow_and_numeric_identity():
     geometry = by_type['recognition_geometry'][0]
     assert store.artifact_producer(detection.id) == by_name['Detection stage']
     assert store.artifact_producer(geometry.id) == by_name['Geometry stage']
-    assert recorder.repository.payload(detection.id).grids == ()
-    assert recorder.repository.payload(geometry.id).detections == ()
+    assert recorder.repository.payload(detection.id) is result.detection_result
+    assert recorder.repository.payload(detection.id).source is frame
     values = {recorder.repository.payload(a.id).text: store.artifact_producer(a.id).name for a in by_type['recognition_numeric']}
     assert values == {'9': 'mine_counter (detection 3)', '8': 'timer (detection 2)'}
     image, = store.input_artifacts(execution.id)
@@ -281,19 +281,16 @@ def test_dependency_survives_detection_payload_failure(monkeypatch):
     result = RecognitionResult([Detection('grid', .9, (0., 0., 2., 2.))])
     result.execution_trace = ExecutionTrace('trace', (span(0, None, 'Run All'), span(1, 0, 'Detection stage'),
                                                        span(2, 0, 'Geometry stage', 'failed')))
-    original = recorder.repository.record_result_payload
-    def record(context_id, artifact_type, payload, *, producer_id):
-        if artifact_type == 'recognition_detection':
-            raise ValueError('detection snapshot unavailable')
-        return original(context_id, artifact_type, payload, producer_id=producer_id)
-    monkeypatch.setattr(recorder.repository, 'record_result_payload', record)
+    def record(*args, **kwargs):
+        raise ValueError('detection payload unavailable')
+    monkeypatch.setattr(recorder.repository, 'record_detection', record)
     tracker.record_result(1, 'all', CompleteRecognition(result, 'no_geometry', geometry_error='failure'))
     tracker.succeeded(job)
     execution, = store.children(context.id)
     detection, geometry = store.children(execution.id)
     assert store.predecessors(geometry.id) == (detection,)
     assert all(a.artifact_type != 'recognition_detection' for a in store.input_artifacts(geometry.id))
-    assert any('detection snapshot unavailable' in line[2] for line in logs)
+    assert any('detection payload unavailable' in line[2] for line in logs)
 
 
 def test_input_failure_does_not_prevent_dependency(monkeypatch):
@@ -439,7 +436,7 @@ def test_rejected_geometry_links_candidate_evidence():
 
 def test_numeric_aggregate_requires_its_detection_and_yields_to_bound_individual():
     from recognition_lab.history.result_snapshots import (
-        DetectionSnapshot, GridResultSnapshot, NumericResultSnapshot, NumericResultsSnapshot,
+        NumericResultSnapshot, NumericResultsSnapshot,
     )
 
     recorder, _, context, _, _ = setup()
@@ -448,12 +445,11 @@ def test_numeric_aggregate_requires_its_detection_and_yields_to_bound_individual
     image, *_ = store.initial_artifacts(context.id)
     earlier = store.create_execution(context.id, 'all recognition')
     execution = store.create_execution(context.id, 'all recognition')
-    snapshot = GridResultSnapshot((
-        DetectionSnapshot('timer', .9, (1, 1, 5, 5)),
-        DetectionSnapshot('mine_counter', .8, (7, 1, 11, 5)),
-    ), (), None, False)
+    detections = [Detection('timer', .9, (1, 1, 5, 5)),
+                  Detection('mine_counter', .8, (7, 1, 11, 5))]
     previous, current = [
-        repo.record_result_payload(context.id, 'recognition_detection', snapshot, producer_id=owner.id)
+        repo.record_detection(image.id, RecognitionResult(detections).publish_detection(repo.source(image.id)),
+                              producer_id=owner.id)
         for owner in (earlier, execution)
     ]
     operation = store.create_operation(execution.id, 'Numeric recognition', category='numeric')

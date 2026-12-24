@@ -1,7 +1,12 @@
 """Recognition data and coordinate transforms, independent of the GUI."""
 from dataclasses import dataclass, field
-from .trace import ExecutionTrace
+from typing import TYPE_CHECKING
+
 from .provenance import DetectionProvenance, GeometryProvenance
+from .trace import ExecutionTrace
+
+if TYPE_CHECKING:
+    from ..capture.frame import Frame
 
 
 @dataclass(frozen=True)
@@ -24,11 +29,26 @@ class Crop:
     clipped: bool
 
 
-@dataclass
+@dataclass(frozen=True)
 class Detection:
     name: str
     confidence: float
     box: tuple[float, float, float, float]
+    class_id: int | None = None
+
+    def __post_init__(self):
+        object.__setattr__(self, 'box', tuple(self.box))
+
+
+@dataclass(frozen=True, eq=False)
+class DetectionResult:
+    """One ordered inference result on its producing acquisition."""
+    detections: tuple[Detection, ...]
+    provenance: DetectionProvenance | None = None
+    source: "Frame | None" = None
+
+    def __post_init__(self):
+        object.__setattr__(self, 'detections', tuple(self.detections))
 
 
 @dataclass
@@ -55,7 +75,7 @@ class GeometryResult:
 
 @dataclass
 class RecognitionResult:
-    detections: list[Detection] = field(default_factory=list)
+    detections: list[Detection] | tuple[Detection, ...] = field(default_factory=list)
     grids: list[GeometryResult] = field(default_factory=list)
     timings: dict = field(default_factory=dict)
     detection_provenance: DetectionProvenance | None = None
@@ -66,6 +86,44 @@ class RecognitionResult:
     execution_trace: ExecutionTrace | None = None
     detection_trace: ExecutionTrace | None = None
     carried_geometry: bool = False
+
+    detection_indices: tuple[int, ...] | None = field(default=None, init=False, repr=False, compare=False)
+    detection_result: DetectionResult | None = field(default=None, init=False, repr=False, compare=False)
+
+    def _check_detection_write(self, name):
+        if (name in ('detections', 'detection_provenance', 'detection_result', 'detection_indices')
+                and self.detection_result is not None):
+            raise AttributeError('Published detection evidence is immutable')
+
+    def __setattr__(self, name, value):
+        self._check_detection_write(name)
+        super().__setattr__(name, value)
+
+    def __delattr__(self, name):
+        self._check_detection_write(name)
+        super().__delattr__(name)
+
+    def publish_detection(self, source: "Frame") -> DetectionResult:
+        """Bind the worker's ordered predictions before exposing the result."""
+        if self.detection_result is None:
+            self.reuse_detection(DetectionResult(tuple(self.detections), self.detection_provenance, source))
+        elif self.detection_result.source is not source and self.detection_indices is None:
+            raise ValueError('Detection belongs to another acquisition')
+        return self.detection_result
+
+    def reuse_detection(self, detection: DetectionResult | None, indices: tuple[int, ...] | None = None):
+        """Attach existing evidence, with a local index mapping for gameplay continuation."""
+        if detection is not None:
+            self.detection_indices = None if indices is None else tuple(indices)
+            self.detections = (detection.detections if self.detection_indices is None else
+                               tuple(detection.detections[index] for index in self.detection_indices))
+            self.detection_provenance = detection.provenance
+            self.detection_result = detection
+        return self
+
+    def carry_detection(self, previous, index):
+        indices = previous.detection_indices
+        return self.reuse_detection(previous.detection_result, (index if indices is None else indices[index],))
 
     def cell_target(self) -> GeometryResult | None:
         """Run All attempts the first accepted grid in detection order."""

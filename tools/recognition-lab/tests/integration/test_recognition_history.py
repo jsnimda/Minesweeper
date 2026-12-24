@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
 from PIL import Image
@@ -290,7 +292,9 @@ def test_detection_geometry_and_run_all_register_only_new_outputs(app, window, t
     assert store.artifact_producer(artifact.id) == first
     assert artifact.artifact_type == 'recognition_detection'
     assert store.execution_output_artifacts(first.id) == (artifact,)
-    result.detections[0].confidence = .1
+    with pytest.raises(AttributeError):
+        result.detections[0].confidence = .1
+    assert recorder.repository.payload(artifact.id) is result.detection_result
     assert recorder.repository.payload(artifact.id).detections[0].confidence == .9
     window.pipeline.phase = object()
     window.pipeline.geometry = lambda image, previous, settings: RecognitionResult(list(previous.detections))
@@ -299,7 +303,8 @@ def test_detection_geometry_and_run_all_register_only_new_outputs(app, window, t
     geometry = recognition_executions(store, context)[1]
     geometry_ref, = store.output_artifacts(geometry.id)
     value = recorder.repository.payload(geometry_ref.id)
-    assert value.detections_reused and value.detections == ()
+    assert value.grids == ()
+    assert window.session.result.detection_result is result.detection_result
     assert store.input_artifacts(geometry.id) == (image, artifact)
     previous_cell_id = window.pipeline.cell_id
     window.pipeline.cell_id = None
@@ -310,7 +315,9 @@ def test_detection_geometry_and_run_all_register_only_new_outputs(app, window, t
     run = recognition_executions(store, context)[2]
     output, = store.output_artifacts(run.id)
     assert output.id != artifact.id and store.artifact_producer(output.id) == run
-    assert not recorder.repository.payload(output.id).detections_reused
+    assert recorder.repository.payload(output.id) is window.session.result.detection_result
+    assert recorder.repository.payload(artifact.id).detections[0].confidence == .9
+    assert window.session.result.detections[0].confidence == .8
 
 
 def test_live_artifact_associations_follow_accepted_results(app, window, tmp_path, monkeypatch):
@@ -329,7 +336,8 @@ def test_live_artifact_associations_follow_accepted_results(app, window, tmp_pat
     run('yolo')
     second = history.live_artifact('detection')
     assert second != first
-    assert recorder.repository.payload(first.id) == recorder.repository.payload(second.id)
+    assert recorder.repository.payload(first.id) is not recorder.repository.payload(second.id)
+    assert recorder.repository.payload(first.id).detections == recorder.repository.payload(second.id).detections
 
     window.pipeline.phase = object()
     window.pipeline.geometry = lambda image, previous, settings: RecognitionResult(list(previous.detections))
@@ -533,15 +541,14 @@ def test_snapshot_failure_and_terminal_retry_do_not_change_live_result_or_duplic
     store = recorder.repository.store
     result = RecognitionResult([Detection('grid', .7, (1, 2, 3, 4))])
     window.pipeline.detect = lambda *args: result
-    import recognition_lab.history.recognition as history
-    original = history.grid_result_snapshot
-    monkeypatch.setattr(history, 'grid_result_snapshot', lambda *args, **kwargs: (_ for _ in ()).throw(ValueError('snapshot failed')))
+    original = recorder.repository.record_detection
+    monkeypatch.setattr(recorder.repository, 'record_detection', lambda *args, **kwargs: (_ for _ in ()).throw(ValueError('snapshot failed')))
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
     first, = recognition_executions(store, context)
     assert first.status == Lifecycle.COMPLETED and store.output_artifacts(first.id) == ()
     assert window.session.result is result and 'snapshot failed' in window.session_log.text()
-    monkeypatch.setattr(history, 'grid_result_snapshot', original)
+    monkeypatch.setattr(recorder.repository, 'record_detection', original)
     transition = store.transition
     attempts = []
     def retry(identity, status, *, outcome=None):
@@ -613,13 +620,12 @@ def test_run_all_multiple_outputs_and_partial_failure(app, window, tmp_path):
 
 
 def test_result_registration_failure_preserves_live_and_has_no_orphan(app, window, tmp_path, monkeypatch):
-    import recognition_lab.history.repository as repository_module
     recorder, context = prepare(window, tmp_path)
     store = recorder.repository.store
     window.pipeline.detect = lambda *args: RecognitionResult([Detection('grid', .9, (1, 2, 5, 6))])
-    def fail(value):
+    def fail(*args, **kwargs):
         raise ValueError('payload preparation failed')
-    monkeypatch.setattr(repository_module, '_validate_payload', fail)
+    monkeypatch.setattr(recorder.repository, 'record_detection', fail)
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
     execution, = recognition_executions(store, context)
@@ -1196,13 +1202,14 @@ def test_historical_detection_identity_refresh_and_clear(app, window, tmp_path, 
 
 
 def test_historical_observation_switch_and_ambiguous_artifact(window, tmp_path, monkeypatch):
-    from recognition_lab.history.result_snapshots import grid_result_snapshot
+    from recognition_lab.recognition.results import DetectionResult
 
     recorder, context = prepare(window, tmp_path)
     repo = recorder.repository
     store = repo.store
     image, *_ = store.initial_artifacts(context.id)
-    equal_image = repo.record_image_observation(context.id, window.session.frame.image)
+    equal_source = replace(window.session.frame, image=window.session.frame.image.copy())
+    equal_image = repo.record_source_observation(context.id, equal_source)
     run = store.create_execution(context.id, 'Recognition')
     store.transition(run.id, Lifecycle.RUNNING)
     outputs = []
@@ -1212,8 +1219,8 @@ def test_historical_observation_switch_and_ambiguous_artifact(window, tmp_path, 
         store.add_input(operation.id, observation.id)
         store.transition(operation.id, Lifecycle.RUNNING)
         result = RecognitionResult([Detection('timer', 0.5, (1, 2, 6, 9))])
-        outputs.append(repo.record_result_payload(context.id, 'recognition_detection',
-                                                  grid_result_snapshot(result), producer_id=operation.id))
+        outputs.append(repo.record_detection(observation.id, result.publish_detection(repo.source(observation.id)),
+                                             producer_id=operation.id))
         store.transition(operation.id, Lifecycle.FAILED)
     for status in (Lifecycle.SKIPPED, Lifecycle.CANCELLED):
         operation = store.create_operation(run.id, status.value, category='detection')
@@ -1222,7 +1229,7 @@ def test_historical_observation_switch_and_ambiguous_artifact(window, tmp_path, 
 
     ambiguous = repo.record_result_payload(
         context.id, 'recognition_detection',
-        grid_result_snapshot(RecognitionResult([Detection('grid', 0.9, (1, 2, 6, 9))])),
+        DetectionResult((Detection('grid', 0.9, (1, 2, 6, 9)),)),
         producer_id=run.id)
     store.transition(run.id, Lifecycle.FAILED)
     repo.link_result(run.id, disposition='partial', source_id=image.id, artifacts=(outputs[0].id,))
@@ -1260,3 +1267,39 @@ def test_historical_observation_switch_and_ambiguous_artifact(window, tmp_path, 
     for operation in store.children(run.id)[-2:]:
         assert panel.select_record(operation.id)
         assert viewer.presentation is presentation and viewer.presentation.selected == first_id
+
+
+def test_workflow_link_retry_uses_its_detection_after_live_replacement(app, window, tmp_path, monkeypatch):
+    recorder, context = prepare(window, tmp_path)
+    repo, store = recorder.repository, recorder.repository.store
+    values = iter((.8, .9))
+    window.pipeline.detect = lambda *args: RecognitionResult([Detection('grid', next(values), (1, 2, 8, 9))])
+    link_result, transition = repo.link_result, store.transition
+    blocked = True
+
+    def link(execution_id, **kwargs):
+        if blocked:
+            raise ValueError('temporary result link failure')
+        return link_result(execution_id, **kwargs)
+
+    def settle(identity, status, **kwargs):
+        if blocked and status == Lifecycle.COMPLETED:
+            raise ValueError('temporary terminal write failure')
+        return transition(identity, status, **kwargs)
+
+    monkeypatch.setattr(repo, 'link_result', link)
+    monkeypatch.setattr(store, 'transition', settle)
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    first, = recognition_executions(store, context)
+    original, = store.output_artifacts(first.id)
+    assert not first.recognition_results
+
+    blocked = False
+    window.recognition_controller.run('yolo')
+    deliver(app, window.operations)
+    first, second = recognition_executions(store, context)
+    replacement, = store.output_artifacts(second.id)
+    assert repo.payload(replacement.id) is window.session.result.detection_result
+    assert first.recognition_results[0].artifact_ids == (original.id,)
+    assert second.recognition_results[0].artifact_ids == (replacement.id,)

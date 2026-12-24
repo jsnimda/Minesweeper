@@ -384,12 +384,12 @@ def test_numeric_attachment_follows_contextual_detection_label_visibility(app, w
 
     prediction = board()
     result = grids_result(prediction)
+    result.detection_provenance = DetectionProvenance('auto', 'cpu', None, window.pipeline.yolo_id, 640, .25)
     window.recognition_controller.accept_result(result)
     state = window.session.selection
     publish(state, recognition(window.session.frame.image, result, result.grids[0], prediction))
     crop = Image.new('RGB', (8, 4))
     window.pipeline.numeric, window.pipeline.numeric_id = object(), 42
-    result.detection_provenance = DetectionProvenance('auto', 'cpu', None, window.pipeline.yolo_id, 640, .25)
     state.numeric_results[1] = replace(result_for(crop, result, 1, '123', crop),
                                        source_image=window.session.frame.image,
                                        source_result=result, model_id=window.pipeline.numeric_id)
@@ -753,13 +753,13 @@ def test_source_labels_select_displaced_detections_and_numeric_results(window):
     prediction.y_edges[-1] = 15
     result = grids_result(prediction)
     result.detections.append(Detection('reset_button', .9, (3.5, 6, 5, 7)))
+    result.detection_provenance = DetectionProvenance('auto', 'cpu', None, window.pipeline.yolo_id, 640, .25)
     window.recognition_controller.accept_result(result)
     window.result_tree.setCurrentItem(None)
     state = window.session.selection
     publish(state, recognition(window.session.frame.image, result, result.grids[0], prediction))
     crop = Image.new('RGB', (8, 4))
     window.pipeline.numeric, window.pipeline.numeric_id = object(), 42
-    result.detection_provenance = DetectionProvenance('auto', 'cpu', None, window.pipeline.yolo_id, 640, .25)
     state.numeric_results[1] = replace(result_for(crop, result, 1, '123', crop),
                                        inference=numeric_inference(crop, crop, '123'),
                                        source_image=window.session.frame.image,
@@ -828,11 +828,11 @@ def test_numeric_anchor_switch_preserves_attachment_zoom_and_hit_testing(app, wi
     image = np.zeros((160, 200, 3), np.uint8)
     window.set_frame(Frame(image, None, 'test'))
     result = RecognitionResult([Detection('timer', .9, (40, 50, 80, 70))])
+    result.detection_provenance = DetectionProvenance('auto', 'cpu', None, window.pipeline.yolo_id, 640, .25)
     window.recognition_controller.accept_result(result)
     state = window.session.selection
     crop = Image.new('RGB', (8, 4))
     window.pipeline.numeric, window.pipeline.numeric_id = object(), 42
-    result.detection_provenance = DetectionProvenance('auto', 'cpu', None, window.pipeline.yolo_id, 640, .25)
     state.numeric_results[0] = replace(result_for(crop, result, 0, '001', crop),
                                        source_image=window.session.frame.image,
                                        source_result=result, model_id=window.pipeline.numeric_id)
@@ -870,11 +870,11 @@ def test_numeric_source_collision_displaces_down_from_preferred_edge(app, window
     window.set_frame(Frame(np.zeros((140, 200, 3), np.uint8), None, 'test'))
     result = RecognitionResult([Detection('timer', .9, (40, 50, 80, 70)),
                                Detection('timer', .8, (40, 50, 80, 70))])
+    result.detection_provenance = DetectionProvenance('auto', 'cpu', None, window.pipeline.yolo_id, 640, .25)
     window.recognition_controller.accept_result(result)
     state = window.session.selection
     crop = Image.new('RGB', (8, 4))
     window.pipeline.numeric, window.pipeline.numeric_id = object(), 42
-    result.detection_provenance = DetectionProvenance('auto', 'cpu', None, window.pipeline.yolo_id, 640, .25)
     for index in range(2):
         numeric = replace(result_for(crop, result, index, f'00{index}', crop),
                           source_image=window.session.frame.image, source_result=result,
