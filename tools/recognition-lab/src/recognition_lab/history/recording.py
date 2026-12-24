@@ -1,7 +1,7 @@
 """Explicit independent-acquisition recording on the application GUI thread."""
 from dataclasses import asdict
 from pathlib import Path
-from weakref import WeakKeyDictionary, ref
+from weakref import WeakKeyDictionary
 
 from ..execution import InputContext, Lifecycle, Outcome
 from .repository import HistoryRepository
@@ -16,7 +16,7 @@ class HistoryRecorder:
         self._sources = WeakKeyDictionary()
         self._image_artifact_id = None
         self._resume_source = None
-        self._solver_artifacts = {}
+        self._solver_artifacts = WeakKeyDictionary()
         self.acquisition_execution_id = None
 
     @property
@@ -88,15 +88,26 @@ class HistoryRecorder:
         self._sources[frame] = self._image_artifact_id
         return context
 
-    def associate_solver(self, result, board, artifact):
-        self._solver_artifacts[result.request.identity.index] = (ref(result), board.id if board else None, artifact.id)
+    def record_solver(self, result, context_id, board, cell_id, *, producer_id=None):
+        artifact = self.repository.record_solver(
+            context_id, result.evidence, board.id, cell_id, producer_id=producer_id,
+            duration_ms=result.duration_ms)
+        self._solver_artifacts.setdefault(result.evidence, {})[context_id, cell_id] = (board.id, artifact.id)
+        return artifact
 
-    def solver_artifacts(self, result, context_id):
-        association = self._solver_artifacts.get(result.request.identity.index)
-        if association is None or association[0]() is not result:
-            return ()
-        artifacts = tuple(self.repository.store.get(identity) for identity in association[1:] if identity is not None)
-        return tuple(item.id for item in artifacts if item.input_context_id == context_id)
+    def solver_artifacts(self, result, context_id, cell_id):
+        repo = self.repository
+        ids = self._solver_artifacts.get(result.evidence, {}).get((context_id, cell_id), ())
+        if ids and all(repo.has_payload(identity) for identity in ids):
+            sources = repo.cell_sources(cell_id)
+            if (sources is not None
+                    and all(repo.has_payload(identity) for identity in sources if identity is not None)
+                    and repo.payload(cell_id) is result.evidence.cell
+                    and repo.payload(ids[0]) is result.evidence.logical_board
+                    and repo.payload(ids[1]) is result.evidence
+                    and repo.solver_sources(ids[1]) == (ids[0], cell_id)):
+                return ids
+        return ()
 
     def associate_observation(self, frame, artifact):
         if self.current_context is not None and artifact.input_context_id == self.current_context.id:

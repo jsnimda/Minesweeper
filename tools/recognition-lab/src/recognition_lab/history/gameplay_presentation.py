@@ -98,26 +98,32 @@ def pre_action(repo, execution, plan_ref):
     solver = bound('solver_result', 'solver_result')
     logical = bound('solver_input', 'solver_input')
     resolved = resolve_state(repo, cell.producer_id) if cell is not None and cell.producer_id is not None else None
-    producer = store.artifact_producer(solver.id) if solver is not None else None
-    standalone = isinstance(producer, Execution) and producer.name == 'solver analysis'
-    gameplay = (isinstance(producer, Operation) and producer.name == 'Solver analysis'
-                and store.get(producer.execution_id).name in WORKFLOWS)
-    if (standalone or gameplay) and producer.status == Lifecycle.COMPLETED:
-        decision = store.input_artifacts(producer.id)
-        if (logical is not None and only(decision, ('solver_input',)) == logical
-                and cell is not None and only(decision, ('recognition_cells',)) == cell
-                and (not standalone or (only(decision, IMAGE_TYPES) == image
-                     and only(decision, ('recognition_detection',)) == detection
-                     and only(decision, ('recognition_geometry',)) == geometry))
-                and (resolved is None or any(item.reference == cell and item.observation_ids == (image.id,)
-                                             for item in resolved.artifacts))):
+    decision = repo.gameplay_decision(plan_ref.id)
+    if (solver is not None and logical is not None and cell is not None
+            and repo.has_payload(logical.id)
+            and repo.solver_sources(solver.id) == (logical.id, cell.id)
+            and decision is not None and decision[1] is payload(repo, solver)):
+        producer = store.artifact_producer(solver.id)
+        if producer is None:
             view = replace(view, solver=solver)
+        elif producer.status == Lifecycle.COMPLETED and (
+                isinstance(producer, Execution) and producer.name == 'solver analysis'
+                or isinstance(producer, Operation) and producer.name == 'Solver analysis'
+                and store.get(producer.execution_id).name in WORKFLOWS):
+            consumed = store.input_artifacts(producer.id)
+            if (only(consumed, ('solver_input',)) == logical
+                    and only(consumed, ('recognition_cells',)) == cell
+                    and (isinstance(producer, Operation) or (
+                        only(consumed, IMAGE_TYPES) == image
+                        and only(consumed, ('recognition_detection',)) == detection
+                        and only(consumed, ('recognition_geometry',)) == geometry))):
+                view = replace(view, solver=solver)
     snapshot = payload(repo, cell)
     if (not isinstance(snapshot, CellEvidence) or snapshot.detection_index != grid.get('detection_index')
             or detection is None or geometry is None
             or repo.cell_sources(cell.id) != (image.id, detection.id, geometry.id)
             or (resolved is not None and resolved.record.status != Lifecycle.COMPLETED)):
-        return view
+        return replace(view, solver=None)
     if resolved is not None and is_gameplay(resolved):
         binding = recognition_binding(repo, resolved.record, cell)
         if binding is None or binding['grid'] != grid:

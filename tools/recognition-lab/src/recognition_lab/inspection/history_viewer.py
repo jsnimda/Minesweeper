@@ -164,21 +164,21 @@ class HistoryViewer:
         if result is not None and result.available:
             try:
                 payload = w.history_recorder.repository.payload(result.reference.id)
-                analysis = payload['analysis']
-            except (KeyError, TypeError, ValueError):
+                analysis = payload.analysis
+            except (AttributeError, KeyError, TypeError, ValueError):
                 pass
         self.solver = prepare_solver(w.history_recorder.repository, self.state, result, observation,
-                                     self.prepared, analysis, gameplay=gameplay) if self._source is not None else None
+                                     self.prepared, payload, gameplay=gameplay) if self._source is not None else None
         dashboard = w.solver_dashboard
         values = {key: 'Unavailable' for key in dashboard.fields}
         if analysis is not None:
             def text(value): return str(getattr(value, 'value', value))
-            values.update(counts=f"{len(analysis['safe'])} safe · {len(analysis['mines'])} mines · {len(analysis['unresolved'])} unresolved",
-                          method=text(analysis['method']), completion=text(analysis['status']),
-                          consistency=text(analysis['consistency']), nodes=str(analysis['nodes']),
-                          search_calls=str(analysis['search_calls']), readiness='Historical · read-only')
+            values.update(counts=f"{len(analysis.safe)} safe · {len(analysis.mines)} mines · {len(analysis.unresolved)} unresolved",
+                          method=text(analysis.method), completion=text(analysis.status),
+                          consistency=text(analysis.consistency), nodes=str(analysis.nodes),
+                          search_calls=str(analysis.search_calls), readiness='Historical · read-only')
             if standalone or gameplay:
-                duration = payload.get('duration_ms')
+                duration = w.history_recorder.repository.solver_duration(result.reference.id)
                 if duration is not None:
                     values['duration'] = f'{duration:.1f} ms'
                 if self.solver is not None:

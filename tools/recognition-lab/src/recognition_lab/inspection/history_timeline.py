@@ -124,18 +124,18 @@ def _presentation(records, events, raw_traces, solver_results=()):
 
     workloads = defaultdict(list)
     solver_details = {}
-    for producer, result in solver_results:
-        analysis = result['analysis']
+    for producer, result, duration in solver_results:
+        analysis = result.analysis
         solver_details[producer] = tuple(
-            (f'Solver {field.replace("_", " ")}', str(analysis[field]))
-            for field in ('method', 'status', 'nodes', 'search_calls') if field in analysis)
-        if result.get('duration_ms') is not None:
+            (f'Solver {field.replace("_", " ")}', str(getattr(analysis, field)))
+            for field in ('method', 'status', 'nodes', 'search_calls') if hasattr(analysis, field))
+        if duration is not None:
             solver_details[producer] += (('Reported solver computation (inclusive)',
-                                          f'{result["duration_ms"]:.3f} ms'),)
+                                          f'{duration:.3f} ms'),)
         for kind, label in (('components', 'CSP component'), ('counting', 'Model counting component')):
-            for index, component in enumerate(analysis.get(kind, ()), 1):
-                details = tuple((field.replace('_', ' ').capitalize(), str(component[field]))
-                                for field in ('status', 'nodes', 'search_calls') if field in component)
+            for index, component in enumerate(getattr(analysis, kind), 1):
+                details = tuple((field.replace('_', ' ').capitalize(), str(getattr(component, field)))
+                                for field in ('status', 'nodes', 'search_calls') if hasattr(component, field))
                 workloads[producer].append(PerformanceNode(
                     f'{kind}:{index}', f'{label} {index}', 'Workload recorded with the solver result.',
                     measurement='Workload only', details=details, share_enabled=False))
@@ -228,8 +228,12 @@ class HistoryTimeline:
             self.scope = scope
             raw, solver_results = [], []
             for ref in references:
-                target = solver_results if ref.artifact_type == 'solver_result' else raw
-                target.append((ref.producer_id, repository.payload(ref.id)))
+                if ref.artifact_type == 'solver_result':
+                    if repository.solver_sources(ref.id) is not None:
+                        solver_results.append((ref.producer_id, repository.payload(ref.id),
+                                               repository.solver_duration(ref.id)))
+                else:
+                    raw.append((ref.producer_id, repository.payload(ref.id)))
             roots, traces, self.span_records, self.preferred, self.record_keys = _presentation(
                 records, events, raw, solver_results)
             self.span_parents = {(trace.id, span.id): (trace.id, span.parent_id)

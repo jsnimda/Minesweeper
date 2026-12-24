@@ -1,51 +1,29 @@
 """Best-effort recording of independently requested solver analyses."""
-from dataclasses import asdict
-from fractions import Fraction
-
 from ..execution import ConfigurationSnapshot, Lifecycle, Outcome
 from .resolution import IMAGE_TYPES, gameplay_cell_binding
 
 
-def _snapshot(value):
-    if isinstance(value, Fraction):
-        return {'numerator': value.numerator, 'denominator': value.denominator}
-    if isinstance(value, dict):
-        return {key: _snapshot(item) for key, item in value.items()}
-    if isinstance(value, tuple):
-        return tuple(_snapshot(item) for item in value)
-    return value
-
-
-def record_solver_input(repo, context_id, work_id, board, detection_index):
-    payload = {'cells': board.cells, 'total_mines': board.total_mines}
-    if detection_index is not None:
-        payload['detection_index'] = detection_index
-    artifact = repo.record_result_payload(context_id, 'solver_input', payload)
+def record_solver_input(repo, context_id, work_id, board):
+    artifact = repo.record_solver_input(context_id, board)
     if work_id is not None:
         repo.store.add_input(work_id, artifact.id)
     return artifact
 
 
-def solver_result_payload(result):
-    return {'analysis': _snapshot(asdict(result.analysis)), 'duration_ms': result.duration_ms}
-
-
 class SolverExecutionRecorder:
-    def __init__(self, recorder, log_event, *, capture_sources=None, retain_cell_input=None, display_numeric=None):
+    def __init__(self, recorder, log_event, *, capture_sources=None, display_numeric=None):
         self.recorder = recorder
         self.log_event = log_event
         self.capture_sources = capture_sources
-        self.retain_cell_input = retain_cell_input
         self.display_numeric = display_numeric
         self._displayed_numeric = ()
-        self._fallback_input = None
         self._job = None
 
     def _error(self, exc):
         self.log_event('error', 'history', f'Solver recording failed: {type(exc).__name__}: {exc}', None)
 
     def started(self, request, board_holder, frame=None):
-        self._job = self._fallback_input = None
+        self._job = None
         self._displayed_numeric = ()
         execution = None
         try:
@@ -58,7 +36,7 @@ class SolverExecutionRecorder:
                                                    'node_budget': settings.node_budget})
             store = self.recorder.repository.store
             execution = store.create_execution(context.id, 'solver analysis', configuration=configuration)
-            self._job = (execution.id, context.id, board_holder, None)
+            self._job = (execution.id, context.id, board_holder)
             store.transition(execution.id, Lifecycle.RUNNING)
         except Exception as exc:
             self._error(exc)
@@ -72,8 +50,6 @@ class SolverExecutionRecorder:
             self._error(exc)
         try:
             recognition = request.recognition
-            detection_index = recognition.grid.detection_index
-            self._job = (execution.id, context.id, board_holder, detection_index)
             if self.capture_sources is not None:
                 for identity in self.capture_sources(recognition, context.id):
                     store.add_input(execution.id, identity)
@@ -81,7 +57,7 @@ class SolverExecutionRecorder:
                                              for artifact in store.input_artifacts(execution.id)):
                 image = self.recorder.image_for_frame(frame)
                 if image is not None:
-                    self._fallback_input = (image.id, recognition, frame)
+                    store.add_input(execution.id, image.id)
         except Exception as exc:
             self._error(exc)
 
@@ -92,7 +68,7 @@ class SolverExecutionRecorder:
     def record_attempt_trace(self, trace):
         if self._job is None or trace is None:
             return
-        execution_id, context_id, _, _ = self._job
+        execution_id, context_id, _ = self._job
         try:
             self.recorder.repository.record_result_payload(context_id, 'solver_trace', trace,
                                                            producer_id=execution_id)
@@ -101,23 +77,23 @@ class SolverExecutionRecorder:
 
     def _finish(self, status, outcome=None, result=None, *, obsolete=False):
         job, self._job = self._job, None
-        fallback, self._fallback_input = self._fallback_input, None
         displayed, self._displayed_numeric = self._displayed_numeric, ()
         if job is None:
             return
-        execution_id, context_id, holder, detection_index = job
+        execution_id, context_id, holder = job
         repo = self.recorder.repository
         try:
-            board = record_solver_input(repo, context_id, execution_id, holder[0], detection_index) if holder else None
+            board = record_solver_input(repo, context_id, execution_id, holder[0]) if holder else None
         except Exception as exc:
             self._error(exc)
             board = None
         artifact = None
         try:
             if result is not None:
-                artifact = repo.record_result_payload(context_id, 'solver_result',
-                    solver_result_payload(result), producer_id=execution_id)
-                self.recorder.associate_solver(result, board, artifact)
+                cell_id = next((item.id for item in repo.store.input_artifacts(execution_id)
+                                if item.artifact_type == 'recognition_cells'), None)
+                artifact = self.recorder.record_solver(result, context_id, board, cell_id,
+                                                       producer_id=execution_id)
         except Exception as exc:
             self._error(exc)
         if result is not None and result.execution_trace is not None:
@@ -134,15 +110,11 @@ class SolverExecutionRecorder:
                 and repo.has_payload(item.id))
             evidence += tuple(gameplay_cell_binding(repo, inputs))
             evidence += displayed
-            if fallback is not None and not obsolete and (artifact is not None or board is not None):
-                source, recognition, frame = fallback
-                if self.retain_cell_input is not None:
-                    cell = self.retain_cell_input(recognition, frame, context_id)
-                    if cell is not None:
-                        evidence += (cell.id,)
             if artifact is not None and not obsolete:
                 evidence += (artifact.id,)
-                complete = source is not None and any(repo.store.get(key).artifact_type == 'recognition_cells' for key in evidence)
+                _, bound_cell = repo.solver_sources(artifact.id)
+                sources = repo.cell_sources(bound_cell)
+                complete = sources is not None and sources[0] == source and all(sources)
                 repo.link_result(execution_id, disposition='accepted' if complete else 'partial',
                                  source_id=source, artifacts=evidence)
             elif board is not None and not obsolete and status == Lifecycle.FAILED:

@@ -3,11 +3,16 @@ from copy import deepcopy
 from dataclasses import dataclass, fields, is_dataclass
 from datetime import date, datetime, timedelta
 from enum import Enum
+from fractions import Fraction
 
 
 import numpy as np
 
+from minesweeper.solver.board import Board
+
 from ..capture.frame import Frame
+
+from ..solver_controller import SolverEvidence
 from ..execution import ArtifactReference, ExecutionStore
 from ..execution.model import WorkflowResultLink
 from ..recognition.results import CellEvidence, DetectionResult, GeometryEvidence, NumericEvidence
@@ -16,7 +21,7 @@ from .images import ImageStorage, StoredImage
 
 def _validate_payload(value, seen=None):
     """Accept only ordinary copyable value graphs, not opaque live objects."""
-    if value is None or type(value) in (bool, int, float, str, bytes, date, datetime, timedelta) or isinstance(value, Enum):
+    if value is None or type(value) in (bool, int, float, str, bytes, date, datetime, timedelta) or isinstance(value, (Enum, Fraction)):
         return
     seen = set() if seen is None else seen
     if id(value) in seen:
@@ -53,7 +58,8 @@ class HistoryRepository:
     """Own a store and independent payload snapshots for one application session.
 
     Callers may use store to create contexts, work and relationships. Register
-    payloads through this repository. Source frames and published recognition evidence are shared. Generic object payloads are returned as independent copies. A new
+    payloads through this repository. Source frames and published recognition and solver evidence are shared.
+    Generic object payloads are returned as independent copies. A new
     context and initial artifacts can represent retained live state after clear.
     The repository is single-writer and does not manage live state. An injected
     store is exclusively bound to this repository; either public clear method
@@ -111,7 +117,9 @@ class HistoryRepository:
         kind, payload = self._payloads[artifact_id]
         if kind == 'source':
             return payload.image
-        if kind in ('detection', 'geometry', 'cells', 'numeric'):
+        if kind == 'gameplay_plan':
+            return deepcopy(payload[0])
+        if kind in ('detection', 'geometry', 'cells', 'numeric', 'solver', 'solver_input'):
             return payload[0]
         return self.images.decode(payload) if kind == 'image' else deepcopy(payload)
 
@@ -142,6 +150,59 @@ class HistoryRepository:
         reference = self.store.create_artifact(context_id, artifact_type, producer_id=producer_id)
         self._payloads[reference.id] = ('object', snapshot)
         return reference
+
+    def record_gameplay_plan(self, context_id, presentation, plan, evidence, *, producer_id):
+        reference = self.record_result_payload(context_id, 'gameplay_plan', presentation,
+                                               producer_id=producer_id)
+        snapshot = self._payloads[reference.id][1]
+        self._payloads[reference.id] = ('gameplay_plan', (snapshot, plan, evidence))
+        return reference
+
+    def gameplay_decision(self, artifact_id):
+        kind, payload = self._payloads.get(artifact_id, (None, None))
+        return payload[1:] if kind == 'gameplay_plan' else None
+
+    def record_solver_input(self, context_id, board: Board):
+        if not isinstance(board, Board):
+            raise TypeError('Expected the original solver board')
+        reference = self.store.create_artifact(context_id, 'solver_input')
+        self._payloads[reference.id] = ('solver_input', (board,))
+        return reference
+
+    def record_solver(self, context_id, evidence: SolverEvidence, board_id, cell_id,
+                      *, producer_id=None, duration_ms=None):
+        if (not isinstance(evidence, SolverEvidence)
+                or (board := self._reference(board_id)).artifact_type != 'solver_input'
+                or board.input_context_id != context_id
+                or self.payload(board_id) is not evidence.logical_board):
+            raise ValueError('Solver evidence belongs to a different logical board')
+        if cell_id is not None:
+            sources = self.cell_sources(cell_id)
+            if (sources is None or self._reference(cell_id).input_context_id != context_id
+                    or self.payload(cell_id) is not evidence.cell):
+                raise ValueError('Solver evidence belongs to different cell recognition')
+            source_id, detection_id, geometry_id = sources
+            geometry = self.geometry_binding(geometry_id)
+            if (self.source(source_id) is not evidence.cell.source
+                    or (detection_id is not None and self.payload(detection_id) is not evidence.cell.geometry.detection)
+                    or (geometry_id is not None and (geometry is None
+                        or self.payload(geometry_id) is not evidence.cell.geometry
+                        or (geometry.detection_id is not None and detection_id is not None
+                            and geometry.detection_id != detection_id)
+                        or (geometry.grid_indices is not None
+                            and geometry.grid_indices != (evidence.cell.geometry_index,))))):
+                raise ValueError('Solver evidence has incompatible upstream recognition bindings')
+        reference = self.store.create_artifact(context_id, 'solver_result', producer_id=producer_id)
+        self._payloads[reference.id] = ('solver', (evidence, (board_id, cell_id), duration_ms))
+        return reference
+
+    def solver_sources(self, artifact_id):
+        kind, payload = self._payloads.get(artifact_id, (None, None))
+        return payload[1] if kind == 'solver' else None
+
+    def solver_duration(self, artifact_id):
+        kind, payload = self._payloads.get(artifact_id, (None, None))
+        return payload[2] if kind == 'solver' else None
 
     def record_cells(self, evidence: CellEvidence, source_id, *, detection_id=None,
                      geometry_id=None, producer_id=None):

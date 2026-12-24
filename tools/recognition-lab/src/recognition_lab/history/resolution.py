@@ -152,6 +152,8 @@ def resolve_state(repository, identity: str) -> HistoricalState | None:
             return tuple(store.get(identity) for identity in
                          dict.fromkeys((binding.display_id, binding.source_id, binding.detection_id))
                          if identity is not None)
+        if solver_binding := repository.solver_sources(ref.id):
+            return tuple(store.get(identity) for identity in solver_binding if identity is not None)
         if source_id := repository.detection_source(ref.id):
             return (store.get(source_id),)
         producer = store.artifact_producer(ref.id)

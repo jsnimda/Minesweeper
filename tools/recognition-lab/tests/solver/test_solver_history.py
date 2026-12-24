@@ -1,4 +1,7 @@
+from dataclasses import FrozenInstanceError
 from fractions import Fraction
+
+import pytest
 
 from recognition_lab.execution import Lifecycle
 from recognition_lab.history.recording import HistoryRecorder
@@ -18,7 +21,7 @@ def execution(recorder):
     return recorder.repository.store.children(recorder.current_context.id)[0]
 
 
-def test_solver_history_snapshots(setup):
+def test_solver_history_shares_original_evidence(setup):
     recorder = attach(setup)
     setup.settings[0] = SolverSettings(mode='probability', node_budget=100)
     setup.controller.run()
@@ -27,19 +30,32 @@ def test_solver_history_snapshots(setup):
     record = execution(recorder)
     assert record.status == Lifecycle.COMPLETED and record.duration_ns is not None
     assert record.configuration.values['mode'] == 'probability'
-    board = repo.payload(repo.store.input_artifacts(record.id)[0].id)
+    board = repo.payload(next(item.id for item in repo.store.input_artifacts(record.id)
+                              if item.artifact_type == 'solver_input'))
     snapshot = repo.payload(repo.store.output_artifacts(record.id)[0].id)
-    assert board['cells'][0][0] == 1
+    assert board is result.logical_board
+    assert board.cells[0][0] == 1
     trace, = [artifact for artifact in repo.store.output_artifacts(record.id)
               if artifact.artifact_type == 'solver_trace']
     assert repo.payload(trace.id) == result.execution_trace
-    assert snapshot['analysis']['safe'] == result.analysis.safe
-    assert snapshot['analysis']['status'] == result.analysis.status
-    for (cell, probability), (_, saved) in zip(result.analysis.probabilities, snapshot['analysis']['probabilities']):
-        assert saved is None if probability is None else Fraction(saved['numerator'], saved['denominator']) == probability
+    assert snapshot is result.evidence
+    assert snapshot.analysis is result.analysis
+    assert snapshot.logical_board is board
+    assert snapshot.settings is result.request.settings
+    assert snapshot.cell is setup.values[0].evidence
+    assert all(value is None or isinstance(value, Fraction) for _, value in snapshot.analysis.probabilities)
     assert not setup.values[0].board.visible_predictions.flags.writeable
-    board['cells'] = ()
-    assert repo.payload(repo.store.input_artifacts(record.id)[0].id)['cells'][0][0] == 1
+    with pytest.raises(FrozenInstanceError):
+        board.cells = ()
+    with pytest.raises(FrozenInstanceError):
+        snapshot.analysis.probabilities = ()
+
+    setup.controller.run()
+    second = complete(setup)
+    assert second.analysis == snapshot.analysis
+    assert second.analysis is not snapshot.analysis
+    assert second.evidence is not snapshot
+    assert second.evidence.cell is snapshot.cell
 
 
 def test_solver_failure_records_outcome(setup, monkeypatch):
@@ -60,7 +76,7 @@ def test_solver_failure_records_outcome(setup, monkeypatch):
 
 def test_recording_failure_does_not_block_solver(setup, monkeypatch):
     recorder = attach(setup)
-    monkeypatch.setattr(recorder.repository, 'record_result_payload', lambda *a, **k: (_ for _ in ()).throw(ValueError('broken')))
+    monkeypatch.setattr(recorder.repository, 'record_solver', lambda *a, **k: (_ for _ in ()).throw(ValueError('broken')))
     setup.controller.run()
     result = complete(setup)
     assert setup.controller.current_result is result
@@ -93,5 +109,49 @@ def test_cancelled_solver_attempt_keeps_input_and_has_no_result(setup):
     record = execution(recorder)
     store = recorder.repository.store
     assert record.status == Lifecycle.CANCELLED and record.outcome.code == 'worker_cancelled'
-    assert [item.artifact_type for item in store.input_artifacts(record.id)] == ['solver_input']
+    assert [item.artifact_type for item in store.input_artifacts(record.id)] == ['image', 'solver_input']
     assert not store.output_artifacts(record.id)
+
+
+@pytest.mark.parametrize(('settings', 'status'), [
+    (SolverSettings(mode='deduction', total_mines=0), 'contradictory'),
+    (SolverSettings(mode='probability', node_budget=0), 'budget_exhausted'),
+])
+def test_history_retains_unsuccessful_analysis_and_diagnostics(setup, settings, status):
+    recorder = attach(setup)
+    setup.settings[0] = settings
+    setup.controller.run()
+    value = complete(setup)
+    repo = recorder.repository
+    artifact, = (item for item in repo.store.output_artifacts(execution(recorder).id)
+                 if item.artifact_type == 'solver_result')
+    evidence = repo.payload(artifact.id)
+    assert evidence.analysis is value.analysis
+    assert evidence.analysis.status == status
+    assert evidence.settings is settings
+    assert evidence.logical_board.total_mines == settings.total_mines
+    if status == 'contradictory':
+        assert evidence.analysis.contradictions
+        assert evidence.analysis.probabilities is None
+    else:
+        assert evidence.analysis.counting
+        assert any(probability is None for _, probability in evidence.analysis.probabilities)
+
+
+def test_obsolete_delivery_keeps_request_board_without_publishing_analysis(setup):
+    recorder = attach(setup)
+    setup.controller.run()
+    worker, done, _ = setup.pending.pop()
+    original = worker()
+    setup.settings[0] = SolverSettings(total_mines=2)
+    setup.controller.settings_changed()
+    done(original)
+    repo = recorder.repository
+    record = execution(recorder)
+    assert record.status == Lifecycle.COMPLETED
+    link, = record.recognition_results
+    assert link.disposition == 'obsolete'
+    logical, = (item for item in repo.store.input_artifacts(record.id) if item.artifact_type == 'solver_input')
+    assert repo.payload(logical.id) is original.evidence.logical_board
+    assert all(item.artifact_type != 'solver_result' for item in repo.store.output_artifacts(record.id))
+    assert setup.controller.current_result is None

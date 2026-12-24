@@ -137,7 +137,6 @@ class MainWindow(QMainWindow):
         self.recognition_history = RecognitionExecutionRecorder(self.history_recorder, self.log_event, self.session)
         self.solver_history = SolverExecutionRecorder(
             self.history_recorder, self.log_event, capture_sources=self.recognition_history.solver_sources,
-            retain_cell_input=self.recognition_history.retain_cell_input,
             display_numeric=self.recognition_history.display_numeric)
         self._display_screens = set()
         application = QApplication.instance()

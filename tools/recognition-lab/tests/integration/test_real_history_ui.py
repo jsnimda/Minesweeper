@@ -689,6 +689,7 @@ def test_history_order_switch_refresh_and_persistence(app, window, tmp_path, wid
 
 @pytest.mark.parametrize('conflict', ['image', 'recognition_cells', 'recognition_geometry'])
 def test_recorded_solver_overlay_uses_bound_grid_and_observation(app, window, tmp_path, monkeypatch, conflict):
+    from dataclasses import replace
     from fractions import Fraction
 
     from cell_recognition.labels import VISIBLE_CLASSES
@@ -739,16 +740,33 @@ def test_recorded_solver_overlay_uses_bound_grid_and_observation(app, window, tm
     assert inputs['image'] == store.initial_artifacts(context.id)[0]
     assert inputs['recognition_cells'] in store.execution_output_artifacts(run.id)
     assert repo.payload(inputs['recognition_cells'].id).detection_index == 1
-    assert repo.payload(inputs['solver_input'].id) == {
-        'cells': ((-1, -1, -1), (-1, -1, -1)), 'total_mines': 1, 'detection_index': 1}
+    board = repo.payload(inputs['solver_input'].id)
+    assert board is live_result.logical_board
+    assert board.cells == ((-1, -1, -1), (-1, -1, -1)) and board.total_mines == 1
     outputs = {ref.artifact_type: ref for ref in store.output_artifacts(solver_run.id)}
     assert outputs.keys() == {'solver_result', 'solver_trace'}
     link, = store.get(solver_run.id).recognition_results
     assert link.disposition == 'accepted' and link.source_id == inputs['image'].id
     assert set(link.artifact_ids) == {outputs['solver_result'].id,
                                     *(artifact.id for kind, artifact in inputs.items() if kind != 'image')}
-    assert repo.payload(outputs['solver_result'].id)['analysis']['probabilities'][0] == (
-        (0, 0), {'numerator': 1, 'denominator': 6})
+    evidence = repo.payload(outputs['solver_result'].id)
+    assert evidence is live_result.evidence and evidence.analysis is live_result.analysis
+    assert evidence.cell is repo.payload(inputs['recognition_cells'].id)
+    assert evidence.analysis.probabilities[0] == ((0, 0), Fraction(1, 6))
+
+    mismatched_cell = next(ref for ref in store.execution_output_artifacts(run.id)
+                           if ref.artifact_type == 'recognition_cells' and ref != inputs['recognition_cells'])
+    with pytest.raises(ValueError, match='different cell recognition'):
+        repo.record_solver(context.id, evidence, inputs['solver_input'].id, mismatched_cell.id)
+    fitted = inputs['recognition_geometry']
+    wrong_grid = repo.record_geometry(
+        repo.payload(fitted.id), replace(repo.geometry_binding(fitted.id),
+                                         grid_indices=(0,), detection_indices=(0,)))
+    wrong_binding = repo.record_cells(evidence.cell, inputs['image'].id,
+                                      detection_id=inputs['recognition_detection'].id, geometry_id=wrong_grid.id)
+    with pytest.raises(ValueError, match='incompatible upstream recognition'):
+        repo.record_solver(context.id, evidence, inputs['solver_input'].id, wrong_binding.id)
+
 
     def inference(*args, **kwargs):
         pytest.fail('History must only read recorded results')

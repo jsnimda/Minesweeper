@@ -110,21 +110,68 @@ def test_partial_failure_keeps_report_and_recapture(app, game, monkeypatch):
     assert stages[-1].occurrence is not None
 
 
-def test_recording_failure_does_not_disrupt_workflow(app, game, monkeypatch):
+@pytest.mark.parametrize('failure', ['plan', 'board', 'analysis', 'cell', 'incompatible'])
+def test_recording_failure_does_not_disrupt_workflow(app, game, monkeypatch, failure):
     context = context_for(game)
-    repo = game.window.history_recorder.repository
-    original = repo.record_result_payload
-    def fail(context_id, kind, payload, **kwargs):
-        if kind == 'gameplay_plan':
-            raise ValueError('recording failed')
-        return original(context_id, kind, payload, **kwargs)
-    monkeypatch.setattr(repo, 'record_result_payload', fail)
-    game.window.gameplay_controller.start()
-    wait_for_gameplay(game.window)
+    w = game.window
+    repo = w.history_recorder.repository
+    history = w.gameplay_controller.history
+    messages = []
+    monkeypatch.setattr(history, 'log_event', lambda *args: messages.append(args))
+    monkeypatch.setattr(w, 'log_event', lambda *args: messages.append(args))
+
+    def fail(*args, **kwargs):
+        raise ValueError('recording failed')
+
+    if failure == 'plan':
+        monkeypatch.setattr(repo, 'record_gameplay_plan', fail)
+    elif failure == 'board':
+        monkeypatch.setattr(repo, 'record_solver_input', fail)
+    elif failure == 'analysis':
+        monkeypatch.setattr(repo, 'record_solver', fail)
+    elif failure == 'cell':
+        original = w.recognition_history.record_cells
+
+        def fail_after(*args, **kwargs):
+            if kwargs.get('producer') is not None:
+                fail()
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(w.recognition_history, 'record_cells', fail_after)
+    else:
+        original = repo.record_solver
+
+        def incompatible(context_id, evidence, board_id, cell_id, **kwargs):
+            different = replace(evidence.logical_board)
+            wrong = repo.record_solver_input(context_id, different)
+            return original(context_id, evidence, wrong.id, cell_id, **kwargs)
+
+        monkeypatch.setattr(repo, 'record_solver', incompatible)
+
+    w.gameplay_controller.start()
+    wait_for_gameplay(w)
     _, execution, artifacts = record_for(game, context)
     assert execution.status == Lifecycle.COMPLETED
-    assert len(game.mouse.clicks) == 1 and game.window.solver_controller.current_result is not None
-    assert 'gameplay_execution_report' in artifacts
+    assert len(stages_for(repo, execution, Lifecycle.COMPLETED)) == 4
+    assert history._job is history._iteration is history._operation is None
+    assert len(game.mouse.clicks) == 1 and w.solver_controller.current_result is not None
+    assert {'gameplay_execution_report', 'solver_trace'} <= artifacts.keys()
+    assert any(args[:2] == ('error', 'history') and 'Gameplay recording failed' in args[2]
+               for args in messages)
+    _, after = execution.recognition_results
+    assert after.disposition == ('accepted' if failure == 'plan' else 'partial')
+    if failure in ('plan', 'cell'):
+        solver = artifacts['solver_result']
+        assert repo.payload(solver.id) is w.solver_controller.current_result.evidence
+        board_id, cell_id = repo.solver_sources(solver.id)
+        assert repo.payload(board_id) is w.solver_controller.current_result.logical_board
+        assert (cell_id is None) == (failure == 'cell')
+        if failure == 'cell':
+            assert solver.id in after.artifact_ids
+            assert w.history_panel.select_record((execution.id, 'after'))
+            assert w.history_viewer.solver is None
+    else:
+        assert 'solver_result' not in artifacts
 
 
 def test_cancelled_before_batch_keeps_plan_and_report(app, game, monkeypatch):
@@ -509,9 +556,16 @@ def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, gam
         assert after_cell.geometry is source.geometry_evidence
         assert (after_cell.detection_index, after_cell.original_detection_index, after_cell.geometry_index) == (0, 1, 1)
         accepted = w.solver_controller.current_result
-        assert repo.payload(board.id)['cells'] == accepted.logical_board.cells
-        assert repo.payload(board.id)['total_mines'] == accepted.logical_board.total_mines
+        assert repo.payload(board.id) is accepted.logical_board
         result = artifacts['solver_result']
+        assert repo.payload(result.id) is accepted.evidence
+        assert accepted.evidence.cell is after_cell
+        plan_value, bound_analysis = repo.gameplay_decision(artifacts['gameplay_plan'].id)
+        assert plan_value.reveal == tuple(action['cell'] for action in plan['actions'] if action['kind'] == 'reveal')
+        assert plan_value.guess_probability == plan['guess_probability']
+        assert bound_analysis is decision.evidence is repo.payload(original_result.id)
+        assert bound_analysis.cell is before_cell
+        assert bound_analysis.logical_board is not accepted.logical_board
         resolved = next(item for item in resolve_state(repo, analysis.id).artifacts if item.reference == result)
         assert resolved.observation_ids == (image.id,)
         viewer = w.history_viewer
@@ -669,7 +723,7 @@ def test_standalone_solver_history_timing_and_workload(app, game):
     timeline = window.diagnostics_panel.timeline
     root, = performance._roots
     assert root.measurement == 'Execution lifecycle'
-    assert dict(root.details)['Solver nodes'] == str(repo.payload(artifacts['solver_result'].id)['analysis']['nodes'])
+    assert dict(root.details)['Solver nodes'] == str(repo.payload(artifacts['solver_result'].id).analysis.nodes)
     lifecycle, worker = performance._traces
     assert timeline.selected_identity == (lifecycle.id, lifecycle.root.id)
     assert any(span.parent_id == worker.root.id for span in worker.spans)

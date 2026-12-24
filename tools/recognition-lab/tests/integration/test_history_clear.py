@@ -80,7 +80,11 @@ def test_gameplay_resumes_after_clear(app, game):
     w = game.window
     recorder = w.history_recorder
     old = recorder.record_capture(w.session.frame, region=False)
+    w.solver_controller.run()
+    deliver(app, w.operations)
+    live = w.solver_controller.current_result
     w.clear_history()
+    assert w.solver_controller.current_result is live
     w.gameplay_controller.start()
     wait_for_gameplay(w)
     context = recorder.current_context
@@ -92,6 +96,28 @@ def test_gameplay_resumes_after_clear(app, game):
     assert before.source_id == recorder.repository.store.initial_artifacts(context.id)[0].id
     assert all(recorder.repository.store.get(key).input_context_id == context.id
                for key in (*before.artifact_ids, after.source_id, *after.artifact_ids))
+    repo = recorder.repository
+    store = repo.store
+    before_refs = {store.get(key).artifact_type: store.get(key) for key in before.artifact_ids}
+    after_refs = {store.get(key).artifact_type: store.get(key) for key in after.artifact_ids}
+    retained = before_refs['solver_result']
+    assert retained.producer_id is None
+    assert repo.payload(retained.id) is live.evidence
+    assert repo.payload(before_refs['solver_input'].id) is live.logical_board
+    assert repo.solver_sources(retained.id) == (before_refs['solver_input'].id, before_refs['recognition_cells'].id)
+    assert repo.payload(before_refs['recognition_cells'].id) is live.evidence.cell
+    sources = (before_refs['recognition_cells'].id,
+               *repo.cell_sources(before_refs['recognition_cells'].id))
+    assert w.gameplay_controller.history._retain_solver(live, context.id, sources) == (
+        before_refs['solver_input'].id, retained.id)
+    after_evidence = repo.payload(after_refs['solver_result'].id)
+    assert after_evidence is w.solver_controller.current_result.evidence
+    assert after_evidence.cell.source is repo.source(after.source_id)
+    assert after_evidence.cell is not live.evidence.cell
+    plan = next(ref for ref in outputs if ref.artifact_type == 'gameplay_plan')
+    assert repo.gameplay_decision(plan.id)[1] is live.evidence
+    assert w.history_panel.select_record((execution.id, 'before'))
+    assert w.history_viewer.solver.evidence is live.evidence
     w.clear_history()
 
 

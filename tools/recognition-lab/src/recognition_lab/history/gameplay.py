@@ -3,7 +3,7 @@ from dataclasses import asdict, replace
 
 from ..execution import ConfigurationSnapshot, Lifecycle, Outcome, OccurrenceTiming
 from .resolution import IMAGE_TYPES, gameplay_cell_binding
-from .solver import _snapshot, record_solver_input, solver_result_payload
+from .solver import record_solver_input
 
 
 _STAGES = {
@@ -62,7 +62,7 @@ class GameplayExecutionRecorder:
             roles = {kind: None for kind in ('observation', 'detection', 'geometry', 'recognition',
                                              'solver_input', 'solver_result')}
             sources = self._attempt(w.recognition_history.solver_sources, recognition, context.id) or ()
-            solver_sources = self._attempt(self.recorder.solver_artifacts, decision, context.id) or ()
+            solver_sources = self._attempt(self._retain_solver, decision, context.id, sources) or ()
             candidates = {role: set() for role in roles}
             for identity in (*sources, *solver_sources):
                 artifact = repo.store.get(identity)
@@ -81,12 +81,12 @@ class GameplayExecutionRecorder:
             recognition = w.session.selection.cell_result
             sources = (self._attempt(w.recognition_history.solver_sources, recognition, context.id) or ()
                        if recognition is not None else ())
-            solver_sources = (self._attempt(self.recorder.solver_artifacts, decision, context.id) or ()
+            solver_sources = (self._attempt(self._retain_solver, decision, context.id, sources) or ()
                               if decision is not None else ())
         self._attempt(self._link_before, w.recognition_history, frame, image, recognition,
-                      decision, sources, solver_sources)
+                      sources, solver_sources)
         if executor is not None:
-            self._plan = self._result('gameplay_plan', {
+            self._plan = repo.record_gameplay_plan(context.id, {
                 'actions': tuple(asdict(action) for action in executor.actions),
                 'targets': tuple({
                     'source_position': item.source_position,
@@ -96,13 +96,26 @@ class GameplayExecutionRecorder:
                               else 'gameplay_guess_policy' if plan.guess_probability is not None
                               else 'solver_safe'),
                 } for item in executor.planned),
-                'guess_probability': _snapshot(plan.guess_probability),
+                'guess_probability': plan.guess_probability,
                 'decision_inputs': roles,
                 'grid': self._grid_identity(request.identity, request.generation, recognition.grid.detection_index),
                 'desktop_mapping': asdict(executor.mapping),
-            })
+            }, plan, decision.evidence, producer_id=execution.id)
 
-    def _link_before(self, recognition_history, frame, image, recognition, decision, sources, solver_sources):
+    def _retain_solver(self, result, context_id, sources):
+        repo = self.recorder.repository
+        cell = next((identity for identity in sources
+                     if repo.store.get(identity).artifact_type == 'recognition_cells'), None)
+        if result.evidence is None or cell is None:
+            return ()
+        existing = self.recorder.solver_artifacts(result, context_id, cell)
+        if existing:
+            return existing
+        board = record_solver_input(repo, context_id, None, result.logical_board)
+        artifact = self.recorder.record_solver(result, context_id, board, cell)
+        return board.id, artifact.id
+
+    def _link_before(self, recognition_history, frame, image, recognition, sources, solver_sources):
         context_id, execution_id = self._job
         repo = self.recorder.repository
         refs = tuple(repo.store.get(identity) for identity in sources)
@@ -120,16 +133,6 @@ class GameplayExecutionRecorder:
         for identity in numeric:
             _, detection_id = repo.numeric_sources(identity)
             evidence.extend((detection_id, identity))
-        if decision is not None and not solver_sources:
-            board = decision.logical_board
-            board_ref = None
-            if board is not None:
-                board_ref = record_solver_input(repo, context_id, None, board,
-                                                decision.request.recognition.grid.detection_index)
-                evidence.append(board_ref.id)
-            artifact = repo.record_result_payload(context_id, 'solver_result', solver_result_payload(decision))
-            evidence.append(artifact.id)
-            self.recorder.associate_solver(decision, board_ref, artifact)
         repo.link_result(execution_id, role='before', disposition='existing' if source or evidence else 'unavailable',
                          source_id=source, artifacts=evidence)
 
@@ -232,16 +235,12 @@ class GameplayExecutionRecorder:
     def analysis(self, value):
         if self._operation is None:
             return
-        repo = self.recorder.repository
-        board = value.logical_board
-        board_ref = None
-        if board is not None:
-            board_ref = self._attempt(record_solver_input, repo, self._job[0], self._operation, board,
-                                      value.request.recognition.grid.detection_index)
-        artifact = self._result('solver_result', solver_result_payload(value), stage=True)
-        self._board, self._analysis = board_ref, artifact
-        if artifact is not None:
-            self.recorder.associate_solver(value, board_ref, artifact)
+        self._board = self._attempt(record_solver_input, self.recorder.repository, self._job[0],
+                                    self._operation, value.logical_board)
+        if self._board is not None:
+            self._analysis = self._attempt(
+                self.recorder.record_solver, value, self._job[0], self._board,
+                self._cell.id if self._cell is not None else None, producer_id=self._operation)
         if value.execution_trace is not None:
             self._result('solver_trace', value.execution_trace, stage=True)
 
@@ -297,8 +296,11 @@ class GameplayExecutionRecorder:
             if self._binding is not None and self._reused is not None:
                 evidence.extend(identity for identity in (self._reused.detection, self._reused.geometry)
                                 if identity is not None)
+            complete = (self._analysis is not None and self._binding is not None
+                        and all(self.recorder.repository.cell_sources(self._cell.id))
+                        and not error and not cancelled)
             self._attempt(self.recorder.repository.link_result, execution_id, role='after',
-                          disposition='accepted' if self._analysis is not None and not error else 'partial',
+                          disposition='accepted' if complete else 'partial',
                           source_id=self._image.id, artifacts=evidence)
         self._attempt(self._close, execution_id, error, cancelled)
         self._attempt(store.record_event, execution_id, 'gameplay_timing', detail=timing_summary)

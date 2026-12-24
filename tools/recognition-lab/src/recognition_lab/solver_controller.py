@@ -1,9 +1,11 @@
 """Per-grid solver analysis lifecycle, independent of widgets and threads."""
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from time import perf_counter
 
 from minesweeper.solver.analysis import AnalysisMode, BoardAnalysis, analyze_board
+from minesweeper.solver.board import Board
 
+from .recognition.results import CellEvidence
 from .recognition.trace import ExecutionTrace, trace_scope, traced_job
 from .solver_adapter import board_from_recognition
 
@@ -23,6 +25,19 @@ class SolverRequest:
     revision: int
     cell_version: int
     settings: SolverSettings
+    cell_evidence: CellEvidence | None = field(init=False)
+
+    def __post_init__(self):
+        object.__setattr__(self, "cell_evidence", getattr(self.recognition, "evidence", None))
+
+
+@dataclass(frozen=True, eq=False)
+class SolverEvidence:
+    """The solver's original immutable input and output, bound to its request."""
+    logical_board: Board
+    analysis: BoardAnalysis
+    cell: CellEvidence | None
+    settings: SolverSettings
 
 
 @dataclass(frozen=True)
@@ -31,19 +46,23 @@ class SolverResult:
     analysis: BoardAnalysis
     duration_ms: float
     execution_trace: ExecutionTrace | None = None
-    logical_board: object = None
+    logical_board: Board | None = None
+    evidence: SolverEvidence | None = None
 
 
 @traced_job('Solver analysis', lambda result, trace: replace(result, execution_trace=trace))
 def _analyze_request(request: SolverRequest, board_holder=None) -> SolverResult:
     start = perf_counter()
     with trace_scope('Logical board conversion'):
-        board = board_from_recognition(request.recognition.board, request.settings.total_mines)
+        cell = request.cell_evidence
+        board = board_from_recognition(cell.board if cell is not None else request.recognition.board,
+                                       request.settings.total_mines)
         if board_holder is not None:
             board_holder.append(board)
     analysis = analyze_board(board, node_budget=request.settings.node_budget,
                              mode=request.settings.mode, scope=trace_scope)
-    return SolverResult(request, analysis, (perf_counter() - start) * 1000, logical_board=board)
+    return SolverResult(request, analysis, (perf_counter() - start) * 1000, logical_board=board,
+                        evidence=SolverEvidence(board, analysis, request.cell_evidence, request.settings))
 
 
 def describe_analysis(result: SolverResult) -> str:
@@ -143,7 +162,8 @@ class SolverController:
         self._request = request
         self._results.pop(request.identity, None)
         board_holder = []
-        self._record_history('started', request, board_holder, self.session.frame)
+        self._record_history('started', request, board_holder,
+                             request.cell_evidence.source if request.cell_evidence else self.session.frame)
         self.changed()
 
         def action():
@@ -155,10 +175,10 @@ class SolverController:
                 self._record_history('discarded', value.execution_trace)
                 return
             self._results[request.identity] = value
+            self._record_history('succeeded', value)
             if self.record_result is not None:
                 self.record_result(self.operations.current_job, 'solver', value)
             self.changed()
-            self._record_history('succeeded', value)
 
         self.operations.start_worker(action, completed, operation='solver analysis')
 

@@ -1,5 +1,5 @@
 """Properties of a recorded work item and its associated artifacts."""
-from dataclasses import asdict, is_dataclass
+from dataclasses import fields, is_dataclass
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QLabel, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget
 from ..execution import Execution, InputContext, Iteration, Operation
@@ -32,7 +32,7 @@ class HistoryInspector(QWidget):
     def set_record(self, record, execution=None, iteration=None, *, state=None):
         self.properties.clear()
         def add(parent, name, value):
-            if is_dataclass(value): value = asdict(value)
+            if is_dataclass(value): value = {field.name: getattr(value, field.name) for field in fields(value)}
             if isinstance(value, dict):
                 item = QTreeWidgetItem(parent, [str(name), ''])
                 for key, child in value.items(): add(item, key, child)
@@ -76,15 +76,16 @@ class HistoryInspector(QWidget):
                 add(self.properties, 'Resolved provenance', relationships)
         plan = report = None
         if isinstance(record, Operation) and record.name == 'Mouse execution' and state is not None:
-            from ..history.gameplay_presentation import gameplay_views, is_gameplay, only
+            from ..history.gameplay_presentation import gameplay_views, is_gameplay
             if is_gameplay(state):
                 view, = gameplay_views(self.repository, state)
                 if view.solver is not None:
                     solver = self.repository.store.artifact_producer(view.solver.id)
-                    logical = only(self.repository.store.input_artifacts(solver.id), ('solver_input',))
-                    parent = add(self.properties, 'Recorded decision producer', solver.id)
-                    parent.setData(0, Qt.ItemDataRole.UserRole, solver.id)
-                    refs += (logical, view.solver)
+                    logical_id, _ = self.repository.solver_sources(view.solver.id)
+                    if solver is not None:
+                        parent = add(self.properties, 'Recorded decision producer', solver.id)
+                        parent.setData(0, Qt.ItemDataRole.UserRole, solver.id)
+                    refs += (self.repository.store.get(logical_id), view.solver)
         for ref in refs:
             if ref.artifact_type in ('gameplay_plan', 'gameplay_execution_report'):
                 try:
@@ -149,6 +150,11 @@ class HistoryInspector(QWidget):
                 payload = {'Producing image': sources[0], 'Detection artifact': sources[1],
                            'Detection index': value.original_detection_index, 'Recognized text': value.text,
                            'Value': value.value, 'Model load ID': value.recognition.model_id}
+            elif ref.artifact_type == 'solver_result' and (binding := self.repository.solver_sources(ref.id)):
+                value = self.repository.payload(ref.id)
+                payload = {'Logical input artifact': binding[0], 'Cell evidence artifact': binding[1],
+                           'Settings': value.settings, 'analysis': value.analysis,
+                           'duration_ms': self.repository.solver_duration(ref.id)}
             elif ref.artifact_type == 'recognition_cells' and (sources := self.repository.cell_sources(ref.id)):
                 value = self.repository.payload(ref.id)
                 payload = {

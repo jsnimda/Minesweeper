@@ -1,22 +1,27 @@
 """Prepare a read-only solver overlay from explicit execution inputs."""
 from dataclasses import dataclass
-from fractions import Fraction
 from types import SimpleNamespace
 
 from minesweeper.solver.analysis import AnalysisMethod, AnalysisStatus, Consistency
 
-from ..execution import Lifecycle, Operation
-from ..solver_adapter import board_from_recognition
-from .resolution import IMAGE_TYPES, resolve_state
-from .visualization import CELLS, DETECTION, GEOMETRY, standalone_solver
+from ..solver_controller import SolverEvidence
+from .resolution import IMAGE_TYPES
+from .visualization import standalone_solver
 
 
 @dataclass(frozen=True)
 class HistoricalSolver:
     detection_index: int
     cell_artifact: object
-    analysis: object
-    request: object
+    evidence: SolverEvidence
+
+    @property
+    def analysis(self):
+        return self.evidence.analysis
+
+    @property
+    def request(self):
+        return SimpleNamespace(recognition=self.evidence.cell)
 
     @property
     def has_probability_labels(self):
@@ -29,77 +34,32 @@ class HistoricalSolver:
                 and self.analysis.consistency != Consistency.CONTRADICTORY)
 
 
-def prepare_solver(repository, state, result, observation, recognition, analysis, *, gameplay=False):
-    if observation is None or not observation.available or result is None or analysis is None:
+def prepare_solver(repository, state, result, observation, recognition, evidence, *, gameplay=False):
+    if (observation is None or not observation.available or result is None
+            or not isinstance(evidence, SolverEvidence) or evidence.cell is None):
         return None
-    store = repository.store
-    producer = store.artifact_producer(result.reference.id)
-    if producer is None or producer.status != Lifecycle.COMPLETED:
+    producer = repository.store.artifact_producer(result.reference.id)
+    if not gameplay and (not standalone_solver(state.record) or producer != state.record):
         return None
-    if gameplay:
-        if not (standalone_solver(producer) or
-                isinstance(producer, Operation) and producer.name == 'Solver analysis'):
-            return None
-    elif (not standalone_solver(state.record) or producer.id != state.record.id
-          or result.observation_ids != (observation.reference.id,)):
+    binding = repository.solver_sources(result.reference.id)
+    if binding is None:
         return None
-
-    state = resolve_state(repository, producer.id)
-
-    def exact_input(kinds):
-        matches = [item for item in state.artifacts
-                   if item.reference.artifact_type in kinds and 'input' in item.roles]
-        if len(matches) == 1 and matches[0].available:
-            return matches[0]
+    _, cell_id = binding
+    if cell_id is None:
         return None
-
-    image = exact_input(IMAGE_TYPES)
-    geometry = exact_input((GEOMETRY,))
-    detection = exact_input((DETECTION,))
-    cell = exact_input((CELLS,))
-    logical = exact_input(('solver_input',))
-    observation_id = observation.reference.id
-    if cell is None or logical is None or cell.observation_ids != (observation_id,):
+    source_id, detection_id, geometry_id = repository.cell_sources(cell_id)
+    if (source_id != observation.reference.id or detection_id != recognition.detection_artifact
+            or geometry_id != recognition.geometry_artifact
+            or not any(identity == cell_id and cell is evidence.cell
+                       for identity, cell in recognition.cell_results)):
         return None
-    if standalone_solver(producer):
-        if (image is None or image.reference != observation.reference or geometry is None or detection is None
-                or geometry.reference.id != recognition.geometry_artifact
-                or detection.reference.id != recognition.detection_artifact
-                or (not recognition.reused_geometry and
-                    any(item.observation_ids != (observation_id,) for item in (geometry, detection)))):
-            return None
-    elif not recognition.reused_geometry:
-        return None
-
-    snapshot = next((value for identity, value in recognition.cell_results if identity == cell.reference.id), None)
-    if snapshot is None:
-        return None
-    index = snapshot.detection_index
-    if not 0 <= index < len(recognition.detections) or recognition.detections[index].name != 'grid':
-        return None
-    board = next((board for i, board in zip(recognition.board_indices, recognition.boards, strict=True)
-                  if i == index), None)
-    if board is None:
-        return None
-
-    try:
-        recorded = repository.payload(logical.reference.id)
-        if recorded['detection_index'] != index:
-            return None
-        converted = board_from_recognition(board, recorded['total_mines'])
-        if converted.cells != recorded['cells'] or converted.total_mines != recorded['total_mines']:
-            return None
-        probabilities = analysis['probabilities']
-        if probabilities is not None:
-            probabilities = tuple((cell, None if value is None else Fraction(value['numerator'], value['denominator']))
-                                  for cell, value in probabilities)
-            if any(value is not None and not 0 <= value <= 1 for _, value in probabilities):
+    if not gameplay:
+        inputs = repository.store.input_artifacts(producer.id)
+        for kinds, expected in ((IMAGE_TYPES, source_id), (('recognition_detection',), detection_id),
+                                (('recognition_geometry',), geometry_id), (('recognition_cells',), cell_id)):
+            if tuple(item.id for item in inputs if item.artifact_type in kinds) != (expected,):
                 return None
-        overlay = SimpleNamespace(
-            safe=analysis['safe'], mines=analysis['mines'], unresolved=analysis['unresolved'],
-            method=AnalysisMethod(analysis['method']), status=AnalysisStatus(analysis['status']),
-            consistency=Consistency(analysis['consistency']), probabilities=probabilities,
-        )
-    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+    index = evidence.cell.detection_index
+    if index not in recognition.board_indices:
         return None
-    return HistoricalSolver(index, cell.reference.id, overlay, SimpleNamespace(recognition=SimpleNamespace(board=board)))
+    return HistoricalSolver(index, cell_id, evidence)
