@@ -41,6 +41,15 @@ class HistoricalState:
                      and item.observation_ids == (observation_id,))
 
 
+def gameplay_cell_binding(repository, references):
+    """Return retained remapping evidence for cells produced by gameplay."""
+    for ref in references:
+        if ref.artifact_type == 'recognition_cells' and ref.producer_id is not None:
+            for output in repository.store.output_artifacts(ref.producer_id):
+                if output.artifact_type == 'gameplay_recognition_binding' and repository.has_payload(output.id):
+                    yield output.id
+
+
 def resolve_state(repository, identity: str) -> HistoricalState | None:
     store = repository.store
     try:

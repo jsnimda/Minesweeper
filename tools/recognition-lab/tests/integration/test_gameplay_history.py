@@ -209,6 +209,18 @@ def test_refresh_stage_failure_preserves_prior_evidence(app, game, monkeypatch, 
     if 'recognition_cells' in outputs:
         outputs.add('gameplay_recognition_binding')
     assert set(artifacts) == outputs
+    before, *after_links = execution.recognition_results
+    assert before.role == 'before' and before.source_id == repo.store.initial_artifacts(context.id)[0].id
+    if failure == 'capture':
+        assert not after_links
+    else:
+        after, = after_links
+        assert after.role == 'after' and after.disposition == 'partial'
+        assert after.source_id == artifacts['gameplay_recapture'].id
+        if 'recognition_cells' in outputs:
+            assert artifacts['recognition_cells'].id in after.artifact_ids
+        else:
+            assert not after.artifact_ids
     if failure == 'mapping':
         accepted = w.history_recorder.image_for_frame(w.session.frame)
         assert accepted.id == repo.store.initial_artifacts(context.id)[0].id
@@ -419,6 +431,7 @@ def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, gam
         return original_capture()
 
     monkeypatch.setattr(controller, '_capture', capture)
+    previous_binding = set()
     for _ in range(2):
         decision = w.solver_controller.current_result
         controller.start()
@@ -435,6 +448,15 @@ def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, gam
             'observation': original_image.id, 'detection': detection.id, 'geometry': geometry.id,
             'recognition': original_cell.id, 'solver_input': original_board.id, 'solver_result': original_result.id,
         }
+        before, after = execution.recognition_results
+        assert before.role == 'before' and before.source_id == original_image.id
+        assert set(before.artifact_ids) == {detection.id, geometry.id, original_cell.id,
+                                            original_board.id, original_result.id} | previous_binding
+        previous_binding = {artifacts['gameplay_recognition_binding'].id}
+        assert after.role == 'after' and after.disposition == 'accepted'
+        assert after.source_id == artifacts['gameplay_recapture'].id
+        assert {detection.id, geometry.id, artifacts['recognition_cells'].id,
+                artifacts['solver_result'].id} <= set(after.artifact_ids)
         assert plan['grid']['snapshot'] == str(decision.request.identity.snapshot)
         batch, recapture, cell_operation, analysis = stages_for(repo, execution, Lifecycle.COMPLETED)
         assert store.input_artifacts(batch.id) == (artifacts['gameplay_plan'],)

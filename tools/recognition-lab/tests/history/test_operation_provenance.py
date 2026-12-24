@@ -56,6 +56,11 @@ def test_run_all_producers_data_flow_and_numeric_identity():
     by_type = {}
     for artifact in artifacts:
         by_type.setdefault(artifact.artifact_type, []).append(artifact)
+    link, = execution.recognition_results
+    assert link.role == 'default' and link.disposition == 'accepted'
+    assert set(link.artifact_ids) == {artifact.id for artifact in artifacts
+                                      if artifact.artifact_type != 'recognition_trace'}
+    assert link.source_id == store.initial_artifacts(context.id)[0].id
     assert set(by_type) == {'recognition_trace', 'recognition_detection', 'recognition_geometry', 'recognition_numeric', 'recognition_cells'}
     assert store.artifact_producer(by_type['recognition_trace'][0].id) == execution
     detection = by_type['recognition_detection'][0]
@@ -384,4 +389,37 @@ def test_run_all_multigrid_attempt_artifact_associations():
     assert failed.status == Lifecycle.FAILED
     inputs = store.input_artifacts(failed.id)
     assert {a.artifact_type for a in inputs} == {'image', 'recognition_detection', 'recognition_geometry'}
+    assert not logs
+
+
+def test_cancelled_recognition_has_no_new_evidence():
+    recorder, frame, context, tracker, logs = setup()
+    op = NS(job=1, label='all recognition', history_configuration=lambda: {})
+    tracker.started(op, frame)
+    tracker.failed(op, 'interrupted', cancelled=True)
+    execution, = recorder.repository.store.children(context.id)
+    assert execution.status == Lifecycle.CANCELLED
+    assert execution.outcome.code == 'worker_cancelled'
+    link, = execution.recognition_results
+    assert (link.role, link.disposition, link.source_id, link.artifact_ids) == ('default', 'unavailable', None, ())
+    assert not logs
+
+
+def test_rejected_geometry_links_candidate_evidence():
+    recorder, frame, context, tracker, logs = setup()
+    op = NS(job=1, label='geometry recognition', history_configuration=lambda: {})
+    result = grids_result(board())
+    compact = result.grids[0].compact_result
+    compact.accepted = False
+    candidate = compact.candidate_geometry
+    candidate.x_indices, candidate.y_indices = (0, 3), (0, 2)
+    tracker.started(op, frame)
+    tracker.record_result(1, 'geometry', result)
+    tracker.succeeded(op)
+    execution, = recorder.repository.store.children(context.id)
+    link, = execution.recognition_results
+    assert execution.status == Lifecycle.COMPLETED and link.disposition == 'rejected'
+    assert link.source_id == recorder.repository.store.initial_artifacts(context.id)[0].id
+    artifact, = link.artifact_ids
+    assert recorder.repository.payload(artifact).grids[0].x_edges == tuple(candidate.x_edges)
     assert not logs

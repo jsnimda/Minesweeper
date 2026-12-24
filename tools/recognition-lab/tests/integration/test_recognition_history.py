@@ -65,7 +65,9 @@ def test_failure_and_obsolete_result_finish_history(app, window, tmp_path, monke
     window.recognition_controller.run('yolo')
     window.set_frame(Frame(np.ones((20, 32, 3), dtype=np.uint8), None, 'replacement'))
     deliver(app, window.operations)
-    assert recognition_executions(store, context)[1].status == Lifecycle.CANCELLED
+    obsolete = recognition_executions(store, context)[1]
+    assert obsolete.status == Lifecycle.COMPLETED
+    assert obsolete.recognition_results[0].disposition == 'obsolete'
 
 
 def test_missing_context_rejected_request_and_recording_failure(app, window, tmp_path, monkeypatch):
@@ -423,6 +425,9 @@ def test_cross_execution_geometry_and_full_cell_reuse(app, window, tmp_path, mon
     assert store.predecessors(geometry_op.id) == (detection_producer,)
     replacement = history.live_artifact('geometry')
     assert replacement != original_geometry and store.artifact_producer(replacement.id) == geometry_op
+    link, = store.get(geometry_execution.id).recognition_results
+    assert link.source_id == all_execution.recognition_results[0].source_id
+    assert set(link.artifact_ids) == {detection.id, replacement.id}
     assert len([a for a in store.execution_output_artifacts(geometry_execution.id)
                 if a.artifact_type == 'recognition_geometry']) == 1
 
@@ -558,7 +563,11 @@ def test_obsolete_result_has_no_output(app, window, tmp_path):
     window.set_frame(Frame(np.ones((20, 32, 3), dtype=np.uint8), None, 'replacement'))
     deliver(app, window.operations)
     execution, = recognition_executions(store, context)
-    assert execution.status == Lifecycle.CANCELLED and store.output_artifacts(execution.id) == ()
+    assert execution.status == Lifecycle.COMPLETED and store.output_artifacts(execution.id) == ()
+    link, = execution.recognition_results
+    assert link.disposition == 'obsolete' and link.source_id is None and not link.artifact_ids
+    assert window.session.result is None
+    assert np.all(window.session.frame.image == 1)
 
 
 def test_run_all_multiple_outputs_and_partial_failure(app, window, tmp_path):
@@ -592,6 +601,9 @@ def test_run_all_multiple_outputs_and_partial_failure(app, window, tmp_path):
     assert [item.artifact_type for item in artifacts] == ['recognition_detection', 'recognition_geometry', 'recognition_cells', 'recognition_numeric_aggregate']
     assert all(store.artifact_producer(item.id) == execution for item in artifacts)
     assert recorder.repository.payload(artifacts[3].id).results[0].text == '42'
+    link, = execution.recognition_results
+    assert link.disposition == 'partial'
+    assert set(link.artifact_ids) == {artifact.id for artifact in artifacts}
     assert execution.status == Lifecycle.COMPLETED
 
 

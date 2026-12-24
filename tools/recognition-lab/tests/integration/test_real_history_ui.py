@@ -729,6 +729,10 @@ def test_recorded_solver_overlay_uses_bound_grid_and_observation(app, window, tm
         'cells': ((-1, -1, -1), (-1, -1, -1)), 'total_mines': 1, 'detection_index': 1}
     outputs = {ref.artifact_type: ref for ref in store.output_artifacts(solver_run.id)}
     assert outputs.keys() == {'solver_result', 'solver_trace'}
+    link, = store.get(solver_run.id).recognition_results
+    assert link.disposition == 'accepted' and link.source_id == inputs['image'].id
+    assert set(link.artifact_ids) == {outputs['solver_result'].id,
+                                    *(artifact.id for kind, artifact in inputs.items() if kind != 'image')}
     assert repo.payload(outputs['solver_result'].id)['analysis']['probabilities'][0] == (
         (0, 0), {'numerator': 1, 'denominator': 6})
 

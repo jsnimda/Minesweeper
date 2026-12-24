@@ -57,6 +57,7 @@ class OperationController(QObject):
     failed = Signal(object, str, str)
     finished = Signal()
     settled = Signal(object, object)
+    discarded = Signal(object, object, object, bool)
 
     def __init__(self, current_generation, log_event, parent=None):
         super().__init__(parent)
@@ -118,12 +119,16 @@ class OperationController(QObject):
         if operation is not None:
             operation.done(result)
             self.succeeded.emit(operation, result)
+        elif self.operation is not None and self.operation.job == job:
+            self.discarded.emit(self.operation, self.worker.trace, None, False)
 
     @Slot(str, str, int, int)
     def _worker_failed(self, error, details, generation, job):
         operation = self._accepted_operation(generation, job, 'warning', f'Obsolete failure ignored: {details}')
         if operation is not None:
             self.failed.emit(operation, error, details)
+        elif self.operation is not None and self.operation.job == job:
+            self.discarded.emit(self.operation, self.worker.trace, error, self.worker.cancelled)
 
     @Slot()
     def _worker_finished(self):

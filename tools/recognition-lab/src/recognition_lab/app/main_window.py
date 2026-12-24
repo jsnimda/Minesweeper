@@ -135,7 +135,8 @@ class MainWindow(QMainWindow):
         self.history_recorder = HistoryRecorder()
         self.recognition_history = RecognitionExecutionRecorder(self.history_recorder, self.log_event, self.session)
         self.solver_history = SolverExecutionRecorder(
-            self.history_recorder, self.log_event, capture_sources=self.recognition_history.solver_sources)
+            self.history_recorder, self.log_event, capture_sources=self.recognition_history.solver_sources,
+            retain_cell_input=self.recognition_history.retain_cell_input)
         self._display_screens = set()
         application = QApplication.instance()
         application.screenAdded.connect(self._display_changed)
@@ -154,6 +155,7 @@ class MainWindow(QMainWindow):
         self.operations.succeeded.connect(self.operation_succeeded)
         self.operations.failed.connect(self.operation_failed)
         self.operations.settled.connect(self.operation_settled)
+        self.operations.discarded.connect(self.operation_discarded)
         self.operations.finished.connect(self.operation_finished)
         self.recognition_controller = RecognitionController(
             self.session, self.pipeline, self.operations, settings=self.settings,
@@ -2027,6 +2029,13 @@ class MainWindow(QMainWindow):
             self.solver_history.record_attempt_trace(trace)
         else:
             self.recognition_history.record_attempt_trace(operation.job, trace)
+
+    @Slot(object, object, object, bool)
+    def operation_discarded(self, operation, trace, error, cancelled):
+        if operation.label == 'solver analysis':
+            self.solver_history.discarded(trace, error, cancelled)
+        else:
+            self.recognition_history.discarded(operation, trace, error, cancelled)
 
     @Slot(object, object)
     def operation_settled(self, operation, trace):

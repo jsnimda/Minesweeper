@@ -7,6 +7,7 @@ from enum import Enum
 import numpy as np
 
 from ..execution import ArtifactReference, ExecutionStore
+from ..execution.model import WorkflowResultLink
 from .images import ImageStorage, StoredImage
 
 
@@ -110,7 +111,7 @@ class HistoryRepository:
             raise ValueError('Artifact is not an image')
         return payload.format
 
-    def record_result_payload(self, context_id: str, artifact_type: str, payload, *, producer_id: str):
+    def record_result_payload(self, context_id: str, artifact_type: str, payload, *, producer_id: str | None = None):
         """Prepare an independent snapshot before publishing its artifact reference."""
         _validate_payload(payload)
         snapshot = deepcopy(payload)
@@ -140,6 +141,11 @@ class HistoryRepository:
         self._payloads[image_ref.id] = ('image', encoded)
         self._payloads[metadata_ref.id] = ('object', copied_metadata)
         return context
+
+    def link_result(self, execution_id, *, role='default', disposition, source_id=None, artifacts=()):
+        """Bind existing evidence. Reference availability is queried through has_payload."""
+        link = WorkflowResultLink(role, disposition, source_id, tuple(dict.fromkeys(artifacts)))
+        self.store.link_workflow_result(execution_id, link)
 
     def clear(self) -> None:
         """Release history ownership after validating no work is running."""

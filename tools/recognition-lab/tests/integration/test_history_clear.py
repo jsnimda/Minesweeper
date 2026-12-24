@@ -34,6 +34,11 @@ def test_clear_preserves_live_state_and_solver_resumes(app, game):
     execution, = store.children(context.id)
     assert context.id != old.id and execution.status == Lifecycle.COMPLETED
     assert store.input_artifacts(execution.id) and store.output_artifacts(execution.id)
+    link, = execution.recognition_results
+    assert link.source_id == store.initial_artifacts(context.id)[0].id
+    assert {store.get(key).artifact_type for key in link.artifact_ids} == {
+        'recognition_cells', 'solver_input', 'solver_result'}
+    assert not ({link.source_id, *link.artifact_ids} & set(deleted))
     assert all(a.input_context_id == context.id and a.id not in deleted
                for a in (*store.initial_artifacts(context.id), *store.input_artifacts(execution.id), *store.output_artifacts(execution.id)))
     w.clear_history()
@@ -77,6 +82,10 @@ def test_gameplay_resumes_after_clear(app, game):
     assert context.id != old.id and execution.status == Lifecycle.COMPLETED
     outputs = recorder.repository.store.execution_output_artifacts(execution.id)
     assert {artifact.artifact_type for artifact in outputs} >= {'gameplay_recapture', 'solver_result'}
+    before, after = execution.recognition_results
+    assert before.source_id == recorder.repository.store.initial_artifacts(context.id)[0].id
+    assert all(recorder.repository.store.get(key).input_context_id == context.id
+               for key in (*before.artifact_ids, after.source_id, *after.artifact_ids))
     w.clear_history()
 
 
@@ -115,5 +124,5 @@ def test_failed_cancelled_and_rejected_recognition_can_clear(app, window, tmp_pa
     window.recognition_controller.run('yolo')
     window.set_frame(Frame(np.ones((20, 32, 3), dtype=np.uint8), None, 'replacement'))
     deliver(app, window.operations)
-    assert [item.status for item in recognition_executions(recorder.repository.store, context)] == [Lifecycle.FAILED, Lifecycle.CANCELLED]
+    assert [item.status for item in recognition_executions(recorder.repository.store, context)] == [Lifecycle.FAILED, Lifecycle.COMPLETED]
     window.clear_history()

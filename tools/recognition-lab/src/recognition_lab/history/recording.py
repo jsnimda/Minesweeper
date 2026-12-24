@@ -144,6 +144,7 @@ class HistoryRecorder:
             for operation_id in reversed(operations.values()):
                 store.transition(operation_id, Lifecycle.COMPLETED)
             store.transition(execution.id, Lifecycle.COMPLETED)
+            self.repository.link_result(execution.id, disposition='accepted', source_id=self._image_artifact_id)
             self.acquisition_execution_id = execution.id
         except Exception as error:
             try:

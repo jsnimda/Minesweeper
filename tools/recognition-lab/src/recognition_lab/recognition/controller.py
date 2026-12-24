@@ -352,7 +352,7 @@ class RecognitionController:
         pipeline = self.pipeline
         batch_policy = pipeline.cell_batch_policy if incremental else None
         request = selection.begin_cells(incremental=incremental)
-        reused = self.capture_reused('detection', 'geometry') if not incremental else None
+        reused = self.capture_reused('detection', 'geometry')
         self._cell_request = request
         self.derived_changed()
 

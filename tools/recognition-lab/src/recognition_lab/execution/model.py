@@ -112,11 +112,21 @@ class Work:
 
 
 @dataclass(frozen=True, slots=True)
+class WorkflowResultLink:
+    """References to retained evidence at a workflow boundary."""
+    role: str
+    disposition: str
+    source_id: str | None
+    artifact_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Execution(Work):
     id: str
     input_context_id: str
     name: str
     configuration: ConfigurationSnapshot | None = None
+    recognition_results: tuple[WorkflowResultLink, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,6 +211,18 @@ class ExecutionStore:
 
     def get(self, entity_id: str) -> Entity:
         return self._entities[entity_id]
+
+    def link_workflow_result(self, execution_id: str, link: WorkflowResultLink) -> None:
+        execution = self._parent(execution_id, Execution)
+        if any(existing.role == link.role for existing in execution.recognition_results):
+            raise ValueError(f'Workflow already has a {link.role} result')
+        references = link.artifact_ids if link.source_id is None else (link.source_id, *link.artifact_ids)
+        for identity in references:
+            artifact = self._parent(identity, ArtifactReference)
+            if artifact.input_context_id != execution.input_context_id:
+                raise ValueError('Workflow result belongs to another input context')
+        self._entities[execution_id] = replace(
+            execution, recognition_results=(*execution.recognition_results, link))
 
     def children(self, entity_id: str) -> tuple[Entity, ...]:
         """Immediate organizational children in creation order, not span children."""

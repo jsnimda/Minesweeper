@@ -152,6 +152,7 @@ class SolverController:
         def completed(value):
             if value.request is not request or not self._current(request):
                 self.log_event('info', 'solver analysis', 'Obsolete completion ignored', self.operations.current_job)
+                self._record_history('discarded', value.execution_trace)
                 return
             self._results[request.identity] = value
             if self.record_result is not None:
