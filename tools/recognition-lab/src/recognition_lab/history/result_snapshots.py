@@ -7,7 +7,6 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..execution.evidence import EvidenceOrigin
 
 
 def _values(array):
@@ -130,33 +129,3 @@ class NumericResultsSnapshot:
     """Returned numeric values whose individual producing attempt is unknown."""
     results: tuple[NumericResultSnapshot, ...]
     detection_artifact: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class DenseInspectionSnapshot:
-    """Activated channel-first predictions in model-input pixel coordinates."""
-    selection_kind: str
-    selection_index: int
-    selection_subindex: int | None
-    channel_names: tuple[str, ...]
-    shape: tuple[int, int, int]
-    dtype: str
-    fields_bytes: bytes
-    known_mask_bytes: bytes
-    tile_box: tuple[int, ...]
-    requested_box: tuple[int, ...]
-    source_size: tuple[int, int]
-    resized_size: tuple[int, int]
-    canvas_size: tuple[int, int]
-    offset: tuple[int, int]
-    model_id: int
-    device: str
-    duration_ms: float
-    origin: EvidenceOrigin = EvidenceOrigin.DIAGNOSTIC_REINFERENCE
-
-    def fields(self):
-        """Return independently owned channel-first values for inspection."""
-        return np.frombuffer(self.fields_bytes, dtype=np.dtype(self.dtype)).reshape(self.shape).copy()
-
-    def known_mask(self):
-        return np.frombuffer(self.known_mask_bytes, dtype=np.bool_).reshape(self.shape[1:]).copy()

@@ -59,8 +59,6 @@ def displayed_result_link(execution, role=None):
 
 def resolve_workflow_result(repository, owner, link):
     """Project a workflow link into the existing recorded presentation state."""
-    if isinstance(owner, InputContext):
-        return resolve_state(repository, owner.id)
     store = repository.store
     context = store.get(owner.input_context_id)
     source = link.source_id if link is not None else None

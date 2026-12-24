@@ -163,53 +163,10 @@ class ViewerContent:
                 evidence.dim_background = dim_background
                 self.canvas.update()
 
-    def update_recorded(self, source, observation, dense, *, mode, in_context, opacity, dim_background):
-        """Present a resolved recording without consulting the Live session."""
-        if dense is None or mode == 'Source image':
-            key = ('source', observation)
-            if key != self._view_key:
-                self._set_image('source', key, source, screenshot_key=observation)
-            return
-        prediction = mode in PREDICTION_MODES
-        if prediction:
-            kind = 'prediction_overview' if mode == OVERVIEW_MODE else 'prediction'
-        else:
-            kind = 'mask' if mode == 'Known mask' else 'observation'
-        background = dense.model_input
-        if in_context:
-            self._set_context(mode, source, observation, dense.tile, dense if prediction else None,
-                              opacity, dim_background)
-        else:
-            key = (kind, mode, dense, opacity if prediction and background is not None else None)
-            if key != self._view_key:
-                if prediction:
-                    image = self._prediction_image(mode, dense, background=background, opacity=opacity)
-                else:
-                    image = mask_image(dense) if kind == 'mask' else background
-                if self._view_key is not None and key[:-1] == self._view_key[:-1]:
-                    self._view_key = key
-                    self.canvas.update_image_pixels(image)
-                else:
-                    self._set_image(kind, key, image)
-        snapshot = dense.snapshot
-        coordinates = ('In context · Screenshot pixels' if in_context else
-                       'Montage pixels' if mode == OVERVIEW_MODE else 'Model-input pixels')
-        origin = snapshot.origin.value.replace('_', ' ').capitalize()
-        detail = (' · White = known, black = unknown' if kind == 'mask' else
-                  ' · Full strength (prepared RGB unavailable)'
-                  if prediction and not in_context and background is None else '')
-        if dense.tile is None:
-            detail += ' · Sampling transform unavailable'
-        self.content_label.setText(
-            f'Recorded {mode} · {origin} · Model load ID {snapshot.model_id} · '
-            f'{snapshot.device} · {snapshot.duration_ms:.1f} ms · {coordinates}{detail}')
-        self.legend_label.setVisible(prediction)
-        if prediction:
-            self.legend_label.setText(self._prediction_legend(mode))
-        space = 'Screenshot' if in_context else 'Montage' if mode == OVERVIEW_MODE else 'Model input'
-        width, height = self.canvas.image_size
-        self.image_status.setText(f'Historical · {space}: {width} × {height}')
-        self.image_status.setToolTip(f'Recorded image artifact {observation[0]}')
+    def update_recorded_source(self, source, observation):
+        key = ('source', observation)
+        if key != self._view_key:
+            self._set_image('source', key, source, screenshot_key=observation)
 
     @staticmethod
     def _prediction_legend(mode):
@@ -248,7 +205,7 @@ class ViewerContent:
                 detail = ' · White = known, black = unknown' if kind == 'mask' else ' · Retained RGB canvas'
                 self.content_label.setText(f'{mode} · {leaf} {identity.subindex} · {coordinates}{detail}')
 
-    def update_cursor_status(self, inspection, *, recorded=None):
+    def update_cursor_status(self, inspection):
         if self.kind == 'context':
             self._update_context_cursor(inspection)
             return
@@ -263,13 +220,10 @@ class ViewerContent:
             self.cursor_status.setToolTip('The montage contains labels and gutters, not a model-input coordinate space.')
             return
         if self.kind in ('observation', 'mask', 'prediction'):
-            if recorded is None:
-                selection = self.session.selection
-                snapshot = selection.snapshot
-                tile = None if snapshot is None else snapshot.prepared(selection.selected)
-                dense = selection.dense_prediction
-            else:
-                tile, dense = recorded.tile, recorded
+            selection = self.session.selection
+            snapshot = selection.snapshot
+            tile = None if snapshot is None else snapshot.prepared(selection.selected)
+            dense = selection.dense_prediction
             if self.kind == 'prediction' and inspection.pixel is not None:
                 if dense is not None:
                     x, y = inspection.pixel
@@ -280,9 +234,6 @@ class ViewerContent:
                 sx, sy = tile.input_to_screen((inspection.x, inspection.y))
                 x, y = inspection.pixel
                 text += f' | Screenshot: {sx:.3f}, {sy:.3f} | {"Known" if tile.known_mask[y, x] else "Unknown"}'
-            elif recorded is not None and inspection.pixel is not None:
-                x, y = inspection.pixel
-                text += f' | {"Known" if recorded.known_mask[y, x] else "Unknown"}'
             self.cursor_status.setText(text)
             self.cursor_status.setToolTip(
                 'Model-input coordinates; screenshot mapping uses this observation’s transform.'

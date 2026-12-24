@@ -13,11 +13,10 @@ from recognition_lab.recognition.results import RecognitionResult
 from recognition_lab.viewer.viewport import ViewportTransform
 
 
-def test_history_selector_and_source_restoration_across_relayouts(app, window, tmp_path):
+def test_history_source_and_live_restoration_across_relayouts(app, window, tmp_path):
     toolbar = window.viewer_toolbar
     history = window.history_viewer
-    assert toolbar.widgetForAction(history.mode_action) is history.mode
-    assert not history.mode_action.isVisible()
+    actions = toolbar.actions()
     _, context = prepare(window, tmp_path)
     window.resize(1650, 900)
     window.show()
@@ -27,20 +26,17 @@ def test_history_selector_and_source_restoration_across_relayouts(app, window, t
     live_image = window.canvas.source_image
     for _ in range(2):
         assert window.history_panel.select_record(context.id)
-        assert history.active and history.mode_action.isVisible()
-        assert history.mode.count() == 1 and history.mode.currentIndex() == 0
-        assert history.mode.currentText().startswith('Input image')
+        assert history.active and toolbar.actions() == actions
+        assert context.source_description in window.content_label.text()
         for width in (420, 1650):
             window.resize(width, 900)
             toolbar.layout().activate()
             app.processEvents()
-        assert history.mode.isVisible()
         assert np.array_equal(np.asarray(window.canvas.source_image.convert('RGB')), window.session.frame.image)
 
         window.history_panel.return_to_live()
-        assert not history.active and not history.mode_action.isVisible()
+        assert not history.active and toolbar.actions() == actions
         app.processEvents()
-        assert history.mode.isHidden()
         assert window.active_content_mode() == 'Source image'
         assert window.viewer_content.kind == 'source'
         assert window.canvas.source_image.tobytes() == live_image.tobytes()
@@ -246,7 +242,6 @@ def test_history_presentation_and_refresh_preferences(window, tmp_path):
         'geometry recognition': 'Geometry recognition',
         'cell recognition': 'Cell recognition',
         'numeric recognition': 'Numeric recognition',
-        'dense inspection': 'Dense inspection',
         'solver analysis': 'Analyze board',
         'gameplay': 'Play next step',
         'recapture and analyze': 'Recapture and analyze',
@@ -493,14 +488,14 @@ def test_selected_history_refreshes_relationships_and_snapshots(window, tmp_path
     second = repo.record_image_observation(context.id, frame.image)
     store.add_input(run.id, second.id)
     panel.refresh()
-    assert viewer.mode.currentText() == 'Image unavailable'
+    assert window.content_label.text() == 'Historical · Image unavailable'
     assert reads == []
     repo.link_result(run.id, disposition='partial', source_id=second.id)
     panel.refresh()
     assert reads == [second.id]
     updated = store.transition(run.id, Lifecycle.RUNNING)
     panel.refresh()
-    assert viewer.record is updated and viewer.mode.currentIndex() == 0
+    assert viewer.record is updated
     panel.refresh()
     assert reads == [second.id]
     assert viewer.saved is saved and window.session.frame is frame
@@ -531,7 +526,7 @@ def test_observation_switch_and_late_payload_refresh(app, window, tmp_path, monk
     repository.link_result(execution.id, disposition='partial', source_id=first.id, artifacts=(output.id,))
     panel, history, canvas = window.history_panel, window.history_viewer, window.canvas
     assert panel.select_record(execution.id)
-    assert history.mode.count() == 1 and canvas.visualization is None
+    assert canvas.visualization is None
     image = canvas.source_image
     transform = ViewportTransform(2, 7, 11)
     canvas.set_transform(transform)
@@ -860,16 +855,14 @@ def test_recorded_solver_overlay_uses_bound_grid_and_observation(app, window, tm
     store.add_input(solver_run.id, conflicting.id)
     panel.refresh()
     assert panel.select_record(solver_run.id)
-    for index in range(viewer.mode.count()):
-        viewer.mode.setCurrentIndex(index)
-        assert viewer.solver is None and not window.solver_overlay.isEnabled()
-        if cell_identity in viewer.presentation.cell_boards:
-            window.canvas.clicked.emit(window.canvas.transform.to_viewport(8, 2))
-            assert 'unavailable' in inspector.solver_summary.text()
-        else:
-            assert viewer.selected_cell is None
-        assert 'image provenance unavailable' in window.solver_dashboard.status.text()
-        assert '6 unresolved' in window.solver_dashboard.fields['counts'].text()
+    assert viewer.solver is None and not window.solver_overlay.isEnabled()
+    if cell_identity in viewer.presentation.cell_boards:
+        window.canvas.clicked.emit(window.canvas.transform.to_viewport(8, 2))
+        assert 'unavailable' in inspector.solver_summary.text()
+    else:
+        assert viewer.selected_cell is None
+    assert 'image provenance unavailable' in window.solver_dashboard.status.text()
+    assert '6 unresolved' in window.solver_dashboard.fields['counts'].text()
 
 
 def test_selected_input_context_refreshes_observation_references_and_availability(window, tmp_path):
@@ -883,23 +876,27 @@ def test_selected_input_context_refreshes_observation_references_and_availabilit
     transform = ViewportTransform(2, 7, 11)
     canvas.set_transform(transform)
 
-    second = repo.store.create_artifact(context.id, 'image', initial=True)
+    second = repo.record_image_observation(context.id, np.full_like(window.session.frame.image, 42))
+    execution = repo.store.create_execution(context.id, 'all recognition')
+    repo.link_result(execution.id, disposition='partial', source_id=second.id)
     panel.refresh()
-    assert viewer.mode.count() == 2
     assert viewer.presentation is presentation and canvas.source_image is image
     assert canvas.transform == transform
-
-    viewer.mode.setCurrentIndex(1)
-    assert canvas.source_image is None
-    pixels = np.full_like(window.session.frame.image, 42)
-    repo.register_image(second.id, pixels)
-    panel.refresh()
-    assert viewer._image_key == (second.id, True) and viewer.mode.currentIndex() == 1
-    np.testing.assert_array_equal(np.asarray(canvas.source_image.convert('RGB')), pixels)
-
-    repo._payloads.pop(second.id)
-    panel.refresh()
-    assert viewer._image_key == (second.id, False) and canvas.source_image is None
-    assert viewer.mode.currentIndex() == 1 and panel.tree.currentItem() is panel.items[context.id]
-    viewer.mode.setCurrentIndex(0)
     assert viewer._image_key == (first.id, True)
+    assert context.source_description in window.content_label.text()
+
+    pixels = repo._payloads.pop(first.id)
+    panel.refresh()
+    assert viewer._image_key == (first.id, False) and canvas.source_image is None
+    assert window.content_label.text() == 'Historical · Image unavailable'
+    assert panel.tree.currentItem() is panel.items[context.id]
+
+    repo._payloads[first.id] = pixels
+    panel.refresh()
+    assert viewer._image_key == (first.id, True)
+    np.testing.assert_array_equal(np.asarray(canvas.source_image.convert('RGB')), window.session.frame.image)
+
+    assert panel.select_record(execution.id)
+    assert viewer._image_key == (second.id, True)
+    assert second.id in window.content_label.text()
+    np.testing.assert_array_equal(np.asarray(canvas.source_image.convert('RGB')), repo.payload(second.id))

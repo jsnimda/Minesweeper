@@ -1251,7 +1251,6 @@ def test_historical_observation_switch_and_ambiguous_artifact(window, tmp_path, 
         for _ in range(2):
             panel.order_button.click()
             assert panel.tree.currentItem() is panel.items[run.id]
-            assert viewer.mode.currentIndex() == 0
             assert viewer.presentation is presentation and tree.currentItem() is selection
             assert window.history_inspector.properties.topLevelItem(0) is inspector
             assert canvas.source_image is image and canvas.visualization is overlay

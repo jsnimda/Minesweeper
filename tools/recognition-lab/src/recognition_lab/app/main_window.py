@@ -1073,13 +1073,11 @@ class MainWindow(QMainWindow):
     def _geometry_evidence_selected(self, action):
         if self._live_inspection_enabled():
             self._preferred_geometry_evidence = action.data()
-        else:
-            self.history_viewer.evidence_mode = action.data()
         self.redraw()
 
     def geometry_viewer_active(self):
         if not self._live_inspection_enabled():
-            return self.history_viewer.dense is not None
+            return False
         action = self.actions['geometry_viewer']
         return action.isChecked() and action.isEnabled()
 
@@ -1147,16 +1145,6 @@ class MainWindow(QMainWindow):
         self.evidence_opacity.setVisible(geometry)
         self.dim_background.setVisible(geometry)
         self.prediction_retry.setEnabled(live and not self.operations.active and not self.capture_in_progress)
-        if not live:
-            mode = self.active_content_mode()
-            contextual = self._geometry_in_context(mode)
-            dense = self.history_viewer.dense
-            self.evidence_opacity.setEnabled(
-                contextual or (mode in PREDICTION_MODES and dense is not None and dense.model_input is not None))
-            self.dim_background.setEnabled(contextual)
-            self.geometry_presentation_actions['In context'].setEnabled(
-                self.history_viewer.can_present_in_context and mode in CONTEXTUAL_MODES)
-            self.geometry_presentation_actions['Isolated'].setEnabled(mode in CONTEXTUAL_MODES)
         if not output or not live:
             self.prediction_retry.hide()
             self._dense_preview_timer.stop()
@@ -1519,8 +1507,7 @@ class MainWindow(QMainWindow):
         return self._opacity_preferences[self._opacity_presentation(mode)]
 
     def _geometry_in_context(self, mode):
-        return ((self._live_inspection_enabled() or self.history_viewer.can_present_in_context)
-                and self.geometry_viewer_active() and mode in CONTEXTUAL_MODES
+        return (self.geometry_viewer_active() and mode in CONTEXTUAL_MODES
                 and self.geometry_presentation_actions['In context'].isChecked())
 
     def _update_viewer_content(self, content_mode, *, schedule_prediction):

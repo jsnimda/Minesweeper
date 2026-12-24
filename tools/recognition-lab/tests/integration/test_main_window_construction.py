@@ -81,10 +81,8 @@ def test_viewer_toolbar_order_presentation_and_shared_actions(window):
     focus = actions['focus']
     assert entries[2:] == [
         window.zoom_in, actions['fit'], actions['actual'], grid, minimap, focus,
-        window.history_viewer.mode_action,
         actions['geometry_viewer'], actions['select_cells'],
     ]
-    assert not window.history_viewer.mode_action.isVisible()
 
     assert overlays not in toolbar.actions()
     for key, label in (('fit', 'Fit'), ('actual', 'Actual size')):

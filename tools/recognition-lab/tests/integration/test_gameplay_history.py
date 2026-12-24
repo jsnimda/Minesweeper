@@ -240,7 +240,7 @@ def test_refresh_stage_failure_preserves_prior_evidence(app, game, monkeypatch, 
     if failure == 'mapping':
         viewer.select(stages[0].id)
         assert viewer._image_key[0] == artifacts['gameplay_recapture'].id
-        assert 'Rejected' in viewer.mode.currentText()
+        assert 'Rejected' in w.content_label.text()
     panel.return_to_live()
     assert w.solver_controller.current_result is None
 
@@ -357,7 +357,7 @@ def test_gameplay_history_tree_preserves_order_inspection_and_summary(app, game)
         assert node.duration_ms == operation.occurrence.occurrence.duration_ns / 1e6
         assert dict(node.details)['Operation lifecycle'] == f'{operation.duration_ns / 1e6:.3f} ms'
     assert (execution.id, 'before') in panel.items and (execution.id, 'after') in panel.items
-    assert 'After' in w.history_viewer.mode.currentText()
+    assert 'After' in w.content_label.text()
     assert w.solver_dashboard.fields['readiness'].text() == 'Historical · read-only'
     assert w.history_viewer.solver is None
     properties = w.history_inspector.properties
@@ -366,8 +366,7 @@ def test_gameplay_history_tree_preserves_order_inspection_and_summary(app, game)
         assert f'{kind} · {ref.id}' in labels
 
     assert panel.select_record(operations[1].id)
-    assert w.history_viewer.mode.count() == 1
-    assert w.history_viewer.mode.currentText().startswith('Recaptured image')
+    assert w.content_label.text().startswith('Historical · Recaptured image')
     assert panel.select_record((execution.id, 'before'))
     before_result = w.history_viewer.presentation
     before_source = w.canvas.source_image
@@ -392,7 +391,6 @@ def test_gameplay_history_tree_preserves_order_inspection_and_summary(app, game)
 def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, game, monkeypatch):
     from recognition_lab.history.gameplay_presentation import gameplay_views
     from recognition_lab.history.resolution import resolve_state
-    from recognition_lab.history.visualization import gameplay_visualization_key
     from tests.integration.test_gameplay_workflow import board
     from tests.support.cells import grids_result, recognition
 
@@ -529,7 +527,6 @@ def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, gam
         assert viewer.selected_cell is None
         assert store.events(execution.id) == before_events
         viewer.return_to_live()
-        view, = gameplay_views(repo, resolve_state(repo, cell_operation.id))
         original_payload = repo.payload
 
         def conflicting_binding(identity):
@@ -540,7 +537,10 @@ def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, gam
 
         with monkeypatch.context() as patch:
             patch.setattr(repo, 'payload', conflicting_binding)
-            assert gameplay_visualization_key(repo, view) == ((), None)
+            viewer.select((execution.id, 'after'))
+            assert not viewer.prepared.reused_geometry and not viewer.prepared.boards
+            assert viewer.solver is None
+        viewer.return_to_live()
         original_image, original_cell, original_board, original_result = image, cell, board, result
     assert len(game.mouse.clicks) == 2
 

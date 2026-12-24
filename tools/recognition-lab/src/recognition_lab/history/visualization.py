@@ -4,9 +4,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from ..execution import Execution, InputContext, Operation
-from .gameplay_presentation import is_gameplay, only, reused_grid
-from .resolution import resolve_state
+from ..execution import Execution
 from .result_snapshots import (CellResultSnapshot, GeometrySnapshot, GridResultSnapshot,
                                NumericResultSnapshot, NumericResultsSnapshot)
 
@@ -80,69 +78,21 @@ def standalone_solver(record):
 
 def visualization_key(repository, state, observation_id):
     """Only recognition relationships relevant to this observation invalidate preparation."""
-    if isinstance(state.record, InputContext):
-        return ()
-    record = state.record
-    kinds = KINDS
-    if isinstance(record, Operation):
-        kinds = {
-            'acquisition': (),
-            'detection': (DETECTION,),
-            'geometry': (DETECTION, GEOMETRY),
-            'cell': (DETECTION, GEOMETRY, CELLS),
-            'numeric': (DETECTION, NUMERIC),
-        }.get(record.category, ())
-    solver = standalone_solver(record)
     return tuple(
         (item, tuple((ref.artifact_type, ref.id) for ref in
                      repository.store.input_artifacts(item.reference.producer_id)
                      if ref.artifact_type in KINDS) if item.reference.producer_id is not None else ())
-        for item in state.results_for(observation_id) if item.reference.artifact_type in kinds
-        and (not solver or 'input' in item.roles or bool(record.recognition_results))
+        for item in state.results_for(observation_id) if item.reference.artifact_type in KINDS
     )
 
 
-def gameplay_visualization_key(repository, view):
-    if view is None or view.cell is None or view.observation is None:
-        return (), None
-    cell = view.cell
-    store = repository.store
-    source = resolve_state(repository, cell.producer_id) if cell.producer_id is not None else None
-    if source is None:
-        return (), None
-    inputs = store.input_artifacts(cell.producer_id)
-    reuse = None
-    if is_gameplay(source):
-        reuse = reused_grid(repository, cell, view.observation)
-        if reuse is None:
-            return (), None
-        detection, geometry, _, _ = reuse
-    else:
-        geometry = only(inputs, (GEOMETRY,))
-        detection = only(inputs, (DETECTION,))
-        if detection is None and geometry is not None and geometry.producer_id is not None:
-            detection = only(store.input_artifacts(geometry.producer_id), (DETECTION,))
-    key = tuple(
-        (replace(item, roles=('output',) if item.reference == cell else ('input',)),
-         tuple((ref.artifact_type, ref.id) for ref in store.input_artifacts(item.reference.producer_id)
-               if ref.artifact_type in KINDS))
-        for item in source.artifacts
-        if item.reference in (cell, detection, geometry) and item.reference.producer_id is not None
-        and (reuse is not None or item.observation_ids == (view.observation.id,))
-    )
-    return key, reuse
-
-
-def prepare_visualization(repository, key, *, consumed_cells=False, reuse=None):
+def prepare_visualization(repository, key, *, reuse=None):
     artifacts = tuple(item for item, _ in key)
     by_id = {item.reference.id: item for item in artifacts}
     inputs = {item.reference.id: references for item, references in key}
 
-    input_kinds = (DETECTION, GEOMETRY, CELLS) if consumed_cells else (DETECTION, GEOMETRY)
-
     def candidates(kind):
-        return [item for item in artifacts if item.reference.artifact_type == kind
-                and ('output' in item.roles or ('input' in item.roles and kind in input_kinds))]
+        return [item for item in artifacts if item.reference.artifact_type == kind]
 
     def dependency(item, kind):
         matches = [identity for artifact_type, identity in inputs[item.reference.id] if artifact_type == kind]
@@ -167,18 +117,10 @@ def prepare_visualization(repository, key, *, consumed_cells=False, reuse=None):
     def unique(items):
         return items[0] if len(items) == 1 else None
 
-    geometries = candidates(GEOMETRY)
+    geometry = unique(candidates(GEOMETRY))
+    detection = unique(candidates(DETECTION))
     cell_items = candidates(CELLS)
     numeric_items = candidates(NUMERIC)
-    # An explicit output or a downstream dependency can identify an upstream
-    # result even when the scope also contains other attempts on the same image.
-    geometry_choices = [item for item in geometries if 'output' in item.roles]
-    geometry_choices.extend(filter(None, (dependency(item, GEOMETRY) for item in cell_items)))
-    geometry = unique(list(dict.fromkeys(geometry_choices)) or geometries)
-    detection_choices = [item for item in candidates(DETECTION) if 'output' in item.roles]
-    downstream = ([geometry] if geometry is not None else []) + cell_items + numeric_items
-    detection_choices.extend(filter(None, (dependency(item, DETECTION) for item in downstream)))
-    detection = unique(list(dict.fromkeys(detection_choices)) or candidates(DETECTION))
 
     detected = load(detection, GridResultSnapshot)
     detections = detected.detections if detected is not None else ()

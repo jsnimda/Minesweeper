@@ -15,7 +15,6 @@ _EXECUTION_NAMES = {
     'geometry recognition': 'Geometry recognition',
     'cell recognition': 'Cell recognition',
     'numeric recognition': 'Numeric recognition',
-    'dense inspection': 'Dense inspection',
     'solver analysis': 'Analyze board',
     'gameplay': 'Play next step',
     'recapture and analyze': 'Recapture and analyze',

@@ -461,7 +461,8 @@ def test_restore_layer_defaults_leaves_history_view_intact(app, monkeypatch):
         window.show_overlays.click()
         window.history_viewer.record = object()
         transform = window.canvas.transform
-        monkeypatch.setattr(window.history_viewer, 'draw', lambda: pytest.fail('History was redrawn'))
+        monkeypatch.setattr(window.history_viewer, '_apply_result',
+                            lambda *args: pytest.fail('Historical result was reapplied'))
         window.restore_layers_button.click()
         assert window.canvas.transform == transform and not window.canvas.pixel_grid_visible
         assert window.show_overlays.isChecked() and window.actions['show_overlays'].isChecked()
