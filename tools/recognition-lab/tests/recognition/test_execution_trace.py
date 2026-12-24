@@ -10,7 +10,7 @@ import pytest
 from recognition_lab.diagnostics.performance_tree import trace_node
 from recognition_lab.recognition.pipeline import Pipeline, Settings
 from recognition_lab.recognition.results import Detection, RecognitionResult
-from recognition_lab.recognition.trace import TraceRecorder, trace_scope, traced_job
+from recognition_lab.recognition.trace import TraceRecorder, trace_context, trace_scope, traced_job
 
 
 def test_detached_span_crosses_contexts_without_changing_implicit_parent():
@@ -36,6 +36,48 @@ def test_detached_span_crosses_contexts_without_changing_implicit_parent():
     assert spans['before callback'].parent_id == spans['after callback'].parent_id == root
     assert spans['callback'].parent_id == scheduled
     assert spans['callback child'].parent_id == spans['callback'].id
+
+
+def test_trace_context_restores_recorder_and_parent_for_nested_scopes():
+    outer, inner = TraceRecorder(), TraceRecorder()
+    with inner.span('inner parent', detached=True) as inner_parent:
+        with outer.span('outer root') as outer_root:
+            with trace_context(outer, outer_root):
+                with trace_scope('outer before'):
+                    pass
+                with trace_context(inner, inner_parent):
+                    with trace_scope('inner child'):
+                        pass
+                with trace_scope('outer after'):
+                    pass
+
+    outer_spans = outer.snapshot().spans
+    assert [span.name for span in outer_spans] == ['outer root', 'outer before', 'outer after']
+    assert all(span.parent_id == outer_root for span in outer_spans[1:])
+    inner_spans = inner.snapshot().spans
+    assert [span.name for span in inner_spans] == ['inner parent', 'inner child']
+    assert inner_spans[1].parent_id == inner_parent
+
+
+def test_trace_context_restores_previous_scope_after_failure():
+    outer, inner = TraceRecorder(), TraceRecorder()
+    with inner.span('inner parent', detached=True) as inner_parent:
+        with outer.span('outer root') as outer_root:
+            with trace_context(outer, outer_root):
+                with pytest.raises(ValueError, match='boom'):
+                    with trace_context(inner, inner_parent):
+                        with trace_scope('inner failed'):
+                            raise ValueError('boom')
+                with trace_scope('outer recovered'):
+                    pass
+
+    outer_spans = outer.snapshot().spans
+    assert [span.name for span in outer_spans] == ['outer root', 'outer recovered']
+    assert outer_spans[1].parent_id == outer_root
+    inner_spans = inner.snapshot().spans
+    assert [span.name for span in inner_spans] == ['inner parent', 'inner failed']
+    assert inner_spans[1].parent_id == inner_parent
+    assert inner_spans[1].status == 'failed'
 
 
 def test_nested_timestamps_failure_and_immutable_snapshot(monkeypatch):

@@ -343,6 +343,12 @@ _TRACE_DESCRIPTIONS = {
     'Output materialization': 'Materialize complete retained cell evidence and publish independently owned CPU output arrays.',
     'Numeric inference API': 'Preprocess the crop, run the numeric network, decode CTC and materialize CPU outputs.',
     'CTC decoding': 'Collapse repeated symbols and blanks into the literal numeric display transcription.',
+    'MSS initialization': 'Construct the MSS capture instance.',
+    'MSS grab': 'Capture the requested rectangle from the MSS backend.',
+    'MSS RGB conversion': 'Copy captured MSS BGRA pixels into owned RGB storage.',
+    'MSS closure': 'Close the MSS capture instance and release its backend resources.',
+    'Qt screen grab': 'Capture the requested rectangle from the Qt screen backend.',
+    'Qt RGB conversion': 'Convert the captured pixmap to RGBA8888 and copy pixels into owned RGB storage.',
 }
 
 

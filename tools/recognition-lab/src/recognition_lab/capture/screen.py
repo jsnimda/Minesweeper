@@ -1,6 +1,6 @@
 """Capture on the Qt thread; mappings are explicit and monitor-specific."""
 import sys
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from itertools import count
 from weakref import WeakKeyDictionary
@@ -8,6 +8,7 @@ from time import perf_counter
 import numpy as np
 from PySide6.QtGui import QGuiApplication, QImage
 from ..recognition.results import DesktopMapping, validate_region
+from ..recognition.trace import trace_scope
 from .frame import CaptureProvenance, Frame, FrameMetadata
 
 
@@ -78,6 +79,22 @@ def _mss_rgb(shot):
     return image
 
 
+@contextmanager
+def _measured_close(manager, name):
+    capture = manager.__enter__()
+    try:
+        yield capture
+    except BaseException:
+        info = sys.exc_info()
+        with trace_scope(name):
+            suppress = manager.__exit__(*info)
+        if not suppress:
+            raise
+    else:
+        with trace_scope(name):
+            manager.__exit__(None, None, None)
+
+
 def monitors(backend):
     if backend == 'Qt':
         return [(f'{s.name()} | {s.geometry().x()},{s.geometry().y()} | {s.geometry().width()}×{s.geometry().height()} | DPR {s.devicePixelRatio():.2f}', s) for s in QGuiApplication.screens()]
@@ -93,11 +110,13 @@ def capture_frame(backend, monitor, region=None, high_resolution=True, *, mss_in
         screen = monitor
         geo = screen.geometry()
         x, y, w, h = validate_region(region, geo.width(), geo.height())
-        pixmap = screen.grabWindow(0, x, y, w, h)
+        with trace_scope('Qt screen grab'):
+            pixmap = screen.grabWindow(0, x, y, w, h)
         if pixmap.isNull():
             raise RuntimeError('Qt capture failed; check screen recording permission')
-        qimage = pixmap.toImage().convertToFormat(QImage.Format.Format_RGBA8888)
-        image = _qt_rgb(qimage)
+        with trace_scope('Qt RGB conversion'):
+            qimage = pixmap.toImage().convertToFormat(QImage.Format.Format_RGBA8888)
+            image = _qt_rgb(qimage)
         mapping = DesktopMapping(geo.x()+x, geo.y()+y, w, h, image.shape[1], image.shape[0])
         identity = screen.name()
         monitor_name = identity
@@ -111,9 +130,17 @@ def capture_frame(backend, monitor, region=None, high_resolution=True, *, mss_in
             # MSS 10.2 documents this module option for Retina scaling.
             mss.darwin.IMAGE_OPTIONS = 0 if high_resolution else (mss.darwin.kCGWindowImageBoundsIgnoreFraming | mss.darwin.kCGWindowImageShouldBeOpaque | mss.darwin.kCGWindowImageNominalResolution)
         rect = {'left': monitor['left']+x, 'top': monitor['top']+y, 'width': w, 'height': h}
-        with (mss.MSS() if mss_instance is None else nullcontext(mss_instance)) as capture:
-            shot = capture.grab(rect)
-            image = _mss_rgb(shot)
+        if mss_instance is None:
+            with trace_scope('MSS initialization'):
+                context = mss.MSS()
+            manager = _measured_close(context, 'MSS closure')
+        else:
+            manager = nullcontext(mss_instance)
+        with manager as capture:
+            with trace_scope('MSS grab'):
+                shot = capture.grab(rect)
+            with trace_scope('MSS RGB conversion'):
+                image = _mss_rgb(shot)
         matches = [s for s in QGuiApplication.screens() if (s.geometry().x(), s.geometry().y(), s.geometry().width(), s.geometry().height()) == (monitor['left'], monitor['top'], monitor['width'], monitor['height'])]
         mapping = DesktopMapping(rect['left'], rect['top'], w, h, image.shape[1], image.shape[0]) if len(matches) == 1 else None
         identity = str(monitor)

@@ -38,7 +38,7 @@ from ..models.configuration_controller import ModelConfigurationController
 from ..models.controls import ModelControls
 from ..models.lifecycle_controller import ModelLifecycleController
 from ..paths import PROJECT_ROOT
-from ..recognition.trace import TraceRecorder
+from ..recognition.trace import TraceRecorder, trace_context, trace_scope
 from ..recognition.controller import RecognitionController
 from ..recognition.persistence import load_run_all, save_run_all
 from ..recognition.pipeline import Pipeline, Settings
@@ -800,7 +800,8 @@ class MainWindow(QMainWindow):
             return capture_frame(backend, monitor, region, high_resolution,
                                  mss_instance=self._mss_instance)
         except Exception:
-            self.close_mss()
+            with trace_scope('MSS closure'):
+                self.close_mss()
             self.log_event('error', 'capture',
                            'Persistent MSS acquisition failed. Future captures will use per-acquisition MSS.')
             raise
@@ -1963,8 +1964,9 @@ class MainWindow(QMainWindow):
                             raise ValueError('Monitor configuration changed during region capture')
                         if backend != 'Qt' and sum(candidate == monitor for _, candidate in monitors(backend)) != 1:
                             raise ValueError('Selected capture monitor is no longer uniquely available')
-                with stage('Acquire screen'):
-                    frame = self._acquire_screen(backend, monitor, rect, highres)
+                with stage('Acquire screen') as acquire_span:
+                    with trace_context(trace, acquire_span):
+                        frame = self._acquire_screen(backend, monitor, rect, highres)
                 with stage('Prepare image'):
                     provenance = capture_provenance(
                         backend, monitor, rect, highres,

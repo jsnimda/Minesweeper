@@ -120,6 +120,23 @@ def trace_scope(name, **metadata):
     return nullcontext() if recorder is None else recorder.span(name, **metadata)
 
 
+@contextmanager
+def trace_context(recorder, parent_id=None):
+    """Attach an explicit recorder and parent scope for detached work and nested spans."""
+    if recorder is None:
+        yield
+        return
+    current = _current.set(recorder)
+    try:
+        parent = recorder._parent.set(parent_id)
+        try:
+            yield
+        finally:
+            recorder._parent.reset(parent)
+    finally:
+        _current.reset(current)
+
+
 def traced_job(name, attach):
     """Record a top-level successful job; nested calls use the active recorder.
 
