@@ -283,11 +283,11 @@ class GameplayController:
         self._schedule(self._check_game_activation, 50)
 
     def _capture(self):
-        from . import main_window
         p = self.frame.capture
         with self.timings.measure('capture'):
-            frame = main_window.capture_frame(p.backend, capture_monitor(p), p.region, p.high_resolution)
-        return frame if frame.capture == p else replace(frame, capture=p)
+            frame = self.window._acquire_screen(p.backend, capture_monitor(p), p.region, p.high_resolution)
+        provenance = replace(p, reuse_mss=frame.capture is not None and frame.capture.reuse_mss)
+        return frame if frame.capture == provenance else replace(frame, capture=provenance)
 
     def _execute_batch(self):
         if self.window.operations.active:

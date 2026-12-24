@@ -149,6 +149,8 @@ class _Reader:
                 return image.copy()
         cls = _TYPES.get(kind)
         values, = data
+        if cls is CaptureProvenance and set(values) == _fields(cls) - {'reuse_mss'}:
+            values = {**values, 'reuse_mss': False}
         if cls is None or set(values) != _fields(cls):
             raise ValueError(f'Invalid Run All evidence fields for {kind}')
         return cls(**{key: self.decode(value) for key, value in values.items()})

@@ -14,8 +14,11 @@ class CaptureProvenance:
     monitor: int | tuple[int, int, int, int] | None
     region: tuple[int, int, int, int] | None
     high_resolution: bool
+    reuse_mss: bool = False
 
     def __post_init__(self):
+        if type(self.reuse_mss) is not bool:
+            raise ValueError('MSS reuse provenance must be a boolean')
         if self.monitor is not None and type(self.monitor) is not int:
             if type(self.monitor) is not tuple or len(self.monitor) != 4 or not all(
                     type(value) is int for value in self.monitor):

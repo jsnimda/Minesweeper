@@ -4,7 +4,7 @@ from pathlib import Path
 from dataclasses import replace
 from PIL import Image
 import numpy as np
-from PySide6.QtCore import QEvent, QSettings, QSignalBlocker, QSize, Qt, QTimer, Slot
+from PySide6.QtCore import QEvent, QSettings, QSignalBlocker, QSize, Qt, QThread, QTimer, Slot
 from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QDialogButtonBox, QDockWidget, QFileDialog, QFormLayout,
@@ -130,6 +130,8 @@ class MainWindow(QMainWindow):
         self._restore_session()
         self._connect_configuration_signals()
         self._refresh_initial_ui()
+        if self._reuse_mss:
+            self._initialize_mss()
 
     def _initialize_state(self):
         self.pipeline = Pipeline()
@@ -186,6 +188,8 @@ class MainWindow(QMainWindow):
         settings_dir.mkdir(parents=True, exist_ok=True)
         self._saved_run_all = settings_dir / 'latest-run-all.zip'
         self.app_settings = QSettings(str(settings_dir / 'settings.ini'), QSettings.Format.IniFormat)
+        self._reuse_mss = self.app_settings.value('capture/reuse_mss', False, type=bool)
+        self._mss_instance = None
         self.app_settings.remove('layers/cell_visible')
         self.app_settings.remove('layers/automatic')
         # The toolbar exists by the time preferences are applied in _restore_session.
@@ -736,8 +740,70 @@ class MainWindow(QMainWindow):
         self.monitor = WheelSafeComboBox(); self.highres = QCheckBox('MSS high resolution on macOS'); self.highres.setChecked(True)
         self.hide_panel = QCheckBox('Hide lab during capture'); self.hide_panel.setChecked(True)
         form.addRow('Capture backend', self.backend); form.addRow('Monitor', self.monitor)
-        form.addRow(self.highres); form.addRow(self.hide_panel)
+        form.addRow(self.highres)
+        self.reuse_mss = QCheckBox('Reuse MSS instance')
+        self.reuse_mss.setToolTip(
+            'Keep an MSS instance available between screenshot acquisitions instead of creating '
+            'and closing an instance for each acquisition.')
+        self.reuse_mss.setChecked(self._reuse_mss)
+        reuse_row = QHBoxLayout()
+        reuse_row.addWidget(self.reuse_mss)
+        self.apply_mss_reuse = QPushButton('Apply', autoDefault=False)
+        self.apply_mss_reuse.setEnabled(False)
+        reuse_row.addWidget(self.apply_mss_reuse)
+        self.reuse_mss.toggled.connect(
+            lambda checked: self.apply_mss_reuse.setEnabled(checked != self._reuse_mss))
+        self.apply_mss_reuse.clicked.connect(self._confirm_mss_reuse)
+        self.configuration_dialog.rejected.connect(lambda: self.reuse_mss.setChecked(self._reuse_mss))
+        form.addRow(reuse_row)
+        form.addRow(self.hide_panel)
         self.configuration_dialog.add_planned_settings()
+
+    def _confirm_mss_reuse(self):
+        if self.capture_in_progress or self.operations.active or self.gameplay_controller.active:
+            return
+        enabled = self.reuse_mss.isChecked()
+        if enabled == self._reuse_mss:
+            return
+        self._reuse_mss = enabled
+        self.app_settings.setValue('capture/reuse_mss', enabled)
+        self.apply_mss_reuse.setEnabled(False)
+        if enabled:
+            self._initialize_mss()
+        else:
+            self.close_mss()
+
+    def _initialize_mss(self):
+        try:
+            import mss
+            self._mss_instance = mss.MSS()
+        except Exception as exc:
+            self.log_event('error', 'capture',
+                           f'MSS reuse initialization failed. Using per-acquisition MSS: {exc}')
+
+    def close_mss(self):
+        instance, self._mss_instance = self._mss_instance, None
+        if instance is not None:
+            try:
+                instance.close()
+            except Exception as exc:
+                self.log_event('error', 'capture', f'MSS reuse closure failed: {exc}')
+
+    def _acquire_screen(self, backend, monitor, region, high_resolution):
+        # Both capture continuations run on the window thread. Keep native
+        # resources there too, including Windows' GetWindowDC/ReleaseDC pair.
+        if QThread.currentThread() != self.thread():
+            raise RuntimeError('Screen acquisition must run on the window thread')
+        if backend != 'MSS' or self._mss_instance is None:
+            return capture_frame(backend, monitor, region, high_resolution)
+        try:
+            return capture_frame(backend, monitor, region, high_resolution,
+                                 mss_instance=self._mss_instance)
+        except Exception:
+            self.close_mss()
+            self.log_event('error', 'capture',
+                           'Persistent MSS acquisition failed. Future captures will use per-acquisition MSS.')
+            raise
 
     def open_solver_settings(self):
         self._show_inspection_panel(self.solver_panel)
@@ -1898,9 +1964,11 @@ class MainWindow(QMainWindow):
                         if backend != 'Qt' and sum(candidate == monitor for _, candidate in monitors(backend)) != 1:
                             raise ValueError('Selected capture monitor is no longer uniquely available')
                 with stage('Acquire screen'):
-                    frame = capture_frame(backend, monitor, rect, highres)
+                    frame = self._acquire_screen(backend, monitor, rect, highres)
                 with stage('Prepare image'):
-                    provenance = capture_provenance(backend, monitor, rect, highres)
+                    provenance = capture_provenance(
+                        backend, monitor, rect, highres,
+                        reuse_mss=frame.capture is not None and frame.capture.reuse_mss)
                     if frame.capture != provenance:
                         frame = replace(frame, capture=provenance)
                 with stage('Publish image'):
@@ -2196,8 +2264,9 @@ class MainWindow(QMainWindow):
         if hasattr(self, '_startup_load_timer'): self._startup_load_timer.stop()
         if self.capture_in_progress:
             QMessageBox.information(self, 'Capture', 'Wait for the current capture to finish before closing.'); event.ignore(); return
-        if self.operations.active:
+        if self.operations.active or self.gameplay_controller.active:
             QMessageBox.information(self, 'Processing', 'Wait for the current job to finish before closing.'); event.ignore(); return
+        self.close_mss()
         self.workspace_controller.save_workspace()
         QApplication.instance().removeEventFilter(self)
         self.configuration_dialog.close()

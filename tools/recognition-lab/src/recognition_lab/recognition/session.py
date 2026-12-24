@@ -69,7 +69,9 @@ class RecognitionSession:
         old = self._frame
         selection = self.selection
         grid = selection.grid()
-        if old is None or old.capture is None or frame.capture is None or frame.capture != old.capture:
+        # Instance reuse has no effect on which source and region were captured.
+        if (old is None or old.capture is None or frame.capture is None
+                or replace(frame.capture, reuse_mss=old.capture.reuse_mss) != old.capture):
             raise ValueError('Refresh requires matching capture provenance')
         if frame.size != old.size:
             raise ValueError('Refresh requires identical screenshot dimensions')

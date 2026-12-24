@@ -346,7 +346,8 @@ def test_other_workflows_and_close_leave_archive(window):
     standalone = RecognitionResult(detections=outcome.result.detections[:2], grids=[grid])
     window.recognition_controller.accept_result(standalone, selected_grid=grid)
     assert path.read_bytes() == prior
-    recaptured = replace(mapped, image=np.full_like(mapped.image, 9))
+    recaptured = replace(mapped, image=np.full_like(mapped.image, 9),
+                         capture=replace(mapped.capture, reuse_mss=True))
     window.session.refresh_frame(recaptured)
     window.refresh_snapshot()
     assert window.session.frame is recaptured and window.session.result.carried_geometry
@@ -356,6 +357,42 @@ def test_other_workflows_and_close_leave_archive(window):
     assert path.read_bytes() == prior
     assert window.close()
     assert path.read_bytes() == prior
+
+
+@pytest.mark.parametrize('mode', ['current', 'legacy', 'invalid'])
+def test_mss_reuse_provenance_in_saved_run(window, mode):
+    from recognition_lab.capture.frame import CaptureProvenance
+
+    frame, outcome = make_outcome()
+    frame = replace(frame, capture=CaptureProvenance('MSS', (0, 0, *frame.size), None, True, True))
+    window.set_frame(frame)
+    window.recognition_controller.publish_complete(outcome, frame.image, (1, 2, 3), 4, frame=frame)
+    path = window._saved_run_all
+    with ZipFile(BytesIO(path.read_bytes())) as original:
+        manifest = json.loads(original.read('manifest.json'))
+        capture, = (entry[1] for entry in manifest['objects'] if entry[0] == 'CaptureProvenance')
+        assert capture['reuse_mss'] is True
+        assert set(capture) == {'backend', 'monitor', 'region', 'high_resolution', 'reuse_mss'}
+        if mode != 'current':
+            if mode == 'legacy':
+                del capture['reuse_mss']
+            else:
+                capture['reuse_mss'] = 1
+            with ZipFile(path, 'w') as modified:
+                for name in original.namelist():
+                    if name != 'manifest.json':
+                        modified.writestr(name, original.read(name))
+                modified.writestr('manifest.json', json.dumps(manifest))
+    restored = MainWindow()
+    try:
+        if mode == 'invalid':
+            assert restored.session.frame is None
+            assert 'MSS reuse provenance must be a boolean' in restored.session_log.text()
+        else:
+            assert restored.session.frame.capture.reuse_mss is (mode == 'current')
+        assert restored._mss_instance is None and not restored.reuse_mss.isChecked()
+    finally:
+        restored.close()
 
 
 @pytest.mark.parametrize('damage', ['binding', 'image', 'array', 'numeric_missing', 'numeric_shape'])

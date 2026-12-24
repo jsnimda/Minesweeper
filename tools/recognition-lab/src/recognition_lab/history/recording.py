@@ -82,6 +82,7 @@ class HistoryRecorder:
                 'backend': frame.capture.backend,
                 'region': frame.capture.region,
                 'high_resolution': frame.capture.high_resolution,
+                'reuse_mss': frame.capture.reuse_mss,
             },
         }
         context = self.repository.record_source_acquisition(source_type=source_type,

@@ -7,7 +7,10 @@ def main():
     app = QApplication(sys.argv)
     window = MainWindow()
     window.show()
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        window.close_mss()
 
 
 if __name__ == '__main__':

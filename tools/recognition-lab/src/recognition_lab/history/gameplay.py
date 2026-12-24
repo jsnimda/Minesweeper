@@ -39,7 +39,8 @@ class GameplayExecutionRecorder:
                 'auto_flag': controller.auto_flag, 'initial_delay_ms': w.solver_dashboard.initial_delay.value(),
                 'pre_click_ms': executor.pre_click_ms, 'hold_ms': executor.hold_ms},
             'capture': {'backend': capture.backend, 'region': capture.region,
-                        'high_resolution': capture.high_resolution, 'delay_ms': controller.capture_delay},
+                        'high_resolution': capture.high_resolution, 'delay_ms': controller.capture_delay,
+                        'reuse_mss': capture.backend == 'MSS' and w._mss_instance is not None},
             'recognition': w.recognition_controller._history_configuration('cell'),
             'solver': {'mode': solver.mode.value if hasattr(solver.mode, 'value') else solver.mode,
                        'total_mines': solver.total_mines, 'node_budget': solver.node_budget},
@@ -206,6 +207,7 @@ class GameplayExecutionRecorder:
                 'frame_metadata': asdict(frame.metadata) if frame.metadata is not None else None,
                 'backend': capture.backend, 'region': capture.region,
                 'high_resolution': capture.high_resolution,
+                'reuse_mss': capture.reuse_mss,
             }, stage=True)
 
     def accept_recapture(self, frame, recognition_history, result):

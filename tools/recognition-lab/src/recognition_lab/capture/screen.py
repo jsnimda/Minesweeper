@@ -1,5 +1,6 @@
 """Capture on the Qt thread; mappings are explicit and monitor-specific."""
 import sys
+from contextlib import nullcontext
 from dataclasses import replace
 from itertools import count
 from weakref import WeakKeyDictionary
@@ -24,11 +25,11 @@ def screen_token(screen):
     return _screen_tokens[screen]
 
 
-def capture_provenance(backend, monitor, region, high_resolution):
+def capture_provenance(backend, monitor, region, high_resolution, *, reuse_mss=False):
     descriptor = (screen_token(monitor) if backend == 'Qt'
                   else tuple(monitor[key] for key in _MONITOR_KEYS))
     return CaptureProvenance(backend, descriptor, tuple(region) if region is not None else None,
-                             high_resolution)
+                             high_resolution, reuse_mss=backend == 'MSS' and reuse_mss)
 
 
 def rebind_restored_capture(frame):
@@ -85,7 +86,7 @@ def monitors(backend):
         return [(f'MSS {i} | {m["left"]},{m["top"]} | {m["width"]}×{m["height"]}', dict(m)) for i, m in enumerate(capture.monitors[1:], 1)]
 
 
-def capture_frame(backend, monitor, region=None, high_resolution=True):
+def capture_frame(backend, monitor, region=None, high_resolution=True, *, mss_instance=None):
     """region is monitor-local logical xywh; MSS mappings require an exact Qt match."""
     t = perf_counter()
     if backend == 'Qt':
@@ -110,7 +111,7 @@ def capture_frame(backend, monitor, region=None, high_resolution=True):
             # MSS 10.2 documents this module option for Retina scaling.
             mss.darwin.IMAGE_OPTIONS = 0 if high_resolution else (mss.darwin.kCGWindowImageBoundsIgnoreFraming | mss.darwin.kCGWindowImageShouldBeOpaque | mss.darwin.kCGWindowImageNominalResolution)
         rect = {'left': monitor['left']+x, 'top': monitor['top']+y, 'width': w, 'height': h}
-        with mss.MSS() as capture:
+        with (mss.MSS() if mss_instance is None else nullcontext(mss_instance)) as capture:
             shot = capture.grab(rect)
             image = _mss_rgb(shot)
         matches = [s for s in QGuiApplication.screens() if (s.geometry().x(), s.geometry().y(), s.geometry().width(), s.geometry().height()) == (monitor['left'], monitor['top'], monitor['width'], monitor['height'])]
@@ -125,7 +126,8 @@ def capture_frame(backend, monitor, region=None, high_resolution=True):
     origin = (mapping.origin_x, mapping.origin_y) if mapping else 'unknown'
     return Frame(image, mapping,
                  f'{backend} | {identity}\nDesktop origin: {origin}; region offset: {x}, {y}; logical size: {w}×{h}\nPixels: {image.shape[1]}×{image.shape[0]}; DPR: {dpr}; scale: {image.shape[1]/w:.3f} × {image.shape[0]/h:.3f}\nCapture: {duration:.1f} ms; desktop mapping: {"available" if mapping else "unavailable (monitor mismatch)"}',
-                 capture_provenance(backend, monitor, region, high_resolution),
+                 capture_provenance(backend, monitor, region, high_resolution,
+                                    reuse_mss=mss_instance is not None),
                  FrameMetadata('region capture' if region is not None else 'full-screen capture',
                                capture_duration_ms=duration, monitor_name=monitor_name,
                                monitor_bounds=bounds, display_dpr=dpr))
