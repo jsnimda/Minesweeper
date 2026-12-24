@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from grid_geometry.recognition.inference_policy import INFERENCE_POLICIES
 
 from ..recognition.results import RunPerformance
+from ..recognition.trace import TensorMetadata
 from .performance_data import combined_workload, grid_workload, timing_remainder, valid_count, valid_ms
 
 
@@ -26,6 +27,10 @@ class PerformanceNode:
     session_execution_id: str | None = None
 
     share_enabled: bool = True
+    input_tensors: tuple[TensorMetadata, ...] | None = None
+    output_tensors: tuple[TensorMetadata, ...] | None = None
+    forward_subsystem: str | None = None
+    forward_operation: str | None = None
 
     def share(self, parent):
         """A percentage of a measured enclosing scope, not of an unrelated job."""
@@ -328,7 +333,8 @@ def _numeric_node(value):
 _TRACE_DESCRIPTIONS = {
     'Run All': 'One pipeline API invocation, including validation and result assembly. Not the narrower existing pipeline computation timer.',
     'Detection API': 'Run the detector and materialize detection results.',
-    'YOLO predict (opaque API)': 'One detector API call. Internal model-reported timings have no recorded timestamps; forward count is unavailable.',
+    'YOLO predict (opaque API)': 'One detector API call. Internal model-reported timings have no recorded timestamps; the measured model forward is recorded separately when available.',
+    'Detection model forward (host call)': 'One actual detector model invocation on the prepared input tensor, before detection postprocessing.',
     'Geometry API': 'Resolve the device, recognize all grid detections and assemble geometry results.',
     'Preliminary search': 'Find the working scale and initial local lattice.',
     'Initial preparation': 'Prepare selected observation canvases, transforms and known masks.',
@@ -365,7 +371,10 @@ def _trace_node(trace, span, children_by_parent, measurements):
                        Error_type=span.error_type)
     return PerformanceNode(f'span:{span.id}', span.name, description, span.duration_ms,
                            span.inputs, span.passes, span.status, 'Measured host span (inclusive)',
-                           details, children, trace.id, span.id, measurements.get(span.id, ()))
+                           details, children, trace.id, span.id, measurements.get(span.id, ()),
+                           input_tensors=span.input_tensors, output_tensors=span.output_tensors,
+                           forward_subsystem=span.forward_subsystem,
+                           forward_operation=span.forward_operation)
 
 
 def trace_node(trace, measurements=None):

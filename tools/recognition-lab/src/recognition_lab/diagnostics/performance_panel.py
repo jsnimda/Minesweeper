@@ -7,6 +7,9 @@ from PySide6.QtWidgets import (QComboBox, QHeaderView, QLabel, QMenu, QTreeWidge
 
 from ..wheel_safe import WheelSafeComboBox
 from .performance_data import valid_ms
+from .performance_tensors import (is_forward_node, shape_text, subsystem_label,
+                                  summarize_tensor_workload, tensor_properties,
+                                  tensor_signature_text, workload_totals)
 from .performance_tree import PerformanceNode
 
 
@@ -29,6 +32,11 @@ def _number(value, digits=None):
     if value is None:
         return '—'
     return f'{value:,}' if digits is None else f'{value:,.{digits}f}'
+
+
+def _workload_value(value, derived):
+    text = _number(value)
+    return f'{text} (derived)' if derived and value is not None else text
 
 
 class PerformanceInspector(QWidget):
@@ -96,10 +104,15 @@ class PerformanceInspector(QWidget):
         self.properties.setVisible(node is not None)
         if node is None:
             return
+        totals = workload_totals(node)
         fields = [('Measurement', node.measurement),
                   (('Wall time' if node.share_enabled else 'Duration'), 'Unavailable' if node.duration_ms is None else f'{node.duration_ms:,.3f} ms'),
                   ('Share of parent', 'Unavailable' if node.share(parent) is None else f'{node.share(parent):.1f}%'),
-                  ('Model inputs', _number(node.inputs)), ('Forward passes', _number(node.passes))]
+                  ('Model inputs', _workload_value(totals.inputs, totals.inputs_derived)),
+                  ('Forward passes', _workload_value(totals.passes, totals.passes_derived))]
+        for subsystem, value in totals.subsystem_inputs:
+            fields.append((f'{subsystem_label(subsystem)} model inputs',
+                           _workload_value(value, value is not None)))
         if node.status is not None:
             fields.append(('Status', node.status))
         fields.insert(0, ('Execution ID', execution_id or 'Unavailable'))
@@ -125,12 +138,78 @@ class PerformanceInspector(QWidget):
             for child in measurement.children:
                 add_measurement(item, child, measurement)
 
+        def add_tensor_property_fields(parent_item, metadata, *, occurrences=None, samples=None):
+            properties = list(tensor_properties(metadata))
+            if occurrences is not None:
+                properties.append(('Occurrences', f'{occurrences:,}'))
+            if samples is not None:
+                properties.append(('Sample total', f'{samples:,}'))
+            add_fields(parent_item, [(name, 'Unavailable' if value is None else str(value))
+                                     for name, value in properties])
+
+        def add_tensor_group(label, metadata, value=''):
+            item = QTreeWidgetItem(self.properties, [label, value])
+            item.setToolTip(0, label)
+            add_tensor_property_fields(item, metadata)
+            item.setExpanded(True)
+            return item
+
         add_fields(self.properties, (*fields, *node.details))
         for measurement in node.measurements:
             add_measurement(self.properties, measurement)
         if show_children:
             for child in node.children:
                 add_measurement(self.properties, child, node)
+
+        if is_forward_node(node):
+            if node.input_tensors:
+                for metadata in node.input_tensors:
+                    add_tensor_group(f'Input tensor: {metadata.name}', metadata)
+            else:
+                add_fields(self.properties, [('Input tensor metadata', 'Unavailable')])
+            if node.output_tensors:
+                for metadata in node.output_tensors:
+                    add_tensor_group(f'Output tensor: {metadata.name}', metadata)
+            else:
+                add_fields(self.properties, [('Output tensor metadata', 'Unavailable')])
+        else:
+            workload = summarize_tensor_workload(node)
+            if workload.forward_count:
+                if not workload.summaries:
+                    add_fields(self.properties, [
+                        ('Tensor workload', f'Unavailable ({workload.forward_count} forward operation(s))')])
+                for role in ('Input', 'Output'):
+                    summaries = [summary for summary in workload.summaries if summary.role == role]
+                    operations = {summary.operation for summary in summaries}
+                    for summary in summaries:
+                        label = f'Model {role.lower()} distribution'
+                        if len(summaries) > 1:
+                            label += f' · {subsystem_label(summary.subsystem)}'
+                            if len(operations) > 1:
+                                label += f' · {summary.operation_label}'
+                        item = QTreeWidgetItem(self.properties, [label, ''])
+                        item.setToolTip(0, f'Recorded {role.lower()} tensor signatures from descendant forward operations.')
+                        item.setExpanded(True)
+                        for group in summary.groups:
+                            metadata = group.metadata
+                            child = QTreeWidgetItem(item, [
+                                metadata.name,
+                                f'{shape_text(metadata.shape)} × {group.occurrences:,}',
+                            ])
+                            child.setToolTip(0, f'{metadata.name} — {tensor_signature_text(metadata)}')
+                            child.setToolTip(1, 'Expand for shape, layout, data type, device, '
+                                                'elements, logical size and sample totals.')
+                            add_tensor_property_fields(child, metadata,
+                                                       occurrences=group.occurrences, samples=group.samples)
+                            child.setExpanded(False)
+                if workload.input_missing_count:
+                    add_fields(self.properties, [
+                        ('Input tensor metadata coverage',
+                         f'{workload.input_metadata_count} / {workload.forward_count} forward operations')])
+                if workload.output_missing_count:
+                    add_fields(self.properties, [
+                        ('Output tensor metadata coverage',
+                         f'{workload.output_metadata_count} / {workload.forward_count} forward operations')])
 
 
 class PerformancePanel:
@@ -372,11 +451,19 @@ class PerformancePanel:
         def add(parent_item, parent_node, prefix, node, depth, root):
             key = f'{prefix}/{node.key}'
             share = node.share(parent_node)
-            item = QTreeWidgetItem(parent_item, [node.label, _number(node.duration_ms, 3),
-                                   _number(share, 1), _number(node.inputs), _number(node.passes)])
+            totals = workload_totals(node)
+            item = QTreeWidgetItem(parent_item, [
+                node.label, _number(node.duration_ms, 3), _number(share, 1),
+                _workload_value(totals.inputs, totals.inputs_derived),
+                _workload_value(totals.passes, totals.passes_derived),
+            ])
             item.setData(0, Qt.ItemDataRole.UserRole, key)
             item.setToolTip(0, node.description + (f'\nStatus: {node.status}' if node.status else ''))
             item.setToolTip(1, node.measurement)
+            if totals.inputs_derived:
+                item.setToolTip(3, 'Derived from descendant forward operations.')
+            if totals.passes_derived:
+                item.setToolTip(4, 'Derived from descendant forward operations.')
             for column in range(1, 5):
                 item.setTextAlignment(column, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             if node.status and node.status != 'completed':

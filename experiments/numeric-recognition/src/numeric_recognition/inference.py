@@ -19,6 +19,11 @@ class NumericInference:
     frame_path: tuple[int, ...]
 
 
+def _describe_tensors(trace, entries):
+    describe = getattr(trace, 'describe_tensors', None)
+    return None if describe is None else describe(entries)
+
+
 def recognize_numeric(loaded, image: Image.Image, *, trace=None) -> NumericInference:
     """Recognize an RGB crop using a loaded model; logits are uncalibrated.
 
@@ -35,7 +40,11 @@ def recognize_numeric(loaded, image: Image.Image, *, trace=None) -> NumericInfer
     with torch.inference_mode():
         with trace("Numeric input preparation", device=device):
             inputs = image_tensor(prepared).unsqueeze(0).to(device)
-        with trace("Numeric model forward (host call)", inputs=1, passes=1, device=device):
+        logits = None
+        with trace("Numeric model forward (host call)", inputs=1, passes=1, device=device,
+                   forward_subsystem="numeric", forward_operation="ctc",
+                   input_tensors=_describe_tensors(trace, (("images", inputs, "NCHW"), ("widths", widths, "N"))),
+                   output_tensors=lambda: _describe_tensors(trace, (("logits", logits, "NTC"),))):
             logits = model(inputs, widths)
         with trace("CTC decoding", device=device):
             text = decode_greedy(logits, widths)[0]

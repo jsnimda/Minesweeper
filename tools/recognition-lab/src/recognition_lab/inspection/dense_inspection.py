@@ -90,8 +90,16 @@ def predict_dense(pipeline, request):
     canvas = np.asarray(request.tile.image)
     tensor = torch.from_numpy(np.stack((canvas,))).permute(0, 3, 1, 2).contiguous()
     tensor = tensor.to(device, dtype=torch.float32).div_(255)
+    input_tensors = trace_scope.describe_tensors((("images", tensor, "NCHW"),))
+    logits = None
     with torch.inference_mode():
-        with trace_scope("Dense diagnostic model forward (host call)", inputs=1, passes=1, device=device):
+        def output_tensors():
+            if logits is None:
+                return None
+            return trace_scope.describe_tensors((("phase_logits", logits, "NCHW"),))
+        with trace_scope("Dense diagnostic model forward (host call)", inputs=1, passes=1, device=device,
+                         forward_subsystem="geometry", forward_operation="dense_diagnostic",
+                         input_tensors=input_tensors, output_tensors=output_tensors):
             logits = model(tensor)
         expected = (1, len(CHANNEL_NAMES), *canvas.shape[:2])
         if tuple(logits.shape) != expected:

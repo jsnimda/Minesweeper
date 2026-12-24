@@ -1,6 +1,7 @@
 """Reusable, capture-independent inference pipeline."""
 from dataclasses import dataclass, replace
 from pathlib import Path
+from functools import lru_cache
 from itertools import count
 from time import perf_counter, perf_counter_ns
 import traceback
@@ -17,6 +18,84 @@ from ..models.configuration import PreparationState
 from ..models.identity import fingerprint_before_load, identity_after_load
 
 _MODEL_IDS = count(1)
+
+
+def _is_tensor_like(value):
+    return all(hasattr(value, attribute) for attribute in ('shape', 'dtype', 'numel', 'element_size', 'device'))
+
+
+def _detection_raw_entries(raw, prefix='raw'):
+    """Parse the supported Ultralytics raw detection dictionary contract."""
+    if not isinstance(raw, dict) or not raw:
+        return None
+    keys = set(raw)
+    if keys == {'boxes', 'scores', 'feats'}:
+        entries = []
+        for key in ('boxes', 'scores'):
+            value = raw[key]
+            if not _is_tensor_like(value):
+                return None
+            entries.append((f'{prefix}.{key}', value, None))
+        feats = raw['feats']
+        if _is_tensor_like(feats):
+            entries.append((f'{prefix}.feats', feats, None))
+        elif isinstance(feats, (list, tuple)) and feats and all(_is_tensor_like(item) for item in feats):
+            entries.extend((f'{prefix}.feats.{index}', item, None) for index, item in enumerate(feats))
+        else:
+            return None
+        return tuple(entries)
+    if keys <= {'one2many', 'one2one'}:
+        entries = []
+        for key, value in raw.items():
+            parsed = _detection_raw_entries(value, f'{prefix}.{key}')
+            if parsed is None:
+                return None
+            entries.extend(parsed)
+        return tuple(entries)
+    return None
+
+
+def _detection_output_entries(output):
+    if _is_tensor_like(output):
+        return (('predictions', output, None),)
+    if isinstance(output, (tuple, list)) and output:
+        if all(_is_tensor_like(item) for item in output):
+            if len(output) == 1:
+                return (('predictions', output[0], None),)
+            return tuple((f'predictions_{index}', item, None) for index, item in enumerate(output))
+        if len(output) == 2 and _is_tensor_like(output[0]) and isinstance(output[1], dict):
+            raw_entries = _detection_raw_entries(output[1])
+            if raw_entries is None:
+                return None
+            return (('predictions', output[0], None), *raw_entries)
+    return None
+
+
+@lru_cache(maxsize=1)
+def _detection_predictor():
+    from ultralytics.models.yolo.detect import DetectionPredictor
+
+    class InstrumentedDetectionPredictor(DetectionPredictor):
+        def inference(self, im, *args, **kwargs):
+            if not trace_scope.is_active():
+                return super().inference(im, *args, **kwargs)
+            input_tensors = trace_scope.describe_tensors((('images', im, 'NCHW'),))
+            captured = {}
+
+            def output_tensors():
+                if 'predictions' not in captured:
+                    return None
+                entries = _detection_output_entries(captured['predictions'])
+                return None if entries is None else trace_scope.describe_tensors(entries)
+
+            with trace_scope('Detection model forward (host call)', inputs=int(im.shape[0]), passes=1,
+                             device=str(self.device), forward_subsystem='detection', forward_operation='predict',
+                             input_tensors=input_tensors, output_tensors=output_tensors):
+                predictions = super().inference(im, *args, **kwargs)
+                captured['predictions'] = predictions
+                return predictions
+
+    return InstrumentedDetectionPredictor
 
 
 class CellGridError(ValueError):
@@ -405,7 +484,7 @@ class Pipeline:
             source = _rgb_image(image)
         with trace_scope("YOLO predict (opaque API)", inputs=1, device=device):
             result = self.yolo.predict(source=source, imgsz=settings.imgsz, conf=settings.confidence,
-                                       device=device, verbose=False)[0]
+                                       device=device, verbose=False, predictor=_detection_predictor())[0]
         with trace_scope("Detection output materialization", device=device):
             detections = [Detection(result.names[int(c)], float(p), tuple(map(float, b)), int(c))
                           for b, p, c in zip(result.boxes.xyxy.cpu().numpy(), result.boxes.conf.cpu().numpy(), result.boxes.cls.cpu().numpy())]

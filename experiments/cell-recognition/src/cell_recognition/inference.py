@@ -99,6 +99,38 @@ def _synchronize(device: torch.device) -> None:
         torch.mps.synchronize()
 
 
+def _describe_tensors(trace, entries):
+    describe = getattr(trace, "describe_tensors", None)
+    return None if describe is None else describe(entries)
+
+
+def _describe_cell_outputs(trace, output, architecture):
+    if output is None:
+        return None
+    describe = getattr(trace, "describe_tensors", None)
+    if describe is None:
+        return None
+    if isinstance(output, torch.Tensor):
+        name = "visible_logits" if architecture == INDEPENDENT_ARCHITECTURE else "logits"
+        return describe(((name, output, "NC" if output.ndim == 2 else None),))
+    fields = getattr(output, "_fields", None)
+    if fields is not None:
+        entries = []
+        for field in fields:
+            value = getattr(output, field)
+            if isinstance(value, torch.Tensor):
+                layout = ("NC" if value.ndim == 2 and field in
+                          ("surface_logits", "content_logits", "local_surface_logits",
+                           "pass1_surface_logits", "blank_matching_logits") else None)
+                entries.append((field, value, layout))
+        return _describe_tensors(trace, entries)
+    if isinstance(output, (tuple, list)):
+        entries = [(f"output_{index}", value, None)
+                   for index, value in enumerate(output) if isinstance(value, torch.Tensor)]
+        return _describe_tensors(trace, entries)
+    return None
+
+
 def _normalize_cells(cells, device):
     if isinstance(cells, np.ndarray):
         return rgb_cells_to_tensor(cells).to(device)
@@ -301,11 +333,20 @@ def _recognize_board(loaded, image, x_edges, y_edges, *, trace=None,
                         inputs, index, model_valid, previous, workload, policy, trace)
                 else:
                     args = (inputs,)
+                    input_entries = [("images", inputs, "NCHW")]
+                    bypass_film = bypass_surface_context and architecture == ADAPTIVE_SURFACE_FILM_ARCHITECTURE
                     if contextual:
                         offsets = torch.tensor([0, count], dtype=torch.int64, device=device)
                         args = (inputs, offsets, model_valid)
-                    with trace("Cell model forward (host call)", inputs=count, passes=1, device=device):
-                        if bypass_surface_context and architecture == ADAPTIVE_SURFACE_FILM_ARCHITECTURE:
+                        if not bypass_film:
+                            input_entries.extend((("board_offsets", offsets, None),
+                                                  ("extraction_valid", model_valid, None)))
+                    output = None
+                    with trace("Cell model forward (host call)", inputs=count, passes=1, device=device,
+                               forward_subsystem="cell", forward_operation="full_board",
+                               input_tensors=_describe_tensors(trace, input_entries),
+                               output_tensors=lambda: _describe_cell_outputs(trace, output, architecture)):
+                        if bypass_film:
                             embeddings = loaded.model.encode_cells(inputs)
                             output = DualHeadOutput(loaded.model.classify_surface_local(embeddings),
                                                     loaded.model.classify_content(embeddings))

@@ -14,6 +14,11 @@ from .phase_evidence import CompactPrediction, phase_projections_to_cpu, project
 DEFAULT_INFERENCE_BATCH_SIZE = 8
 
 
+def _describe_tensors(trace, entries):
+    describe = getattr(trace, "describe_tensors", None)
+    return None if describe is None else describe(entries)
+
+
 class ModelPredictor:
     """Same RGB normalization and activation as the observation evaluator.
 
@@ -47,8 +52,13 @@ class ModelPredictor:
                 images = np.stack(canvases[first:first + self.batch_size])
                 tensor = torch.from_numpy(images).permute(0, 3, 1, 2).contiguous()
                 tensor = tensor.to(self.device, dtype=torch.float32).div_(255)
+                logits = None
                 with torch.inference_mode():
-                    with self.trace("Geometry model forward (host call)", inputs=len(images), passes=1, device=self.device):
+                    with self.trace("Geometry model forward (host call)", inputs=len(images), passes=1, device=self.device,
+                                    forward_subsystem="geometry", forward_operation="compact",
+                                    input_tensors=_describe_tensors(self.trace, (("images", tensor, "NCHW"),)),
+                                    output_tensors=lambda: _describe_tensors(
+                                        self.trace, (("phase_logits", logits, "NCHW"),))):
                         logits = self.model(tensor)
                     if not torch.isfinite(logits).all():
                         raise FloatingPointError("nonfinite global model prediction")
