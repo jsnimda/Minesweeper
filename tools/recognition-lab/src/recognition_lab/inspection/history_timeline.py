@@ -184,6 +184,7 @@ class HistoryTimeline:
         self.scope = None
         self.navigating = False
         self.span_records = {}
+        self.span_parents = {}
         self.history.record_selected.connect(self.select_record)
         self.history.records_refreshed.connect(self.refresh)
 
@@ -196,6 +197,7 @@ class HistoryTimeline:
             return
         repository = self.history.repository
         store = repository.store
+        identity = identity[0] if isinstance(identity, tuple) else identity
         record = store.get(identity)
         if self.saved_tab is None:
             self.saved_tab = self.diagnostics.currentWidget()
@@ -230,6 +232,8 @@ class HistoryTimeline:
                 target.append((ref.producer_id, repository.payload(ref.id)))
             roots, traces, self.span_records, self.preferred, self.record_keys = _presentation(
                 records, events, raw, solver_results)
+            self.span_parents = {(trace.id, span.id): (trace.id, span.parent_id)
+                                 for trace in traces for span in trace.spans if span.parent_id is not None}
             self.performance.set_executions(
                 roots, traces,
                 trace_execution_ids={trace.id: execution.readable_id for trace in traces})
@@ -256,11 +260,14 @@ class HistoryTimeline:
             return
         self.navigating = True
         try:
-            identity = self.span_records.get((node.trace_id, node.span_id))
+            span = (node.trace_id, node.span_id)
+            while span not in self.span_records and span in self.span_parents:
+                span = self.span_parents[span]
+            identity = self.span_records.get(span)
             if identity is None and node.key in self.record_keys:
                 identity = node.key
             if identity is not None:
-                self.history.select_record(identity)
+                self.history.select_record(identity, inspection_only=True)
             if reveal:
                 self.window.select_inspector_page('performance')
         finally:
@@ -276,4 +283,5 @@ class HistoryTimeline:
         self.diagnostics.setCurrentWidget(self.saved_tab)
         self.saved_tab = self.scope = None
         self.span_records = {}
+        self.span_parents = {}
         self.window.refresh_inspector_tabs()

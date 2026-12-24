@@ -121,6 +121,7 @@ class HistoryPanel(QWidget):
         layout.addWidget(self.summary)
         self.items = {}
         self._snapshots = ()
+        self.inspection_only = False
         self.can_inspect = lambda: True
         self.live_item = QTreeWidgetItem(self.tree, ['Live'])
         self.live_item.setIcon(0, self.tree.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon))
@@ -210,6 +211,16 @@ class HistoryPanel(QWidget):
                     item.setIcon(0, self.tree.style().standardIcon(_STATUS_ICONS[record.status]))
                     item.setData(0, Qt.ItemDataRole.AccessibleTextRole, summary)
                 self.items[record.id] = item
+                if isinstance(record, Execution):
+                    for link in record.recognition_results:
+                        if link.role not in ('before', 'after'):
+                            continue
+                        identity = (record.id, link.role)
+                        label = link.role.capitalize()
+                        result_item = QTreeWidgetItem(item, [label])
+                        result_item.setData(0, Qt.ItemDataRole.UserRole, identity)
+                        result_item.setData(0, _SUMMARY_ROLE, f'{label} · {link.disposition.capitalize()}')
+                        self.items[identity] = result_item
             for record, _, _ in rows:
                 self.items[record.id].setExpanded(expansion.get(record.id, isinstance(record, InputContext)))
             self._set_visibility(self.filter.currentText())
@@ -276,7 +287,7 @@ class HistoryPanel(QWidget):
         else:
             self.record_selected.emit(current.data(0, Qt.ItemDataRole.UserRole))
 
-    def select_record(self, identity):
+    def select_record(self, identity, *, inspection_only=False):
         self.refresh()
         item = self.items.get(identity)
         if item is None:
@@ -290,7 +301,17 @@ class HistoryPanel(QWidget):
         while parent is not None:
             parent.setExpanded(True)
             parent = parent.parent()
-        self.tree.setCurrentItem(item)
+        if inspection_only:
+            with QSignalBlocker(self.tree):
+                self.tree.setCurrentItem(item)
+            self._update_summary(item)
+            self.inspection_only = True
+            try:
+                self.record_selected.emit(identity)
+            finally:
+                self.inspection_only = False
+        else:
+            self.tree.setCurrentItem(item)
         current = self.items.get(identity)
         if current is not None and self.tree.currentItem() is current:
             self.tree.scrollToItem(current)

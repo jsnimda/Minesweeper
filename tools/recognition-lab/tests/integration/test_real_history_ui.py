@@ -96,17 +96,19 @@ def test_solver_gameplay_images_and_restore(app, game):
     assert w.inspection_tabs.currentWidget() is w.layers_panel
     tabs = w.inspector_pages
     assert tabs.currentWidget() is w.history_inspector
-    assert [tabs.tabText(i) for i in range(tabs.count()) if tabs.isTabVisible(i)] == ['Performance', 'History']
+    assert [tabs.tabText(i) for i in range(tabs.count()) if tabs.isTabVisible(i)] == ['Properties', 'Performance', 'History']
     assert tabs.tabBar().isEnabled() and w.history_inspector.isEnabled()
     QTest.keyClick(w.history_inspector.properties, Qt.Key.Key_Tab, Qt.KeyboardModifier.ControlModifier)
-    assert w.canvas.source_image is None
-    assert 'unavailable' in w.content_label.text().lower()
+    assert w.canvas.source_image is not None
+    assert not w.history_viewer.prepared.grids
     assert 'safe' in w.solver_dashboard.fields['counts'].text()
     assert len(w.history_timeline.panel.canvas.trace.spans) == 1
     assert panel.select_record(gameplay.id)
-    assert w.history_viewer.mode.count() == 2
-    w.history_viewer.mode.setCurrentIndex(1)
-    assert np.array_equal(np.asarray(w.canvas.source_image.convert('RGB')), frame.image)
+    assert panel.select_record((gameplay.id, 'before'))
+    before = next(link for link in gameplay.recognition_results if link.role == 'before')
+    assert w.history_viewer._image_key[0] == before.source_id
+    assert np.array_equal(np.asarray(w.canvas.source_image.convert('RGB')),
+                          recorder.repository.payload(before.source_id))
     assert [check.isChecked() for check in checks] == visibility
     panel.return_to_live()
     assert [check.isChecked() for check in checks] == visibility
@@ -491,13 +493,14 @@ def test_selected_history_refreshes_relationships_and_snapshots(window, tmp_path
     second = repo.record_image_observation(context.id, frame.image)
     store.add_input(run.id, second.id)
     panel.refresh()
-    assert viewer.mode.count() == 2 and viewer.mode.currentIndex() == 0
+    assert viewer.mode.currentText() == 'Image unavailable'
     assert reads == []
-    viewer.mode.setCurrentIndex(1)
+    repo.link_result(run.id, disposition='partial', source_id=second.id)
+    panel.refresh()
     assert reads == [second.id]
     updated = store.transition(run.id, Lifecycle.RUNNING)
     panel.refresh()
-    assert viewer.record is updated and viewer.mode.currentIndex() == 1
+    assert viewer.record is updated and viewer.mode.currentIndex() == 0
     panel.refresh()
     assert reads == [second.id]
     assert viewer.saved is saved and window.session.frame is frame
@@ -525,9 +528,10 @@ def test_observation_switch_and_late_payload_refresh(app, window, tmp_path, monk
     # This result has two image sources and is never eligible for either view.
     repository.record_result_payload(context.id, 'recognition_detection', snapshot, producer_id=execution.id)
 
+    repository.link_result(execution.id, disposition='partial', source_id=first.id, artifacts=(output.id,))
     panel, history, canvas = window.history_panel, window.history_viewer, window.canvas
     assert panel.select_record(execution.id)
-    assert history.mode.count() == 2 and canvas.visualization is None
+    assert history.mode.count() == 1 and canvas.visualization is None
     image = canvas.source_image
     transform = ViewportTransform(2, 7, 11)
     canvas.set_transform(transform)
@@ -545,13 +549,8 @@ def test_observation_switch_and_late_payload_refresh(app, window, tmp_path, monk
     assert canvas.source_image is image and canvas.transform == transform
     assert canvas.visualization is not None and window.layer_widgets['detections'].isEnabled()
 
-    history.mode.setCurrentIndex(1)
-    assert canvas.source_image is not image and canvas.source_image.tobytes() == image.tobytes()
-    assert canvas.visualization is None and canvas.mode == 'fit'
-    assert not window.layer_widgets['detections'].isEnabled()
-    assert history.prepared.detections == ()
-    history.mode.setCurrentIndex(0)
-    assert history.prepared.detections == snapshot.detections and canvas.visualization is not None
+    assert history.prepared.detections == snapshot.detections
+    assert history._image_key[0] == first.id
     monkeypatch.setattr(QMessageBox, 'question', lambda *args: QMessageBox.StandardButton.Yes)
     panel.clear_button.click()
     assert not history.active and history.prepared is None and not panel.items
@@ -585,10 +584,11 @@ def test_incompatible_attempts_on_one_observation_are_not_combined(window, tmp_p
     assert window.history_panel.select_record(execution.id)
     assert window.canvas.visualization is None
     first, second, *_ = store.children(execution.id)
-    for operation, confidence in ((first, .8), (second, .9)):
+    for operation in (first, second):
         assert window.history_panel.select_record(operation.id)
-        detection, = window.history_viewer.prepared.detections
-        assert detection.confidence == confidence
+        assert not window.history_viewer.prepared.detections
+        assert window.history_viewer.record.id == operation.id
+        assert window.canvas.source_image is None
 
 
 def test_history_order_switch_refresh_and_persistence(app, window, tmp_path, widget_parent):
@@ -870,3 +870,36 @@ def test_recorded_solver_overlay_uses_bound_grid_and_observation(app, window, tm
             assert viewer.selected_cell is None
         assert 'image provenance unavailable' in window.solver_dashboard.status.text()
         assert '6 unresolved' in window.solver_dashboard.fields['counts'].text()
+
+
+def test_selected_input_context_refreshes_observation_references_and_availability(window, tmp_path):
+    recorder, context = prepare(window, tmp_path)
+    repo = recorder.repository
+    first, *_ = repo.store.initial_artifacts(context.id)
+    panel, viewer, canvas = window.history_panel, window.history_viewer, window.canvas
+    assert panel.select_record(context.id)
+    presentation = viewer.presentation
+    image = canvas.source_image
+    transform = ViewportTransform(2, 7, 11)
+    canvas.set_transform(transform)
+
+    second = repo.store.create_artifact(context.id, 'image', initial=True)
+    panel.refresh()
+    assert viewer.mode.count() == 2
+    assert viewer.presentation is presentation and canvas.source_image is image
+    assert canvas.transform == transform
+
+    viewer.mode.setCurrentIndex(1)
+    assert canvas.source_image is None
+    pixels = np.full_like(window.session.frame.image, 42)
+    repo.register_image(second.id, pixels)
+    panel.refresh()
+    assert viewer._image_key == (second.id, True) and viewer.mode.currentIndex() == 1
+    np.testing.assert_array_equal(np.asarray(canvas.source_image.convert('RGB')), pixels)
+
+    repo._payloads.pop(second.id)
+    panel.refresh()
+    assert viewer._image_key == (second.id, False) and canvas.source_image is None
+    assert viewer.mode.currentIndex() == 1 and panel.tree.currentItem() is panel.items[context.id]
+    viewer.mode.setCurrentIndex(0)
+    assert viewer._image_key == (first.id, True)

@@ -457,7 +457,7 @@ def test_cross_execution_geometry_and_full_cell_reuse(app, window, tmp_path, mon
     assert failed and store.get(cell_execution.id).status == Lifecycle.COMPLETED
 
     panel = window.history_panel
-    for record, expected in ((context, (0, 0, 0)), (detection_producer, (2, 0, 0)),
+    for record, expected in ((context, (0, 0, 0)), (detection_producer, (2, 1, 0)),
                              (geometry_op, (2, 1, 0)), (cell_op, (2, 1, 1)),
                              (cell_execution, (2, 1, 1))):
         assert panel.select_record(record.id)
@@ -600,7 +600,11 @@ def test_run_all_multiple_outputs_and_partial_failure(app, window, tmp_path):
     artifacts = store.output_artifacts(execution.id)
     assert [item.artifact_type for item in artifacts] == ['recognition_detection', 'recognition_geometry', 'recognition_cells', 'recognition_numeric_aggregate']
     assert all(store.artifact_producer(item.id) == execution for item in artifacts)
-    assert recorder.repository.payload(artifacts[3].id).results[0].text == '42'
+    aggregate = recorder.repository.payload(artifacts[3].id)
+    assert aggregate.results[0].text == '42'
+    assert aggregate.detection_artifact == artifacts[0].id
+    assert window.history_panel.select_record(execution.id)
+    assert window.history_viewer.prepared.numeric_labels == ((1, '42'),)
     link, = execution.recognition_results
     assert link.disposition == 'partial'
     assert set(link.artifact_ids) == {artifact.id for artifact in artifacts}
@@ -998,11 +1002,24 @@ def test_historical_run_all_renders_multiple_grids_and_numbers(app, window, tmp_
     live_visualization = canvas.visualization
     live_image = canvas.source_image.tobytes()
 
-    for operation, expected in zip(operations, ((4, 0, 0, 0), (4, 2, 0, 0), (4, 2, 1, 0),
-                                                (4, 2, 1, 0), (4, 0, 0, 1), (4, 0, 0, 1)), strict=True):
+    assert panel.select_record(operations[0].id)
+    viewer = window.history_viewer
+    coherent, presentation, source = viewer.prepared, viewer.presentation, canvas.source_image
+    inspection_transform = ViewportTransform(2, 5, 8)
+    canvas.set_transform(inspection_transform)
+    for operation, kind in zip(operations, ('overview', 'overview', 'cell', 'cell', 'numeric', 'numeric'),
+                               strict=True):
         assert panel.select_record(operation.id)
-        inputs = window.history_viewer.prepared
-        assert tuple(map(len, (inputs.detections, inputs.grids, inputs.boards, inputs.numeric_labels))) == expected
+        assert viewer.record.id == operation.id and viewer.prepared is coherent
+        assert viewer.presentation is presentation and viewer.presentation.selected.kind == kind
+        assert canvas.source_image is source and canvas.transform == inspection_transform
+    performance = window.performance_panel
+    timing = window.history_timeline
+    for operation in (operations[2], operations[-1]):
+        measured_identity = timing.preferred[operation.id]
+        performance.select_trace_span(*measured_identity)
+        assert viewer.record.id == operation.id and viewer.prepared is coherent
+        assert canvas.source_image is source and canvas.transform == inspection_transform
     assert panel.select_record(execution.id)
     prepared = window.history_viewer.prepared
     assert len(prepared.boards) == len(prepared.grids) == 2
@@ -1020,9 +1037,9 @@ def test_historical_run_all_renders_multiple_grids_and_numbers(app, window, tmp_
             iterator += 1
         raise AssertionError((kind, index))
 
-    # The second cell operation has no first-grid output in its filtered view.
+    # The second cell operation focuses its own board within the workflow result.
     assert panel.select_record(operations[3].id)
-    assert window.history_viewer.prepared.board_indices == (1,)
+    assert window.history_viewer.prepared.board_indices == (0, 1)
     assert item_for('cell', 1).parent() is item_for('geometry', 1)
     assert panel.select_record(execution.id)
     window.explorer_tabs.setCurrentWidget(window.recognition_explorer)
@@ -1117,8 +1134,9 @@ def test_historical_run_all_renders_multiple_grids_and_numbers(app, window, tmp_
     detection = window.recognition_history.live_artifact('detection')
     assert detection in store.input_artifacts(numeric_operation.id)
     assert panel.select_record(numeric_operation.id)
-    assert window.history_viewer.prepared.numeric_labels == ((2, '42'),)
-    assert not window.history_viewer.prepared.grids
+    assert window.history_viewer.prepared is not coherent
+    assert window.history_viewer.prepared.numeric_labels == ((2, '42'), (3, '007'))
+    assert len(window.history_viewer.prepared.grids) == 2
 
 
 def test_historical_detection_identity_refresh_and_clear(app, window, tmp_path, monkeypatch):
@@ -1186,14 +1204,15 @@ def test_historical_observation_switch_and_ambiguous_artifact(window, tmp_path, 
     equal_image = repo.record_image_observation(context.id, window.session.frame.image)
     run = store.create_execution(context.id, 'Recognition')
     store.transition(run.id, Lifecycle.RUNNING)
+    outputs = []
     for observation in (image, equal_image):
         store.add_input(run.id, observation.id)
         operation = store.create_operation(run.id, 'Detection', category='detection')
         store.add_input(operation.id, observation.id)
         store.transition(operation.id, Lifecycle.RUNNING)
         result = RecognitionResult([Detection('timer', 0.5, (1, 2, 6, 9))])
-        repo.record_result_payload(context.id, 'recognition_detection',
-                                   grid_result_snapshot(result), producer_id=operation.id)
+        outputs.append(repo.record_result_payload(context.id, 'recognition_detection',
+                                                  grid_result_snapshot(result), producer_id=operation.id))
         store.transition(operation.id, Lifecycle.FAILED)
     for status in (Lifecycle.SKIPPED, Lifecycle.CANCELLED):
         operation = store.create_operation(run.id, status.value, category='detection')
@@ -1205,21 +1224,16 @@ def test_historical_observation_switch_and_ambiguous_artifact(window, tmp_path, 
         grid_result_snapshot(RecognitionResult([Detection('grid', 0.9, (1, 2, 6, 9))])),
         producer_id=run.id)
     store.transition(run.id, Lifecycle.FAILED)
+    repo.link_result(run.id, disposition='partial', source_id=image.id, artifacts=(outputs[0].id,))
     panel, viewer, tree = window.history_panel, window.history_viewer, window.result_tree
     assert panel.select_record(run.id)
     assert any(item.reference == ambiguous and item.observation_status == 'ambiguous'
-               for item in viewer.state.artifacts)
+               for item in viewer._inspection_state.artifacts)
     assert viewer.prepared.detections[0].name == 'timer'
     first_root = tree.topLevelItem(0)
     tree.setCurrentItem(first_root.child(0).child(0))
     first_id = viewer.presentation.selected
-    viewer.mode.setCurrentIndex(1)
-    assert viewer.record.id == run.id
-    assert viewer.prepared.detections[0].name == 'timer'
-    second_root = tree.topLevelItem(0)
-    assert tree.currentItem() is second_root
-    tree.setCurrentItem(second_root.child(0).child(0))
-    assert viewer.presentation.selected.snapshot[0] != first_id.snapshot[0]
+    assert viewer.record.id == run.id and viewer.presentation.selected == first_id
     from recognition_lab.inspection import history_viewer
     from recognition_lab.viewer.viewport import ViewportTransform
 
@@ -1237,7 +1251,7 @@ def test_historical_observation_switch_and_ambiguous_artifact(window, tmp_path, 
         for _ in range(2):
             panel.order_button.click()
             assert panel.tree.currentItem() is panel.items[run.id]
-            assert viewer.mode.currentIndex() == 1
+            assert viewer.mode.currentIndex() == 0
             assert viewer.presentation is presentation and tree.currentItem() is selection
             assert window.history_inspector.properties.topLevelItem(0) is inspector
             assert canvas.source_image is image and canvas.visualization is overlay
@@ -1245,4 +1259,4 @@ def test_historical_observation_switch_and_ambiguous_artifact(window, tmp_path, 
 
     for operation in store.children(run.id)[-2:]:
         assert panel.select_record(operation.id)
-        assert tree.topLevelItemCount() == 0
+        assert viewer.presentation is presentation and viewer.presentation.selected == first_id

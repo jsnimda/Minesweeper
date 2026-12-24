@@ -8,6 +8,8 @@ from recognition_lab.capture.frame import Frame
 from recognition_lab.execution import Lifecycle
 from recognition_lab.history.recording import HistoryRecorder
 from recognition_lab.history.recognition import RecognitionExecutionRecorder
+from recognition_lab.history.resolution import resolve_workflow_result
+from recognition_lab.history.visualization import prepare_visualization, visualization_key
 from recognition_lab.recognition.results import CompleteRecognition, Crop, Detection, RecognitionResult
 from recognition_lab.recognition.trace import ExecutionTrace, TraceSpan
 from tests.support.cells import board, grids_result, recognition
@@ -402,6 +404,8 @@ def test_cancelled_recognition_has_no_new_evidence():
     assert execution.outcome.code == 'worker_cancelled'
     link, = execution.recognition_results
     assert (link.role, link.disposition, link.source_id, link.artifact_ids) == ('default', 'unavailable', None, ())
+    state = resolve_workflow_result(recorder.repository, execution, link)
+    assert state.observations == state.artifacts == ()
     assert not logs
 
 
@@ -411,6 +415,7 @@ def test_rejected_geometry_links_candidate_evidence():
     result = grids_result(board())
     compact = result.grids[0].compact_result
     compact.accepted = False
+    compact.status = "rejected"
     candidate = compact.candidate_geometry
     candidate.x_indices, candidate.y_indices = (0, 3), (0, 2)
     tracker.started(op, frame)
@@ -421,5 +426,52 @@ def test_rejected_geometry_links_candidate_evidence():
     assert execution.status == Lifecycle.COMPLETED and link.disposition == 'rejected'
     assert link.source_id == recorder.repository.store.initial_artifacts(context.id)[0].id
     artifact, = link.artifact_ids
-    assert recorder.repository.payload(artifact).grids[0].x_edges == tuple(candidate.x_edges)
+    repository = recorder.repository
+    assert repository.payload(artifact).grids[0].x_edges == tuple(candidate.x_edges)
+    state = resolve_workflow_result(repository, execution, link)
+    result = prepare_visualization(repository, visualization_key(repository, state, link.source_id))
+    assert not result.detections
+    grid, = result.grids
+    assert grid.candidate_edges == (tuple(candidate.x_edges), tuple(candidate.y_edges))
+    assert not grid.accepted
     assert not logs
+
+
+def test_numeric_aggregate_requires_its_detection_and_yields_to_bound_individual():
+    from recognition_lab.history.result_snapshots import (
+        DetectionSnapshot, GridResultSnapshot, NumericResultSnapshot, NumericResultsSnapshot,
+    )
+
+    recorder, _, context, _, _ = setup()
+    repo = recorder.repository
+    store = repo.store
+    image, *_ = store.initial_artifacts(context.id)
+    earlier = store.create_execution(context.id, 'all recognition')
+    execution = store.create_execution(context.id, 'all recognition')
+    snapshot = GridResultSnapshot((
+        DetectionSnapshot('timer', .9, (1, 1, 5, 5)),
+        DetectionSnapshot('mine_counter', .8, (7, 1, 11, 5)),
+    ), (), None, False)
+    previous, current = [
+        repo.record_result_payload(context.id, 'recognition_detection', snapshot, producer_id=owner.id)
+        for owner in (earlier, execution)
+    ]
+    operation = store.create_operation(execution.id, 'Numeric recognition', category='numeric')
+    store.add_input(operation.id, current.id)
+    timer = NumericResultSnapshot(0, '12', (4, 4), (8, 8), (), (1, 1, 5, 5), False, 1, 'timer')
+    counter = replace(timer, detection_index=1, text='06', detection_name='mine_counter')
+    individual = repo.record_result_payload(context.id, 'recognition_numeric', timer, producer_id=operation.id)
+    stale = repo.record_result_payload(
+        context.id, 'recognition_numeric_aggregate',
+        NumericResultsSnapshot((replace(counter, text='99'),), previous.id), producer_id=earlier.id)
+    aggregate = repo.record_result_payload(
+        context.id, 'recognition_numeric_aggregate',
+        NumericResultsSnapshot((replace(timer, text='11'), counter), current.id), producer_id=execution.id)
+    repo.link_result(execution.id, disposition='partial', source_id=image.id,
+                     artifacts=(current.id, individual.id, stale.id, aggregate.id))
+    link, = store.get(execution.id).recognition_results
+    state = resolve_workflow_result(repo, execution, link)
+    prepared = prepare_visualization(repo, visualization_key(repo, state, image.id))
+
+    assert prepared.numeric_labels == ((0, '12'), (1, '06'))
+    assert prepared.numeric_results == ((individual.id, timer), (aggregate.id, counter))

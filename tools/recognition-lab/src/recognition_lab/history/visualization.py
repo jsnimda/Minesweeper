@@ -7,13 +7,15 @@ import numpy as np
 from ..execution import Execution, InputContext, Operation
 from .gameplay_presentation import is_gameplay, only, reused_grid
 from .resolution import resolve_state
-from .result_snapshots import CellResultSnapshot, GeometrySnapshot, GridResultSnapshot, NumericResultSnapshot
+from .result_snapshots import (CellResultSnapshot, GeometrySnapshot, GridResultSnapshot,
+                               NumericResultSnapshot, NumericResultsSnapshot)
 
 DETECTION = 'recognition_detection'
 GEOMETRY = 'recognition_geometry'
 CELLS = 'recognition_cells'
 NUMERIC = 'recognition_numeric'
-KINDS = (DETECTION, GEOMETRY, CELLS, NUMERIC)
+NUMERIC_AGGREGATE = 'recognition_numeric_aggregate'
+KINDS = (DETECTION, GEOMETRY, CELLS, NUMERIC, NUMERIC_AGGREGATE)
 
 
 @dataclass(frozen=True)
@@ -78,7 +80,7 @@ def standalone_solver(record):
 
 def visualization_key(repository, state, observation_id):
     """Only recognition relationships relevant to this observation invalidate preparation."""
-    if isinstance(state.record, InputContext) or is_gameplay(state):
+    if isinstance(state.record, InputContext):
         return ()
     record = state.record
     kinds = KINDS
@@ -96,7 +98,7 @@ def visualization_key(repository, state, observation_id):
                      repository.store.input_artifacts(item.reference.producer_id)
                      if ref.artifact_type in KINDS) if item.reference.producer_id is not None else ())
         for item in state.results_for(observation_id) if item.reference.artifact_type in kinds
-        and (not solver or 'input' in item.roles)
+        and (not solver or 'input' in item.roles or bool(record.recognition_results))
     )
 
 
@@ -195,7 +197,10 @@ def prepare_visualization(repository, key, *, consumed_cells=False, reuse=None):
     boards = []
     board_indices = []
     cells = []
-    if geometry is not None and detection is not None:
+    if geometry is None or detection is None:
+        cells = [(item.reference.id, value) for item in cell_items
+                 if (value := load(item, CellResultSnapshot)) is not None]
+    else:
         values = [(item.reference.id, load(item, CellResultSnapshot)) for item in cell_items
                   if dependency(item, GEOMETRY) == geometry
                   and (dependency(item, DETECTION) == detection
@@ -213,21 +218,28 @@ def prepare_visualization(repository, key, *, consumed_cells=False, reuse=None):
                                             np.asarray(value.predictions),
                                             np.asarray(value.visible_probabilities).max(axis=-1)))
 
-    values = [(item.reference.id, load(item, NumericResultSnapshot)) for item in numeric_items
-              if detection is not None and dependency(item, DETECTION) == detection]
-    counts = Counter(value.detection_index for _, value in values if value is not None)
+    def compatible_numeric(value):
+        return (value is not None and 0 <= value.detection_index < len(detections)
+                and detections[value.detection_index].name in ('timer', 'mine_counter')
+                and value.detection_name in (None, detections[value.detection_index].name))
+
+    values = [(item.reference.id, value) for item in numeric_items
+              if detection is not None and dependency(item, DETECTION) == detection
+              and compatible_numeric(value := load(item, NumericResultSnapshot))]
+    individual_indices = {value.detection_index for _, value in values}
+    if detected is not None:
+        for item in candidates(NUMERIC_AGGREGATE):
+            aggregate = load(item, NumericResultsSnapshot)
+            if aggregate is not None and aggregate.detection_artifact == detection.reference.id:
+                values.extend((item.reference.id, value) for value in aggregate.results
+                              if compatible_numeric(value) and value.detection_index not in individual_indices)
+    counts = Counter(value.detection_index for _, value in values)
     labels = tuple((value.detection_index, value.text) for _, value in values
-                   if value is not None and counts[value.detection_index] == 1
-                   and 0 <= value.detection_index < len(detections)
-                   and detections[value.detection_index].name in ('timer', 'mine_counter')
-                   and value.detection_name in (None, detections[value.detection_index].name))
+                   if counts[value.detection_index] == 1)
     return HistoricalVisualization(
         detections, grids, tuple(boards), labels,
         detection.reference.id if detected is not None else None,
         geometry.reference.id if fitted is not None else None,
-        tuple(cells), tuple((artifact, value) for artifact, value in values
-                            if value is not None and 0 <= value.detection_index < len(detections)
-                            and detections[value.detection_index].name in ('timer', 'mine_counter')
-                            and value.detection_name in (None, detections[value.detection_index].name)),
+        tuple(cells), tuple(values),
         tuple(board_indices), reuse is not None,
     )

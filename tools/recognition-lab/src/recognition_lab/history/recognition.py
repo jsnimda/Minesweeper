@@ -464,7 +464,9 @@ class RecognitionExecutionRecorder:
                 else:
                     record_numeric(value, numeric)
             if unattributed:
-                artifact = record('recognition_numeric_aggregate', lambda: NumericResultsSnapshot(tuple(unattributed)))
+                detection_id = detection_ref.id if detection_ref is not None and aggregate_is_coherent else None
+                artifact = record('recognition_numeric_aggregate',
+                                  lambda: NumericResultsSnapshot(tuple(unattributed), detection_id))
                 if artifact is not None:
                     if aggregate_is_coherent:
                         numeric_refs.append((artifact.id, tuple(unattributed_values)))

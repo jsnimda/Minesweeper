@@ -7,9 +7,10 @@ from ..gameplay import select_guess
 from ..history.dense_presentation import RecordedDenseEvidence, dense_outputs, dense_snapshot
 from ..viewer.content import ViewerContent
 from ..history.solver_visualization import prepare_solver
-from ..history.resolution import ResolvedArtifact, resolve_state
-from ..history.gameplay_presentation import gameplay_views, is_gameplay
-from ..history.visualization import (gameplay_visualization_key, prepare_visualization,
+from ..execution import Execution, InputContext, Iteration, Operation
+from ..history.resolution import displayed_result_link, resolve_state, resolve_workflow_result
+from ..history.gameplay_presentation import capture_accepted, is_gameplay, only, reused_grid
+from ..history.visualization import (prepare_visualization,
                                       standalone_solver, visualization_key)
 from ..viewer.cell_visualization import CONFIDENCE_LEGEND, STATE_LEGEND, draw_cell_outline
 from ..viewer.rendering import RecognitionStyle, draw, draw_selection, rendering_availability
@@ -25,6 +26,7 @@ class HistoryViewer:
     def __init__(self, window):
         self.window = window
         self.record = self.saved = self.state = None
+        self._result_key = self._result_role = self._inspection_state = None
         self._solver_key = self._image_key = self._visualization_key = None
         self.prepared = self.presentation = self._inspector_key = None
         self._saved_layers = ()
@@ -32,8 +34,6 @@ class HistoryViewer:
         self.solver = None
         self._images = []
         self._source = self._dense_key = self.dense = self.content = None
-        self._gameplay_views = {}
-        self._gameplay_keys = {}
         self.mode = QComboBox()
         self.mode.setToolTip('Recorded images associated with the selected record')
         self.mode_action = window.viewer_toolbar.insertWidget(window.actions['geometry_viewer'], self.mode)
@@ -62,10 +62,20 @@ class HistoryViewer:
         if not self.can_inspect():
             w.history_panel.return_to_live()
             return
-        state = resolve_state(w.history_recorder.repository, identity)
-        if state is None:
+        identity, role = identity if isinstance(identity, tuple) else (identity, None)
+        repo = w.history_recorder.repository
+        try:
+            record = repo.store.get(identity)
+        except KeyError:
             w.history_panel.return_to_live()
             return
+        if not isinstance(record, (Execution, InputContext, Iteration, Operation)):
+            w.history_panel.return_to_live()
+            return
+        owner = self._workflow(record)
+        if (role is not None or self._result_key is None or owner.id != self._result_key[0]
+                or isinstance(record, Execution) and not w.history_panel.inspection_only):
+            self._result_role = role
         if not self.active:
             self.saved = (w.canvas.source_image, w.canvas.transform, w.canvas.mode,
                           w.workspace.currentWidget(), w.inspector_pages.currentWidget(),
@@ -82,80 +92,101 @@ class HistoryViewer:
                 (setter, getter()) for _, _, _, getter, setter, _ in w.layer_default_settings)
             self.mode_action.setVisible(True)
             w.workspace.setCurrentWidget(w.viewer_container)
-        self._apply(state)
+        self._inspect_record(record, owner)
         w.update_secondary_viewer_toolbar()
         w.refresh_inspector_tabs(restore=w.history_inspector)
         w.update_action_states()
 
+    def _workflow(self, record):
+        if isinstance(record, (Execution, InputContext)):
+            return record
+        return self.window.history_recorder.repository.store.get(record.execution_id)
+
     def refresh(self):
         if not self.active or not self.can_inspect():
             return
-        state = resolve_state(self.window.history_recorder.repository, self.record.id)
-        if state is None:
-            self.window.history_panel.return_to_live()
-        else:
-            self._apply(state)
-
-    def _apply(self, state):
-        if state == self.state:
-            return
-        previous = self.state
-        index = self.mode.currentIndex()
-        selected = self._images[index] if 0 <= index < len(self._images) else None
-        same_record = previous is not None and previous.record.id == state.record.id
-        self.state = state
-        self.record = state.record
         repo = self.window.history_recorder.repository
-        self._gameplay_views = {}
-        self._gameplay_keys = {}
-        self._images = list(state.observations)
-        default_id = None
-        if is_gameplay(state):
-            views = gameplay_views(repo, state)
-            self._gameplay_views = {view.observation.id if view.observation else None: view for view in views}
-            default_id = views[0].observation.id if views[0].observation else None
-            ordered = [self._gameplay_views[item.reference.id] for item in state.observations
-                       if item.reference.id in self._gameplay_views]
-            ordered.extend(view for view in views if view not in ordered)
-            self._images = [ResolvedArtifact(view.observation, (), repo.has_payload(view.observation.id), (),
-                                             (view.observation.id,))
-                            for view in ordered if view.observation is not None]
+        try:
+            record = repo.store.get(self.record.id)
+        except KeyError:
+            self.window.history_panel.return_to_live()
+            return
+        self._inspect_record(record, self._workflow(record))
+
+    def _inspect_record(self, record, owner):
+        w = self.window
+        repo = w.history_recorder.repository
+        link = displayed_result_link(owner, self._result_role) if isinstance(owner, Execution) else None
+        ids = (link.source_id, *link.artifact_ids) if link is not None else ()
+        legacy = None
+        if isinstance(owner, InputContext) or (owner.name == 'dense inspection' and link is None):
+            legacy = resolve_state(repo, owner.id)
+        key = (owner.id, link, tuple(repo.has_payload(identity) for identity in ids if identity is not None),
+               legacy.artifacts if legacy is not None else ())
+        result_changed = key != self._result_key
+        self.record = record
+        if result_changed:
+            same_legacy_owner = legacy is not None and self._result_key is not None and self._result_key[0] == owner.id
+            observation_id = self._image_key[0] if same_legacy_owner else None
+            self._result_key = key
+            self.state = legacy if legacy is not None else resolve_workflow_result(repo, owner, link)
+            self._apply_result(link, observation_id)
+
+        # The execution inspector still exposes operation inputs, outputs and
+        # causal evidence independently of what is displayed in the Viewer.
+        inspection = legacy if legacy is not None and record.id == owner.id else resolve_state(repo, record.id)
+        inspection_changed = inspection != self._inspection_state
+        if inspection_changed:
+            self._inspection_state = inspection
+            w.history_inspector.set_record(record, state=inspection)
+        if (result_changed or inspection_changed) and isinstance(record, Operation):
+            self._focus_operation(record)
+        self.inspect_selection()
+
+    def _apply_result(self, link, observation_id):
+        self._images = list(self.state.observations)
         with QSignalBlocker(self.mode):
             self.mode.clear()
-            selected_index = -1 if is_gameplay(state) else 0
-            for index, observation in enumerate(self._images):
+            for observation in self._images:
                 ref = observation.reference
                 label = 'Recaptured image' if ref.artifact_type == 'gameplay_recapture' else 'Input image'
-                view = self._gameplay_views.get(ref.id)
-                if view is not None:
-                    label += f' · {view.status}'
+                if link is not None and link.role != 'default':
+                    label += f' · {link.role.capitalize()}'
+                    if ref.artifact_type == 'gameplay_recapture' and not capture_accepted(
+                        self.window.history_recorder.repository, ref
+                    ):
+                        label += ' · Rejected or unconfirmed capture'
                 self.mode.addItem(f'{label} · {ref.id}')
-                preferred = selected.reference.id if same_record and selected is not None else default_id
-                if ref.id == preferred:
-                    selected_index = index
             if not self._images:
                 self.mode.addItem('Image unavailable')
-                selected_index = 0
-            self.mode.setCurrentIndex(selected_index)
-        self.window.history_inspector.set_record(state.record, state=state)
+            index = next((i for i, item in enumerate(self._images)
+                          if item.reference.id == observation_id), 0)
+            self.mode.setCurrentIndex(index)
         self.draw()
-        self.inspect_selection()
+
+    def _focus_operation(self, operation):
+        repo = self.window.history_recorder.repository
+        store = repo.store
+        outputs = store.output_artifacts(operation.id)
+        targets = {ref.id for ref in outputs}
+        displayed = {item.reference for item in self.state.artifacts}
+        if any(ref in displayed and ref.artifact_type == 'solver_result' for ref in outputs):
+            targets.update(ref.id for ref in store.input_artifacts(operation.id)
+                           if ref.artifact_type == 'recognition_cells')
+        if targets and self.presentation.focus_artifacts(targets):
+            self.window.result_tree_controller.sync_selection()
 
     def update_solver(self, observation):
         w = self.window
         refs = [item for item in self.state.artifacts
                 if item.reference.artifact_type == 'solver_result' and 'output' in item.roles]
         observation_id = observation.reference.id if observation is not None else None
-        standalone = standalone_solver(self.record)
+        standalone = standalone_solver(self.state.record)
         # A board-level summary may be shown when its image provenance is unknown.
         result = next((item for item in reversed(refs)
                        if not item.observation_ids or item.observation_ids == (observation_id,)), None)
-        view = self._gameplay_views.get(observation_id)
-        if is_gameplay(self.state):
-            ref = view.solver if view is not None else None
-            repo = w.history_recorder.repository
-            result = ResolvedArtifact(ref, (), repo.has_payload(ref.id), (), ()) if ref is not None else None
-        elif standalone:
+        gameplay = is_gameplay(self.state)
+        if standalone or gameplay:
             result = refs[0] if len(refs) == 1 else None
         key = (result, observation_id, self._visualization_key)
         if key == self._solver_key:
@@ -169,7 +200,7 @@ class HistoryViewer:
             except (KeyError, TypeError, ValueError):
                 pass
         self.solver = prepare_solver(w.history_recorder.repository, self.state, result, observation,
-                                     self.prepared, analysis, gameplay=is_gameplay(self.state)) if self._source is not None else None
+                                     self.prepared, analysis, gameplay=gameplay) if self._source is not None else None
         dashboard = w.solver_dashboard
         values = {key: 'Unavailable' for key in dashboard.fields}
         if analysis is not None:
@@ -178,7 +209,7 @@ class HistoryViewer:
                           method=text(analysis['method']), completion=text(analysis['status']),
                           consistency=text(analysis['consistency']), nodes=str(analysis['nodes']),
                           search_calls=str(analysis['search_calls']), readiness='Historical · read-only')
-            if standalone or view is not None:
+            if standalone or gameplay:
                 duration = payload.get('duration_ms')
                 if duration is not None:
                     values['duration'] = f'{duration:.1f} ms'
@@ -196,7 +227,7 @@ class HistoryViewer:
                             values['next_step'] = f'Guess at row {row + 1}, column {column + 1}'
                         elif self.solver.analysis.mines:
                             values['next_step'] = f'{len(self.solver.analysis.mines)} proven mines'
-            compatible = self.solver is not None if standalone or view is not None else bool(result.observation_ids)
+            compatible = self.solver is not None if standalone or gameplay else bool(result.observation_ids)
             dashboard.status.setText('Historical solver result' if compatible else
                                      'Historical solver result · image provenance unavailable')
         else: dashboard.status.setText('Historical solver result unavailable')
@@ -299,14 +330,18 @@ class HistoryViewer:
                     pass
             self._source = image
             self.content.reset_navigation()
-        consumed_cells = standalone_solver(self.record)
-        if is_gameplay(self.state):
-            if image_key[0] not in self._gameplay_keys:
-                self._gameplay_keys[image_key[0]] = gameplay_visualization_key(
-                    repository, self._gameplay_views.get(image_key[0]))
-            evidence, reuse = self._gameplay_keys[image_key[0]]
-        else:
-            evidence, reuse = visualization_key(repository, self.state, image_key[0]), None
+        consumed_cells = standalone_solver(self.state.record)
+        evidence = visualization_key(repository, self.state, image_key[0])
+        refs = [item.reference for item in self.state.artifacts]
+        cell = only(refs, ('recognition_cells',))
+        image = observation.reference if observation is not None else None
+        reuse = None
+        if cell is not None and image is not None and any(
+            ref.artifact_type == 'gameplay_recognition_binding' for ref in refs
+        ):
+            candidate = reused_grid(repository, cell, image)
+            if candidate is not None and all(ref in refs for ref in candidate[:2]):
+                reuse = candidate
         key = (consumed_cells, evidence, reuse)
         if key != self._visualization_key:
             self._visualization_key = key
@@ -471,6 +506,7 @@ class HistoryViewer:
             setter(value)
         self._saved_layers = ()
         self.record = self.saved = self.state = None
+        self._result_key = self._result_role = self._inspection_state = None
         self._solver_key = self._image_key = self._visualization_key = None
         self.prepared = self.presentation = self._inspector_key = None
         self._source = self._dense_key = self.dense = self.content = None
@@ -489,8 +525,6 @@ class HistoryViewer:
         self.selected_cell = self._cell_inspector_key = None
         self.solver = None
         self._images = []
-        self._gameplay_views = {}
-        self._gameplay_keys = {}
         self.mode_action.setVisible(False)
         w.canvas.set_image(image)
         w.canvas.set_contextual_evidence(evidence)

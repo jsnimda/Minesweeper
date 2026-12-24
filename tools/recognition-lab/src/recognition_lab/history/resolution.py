@@ -50,6 +50,30 @@ def gameplay_cell_binding(repository, references):
                     yield output.id
 
 
+def displayed_result_link(execution, role=None):
+    links = {link.role: link for link in execution.recognition_results}
+    if role is not None:
+        return links.get(role)
+    return links.get('default') or links.get('after') or links.get('before')
+
+
+def resolve_workflow_result(repository, owner, link):
+    """Project a workflow link into the existing recorded presentation state."""
+    if isinstance(owner, InputContext):
+        return resolve_state(repository, owner.id)
+    store = repository.store
+    context = store.get(owner.input_context_id)
+    source = link.source_id if link is not None else None
+    ids = dict.fromkeys((*((source,) if source is not None else ()),
+                        *(link.artifact_ids if link is not None else ())))
+    artifacts = tuple(
+        ResolvedArtifact(store.get(identity), ('output',), repository.has_payload(identity), (),
+                         (source,) if source is not None else ())
+        for identity in ids
+    )
+    return HistoricalState(owner, context, owner, None, artifacts)
+
+
 def resolve_state(repository, identity: str) -> HistoricalState | None:
     store = repository.store
     try:

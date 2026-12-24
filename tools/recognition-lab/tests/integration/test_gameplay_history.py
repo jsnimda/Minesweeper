@@ -230,15 +230,18 @@ def test_refresh_stage_failure_preserves_prior_evidence(app, game, monkeypatch, 
     assert all(op.status == Lifecycle.COMPLETED for op in stages[:-1])
     assert stages[-1].status == Lifecycle.FAILED and detail in stages[-1].outcome.detail
     viewer = w.history_viewer
-    viewer.select(execution.id)
+    panel = w.history_panel
+    assert panel.select_record(execution.id)
+    assert (execution.id, 'before') in panel.items
+    assert ((execution.id, 'after') in panel.items) == bool(after_links)
     initial = repo.store.initial_artifacts(context.id)[0]
-    expected = artifacts['gameplay_recapture'] if failure not in ('capture', 'mapping') else initial
+    expected = artifacts.get('gameplay_recapture', initial)
     assert viewer._image_key[0] == expected.id and viewer.solver is None
     if failure == 'mapping':
         viewer.select(stages[0].id)
         assert viewer._image_key[0] == artifacts['gameplay_recapture'].id
         assert 'Rejected' in viewer.mode.currentText()
-    viewer.return_to_live()
+    panel.return_to_live()
     assert w.solver_controller.current_result is None
 
 
@@ -353,7 +356,8 @@ def test_gameplay_history_tree_preserves_order_inspection_and_summary(app, game)
         node, _, _ = performance._nodes[performance.trace_key(source_identity)]
         assert node.duration_ms == operation.occurrence.occurrence.duration_ns / 1e6
         assert dict(node.details)['Operation lifecycle'] == f'{operation.duration_ns / 1e6:.3f} ms'
-    assert w.history_viewer.mode.count() == 2
+    assert (execution.id, 'before') in panel.items and (execution.id, 'after') in panel.items
+    assert 'After' in w.history_viewer.mode.currentText()
     assert w.solver_dashboard.fields['readiness'].text() == 'Historical · read-only'
     assert w.history_viewer.solver is None
     properties = w.history_inspector.properties
@@ -364,6 +368,16 @@ def test_gameplay_history_tree_preserves_order_inspection_and_summary(app, game)
     assert panel.select_record(operations[1].id)
     assert w.history_viewer.mode.count() == 1
     assert w.history_viewer.mode.currentText().startswith('Recaptured image')
+    assert panel.select_record((execution.id, 'before'))
+    before_result = w.history_viewer.presentation
+    before_source = w.canvas.source_image
+    panel.refresh()
+    panel.order_button.click()
+    assert panel.tree.currentItem() is panel.items[execution.id, 'before']
+    panel.order_button.click()
+    performance.select_trace_span(*diagnostics.preferred[operations[1].id])
+    assert w.history_viewer.record.id == operations[1].id
+    assert w.history_viewer.presentation is before_result and w.canvas.source_image is before_source
     assert panel.items[operations[1].id].parent().parent() is panel.items[execution.id]
     for ordered in (operations, tuple(reversed(operations))):
         assert panel.tree.topLevelItem(0) is panel.live_item
@@ -479,6 +493,8 @@ def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, gam
         assert resolved.observation_ids == (image.id,)
         viewer = w.history_viewer
         before_events = store.events(execution.id)
+        assert (execution.id, 'before') in w.history_panel.items
+        viewer.select((execution.id, 'before'))
         viewer.select(batch.id)
         assert viewer._image_key[0] == original_image.id
         assert viewer.solver is not None and viewer.solver.cell_artifact == original_cell.id
@@ -490,11 +506,12 @@ def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, gam
                        if batch_summary.child(i).text(0) == 'Actions')
         assert actions.child(0).text(0).startswith('Action 0 · reveal')
         viewer.select(recapture.id)
-        assert viewer._image_key[0] == image.id
-        assert not viewer.prepared.boards and viewer.solver is None
+        assert viewer._image_key[0] == original_image.id
+        viewer.select((execution.id, 'after'))
+        after = viewer.prepared
         viewer.select(cell_operation.id)
-        assert viewer.prepared.reused_geometry and viewer.prepared.boards
-        assert viewer.solver is None and not viewer.prepared.numeric_results
+        assert viewer.prepared is after and after.reused_geometry and after.boards
+        assert viewer.solver is not None and not after.numeric_results
         transform, prepared_image = w.canvas.transform, w.canvas.source_image
         w.canvas.clicked.emit(transform.to_viewport(8, 4))
         selected = viewer.selected_cell
@@ -507,8 +524,7 @@ def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, gam
         for owner in (execution, store.get(batch.iteration_id)):
             viewer.select(owner.id)
             assert viewer._image_key[0] == image.id and viewer.solver is not None
-        viewer.mode.setCurrentIndex(next(i for i, item in enumerate(viewer._images)
-                                         if item.reference == original_image))
+        viewer.select((execution.id, 'before'))
         assert viewer.solver is not None and viewer.solver.cell_artifact == original_cell.id
         assert viewer.selected_cell is None
         assert store.events(execution.id) == before_events

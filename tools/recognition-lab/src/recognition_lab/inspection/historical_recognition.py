@@ -34,6 +34,7 @@ class HistoricalRecognition:
         for artifact, value in result.numeric_results:
             identity = ResultId((*detection_token, artifact), 'numeric', value.detection_index)
             numerics[value.detection_index].append(self._add(identity, value, value.detection_index))
+        attached_cells = set()
         for index, grid in enumerate(result.grids):
             detection_index = grid.detection_index
             associated = (0 <= detection_index < len(result.detections)
@@ -46,6 +47,7 @@ class HistoricalRecognition:
                                           detection_index if associated else None, owner))
             if associated and sum(g.detection_index == detection_index for g in result.grids) == 1:
                 for artifact, value in cells[detection_index]:
+                    attached_cells.add(artifact)
                     children.append(self._add(ResultId((*geometry_token, artifact), 'cell', index),
                                               value, detection_index, owner))
             node = self._add(owner, grid, detection_index if associated else None, owner, children)
@@ -53,6 +55,10 @@ class HistoricalRecognition:
                 geometries[detection_index].append(node)
             else:
                 orphans.append(node)
+        for artifact, value in result.cell_results:
+            if artifact not in attached_cells:
+                identity = ResultId((observation, None, None, artifact), 'cell', value.detection_index)
+                orphans.append(self._add(identity, value, None))
         boards = dict(zip(result.board_indices, result.boards, strict=True))
         cell_ids = {value.detection_index: identity for identity, value in self._values.items()
                     if identity.kind == 'cell' and value.detection_index in boards}
@@ -101,6 +107,18 @@ class HistoricalRecognition:
         if target != self.selected:
             self.selected = target
             self.changed()
+
+    def focus_artifacts(self, artifacts):
+        matches = [identity for identity in self._nodes
+                   if identity.kind in ('detection', 'geometry', 'cell', 'numeric', 'dense')
+                   and identity.snapshot[-1] in artifacts]
+        if len(matches) == 1:
+            self.select(matches[0])
+        elif matches and all(identity.kind in ('detection', 'geometry') for identity in matches):
+            self.select(self.overview)
+        else:
+            return False
+        return True
 
     def node(self, identity):
         return self._nodes.get(identity)
@@ -178,7 +196,9 @@ class HistoricalRecognition:
             sections = (group_section(identity.kind, len(item.children)),)
         elif identity.kind == 'cell':
             provenance.append(('Model load ID', value.model_id))
-            sections = (_recorded_cell_section(value), *self._geometry_sections(identity, self.grid(identity)),
+            grid = self.grid(identity)
+            geometry = self._geometry_sections(identity, grid) if grid is not None else ()
+            sections = (_recorded_cell_section(value), *geometry,
                         _recorded_cell_properties(value))
         elif identity.kind in ('geometry', 'lattice'):
             sections = (*self._geometry_sections(identity, value), _recorded_geometry_properties(value.crop))

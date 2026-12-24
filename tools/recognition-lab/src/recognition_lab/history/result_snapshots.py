@@ -129,6 +129,7 @@ def numeric_result_snapshot(result):
 class NumericResultsSnapshot:
     """Returned numeric values whose individual producing attempt is unknown."""
     results: tuple[NumericResultSnapshot, ...]
+    detection_artifact: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

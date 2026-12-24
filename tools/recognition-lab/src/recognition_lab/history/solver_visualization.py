@@ -40,10 +40,11 @@ def prepare_solver(repository, state, result, observation, recognition, analysis
         if not (standalone_solver(producer) or
                 isinstance(producer, Operation) and producer.name == 'Solver analysis'):
             return None
-        state = resolve_state(repository, producer.id)
     elif (not standalone_solver(state.record) or producer.id != state.record.id
           or result.observation_ids != (observation.reference.id,)):
         return None
+
+    state = resolve_state(repository, producer.id)
 
     def exact_input(kinds):
         matches = [item for item in state.artifacts
