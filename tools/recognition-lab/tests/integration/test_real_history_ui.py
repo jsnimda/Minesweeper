@@ -505,6 +505,25 @@ def test_selected_history_refreshes_relationships_and_snapshots(window, tmp_path
     assert not viewer.active and window.session.frame is frame
 
 
+
+def test_shared_source_keeps_viewport_across_artifact_references(window, tmp_path):
+    recorder, context = prepare(window, tmp_path)
+    repo = recorder.repository
+    first, _ = repo.store.initial_artifacts(context.id)
+    second = repo.record_source_observation(context.id, window.session.frame)
+    execution = repo.store.create_execution(context.id, 'Detection')
+    repo.link_result(execution.id, disposition='partial', source_id=second.id)
+
+    viewer, canvas = window.history_viewer, window.canvas
+    viewer.select(context.id)
+    image = canvas.source_image
+    canvas.set_transform(ViewportTransform(2, 7, 11))
+    transform = canvas.transform
+    viewer.select(execution.id)
+    assert first.id != second.id and viewer._image_key[0] == second.id
+    assert canvas.source_image is image and canvas.transform == transform
+    viewer.return_to_live()
+
 def test_observation_switch_and_late_payload_refresh(app, window, tmp_path, monkeypatch):
     from recognition_lab.history.result_snapshots import DetectionSnapshot, GridResultSnapshot
 

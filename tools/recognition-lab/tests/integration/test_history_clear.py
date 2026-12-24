@@ -36,6 +36,8 @@ def test_clear_preserves_live_state_and_solver_resumes(app, game):
     assert store.input_artifacts(execution.id) and store.output_artifacts(execution.id)
     link, = execution.recognition_results
     assert link.source_id == store.initial_artifacts(context.id)[0].id
+    assert recorder.repository.source(link.source_id) is frame
+    assert recorder.repository.payload(link.source_id) is frame.image
     assert {store.get(key).artifact_type for key in link.artifact_ids} == {
         'recognition_cells', 'solver_input', 'solver_result'}
     assert not ({link.source_id, *link.artifact_ids} & set(deleted))

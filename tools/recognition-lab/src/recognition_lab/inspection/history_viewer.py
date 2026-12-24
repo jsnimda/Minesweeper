@@ -29,6 +29,7 @@ class HistoryViewer:
         self.selected_cell = self._cell_inspector_key = None
         self.solver = None
         self._source = self._source_description = self.content = None
+        self._displayed_source_key = None
         window.history_panel.can_inspect = self.can_inspect
         window.history_panel.record_selected.connect(self.select)
         window.history_panel.records_refreshed.connect(self.refresh)
@@ -281,13 +282,15 @@ class HistoryViewer:
         w = self.window
         repository = w.history_recorder.repository
         image_key = (observation.reference.id, observation.available) if observation is not None else (None, False)
-        image_changed = image_key != self._image_key
-        if image_changed:
-            self._image_key = image_key
+        self._image_key = image_key
+        source = repository.source(image_key[0]) if image_key[1] else None
+        display_key = source if source is not None else image_key
+        if display_key != self._displayed_source_key:
+            self._displayed_source_key = display_key
             image = None
             if image_key[1] and repository.image_dimensions(image_key[0]) is not None:
                 try:
-                    image = Image.fromarray(repository.payload(image_key[0]))
+                    image = Image.fromarray(source.image if source is not None else repository.payload(image_key[0]))
                 except (KeyError, ValueError):
                     pass
             self._source = image
@@ -344,7 +347,7 @@ class HistoryViewer:
 
     def update_content(self):
         w = self.window
-        self.content.update_recorded_source(self._source, self._image_key)
+        self.content.update_recorded_source(self._source, self._displayed_source_key)
         size = w.canvas.image_size
         w.content_label.setText(f'Historical · {self._source_description}')
         w.image_status.setText(f'Historical: {size[0]} × {size[1]}' if size else 'Historical image unavailable')
@@ -459,6 +462,7 @@ class HistoryViewer:
         self._solver_key = self._image_key = self._visualization_key = None
         self.prepared = self.presentation = self._inspector_key = None
         self._source = self._source_description = self.content = None
+        self._displayed_source_key = None
         w.result_tree_controller.set_presentation(None)
         w.update_empty_states()
         w.inspector_controller.refresh()

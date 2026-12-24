@@ -69,7 +69,7 @@ def test_obsolete_completion_cannot_publish(job, change):
     worker, done = job.pending.pop()
     value = worker()
     if change == 'image':
-        controller.session.frame.image = controller.session.frame.image.copy()
+        controller.session._frame = replace(controller.session.frame, image=controller.session.frame.image.copy())
     elif change == 'frame':
         controller.session.replace_frame(Frame(value.source_image, None, 'replaced'))
     elif change == 'snapshot':

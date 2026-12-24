@@ -39,7 +39,7 @@ def test_capture_execution_waits_and_restores(app, window, monkeypatch, region):
     record_capture = recorder.record_capture
 
     def record(*args, **kwargs):
-        assert window.session.frame is frame and not window.capture_in_progress
+        assert window.session.frame.image is frame.image and not window.capture_in_progress
         assert window.isVisible() and window.configuration_dialog.isVisible()
         return record_capture(*args, **kwargs)
 
@@ -133,7 +133,7 @@ def test_capture_execution_waits_and_restores(app, window, monkeypatch, region):
     assert window.history_viewer.record == execution
     assert tabs.currentWidget() is window.history_inspector
     assert performance_visible(window) and panel.historical
-    assert window.session.frame is frame
+    assert window.session.frame.image is frame.image
     assert panel._traces and retained not in panel._traces
     assert timeline.selected_identity == window.history_timeline.preferred[execution.id]
     window.select_inspector_page('performance')
@@ -147,7 +147,7 @@ def test_capture_execution_waits_and_restores(app, window, monkeypatch, region):
 
     window.history_panel.return_to_live()
     assert window.workspace.currentWidget() is workspace
-    assert window.session.frame is frame
+    assert window.session.frame.image is frame.image
     assert not panel.historical and panel._traces == (retained,)
     assert panel.selected_key == live_key and timeline.selected_identity == live_span
     assert window.diagnostics_panel.currentWidget() is timeline
@@ -202,7 +202,7 @@ def test_unsuccessful_capture_restores_and_discards_timing(window, monkeypatch, 
 
         def update_then_fail():
             update()
-            if not window.capture_in_progress and window.session.frame is frame and not warnings:
+            if not window.capture_in_progress and window.session.frame.image is frame.image and not warnings:
                 fail()
 
         monkeypatch.setattr(window, 'update_action_states', update_then_fail)
@@ -220,7 +220,7 @@ def test_unsuccessful_capture_restores_and_discards_timing(window, monkeypatch, 
     assert not window.capture_in_progress
     assert window.isVisible() and window.configuration_dialog.isVisible()
     if failure == 'restoration':
-        assert window.session.frame is frame and history.current_context is None
+        assert window.session.frame.image is frame.image and history.current_context is None
     else:
         assert window.overlay.isVisible()
         assert window.session.frame is old_frame and history.current_context == context

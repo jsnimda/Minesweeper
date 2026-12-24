@@ -1,10 +1,43 @@
 """Capture on the Qt thread; mappings are explicit and monitor-specific."""
 import sys
+from itertools import count
+from weakref import WeakKeyDictionary
 from time import perf_counter
 import numpy as np
 from PySide6.QtGui import QGuiApplication, QImage
 from ..recognition.results import DesktopMapping, validate_region
 from .frame import CaptureProvenance, Frame, FrameMetadata
+
+
+# Tokens identify live Qt screens without retaining their wrappers in a Frame.
+_screen_tokens = WeakKeyDictionary()
+_token_sequence = count(1)
+_MONITOR_KEYS = ('left', 'top', 'width', 'height')
+
+
+def screen_token(screen):
+    if screen is None:
+        return None
+    if screen not in _screen_tokens:
+        _screen_tokens[screen] = next(_token_sequence)
+    return _screen_tokens[screen]
+
+
+def capture_provenance(backend, monitor, region, high_resolution):
+    descriptor = (screen_token(monitor) if backend == 'Qt'
+                  else tuple(monitor[key] for key in _MONITOR_KEYS))
+    return CaptureProvenance(backend, descriptor, tuple(region) if region is not None else None,
+                             high_resolution)
+
+
+def capture_monitor(provenance):
+    if provenance.backend == 'MSS':
+        return dict(zip(_MONITOR_KEYS, provenance.monitor, strict=True))
+    if provenance.backend == 'Qt':
+        for screen in QGuiApplication.screens():
+            if screen_token(screen) == provenance.monitor:
+                return screen
+    raise ValueError('Capture monitor is unavailable')
 
 
 def _qt_rgb(qimage):
@@ -74,8 +107,7 @@ def capture_frame(backend, monitor, region=None, high_resolution=True):
     origin = (mapping.origin_x, mapping.origin_y) if mapping else 'unknown'
     return Frame(image, mapping,
                  f'{backend} | {identity}\nDesktop origin: {origin}; region offset: {x}, {y}; logical size: {w}×{h}\nPixels: {image.shape[1]}×{image.shape[0]}; DPR: {dpr}; scale: {image.shape[1]/w:.3f} × {image.shape[0]/h:.3f}\nCapture: {duration:.1f} ms; desktop mapping: {"available" if mapping else "unavailable (monitor mismatch)"}',
-                 CaptureProvenance(backend, dict(monitor) if isinstance(monitor, dict) else monitor,
-                                   tuple(region) if region is not None else None, high_resolution),
+                 capture_provenance(backend, monitor, region, high_resolution),
                  FrameMetadata('region capture' if region is not None else 'full-screen capture',
                                capture_duration_ms=duration, monitor_name=monitor_name,
                                monitor_bounds=bounds, display_dpr=dpr))

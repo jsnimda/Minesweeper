@@ -37,16 +37,12 @@ def validate_primary_mapping(frame, display, mouse_size):
         raise ValueError('Qt and mouse primary-monitor dimensions differ')
     capture = frame.capture
     if capture.backend == 'Qt':
-        if id(capture.monitor) != primary.identity:
+        if capture.monitor != primary.identity:
             raise ValueError('Capture is not from the primary monitor')
     elif capture.backend == 'MSS':
-        monitor = capture.monitor
-        if not isinstance(monitor, dict):
+        bounds = capture.monitor
+        if not isinstance(bounds, tuple) or len(bounds) != 4:
             raise ValueError('MSS monitor provenance is invalid')
-        try:
-            bounds = tuple(monitor[k] for k in ('left', 'top', 'width', 'height'))
-        except KeyError as exc:
-            raise ValueError('MSS monitor provenance is invalid') from exc
         if bounds != primary.geometry or sum(s.geometry == bounds for s in display.screens) != 1:
             raise ValueError('Capture monitor is secondary or ambiguous')
     else:

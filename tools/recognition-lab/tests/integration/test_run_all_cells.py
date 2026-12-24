@@ -1,4 +1,5 @@
 """Complete-job sequencing and publication without external artifacts."""
+from dataclasses import replace
 from types import SimpleNamespace
 
 from tests.support.recognition import recognition_controller, recognition_session
@@ -226,7 +227,7 @@ def test_changed_model_or_frame_does_not_publish():
     controller.publish_complete(outcome, image, ids)
     assert controller.session.selection.snapshot.result is previous
     pipeline.cell_id -= 1
-    controller.session.frame.image = controller.session.frame.image.copy()
+    controller.session._frame = replace(controller.session.frame, image=controller.session.frame.image.copy())
     controller.publish_complete(outcome, image, ids)
     assert controller.session.selection.snapshot.result is previous and len(logs) == 2
 
@@ -299,7 +300,6 @@ def test_run_all_then_standalone_keeps_both_grids_and_original_job_timing():
 
 @pytest.mark.parametrize('change', ['missing provenance', 'rejected', 'wrong grid', 'non-grid', 'unloaded'])
 def test_ineligible_cell_prevents_entire_run_all_publication(change):
-    from dataclasses import replace
 
     pipeline, _, _, result = setup_pipeline([True, True])
     image = np.zeros((20, 32, 3), dtype=np.uint8)
@@ -408,7 +408,6 @@ def test_cancellation_between_grids_and_progress():
 
 @pytest.mark.parametrize('change', ['overlap', 'missing', 'status', 'wrong_identity'])
 def test_inconsistent_multi_grid_outcome_is_rejected(change):
-    from dataclasses import replace
     pipeline, _, _, _ = setup_pipeline([True, True])
     image = np.zeros((20, 32, 3), dtype=np.uint8)
     outcome = pipeline.run_all(image, Settings(), pipeline.model_ids())

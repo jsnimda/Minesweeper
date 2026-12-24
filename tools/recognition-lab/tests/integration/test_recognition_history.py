@@ -100,7 +100,7 @@ def test_continued_frame_becomes_execution_input(app, window, tmp_path, monkeypa
     frame = Frame(np.full((20, 32, 3), 42, dtype=np.uint8), None, 'continued')
     monkeypatch.setattr(ui, 'capture_frame', lambda *args: frame)
     window.capture(False, continuation=True)
-    assert window.session.frame is frame
+    assert window.session.frame.image is frame.image
     window.pipeline.detect = lambda *args: RecognitionResult()
     window.recognition_controller.run('yolo')
     deliver(app, window.operations)
@@ -109,7 +109,8 @@ def test_continued_frame_becomes_execution_input(app, window, tmp_path, monkeypa
     image, = store.input_artifacts(execution.id)
     assert image.id != store.initial_artifacts(context.id)[0].id
     assert image.producer_id is None
-    assert np.array_equal(recorder.repository.payload(image.id), frame.image)
+    assert recorder.repository.source(image.id) is window.session.frame
+    assert recorder.repository.payload(image.id) is frame.image
 
 
 def test_failed_association_cancels_pending_record_without_affecting_live_result(app, window, tmp_path, monkeypatch):

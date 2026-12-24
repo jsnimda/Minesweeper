@@ -18,9 +18,8 @@ def frame(mapping=MAPPING, size=(32, 20)):
 
 
 def test_geometry_refresh_invalidates_old_cell_result_and_restores_inspected_cell(window):
+    window.set_frame(frame())
     original = initialized(window)
-    window.session.frame.mapping = MAPPING
-    window.session.frame.capture = CAPTURE
     selection = window.session.selection
     old_result = selection.snapshot.result
     generation = window.session.generation
@@ -62,18 +61,16 @@ def test_incompatible_refresh_leaves_state_unchanged(window, problem, message):
     window.set_frame(frame())
     initialized(window)
     session = window.session
-    session.frame.mapping = MAPPING
-    session.frame.capture = CAPTURE
     old = (session.frame, session.generation, session.selection.snapshot)
     new = frame()
     if problem == 'missing':
-        new.capture = None
+        new = replace(new, capture=None)
     elif problem == 'geometry':
         session.selection.grid().compact_result.candidate_geometry.x_edges[-1] = 100
     elif problem == 'dimensions':
         new = frame(size=(33, 20))
     elif problem == 'mapping':
-        new.mapping = replace(MAPPING, origin_x=4)
+        new = replace(new, mapping=replace(MAPPING, origin_x=4))
     with pytest.raises(ValueError, match=message):
         session.refresh_frame(new)
     assert (session.frame, session.generation, session.selection.snapshot) == old

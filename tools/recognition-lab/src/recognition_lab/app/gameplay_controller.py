@@ -1,5 +1,6 @@
 """One guarded gameplay cycle, coordinating GUI capture and worker inference."""
 from contextlib import contextmanager
+from dataclasses import replace
 import sys
 from threading import Lock, get_ident
 from time import perf_counter, perf_counter_ns
@@ -7,6 +8,7 @@ from time import perf_counter, perf_counter_ns
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QMessageBox
 
+from ..capture.screen import capture_monitor
 from ..gameplay_execution import GameplayExecutor
 from ..history.gameplay import GameplayExecutionRecorder
 from ..gameplay_readiness import bound_gameplay_readiness
@@ -122,14 +124,12 @@ class GameplayController:
         try:
             w.session.validate_refresh_frame(frame)
             capture = frame.capture
+            monitor = capture_monitor(capture)
             if capture.backend == 'MSS':
-                monitor = capture.monitor
-                x, y, width, height = (monitor[key] for key in ('left', 'top', 'width', 'height'))
-            elif capture.backend == 'Qt':
-                geometry = capture.monitor.geometry()
-                x, y, width, height = geometry.x(), geometry.y(), geometry.width(), geometry.height()
+                x, y, width, height = capture.monitor
             else:
-                raise ValueError('Unsupported capture backend')
+                geometry = monitor.geometry()
+                x, y, width, height = geometry.x(), geometry.y(), geometry.width(), geometry.height()
             rx, ry, rw, rh = validate_region(capture.region, width, height)
             mapping = frame.mapping
             if (mapping.origin_x, mapping.origin_y, mapping.logical_width, mapping.logical_height) != (x + rx, y + ry, rw, rh):
@@ -286,9 +286,8 @@ class GameplayController:
         from . import main_window
         p = self.frame.capture
         with self.timings.measure('capture'):
-            frame = main_window.capture_frame(p.backend, p.monitor, p.region, p.high_resolution)
-        frame.capture = p
-        return frame
+            frame = main_window.capture_frame(p.backend, capture_monitor(p), p.region, p.high_resolution)
+        return frame if frame.capture == p else replace(frame, capture=p)
 
     def _execute_batch(self):
         if self.window.operations.active:

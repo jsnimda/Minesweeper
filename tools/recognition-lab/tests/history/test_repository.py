@@ -1,7 +1,6 @@
 import numpy as np
 import pytest
 
-from recognition_lab.capture.frame import Frame, FrameMetadata
 from recognition_lab.execution import Lifecycle
 from recognition_lab.history import HistoryRepository, ImageFormat, ImageStorage
 from recognition_lab.history.images import StoredImage
@@ -20,13 +19,12 @@ def test_exact_image_roundtrip_and_independent_ownership(backend):
     repo.images.select_backend(backend)
     pixels = np.arange(105, dtype=np.uint8).reshape(5, 7, 3).copy()
     expected = pixels.copy()
-    frame = Frame(pixels, None, '', metadata=FrameMetadata('image'))
     first = repo.store.create_artifact(context.id, 'image', initial=True)
     second = repo.store.create_artifact(context.id, 'image', initial=True)
-    repo.register_image(first.id, frame.image)
-    repo.register_image(second.id, frame.image)
+    repo.register_image(first.id, pixels)
+    repo.register_image(second.id, pixels)
     assert first.id != second.id and repo.image_format(first.id) == backend
-    frame.image[:] = 0
+    pixels[:] = 0
     repo.images.select_backend(ImageFormat.RAW_RGB)
     restored = repo.payload(first.id)
     assert np.array_equal(restored, expected) and restored.flags.c_contiguous and restored.flags.owndata

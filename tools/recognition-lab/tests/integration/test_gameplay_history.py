@@ -35,7 +35,7 @@ def stages_for(repo, execution, status):
 
 def test_single_step_records_plan_report_and_results(app, game):
     context = context_for(game)
-    original = game.window.session.frame.image.copy()
+    original = game.window.session.frame
     game.window.gameplay_controller.start()
     wait_for_gameplay(game.window)
     repo, execution, artifacts = record_for(game, context)
@@ -44,7 +44,10 @@ def test_single_step_records_plan_report_and_results(app, game):
     assert execution.configuration.values['capture']['backend'] == 'MSS'
     assert execution.configuration.values['solver']['mode']
     assert execution.configuration.values['recognition']['cell']
-    assert np.array_equal(repo.payload(repo.store.input_artifacts(execution.id)[0].id), original)
+    before, after = execution.recognition_results
+    assert repo.source(before.source_id) is original
+    assert repo.source(after.source_id) is game.window.session.frame
+    assert repo.source(after.source_id) is not original
     assert repo.payload(artifacts['gameplay_plan'].id)['actions'] == ({'kind': 'reveal', 'cell': (0, 1)},)
     report = repo.payload(artifacts['gameplay_execution_report'].id)
     assert report['completed'] == ({'kind': 'reveal', 'cell': (0, 1)},) and report['finished']
@@ -544,8 +547,15 @@ def test_standalone_decision_and_consecutive_gameplay_bind_exact_inputs(app, gam
         original_image, original_cell, original_board, original_result = image, cell, board, result
     assert len(game.mouse.clicks) == 2
 
-    w.session.frame.image[0, 0, 0] ^= 255
-    controller.start()
+    pixels = w.session.frame.image.copy()
+    pixels[0, 0, 0] ^= 255
+    # Supply a different acquisition at the History boundary to exercise the
+    # conflicting-evidence resolver without changing the eligible live decision.
+    replacement = replace(w.session.frame, image=pixels)
+    image_for_frame = w.history_recorder.image_for_frame
+    with monkeypatch.context() as patch:
+        patch.setattr(w.history_recorder, 'image_for_frame', lambda frame: image_for_frame(replacement))
+        controller.start()
     controller.cancel()
     conflicting = store.children(context.id)[-1]
     plan_ref, *_ = store.output_artifacts(conflicting.id)

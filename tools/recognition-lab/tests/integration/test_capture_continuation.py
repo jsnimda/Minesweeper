@@ -83,7 +83,7 @@ def test_capture_continue_preserves_selection_and_updates_from_new_frame(app, wi
     wait_until(lambda: not window.capture_in_progress, 'Qt capture timer to deliver')
     assert requested == [250] and delivered == [app.thread()]
     state = window.session.selection
-    assert window.session.frame is frame and window.canvas.source_image.convert("RGB").tobytes() == frame.image.tobytes()
+    assert window.session.frame.image is frame.image and window.canvas.source_image.convert("RGB").tobytes() == frame.image.tobytes()
     assert state.selected_cell == (1, 2) and state.refresh_cells == ((0, 1),)
     assert state.cell_result.incremental_session is first.incremental_session
     assert 'carried forward' in window.result_tree.topLevelItem(0).child(0).child(0).text(0)
@@ -100,7 +100,7 @@ def test_capture_new_invalidates(window, monkeypatch):
     frame = Frame(np.array(Image.new('RGB', (32, 20))), None, 'new')
     monkeypatch.setattr(ui, 'capture_frame', lambda *args: frame)
     window.actions['capture_screen'].trigger()
-    assert window.session.frame is frame and window.session.result is None
+    assert window.session.frame.image is frame.image and window.session.result is None
     assert not window.actions['capture_continue'].isEnabled()
 
 
@@ -262,9 +262,8 @@ def test_region_capture_records_provenance_and_mapping(window, monkeypatch):
     monkeypatch.setattr(ui, 'select_region', lambda *args: (2, 3, 32, 20))
     monkeypatch.setattr(ui, 'capture_frame', lambda *args: frame)
     window.capture(True)
-    assert window.session.frame is frame
-    assert frame.capture.region == (2, 3, 32, 20)
-    assert frame.capture.monitor == monitor
+    assert window.session.frame.image is frame.image
+    assert window.session.frame.capture == ui.capture_provenance('Qt', monitor, (2, 3, 32, 20), True)
     assert frame.mapping.to_desktop(64, 40) == (-66, 73)
 
 

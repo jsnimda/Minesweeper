@@ -13,7 +13,7 @@ from recognition_lab.recognition.results import DesktopMapping
 def setup():
     monitor = object()
     display = DisplayConfiguration(id(monitor), (ScreenInfo(id(monitor), 'primary', (0, 0, 1200, 800), 2.0),))
-    frame = SimpleNamespace(capture=CaptureProvenance('Qt', monitor, (100, 50, 400, 300), True),
+    frame = SimpleNamespace(capture=CaptureProvenance('Qt', id(monitor), (100, 50, 400, 300), True),
                             mapping=DesktopMapping(100, 50, 400, 300, 800, 600), size=(800, 600))
     return frame, display, (1200, 800)
 
@@ -50,7 +50,7 @@ def test_unrelated_secondary_monitor_does_not_require_calibration(setup):
 def test_rejects_invalid_capture_or_display(setup, problem):
     frame, display, size = setup
     if problem == 'secondary':
-        frame.capture = replace(frame.capture, monitor=object())
+        frame.capture = replace(frame.capture, monitor=999)
     elif problem == 'dimensions':
         size = (2400, 1600)
     elif problem == 'origin':
@@ -68,9 +68,9 @@ def test_rejects_invalid_capture_or_display(setup, problem):
 def test_mss_primary_provenance_is_supported_and_secondary_is_rejected(setup, monkeypatch):
     frame, display, size = setup
     monkeypatch.setattr(coordinate_verification.sys, 'platform', 'darwin')
-    frame.capture = CaptureProvenance('MSS', dict(left=0, top=0, width=1200, height=800), (100, 50, 400, 300), True)
+    frame.capture = CaptureProvenance('MSS', (0, 0, 1200, 800), (100, 50, 400, 300), True)
     validate_primary_mapping(frame, display, size)
-    frame.capture.monitor['left'] = 1200
+    frame.capture = replace(frame.capture, monitor=(1200, 0, 1200, 800))
     with pytest.raises(ValueError, match='secondary or ambiguous'):
         validate_primary_mapping(frame, display, size)
 
@@ -95,7 +95,7 @@ def test_qt_rejects_inconsistent_or_unsupported_scales(setup, pixels):
 def test_supported_capture_scales(setup, monkeypatch, backend, high_resolution, platform, pixels):
     frame, display, size = setup
     monkeypatch.setattr(coordinate_verification.sys, 'platform', platform)
-    monitor = frame.capture.monitor if backend == 'Qt' else dict(left=0, top=0, width=1200, height=800)
+    monitor = frame.capture.monitor if backend == 'Qt' else (0, 0, 1200, 800)
     frame.capture = CaptureProvenance(backend, monitor, (100, 50, 400, 300), high_resolution)
     frame.mapping = replace(frame.mapping, pixel_width=pixels[0], pixel_height=pixels[1])
     frame.size = pixels
@@ -106,7 +106,7 @@ def test_supported_capture_scales(setup, monkeypatch, backend, high_resolution, 
 def test_mss_macos_rejects_scale_incompatible_with_resolution_mode(setup, monkeypatch, high_resolution, pixels):
     frame, display, size = setup
     monkeypatch.setattr(coordinate_verification.sys, 'platform', 'darwin')
-    frame.capture = CaptureProvenance('MSS', dict(left=0, top=0, width=1200, height=800),
+    frame.capture = CaptureProvenance('MSS', (0, 0, 1200, 800),
                                       (100, 50, 400, 300), high_resolution)
     frame.mapping = replace(frame.mapping, pixel_width=pixels[0], pixel_height=pixels[1])
     frame.size = pixels

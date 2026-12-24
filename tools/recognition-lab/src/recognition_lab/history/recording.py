@@ -1,9 +1,7 @@
 """Explicit independent-acquisition recording on the application GUI thread."""
 from dataclasses import asdict
 from pathlib import Path
-from weakref import ref
-
-import numpy as np
+from weakref import WeakKeyDictionary, ref
 
 from ..execution import InputContext, Lifecycle, Outcome
 from .repository import HistoryRepository
@@ -15,7 +13,7 @@ class HistoryRecorder:
     def __init__(self, repository: HistoryRepository | None = None):
         self.repository = repository if repository is not None else HistoryRepository()
         self._current_id = None
-        self._frame_ref = None
+        self._sources = WeakKeyDictionary()
         self._image_artifact_id = None
         self._resume_source = None
         self._solver_artifacts = {}
@@ -38,7 +36,7 @@ class HistoryRecorder:
     def invalidate(self) -> None:
         """Forget the live association when recording cannot be completed."""
         self._current_id = None
-        self._frame_ref = None
+        self._sources.clear()
         self._image_artifact_id = None
         self._solver_artifacts.clear()
         self.acquisition_execution_id = None
@@ -57,6 +55,14 @@ class HistoryRecorder:
         context = self.current_context
         if context is None and self._resume_source is not None and frame is not None:
             source_type, description = self._resume_source
+            # A continuation may have replaced the Live acquisition while its
+            # old context still described the original file or screen capture.
+            if frame.capture is not None:
+                region = frame.capture.region is not None
+                source_type = 'region capture' if region else 'screen capture'
+                description = 'Region capture' if region else 'Screen capture'
+            elif frame.metadata is not None and frame.metadata.file_path is not None:
+                source_type, description = 'image file', Path(frame.metadata.file_path).name
             context = self.record_acquisition(frame, source_type=source_type, source_description=description)
         return context
 
@@ -74,12 +80,12 @@ class HistoryRecorder:
                 'high_resolution': frame.capture.high_resolution,
             },
         }
-        context = self.repository.record_acquisition(source_type=source_type,
-                    source_description=source_description, image=frame.image, metadata=metadata)
+        context = self.repository.record_source_acquisition(source_type=source_type,
+                    source_description=source_description, source=frame, metadata=metadata)
         self._resume_source = None
         self._current_id = context.id
-        self._frame_ref = ref(frame)
         self._image_artifact_id = self.repository.store.initial_artifacts(context.id)[0].id
+        self._sources[frame] = self._image_artifact_id
         return context
 
     def associate_solver(self, result, board, artifact):
@@ -94,29 +100,18 @@ class HistoryRecorder:
 
     def associate_observation(self, frame, artifact):
         if self.current_context is not None and artifact.input_context_id == self.current_context.id:
-            self._frame_ref = ref(frame)
-            self._image_artifact_id = artifact.id
+            self._sources[frame] = artifact.id
 
     def image_for_frame(self, frame):
-        """Find or snapshot the actual frame within the current input context.
-
-        A retained observation is reused only while the same frame still has
-        identical pixels. A changed or replaced frame is a new observation, not
-        a new input context. Baseline reconstruction is handled separately.
-        """
+        """Find or retain this acquisition within the current input context."""
         context = self.current_context
         if context is None:
             return None
-        if self._frame_ref is not None and self._frame_ref() is frame and self._image_artifact_id is not None:
-            try:
-                prior = self.repository.payload(self._image_artifact_id)
-                if np.array_equal(prior, frame.image):
-                    return self.repository.store.get(self._image_artifact_id)
-            except KeyError:
-                pass
-        artifact = self.repository.record_image_observation(context.id, frame.image)
-        self._frame_ref = ref(frame)
-        self._image_artifact_id = artifact.id
+        artifact_id = self._sources.get(frame)
+        if artifact_id is not None and self.repository.has_payload(artifact_id):
+            return self.repository.store.get(artifact_id)
+        artifact = self.repository.record_source_observation(context.id, frame)
+        self._sources[frame] = artifact.id
         return artifact
 
     def record_file(self, frame, path, *, trace=None) -> InputContext:

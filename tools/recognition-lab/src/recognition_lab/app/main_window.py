@@ -1,6 +1,7 @@
 import sys
 from contextlib import ExitStack, nullcontext
 from pathlib import Path
+from dataclasses import replace
 from PIL import Image
 import numpy as np
 from PySide6.QtCore import QEvent, QSettings, QSignalBlocker, QSize, Qt, QTimer, Slot
@@ -13,9 +14,9 @@ from PySide6.QtWidgets import (
 )
 
 from ..wheel_safe import WheelSafeComboBox, WheelSafeDoubleSpinBox, WheelSafeSpinBox
-from ..capture.frame import CaptureProvenance, Frame, FrameMetadata
+from ..capture.frame import Frame, FrameMetadata
 from ..capture.coordinate_verification import DisplayConfiguration, ScreenInfo, validate_primary_mapping
-from ..capture.screen import capture_frame, monitors
+from ..capture.screen import capture_frame, capture_provenance, monitors, screen_token
 from ..capture.region_selection import screen_for_monitor, select_region
 from ..diagnostics.live_performance import LivePerformance
 from ..diagnostics.panel import DiagnosticsPanel
@@ -1947,7 +1948,9 @@ class MainWindow(QMainWindow):
                 if continuation and not continuation_is_current():
                     raise ValueError('Capture request is obsolete; the frame, selected grid, or cell session changed.')
                 with stage('Prepare image'):
-                    frame.capture = CaptureProvenance(backend, monitor, rect, highres)
+                    provenance = capture_provenance(backend, monitor, rect, highres)
+                    if frame.capture != provenance:
+                        frame = replace(frame, capture=provenance)
                 with stage('Publish image'):
                     self._accept_acquired_frame(frame, continuation=continuation)
             except Exception as exc:
@@ -2213,10 +2216,10 @@ class MainWindow(QMainWindow):
         screens = []
         for screen in QApplication.screens():
             geo = screen.geometry()
-            screens.append(ScreenInfo(id(screen), screen.name(),
+            screens.append(ScreenInfo(screen_token(screen), screen.name(),
                                       (geo.x(), geo.y(), geo.width(), geo.height()),
                                       screen.devicePixelRatio()))
-        return DisplayConfiguration(id(primary), tuple(screens))
+        return DisplayConfiguration(screen_token(primary), tuple(screens))
 
     def verified_primary_mapping(self):
         """Validate the capture against the current display and mouse dimensions."""

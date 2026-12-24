@@ -6,6 +6,7 @@ from enum import Enum
 
 import numpy as np
 
+from ..capture.frame import Frame
 from ..execution import ArtifactReference, ExecutionStore
 from ..execution.model import WorkflowResultLink
 from .images import ImageStorage, StoredImage
@@ -41,7 +42,8 @@ class HistoryRepository:
     """Own a store and independent payload snapshots for one application session.
 
     Callers may use store to create contexts, work and relationships. Register
-    payloads through this repository; reads return independent copies. A new
+    payloads through this repository. Source frames are shared; other payloads
+    are returned as independent copies. A new
     context and initial artifacts can represent retained live state after clear.
     The repository is single-writer and does not manage live state. An injected
     store is exclusively bound to this repository; either public clear method
@@ -97,11 +99,21 @@ class HistoryRepository:
     def payload(self, artifact_id: str):
         self._reference(artifact_id)
         kind, payload = self._payloads[artifact_id]
+        if kind == 'source':
+            return payload.image
         return self.images.decode(payload) if kind == 'image' else deepcopy(payload)
+
+    def source(self, artifact_id: str) -> Frame | None:
+        """Resolve a shared acquisition, if this artifact carries one."""
+        self._reference(artifact_id)
+        kind, payload = self._payloads.get(artifact_id, (None, None))
+        return payload if kind == 'source' else None
 
     def image_dimensions(self, artifact_id: str):
         """Return stored dimensions without decoding image pixels."""
         kind, image = self._payloads.get(artifact_id, (None, None))
+        if kind == 'source':
+            return image.size
         return (image.width, image.height) if kind == 'image' else None
 
     def image_format(self, artifact_id: str):
@@ -130,15 +142,27 @@ class HistoryRepository:
         self._payloads[reference.id] = ('image', encoded)
         return reference
 
+    def record_source_observation(self, context_id: str, source: Frame, *,
+                                  artifact_type='image', producer_id=None):
+        reference = self.store.create_artifact(context_id, artifact_type, producer_id=producer_id)
+        self._payloads[reference.id] = ('source', source)
+        return reference
+
+    def record_source_acquisition(self, *, source_type: str, source_description: str,
+                                  source: Frame, metadata: dict):
+        return self._record_acquisition(source_type, source_description, ('source', source), metadata)
+
     def record_acquisition(self, *, source_type: str, source_description: str, image, metadata: dict):
+        return self._record_acquisition(source_type, source_description, ('image', self.images.encode(image)), metadata)
+
+    def _record_acquisition(self, source_type, source_description, image_payload, metadata):
         """Prepare payloads first, then register a context and two initial artifacts."""
-        encoded = self.images.encode(image)
         _validate_payload(metadata)
         copied_metadata = deepcopy(metadata)
         context, (image_ref, metadata_ref) = self.store.create_input_context_with_initial_artifacts(
             self.session.id, source_type=source_type, source_description=source_description,
             artifact_types=('image', 'acquisition_metadata'))
-        self._payloads[image_ref.id] = ('image', encoded)
+        self._payloads[image_ref.id] = image_payload
         self._payloads[metadata_ref.id] = ('object', copied_metadata)
         return context
 

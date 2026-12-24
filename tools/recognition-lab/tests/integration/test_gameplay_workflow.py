@@ -45,7 +45,7 @@ def game(app, window, monkeypatch):
     states = [['hidden', 'hidden', 'hidden'], ['one', 'hidden', 'hidden']]
     pixels = np.arange(12 * 16 * 3, dtype=np.uint8).reshape(12, 16, 3).copy()
     mapping = DesktopMapping(0, 0, 16, 12, 16, 12)
-    provenance = CaptureProvenance('MSS', dict(left=0, top=0, width=16, height=12), None, True)
+    provenance = CaptureProvenance('MSS', (0, 0, 16, 12), None, True)
     frame = Frame(pixels.copy(), mapping, 'mock', provenance)
     window.set_frame(frame)
     window.pipeline.yolo, window.pipeline.yolo_id = object(), 1
@@ -136,7 +136,7 @@ def test_complete_gameplay_refreshes_and_analyzes_once(app, game, monkeypatch):
     from PySide6.QtWidgets import QApplication
     assert 'Duration (ms): 42.0' in QApplication.clipboard().text()
     assert window.session.frame.metadata.capture_duration_ms == 42.0
-    assert all(call == ('MSS', window.session.frame.capture.monitor, None, True)
+    assert all(call == ('MSS', dict(left=0, top=0, width=16, height=12), None, True)
                for call in game.capture)
     assert window.session.result.carried_geometry and window.session.result is not game.result
     assert window.session.selection.cell_result is not game.initial

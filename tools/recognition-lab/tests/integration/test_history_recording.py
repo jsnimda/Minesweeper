@@ -22,7 +22,10 @@ def test_files_folder_and_recording_failure(window, tmp_path, monkeypatch):
     metadata = recorder.repository.payload(refs[1].id)
     assert metadata['dimensions'] == (8, 6)
     assert metadata['frame_metadata']['file_path'] == str(path)
-    window.session.frame.image[:] = 0
+    assert recorder.repository.source(refs[0].id) is window.session.frame
+    assert pixels is window.session.frame.image
+    with pytest.raises(ValueError):
+        pixels[:] = 0
     assert tuple(pixels[0, 0]) == (3, 4, 5)
     window.folder_files = [path]
     window.folder_selected(0)
@@ -33,7 +36,8 @@ def test_files_folder_and_recording_failure(window, tmp_path, monkeypatch):
     monkeypatch.setattr(ui.QMessageBox, 'warning', lambda *args: None)
     window.load_image(tmp_path / 'missing.png')
     assert recorder.current_context == second
-    monkeypatch.setattr(recorder.repository.images, 'encode', lambda image: (_ for _ in ()).throw(ValueError('encode failed')))
+    monkeypatch.setattr(recorder.repository, 'record_source_acquisition',
+                        lambda **kwargs: (_ for _ in ()).throw(ValueError('recording failed')))
     window.load_image(path)
     assert recorder.current_context is None
     root, = window.performance_panel._roots
@@ -82,7 +86,7 @@ def test_continuation_capture_keeps_context_and_initial_artifacts(window, tmp_pa
     monkeypatch.setattr(ui, 'capture_frame', lambda *args: frame)
     monkeypatch.setattr(ui, 'select_region', lambda *args: (0, 0, 32, 20))
     window.capture(region, continuation=True)
-    assert window.session.frame is frame
+    assert window.session.frame.image is frame.image
     assert recorder.current_context == context
     assert store.children(recorder.repository.session.id) == contexts
     assert store.initial_artifacts(context.id) == artifacts
@@ -166,6 +170,6 @@ def test_invalid_image_does_not_record_execution(window, tmp_path, monkeypatch):
     window.load_image(path)
 
     assert len(warnings) == 1
-    assert window.session.frame is frame
+    assert window.session.frame.image is frame.image
     assert recorder.current_context == context
     assert store.children(recorder.repository.session.id) == contexts

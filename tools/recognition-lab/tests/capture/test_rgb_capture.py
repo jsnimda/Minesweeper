@@ -1,3 +1,5 @@
+from dataclasses import FrozenInstanceError
+
 import numpy as np
 import pytest
 from PIL import Image
@@ -33,11 +35,12 @@ def test_mss_matches_previous_rgb_and_owns_pixels():
 def test_frame_and_cell_array_identity():
     pixels = np.arange(36, dtype=np.uint8).reshape(3, 4, 3).copy()
     frame = Frame(pixels, None, '')
+    assert not frame.image.flags.writeable
     assert frame.image is pixels and frame.size == (4, 3)
     assert _native_rgb_array(frame.image) is pixels
     np.testing.assert_array_equal(np.asarray(_rgb_image(pixels)), pixels)
     with pytest.raises(ValueError):
         Frame(pixels[:, ::2], None, '')
-    with pytest.raises(ValueError):
+    with pytest.raises(FrozenInstanceError):
         frame.image = Image.new('RGB', (4, 3))
     assert frame.image is pixels

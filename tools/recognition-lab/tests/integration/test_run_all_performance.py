@@ -1,3 +1,4 @@
+from dataclasses import replace
 import numpy as np
 from itertools import count
 from types import SimpleNamespace
@@ -111,6 +112,6 @@ def test_cell_failure_timing_and_stale_completion(clock):
     assert outcome.result.run_performance.cell.status == 'failed'
     assert outcome.result.run_performance.cell.duration_ms == 3
     controller, _, _ = publication_controller(image, pipeline)
-    controller.session.frame.image = np.zeros((20, 32, 3), dtype=np.uint8)
+    controller.session._frame = replace(controller.session.frame, image=np.zeros((20, 32, 3), dtype=np.uint8))
     controller.publish_complete(outcome, image, ids)
     assert controller.session.selection.snapshot is None

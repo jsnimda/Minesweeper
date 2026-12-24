@@ -4,7 +4,7 @@ import numpy as np
 from PIL import Image
 from PySide6.QtWidgets import QApplication
 
-from recognition_lab.capture.frame import CaptureProvenance, Frame, FrameMetadata
+from recognition_lab.capture.frame import Frame, FrameMetadata
 from recognition_lab.recognition.results import DesktopMapping
 from tests.integration.test_capture_continuation import initialized, window
 
@@ -59,7 +59,7 @@ def test_continuation_capture_updates_inspector(window, monkeypatch):
     from recognition_lab.app import main_window as ui
     mapping = DesktopMapping(2, 3, 16, 10, 32, 20)
     initialized(window)
-    provenance = CaptureProvenance('Qt', window.monitor.currentData(), (2, 3, 16, 10), True)
+    provenance = ui.capture_provenance('Qt', window.monitor.currentData(), None, True)
     first = Frame(np.zeros((20, 32, 3), dtype=np.uint8), mapping, 'first', provenance,
                   FrameMetadata('full-screen capture', capture_duration_ms=1.0))
     monkeypatch.setattr(ui, 'capture_frame', lambda *args: first)

@@ -1,5 +1,6 @@
 import numpy as np
 """Numeric overlays use only current recognition results and source coordinates."""
+from dataclasses import replace
 
 import pytest
 import skia
@@ -64,7 +65,7 @@ def test_stale_labels_are_rejected(change):
     window, _ = make_window()
     prediction = value(window, 0)
     window.session.selection.numeric_results[0] = prediction
-    if change == 'frame': window.session.frame.image = window.session.frame.image.copy()
+    if change == 'frame': window.session._frame = replace(window.session.frame, image=window.session.frame.image.copy())
     elif change == 'numeric_model': window.pipeline.numeric_id += 1
     elif change == 'detection_model': window.pipeline.yolo_id += 1
     elif change == 'index': prediction.detection_index = 1

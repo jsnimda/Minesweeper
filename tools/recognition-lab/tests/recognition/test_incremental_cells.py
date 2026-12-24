@@ -80,9 +80,11 @@ def test_bucketed_operation_reports_physical_forward_and_retains_logical_counts(
     controller, pipeline, state, result, pending, _ = setup()
     controller.run_cells()
     original = complete(pending)
-    original.source_image[2, 6] = (255, 255, 255)
+    pixels = original.source_image.copy()
+    pixels[2, 6] = (255, 255, 255)
+    controller.session.continue_frame(Frame(pixels, None, 'continued'))
     pipeline.cell_batch_policy = EncoderBatchPolicy(buckets=(4,))
-    assert state.cell_result is original
+    assert state.cell_result.incremental_session is original.incremental_session
     state.select_refresh_cell(0, 1)
     controller.run_incremental_cells()
     # A pending worker must use the policy captured when its job was submitted.
@@ -90,7 +92,7 @@ def test_bucketed_operation_reports_physical_forward_and_retains_logical_counts(
     refreshed = complete(pending)
     assert original.incremental_session is refreshed.incremental_session
     assert refreshed.board.incremental_workload.reused_slots == 5
-    report = performance_report(result, cell=refreshed)
+    report = performance_report(refreshed.source_result, cell=refreshed)
     assert all(label in report for label in ('Batch policy: bucketed', 'Selected bucket: 4',
                'Logical encoder inputs: 1', 'Physical encoder inputs: 4', 'Padded encoder inputs: 3',
                'Batch utilization: 25.00%', 'Normalized inputs: 1', 'Content classified slots: 1'))

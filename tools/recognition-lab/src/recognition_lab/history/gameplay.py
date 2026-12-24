@@ -187,7 +187,7 @@ class GameplayExecutionRecorder:
         if self._operation is not None:
             context_id, _ = self._job
             repo = self.recorder.repository
-            self._image = repo.record_image_observation(context_id, frame.image,
+            self._image = repo.record_source_observation(context_id, frame,
                 artifact_type='gameplay_recapture', producer_id=self._operation)
             capture = frame.capture
             self._result('gameplay_capture_metadata', {

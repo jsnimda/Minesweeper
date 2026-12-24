@@ -9,10 +9,20 @@ from ..recognition.results import DesktopMapping
 
 @dataclass(frozen=True)
 class CaptureProvenance:
+    """Capture settings with a session-local Qt token or immutable MSS bounds."""
     backend: str
-    monitor: object
+    monitor: int | tuple[int, int, int, int] | None
     region: tuple[int, int, int, int] | None
     high_resolution: bool
+
+    def __post_init__(self):
+        if self.monitor is not None and type(self.monitor) is not int:
+            if type(self.monitor) is not tuple or len(self.monitor) != 4 or not all(
+                    type(value) is int for value in self.monitor):
+                raise ValueError('Expected a Qt screen token or MSS monitor bounds')
+        if self.region is not None:
+            object.__setattr__(self, 'region', tuple(self.region))
+
 
 
 @dataclass(frozen=True)
@@ -25,21 +35,33 @@ class FrameMetadata:
     monitor_bounds: tuple[int, int, int, int] | None = None
     display_dpr: float | None = None
 
+    def __post_init__(self):
+        if self.monitor_bounds is not None:
+            object.__setattr__(self, 'monitor_bounds', tuple(self.monitor_bounds))
 
-@dataclass
+
+
+@dataclass(frozen=True, eq=False)
 class Frame:
+    """One acquisition. Transfer the owned RGB buffer without writable aliases.
+
+    Construction freezes the array in place. NumPy's write flag guards ordinary
+    writes, but an owner can deliberately re-enable writes or change array
+    metadata. Callers must also discard any pre-existing writable views.
+    """
     image: np.ndarray
     mapping: DesktopMapping | None
     diagnostics: str
     capture: CaptureProvenance | None = None
     metadata: FrameMetadata | None = None
 
-    def __setattr__(self, name, value):
-        if name == 'image' and (not isinstance(value, np.ndarray) or value.dtype != np.uint8
-                                or value.ndim != 3 or value.shape[2] != 3
-                                or not value.flags.c_contiguous or not value.flags.owndata):
+    def __post_init__(self):
+        value = self.image
+        if (not isinstance(value, np.ndarray) or value.dtype != np.uint8
+                or value.ndim != 3 or value.shape[2] != 3
+                or not value.flags.c_contiguous or not value.flags.owndata):
             raise ValueError('Frame image must be an independently owned, contiguous uint8 RGB array')
-        super().__setattr__(name, value)
+        value.setflags(write=False)
 
     @property
     def size(self):
