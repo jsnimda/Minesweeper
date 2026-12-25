@@ -12,7 +12,7 @@ from minesweeper.solver.analysis import AnalysisMethod, AnalysisStatus, BoardAna
 
 from recognition_lab.app.solver_dashboard import SolverDashboard
 from recognition_lab.inspection.property_tree import PropertyTree
-from recognition_lab.gameplay import GameplayPlan
+from recognition_lab.gameplay import GameplayPlan, select_guess
 from recognition_lab.solver_controller import SolverResult
 from tests.integration.test_gameplay_workflow import game
 from tests.integration.test_capture_continuation import window
@@ -61,6 +61,11 @@ def test_dashboard_presents_deduction_guess_and_unavailable(app):
         assert fields['risk'].text(1) == fields['guess'].text(1) == '33.33%'
         assert fields['next_step'].text(1) == '1 unflag · 1 flag · 1 reveal'
         assert fields['readiness'].text(1) == 'Requires: mapping not verified'
+        for risk, label in [(Fraction(1, 20001), '<0.01%'), (Fraction(20000, 20001), '>99.99%')]:
+            candidate = replace(analysis, probabilities=(((0, 1), risk),))
+            panel.update_summary(grid, replace(result, analysis=candidate), '', [],
+                                 GameplayPlan((), (), ((0, 1),), risk))
+            assert fields['risk'].text(1) == fields['guess'].text(1) == label
         analysis = replace(analysis, status=AnalysisStatus.BUDGET_EXHAUSTED, consistency=Consistency.UNKNOWN,
                            probabilities=(((0, 1), None),))
         panel.update_summary(grid, replace(result, analysis=analysis), '', ['incomplete'], None)
@@ -72,6 +77,7 @@ def test_dashboard_presents_deduction_guess_and_unavailable(app):
         board.extraction_valid[0, 1] = False
         analysis = replace(analysis, probabilities=(((0, 0), Fraction(1)), ((0, 1), Fraction(1, 3))))
         panel.update_summary(grid, replace(result, analysis=analysis), '', [], None)
+        assert select_guess(analysis, board) is None
         assert fields['risk'].text(1) == 'Unavailable'
         analysis = replace(analysis, status=AnalysisStatus.BUDGET_EXHAUSTED, consistency=Consistency.UNKNOWN)
         panel.update_summary(grid, replace(result, analysis=analysis), '', ['incomplete'], None)

@@ -86,3 +86,41 @@ def test_disabling_auto_flag_keeps_guess_and_necessary_unflag():
     plan = plan_step(value, board('flag', 'hidden', 'flag'), auto_flag=False)
     assert plan.unflag == ((0, 0),) and plan.flag == () and plan.reveal == ((0, 0),)
     assert plan.guess_probability == Fraction(1, 4)
+
+
+@pytest.mark.parametrize('auto_flag', [True, False])
+@pytest.mark.parametrize('consistency', [Consistency.UNKNOWN, Consistency.CONSISTENT])
+def test_budget_only_reveals_safe_targets(auto_flag, consistency):
+    value = analysis(safe=((0, 2), (0, 0)), mines=((0, 1),), unresolved=((0, 3),),
+                     probabilities=(((0, 3), Fraction(1, 4)),),
+                     status=AnalysisStatus.BUDGET_EXHAUSTED, consistency=consistency)
+    plan = plan_step(value, board('flag', 'hidden', 'hidden', 'flag'), auto_flag=auto_flag)
+    assert plan.unflag == ((0, 0),) and not plan.flag
+    assert plan.reveal == ((0, 0), (0, 2)) and plan.guess_probability is None
+
+
+@pytest.mark.parametrize('status, consistency', [
+    (AnalysisStatus.CONTRADICTORY, Consistency.UNKNOWN),
+    (AnalysisStatus.BUDGET_EXHAUSTED, Consistency.CONTRADICTORY),
+    ('failed', Consistency.UNKNOWN),
+])
+def test_unsupported_analysis_blocks_apparent_proofs(status, consistency):
+    value = analysis(safe=((0, 0),), mines=((0, 1),), status=status, consistency=consistency)
+    plan = plan_step(value, board('flag', 'hidden'))
+    assert not (plan.unflag or plan.flag or plan.reveal)
+
+
+def test_real_exhausted_component_deductions():
+    from minesweeper.solver.analysis import analyze_board
+    from minesweeper.solver.board import Board
+
+    cells = [[1, -1, 1, 0, -1, -1, -1], [-1, -1, 2, 1, 1, -1, -1],
+             [1, -1, -2, 1, 2, -1, -1], [-1, 1, -1, -1, -1, -1, 1]]
+    value = analyze_board(Board(cells), node_budget=3)
+    assert value.status == AnalysisStatus.BUDGET_EXHAUSTED and value.safe and value.mines
+    visible = board(*(['hidden'] * 28))
+    visible.rows, visible.columns = 4, 7
+    visible.visible_predictions = visible.visible_predictions.reshape(4, 7)
+    visible.extraction_valid = visible.extraction_valid.reshape(4, 7)
+    plan = plan_step(value, visible)
+    assert plan.reveal == tuple(sorted(value.safe)) and not plan.flag

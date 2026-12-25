@@ -7,7 +7,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, Qt
 
 from recognition_lab.execution import Lifecycle
 from tests.integration.test_capture_continuation import window
-from tests.integration.test_gameplay_workflow import game, set_analysis, wait_for_gameplay
+from tests.integration.test_gameplay_workflow import board, game, set_analysis, wait_for_gameplay
 from tests.support.qt import wait_until
 
 
@@ -786,3 +786,40 @@ def test_gameplay_uses_standalone_geometry_binding_after_failed_recapture_recogn
     assert w.history_viewer.prepared.reused_geometry
     assert w.history_viewer.prepared.boards == (w.session.selection.cell_result.board,)
     assert w.history_viewer.solver is not None
+
+
+def test_exhausted_preview_execution_and_history(app, game):
+    from minesweeper.solver.analysis import AnalysisStatus
+
+    window = game.window
+    context = context_for(game)
+    result = window.solver_controller.current_result
+    game.states[0][1] = game.states[1][1] = 'flag'
+    game.initial.board.visible_predictions = board(game.states).visible_predictions
+    analysis = replace(result.analysis, status=AnalysisStatus.BUDGET_EXHAUSTED,
+                       safe=((0, 0), (0, 1)), mines=((0, 2),), unresolved=((1, 1), (1, 2)))
+    window.solver_controller._results[result.request.identity] = replace(result, analysis=analysis)
+    window.refresh_selection()
+    assert window.solver_dashboard.auto_flag.isChecked()
+    fields = window.solver_dashboard.fields
+    assert fields['next_step'].text(1) == '1 unflag · 0 flag · 2 reveal'
+    assert fields['readiness'].text(1) == 'Ready' and fields['guess'].text(1) == '—'
+
+    def click(**kwargs):
+        game.mouse.clicks.append((kwargs['button'], game.mouse.target))
+        column = int((game.mouse.target[0] - 2) // 4)
+        game.states[0][column] = 'hidden' if kwargs['button'] == 'right' else 'revealed_empty'
+
+    game.mouse.click = click
+    window.gameplay_controller.start()
+    wait_for_gameplay(window)
+    assert game.mouse.clicks == [('right', (8, 4)), ('left', (4, 4)), ('left', (8, 4))]
+    assert game.states == [['revealed_empty', 'revealed_empty', 'hidden'], ['one', 'flag', 'hidden']]
+    assert len(game.capture) == 1 and not game.warnings
+    repo, _, artifacts = record_for(game, context)
+    actions = ({'kind': 'unflag', 'cell': (0, 1)}, {'kind': 'reveal', 'cell': (0, 0)},
+               {'kind': 'reveal', 'cell': (0, 1)})
+    window.solver_dashboard.auto_flag.setChecked(False)
+    plan = repo.payload(artifacts['gameplay_plan'].id)
+    assert plan['actions'] == actions and plan['guess_probability'] is None
+    assert repo.payload(artifacts['gameplay_execution_report'].id)['completed'] == actions

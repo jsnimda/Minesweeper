@@ -62,7 +62,7 @@ def test_budget_exhaustion_and_unknown_consistency_are_explained():
 
 def test_exact_probability_colors_and_labels():
     from fractions import Fraction
-    from recognition_lab.viewer.solver_visualization import probability_color, probability_label
+    from recognition_lab.viewer.solver_visualization import probability_color
 
     assert probability_color(Fraction(0)) == SAFE_COLOR
     assert probability_color(Fraction(1, 10**100)) == 0x66ffeb3b
@@ -70,9 +70,21 @@ def test_exact_probability_colors_and_labels():
     assert probability_color(Fraction(1)) == 0x66dc2626
     colors = [probability_color(Fraction(i, 10)) for i in range(1, 11)]
     assert len(set(colors)) == len(colors)
-    assert [probability_label(p) for p in (Fraction(0), Fraction(1, 10000), Fraction(1, 2),
-                                          Fraction(9999, 10000), Fraction(1))] == [
-                                              '0%', '<1%', '50%', '>99%', '100%']
+
+
+def test_compact_probability_label_preserves_exact_endpoints_and_rounding():
+    from fractions import Fraction
+    from recognition_lab.viewer.solver_visualization import probability_label
+
+    tiny = Fraction(1, 10**400)
+    for risk, label in [
+        (Fraction(0), '0%'), (tiny, '<1%'), (Fraction(1, 10000), '<1%'),
+        (Fraction(1, 200), '<1%'), (Fraction(1, 199), '1%'),
+        (Fraction(1, 3), '33%'), (Fraction(1, 2), '50%'),
+        (Fraction(198, 199), '99%'), (Fraction(199, 200), '>99%'),
+        (Fraction(9999, 10000), '>99%'), (1 - tiny, '>99%'), (Fraction(1), '100%'),
+    ]:
+        assert probability_label(risk) == label
 
 
 def test_probability_mode_uses_actual_method_and_skips_revealed_or_unknown():

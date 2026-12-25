@@ -38,6 +38,10 @@ class GameplayPlan:
 
 
 def plan_step(analysis, board, *, auto_flag=True):
+    if (analysis.status not in (AnalysisStatus.COMPLETE, AnalysisStatus.BUDGET_EXHAUSTED)
+            or analysis.consistency == Consistency.CONTRADICTORY):
+        return GameplayPlan((), (), ())
+    auto_flag = auto_flag and analysis.status == AnalysisStatus.COMPLETE
     mines = set(analysis.mines)
     for cell in (mines if auto_flag else set()) | set(analysis.safe):
         if visible_state(board, cell) not in ('hidden', 'flag'):

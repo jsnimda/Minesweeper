@@ -5,6 +5,7 @@ from cell_recognition.labels import VISIBLE_CLASSES
 from minesweeper.solver.analysis import AnalysisMethod, AnalysisStatus, Consistency
 
 from ..gameplay import select_guess
+from ..solver_probability import format_probability
 from ..inspection.cell_inspection import selected_bounds
 from .rendering import label_typeface
 from .selection import AnnotationHit
@@ -56,13 +57,7 @@ def probability_color(probability):
 
 
 def probability_label(probability):
-    """Avoid labeling a non-guaranteed cell as exactly zero or one."""
-    if probability == 0:
-        return '0%'
-    if probability == 1:
-        return '100%'
-    rounded = round(probability * 100)
-    return '<1%' if rounded == 0 else '>99%' if rounded == 100 else f'{rounded}%'
+    return format_probability(probability, decimals=0)
 
 
 def _draw_label(canvas, rect, probability, magnification, dpr, *, measure_bounds=False):

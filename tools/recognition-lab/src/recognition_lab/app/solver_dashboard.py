@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (QCheckBox, QFormLayout, QLabel, QSizePolicy,
 from ..inspection.property_tree import PropertyTree
 from ..wheel_safe import WheelSafeComboBox, WheelSafeSpinBox
 from ..gameplay import select_guess
+from ..solver_probability import format_probability
 
 
 class SolverDashboard(QWidget):
@@ -87,7 +88,7 @@ class SolverDashboard(QWidget):
             values['counts'] = f'{len(analysis.safe)} safe · {len(analysis.mines)} mines · {len(analysis.unresolved)} unresolved'
             guess = None if analysis.safe else select_guess(analysis, result.request.recognition.board)
             risk = 0 if analysis.safe else (guess[0] if guess is not None else None)
-            values['risk'] = f'{float(risk) * 100:.2f}%' if risk is not None else 'Unavailable'
+            values['risk'] = format_probability(risk)
             values['method'] = analysis.method.value.replace('_', ' ')
             values['completion'] = analysis.status.value.replace('_', ' ')
             values['consistency'] = analysis.consistency.value.replace('_', ' ')
@@ -97,7 +98,7 @@ class SolverDashboard(QWidget):
         if plan is not None:
             values['next_step'] = f'{len(plan.unflag)} unflag · {len(plan.flag)} flag · {len(plan.reveal)} reveal'
             if plan.guess_probability is not None:
-                values['guess'] = f'{float(plan.guess_probability) * 100:.2f}%'
+                values['guess'] = format_probability(plan.guess_probability)
         values['readiness'] = 'Ready' if not errors else 'Requires: ' + ', '.join(errors)
         self.status.setText(status if result is None else 'Current solver analysis')
         self.update_values(values)

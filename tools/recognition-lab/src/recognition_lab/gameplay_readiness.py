@@ -3,6 +3,7 @@ from cell_recognition.models.architecture import ADAPTIVE_SURFACE_FILM_ARCHITECT
 from minesweeper.solver.analysis import AnalysisStatus, Consistency
 
 from .gameplay import plan_step
+from .solver_probability import format_probability
 
 
 def gameplay_readiness(session, solver, pipeline, *, busy=False, auto_flag=True):
@@ -32,15 +33,19 @@ def bound_gameplay_readiness(session, result, pipeline, *, busy=False, auto_flag
                 and not _restored_models_match(session, recognition, pipeline)):
             errors.append('current detection, geometry and cell models')
         analysis = result.analysis
-        if analysis.status != AnalysisStatus.COMPLETE or analysis.consistency == Consistency.CONTRADICTORY:
-            errors.append('complete, noncontradictory analysis')
+        if (analysis.status not in (AnalysisStatus.COMPLETE, AnalysisStatus.BUDGET_EXHAUSTED)
+                or analysis.consistency == Consistency.CONTRADICTORY):
+            errors.append('noncontradictory analysis with a supported outcome')
         else:
             try:
                 plan = plan_step(analysis, result.request.recognition.board, auto_flag=auto_flag)
             except ValueError as exc:
                 errors.append(str(exc))
             if plan is not None and not (plan.unflag or plan.flag or plan.reveal):
-                errors.append('executable actions')
+                if analysis.status == AnalysisStatus.BUDGET_EXHAUSTED:
+                    errors.append('a proven safe reveal after budget exhaustion')
+                else:
+                    errors.append('executable actions')
     return errors, plan
 
 
@@ -58,5 +63,5 @@ def plan_description(plan):
         return 'No gameplay plan available'
     message = f'Plan: {len(plan.unflag)} unflag, {len(plan.flag)} flag, {len(plan.reveal)} reveal'
     if plan.guess_probability is not None:
-        message += f'; guess lowest known risk {float(plan.guess_probability) * 100:.2f}%'
+        message += f'; guess lowest known risk {format_probability(plan.guess_probability)}'
     return message
