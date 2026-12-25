@@ -1091,7 +1091,7 @@ def test_cell_and_solver_layers_follow_displayed_boards(window, monkeypatch):
     from cell_recognition.labels import VISIBLE_CLASSES
     from minesweeper.solver.analysis import AnalysisMethod, AnalysisStatus, Consistency
 
-    from recognition_lab.solver_controller import SolverRequest, SolverResult
+    from recognition_lab.solver_controller import SolverResult
     from recognition_lab.viewer.cell_visualization import CONFIDENCE_LEGEND, STATE_LEGEND
     from recognition_lab.viewer.solver_visualization import probability_color
 
@@ -1106,8 +1106,7 @@ def test_cell_and_solver_layers_follow_displayed_boards(window, monkeypatch):
         prediction.visible_predictions[0, 0] = VISIBLE_CLASSES.index('hidden')
         prediction.confidence.fill(i)
         value = publish(selection, recognition(window.session.frame.image, result, result.grids[i], prediction))
-        request = SolverRequest(identity, value, window.session.generation, controller.revision,
-                                selection.cell_version(identity), controller.settings())
+        request = controller.make_request(identity, value)
         method = (AnalysisMethod.LOCAL_PROBABILITY, AnalysisMethod.GLOBAL_PROBABILITY)[i]
         cell = (0, 0)
         analysis = SimpleNamespace(method=method, status=AnalysisStatus.COMPLETE,

@@ -711,6 +711,15 @@ def test_recorded_solver_overlay_uses_bound_grid_and_observation(app, window, tm
         prediction.visible_predictions[:] = VISIBLE_CLASSES.index('hidden')
     first.extraction_valid[0, 1] = False
     source = grids_result(first, second)
+    from recognition_lab.recognition.results import Detection
+    from tests.support.numeric import numeric_value
+
+    source.detections.extend([
+        Detection('game_region', .9, (7, 0, 16, 16)),
+        Detection('mine_counter', .9, (9, 10, 15, 15)),
+    ])
+    window.pipeline.numeric, window.pipeline.numeric_id = object(), 4
+    window.pipeline.recognize_numeric = lambda image, result, index: numeric_value(image, result, index, '1')
     for grid in source.grids:
         candidate = grid.compact_result.candidate_geometry
         candidate.x_indices, candidate.y_indices = (0, 3), (0, 2)
@@ -726,8 +735,6 @@ def test_recorded_solver_overlay_uses_bound_grid_and_observation(app, window, tm
     selection = window.session.selection
     owners = tuple(selection.snapshot.id_for_grid(grid) for grid in source.grids)
     selection.select(owners[1])
-    window.solver_dashboard.manual_mines.setChecked(True)
-    window.solver_dashboard.mines.setValue(1)
     window.solver_controller.run()
     _, solver_run = recognition_executions(store, context)
     # The worker has been dispatched. Move to the other equal-sized grid
@@ -751,11 +758,14 @@ def test_recorded_solver_overlay_uses_bound_grid_and_observation(app, window, tm
     link, = store.get(solver_run.id).recognition_results
     assert link.disposition == 'accepted' and link.source_id == inputs['image'].id
     assert set(link.artifact_ids) == {outputs['solver_result'].id,
-                                    *(artifact.id for kind, artifact in inputs.items() if kind != 'image')}
+                                    *(artifact.id for kind, artifact in inputs.items() if kind != 'image'),
+                                    *(item.id for item in store.execution_output_artifacts(run.id)
+                                      if item.artifact_type == 'recognition_numeric')}
     evidence = repo.payload(outputs['solver_result'].id)
     assert evidence is live_result.evidence and evidence.analysis is live_result.analysis
     assert evidence.cell is repo.payload(inputs['recognition_cells'].id)
     assert evidence.analysis.probabilities[0] == ((0, 0), Fraction(1, 6))
+    assert evidence.mine_count.numeric is selection.numeric_results[4].evidence
 
     mismatched_cell = next(ref for ref in store.execution_output_artifacts(run.id)
                            if ref.artifact_type == 'recognition_cells' and ref != inputs['recognition_cells'])
@@ -792,6 +802,7 @@ def test_recorded_solver_overlay_uses_bound_grid_and_observation(app, window, tm
     assert prepared.detection_index == 1 and prepared.drawable
     assert select_guess(prepared.analysis, prepared.request.recognition.board) == (Fraction(1, 6), (0, 0))
     assert window.solver_dashboard.fields['guess'].text(1) == '16.67%'
+    assert [window.solver_dashboard.fields[k].text(1) for k in ('total', 'counter', 'flags')] == ['1', '1', '0']
     historical_transform = window.canvas.transform
     inspector = window.inspector_controller.cell_inspector
     history_image = window.canvas.source_image
@@ -884,6 +895,13 @@ def test_recorded_solver_overlay_uses_bound_grid_and_observation(app, window, tm
     viewer.presentation.select(viewer.presentation.overview)
     window.canvas.clicked.emit(window.canvas.transform.to_viewport(8, 2))
     assert viewer.selected_cell == (cell_identity, cell)
+
+    window.solver_dashboard.use_global_mine_count.setChecked(False)
+    selection.clear_numeric()
+    assert panel.select_record(solver_run.id)
+    assert [window.solver_dashboard.fields[k].text(1) for k in ('total', 'counter', 'flags')] == ['1', '1', '0']
+
+    assert panel.select_record(run.id)
 
     # Conflicting inputs suppress placement and keep the board-level result available.
     if conflict == 'image':

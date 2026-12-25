@@ -16,7 +16,9 @@ class SolverDashboard(QWidget):
         self.properties = PropertyTree()
         self.fields = {}
         for key, label in (
-            ('grid', 'Selected grid'), ('counts', 'Cells'), ('risk', 'Lowest known risk'),
+            ('grid', 'Selected grid'), ('counts', 'Cells'),
+            ('total', 'Global mine count'), ('counter', 'Recognized counter'), ('flags', 'Placed flags'),
+            ('risk', 'Lowest known risk'),
             ('method', 'Analysis method'), ('completion', 'Completion'), ('consistency', 'Consistency'),
             ('next_step', 'Next step'), ('guess', 'Guess probability'), ('readiness', 'Gameplay readiness'),
             ('duration', 'Duration'), ('nodes', 'Nodes'), ('search_calls', 'Search calls'),
@@ -47,9 +49,9 @@ class SolverDashboard(QWidget):
             self.mode.addItem(label, value)
         self.mode.setCurrentIndex(self.mode.findData('auto'))
         form.addRow('Mode', self.mode)
-        self.manual_mines = QCheckBox('Manual total mine count')
-        self.mines = WheelSafeSpinBox(); self.mines.setRange(0, 1_000_000); self.mines.setEnabled(False)
-        form.addRow(self.manual_mines); form.addRow('Total mines', self.mines)
+        self.use_global_mine_count = QCheckBox('Use global mine count')
+        self.use_global_mine_count.setChecked(True)
+        form.addRow(self.use_global_mine_count)
         self.budget = WheelSafeSpinBox(); self.budget.setRange(0, 1_000_000_000); self.budget.setValue(10_000)
         self.budget.setToolTip('Maximum search nodes for each component and solver stage.')
         form.addRow('Nodes per component', self.budget)
@@ -67,9 +69,7 @@ class SolverDashboard(QWidget):
         self.pre_click_delay = WheelSafeSpinBox(); self.pre_click_delay.setRange(0, 1_000)
         self.pre_click_delay.setValue(0); self.pre_click_delay.setSuffix(' ms')
         form.addRow('Pre-click delay', self.pre_click_delay)
-        self.manual_mines.toggled.connect(self.mines.setEnabled)
-        self.manual_mines.toggled.connect(solver.settings_changed)
-        self.mines.valueChanged.connect(solver.settings_changed)
+        self.use_global_mine_count.toggled.connect(solver.settings_changed)
         self.mode.currentIndexChanged.connect(solver.settings_changed)
         self.budget.valueChanged.connect(solver.settings_changed)
         self.settings_panel.hide()
@@ -101,8 +101,16 @@ class SolverDashboard(QWidget):
                 values['guess'] = format_probability(plan.guess_probability)
         values['readiness'] = 'Ready' if not errors else 'Requires: ' + ', '.join(errors)
         self.status.setText(status if result is None else 'Current solver analysis')
-        self.update_values(values)
+        self.update_values(values, result.evidence if result is not None else None)
 
-    def update_values(self, values):
+    def update_values(self, values, evidence=None):
+        count = getattr(evidence, 'mine_count', None)
+        reason = count.reason if count is not None else 'No solver analysis.'
+        inputs = {'total': 'total', 'counter': 'counter', 'flags': 'placed_flags'}
+        for key, attribute in inputs.items():
+            value = getattr(count, attribute, None)
+            values[key] = str(value) if value is not None else 'Unavailable'
         for key, value in values.items():
             self.properties.set_value(self.fields[key], value)
+        for key in inputs:
+            self.fields[key].setToolTip(1, reason or values[key])

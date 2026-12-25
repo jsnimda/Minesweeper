@@ -43,7 +43,7 @@ class GameplayExecutionRecorder:
                         'reuse_mss': capture.backend == 'MSS' and w._mss_instance is not None},
             'recognition': w.recognition_controller._history_configuration('cell'),
             'solver': {'mode': solver.mode.value if hasattr(solver.mode, 'value') else solver.mode,
-                       'total_mines': solver.total_mines, 'node_budget': solver.node_budget},
+                       'use_global_mine_count': solver.use_global_mine_count, 'node_budget': solver.node_budget},
         })
         repo = self.recorder.repository
         execution = repo.store.create_execution(

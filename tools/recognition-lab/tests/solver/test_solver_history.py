@@ -7,7 +7,7 @@ from recognition_lab.execution import Lifecycle
 from recognition_lab.history.recording import HistoryRecorder
 from recognition_lab.history.solver import SolverExecutionRecorder
 from recognition_lab.solver_controller import SolverSettings
-from tests.solver.test_solver_controller import setup, complete
+from tests.solver.test_solver_controller import setup, complete, counter
 
 
 def attach(state):
@@ -114,11 +114,13 @@ def test_cancelled_solver_attempt_keeps_input_and_has_no_result(setup):
 
 
 @pytest.mark.parametrize(('settings', 'status'), [
-    (SolverSettings(mode='deduction', total_mines=0), 'contradictory'),
+    (SolverSettings(mode='deduction'), 'contradictory'),
     (SolverSettings(mode='probability', node_budget=0), 'budget_exhausted'),
 ])
 def test_history_retains_unsuccessful_analysis_and_diagnostics(setup, settings, status):
     recorder = attach(setup)
+    if status == "contradictory":
+        counter(setup, "0")
     setup.settings[0] = settings
     setup.controller.run()
     value = complete(setup)
@@ -129,7 +131,7 @@ def test_history_retains_unsuccessful_analysis_and_diagnostics(setup, settings, 
     assert evidence.analysis is value.analysis
     assert evidence.analysis.status == status
     assert evidence.settings is settings
-    assert evidence.logical_board.total_mines == settings.total_mines
+    assert evidence.logical_board.total_mines == (0 if status == "contradictory" else None)
     if status == 'contradictory':
         assert evidence.analysis.contradictions
         assert evidence.analysis.probabilities is None
@@ -143,7 +145,7 @@ def test_obsolete_delivery_keeps_request_board_without_publishing_analysis(setup
     setup.controller.run()
     worker, done, _ = setup.pending.pop()
     original = worker()
-    setup.settings[0] = SolverSettings(total_mines=2)
+    setup.settings[0] = SolverSettings(use_global_mine_count=False)
     setup.controller.settings_changed()
     done(original)
     repo = recorder.repository

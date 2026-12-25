@@ -11,7 +11,7 @@ from recognition_lab.app import gameplay_controller, main_window as ui
 from recognition_lab.capture.frame import CaptureProvenance, Frame, FrameMetadata
 from recognition_lab.gameplay_execution import VerifiedPrimaryMapping
 from recognition_lab.recognition.results import DesktopMapping
-from recognition_lab.solver_controller import SolverRequest, SolverResult
+from recognition_lab.solver_controller import SolverResult
 from recognition_lab.viewer.viewport import ViewportTransform
 from tests.integration.test_capture_continuation import window
 from cell_recognition.labels import VISIBLE_CLASSES
@@ -59,9 +59,7 @@ def game(app, window, monkeypatch):
     value = recognition(frame.image, result, result.grids[0], prediction)
     publish(selection, value)
     selection.select_cell(1, 2)
-    request = SolverRequest(selection.geometry_id(), value, window.session.generation,
-                            window.solver_controller.revision, selection.cell_version(selection.geometry_id()),
-                            window.solver_settings())
+    request = window.solver_controller.make_request(selection.geometry_id(), value)
     analysis = BoardAnalysis(((0, 1),), (), (), AnalysisStatus.COMPLETE, Consistency.UNKNOWN,
                              (), 0, 0, (), method=AnalysisMethod.BASIC)
     window.solver_controller._results[request.identity] = SolverResult(request, analysis, 0)
@@ -172,9 +170,7 @@ def set_analysis(window, *, safe=(), unresolved=(), probabilities=None,
                  consistency=Consistency.UNKNOWN, method=AnalysisMethod.BASIC):
     selection = window.session.selection
     value = selection.cell_result
-    request = SolverRequest(selection.geometry_id(), value, window.session.generation,
-                            window.solver_controller.revision, selection.cell_version(selection.geometry_id()),
-                            window.solver_settings())
+    request = window.solver_controller.make_request(selection.geometry_id(), value)
     analysis = BoardAnalysis(safe, (), unresolved, AnalysisStatus.COMPLETE, consistency,
                              (), 0, 0, (), method=method, probabilities=probabilities)
     window.solver_controller._results[request.identity] = SolverResult(request, analysis, 0)
@@ -733,3 +729,31 @@ def test_auto_flag_change_during_pending_batch_invalidates_plan(game, monkeypatc
     pending.pop(0)()
     assert not game.mouse.clicks and not game.capture and game.warnings
     assert 'obsolete' in game.warnings[-1][2]
+
+
+def test_queued_gameplay_rechecks_new_counter(game, monkeypatch):
+    from recognition_lab.recognition.results import Detection
+    from tests.support.numeric import numeric_value
+
+    pending = []
+    monkeypatch.setattr(gameplay_controller.QTimer, 'singleShot', lambda delay, callback: pending.append(callback))
+    window = game.window
+    # A fresh recognition result with an associated counter, initially unread.
+    prediction = board(game.states)
+    result = grids_result(prediction)
+    result.detections.extend([Detection('game_region', .9, (0, 0, 16, 12)),
+                              Detection('mine_counter', .9, (0, 0, 2, 2))])
+    window.recognition_controller.accept_result(result)
+    selection = window.session.selection
+    selection.select(selection.snapshot.geometry_id(0))
+    image = window.session.frame.image
+    publish(selection, recognition(image, result, result.grids[0], prediction))
+    window.pipeline.numeric, window.pipeline.numeric_id = object(), 4
+    set_analysis(window, safe=((0, 1),))
+    window.gameplay_controller.start()
+    value = numeric_value(image, result, 3, '1')
+    value.publish(window.session.frame)
+    selection.set_numeric_result(3, value)
+    pending.pop(0)()
+    assert not game.capture and not game.mouse.clicks
+    assert not window.gameplay_controller.active

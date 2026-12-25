@@ -824,14 +824,17 @@ class MainWindow(QMainWindow):
         self.solver_dashboard.layout().setContentsMargins(4, 4, 4, 4)
         self.solver_dashboard.auto_flag.toggled.connect(self.update_action_states)
         self.solver_mode = self.solver_dashboard.mode
-        self.solver_manual_mines = self.solver_dashboard.manual_mines
-        self.solver_mines = self.solver_dashboard.mines
+        self.solver_global_mines = self.solver_dashboard.use_global_mine_count
+        key = 'solver/use_global_mine_count'
+        with QSignalBlocker(self.solver_global_mines):
+            self.solver_global_mines.setChecked(self.app_settings.value(key, True, type=bool))
+        self.solver_global_mines.toggled.connect(lambda value: self.app_settings.setValue(key, value))
         self.solver_budget = self.solver_dashboard.budget
         return self.scroll_panel(self.solver_dashboard)
 
     def solver_settings(self):
         return SolverSettings(self.solver_mode.currentData(),
-                              self.solver_mines.value() if self.solver_manual_mines.isChecked() else None,
+                              self.solver_global_mines.isChecked(),
                               self.solver_budget.value())
 
     def _build_diagnostics_dock(self):

@@ -12,7 +12,7 @@ from ..capture.screen import capture_monitor
 from ..gameplay_execution import GameplayExecutor
 from ..history.gameplay import GameplayExecutionRecorder
 from ..gameplay_readiness import bound_gameplay_readiness
-from ..solver_controller import SolverRequest, _analyze_request
+from ..solver_controller import _analyze_request
 from ..solver_adapter import board_from_recognition
 from ..recognition.results import validate_region
 from .macos_game_activation import MacGameActivation
@@ -205,6 +205,7 @@ class GameplayController:
         self._outcome = self._error = None
         self._invalidated = False
         self.executor = executor
+        self._decision = decision
         self.auto_flag = auto_flag
         self._cursor_mouse = mouse
         self._cursor_position = cursor_position
@@ -245,6 +246,7 @@ class GameplayController:
                 and w.settings() == self.recognition_settings
                 and w.solver_controller.revision == self.solver_revision
                 and w.solver_controller.settings() == self.solver_settings
+                and (self._decision is None or w.solver_controller._current(self._decision.request))
                 and (self.executor is None or w.solver_dashboard.auto_flag.isChecked() == self.auto_flag))
 
     def _schedule(self, fn, delay=0):
@@ -295,6 +297,7 @@ class GameplayController:
         self.window.verified_primary_mapping()
         if self._game_activation is not None and not self._game_activation.confirmed():
             raise ValueError('Game application is no longer frontmost')
+        self._decision = None
         self._invalidate()
         self._start_worker('batch', self.executor.execute)
 
@@ -390,14 +393,13 @@ class GameplayController:
 
     def _accept_recognition(self, value):
         w = self.window
-        board_from_recognition(value.board, self.solver_settings.total_mines)
+        board_from_recognition(value.board)
         if not w.session.selection.publish_cell_result(self.identity, value):
             raise ValueError('Refreshed recognition is obsolete')
         self.cell_version = w.session.selection.cell_version(self.identity)
         self._record_history('recognition', value, self.identity, self.generation, w.recognition_history)
         self._complete_stage()
-        request = SolverRequest(self.identity, value, self.generation, w.solver_controller.revision,
-                                w.session.selection.cell_version(self.identity), self.solver_settings)
+        request = w.solver_controller.make_request(self.identity, value)
         self._solver_request = request
         self._start_worker('analysis', lambda: _analyze_request(request), 'final_analysis')
 

@@ -25,7 +25,7 @@ def test_dashboard_presents_deduction_guess_and_unavailable(app):
         fields = panel.fields
         grid = SimpleNamespace(accepted_geometry=([0, 1, 2], [0, 1]))
         tree = panel.properties
-        assert isinstance(tree, PropertyTree) and tree.topLevelItemCount() == 12
+        assert isinstance(tree, PropertyTree) and tree.topLevelItemCount() == 15
         triggered = []
         for action in actions.values():
             action.triggered.connect(triggered.append)
@@ -193,3 +193,35 @@ def test_property_context_copy_skips_headings_and_uses_latest_value(app, monkeyp
     assert len(menus) == 1 and tree.selectedItems() == [row]
     assert app.clipboard().text() == row.toolTip(1) == row.text(1) == 'Updated'
     tree.close()
+
+
+def test_global_count_setting_persists(window):
+    from recognition_lab.app.main_window import MainWindow
+
+    dashboard = window.solver_dashboard
+    assert dashboard.use_global_mine_count.isChecked()
+    assert not hasattr(dashboard, 'manual_mines') and not hasattr(dashboard, 'mines')
+    window.app_settings.setValue('solver/total_mines', 42)
+    dashboard.use_global_mine_count.setChecked(False)
+    window.app_settings.sync()
+    restored = MainWindow()
+    assert not restored.solver_settings().use_global_mine_count
+    restored.close()
+
+
+def test_global_count_tooltip_transitions(app, game):
+    window = game.window
+    dashboard = window.solver_dashboard
+    rows = [dashboard.fields[k] for k in ('total', 'counter', 'flags')]
+    assert [dashboard.properties.topLevelItem(i).text(0) for i in range(2, 5)] == [
+        'Global mine count', 'Recognized counter', 'Placed flags']
+    for enabled, reason in [(None, 'No solver analysis.'), (False, 'disabled'),
+                            (True, 'No associated mine-counter detection.'), (None, 'No solver analysis.')]:
+        if enabled is None:
+            window.solver_controller.settings_changed()
+        else:
+            dashboard.use_global_mine_count.setChecked(enabled)
+            window.solver_controller.run()
+            from tests.support.operations import deliver
+            deliver(app, window.operations)
+        assert all(row.text(1) == 'Unavailable' and reason in row.toolTip(1) for row in rows)

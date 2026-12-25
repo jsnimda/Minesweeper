@@ -32,7 +32,8 @@ class SolverExecutionRecorder:
                 return
             settings = request.settings
             configuration = ConfigurationSnapshot({'mode': str(settings.mode.value if hasattr(settings.mode, 'value') else settings.mode),
-                                                   'total_mines': settings.total_mines,
+                                                   'use_global_mine_count': settings.use_global_mine_count,
+                                                   'total_mines': request.mine_count.total,
                                                    'node_budget': settings.node_budget})
             store = self.recorder.repository.store
             execution = store.create_execution(context.id, 'solver analysis', configuration=configuration)

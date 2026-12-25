@@ -114,7 +114,11 @@ def test_solver_summary_rows_have_visible_text_geometry(app, game, width, availa
         tree.scrollToItem(row)
         assert tree.visualItemRect(row).intersects(tree.viewport().rect()), key
         for column in (0, 1):
-            assert row.text(column) and row.toolTip(column) == row.text(column)
+            assert row.text(column) and row.toolTip(column)
+            if column == 1 and key in ('total', 'counter', 'flags'):
+                assert row.text(column) == 'Unavailable'
+            else:
+                assert row.toolTip(column) == row.text(column)
         tree.horizontalScrollBar().setValue(tree.horizontalScrollBar().maximum())
         assert tree.visualRect(tree.indexFromItem(row, 1)).intersects(tree.viewport().rect())
     assert bool(dashboard.fields['counts'].text(1) != '—') == available

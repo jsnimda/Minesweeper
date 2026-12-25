@@ -433,7 +433,7 @@ def _solver_node(index, solver):
                                   Safe_cells=len(analysis.safe), Mine_cells=len(analysis.mines),
                                   Unresolved_cells=len(analysis.unresolved), Search_nodes=analysis.nodes,
                                   Search_calls=analysis.search_calls, Node_budget_per_component=request.settings.node_budget,
-                                  Total_mines=request.settings.total_mines,
+                                  Total_mines=request.mine_count.total,
                                   CSP_components=len(analysis.components), Counted_components=len(analysis.counting)),
                  children=components)
 

@@ -13,7 +13,7 @@ from tests.support.recognition import recognition_controller, recognition_sessio
 
 
 @pytest.fixture
-def setup():
+def setup(request):
     image = np.zeros((20, 32, 3), dtype=np.uint8)
     pipeline = cell_pipeline()
     predictions = [board(), board(offset=10)]
@@ -21,8 +21,23 @@ def setup():
         value.extraction_valid[:] = True
         value.visible_predictions[:] = VISIBLE_CLASSES.index('hidden')
         value.visible_predictions[0, 0] = VISIBLE_CLASSES.index('one')
+    from recognition_lab.recognition.results import Detection
     result = grids_result(*predictions)
-    session = recognition_session(image, result)
+    result.detections.extend([
+        Detection('game_region', .9, (0, 0, 10, 20)),
+        Detection('game_region', .9, (10, 0, 20, 20)),
+        Detection('mine_counter', .9, (11, 10, 19, 12)),
+        Detection('mine_counter', .9, (1, 10, 9, 12)),
+    ])
+    session = recognition_session(image)
+    if getattr(request, 'param', None) == 'mapped':
+        from recognition_lab.recognition.results import DetectionResult
+        result.reuse_detection(DetectionResult((Detection('timer', .9, (25, 0, 30, 5)), *result.detections),
+                                               result.detection_provenance, session.frame), range(1, 8))
+    if getattr(request, 'param', None) == 'ambiguous':
+        result.detections.append(Detection('mine_counter', .9, (1, 13, 9, 15)))
+    pipeline.numeric, pipeline.numeric_id = object(), 4
+    session.selection.replace(result)
     selection = session.selection
     pending, warnings, logs, changes = [], [], [], []
     operations = SimpleNamespace(active=False, current_job=7,
@@ -40,6 +55,14 @@ def setup():
     return SimpleNamespace(session=session, selection=selection, controller=controller,
                            settings=settings, pending=pending, values=values, pipeline=pipeline,
                            logs=logs, warnings=warnings, changes=changes, image=image, result=result)
+
+
+def counter(setup, text, index=6):
+    from tests.support.numeric import numeric_value
+    value = numeric_value(setup.image, setup.result, index, text)
+    value.publish(setup.session.frame)
+    setup.selection.set_numeric_result(index, value)
+    return value.evidence
 
 
 def complete(setup):
@@ -71,7 +94,7 @@ def test_settings_invalidation_and_stale_completion(setup):
     setup.controller.run()
     worker, done, _ = setup.pending.pop()
     value = worker()
-    setup.settings[0] = SolverSettings(mode='probability', total_mines=2, node_budget=7)
+    setup.settings[0] = SolverSettings(mode='probability', use_global_mine_count=False, node_budget=7)
     setup.controller.settings_changed()
     done(value)
     assert setup.controller.current_result is None and 'Obsolete' in setup.logs[-1][2]
@@ -141,11 +164,12 @@ def test_stale_failure_is_suppressed(setup):
 
 
 def test_status_distinguishes_unknown_and_contradictory(setup):
-    setup.settings[0] = SolverSettings(mode='deduction', total_mines=1, node_budget=100)
+    counter(setup, '1')
+    setup.settings[0] = SolverSettings(mode='deduction', node_budget=100)
     setup.controller.run(); complete(setup)
     assert 'consistency unknown' in setup.controller.status
-    setup.settings[0] = SolverSettings(mode='deduction', total_mines=0, node_budget=100)
-    setup.controller.settings_changed()
+    setup.settings[0] = SolverSettings(mode='deduction', node_budget=100)
+    counter(setup, '0')
     setup.controller.run(); complete(setup)
     assert 'contradiction proven' in setup.controller.status
 
@@ -163,18 +187,17 @@ def test_real_worker_emits_analysis_without_a_gui_application(setup, monkeypatch
     assert setup.controller.current_result.analysis.mode == 'deduction'
 
 
-def test_ui_settings_preserve_unknown_manual_and_budget():
+def test_ui_settings_preserve_global_count_and_budget():
     from recognition_lab.app.main_window import MainWindow
 
     control = SimpleNamespace(
         solver_mode=SimpleNamespace(currentData=lambda: 'auto'),
-        solver_manual_mines=SimpleNamespace(isChecked=lambda: False),
-        solver_mines=SimpleNamespace(value=lambda: 8),
+        solver_global_mines=SimpleNamespace(isChecked=lambda: False),
         solver_budget=SimpleNamespace(value=lambda: 123),
     )
-    assert MainWindow.solver_settings(control) == SolverSettings('auto', None, 123)
-    control.solver_manual_mines = SimpleNamespace(isChecked=lambda: True)
-    assert MainWindow.solver_settings(control) == SolverSettings('auto', 8, 123)
+    assert MainWindow.solver_settings(control) == SolverSettings('auto', False, 123)
+    control.solver_global_mines = SimpleNamespace(isChecked=lambda: True)
+    assert MainWindow.solver_settings(control) == SolverSettings('auto', True, 123)
 
 
 def test_recognition_change_invalidates_only_affected_grid(setup):
@@ -189,7 +212,7 @@ def test_recognition_change_invalidates_only_affected_grid(setup):
 
 
 def test_default_solver_settings():
-    assert SolverSettings() == SolverSettings(mode='auto', total_mines=None, node_budget=10_000)
+    assert SolverSettings() == SolverSettings(mode='auto', use_global_mine_count=True, node_budget=10_000)
 
 
 def test_overlay_tracks_displayed_grids_and_invalidations(setup):
@@ -309,7 +332,7 @@ def test_solver_performance_tree_timeline_and_multiple_grid_invalidation(setup):
 
     state = setup.selection
     a, b = (state.snapshot.geometry_id(i) for i in range(2))
-    setup.settings[0] = SolverSettings(mode='probability', total_mines=None, node_budget=0)
+    setup.settings[0] = SolverSettings(mode='probability', use_global_mine_count=True, node_budget=0)
     setup.controller.run(); first = complete(setup)
     state.select(b)
     setup.controller.run(); second = complete(setup)
@@ -358,7 +381,8 @@ def test_solver_performance_tree_timeline_and_multiple_grid_invalidation(setup):
 def test_solver_contradiction_is_analysis_outcome_not_worker_failure(setup):
     from recognition_lab.diagnostics.performance_tree import execution_measurements
 
-    setup.settings[0] = SolverSettings(mode='deduction', total_mines=0)
+    counter(setup, '0')
+    setup.settings[0] = SolverSettings(mode='deduction')
     setup.controller.run(); value = complete(setup)
     assert value.analysis.status == 'contradictory'
     assert value.execution_trace.root.status == 'completed'
@@ -397,3 +421,122 @@ def test_solver_trace_tree_and_timeline_selection_sync_without_showing_widgets(s
         delete_widget(timeline)
         delete_widget(panel.explorer)
         delete_widget(panel.inspector)
+
+
+@pytest.mark.parametrize('text,flags,total', [
+    ('84', 15, 99), ('0', 0, 0), ('10', 0, 10), ('-2', 3, 1),
+    ('-2', 1, None), ('101', 0, None), ('1:2', 0, None),
+])
+def test_recognized_global_count(setup, text, flags, total):
+    from fractions import Fraction
+
+    previous = setup.values[0]
+    classes = np.full((10, 10), VISIBLE_CLASSES.index('hidden'))
+    classes[5, 5] = VISIBLE_CLASSES.index('seven')
+    classes.flat[:flags] = VISIBLE_CLASSES.index('flag')
+    prediction = SimpleNamespace(**vars(previous.board))
+    prediction.visible_predictions = classes
+    prediction.extraction_valid = np.ones_like(classes, dtype=bool)
+    prediction.rows = prediction.columns = 10
+    publish(setup.selection, replace(previous, board=prediction))
+    numeric = counter(setup, text)
+    setup.settings[0] = SolverSettings(mode='probability')
+    setup.controller.run()
+    result = complete(setup)
+    count = result.evidence.mine_count
+    assert result.logical_board.total_mines == count.total == total
+    if total is None:
+        assert count.reason and count.numeric is None
+        return
+    assert count.numeric is numeric and count.counter == int(text) and count.placed_flags == flags
+    assert all(cell == -1 for cell in result.logical_board.cells[0])
+    if total < 7:
+        assert result.analysis.status == 'contradictory'
+    if total == 10:
+        probabilities = dict(result.analysis.probabilities)
+        assert probabilities[5, 4] == Fraction(7, 8)
+        assert probabilities[0, 0] == Fraction(3, 91)
+        setup.settings[0] = replace(setup.settings[0], use_global_mine_count=False)
+        setup.controller.run()
+        disabled = complete(setup)
+        assert disabled.logical_board.total_mines is None
+        assert dict(disabled.analysis.probabilities)[0, 0] is None
+        assert disabled.evidence.mine_count.numeric is None
+        assert disabled.evidence.mine_count.placed_flags is None
+        counter(setup, '11')
+        assert setup.controller.current_result is disabled
+
+
+def test_counter_ownership_and_delayed_publication(setup):
+    first = counter(setup, '1')
+    second = counter(setup, '2', 5)
+    counter(setup, '5', 2)
+    setup.controller.run()
+    a = complete(setup)
+    assert a.evidence.mine_count is a.request.mine_count
+    assert a.evidence.mine_count.numeric is first
+    assert setup.controller.current_result is a
+    counter(setup, '1')
+    assert setup.controller.current_result is None
+    setup.controller.run()
+    a = complete(setup)
+    setup.selection.select(setup.selection.snapshot.geometry_id(1))
+    setup.controller.run()
+    b = complete(setup)
+    assert b.evidence.mine_count.numeric is second
+    setup.controller.run()
+    counter(setup, '3', 5)
+    assert complete(setup).evidence.mine_count.numeric is second
+    assert setup.controller.current_result is None
+    assert setup.controller.result_for(a.request.identity) is a
+    setup.pipeline.numeric_id += 1
+    assert setup.controller.result_for(a.request.identity) is None
+
+
+@pytest.mark.parametrize('setup', ['ambiguous'], indirect=True)
+def test_ambiguous_counter_is_unavailable(setup):
+    counter(setup, '1')
+    counter(setup, '2', 7)
+    setup.controller.run()
+    result = complete(setup)
+    assert result.logical_board.total_mines is None
+    assert 'Ambiguous' in result.evidence.mine_count.reason
+
+
+def test_same_frame_counter_with_new_flags(setup):
+    from tests.support.numeric import numeric_value
+
+    value = numeric_value(setup.image, setup.result, 6, '1')
+    value.publish(setup.session.frame)
+    publish_changed_cell(setup, state='flag')
+    setup.selection.set_numeric_result(6, value)
+    setup.controller.run()
+    assert complete(setup).logical_board.total_mines == 2
+    setup.session.replace_frame(Frame(setup.image.copy(), None, 'new'))
+    assert setup.controller.current_result is None
+
+
+def test_stale_counter_from_another_acquisition(setup):
+    from tests.support.numeric import numeric_value
+
+    old = grids_result(board())
+    old.detections = list(setup.result.detections)
+    value = numeric_value(setup.image, old, 6, '1')
+    value.publish(Frame(setup.image, None, 'old'))
+    publish_changed_cell(setup, state='flag')
+    setup.selection.set_numeric_result(6, value)
+    setup.controller.run()
+    result = complete(setup)
+    assert result.logical_board.total_mines is None
+    assert result.evidence.mine_count.numeric is None
+
+
+@pytest.mark.parametrize('setup', ['mapped'], indirect=True)
+def test_counter_resolves_original_to_local_detection(setup):
+    numeric = counter(setup, '2')
+    setup.controller.run()
+    result = complete(setup)
+    assert result.evidence.cell.original_detection_index == 1
+    assert numeric.original_detection_index == 7
+    assert result.evidence.mine_count.numeric is numeric
+    assert result.logical_board.total_mines == 2

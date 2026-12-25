@@ -229,7 +229,7 @@ def test_solver_and_gameplay_retain_numeric_only_for_compatible_display(app, gam
     assert numeric.producer_id is None
     assert repo.payload(numeric.id) is evidence
     assert numeric not in store.input_artifacts(solver.id)
-    assert w.solver_controller.current_result.logical_board.total_mines == w.solver_settings().total_mines
+    assert w.solver_controller.current_result.logical_board.total_mines is None
 
     w.gameplay_controller.start()
     wait_for_gameplay(w)
@@ -238,3 +238,53 @@ def test_solver_and_gameplay_retain_numeric_only_for_compatible_display(app, gam
     assert numeric.id in before.artifact_ids
     assert all(store.get(key).artifact_type != 'recognition_numeric' for key in after.artifact_ids)
     assert not w.session.selection.numeric_results
+
+
+@pytest.mark.parametrize('play', [False, True])
+def test_counter_survives_clear_but_not_recapture(app, game, play):
+    from recognition_lab.recognition.results import Detection
+    from tests.integration.test_gameplay_workflow import board
+    from tests.support.cells import grids_result, publish, recognition
+    from tests.support.numeric import numeric_value
+
+    w = game.window
+    frame = w.session.frame
+    prediction = board(game.states)
+    result = grids_result(prediction)
+    result.detections.extend([Detection('game_region', .9, (0, 0, 16, 12)),
+                              Detection('mine_counter', .9, (0, 0, 2, 2))])
+    w.recognition_controller.accept_result(result)
+    selection = w.session.selection
+    selection.select(selection.snapshot.geometry_id(0))
+    publish(selection, recognition(frame.image, result, result.grids[0], prediction))
+    w.pipeline.numeric, w.pipeline.numeric_id = object(), 4
+    value = numeric_value(frame.image, result, 3, '1')
+    value.publish(frame)
+    selection.set_numeric_result(3, value)
+    w.history_recorder.record_capture(frame, region=False)
+    w.clear_history()
+    w.solver_controller.run()
+    deliver(app, w.operations)
+    before = w.solver_controller.current_result.evidence
+    assert before.mine_count.numeric is value.evidence and before.logical_board.total_mines == 1
+    game.states[0][0] = 'flag'
+    if play:
+        w.gameplay_controller.start()
+    else:
+        w.gameplay_controller.start_refresh()
+    wait_for_gameplay(w)
+    after = w.solver_controller.current_result.evidence
+    assert after.logical_board.total_mines is None and after.logical_board.cells[0][0] == -1
+    assert 'Recapture' in after.mine_count.reason
+    assert before.mine_count.total == 1
+    assert after.mine_count.numeric is None and after.mine_count.placed_flags is None
+    repo = w.history_recorder.repository
+    execution = repo.store.children(w.history_recorder.current_context.id)[-1]
+    for role, expected in [('before', before), ('after', after)]:
+        assert w.history_panel.select_record((execution.id, role))
+        assert w.history_viewer.solver.evidence is expected
+        for key in ('total', 'counter', 'flags'):
+            row = w.solver_dashboard.fields[key]
+            assert row.toolTip(1) == (expected.mine_count.reason or row.text(1))
+    w.history_panel.return_to_live()
+    assert w.solver_dashboard.fields['total'].toolTip(1) == after.mine_count.reason

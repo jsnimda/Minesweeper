@@ -2,13 +2,15 @@
 from dataclasses import dataclass, field, replace
 from time import perf_counter
 
+from cell_recognition.labels import VISIBLE_CLASSES
 from minesweeper.solver.analysis import BoardAnalysis, analyze_board
 from minesweeper.solver.board import Board
 
+from .recognition.game_association import associate_games
 from .recognition.results import CellEvidence
 from .recognition.trace import ExecutionTrace, trace_scope, traced_job
 from .solver_adapter import board_from_recognition
-from .solver_evidence import SolverEvidence, SolverSettings
+from .solver_evidence import GlobalMineCount, SolverEvidence, SolverSettings
 
 
 @dataclass(frozen=True, eq=False)
@@ -19,6 +21,7 @@ class SolverRequest:
     revision: int
     cell_version: int
     settings: SolverSettings
+    mine_count: GlobalMineCount
     cell_evidence: CellEvidence | None = field(init=False)
 
     def __post_init__(self):
@@ -41,13 +44,14 @@ def _analyze_request(request: SolverRequest, board_holder=None) -> SolverResult:
     with trace_scope('Logical board conversion'):
         cell = request.cell_evidence
         board = board_from_recognition(cell.board if cell is not None else request.recognition.board,
-                                       request.settings.total_mines)
+                                       request.mine_count.total)
         if board_holder is not None:
             board_holder.append(board)
     analysis = analyze_board(board, node_budget=request.settings.node_budget,
                              mode=request.settings.mode, scope=trace_scope)
     return SolverResult(request, analysis, (perf_counter() - start) * 1000, logical_board=board,
-                        evidence=SolverEvidence(board, analysis, request.cell_evidence, request.settings))
+                        evidence=SolverEvidence(board, analysis, request.cell_evidence, request.settings,
+                                                request.mine_count))
 
 
 def describe_analysis(result: SolverResult) -> str:
@@ -90,11 +94,64 @@ class SolverController:
         self._results.clear()
         self.changed()
 
+    def _mine_count(self, recognition, settings):
+        if not settings.use_global_mine_count:
+            return GlobalMineCount('Global mine-count input disabled.')
+        cell = recognition.evidence
+        result = self.session.result
+        frame = self.session.frame
+        if cell is None or cell.source is not frame or cell.geometry.detection is not result.detection_result:
+            return GlobalMineCount('Incompatible cell or detection evidence.')
+        if result.carried_geometry:
+            return GlobalMineCount('Recapture refreshed cells only. No current mine-counter detection.')
+        detected = cell.geometry.detection
+        if detected.source is not frame:
+            return GlobalMineCount('Stale detection evidence.')
+        detections = detected.detections
+        game = next((g for g in associate_games(detections).games
+                     if cell.original_detection_index in g.detection_indices), None)
+        if game is None:
+            return GlobalMineCount('No associated mine-counter detection.')
+        indices = game.detection_indices
+        counters = [i for i in indices if detections[i].name == 'mine_counter']
+        if not counters:
+            return GlobalMineCount('No associated mine-counter detection.')
+        if len(counters) != 1 or sum(detections[i].name == 'grid' for i in indices) != 1:
+            return GlobalMineCount('Ambiguous mine-counter association.')
+        original = counters[0]
+        mapping = result.detection_indices
+        if mapping is not None and mapping.count(original) != 1:
+            return GlobalMineCount('No unique current mine-counter detection.')
+        index = original if mapping is None else mapping.index(original)
+        selection = self.session.selection
+        value = selection.current_numeric_result(index, frame.image)
+        if value is None:
+            return GlobalMineCount('Numeric recognition unavailable or incompatible.')
+        numeric = value.evidence
+        if (numeric is None or numeric.source is not frame or numeric.detection is not detected
+                or numeric.original_detection_index != original):
+            return GlobalMineCount('Incompatible or stale numeric evidence.')
+        if numeric.value is None:
+            return GlobalMineCount('Unparsed mine counter.')
+        classes = cell.board.visible_predictions
+        flags = int((classes == VISIBLE_CLASSES.index('flag')).sum())
+        total = numeric.value + flags
+        if not 0 <= total <= classes.size:
+            return GlobalMineCount('Derived mine count outside board area.')
+        return GlobalMineCount(None, numeric, flags, total)
+
+    def make_request(self, identity, recognition):
+        settings = self.settings()
+        return SolverRequest(identity, recognition, self.session.generation, self.revision,
+                             self.session.selection.cell_version(identity), settings,
+                             self._mine_count(recognition, settings))
+
     def _current(self, request):
         return (request is not None and self.session.generation == request.generation
                 and self.revision == request.revision and self.settings() == request.settings
                 and self.session.selection.cell_version(request.identity) == request.cell_version
-                and self.session.selection.cell_result_for(request.identity) is request.recognition)
+                and self.session.selection.cell_result_for(request.identity) is request.recognition
+                and self._mine_count(request.recognition, request.settings) == request.mine_count)
 
     def result_for(self, identity):
         value = self._results.get(identity)
@@ -141,9 +198,7 @@ class SolverController:
             self.warn('Analyze board', 'Requires: ' + ', '.join(errors))
             return
         selection = self.session.selection
-        request = SolverRequest(selection.geometry_id(), selection.cell_result,
-                                self.session.generation, self.revision,
-                                selection.cell_version(selection.geometry_id()), self.settings())
+        request = self.make_request(selection.geometry_id(), selection.cell_result)
         self._request = request
         self._results.pop(request.identity, None)
         board_holder = []
