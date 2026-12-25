@@ -18,7 +18,7 @@ pytestmark = pytest.mark.usefixtures('isolate_window_project_root')
 def test_group_hierarchy_and_independent_controls(app):
     window = MainWindow()
     try:
-        titles = ['Image', 'Detection', 'Geometry', 'Cell recognition', 'Solver',
+        titles = ['Image', 'Detection', 'Geometry', 'Cell recognition', 'Solver', 'Constraint components',
                   'Recognition diagnostics', 'Annotation appearance', 'Vector appearance', 'Desktop overlay']
         scroll, = window.layers_panel.findChildren(QScrollArea)
         panel = scroll.widget()
@@ -28,7 +28,7 @@ def test_group_hierarchy_and_independent_controls(app):
         assert type(window.show_overlays) is QCheckBox and not window.show_overlays.isTristate()
         assert window.show_overlays.text() == 'Show overlays'
         assert [group.title() for group in groups] == titles
-        assert all(isinstance(group, QGroupBox) and not group.isCheckable() for group in groups)
+        assert all(isinstance(group, QGroupBox) and group.isCheckable() == (group.title() == 'Constraint components') for group in groups)
         assert len(panel.findChildren(QScrollArea)) == 0
         for group, controls in {
             'Image': [window.show_overlays, window.pixel_grid],

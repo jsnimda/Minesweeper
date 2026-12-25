@@ -22,6 +22,13 @@ class ResultId:
     subindex: int | None = None  # Trial or unique observation index.
 
 
+SOLVER_KINDS = ('solver', 'components', 'component')
+
+
+def solver_id(owner, evidence, kind='solver', index=None):
+    return ResultId((owner.snapshot, evidence), kind, owner.index, index)
+
+
 @dataclass(frozen=True)
 class ResultNode:
     id: ResultId
@@ -83,7 +90,22 @@ class ResultSnapshot:
         """Resolve optional results from their owner, without a separate store."""
         selection = self._selection
         if (selection is None or selection.snapshot is not self
-                or not isinstance(identity, ResultId) or identity.snapshot is not self._token
+                or not isinstance(identity, ResultId)):
+            return None
+        if identity.kind in SOLVER_KINDS:
+            owner = self.geometry_id(identity.index)
+            evidence = selection.solver_evidence(owner) if owner is not None else None
+            if evidence is None or identity != solver_id(owner, evidence, identity.kind, identity.subindex):
+                return None
+            if identity.kind == 'component':
+                partition = evidence.analysis.partition
+                if (partition is None or type(identity.subindex) is not int
+                        or not 0 <= identity.subindex < len(partition)):
+                    return None
+            elif identity.subindex is not None:
+                return None
+            return evidence
+        if (identity.snapshot is not self._token
                 or identity.subindex is not None):
             return None
         if identity.kind == 'numeric':
@@ -137,7 +159,7 @@ class ResultSnapshot:
             return None
         if identity.kind == 'numeric':
             return identity.index
-        if identity.kind == 'cell':
+        if identity.kind == 'cell' or identity.kind in SOLVER_KINDS:
             return self._detection_indices.get(self.geometry_id(identity.index))
         return None
 
@@ -211,6 +233,7 @@ class RecognitionSelection:
     """Owns the current snapshot and selection, independent of any UI widget."""
     def __init__(self, *, current_frame=None):
         self._current_frame = current_frame
+        self.solver_result_for = None
         self.snapshot = None
         self.detection_identity = None
         self.geometry_identity = None
@@ -306,6 +329,15 @@ class RecognitionSelection:
         if not self.numeric_results:
             self.numeric_status = 'not_attempted'
         self.numeric_revision += 1
+
+    def solver_evidence(self, owner):
+        if self.solver_result_for is None or not isinstance(owner, ResultId) or owner.kind != 'geometry':
+            return None
+        result = self.solver_result_for(owner)
+        if (result is not None and result.evidence is not None
+                and result.evidence.cell is result.request.cell_evidence):
+            return result.evidence
+        return None
 
     def bind_cell_context(self, current_image: Callable[[], object | None], pipeline):
         """Read live frame and model identities on every publication and lookup."""
@@ -464,7 +496,7 @@ class RecognitionSelection:
             self.selection_revision += 1
             self.clear_dense()
             self.cell_notice = None
-        if self.geometry_id() != old_grid:
+        if self.geometry_id() != old_grid or (self.selected is not None and self.selected.kind in SOLVER_KINDS):
             self._pending_inspected_cell = None
             self.clear_selected_cell()
         return self.selected is not None

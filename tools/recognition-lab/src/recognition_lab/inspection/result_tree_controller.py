@@ -4,7 +4,7 @@ from collections.abc import Callable
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import QTreeWidget, QTreeWidgetItem, QTreeWidgetItemIterator
 
-from ..recognition.state import RecognitionSelection, ResultId
+from ..recognition.state import RecognitionSelection, ResultId, SOLVER_KINDS
 from .explorer import explorer_items
 
 
@@ -75,7 +75,8 @@ class ResultTreeController:
 
         return (self.selection.snapshot,
                 tuple((i, id(value)) for i, value in self.selection.numeric_results.items()),
-                tuple((identity, id(value)) for identity, value in self.selection.cell_results()))
+                tuple((identity, id(value), self.selection.solver_evidence(identity))
+                      for identity, value in self.selection.cell_results()))
 
     def refresh(self):
         """Rebuild only when the snapshot or its available results change."""
@@ -101,7 +102,15 @@ class ResultTreeController:
         selected_item = None
         if (presentation is None and self.selection.selected is not None and
                 (self.selection.snapshot is None or self.selection.snapshot.node(self.selection.selected) is None)):
-            self.selection.select(None)
+            # Recapture invalidates solver evidence before it reuses the selected grid.
+            identity = self.selection.selected
+            snapshot = self.selection.snapshot
+            fallback = None
+            if snapshot is not None and identity.kind in SOLVER_KINDS:
+                owner = snapshot.geometry_id(identity.index)
+                if owner is not None and owner.snapshot is identity.snapshot[0]:
+                    fallback = owner
+            self.selection.select(fallback)
         current_identity = self.current_identity()
         if presentation is None and self._live_identity is not None:
             current_identity, self._live_identity = self._live_identity, None

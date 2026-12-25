@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from numbers import Number
 
+from ..recognition.state import SOLVER_KINDS
 from .observation_view import canvas_bounds, observation_role
 from grid_geometry.recognition.inference_policy import INFERENCE_POLICIES, SPARSE_TILES
 from grid_geometry.recognition.observation_planning import known_rectangle
@@ -198,6 +199,10 @@ def cell_recognition_section(rows, columns, valid, summary):
 
 
 def inspector_sections(snapshot, identity):
+    if identity is not None and identity.kind in SOLVER_KINDS:
+        from .component_inspection import solver_sections
+        evidence = snapshot.resolve(identity) if snapshot is not None else None
+        return solver_sections(identity, evidence) if evidence is not None else ()
     sections = _inspector_sections(snapshot, identity)
     if not sections:
         return sections

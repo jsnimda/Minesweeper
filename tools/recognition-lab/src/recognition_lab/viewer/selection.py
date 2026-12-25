@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import math
 
 from ..inspection.observation_view import canvas_bounds
-from ..recognition.state import ResultId
+from ..recognition.state import ResultId, SOLVER_KINDS
 
 
 @dataclass(frozen=True)
@@ -73,6 +73,8 @@ def selection_region(snapshot, identity, layers=None):
         if layers is not None and not layers.get('detections'):
             return None
         return valid_bounds(snapshot.result.detections[snapshot.detection_index(identity)].box)
+    if identity.kind in SOLVER_KINDS:
+        return None
     tile = snapshot.prepared(identity)
     if tile is not None:
         # An explicit observation selection is visible even with layout layers off.

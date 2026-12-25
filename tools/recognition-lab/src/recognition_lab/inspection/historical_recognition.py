@@ -4,8 +4,8 @@ from collections import defaultdict
 
 import numpy as np
 
-from ..recognition.state import ResultId, ResultNode
-from .explorer import ExplorerItem, explorer_items
+from ..recognition.state import ResultId, ResultNode, SOLVER_KINDS
+from .explorer import ExplorerItem, explorer_items, solver_item
 from .inspector import (
     _inspector_sections, _section, boundary_side_section, cell_recognition_section,
     compact_geometry_section, geometry_result_section, group_section,
@@ -14,7 +14,7 @@ from .numeric_inspection import numeric_section
 
 
 class HistoricalRecognition:
-    def __init__(self, result, observation, selected, changed):
+    def __init__(self, result, observation, selected, changed, solver=None, solver_artifact=None):
         self.result = result
         self.changed = changed
         self._nodes = {}
@@ -70,6 +70,18 @@ class HistoricalRecognition:
             roots.append(self._add(identity, detection, index,
                                    children=geometries[index] + numerics[index]))
         self.roots = tuple(roots + orphans)
+        self._solver_items = {}
+        self.solver_artifact = solver_artifact
+        if solver is not None:
+            for identity in self.cell_boards:
+                owner = self.owning_geometry(identity)
+                if (owner is not None and identity.snapshot[-1] == solver.cell_artifact
+                        and self.resolve(identity) is solver.evidence.cell):
+                    item = solver_item(owner, solver.evidence)
+                    self._solver_items[solver.detection_index] = (item,)
+                    collection, = item.children
+                    for entry in (item, collection, *collection.children):
+                        self._add(entry.identity, solver.evidence, solver.detection_index, owner)
         items = explorer_items(self, describe_recorded=self._describe)
         self.overview = ResultId((observation,), 'overview', 0)
         self.items = (ExplorerItem(self.overview, 'Recognition overview', 'Historical · read-only', items),) if items else ()
@@ -83,6 +95,9 @@ class HistoricalRecognition:
         index_items(self.items)
         default = self.overview if items else None
         self.selected = selected if selected in self._items else default
+
+    def solver_items(self, index):
+        return self._solver_items.get(index, ())
 
     def _add(self, identity, value, detection_index, owner=None, children=()):
         node = ResultNode(identity, tuple(children))
@@ -153,6 +168,11 @@ class HistoricalRecognition:
             return ()
         value = self.resolve(identity)
         provenance = [('Record', record), ('Image artifact', identity.snapshot[0])]
+        if identity.kind in SOLVER_KINDS:
+            from .component_inspection import solver_sections
+            provenance = [('Record', record), ('Image artifact', identity.snapshot[0][0]),
+                          ('Result artifact', self.solver_artifact)]
+            return _section('Historical · read-only', provenance), *solver_sections(identity, value)
         if value is not None:
             provenance.append(('Result artifact', identity.snapshot[-1]))
             if identity.kind != 'detection':

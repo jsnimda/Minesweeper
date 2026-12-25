@@ -1,5 +1,6 @@
 """Read-only viewing of images and results explicitly associated with a record."""
 from PIL import Image
+from PySide6.QtCore import QSignalBlocker
 from ..viewer.viewport import reanchor_viewport
 from ..gameplay import select_guess
 from ..viewer.content import ViewerContent
@@ -26,8 +27,9 @@ class HistoryViewer:
         self._solver_key = self._image_key = self._visualization_key = None
         self.prepared = self.presentation = self._inspector_key = None
         self._saved_layers = ()
+        self.saved_solver_visibility = None
         self.selected_cell = self._cell_inspector_key = None
-        self.solver = None
+        self.solver = self.solver_artifact = None
         self._source = self._source_description = self.content = None
         self._displayed_source_key = None
         window.history_panel.can_inspect = self.can_inspect
@@ -70,10 +72,14 @@ class HistoryViewer:
                           (w.canvas.width(), w.canvas.height()) if w.canvas.isVisible() else None,
                           w.canvas.tracked_dpr, w.size())
             checks = (w.show_overlays, *w.layer_default_checks)
+            w.component_layers.sync(None, None, False)
+            self.saved_solver_visibility = w.solver_overlay.isChecked()
             self.content = ViewerContent(w.session, w.canvas, w.content_label, w.legend_label,
                                          w.image_status, w.cursor_status)
-            self._saved_layers = tuple((check.setChecked, check.isChecked()) for check in checks) + tuple(
-                (setter, getter()) for _, _, _, getter, setter, _ in w.layer_default_settings)
+            self._saved_layers = tuple((check.setChecked, check.isChecked()) for check in checks
+                                       if check is not w.solver_overlay) + tuple(
+                (setter, getter()) for _, control, _, getter, setter, _ in w.layer_default_settings
+                if control is not w.component_layers.opacity)
             w.workspace.setCurrentWidget(w.viewer_container)
         self._inspect_record(record, owner)
         w.update_secondary_viewer_toolbar()
@@ -160,6 +166,7 @@ class HistoryViewer:
         if key == self._solver_key:
             return
         self._solver_key = key
+        self.solver_artifact = result.reference.id if result is not None else None
         analysis = payload = None
         if result is not None and result.available:
             try:
@@ -327,12 +334,12 @@ class HistoryViewer:
             self._visualization_key = key
             self.prepared = prepare_visualization(repository, evidence, reuse=reuse)
         self.update_solver(observation)
-        presentation_key = (image_key, key)
+        presentation_key = (image_key, key, self._solver_key)
         if self.presentation is None or self._presentation_key != presentation_key:
             self._presentation_key = presentation_key
             selected = self.presentation.selected if self.presentation is not None else None
             self.presentation = HistoricalRecognition(
-                self.prepared, image_key[0], selected, self.select_object)
+                self.prepared, image_key[0], selected, self.select_object, self.solver, self.solver_artifact)
             if self.selected_cell is not None:
                 identity, cell = self.selected_cell
                 if (self._source is None or
@@ -390,6 +397,8 @@ class HistoryViewer:
         w.cell_overlay.setEnabled(availability['cell'])
         w.cell_opacity.setEnabled(availability['cell'])
         w.solver_probability_labels.setEnabled(availability['solver'] and solver.has_probability_labels)
+        components = w.component_layers.sync(presentation, identity, image_size is not None)
+        w.update_restore_layers_button()
         solver_visible = w.visualization_state.effective('solver')
         probability_labels = w.solver_probability_labels.isChecked()
         w.solver_overlay_legend.setText(solver_overlay_description(solver if solver_visible else None)
@@ -428,6 +437,10 @@ class HistoryViewer:
                     w.draw_viewer_cells(canvas, board, cell_mode, cell_opacity, magnification, fills=True)
             if solver_visible:
                 draw_solver_overlay(canvas, solver, magnification=magnification, dpr=dpr, guess_outline=False)
+            if components:
+                paint, options = components
+                paint(canvas, magnification, dpr, **options,
+                      probability_labels=solver_visible and probability_labels)
             if solver_visible:
                 draw_solver_guess(canvas, solver, magnification, dpr)
             draw(canvas, result, layers, style, magnification, dpr, numeric_labels, image_size, scope,
@@ -443,7 +456,8 @@ class HistoryViewer:
             draw_selection(canvas, bounds, magnification, dpr, style.opacity)
             draw_cell_outline(canvas, cell_bounds, magnification, dpr)
 
-        w.canvas.set_visualization(visualize if image_size is not None and (labels or bounds or cell_bounds) else None)
+        visible = image_size is not None and (labels or bounds or cell_bounds or components)
+        w.canvas.set_visualization(visualize if visible else None)
 
     def cursor(self, inspection):
         if not self.active: self.window.viewer_content.update_cursor_status(inspection)
@@ -453,8 +467,13 @@ class HistoryViewer:
         if not self.active: return
         w = self.window
         image, transform, mode, workspace, inspector, inspection_panel, evidence, size, dpr, window_size = self.saved
+        w.component_layers.sync(None, None, False)
         for setter, value in self._saved_layers:
             setter(value)
+        w.component_layers.sync(None, None, False)
+        with QSignalBlocker(w.solver_overlay):
+            w.solver_overlay.setChecked(self.saved_solver_visibility)
+        self.saved_solver_visibility = None
         self._saved_layers = ()
         self.record = self.saved = self.state = None
         self._result_key = self._result_role = self._inspection_state = None
@@ -469,7 +488,7 @@ class HistoryViewer:
                        w.solver_probability_labels):
             widget.setEnabled(True)
         self.selected_cell = self._cell_inspector_key = None
-        self.solver = None
+        self.solver = self.solver_artifact = None
         w.canvas.set_image(image)
         w.canvas.set_contextual_evidence(evidence)
         w.history_timeline.return_to_live()

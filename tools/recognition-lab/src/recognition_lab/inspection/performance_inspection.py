@@ -1,5 +1,6 @@
 """Associate live Recognition selections with retained Performance measurements."""
 from ..recognition.game_association import associate_games
+from ..recognition.state import SOLVER_KINDS
 
 
 _GEOMETRY_MEASUREMENTS = {
@@ -34,7 +35,7 @@ def viewer_producer(selection, image, pipeline, live):
 
 def recognition_performance(selection, identity, image, pipeline, live, panel):
     snapshot = selection.snapshot
-    if snapshot is None or identity is None:
+    if snapshot is None or identity is None or identity.kind in SOLVER_KINDS:
         return ()
     inspections = {}
 

@@ -4,7 +4,7 @@ from collections import Counter
 
 from grid_geometry.recognition.inference_policy import INFERENCE_POLICIES, SPARSE_TILES
 
-from ..recognition.state import ResultId
+from ..recognition.state import ResultId, solver_id
 from ..recognition.results import NumericFailure
 from ..recognition.game_association import associate_games
 
@@ -26,6 +26,22 @@ def _validation_status(validation):
     if accepted is False:
         return 'Rejected'
     return 'Unavailable'
+
+
+def solver_item(owner, evidence):
+    analysis = evidence.analysis
+    partition = analysis.partition
+    label = 'Constraint components'
+    if partition is not None:
+        label += f' ({len(partition)})'
+    children = tuple(
+        ExplorerItem(solver_id(owner, evidence, 'component', index),
+                     f'Component {index + 1}', f'{len(component.variables)} variables')
+        for index, component in enumerate(partition or ()))
+    collection = ExplorerItem(solver_id(owner, evidence, 'components'), label,
+                              'Unavailable' if partition is None else '', children)
+    return ExplorerItem(solver_id(owner, evidence), 'Solver analysis',
+                        analysis.method.value.replace('_', ' '), (collection,))
 
 
 def explorer_items(snapshot, selection=None, *, describe_recorded=None):
@@ -96,7 +112,10 @@ def explorer_items(snapshot, selection=None, *, describe_recorded=None):
         else:
             label = 'Validation'
             summary = _validation_status(data)
-        return ExplorerItem(identity, label, summary, tuple(describe(child) for child in node.children))
+        children = tuple(describe(child) for child in node.children)
+        if describe_recorded is not None and identity.kind == 'detection':
+            children += snapshot.solver_items(identity.index)
+        return ExplorerItem(identity, label, summary, children)
 
     association = associate_games(snapshot.result.detections)
     detection_nodes = {node.id.index: node for node in snapshot.roots if node.id.kind == 'detection'}
@@ -129,6 +148,9 @@ def explorer_items(snapshot, selection=None, *, describe_recorded=None):
                         cell = snapshot.resolve(cell_id)
                         count = int(cell.board.extraction_valid.sum())
                         extra.append(ExplorerItem(cell_id, 'Cell recognition', f'{count} cells recognized'))
+                        evidence = selection.solver_evidence(geometry.identity)
+                        if evidence is not None:
+                            extra.append(solver_item(geometry.identity, evidence))
                 item = replace(item, children=item.children + tuple(extra))
             children.append(item)
         return ExplorerItem(identity, label, f'{len(indices)} detections', tuple(children))

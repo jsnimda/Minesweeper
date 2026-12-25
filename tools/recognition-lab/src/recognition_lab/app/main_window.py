@@ -71,6 +71,7 @@ from .configuration_dialog import ConfigurationDialog
 from .icons import icon
 from .gameplay_controller import GameplayController
 from .operations import OperationController
+from .component_layers import ComponentLayers
 from .preferences_controller import PreferencesController
 from .workspace_controller import WorkspaceController
 from .solver_dashboard import SolverDashboard
@@ -181,6 +182,7 @@ class MainWindow(QMainWindow):
             changed=self.refresh_selection,
             warn=lambda title, message: QMessageBox.warning(self, title, message),
             log_event=self.log_event, history=self.solver_history, record_result=self.record_recognition_result)
+        self.session.selection.solver_result_for = self.solver_controller.result_for
         self.gameplay_controller = GameplayController(self)
 
     def _initialize_settings(self):
@@ -549,7 +551,7 @@ class MainWindow(QMainWindow):
         layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.layer_groups = {}
         forms = {}
-        for title in ('Image', 'Detection', 'Geometry', 'Cell recognition', 'Solver',
+        for title in ('Image', 'Detection', 'Geometry', 'Cell recognition', 'Solver', 'Constraint components',
                       'Recognition diagnostics', 'Annotation appearance', 'Vector appearance', 'Desktop overlay'):
             group = QGroupBox(title)
             form = QFormLayout(group)
@@ -629,6 +631,8 @@ class MainWindow(QMainWindow):
         self.solver_overlay_legend = _LayerLegend()
         solver_form.addRow('Legend', self.solver_overlay_legend)
 
+        self.component_layers = ComponentLayers(self.layer_groups['Constraint components'],
+                                                self.solver_overlay, self.app_settings, self.redraw)
         annotation_form = forms['Annotation appearance']
         self.annotation_opacity = WheelSafeSpinBox()
         self.annotation_overlap_opacity = WheelSafeSpinBox()
@@ -713,12 +717,15 @@ class MainWindow(QMainWindow):
             *((key, control, control.valueChanged, control.value, control.setValue, default)
               for key, control, default in (
                   ('cell_opacity', self.cell_opacity, _DEFAULT_CELL_OPACITY),
+                  ('component_opacity', self.component_layers.opacity, 35),
                   ('annotation_opacity', self.annotation_opacity, _DEFAULT_ANNOTATION_OPACITY),
                   ('annotation_overlap_opacity', self.annotation_overlap_opacity, _DEFAULT_ANNOTATION_OVERLAP_OPACITY),
                   ('stroke_width', self.stroke_width, _DEFAULT_VECTOR_STYLE.width),
                   ('vector_opacity', self.vector_opacity, round(_DEFAULT_VECTOR_STYLE.opacity * 100)),
               )),
         )
+        for control in self.component_layers.controls.values():
+            control.toggled.connect(self.update_restore_layers_button)
         self.show_overlays.toggled.connect(self.update_restore_layers_button)
         for check in self.layer_default_checks:
             check.toggled.connect(self.update_restore_layers_button)
@@ -1500,21 +1507,36 @@ class MainWindow(QMainWindow):
         self.redraw()
 
     def update_restore_layers_button(self):
+        component_layers = self.component_layers
         self.restore_layers_button.setEnabled(
-            not self.show_overlays.isChecked()
-            or any(check.isChecked() != default for check, default in self.layer_default_checks.items())
+            any(component_layers.controls[key].isChecked() != default
+                for key, default in component_layers.defaults().items())
+            or component_layers.has_overrides
+            or (component_layers.context and not component_layers.normal_solver)
+            or getattr(getattr(self, 'history_viewer', None), 'saved_solver_visibility', None) is False
+            or not self.show_overlays.isChecked()
+            or any(check.isChecked() != default for check, default in self.layer_default_checks.items()
+                   if check is not self.solver_overlay)
             or any(read() != default for _, _, _, read, _, default in self.layer_default_settings)
         )
 
     def restore_layer_defaults(self):
         self.show_overlays.setChecked(True)
+        self.component_layers.restore()
+        if self.history_viewer.active:
+            self.history_viewer.saved_solver_visibility = True
         for checkbox, default in self.layer_default_checks.items():
+            if checkbox is self.solver_overlay:
+                continue
             with QSignalBlocker(checkbox):
                 checkbox.setChecked(default)
         for key, control, _, _, setter, default in self.layer_default_settings:
             with QSignalBlocker(control):
                 setter(default)
-            self.app_settings.setValue('layers/' + key, default)
+            if control is self.component_layers.opacity:
+                self.app_settings.remove('layers/' + key)
+            else:
+                self.app_settings.setValue('layers/' + key, default)
 
         self.stroke_width.setSuffix(' physical px')
         with QSignalBlocker(self.toolbar_pixel_grid):
@@ -1609,6 +1631,8 @@ class MainWindow(QMainWindow):
                           if source_image else ())
         availability = rendering_availability(result, scope, numeric_labels, source_image=source_image)
         availability['cell'] = cell_available
+        components = self.component_layers.sync(selection.snapshot, selection.selected, source_image)
+        self.update_restore_layers_button()
         solver_results = visible_solver_results(self.solver_controller) if source_image else ()
         availability['solver'] = bool(solver_results)
         self.visualization_state.set_availability(availability)
@@ -1656,6 +1680,10 @@ class MainWindow(QMainWindow):
                 annotation_hits = []
                 draw_cell_layer(canvas, magnification, fills=True)
                 draw_solver_layer(canvas, magnification, dpr, fills=True)
+                if components:
+                    paint, options = components
+                    paint(canvas, magnification, dpr, **options,
+                          probability_labels=bool(solver_results and self.solver_probability_labels.isChecked()))
                 if layers['detections']:
                     draw_inspection_detection_outlines(canvas, result, style, magnification, scope)
                 for value in solver_results:
