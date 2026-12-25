@@ -453,7 +453,7 @@ def test_counted_preview_assessment(app, widget_parent):
     evidence = replace(value, analysis=analysis, cell=SimpleNamespace(source=source, board=geometry))
     win = AnalysisWindow(widget_parent)
     for _ in range(3):
-        start = perf_counter()
+        opened_at = perf_counter()
         win.open_component(evidence, 0, 'Live', False)
         app.processEvents()
         opened = perf_counter()
@@ -470,10 +470,231 @@ def test_counted_preview_assessment(app, widget_parent):
             win.navigation.setCurrentRow(i)
             app.processEvents()
         pages = perf_counter() - begin
-        print('assessment', opened-start, updates, pages, len(win.findChildren(QWidget)))
+        preview = win.preview
+        start = perf_counter()
+        for check in (preview.variable_names, preview.probability_labels, preview.probability_colors):
+            check.click()
+            app.processEvents()
+            check.click()
+            app.processEvents()
+        toggles = (perf_counter() - start) / 6
+        canvas = skia.Surface(640, 400).getCanvas()
+        start = perf_counter()
+        for _ in range(10):
+            canvas.save()
+            preview.draw(canvas, 1, 1)
+            canvas.restore()
+        paints = (perf_counter() - start) / 10
+        print('assessment', opened - opened_at, updates, pages, toggles, paints,
+              len(win.findChildren(QWidget)))
         assert win.preview.viewer.image is prepared
         assert win.tally_table.model().rowCount() == 3
         assert 'Inconsistent' not in win.conclusion.toPlainText()
         assert win.variable_table.model().rowCount() == 1200
         win.close()
         QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+
+
+def test_structured_presentation_and_copy(app, widget_parent):
+    value = fixture()
+    win = AnalysisWindow(widget_parent)
+    win.open_component(value, 0, 'Live · Game 1 · Grid 2 · Detection index 1 (zero-based)', False)
+    assert 'Grid 2' in win.header.toPlainText() and 'zero-based' in win.header.toolTip()
+    assert win.variable_table.model().columnCount() == 4
+    assert win.stack.widget(0).findChild(type(win.detail)).topLevelItemCount() == 5
+    assert win.stack.widget(4).findChild(Histogram).keys == ('1', '2')
+    assert [row[-1] for row in win.weight_table.model().rows] == ['5/6', '1/6']
+    assert '1/2' in win.local.toPlainText()
+    assert '-33.33 pp' in win.conclusion.toPlainText()
+    win.select_row(1)
+    assert '+33.33 pp' in win.conclusion.toPlainText()
+    assert '5/6' in win.detail.toPlainText()
+    win.close()
+    huge = 2**30000
+    g = replace(value.analysis.global_weighting, normalization=huge)
+    value = replace(value, analysis=replace(value.analysis, global_weighting=g))
+    win.open_component(value, 0, 'Live', False)
+    tree = win.stack.widget(5).findChild(type(win.detail))
+    item = tree.topLevelItem(1).child(1)
+    assert '…' in item.text(1) and item.toolTip(1) == hex(huge)
+    tree.setCurrentItem(item)
+    tree.copy_inspect_value()
+    assert app.clipboard().text() == hex(huge)
+    assert 'authoritative' in win.conclusion.toPlainText()
+    win.close()
+
+
+def test_preview_controls_and_missing_probability(app, widget_parent, monkeypatch):
+    from recognition_lab.viewer.cell_labels import CellLabels
+
+    value = fixture()
+    analysis = replace(value.analysis, probabilities=(((0, 0), Fraction(0)), ((0, 1), Fraction(1))))
+    win = AnalysisWindow(widget_parent)
+    win.open_component(replace(value, analysis=analysis), 0, 'Live', False)
+    preview = win.preview
+    assert not preview.viewer.minimap.enabled
+    assert preview.variable_names.isChecked() and preview.probability_labels.isChecked()
+    assert not preview.probability_colors.isChecked()
+    labels = []
+    original = CellLabels.draw
+
+    def capture(batch, canvas):
+        labels.extend((p.kind, p.text) for _, _, placements in batch._ordered() for p in placements)
+        original(batch, canvas)
+
+    monkeypatch.setattr(CellLabels, 'draw', capture)
+
+    def draw():
+        labels.clear()
+        surface = skia.Surface(240, 240)
+        canvas = surface.getCanvas()
+        canvas.scale(24, 24)
+        preview.draw(canvas, 24, 2)
+        return surface.makeImageSnapshot().toarray()
+
+    draw()
+    assert sorted(text for kind, text in labels if kind == 'probability') == ['0%', '100%']
+    preview.variable_names.click()
+    plain = draw()
+    assert all(kind == 'probability' for kind, _ in labels)
+    preview.probability_colors.click()
+    assert not np.array_equal(plain, draw())
+    preview.probability_labels.click()
+    draw()
+    assert not labels
+    preview.variable_names.click()
+    draw()
+    assert {text for _, text in labels} == {'A', 'B', 'C'}
+    win.close()
+
+
+def test_structured_status_and_multiple_components():
+    from minesweeper.solver.analysis import ComponentStatistics
+    from minesweeper.solver.deduction import DeductionStatus
+
+    value = fixture()
+    analysis = value.analysis
+    count, = analysis.counting
+    assert dict(ComponentMath(value, 0).stages()[0])['Search'] == 'Not searched'
+    for state in DeductionStatus:
+        record = ComponentStatistics(count.variables, state, 0, 0)
+        data = ComponentMath(replace(value, analysis=replace(analysis, components=(record,))), 0)
+        assert dict(data.stages()[0])['Search'] == state.value.replace('_', ' ')
+    other = Component(((2, 0),), ())
+    count = replace(count, outside_weights=((1, 9), (2, 3)))
+    g = replace(analysis.global_weighting, normalization=12)
+    analysis = replace(analysis, partition=(*analysis.partition, other), counting=(count,), global_weighting=g)
+    data = ComponentMath(replace(value, analysis=analysis), 0)
+    assert [row[-1] for row in data.contributions] == ['3/4', '1/4']
+    conclusion = dict(data.selected_properties((0, 0))[2])
+    assert conclusion['Global fraction'] == '1/4' and conclusion['Published fraction'] == '1/6'
+    assert 'Inconsistent evidence' in conclusion
+    for z in (0, None):
+        data = ComponentMath(replace(value, analysis=replace(analysis, global_weighting=replace(g, normalization=z))), 0)
+        assert all(row[-1] == 'Unavailable' for row in data.contributions)
+
+
+def test_review_header_and_viewport(app, widget_parent):
+    value = fixture()
+    win = AnalysisWindow(widget_parent)
+    context = 'History · <b> & "quoted"  ' + 'x' * 200
+    win.open_component(value, 0, context, True)
+    for width in (850, 1500):
+        win.resize(width, 650)
+        app.processEvents()
+        assert win.header.horizontalScrollBar().maximum() > 0
+        win.header.selectAll()
+        win.header.copy()
+        assert app.clipboard().text().startswith(context)
+        preview = win.preview
+        transform = preview.viewer.transform
+        for check in (preview.minimap, preview.probability_colors):
+            check.click()
+            app.processEvents()
+            assert preview.viewer.transform == transform
+            check.click()
+            app.processEvents()
+            assert preview.viewer.transform == transform
+    win.navigation.setCurrentRow(1)
+    item = win.detail.topLevelItem(0)
+    win.detail.setCurrentItem(item)
+    win.select_row(1)
+    assert win.detail.currentItem() is item
+    win.navigation.setCurrentRow(2)
+    win.equation_table.selectRow(0)
+    win.constraint_mode.setCurrentIndex(1)
+    assert win.constraint is None and win.preview.selected == (win.variable,)
+    win.close()
+
+
+def test_review_provenance_and_weighting():
+    from minesweeper.solver.analysis import ComponentStatistics
+    from minesweeper.solver.deduction import DeductionStatus
+
+    value = fixture()
+    analysis = value.analysis
+    count, = analysis.counting
+    a, b, c = count.variables
+    assert ComponentMath(fixture(None), 0).source(a) == 'Local probability'
+    data = ComponentMath(value, 0)
+    assert data.source(a) == 'Global probability'
+    assert [row[-2] for row in data.contributions] == ['83.33%', '16.67%']
+    assert 'Single component' in dict(data.weighting_properties()[1][1])
+    certain = replace(count.counts, cell_mine_counts=((a, ()),))
+    certainty = replace(analysis, counting=(replace(count, counts=certain),),
+                        probabilities=((a, Fraction(0)),), safe=(a,))
+    data = ComponentMath(replace(value, analysis=certainty), 0)
+    assert data.source(a) == 'Global probability' and data.ratios(a).weighted == 0
+    deduction = ComponentStatistics(count.variables, DeductionStatus.COMPLETE, 1, 1, safe=(a,))
+    reduced = replace(count, variables=(c,))
+    analysis = replace(analysis, components=(deduction,), counting=(reduced,), safe=(a, b),
+                       probabilities=((a, Fraction(0)), (b, Fraction(0)), (c, None)))
+    data = ComponentMath(replace(value, analysis=analysis), 0)
+    assert data.source(a) == 'Recorded CSP deduction'
+    assert 'unspecified' in data.source(b)
+    assert data.source(c) == 'Unavailable'
+    assert data.ratios(a).local is None
+    for weights in (None, ((1, 0), (2, 6))):
+        changed = replace(count, outside_weights=weights)
+        data = ComponentMath(replace(value, analysis=replace(value.analysis, counting=(changed,))), 0)
+        assert data.contributions[0][-2] == ('0.00%' if weights else 'Unavailable')
+        assert data.derived_z == (6 if weights else None)
+    partial = replace(count, status=ModelCountStatus.BUDGET_EXHAUSTED, counts=None)
+    data = ComponentMath(replace(value, analysis=replace(value.analysis, counting=(partial,))), 0)
+    assert 'unspecified' in data.source(a) and data.ratios(a).local is None
+
+
+def test_review_histogram_positive_marker(app):
+    chart = Histogram(((1, 2**30000), (2, 1), (3, 0)))
+    chart.resize(420, chart.height())
+    image = chart.grab().toImage()
+    assert chart.positive == (True, True, False)
+    assert chart.heights == (1000, 0, 0)
+    y = chart.height() - 2 * chart.fontMetrics().height() - 1
+    assert image.pixelColor(220, y) != image.pixelColor(370, y)
+    for buckets in ((), ((1, 0),)):
+        assert not Histogram(buckets).grab().isNull()
+
+
+@pytest.mark.parametrize('background', [skia.ColorWHITE, skia.ColorBLACK])
+def test_review_preview_contrast(app, widget_parent, background):
+    win = AnalysisWindow(widget_parent)
+    win.open_component(fixture(), 0, 'Live', False)
+    preview = win.preview
+
+    def draw():
+        surface = skia.Surface(240, 240)
+        canvas = surface.getCanvas()
+        canvas.clear(background)
+        canvas.scale(24, 24)
+        preview.draw(canvas, 24, 2)
+        return surface.makeImageSnapshot().toarray()
+
+    before = draw()
+    preview.probability_colors.click()
+    after = draw()
+    assert np.any(before[36:78, 54:108] != after[36:78, 54:108])
+    assert np.array_equal(before[:, 216:], after[:, 216:])
+    preview.highlight(())
+    assert np.any(after[36:78, 54:108] != draw()[36:78, 54:108])
+    win.close()

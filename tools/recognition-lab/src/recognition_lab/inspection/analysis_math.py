@@ -1,5 +1,5 @@
 """Read-only presentation arithmetic over a single original partition member."""
-import logging
+from typing import NamedTuple
 from fractions import Fraction
 
 from ..solver_probability import format_probability
@@ -21,10 +21,12 @@ def status(record):
     return record.status.value.replace('_', ' ') if record else 'Not searched'
 
 
-def expression(terms, total, notation, size):
-    if size > 8:
-        return f'Σₖ {notation} = {exact(total)}'
-    return ' + '.join(terms) + ' = ' + exact(total)
+class Ratios(NamedTuple):
+    reason: str
+    numerator: int | None = None
+    local: Fraction | None = None
+    weighted_numerator: int | None = None
+    weighted: Fraction | None = None
 
 
 class ComponentMath:
@@ -57,11 +59,107 @@ class ComponentMath:
             self.deduced.update(dict.fromkeys(self.deduction.mines, 1))
         self.deduction_cells = tuple(c for c in self.cells if c in self.deduced)
         self.deduction_rows = {cell: row for row, cell in enumerate(self.deduction_cells)}
-        self.variable_rows = [self.variable(cell) for cell in self.cells]
+        self.provenance = analysis.method.value.replace('_', ' ')
+        self.primary_rows = [(self.names[cell], str(cell), format_probability(self.published.get(cell)),
+                              self.proven.get(cell, 'Unresolved')) for cell in self.cells]
         self.histogram = [(str(k), exact(n)) for k, n in self.buckets]
-        self.weight_rows = [(str(k), exact(n), exact(self.weights.get(k)),
-                             exact(n * self.weights[k]) if k in self.weights else 'Unavailable')
-                            for k, n in self.buckets]
+        self.normalization = self.global_record.normalization if self.global_record else None
+        self.z_text = exact(self.normalization)
+        self.total_text = exact(self.counts.total if self.counts else None)
+        self.recorded_total = exact(self.count.model_total if self.count else None)
+        self.complete = bool(self.counts and self.count.status.value == 'complete')
+        self.has_weights = self.complete and bool(self.buckets) and all(k in self.weights for k, _ in self.buckets)
+        self.weight_rows = []
+        self.contributions = []
+        self.derived_z = 0 if self.has_weights else None
+        for (k, n), bucket in zip(self.buckets, self.histogram):
+            weight = self.weights.get(k)
+            product = n * weight if weight is not None else None
+            row = (*bucket, exact(weight), exact(product))
+            self.weight_rows.append(row)
+            if self.has_weights:
+                self.derived_z += product
+            ratio = (Fraction(product, self.normalization)
+                     if self.complete and product is not None and self.normalization and self.normalization > 0 else None)
+            self.contributions.append((*row, format_probability(ratio), exact(ratio)))
+
+    def source(self, cell):
+        probability = self.published.get(cell)
+        if probability is None:
+            return 'Unavailable'
+        if cell in self.deduced and probability == self.deduced[cell]:
+            return 'Recorded CSP deduction'
+        if cell not in self.counted:
+            if cell in self.proven and probability == int(self.proven[cell] == 'Mine'):
+                return 'Proven before counting · rule unspecified'
+            return 'Published · source unspecified'
+        if self.complete and self.counts.total > 0 and self.buckets and cell in self.tallies:
+            if self.provenance == 'local probability' and not self.known:
+                return 'Local probability'
+            if self.provenance == 'global probability' and self.has_weights and self.normalization and self.normalization > 0:
+                return 'Global probability'
+        return 'Published · source unspecified'
+
+    def stages(self):
+        d, c = self.deduction, self.count
+        deduction = [('Search', status(d))]
+        if d:
+            deduction.extend([('Nodes', exact(d.nodes)), ('Search calls', exact(d.search_calls)),
+                              ('Proven safe', str(len(d.safe))), ('Proven mines', str(len(d.mines)))])
+        counting = [('Search', status(c))]
+        if c:
+            counting.extend([('Reduced variables', str(len(c.variables))), ('Reduced constraints', str(len(c.constraints))),
+                             ('Nodes', exact(c.nodes)), ('Assignments', self.recorded_total)])
+        counting.append(('Distribution', 'Unavailable' if not self.counts else
+                         'Recorded' if self.buckets else 'Empty'))
+        return deduction, counting
+
+    def inputs(self):
+        g = self.global_record
+        if not g:
+            return [('Weighting', 'Unavailable' if self.known else 'Unknown mine total')]
+        z = g.normalization
+        return [('Total mines', exact(g.total_mines)), ('Confirmed', exact(g.confirmed_mines)),
+                ('Previously deduced', exact(g.deduced_mines)), ('Remaining', exact(g.remaining_mines)),
+                ('Unconstrained cells', exact(g.unconstrained_count)),
+                ('Normalization', 'Unavailable' if z is None else 'Zero · incompatible budget' if not z else 'Recorded'),
+                ('Outside weights', 'Recorded' if self.count and self.count.outside_weights is not None else 'Unavailable')]
+
+    def overview_properties(self):
+        a = self.evidence.analysis
+        constraints = self.component.constraints
+        deduction, counting = self.stages()
+        counting = [(label, value if len(value) <= 18 else 'See Model counting') for label, value in counting]
+        return [('Component', [('Variables', str(len(self.cells))), ('Constraints', str(len(constraints))),
+                               ('Clues', str(len({c.clue for c in constraints})))]),
+                ('Analysis', [('Mode', a.mode.value), ('Method', self.provenance), ('Board', status(a)),
+                              ('Consistency', a.consistency.value),
+                              ('Published risks', str(sum(p is not None for p in self.published.values())))]),
+                ('Deduction', deduction), ('Model counting', counting), ('Global weighting', self.inputs())]
+
+    def weighting_properties(self):
+        g = self.global_record
+        if not g:
+            return [('', self.inputs() + [('Normalization', 'Unavailable'), ('Outside weights', 'Unavailable')])]
+        z = g.normalization
+        rows = [('Remaining mines', 'Total − confirmed − previously deduced'),
+                ('Recorded Z', self.z_text), ('Normalization', 'Z = Σₖ N(k) W(k)')]
+        if self.has_weights and len(self.evidence.analysis.partition) == 1 and self.count.outside_weights:
+            rows.append(('Single component', 'W(k) = C(U, R − k) · U unconstrained, R remaining'))
+        rows.append(('Derived Z', exact(self.derived_z)))
+        if z is not None and self.derived_z is not None and z != self.derived_z:
+            rows.append(('Discrepancy', 'Derived Z differs from recorded Z'))
+        if not g.unconstrained_count:
+            rows.append(('Shared risk', 'Not applicable'))
+        else:
+            rows.append(('Shared numerator', exact(g.unconstrained_numerator)))
+            ratio = Fraction(g.unconstrained_numerator, z) if z and g.unconstrained_numerator is not None else None
+            rows.append(('Shared risk', exact(ratio) + ' · ' + format_probability(ratio) if ratio is not None else 'Unavailable'))
+        return [('Inputs at probability time', self.inputs()), ('Weighting', rows)]
+
+    @property
+    def variable_rows(self):
+        return [self.variable(cell) for cell in self.cells]
 
     def variable(self, cell):
         probability = self.published.get(cell)
@@ -100,16 +198,6 @@ class ComponentMath:
                 f'{len(c.constraints)} reduced constraints · {exact(c.nodes)} nodes\n'
                 f'Local satisfying assignments · {exact(c.model_total)}')
 
-    def overview(self):
-        constraints = self.component.constraints
-        clues = len({c.clue for c in constraints})
-        g = self.global_record
-        weighting = f'Z = {exact(g.normalization)}' if g else 'Unavailable' if self.known else 'Unknown mine total'
-        return (f'Original component · {len(self.cells)} variables · {len(constraints)} constraints · {clues} clues\n'
-                f'{self.deduction_summary()}\n{self.counting_summary()}\nGlobal weighting · {weighting}\n\n'
-                'Recorded results and search statistics describe this component. Board status appears above. '
-                'Products, sums and ratios are derived from the recorded counts.')
-
     def weighting(self):
         g = self.global_record
         if not g:
@@ -132,10 +220,8 @@ class ComponentMath:
             lines.append('Global weighting incomplete · Normalization unavailable.')
         if z == 0:
             lines.append('No compatible arrangement for the global mine budget.')
-        if self.buckets and all(k in self.weights for k, _ in self.buckets):
-            total = sum(n * self.weights[k] for k, n in self.buckets)
-            terms = [f'{exact(n)} × {exact(self.weights[k])}' for k, n in self.buckets[:8]]
-            lines.append('Derived Z = ' + expression(terms, total, 'N(k) × W(k)', len(self.buckets)))
+        if self.has_weights:
+            lines.append('Derived Z = Σₖ N(k) × W(k) = ' + exact(self.derived_z))
         else:
             lines.append('Component weighting unavailable.')
         if not g.unconstrained_count:
@@ -150,59 +236,86 @@ class ComponentMath:
                 lines.append('Shared probability · Unavailable')
         return '\n'.join(lines)
 
-    def selected(self, cell):
-        """Build only the selected variable's sparse tally column and arithmetic."""
-        rows = []
+    def ratios(self, cell):
+        if not self.count:
+            return Ratios('Not searched')
+        if cell not in self.counted:
+            return Ratios('Excluded from counting')
+        if not self.complete:
+            return Ratios(status(self.count) if self.count.status.value != 'complete' else 'Distribution unavailable')
+        if not self.counts.total:
+            return Ratios('Zero assignments')
+        sparse = self.tallies.get(cell)
+        if sparse is None or not self.buckets:
+            return Ratios('Tallies unavailable')
+        numerator = sum(n for _, n in sparse)
+        local = Fraction(numerator, self.counts.total)
+        reason = 'Complete · omitted sparse buckets are zero'
+        if not self.has_weights or not self.normalization or self.normalization < 0:
+            return Ratios(reason, numerator, local)
+        weighted = sum(n * self.weights[k] for k, n in sparse)
+        return Ratios(reason, numerator, local, weighted, Fraction(weighted, self.normalization))
+
+    def selected_properties(self, cell):
+        if cell is None:
+            return [], [], []
+        name, coordinate, deduction, counted, fraction, risk, proven = self.variable(cell)
+        published = self.published.get(cell)
+        reason, numerator, local, weighted_numerator, weighted = self.ratios(cell)
+        derived = weighted if self.known else local
+        discrepancy = published is not None and derived is not None and published != derived
+        comparison = 'Unavailable'
+        if local is not None and weighted is not None:
+            difference = (weighted - local) * 100
+            units = round(abs(difference) * 100)
+            sign = '-' if difference < 0 else '+' if difference > 0 else ''
+            comparison = f'{sign}{units // 100}.{units % 100:02} pp · exact {exact(difference)} pp'
+        results = [('Published', risk), ('Published fraction', fraction), ('Source', self.source(cell)),
+                   ('Board result', proven), ('Local · derived', format_probability(local)),
+                   ('Global · derived', format_probability(weighted)), ('Global − local', comparison),
+                   ('Evidence', reason)]
+        if self.known and weighted is None:
+            results.append(('Global weighting', 'Unavailable'))
+        if discrepancy:
+            results.append(('Inconsistent evidence', 'Published probability remains authoritative'))
+        local_rows = [('Local probability', 'P_local(x) = Σₖ Nₓ(k) / Σₖ N(k)'),
+                      ('Mine assignments', exact(numerator)), ('Assignments', self.total_text if local is not None else 'Unavailable'),
+                      ('Local fraction', exact(local)), ('Local risk', format_probability(local)), ('Evidence', reason)]
+        global_rows = [('Global probability', 'P_global(x) = Σₖ Nₓ(k) W(k) / Z'),
+                       ('Weighted numerator', exact(weighted_numerator)),
+                       ('Z', self.z_text),
+                       ('Global fraction', exact(weighted))]
+        identity = [('Original variable', f'Component {self.index + 1} · {name} {coordinate}'),
+                    ('Deduction', deduction), ('Counted', counted)]
+        if self.count:
+            local_rows.append(('Recorded total', self.recorded_total))
+        return (identity + results + local_rows[:4] + global_rows, local_rows,
+                results + (global_rows if self.known else local_rows[:4]))
+
+    def tally_rows(self, cell):
         sparse = self.tallies.get(cell) if cell in self.counted else None
         tally = dict(sparse) if sparse is not None else None
-        for (k, _), bucket in zip(self.buckets, self.histogram):
-            rows.append((*bucket, exact(tally.get(k, 0)) if tally is not None else 'Unavailable'))
+        return [(*bucket, exact(tally.get(k, 0)) if tally is not None else 'Unavailable')
+                for (k, _), bucket in zip(self.buckets, self.histogram)]
+
+    def selected(self, cell):
+        """Compatibility text for callers of the original presentation API."""
+        rows = self.tally_rows(cell)
         if cell is None:
             return rows, 'Select a variable.', 'Select a variable.'
         name = self.names[cell]
         published = self.published.get(cell)
         conclusion = f'{name} {cell} · Published {exact(published)} ({format_probability(published)})'
-        if cell in self.proven:
-            conclusion += f' · Board result {self.proven[cell]}'
-        if cell in self.deduced:
-            conclusion += f'\nRecorded deduction · {name} = {self.deduced[cell]}'
-        if cell not in self.counted:
-            reason = 'Variable excluded from reduced counting.' if self.count else 'Counting not searched.'
-        elif self.counts is None:
-            reason = 'Completed distribution unavailable.'
-        elif self.counts.total <= 0 or not self.buckets or self.count.status.value != 'complete':
-            reason = 'No positive completed local model total.'
-        elif tally is None:
-            reason = 'Completed tallies unavailable.'
-        else:
-            local = sum(tally.get(k, 0) for k, _ in self.buckets)
-            denominator = self.counts.total
-            ratio = Fraction(local, denominator)
-            detail = f'{name} · Local uniform ratio Σₖ Nₓ(k) / local total = {exact(local)} / {exact(denominator)} = {exact(ratio)}'
-            if self.known:
-                detail += '\nGlobal weighting can change this ratio.'
-                g = self.global_record
-                if not g or not g.normalization or g.normalization < 0 or any(k not in self.weights for k, _ in self.buckets):
-                    return rows, detail, conclusion + '\nGlobal derivation unavailable.'
-                denominator = g.normalization
-                numerator = sum(tally.get(k, 0) * self.weights[k] for k, _ in self.buckets)
-                terms = [f'{exact(tally.get(k, 0))} × {exact(self.weights[k])}' for k, _ in self.buckets[:8]]
-                notation = 'Nₓ(k) × W(k)'
-            else:
-                numerator = local
-                terms = [exact(tally.get(k, 0)) for k, _ in self.buckets[:8]]
-                notation = 'Nₓ(k)'
-            if self.evidence.analysis.consistency.value == 'contradictory':
-                return rows, detail, conclusion + '\nBoard contradiction · Probability derivation unavailable.'
-            if published is None:
-                return rows, detail, conclusion + '\nPublished probability unavailable.'
-            derived = Fraction(numerator, denominator)
-            conclusion += (f'\nP({name} = 1) = Σₖ {notation} / {"Z" if self.known else "local total"}'
-                           f'\nDerived numerator · {expression(terms, numerator, notation, len(self.buckets))}\n'
-                           f'P({name} = 1) = {exact(numerator)} / {exact(denominator)} = '
-                           f'{exact(derived)} ({format_probability(derived)})')
-            if derived != published:
-                logging.getLogger(__name__).warning('Probability mismatch for component %d, cell %s', self.index, cell)
-                conclusion += '\nInconsistent evidence · Published probability remains authoritative.'
-            return rows, detail, conclusion
-        return rows, reason, conclusion + '\nDerivation unavailable · ' + reason
+        result = self.ratios(cell)
+        if result.local is None:
+            return rows, result.reason, conclusion + ' · Derivation unavailable · ' + result.reason
+        detail = f'{name} · Σₖ Nₓ(k) / Σₖ N(k) = {exact(result.numerator)} / {self.total_text} = {exact(result.local)}'
+        derived = result.weighted if self.known else result.local
+        if derived is None:
+            return rows, detail, conclusion + ' · Global derivation unavailable'
+        numerator = result.weighted_numerator if self.known else result.numerator
+        denominator = self.z_text if self.known else self.total_text
+        conclusion += f' · {exact(numerator)} / {denominator} = {exact(derived)} ({format_probability(derived)})'
+        if published is not None and derived != published:
+            conclusion += ' · Inconsistent evidence · Published probability remains authoritative.'
+        return rows, detail, conclusion

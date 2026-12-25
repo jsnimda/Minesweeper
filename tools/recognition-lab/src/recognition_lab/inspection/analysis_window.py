@@ -1,16 +1,23 @@
 """A single, independently navigable view of retained component evidence."""
 import skia
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QSignalBlocker
-from PySide6.QtGui import QKeySequence, QPainter, QShortcut
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDialog, QHBoxLayout,
+from PySide6.QtGui import QKeySequence, QPainter, QShortcut, QTextCursor
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QHBoxLayout,
                                QHeaderView, QLabel, QListWidget, QPlainTextEdit, QPushButton,
-                               QSplitter, QStackedWidget, QTableView, QVBoxLayout, QWidget)
+                               QSplitter, QStackedWidget, QTableView, QTextEdit, QVBoxLayout, QWidget)
 
 from ..viewer.component_visualization import prepare_components
 from ..viewer.image_viewer import ImageViewer
 from ..viewer.zoom_text import format_percent
 from .analysis_math import ComponentMath, status
+from .property_tree import PropertyTree
 from .cell_inspection import hit_cell, selected_bounds
+
+
+def compact_value(value):
+    if len(value) > 24 and (value[0].isdigit() or value.startswith('-')):
+        return value[:12] + '…' + value[-6:]
+    return value
 
 
 class Rows(QAbstractTableModel):
@@ -31,7 +38,8 @@ class Rows(QAbstractTableModel):
 
     def data(self, index, role=Qt.DisplayRole):
         if index.isValid() and role in (Qt.DisplayRole, Qt.ToolTipRole):
-            return self.rows[index.row()][index.column()]
+            value = self.rows[index.row()][index.column()]
+            return compact_value(value) if role == Qt.DisplayRole else value
 
     def replace(self, rows):
         self.beginResetModel()
@@ -48,9 +56,14 @@ class Table(QTableView):
         self.verticalHeader().hide()
         self.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         self.horizontalHeader().setStretchLastSection(True)
+        self.horizontalHeader().setMinimumSectionSize(42)
+        for column, title in enumerate(headers):
+            self.setColumnWidth(column, max(60, self.fontMetrics().horizontalAdvance(title) + 25))
+        self.verticalHeader().setDefaultSectionSize(self.fontMetrics().height() + 8)
         self.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.setWordWrap(False)
         self.setMinimumHeight(64)
+        self.setMinimumWidth(0)
         self.setToolTip('Select a row and use Copy for all exact values.')
         self.copy = QShortcut(QKeySequence.StandardKey.Copy, self)
         self.copy.setContext(Qt.WidgetShortcut)
@@ -62,15 +75,55 @@ class Table(QTableView):
             QApplication.clipboard().setText('\t'.join(self.model().rows[self.currentIndex().row()]))
 
 
-def text_box(layout, text='', height=None):
-    box = QPlainTextEdit()
-    box.setReadOnly(True)
-    box.setPlainText(text)
-    box.setMinimumHeight(44)
-    if height:
-        box.setMaximumHeight(height)
-    layout.addWidget(box)
-    return box
+class Properties(PropertyTree):
+    def __init__(self, layout, sections=(), stretch=1):
+        super().__init__()
+        self.setHeaderHidden(True)
+        self.setTextElideMode(Qt.ElideRight)
+        self.setColumnWidth(0, 155)
+        self.header().setStretchLastSection(True)
+        self.setMinimumHeight(65)
+        self.setMinimumWidth(0)
+        layout.addWidget(self, stretch)
+        self.populate(sections)
+
+    @staticmethod
+    def set_value(item, value):
+        if item.data(1, Qt.UserRole) != value:
+            PropertyTree.set_value(item, value)
+            item.setText(1, compact_value(value))
+
+    def populate(self, sections):
+        if len(sections) == 1 and not sections[0][0]:
+            rows = sections[0][1]
+            if self.topLevelItemCount() == len(rows) and all(
+                    self.topLevelItem(i).text(0) == label for i, (label, _) in enumerate(rows)):
+                for i, (_, value) in enumerate(rows):
+                    self.set_value(self.topLevelItem(i), value)
+                return
+        self.clear()
+        self.setRootIsDecorated(any(title for title, _ in sections))
+        for title, rows in sections:
+            parent = self.invisibleRootItem()
+            if title:
+                parent = self.add_property(parent, title, '')
+                parent.setFirstColumnSpanned(True)
+                font = parent.font(0)
+                font.setBold(True)
+                parent.setFont(0, font)
+            for label, value in rows:
+                self.add_property(parent, label, value)
+        self.expandAll()
+
+    def toPlainText(self):
+        return '\n'.join(self.topLevelItem(i).data(1, Qt.UserRole) for i in range(self.topLevelItemCount()))
+
+
+def stage_summary(layout, rows):
+    label = QLabel('   ·   '.join(f'{key} {value}' for key, value in rows))
+    label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+    label.setWordWrap(True)
+    layout.addWidget(label)
 
 
 class Histogram(QWidget):
@@ -78,17 +131,51 @@ class Histogram(QWidget):
         super().__init__()
         peak = max((n for _, n in buckets), default=0)
         self.heights = tuple(n * 1000 // peak for _, n in buckets) if peak else ()
-        self.setFixedHeight(64)
+        self.peak = peak
+        self.positive = tuple(n > 0 for _, n in buckets)
+        self.keys = tuple(str(k) for k, _ in buckets)
+        self.setFixedHeight(70 + 2 * self.fontMetrics().height())
         self.setToolTip('Local assignments by increasing mine count · exact counts below')
 
     def paintEvent(self, event):
         painter = QPainter(self)
         color = self.palette().highlight()
-        for i, height in enumerate(self.heights):
-            left = i * self.width() // len(self.heights)
-            right = (i + 1) * self.width() // len(self.heights)
-            pixels = max(1, height * self.height() // 1000)
-            painter.fillRect(left, self.height() - pixels, max(1, right - left - 1), pixels, color)
+        line = self.fontMetrics().height()
+        bottom = self.height() - 2 * line
+        title = 'Satisfying assignments N(k)'
+        if not self.keys:
+            title += ' · No buckets'
+        elif not self.peak:
+            title += ' · Zero assignments'
+        elif self.peak >= 10**9:
+            title += ' · Relative to peak'
+        painter.drawText(0, 0, self.width(), line, Qt.AlignCenter, title)
+
+        if not self.keys or not self.width():
+            return
+        tick = '100%' if self.peak >= 10**9 else str(self.peak)
+        margin = self.fontMetrics().horizontalAdvance(tick) + 8
+        if self.peak:
+            painter.drawText(0, line, margin, line, Qt.AlignLeft, tick)
+        painter.drawText(0, bottom - line, margin, line, Qt.AlignLeft, '0')
+        slot = max(1, self.width() - margin) / len(self.keys)
+        stride = max(1, int(max(self.fontMetrics().horizontalAdvance(k) for k in self.keys) / slot) + 1)
+        height = bottom - line
+        marker = False
+        for i, key in enumerate(self.keys):
+            left, right = margin + round(i * slot), margin + round((i + 1) * slot)
+            pixels = self.heights[i] * height // 1000 if self.peak else 0
+            if pixels:
+                painter.fillRect(left, bottom - pixels, max(1, right - left - 1), pixels, color)
+            elif self.positive[i]:
+                painter.fillRect(left, bottom - 1, max(1, right - left - 1), 1, self.palette().text())
+                marker = True
+            if i % stride == 0:
+                center = (left + right) // 2
+                width = self.fontMetrics().horizontalAdvance(key)
+                painter.drawText(min(self.width() - width, center - width // 2), bottom, width, line, Qt.AlignCenter, key)
+        axis = 'Mines k · 1 px marker = positive below scale' if marker else 'Mines in component k'
+        painter.drawText(0, bottom + line, self.width(), line, Qt.AlignCenter, axis)
 
 
 class Preview(QWidget):
@@ -99,6 +186,8 @@ class Preview(QWidget):
         self.selected = ()
         self.viewer = ImageViewer(self)
         self.viewer.hide()
+        self.viewer.set_minimap_enabled(False)
+        self.probabilities = {data.names[c]: p for c, p in data.published.items() if p is not None}
         cell = data.evidence.cell
         source = getattr(cell, 'source', None)
         board = getattr(cell, 'board', None)
@@ -133,14 +222,42 @@ class Preview(QWidget):
             button.clicked.connect(action)
             controls.addWidget(button)
         self.zoom_label = QLabel()
+        self.zoom_label.setFixedWidth(self.zoom_label.fontMetrics().horizontalAdvance('10000.00%'))
         self.viewer.magnification_changed.connect(self.update_zoom)
         controls.addWidget(self.zoom_label)
+        self.minimap = QCheckBox('Minimap')
+        self.minimap.toggled.connect(self.viewer.set_minimap_enabled)
+        controls.addWidget(self.minimap)
         layout.addLayout(controls)
+        options = QHBoxLayout()
+        options.setSpacing(4)
+        self.variable_names = QCheckBox('Variable names')
+        self.probability_labels = QCheckBox('Probability labels')
+        self.probability_colors = QCheckBox('Probability colors')
+        for check in (self.variable_names, self.probability_labels, self.probability_colors):
+            options.addWidget(check)
+            check.setToolTip(check.text())
+            check.toggled.connect(self.viewer.update)
+        self.variable_names.setText('Names')
+        self.probability_labels.setText('Risk labels')
+        self.probability_colors.setText('Risk colors')
+        self.variable_names.setChecked(True)
+        self.probability_labels.setChecked(True)
+        layout.addLayout(options)
         layout.addWidget(self.viewer, 1)
         self.viewer.show()
-        legend = QLabel('Amber · clues   White outline · selection')
+        legend = QLabel('Component · outline   Amber · clues   White · selection')
         legend.setWordWrap(True)
         layout.addWidget(legend)
+        self.risk_legend = QLabel('Green · safe   Yellow → orange → red · risk')
+        self.risk_legend.setFixedHeight(self.risk_legend.fontMetrics().height())
+        self.risk_legend.setToolTip(self.risk_legend.text())
+        policy = self.risk_legend.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self.risk_legend.setSizePolicy(policy)
+        self.risk_legend.hide()
+        self.probability_colors.toggled.connect(self.risk_legend.setVisible)
+        layout.addWidget(self.risk_legend)
 
     def update_zoom(self, value):
         self.zoom_label.setText(format_percent(value))
@@ -169,8 +286,10 @@ class Preview(QWidget):
 
     def draw(self, canvas, magnification, dpr):
         canvas.clipRect(skia.Rect.MakeWH(*self.viewer.image_size))
-        self.overlay.draw(canvas, magnification, dpr, variables=True, clues=True, names=True,
-                          opacity=.24, probability_labels=True)
+        self.overlay.draw(canvas, magnification, dpr, variables=True, clues=True,
+                          names=self.variable_names.isChecked(), opacity=.24,
+                          probability_labels=self.probability_labels.isChecked(),
+                          probability_colors=self.probability_colors.isChecked(), probabilities=self.probabilities)
         for cell in self.selected:
             bounds = selected_bounds(self.board, cell)
             if bounds is None:
@@ -183,6 +302,7 @@ class Preview(QWidget):
 
     def release(self):
         self.viewer.set_image(None)
+        self.probabilities.clear()
         self.board = self.overlay = self.select = self.names = None
         self.selected = ()
 
@@ -228,6 +348,7 @@ class AnalysisWindow(QDialog):
         self.layout_box.removeWidget(self.content)
         self.content.deleteLater()
         self.data = self.content = self.preview = None
+        self.clue_detail = None
         self.constraints = self.variable = self.constraint = self.equations = None
         self.constraint_mode = self.constraint_note = self.equation_table = self.equation_detail = None
         self.variable_table = self.conclusion_table = self.deduction_table = None
@@ -250,12 +371,20 @@ class AnalysisWindow(QDialog):
 
     def update_context(self, context):
         analysis = self.data.evidence.analysis
-        text = (f'{context} · Component {self.data.index + 1}\n'
-                f'{analysis.mode.value} · {analysis.method.value.replace("_", " ")} · '
-                f'Board {status(analysis)} · {analysis.consistency.value}')
+        component = f'Component {self.data.index + 1}'
+        method = self.data.provenance
+        outcome = f'Board {status(analysis)} · {analysis.consistency.value}'
+        text = f'{context} · {component}\n{analysis.mode.value} · {method} · {outcome}'
         if text != self.header.toPlainText():
             self.header.setPlainText(text)
-            self.header.setToolTip(text)
+            cursor = self.header.textCursor()
+            cursor.movePosition(QTextCursor.Start)
+            self.header.setTextCursor(cursor)
+        self.header.setToolTip(text)
+
+    def resize_header(self, minimum, maximum):
+        extra = self.header.horizontalScrollBar().sizeHint().height() if maximum > minimum else 0
+        self.header.setFixedHeight(2 * self.header.fontMetrics().lineSpacing() + 12 + extra)
 
     def build(self, context):
         data = self.data
@@ -263,8 +392,15 @@ class AnalysisWindow(QDialog):
         self.layout_box.addWidget(self.content)
         layout = QVBoxLayout(self.content)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.header = text_box(layout)
-        self.header.setFixedHeight(3 * self.header.fontMetrics().lineSpacing() + 12)
+        self.header = QTextEdit()
+        self.header.setReadOnly(True)
+        self.header.setFrameShape(QTextEdit.NoFrame)
+        self.header.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.header.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.header.setLineWrapMode(QTextEdit.NoWrap)
+        layout.addWidget(self.header)
+        self.header.setFixedHeight(2 * self.header.fontMetrics().lineSpacing() + 12)
+        self.header.horizontalScrollBar().rangeChanged.connect(self.resize_header)
         self.update_context(context)
         split = QSplitter()
         layout.addWidget(split, 1)
@@ -290,44 +426,45 @@ class AnalysisWindow(QDialog):
         center_layout.addWidget(self.selector)
         self.stack = QStackedWidget()
         center_layout.addWidget(self.stack)
+        center.setMinimumWidth(340)
         split.addWidget(center)
         self.preview = Preview(data, self.select_variable)
+        self.preview.setMinimumWidth(285)
         split.addWidget(self.preview)
         split.setSizes([155, 555, 385])
         split.setStretchFactor(1, 2)
         split.setStretchFactor(2, 1)
         self.variable = self.constraint = None
-        text_box(self.page(), data.overview())
+        Properties(self.page(), data.overview_properties())
         variables = self.page()
         convention = QLabel('Binary variables · 0 = safe cell   1 = mine · (row, column) from zero')
         convention.setWordWrap(True)
         variables.addWidget(convention)
-        headers = ('Name', 'Coordinate', 'Deduction', 'Counted', 'Exact', 'Mine risk', 'Board result')
-        self.variable_table = Table(headers, data.variable_rows, variables)
-        self.detail = text_box(variables, height=85)
+        headers = ('Name', 'Coordinate', 'Published', 'Board result')
+        self.variable_table = Table(headers, data.primary_rows, variables)
+        self.detail = Properties(variables, stretch=2)
         self.build_constraints()
         deduction = self.page()
-        text_box(deduction, data.deduction_summary() + '\nRecorded conclusions only · Full proof history unavailable.', 115)
+        deduction_rows, counting_rows = data.stages()
+        stage_summary(deduction, deduction_rows)
         self.deduction_table = Table(('Conclusion', 'Coordinate'),
                                      [(f'{data.names[c]} = {data.deduced[c]}', str(c))
                                       for c in data.deduction_cells], deduction)
         counting = self.page()
-        summary = data.counting_summary() + '\nAggregate counts retained · Individual assignments unavailable.'
-        if not data.buckets:
-            summary += '\n' + ('Empty distribution' if data.counts else 'Distribution unavailable')
-        text_box(counting, summary, 115)
+        stage_summary(counting, [(key, value) for key, value in counting_rows if key != 'Assignments'])
         counting.addWidget(Histogram(data.buckets))
         self.tally_table = Table(('Mines k', 'N(k)', 'Nₓ(k)'), [], counting)
-        self.local = text_box(counting, height=110)
+        self.local = Properties(counting, stretch=2)
         weighting = self.page()
-        text_box(weighting, data.weighting())
-        explanation = QLabel('W(k) · Compatible outside placements across other components and unconstrained cells')
+        Properties(weighting, data.weighting_properties(), stretch=2)
+        explanation = QLabel('W(k) · compatible placements outside this component')
         explanation.setWordWrap(True)
         weighting.addWidget(explanation)
-        self.weight_table = Table(('Mines k', 'N(k)', 'W(k)', 'N(k) × W(k)'), data.weight_rows, weighting)
+        self.weight_table = Table(('Mines k', 'N(k)', 'W(k)', 'N(k) W(k)', 'Share', 'N(k) W(k) / Z'),
+                                  data.contributions, weighting)
         conclusions = self.page()
-        self.conclusion_table = Table(headers, data.variable_rows, conclusions)
-        self.conclusion = text_box(conclusions)
+        self.conclusion_table = Table(headers, data.primary_rows, conclusions)
+        self.conclusion = Properties(conclusions, stretch=2)
         for table in (self.variable_table, self.conclusion_table):
             table.selectionModel().currentRowChanged.connect(self.variable_changed)
         self.deduction_table.selectionModel().currentRowChanged.connect(self.deduction_changed)
@@ -346,8 +483,16 @@ class AnalysisWindow(QDialog):
         self.constraints = (self.data.component.constraints, self.data.count.constraints if self.data.count else ())
         self.equations = [list(self.data.equations(group)) for group in self.constraints]
         self.equation_table = Table(('Equation', 'Origin', 'Clue', 'Required', 'Variables'), [], layout)
-        self.equation_table.setColumnWidth(0, 220)
-        self.equation_detail = text_box(layout, height=125)
+        self.equation_table.setColumnWidth(0, 175)
+        self.equation_table.setColumnWidth(1, 80)
+        self.equation_detail = QPlainTextEdit()
+        self.equation_detail.setReadOnly(True)
+        self.equation_detail.setMaximumHeight(100)
+        layout.addWidget(self.equation_detail)
+        self.clue_detail = QLabel()
+        self.clue_detail.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.clue_detail.setWordWrap(True)
+        layout.addWidget(self.clue_detail)
         self.equation_table.selectionModel().selectionChanged.connect(self.constraint_changed)
         self.constraint_mode.currentIndexChanged.connect(self.change_constraints)
         self.change_constraints(0)
@@ -367,7 +512,12 @@ class AnalysisWindow(QDialog):
         index = selected[0] if selected else QModelIndex()
         mode = self.constraint_mode.currentIndex()
         self.constraint = self.constraints[mode][index.row()] if index.isValid() else None
-        self.equation_detail.setPlainText(self.equations[mode][index.row()][0] if index.isValid() else '')
+        self.equation_detail.clear()
+        self.clue_detail.clear()
+        if index.isValid():
+            equation, origin, clue, required, count = self.equations[mode][index.row()]
+            self.equation_detail.setPlainText(equation)
+            self.clue_detail.setText(f'Clue {clue} at {origin} · Remaining mines {required} · Variables {count}')
         self.update_highlight()
 
     def change_page(self, index):
@@ -392,7 +542,7 @@ class AnalysisWindow(QDialog):
     def find_variable(self):
         query = self.selector.currentText().strip().upper()
         coordinate = query.replace(' ', '')
-        for row, values in enumerate(self.data.variable_rows):
+        for row, values in enumerate(self.data.primary_rows):
             if query in (values[0], self.selector.itemText(row)) or coordinate == values[1].replace(' ', ''):
                 self.select_row(row)
                 return
@@ -424,9 +574,15 @@ class AnalysisWindow(QDialog):
         if same:
             self.update_highlight()
             return
-        rows, local, conclusion = self.data.selected(cell)
-        self.tally_table.model().replace(rows)
-        self.local.setPlainText(local)
-        self.conclusion.setPlainText(conclusion)
-        self.detail.setPlainText(' · '.join(self.data.variable_rows[row]) if row >= 0 else 'No variables')
+        self.tally_table.model().replace(self.data.tally_rows(cell))
+        details, local, conclusions = self.data.selected_properties(cell)
+        self.local.populate([('', local)])
+        self.conclusion.populate([('', conclusions)])
+        self.detail.populate([('', details)])
+        if conclusions:
+            item = self.conclusion.topLevelItem(0)
+            font = item.font(1)
+            font.setBold(True)
+            font.setPointSizeF(self.font().pointSizeF() * 1.3)
+            item.setFont(1, font)
         self.update_highlight()
