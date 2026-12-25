@@ -6,6 +6,7 @@ import skia
 from ..inspection.cell_inspection import selected_bounds
 from ..inspection.component_names import variable_names
 from .cell_labels import CellLabels
+from .label_appearance import DEFAULT_LABEL_APPEARANCE
 from .solver_visualization import probability_color, probability_label
 
 PALETTE = (0xff388bfd, 0xffad64e8, 0xff00b6ba, 0xffea629c, 0xff83b52e, 0xffed8336)
@@ -19,27 +20,35 @@ class ComponentOverlay:
     board_id: int = 0
 
     def draw(self, canvas, magnification, dpr, *, variables, clues, names, opacity, probability_labels=False, label_batch=None,
-             probabilities=None, probability_colors=False):
-        batch = label_batch or CellLabels(magnification, dpr)
+             probabilities=None, probability_colors=False, appearance=None, backdrop=None, label_appearance=None):
+        if appearance is None:
+            appearance = label_appearance
+        owns_batch = label_batch is None
+        batch = label_batch or CellLabels(magnification, dpr,
+                                          DEFAULT_LABEL_APPEARANCE if appearance is None else appearance,
+                                          backdrop)
         scale = dpr / magnification
         if variables or names or probability_labels or probability_colors:
             for rect, color, name in self.variables:
                 if canvas.quickReject(rect):
                     continue
                 if variables:
-                    fill = skia.Paint(Color=color, AntiAlias=True)
-                    fill.setAlpha(round(255 * opacity))
+                    fill_color = (round(255 * opacity) << 24) | (color & 0xffffff)
+                    fill = skia.Paint(Color=fill_color, AntiAlias=True)
                     canvas.drawRect(rect, fill)
+                    batch.record_fill(rect, fill_color)
                     _outline(canvas, rect, color, scale)
                 probability = probabilities.get(name) if probabilities else None
                 if probability is not None:
                     if probability_colors:
-                        canvas.drawRect(rect, skia.Paint(Color=probability_color(probability), AntiAlias=True))
+                        probability_fill = probability_color(probability)
+                        canvas.drawRect(rect, skia.Paint(Color=probability_fill, AntiAlias=True))
+                        batch.record_fill(rect, probability_fill)
                     if probability_labels:
                         batch.add(rect, 'probability', probability_label(probability), board_id=self.board_id)
                 if names and name and (not probability_labels or probabilities is not None or label_batch):
                     batch.add(rect, 'name', name, board_id=self.board_id)
-        if label_batch is None:
+        if owns_batch:
             batch.draw(canvas)
         if clues:
             for rect in self.clues:

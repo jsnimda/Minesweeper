@@ -22,7 +22,7 @@ from ..diagnostics.live_performance import LivePerformance
 from ..diagnostics.panel import DiagnosticsPanel
 from ..diagnostics.performance_panel import PerformancePanel
 from ..diagnostics.session_log import SessionLog
-from ..gameplay_readiness import gameplay_readiness, plan_description
+from ..gameplay_readiness import bound_gameplay_readiness, gameplay_readiness, plan_description
 from ..inspection.history_inspector import HistoryInspector
 from ..inspection.history_timeline import HistoryTimeline
 from ..inspection.history_panel import HistoryPanel
@@ -64,8 +64,11 @@ from ..viewer.rendering import (RecognitionStyle, current_numeric_labels, render
 from ..viewer.selection import hit_detection, image_point, selection_region
 from ..viewer.viewport import WHEEL_STEP_FACTOR
 from ..viewer.visualization_scope import VisualizationState
-from ..viewer.solver_visualization import (draw_solver_guess, draw_solver_overlay, solver_overlay_description,
-                                            visible_solver_results)
+from ..viewer.label_appearance import (ADAPTIVE, DEFAULT_LABEL_APPEARANCE, LABEL_APPEARANCE_LABELS,
+                                       LabelBackdrop, normalize_label_appearance)
+from ..viewer.solver_visualization import (draw_action_outlines, draw_solver_overlay,
+                                           prepare_solver_presentation, solver_overlay_description,
+                                           solver_presentation_key, visible_solver_results)
 from ..viewer.zoom_selector import ZoomSelector
 from ..viewer.zoom_text import format_percent
 from .configuration_dialog import ConfigurationDialog
@@ -90,6 +93,12 @@ _OPACITY_PREFERENCES = {
 _DEFAULT_ANNOTATION_OPACITY = 100
 _DEFAULT_ANNOTATION_OVERLAP_OPACITY = 60
 _DEFAULT_VECTOR_STYLE = RecognitionStyle()
+_SOLVER_BOOLEAN_PREFERENCES = (
+    ('separate_unconstrained_colors', 'layers/separate_unconstrained_colors', True),
+    ('unconstrained_probabilities', 'layers/unconstrained_probabilities', True),
+    ('next_action_outlines', 'layers/next_action_outlines', True),
+)
+_LABEL_APPEARANCE_KEY = 'layers/label_appearance'
 
 
 class _LayerLegend(QLabel):
@@ -145,6 +154,8 @@ class MainWindow(QMainWindow):
             self.history_recorder, self.log_event, capture_sources=self.recognition_history.solver_sources,
             display_numeric=self.recognition_history.display_numeric)
         self._display_screens = set()
+        self._solver_presentation_cache = {}
+        self._live_outline_signature = None
         application = QApplication.instance()
         application.screenAdded.connect(self._display_changed)
         application.screenRemoved.connect(self._display_changed)
@@ -459,6 +470,7 @@ class MainWindow(QMainWindow):
             context += f' · Original detection index {original} (zero-based)'
         if self.analysis_window is None:
             self.analysis_window = AnalysisWindow(self)
+        self.analysis_window.set_label_appearance(self.label_appearance.currentData())
         self.analysis_window.open_component(evidence, identity.subindex, context, historical)
 
     def refresh_inspector_tabs(self, *, restore=None):
@@ -679,6 +691,44 @@ class MainWindow(QMainWindow):
         self.solver_probability_labels = QCheckBox('Show mine probability percentages')
         self.solver_probability_labels.toggled.connect(lambda: self.redraw(schedule_prediction=False))
         solver_form.addRow(self.solver_probability_labels)
+        for attribute, label, key, default in (
+            ('separate_unconstrained_colors', 'Separate unconstrained colors',
+             'layers/separate_unconstrained_colors', True),
+            ('unconstrained_probabilities', 'Unconstrained probabilities',
+             'layers/unconstrained_probabilities', True),
+            ('next_action_outlines', 'Next-action outlines',
+             'layers/next_action_outlines', True),
+        ):
+            control = QCheckBox(label)
+            control.setMinimumWidth(0)
+            control.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            try:
+                value = self.app_settings.value(key, default, type=bool)
+            except (TypeError, ValueError):
+                value = default
+            control.setChecked(value)
+            solver_form.addRow(control)
+            setattr(self, attribute, control)
+            control.toggled.connect(lambda checked, setting=key, fallback=default:
+                                    self._save_sparse_layer_setting(setting, fallback, checked))
+            control.toggled.connect(lambda: self.redraw(schedule_prediction=False))
+        self.label_appearance = WheelSafeComboBox()
+        self.label_appearance.setMinimumWidth(48)
+        self.label_appearance.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        for label, value in LABEL_APPEARANCE_LABELS:
+            self.label_appearance.addItem(label, value)
+        try:
+            appearance = normalize_label_appearance(
+                self.app_settings.value(_LABEL_APPEARANCE_KEY, DEFAULT_LABEL_APPEARANCE, type=str))
+        except (TypeError, ValueError):
+            appearance = DEFAULT_LABEL_APPEARANCE
+        self.label_appearance.setCurrentIndex(max(0, self.label_appearance.findData(appearance)))
+        solver_form.addRow('Label appearance', self.label_appearance)
+        self.label_appearance.currentIndexChanged.connect(self.label_appearance_changed)
+        self.shared_solver_controls = (
+            self.separate_unconstrained_colors, self.unconstrained_probabilities,
+            self.next_action_outlines, self.label_appearance,
+        )
         self.solver_overlay_legend = _LayerLegend()
         solver_form.addRow('Legend', self.solver_overlay_legend)
 
@@ -758,6 +808,9 @@ class MainWindow(QMainWindow):
         self.layer_default_checks = {
             **{check: key in _DEFAULT_VISIBLE_LAYERS for key, check in widgets.items()},
             self.solver_probability_labels: False,
+            self.separate_unconstrained_colors: True,
+            self.unconstrained_probabilities: True,
+            self.next_action_outlines: True,
         }
         self.layer_default_settings = (
             ('pixel_grid', self.pixel_grid, self.pixel_grid.toggled, self.pixel_grid.isChecked,
@@ -766,6 +819,10 @@ class MainWindow(QMainWindow):
              self.cell_overlay.setCurrentText, _DEFAULT_CELL_MODE),
             ('stroke_mode', self.stroke_mode, self.stroke_mode.currentIndexChanged, self.stroke_mode.currentData,
              lambda mode: self.stroke_mode.setCurrentIndex(self.stroke_mode.findData(mode)), _DEFAULT_VECTOR_STYLE.mode),
+            ('label_appearance', self.label_appearance, self.label_appearance.currentIndexChanged,
+             self.label_appearance.currentData,
+             lambda mode: self.label_appearance.setCurrentIndex(self.label_appearance.findData(mode)),
+             DEFAULT_LABEL_APPEARANCE),
             *((key, control, control.valueChanged, control.value, control.setValue, default)
               for key, control, default in (
                   ('cell_opacity', self.cell_opacity, _DEFAULT_CELL_OPACITY),
@@ -1467,7 +1524,8 @@ class MainWindow(QMainWindow):
                 self.verified_primary_mapping()
             except Exception as exc:
                 errors.append(str(exc))
-        if not (hasattr(self, 'history_viewer') and self.history_viewer.active):
+        historical = hasattr(self, 'history_viewer') and self.history_viewer.active
+        if not historical:
             self.solver_dashboard.update_summary(self.session.selection.grid(), self.solver_controller.current_result,
                                                  self.solver_controller.status, errors, plan)
         refresh_errors = self.gameplay_controller.refresh_prerequisites()
@@ -1489,7 +1547,13 @@ class MainWindow(QMainWindow):
         if not hasattr(self, 'history_viewer'):
             return
         self.history_panel.refresh()
-        historical = self.history_viewer.active
+        outline_result = self.solver_controller.current_result
+        outline_plan = plan if not errors and plan is not None and plan.reveal else None
+        outline_signature = (id(outline_result), outline_plan)
+        if outline_signature != getattr(self, '_live_outline_signature', object()):
+            self._live_outline_signature = outline_signature
+            if not historical and hasattr(self, 'next_action_outlines'):
+                self.redraw(schedule_prediction=False)
         self.configuration_dialog.setEnabled(idle and not historical)
         self.history_panel.clear_button.setEnabled(bool(self.history_panel.items) and not busy and not capturing and not self.gameplay_controller.active)
         if historical:
@@ -1558,6 +1622,20 @@ class MainWindow(QMainWindow):
     def redraw_annotation_appearance(self, *args):
         self.redraw()
 
+    def _save_sparse_layer_setting(self, key, default, value):
+        if value == default:
+            self.app_settings.remove(key)
+        else:
+            self.app_settings.setValue(key, value)
+
+    def label_appearance_changed(self, *args):
+        appearance = normalize_label_appearance(self.label_appearance.currentData())
+        self._save_sparse_layer_setting(_LABEL_APPEARANCE_KEY, DEFAULT_LABEL_APPEARANCE, appearance)
+        window = getattr(self, 'analysis_window', None)
+        if window is not None:
+            window.set_label_appearance(appearance)
+        self.redraw(schedule_prediction=False)
+
     def update_restore_layers_button(self):
         component_layers = self.component_layers
         self.restore_layers_button.setEnabled(
@@ -1582,13 +1660,19 @@ class MainWindow(QMainWindow):
                 continue
             with QSignalBlocker(checkbox):
                 checkbox.setChecked(default)
+        for _, key, _ in _SOLVER_BOOLEAN_PREFERENCES:
+            self.app_settings.remove(key)
         for key, control, _, _, setter, default in self.layer_default_settings:
             with QSignalBlocker(control):
                 setter(default)
             if control is self.component_layers.opacity:
                 self.app_settings.remove('layers/' + key)
+            elif control is self.label_appearance:
+                self.app_settings.remove(_LABEL_APPEARANCE_KEY)
             else:
                 self.app_settings.setValue('layers/' + key, default)
+        if getattr(self, 'analysis_window', None) is not None:
+            self.analysis_window.set_label_appearance(self.label_appearance.currentData())
 
         self.stroke_width.setSuffix(' physical px')
         with QSignalBlocker(self.toolbar_pixel_grid):
@@ -1696,8 +1780,42 @@ class MainWindow(QMainWindow):
         cell_opacity = self.cell_opacity.value() / 100
         if not self.visualization_state.effective('solver'):
             solver_results = ()
-        descriptions = dict.fromkeys(solver_overlay_description(value)
-                                     for value in solver_results)
+        active_presentations = {id(value) for value in solver_results}
+        for key in tuple(self._solver_presentation_cache):
+            if key not in active_presentations:
+                del self._solver_presentation_cache[key]
+        solver_presentations = {}
+        for value in solver_results:
+            key = solver_presentation_key(value)
+            cached = self._solver_presentation_cache.get(id(value))
+            if cached is None or cached[0] != key:
+                cached = (key, prepare_solver_presentation(value))
+                self._solver_presentation_cache[id(value)] = cached
+            solver_presentations[id(value)] = cached[1]
+        appearance_mode = normalize_label_appearance(self.label_appearance.currentData())
+        separate_colors = self.separate_unconstrained_colors.isChecked()
+        show_unconstrained = self.unconstrained_probabilities.isChecked()
+        outlines_enabled = self.next_action_outlines.isChecked()
+        action_plans = {}
+        if solver_results and outlines_enabled:
+            current = self.solver_controller.current_result
+            if current is not None and any(value is current for value in solver_results):
+                errors, plan = bound_gameplay_readiness(
+                    self.session, current, self.pipeline,
+                    busy=self.operations.active or self.capture_in_progress,
+                    auto_flag=self.solver_dashboard.auto_flag.isChecked())
+                if not errors:
+                    try:
+                        self.verified_primary_mapping()
+                    except Exception as exc:
+                        errors.append(str(exc))
+                if not errors and plan is not None and plan.reveal:
+                    action_plans[id(current)] = plan
+        descriptions = dict.fromkeys(solver_overlay_description(
+            value, separate_unconstrained_colors=separate_colors,
+            unconstrained_probabilities=show_unconstrained,
+            next_action_outlines=outlines_enabled)
+            for value in solver_results)
         solver_note = ' · '.join(descriptions) if descriptions else solver_overlay_description(None)
         self.solver_overlay_legend.setText(solver_note)
         if solver_results:
@@ -1717,7 +1835,12 @@ class MainWindow(QMainWindow):
         def draw_solver_layer(canvas, magnification, dpr, *, fills, annotation_hits=None, label_batch=None):
             for value in solver_results:
                 draw_solver_overlay(canvas, value, magnification=magnification, dpr=dpr,
-                                    fills=fills, guess_outline=False, annotation_hits=annotation_hits, label_batch=label_batch,
+                                    fills=fills, guess_outline=False, annotation_hits=annotation_hits,
+                                    label_batch=label_batch,
+                                    presentation=solver_presentations[id(value)],
+                                    appearance=appearance_mode,
+                                    separate_unconstrained_colors=separate_colors,
+                                    unconstrained_probabilities=show_unconstrained,
                                     labels=not fills and self.solver_probability_labels.isChecked())
 
         if self.viewer_content.kind == 'source':
@@ -1729,17 +1852,21 @@ class MainWindow(QMainWindow):
             overlap_opacity = self.annotation_overlap_opacity.value() / 100
 
             def visualize(canvas, magnification, dpr):
-                label_batch = CellLabels(magnification, dpr)
+                backdrop = (LabelBackdrop(image)
+                            if appearance_mode == ADAPTIVE and image is not None else None)
+                label_batch = CellLabels(magnification, dpr, appearance_mode, backdrop)
                 annotation_hits = []
-                draw_cell_layer(canvas, magnification, fills=True)
-                draw_solver_layer(canvas, magnification, dpr, fills=True)
+                draw_cell_layer(canvas, magnification, fills=True, label_batch=label_batch)
+                draw_solver_layer(canvas, magnification, dpr, fills=True, label_batch=label_batch)
                 if components:
                     paint, options = components
                     paint(canvas, magnification, dpr, **options, label_batch=label_batch)
                 if layers['detections']:
                     draw_inspection_detection_outlines(canvas, result, style, magnification, scope)
                 for value in solver_results:
-                    draw_solver_guess(canvas, value, magnification, dpr)
+                    plan = action_plans.get(id(value))
+                    if plan is not None:
+                        draw_action_outlines(canvas, value, plan, magnification, dpr)
                 draw(canvas, result, layers, style, magnification, dpr, numeric_labels, image_size,
                      scope, boundary_overlay=boundary_overlay, snapshot=snapshot,
                      annotation_hits=annotation_hits, annotation_opacity=annotation_opacity,
@@ -1791,6 +1918,17 @@ class MainWindow(QMainWindow):
                           else 'Requires a source image.')
         self.solver_overlay.setToolTip(solver_tip)
         self.solver_probability_labels.setToolTip(solver_tip or 'Shown with the solver visualization.')
+        for control, tip in (
+            (self.separate_unconstrained_colors,
+             'Use a separate blue gradient for uncertain unconstrained cells; disabled restores the unified gradient.'),
+            (self.unconstrained_probabilities,
+             'Show probability fills and labels for uncertain unconstrained cells.'),
+            (self.next_action_outlines,
+             'Outline actual planned deterministic reveals in green and the selected guess target in yellow.'),
+            (self.label_appearance,
+             'Appearance of solver probability labels and component variable names; shared with the mathematical preview.'),
+        ):
+            control.setToolTip(solver_tip or tip)
 
     def refresh_derived_results(self):
         self.result_tree_controller.refresh()

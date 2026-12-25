@@ -19,8 +19,12 @@ def confidence_color(value):
     return 0xff000000 | (round(255 * r) << 16) | (round(255 * g) << 8)
 
 
+def _color(color, opacity=1):
+    return (round(255 * opacity) << 24) | (color & 0xffffff)
+
+
 def _paint(color, opacity=1, **kwargs):
-    return skia.Paint(Color=(round(255 * opacity) << 24) | (color & 0xffffff), AntiAlias=True, **kwargs)
+    return skia.Paint(Color=_color(color, opacity), AntiAlias=True, **kwargs)
 
 
 def _invalid_mark(canvas, rect, opacity):
@@ -57,15 +61,21 @@ def draw_cells(canvas, board, mode, opacity, magnification, viewport, *, fills=T
         canvas.save(); canvas.clipRect(rect)
         if not valid:
             if fills:
-                canvas.drawRect(rect, _paint(0xff702a83, opacity))
+                fill = _color(0xff702a83, opacity)
+                canvas.drawRect(rect, skia.Paint(Color=fill, AntiAlias=True))
+                batch.record_fill(rect, fill)
             if annotations:
                 _invalid_mark(canvas, rect, opacity)
         elif mode == 'Confidence':
             if fills:
-                canvas.drawRect(rect, _paint(confidence_color(confidence[row, col]), opacity))
+                fill = _color(confidence_color(confidence[row, col]), opacity)
+                canvas.drawRect(rect, skia.Paint(Color=fill, AntiAlias=True))
+                batch.record_fill(rect, fill)
         elif mode == 'Predicted states':
             if fills:
-                canvas.drawRect(rect, _paint(0xff202329, opacity))
+                fill = _color(0xff202329, opacity)
+                canvas.drawRect(rect, skia.Paint(Color=fill, AntiAlias=True))
+                batch.record_fill(rect, fill)
             if annotations and min(rect.width(), rect.height()) * magnification >= MIN_CELL_PIXELS:
                 name = VISIBLE_CLASSES[int(board.visible_predictions[row, col])]
                 hit = None

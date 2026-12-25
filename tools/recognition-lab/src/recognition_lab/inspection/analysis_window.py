@@ -1,4 +1,5 @@
 """A single, independently navigable view of retained component evidence."""
+import numpy as np
 import skia
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt, QSignalBlocker
 from PySide6.QtGui import QKeySequence, QPainter, QShortcut, QTextCursor
@@ -7,6 +8,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QSplitter, QStackedWidget, QTableView, QTextEdit, QVBoxLayout, QWidget)
 
 from ..viewer.component_visualization import prepare_components
+from ..viewer.label_appearance import (ADAPTIVE, DEFAULT_LABEL_APPEARANCE, LabelBackdrop,
+                                       normalize_label_appearance)
 from ..viewer.image_viewer import ImageViewer
 from ..viewer.zoom_text import format_percent
 from .analysis_math import ComponentMath, status
@@ -184,6 +187,8 @@ class Preview(QWidget):
         layout = QVBoxLayout(self)
         self.board = self.overlay = self.names = self.select = None
         self.selected = ()
+        self.label_appearance = DEFAULT_LABEL_APPEARANCE
+        self.source_pixels = None
         self.viewer = ImageViewer(self)
         self.viewer.hide()
         self.viewer.set_minimap_enabled(False)
@@ -204,6 +209,7 @@ class Preview(QWidget):
         if getattr(source, 'image', None) is None:
             layout.addWidget(QLabel('Recorded image unavailable.'))
             return
+        self.source_pixels = np.asarray(source.image)
         self.viewer.set_image(source.image)
         width, height = self.viewer.image_size
         self.bounds = (max(0, min(r.left() for r in rects)), max(0, min(r.top() for r in rects)),
@@ -259,6 +265,12 @@ class Preview(QWidget):
         self.probability_colors.toggled.connect(self.risk_legend.setVisible)
         layout.addWidget(self.risk_legend)
 
+    def set_label_appearance(self, appearance):
+        appearance = normalize_label_appearance(appearance)
+        if appearance != self.label_appearance:
+            self.label_appearance = appearance
+            self.viewer.update()
+
     def update_zoom(self, value):
         self.zoom_label.setText(format_percent(value))
 
@@ -286,10 +298,13 @@ class Preview(QWidget):
 
     def draw(self, canvas, magnification, dpr):
         canvas.clipRect(skia.Rect.MakeWH(*self.viewer.image_size))
+        backdrop = (LabelBackdrop(self.source_pixels)
+                    if self.label_appearance == ADAPTIVE and self.source_pixels is not None else None)
         self.overlay.draw(canvas, magnification, dpr, variables=True, clues=True,
                           names=self.variable_names.isChecked(), opacity=.24,
                           probability_labels=self.probability_labels.isChecked(),
-                          probability_colors=self.probability_colors.isChecked(), probabilities=self.probabilities)
+                          probability_colors=self.probability_colors.isChecked(), probabilities=self.probabilities,
+                          appearance=self.label_appearance, backdrop=backdrop)
         for cell in self.selected:
             bounds = selected_bounds(self.board, cell)
             if bounds is None:
@@ -305,6 +320,7 @@ class Preview(QWidget):
         self.probabilities.clear()
         self.board = self.overlay = self.select = self.names = None
         self.selected = ()
+        self.source_pixels = None
 
 
 class AnalysisWindow(QDialog):
@@ -318,6 +334,7 @@ class AnalysisWindow(QDialog):
         self.layout_box = QVBoxLayout(self)
         self.data = self.content = None
         self.history = False
+        self.label_appearance = DEFAULT_LABEL_APPEARANCE
 
     def open_component(self, evidence, index, context, history):
         if self.data and self.data.evidence is evidence and self.data.index == index:
@@ -337,6 +354,13 @@ class AnalysisWindow(QDialog):
             self.preview.fit()
         self.raise_()
         self.activateWindow()
+
+    def set_label_appearance(self, appearance):
+        appearance = normalize_label_appearance(appearance)
+        self.label_appearance = appearance
+        preview = getattr(self, 'preview', None)
+        if preview is not None:
+            preview.set_label_appearance(appearance)
 
     def release(self):
         if self.content is None:
@@ -429,6 +453,7 @@ class AnalysisWindow(QDialog):
         center.setMinimumWidth(340)
         split.addWidget(center)
         self.preview = Preview(data, self.select_variable)
+        self.preview.set_label_appearance(self.label_appearance)
         self.preview.setMinimumWidth(285)
         split.addWidget(self.preview)
         split.setSizes([155, 555, 385])

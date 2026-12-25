@@ -581,7 +581,6 @@ def test_cell_inspection_paints_fills_outlines_geometry_and_selection_in_order(w
         ('fill', 0xff202329, (2.25, 1.5, 4.5, 3.25)),
         ('fill', probability_color(.2), (2.25, 1.5, 4.5, 3.25)),
         inspection,
-        ('stroke', GUESS_COLOR, (2.25, 1.5, 4.5, 3.25)),
         detection,
         ('stroke', 0xff72aaff, diagnostic_box),
         ('line', 0xff38d9ed, (1, 2, 9, 2)),
@@ -612,11 +611,12 @@ def test_cell_inspection_paints_fills_outlines_geometry_and_selection_in_order(w
     window.layer_widgets['detection_labels'].setChecked(False)
     window.layer_widgets['boundaries'].setChecked(False)
     calls = paint()
-    for call in (*ordered[:2], ordered[3], *ordered[8:10]):
+    for call in (*ordered[:2], ordered[3], *ordered[7:9]):
         assert call not in calls
-    assert ordered[7] not in calls
+    assert ordered[6] not in calls
     assert inspection not in calls
     assert ordered[-1] in calls
+    assert not any(color == GUESS_COLOR for _, color, _ in calls)
 
     window.layer_widgets['numeric'].setChecked(True)
     calls = paint()

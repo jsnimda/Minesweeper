@@ -4,6 +4,8 @@ from types import SimpleNamespace
 
 from minesweeper.solver.analysis import AnalysisMethod, AnalysisStatus, Consistency
 
+from ..execution import Lifecycle
+from ..gameplay import GameplayPlan
 from ..solver_evidence import SolverEvidence
 from .resolution import IMAGE_TYPES
 from .visualization import standalone_solver
@@ -63,3 +65,31 @@ def prepare_solver(repository, state, result, observation, recognition, evidence
     if index not in recognition.board_indices:
         return None
     return HistoricalSolver(index, cell_id, evidence)
+
+
+def historical_action_plan(repository, state, evidence, solver_artifact_id, observation_id):
+    """Return an exact recorded gameplay plan only when bound to this evidence."""
+    if evidence is None or solver_artifact_id is None or state is None:
+        return None
+    execution = getattr(state, 'execution', None)
+    if execution is None or execution.status != Lifecycle.COMPLETED:
+        return None
+    plans = tuple(item for item in repository.store.execution_output_artifacts(execution.id)
+                  if item.artifact_type == 'gameplay_plan')
+    if len(plans) != 1 or not repository.has_payload(plans[0].id):
+        return None
+    try:
+        presentation = repository.payload(plans[0].id)
+        decision = repository.gameplay_decision(plans[0].id)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+    if not isinstance(presentation, dict) or decision is None:
+        return None
+    plan, bound_evidence = decision
+    inputs = presentation.get('decision_inputs')
+    if (not isinstance(plan, GameplayPlan) or bound_evidence is not evidence
+            or not isinstance(inputs, dict)
+            or inputs.get('solver_result') != solver_artifact_id
+            or (observation_id is not None and inputs.get('observation') != observation_id)):
+        return None
+    return plan

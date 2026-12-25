@@ -698,3 +698,164 @@ def test_review_preview_contrast(app, widget_parent, background):
     preview.highlight(())
     assert np.any(after[36:78, 54:108] != draw()[36:78, 54:108])
     win.close()
+
+
+# --- LAB.SOLVER.VIS.1b preview appearance coverage ---
+
+def test_preview_adaptive_and_background_appearance_use_recorded_source(app, widget_parent):
+    value = fixture()
+    white_source = SimpleNamespace(image=np.full((10, 9, 3), 255, np.uint8))
+    white = replace(value, cell=SimpleNamespace(board=value.cell.board, source=white_source))
+    dark_source = SimpleNamespace(image=np.zeros((10, 9, 3), np.uint8))
+    dark = replace(value, cell=SimpleNamespace(board=value.cell.board, source=dark_source))
+    win = AnalysisWindow(widget_parent)
+    win.set_label_appearance('adaptive')
+    win.open_component(white, 0, 'Live', False)
+    app.processEvents()
+    preview = win.preview
+    preview.highlight(())
+    assert preview.label_appearance == 'adaptive'
+
+    def draw():
+        surface = skia.Surface(240, 240)
+        canvas = surface.getCanvas()
+        canvas.clear(skia.ColorWHITE)
+        canvas.scale(24, 24)
+        preview.draw(canvas, 24, 2)
+        return surface.makeImageSnapshot().toarray()
+
+    light_adaptive = draw()
+    light_region = light_adaptive[42:72, 60:102, :3]
+    assert (light_region.max(axis=-1) < 80).any()
+    win.set_label_appearance('plain')
+    light_plain = draw()
+    assert not np.array_equal(light_adaptive, light_plain)
+    plain_region = light_plain[42:72, 60:102, :3]
+    assert not (plain_region.max(axis=-1) < 80).any()
+    win.set_label_appearance('background')
+    light_background = draw()
+    assert not np.array_equal(light_plain, light_background)
+    assert not np.array_equal(light_background[42:72, 60:102], light_plain[42:72, 60:102])
+
+    win.set_label_appearance('adaptive')
+    win.open_component(dark, 0, 'Live', False)
+    app.processEvents()
+    preview = win.preview
+    preview.highlight(())
+    dark_adaptive = draw()
+    dark_region = dark_adaptive[42:72, 60:102, :3]
+    assert (dark_region.min(axis=-1) > 200).any()
+    win.close()
+    assert preview.source_pixels is None
+
+
+def test_preview_shares_label_appearance_but_not_viewer_layer_controls(app, game):
+    from tests.support.operations import deliver
+    from tests.integration.test_component_inspection import items
+
+    window = game.window
+    window.solver_controller.run()
+    deliver(app, window.operations)
+    window.result_tree.setCurrentItem(items(window)['component', 0])
+    window.inspector_controller.analysis_button.click()
+    win = window.analysis_window
+    preview = win.preview
+    assert preview.label_appearance == 'adaptive'
+    for mode in ('plain', 'background', 'adaptive'):
+        window.label_appearance.setCurrentIndex(window.label_appearance.findData(mode))
+        app.processEvents()
+        assert preview.label_appearance == mode
+        if mode == 'plain':
+            window.solver_overlay.setChecked(False)
+            window.unconstrained_probabilities.setChecked(False)
+            window.separate_unconstrained_colors.setChecked(False)
+            window.next_action_outlines.setChecked(False)
+            assert preview.variable_names.isChecked()
+            assert preview.probability_labels.isChecked()
+            assert not preview.probability_colors.isChecked()
+        assert preview.variable_names.isEnabled()
+        assert preview.probability_labels.isEnabled()
+        assert preview.probability_colors.isEnabled()
+    assert AnalysisWindow.titles == ('Overview', 'Variables', 'Constraints', 'Deduction',
+                                      'Model counting', 'Global weighting', 'Conclusions')
+    win.close()
+    window.history_recorder.clear()
+    window.solver_overlay.setChecked(True)
+    window.next_action_outlines.setChecked(True)
+    for key in ('layers/separate_unconstrained_colors', 'layers/unconstrained_probabilities',
+                'layers/next_action_outlines', 'layers/label_appearance'):
+        window.app_settings.remove(key)
+    window.app_settings.sync()
+
+
+# --- VIS.1b final review preview regressions ---
+
+def test_preview_appearance_update_preserves_evidence_viewport_and_controls(app, widget_parent):
+    value = fixture()
+    win = AnalysisWindow(widget_parent)
+    win.set_label_appearance('adaptive')
+    win.open_component(value, 0, 'Live', False)
+    app.processEvents()
+    preview = win.preview
+    viewer = preview.viewer
+    preview.zoom_in()
+    transform = viewer.transform
+    image = viewer.image
+    assert win.data.evidence is value
+    for mode in ('plain', 'background', 'adaptive'):
+        win.set_label_appearance(mode)
+        app.processEvents()
+        assert win.preview is preview and preview.viewer is viewer
+        assert preview.label_appearance == mode
+        assert viewer.transform == transform and viewer.image is image
+        assert win.data.evidence is value
+        assert preview.variable_names.isChecked() and preview.probability_labels.isChecked()
+        assert not preview.probability_colors.isChecked()
+        assert not preview.minimap.isChecked()
+    win.close()
+    assert preview.source_pixels is None
+
+
+def test_preview_adaptive_background_includes_risk_fill_and_clips_background(app, widget_parent, monkeypatch):
+    from recognition_lab.viewer.label_appearance import LabelBackdrop
+
+    value = fixture()
+    source = SimpleNamespace(image=np.full((10, 9, 3), 255, np.uint8))
+    evidence = replace(value, cell=SimpleNamespace(board=value.cell.board, source=source))
+    win = AnalysisWindow(widget_parent)
+    win.set_label_appearance('adaptive')
+    win.open_component(evidence, 0, 'Live', False)
+    app.processEvents()
+    preview = win.preview
+    preview.highlight(())
+    estimates = []
+    original = LabelBackdrop.estimate
+
+    def recording_estimate(self, bounds, cell_bounds=None):
+        color = original(self, bounds, cell_bounds)
+        estimates.append(color)
+        return color
+
+    monkeypatch.setattr(LabelBackdrop, 'estimate', recording_estimate)
+
+    def draw():
+        surface = skia.Surface(240, 240)
+        canvas = surface.getCanvas()
+        canvas.clear(skia.ColorWHITE)
+        canvas.scale(24, 24)
+        preview.draw(canvas, 24, 2)
+        return surface.makeImageSnapshot().toarray()
+
+    draw()
+    plain_estimates = list(estimates)
+    estimates.clear()
+    preview.probability_colors.setChecked(True)
+    draw()
+    risk_estimates = list(estimates)
+    assert plain_estimates and risk_estimates
+    assert plain_estimates != risk_estimates
+    win.set_label_appearance('background')
+    drawn = draw()
+    # Preview clips to the recorded image footprint (9 x 10 source pixels).
+    assert np.array_equal(drawn[:, 216:], np.full_like(drawn[:, 216:], 255))
+    win.close()
