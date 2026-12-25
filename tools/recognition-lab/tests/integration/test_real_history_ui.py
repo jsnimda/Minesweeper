@@ -206,6 +206,9 @@ def test_actual_tree_categories_and_operation_timing(app, window, tmp_path):
         assert window.history_viewer.record.id == op.id
         panel.order_button.click()
     panel.return_to_live()
+    assert timeline.canvas.time_range == live_view[3]
+    left, width = timeline.overview._axis()
+    assert timeline.overview._window() == (left + width / 4, left + 3 * width / 4)
 
 
 def test_historical_gameplay_shows_report_and_recognition(app, game):

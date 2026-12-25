@@ -89,3 +89,21 @@ def test_ruler_and_zero_duration_remain_finite_without_fabricated_bar():
     view = TimelineRange.fit(span.duration_ms)
     assert view.width_ms == 1e-6 and view.zoom(10) == view
     assert ruler_ticks(view) == ((0., '0.000000'), (1e-6, '0.000001'))
+
+
+def test_continuous_navigation_and_interval_edges():
+    full = TimelineRange.fit(100)
+    view = full
+    for _ in range(200):
+        view = view.zoom(1.01, .32)
+    assert view.time_at(.32) == pytest.approx(32, abs=1e-12)
+    assert view.zoom_factor == pytest.approx(1.01 ** 200)
+    assert view.resize_left(100).end_ms == pytest.approx(view.end_ms)
+    assert view.resize_right(0).start_ms == view.start_ms
+    assert view.resize_right(0).width_ms == view.minimum_ms
+    assert full.fit_interval(20, 60) == TimelineRange(100, 16, 48)
+    tiny = full.fit_interval(90, 90)
+    assert tiny.width_ms == tiny.minimum_ms
+    assert tiny.pan_pixels(.1, 1000).start_ms > tiny.start_ms
+    assert tiny.pan_pixels(1e9, 100).end_ms == 100
+    assert TimelineRange.fit(float('nan')) == TimelineRange.fit(-1)

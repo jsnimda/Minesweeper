@@ -1,17 +1,20 @@
 """Interactive host execution timeline for retained recognition jobs."""
 from math import ceil
 
-from PySide6.QtCore import QPointF, QRectF, QSignalBlocker, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import (QAbstractScrollArea, QComboBox, QHBoxLayout, QLabel,
-                               QSizePolicy, QToolButton, QToolTip, QVBoxLayout, QWidget)
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSignalBlocker, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import (QApplication, QAbstractScrollArea, QComboBox, QLabel,
+                               QSizePolicy, QToolBar, QToolButton, QToolTip, QVBoxLayout, QWidget)
 
-from .timeline_layout import TimelineRange, event_at, layout_trace, ruler_ticks
+from .timeline_layout import TimelineRange, event_at, layout_trace, ruler_marks
 
 
 _HOST_NOTE = ('Measured host wall-clock intervals only. Nested spans are inclusive; overlapping host '
               'calls do not establish GPU kernel overlap. Untimestamped durations and derived remainders '
               'appear only in the performance tree.')
+
+
+_DRAG_INTERRUPTS = (QEvent.Type.Hide, QEvent.Type.UngrabMouse, QEvent.Type.WindowDeactivate)
 
 
 class TimelineCanvas(QAbstractScrollArea):
@@ -20,28 +23,38 @@ class TimelineCanvas(QAbstractScrollArea):
     view_changed = Signal()
     HEADER = 26
     ROW = 24
-    PAN_STEPS = 1_000_000
+    PAN_STEPS = 1_000_000_000
 
     def __init__(self):
         super().__init__()
         self.trace = None
         self.historical = False
         self.lanes = self.visible_lanes = ()
+        self.events = {}
         self.max_depth = None
         self.selected_span_id = None
         self.time_range = TimelineRange.fit(0.)
         self._syncing_scrollbars = False
+        self._drag = None
+        self._vertical_fraction = 0.
         self.setMinimumHeight(20)
         self.setMouseTracking(True)
         self.viewport().setMouseTracking(True)
         self.horizontalScrollBar().valueChanged.connect(self._pan_changed)
         self.verticalScrollBar().setSingleStep(self.ROW)
 
+    def _cancel_drag(self):
+        self._drag = None
+        self.viewport().unsetCursor()
+
     def set_trace(self, trace):
+        self._cancel_drag()
+        self._vertical_fraction = 0.
         QToolTip.hideText()
         self.trace = trace
         self.lanes = layout_trace(trace) if trace is not None else ()
         self.visible_lanes = self.lanes
+        self.events = {event.span.id: event for lane in self.lanes for event in lane.events}
         self.max_depth = None
         self.selected_span_id = None
         self.time_range = TimelineRange.fit(trace.root.duration_ms if trace is not None else 0.)
@@ -55,6 +68,7 @@ class TimelineCanvas(QAbstractScrollArea):
         self.visible_lanes = tuple(lane for lane in self.lanes if depth is None or lane.depth <= depth)
         self._sync_scrollbars()
         self.viewport().update()
+        self.view_changed.emit()
 
     def _sync_scrollbars(self):
         if self._syncing_scrollbars:
@@ -68,7 +82,7 @@ class TimelineCanvas(QAbstractScrollArea):
             horizontal.setRange(0, max(0, maximum))
             horizontal.setPageStep(max(1, self.PAN_STEPS - maximum))
             horizontal.setSingleStep(max(1, horizontal.pageStep() // 10))
-            horizontal.setValue(round(self.PAN_STEPS * view.start_ms / view.extent_ms))
+            horizontal.setValue(round(maximum * view.start_ms / (view.extent_ms - view.width_ms) if maximum else 0))
             vertical = self.verticalScrollBar()
             height = max(1, self.viewport().height() - self.HEADER)
             vertical.setPageStep(height)
@@ -87,8 +101,9 @@ class TimelineCanvas(QAbstractScrollArea):
     def _pan_changed(self, value):
         if self._syncing_scrollbars:
             return
-        self.time_range = self.time_range.pan_to(value * self.time_range.extent_ms / self.PAN_STEPS)
-        self.viewport().update()
+        view = self.time_range
+        self._set_range(view.pan_to(value * (view.extent_ms - view.width_ms) /
+                                    max(1, self.horizontalScrollBar().maximum())))
 
     def _set_range(self, view):
         if view == self.time_range:
@@ -121,6 +136,7 @@ class TimelineCanvas(QAbstractScrollArea):
                 vertical.setValue((row + 1) * self.ROW - vertical.pageStep())
             break
         self.viewport().update()
+        self.view_changed.emit()
 
     def _axis(self):
         width = self.viewport().width()
@@ -129,7 +145,7 @@ class TimelineCanvas(QAbstractScrollArea):
 
     def _x(self, time_ms):
         left, right = self._axis()
-        return left + (time_ms - self.time_range.start_ms) * (right - left) / self.time_range.width_ms
+        return left + self.time_range.fraction(time_ms) * (right - left)
 
     def _hit(self, point):
         left, right = self._axis()
@@ -139,7 +155,7 @@ class TimelineCanvas(QAbstractScrollArea):
         if not 0 <= row < len(self.visible_lanes):
             return None
         view = self.time_range
-        time = view.start_ms + (point.x() - left) * view.width_ms / (right - left)
+        time = view.time_at((point.x() - left) / (right - left))
         value = event_at(self.visible_lanes[row], time, 3 * view.width_ms / (right - left))
         if value is not None and value.start_ms <= view.end_ms and value.end_ms >= view.start_ms:
             return value
@@ -187,10 +203,12 @@ class TimelineCanvas(QAbstractScrollArea):
             lane_label = lane.label
             label = font.elidedText(lane_label, Qt.TextElideMode.ElideRight, max(0, left - 10))
             painter.drawText(QRectF(5, y, left - 10, self.ROW), Qt.AlignmentFlag.AlignVCenter, label)
-        ticks = ruler_ticks(view, max(2, int((right - left) / 76)))
+        ticks = tuple(ruler_marks(view, right - left, font))
         grid_pen = QColor(palette.mid().color()); grid_pen.setAlpha(85)
         painter.setPen(grid_pen)
-        for time, _ in ticks:
+        for time, label in ticks:
+            grid_pen.setAlpha(85 if label else 35)
+            painter.setPen(grid_pen)
             x = self._x(time)
             painter.drawLine(QPointF(x, self.HEADER), QPointF(x, height))
         painter.setClipRect(QRectF(left, self.HEADER, right - left, max(0, height - self.HEADER)),
@@ -237,13 +255,16 @@ class TimelineCanvas(QAbstractScrollArea):
                          font.elidedText('Host thread / depth', Qt.TextElideMode.ElideRight, left - 10))
         painter.save()
         painter.setClipRect(QRectF(left, 0, right - left, self.HEADER))
+        previous = left - 6
         for time, label in ticks:
             x = self._x(time)
-            label_width = min(70, right - left)
+            painter.drawLine(QPointF(x, self.HEADER - (6 if label else 3)), QPointF(x, self.HEADER))
+            label_width = font.horizontalAdvance(label) + 2
             label_x = min(max(left, x - label_width / 2), right - label_width)
-            painter.drawText(QRectF(label_x, 0, label_width, self.HEADER - 6),
-                             Qt.AlignmentFlag.AlignCenter, label + ' ms')
-            painter.drawLine(QPointF(x, self.HEADER - 5), QPointF(x, self.HEADER))
+            if label and label_x >= previous + 6:
+                painter.drawText(QRectF(label_x, 0, label_width, self.HEADER - 6),
+                                 Qt.AlignmentFlag.AlignCenter, label)
+                previous = label_x + label_width
         painter.restore()
         painter.setPen(palette.mid().color())
         painter.drawLine(QPointF(left, 0), QPointF(left, height))
@@ -256,9 +277,41 @@ class TimelineCanvas(QAbstractScrollArea):
                 self.span_clicked.emit(value.span.id)
                 event.accept()
                 return
+        left, right = self._axis()
+        if (self.trace and left <= event.position().x() <= right and
+                event.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton)):
+            self._drag = (event.position().x(), self.time_range)
+            self.viewport().setCursor(Qt.CursorShape.OpenHandCursor)
+            event.accept()
+            return
         super().mousePressEvent(event)
 
+    def mouseReleaseEvent(self, event):
+        if self._drag:
+            self._cancel_drag()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        value = self._hit(event.position())
+        if value and event.button() == Qt.MouseButton.LeftButton:
+            self.span_clicked.emit(value.span.id)
+            self._set_range(self.time_range.fit_interval(value.start_ms, value.end_ms))
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
     def mouseMoveEvent(self, event):
+        if self._drag:
+            start, view = self._drag
+            dx = start - event.position().x()
+            if abs(dx) >= QApplication.startDragDistance() or self.viewport().cursor().shape() == Qt.CursorShape.ClosedHandCursor:
+                self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
+                left, right = self._axis()
+                self._set_range(view.pan_pixels(dx, right - left))
+            event.accept()
+            return
         value = self._hit(event.position())
         if value is None:
             point = event.position()
@@ -287,15 +340,204 @@ class TimelineCanvas(QAbstractScrollArea):
         QToolTip.hideText()
         super().leaveEvent(event)
 
-    def wheelEvent(self, event):
-        if event.modifiers() & Qt.KeyboardModifier.ControlModifier and self.trace is not None:
+    def event(self, event):
+        if event.type() in _DRAG_INTERRUPTS:
+            self._cancel_drag()
+        return super().event(event)
+
+    def viewportEvent(self, event):
+        if event.type() in _DRAG_INTERRUPTS:
+            self._cancel_drag()
+        if event.type() == QEvent.Type.NativeGesture and self.trace:
             left, right = self._axis()
-            delta = event.angleDelta().y()
-            if delta:
-                self.zoom(1.25 ** (delta / 120), (event.position().x() - left) / (right - left))
+            x = event.position().x()
+            gesture = event.gestureType()
+            if left <= x <= right and gesture in (Qt.NativeGestureType.BeginNativeGesture,
+                                                   Qt.NativeGestureType.EndNativeGesture,
+                                                   Qt.NativeGestureType.ZoomNativeGesture):
+                if gesture == Qt.NativeGestureType.ZoomNativeGesture and event.value() > -1:
+                    self.zoom(1 + event.value(), (x - left) / (right - left))
                 event.accept()
-                return
-        super().wheelEvent(event)
+                return True
+        return super().viewportEvent(event)
+
+    def wheelEvent(self, event):
+        if not self.trace:
+            return super().wheelEvent(event)
+        delta = event.pixelDelta()
+        scale = 1.
+        if delta.isNull():
+            delta = event.angleDelta()
+            scale = self.ROW / 120
+        left, right = self._axis()
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            self.zoom(1.25 ** (delta.y() * scale / self.ROW),
+                      (event.position().x() - left) / (right - left))
+        else:
+            self._set_range(self.time_range.pan_pixels(-delta.x() * scale, right - left))
+            bar = self.verticalScrollBar()
+            movement = self._vertical_fraction - delta.y() * scale
+            bar.setValue(bar.value() + round(movement))
+            self._vertical_fraction = movement - round(movement)
+        event.accept()
+
+
+class TimelineOverview(QWidget):
+    """Cache the measured lanes independently of the moving viewport."""
+    def __init__(self, canvas):
+        super().__init__()
+        self.canvas = canvas
+        self.setFixedHeight(60)
+        self.setMouseTracking(True)
+        self._cache = None
+        self._trace = canvas.trace
+        self._drag = None
+        canvas.view_changed.connect(self._view_changed)
+
+    def _view_changed(self):
+        if self._trace is not self.canvas.trace:
+            self._trace = self.canvas.trace
+            self._cache = None
+            self.setToolTip('')
+            self._cancel_drag()
+        self.update()
+
+    def _cancel_drag(self):
+        self._drag = None
+        self.unsetCursor()
+
+    def event(self, event):
+        if event.type() in _DRAG_INTERRUPTS:
+            self._cancel_drag()
+        return super().event(event)
+
+    def _axis(self):
+        margin = min(10, self.width() // 4)
+        return margin, max(1, self.width() - 2 * margin)
+
+    def _x(self, time):
+        left, width = self._axis()
+        return left + time / self.canvas.time_range.extent_ms * width
+
+    def _window(self):
+        view = self.canvas.time_range
+        return self._x(view.start_ms), self._x(view.end_ms)
+
+    def _background(self):
+        lanes = self.canvas.visible_lanes
+        ratio = self.devicePixelRatioF()
+        image = QPixmap(ceil(self.width() * ratio), ceil(self.height() * ratio))
+        image.setDevicePixelRatio(ratio)
+        palette = self.palette()
+        image.fill(palette.base().color())
+        painter = QPainter(image)
+        painter.setFont(self.font())
+        # Dense lanes share a row. Paint the union of measured intervals at
+        # their original offsets, with one color per merged activity row.
+        rows = min(38, len(lanes))
+        for index, lane in enumerate(lanes):
+            row = index * rows // len(lanes)
+            top = 2 + row * 38 // rows
+            bottom = 2 + (row + 1) * 38 // rows
+            height = bottom - top
+            for event in lane.events:
+                x = self._x(event.start_ms)
+                color = palette.text().color() if len(lanes) > rows else self.canvas._color(event)
+                painter.fillRect(QRectF(x, top, max(1, self._x(event.end_ms) - x),
+                                        height - int(height > 1)), color)
+        painter.setPen(palette.text().color())
+        font = painter.fontMetrics()
+        label = f'{self.canvas.trace.root.duration_ms:.6f}'.rstrip('0').rstrip('.') + ' ms'
+        left, width = self._axis()
+        available = max(0, width - font.horizontalAdvance('0') - 6)
+        label = font.elidedText(label, Qt.TextElideMode.ElideLeft, available)
+        if width >= font.horizontalAdvance('0'):
+            painter.drawText(QRectF(left, 42, width, 18), Qt.AlignmentFlag.AlignLeft |
+                             Qt.AlignmentFlag.AlignVCenter, '0')
+            painter.drawText(QRectF(left, 42, width, 18), Qt.AlignmentFlag.AlignRight |
+                             Qt.AlignmentFlag.AlignVCenter, label)
+        self.setToolTip(f'0 – {self.canvas.trace.root.duration_ms:.6f} ms')
+        painter.end()
+        return image
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        if not self.canvas.trace:
+            painter.fillRect(self.rect(), self.palette().base())
+            painter.end()
+            return
+        lanes = self.canvas.visible_lanes
+        key = (self.size(), self.devicePixelRatioF(), self.font().key(),
+               self.palette().cacheKey(), self.canvas.palette().cacheKey())
+        if self._cache is None or self._cache[0] is not lanes or self._cache[2] != key:
+            self._cache = lanes, self._background(), key
+        painter.drawPixmap(0, 0, self._cache[1])
+        left, right = self._window()
+        shade = self.palette().window().color()
+        shade.setAlpha(150)
+        painter.fillRect(QRectF(0, 0, left, 42), shade)
+        painter.fillRect(QRectF(right, 0, self.width() - right, 42), shade)
+        color = self.palette().highlight().color()
+        painter.setPen(QPen(color, 2))
+        painter.drawRect(QRectF(left, 1, right - left, 40))
+        # Separate the visual grips without changing the exact window.
+        for x in self._handles():
+            half_width = min(2, self.width() / 12)
+            painter.fillRect(QRectF(x - half_width, 13, 2 * half_width, 16), color)
+        painter.end()
+
+    def _handles(self):
+        left, right = self._window()
+        center = (left + right) / 2
+        offset = min(7, self._axis()[0] * .7)
+        return min(left, center - offset), max(right, center + offset)
+
+    def _part(self, x):
+        left, right = self._handles()
+        radius = min(4, (right - left) / 3)
+        if abs(x - left) <= radius:
+            return 'left'
+        if abs(x - right) <= radius:
+            return 'right'
+        return 'body' if left <= x <= right else 'outside'
+
+    def mousePressEvent(self, event):
+        if not self.canvas.trace or event.button() != Qt.MouseButton.LeftButton:
+            return
+        x = event.position().x()
+        part = self._part(x)
+        view = self.canvas.time_range
+        if part == 'outside':
+            left, width = self._axis()
+            time = (x - left) * view.extent_ms / width
+            self.canvas._set_range(view.pan_to(time - view.width_ms / 2))
+            view = self.canvas.time_range
+            part = 'body'
+        self._drag = part, x, view
+        self.setCursor(Qt.CursorShape.ClosedHandCursor if part == 'body' else Qt.CursorShape.SizeHorCursor)
+
+    def mouseMoveEvent(self, event):
+        if not self.canvas.trace:
+            return
+        x = event.position().x()
+        if not self._drag:
+            part = self._part(x)
+            self.setCursor(Qt.CursorShape.SizeHorCursor if part in ('left', 'right') else
+                           Qt.CursorShape.OpenHandCursor if part == 'body' else Qt.CursorShape.PointingHandCursor)
+            return
+        part, start, view = self._drag
+        delta = (x - start) * view.extent_ms / self._axis()[1]
+        if part == 'left':
+            updated = view.resize_left(view.start_ms + delta)
+        elif part == 'right':
+            updated = view.resize_right(view.end_ms + delta)
+        else:
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            updated = view.pan_to(view.start_ms + delta)
+        self.canvas._set_range(updated)
+
+    def mouseReleaseEvent(self, event):
+        self._cancel_drag()
 
 
 class TimelinePanel(QWidget):
@@ -306,23 +548,38 @@ class TimelinePanel(QWidget):
         super().__init__()
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         layout = QVBoxLayout(self); layout.setContentsMargins(4, 2, 4, 2); layout.setSpacing(2)
-        controls = QHBoxLayout(); controls.setSpacing(4); layout.addLayout(controls)
+        controls = QToolBar(self)
+        controls.setMovable(False)
+        layout.addWidget(controls)
         self.jobs = QComboBox()
         self.jobs.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.jobs.setMinimumContentsLength(15)
+        self.jobs.setMinimumContentsLength(5)
         self.jobs.setToolTip('Each retained job has its own time origin. Jobs are not concatenated.')
         self.jobs.addItem('No recorded jobs'); self.jobs.setEnabled(False)
-        controls.addWidget(self.jobs, 1)
+        self.jobs.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        controls.addWidget(self.jobs)
         self.levels = QComboBox(); self.levels.setToolTip('Show hierarchy levels of each host thread.')
         controls.addWidget(self.levels)
         self.zoom_out = QToolButton(); self.zoom_out.setText('−'); self.zoom_out.setToolTip('Zoom out')
         self.zoom_in = QToolButton(); self.zoom_in.setText('+'); self.zoom_in.setToolTip('Zoom in (or Ctrl+wheel)')
         self.fit_button = QToolButton(); self.fit_button.setText('Fit'); self.fit_button.setToolTip('Fit the complete job')
         self.zoom_label = QLabel('1×'); self.zoom_label.setToolTip('Horizontal time zoom; drag the scrollbar to pan.')
-        for control in (self.zoom_out, self.zoom_label, self.zoom_in, self.fit_button):
+        self.fit_selected = QToolButton()
+        self.fit_selected.setText('Fit span')
+        self.fit_selected.setToolTip('Fit selected operation')
+        self.overview_toggle = QToolButton()
+        self.overview_toggle.setText('Overview')
+        self.overview_toggle.setCheckable(True)
+        self.overview_toggle.setChecked(True)
+        for control in (self.zoom_out, self.zoom_label, self.zoom_in, self.fit_button,
+                        self.fit_selected, self.overview_toggle):
             controls.addWidget(control)
         self.note = QLabel('Host, not GPU'); self.note.setToolTip(_HOST_NOTE); controls.addWidget(self.note)
         self.canvas = TimelineCanvas(); self.canvas.setToolTip(_HOST_NOTE); layout.addWidget(self.canvas, 1)
+        self.overview = TimelineOverview(self.canvas)
+        layout.addWidget(self.overview)
+        self.overview_toggle.toggled.connect(self.overview.setVisible)
+        self.fit_selected.clicked.connect(self._fit_selected)
         self._traces = ()
         self._trace_labels = ()
         self._by_id = {}
@@ -424,12 +681,22 @@ class TimelinePanel(QWidget):
         value = self.levels.itemData(index)
         self.canvas.set_max_depth(None if value is None or value < 0 else value)
 
+    def _selected_event(self):
+        return self.canvas.events.get(self.canvas.selected_span_id)
+
+    def _fit_selected(self):
+        event = self._selected_event()
+        if event:
+            self.canvas._set_range(self.canvas.time_range.fit_interval(event.start_ms, event.end_ms))
+
     def _view_changed(self):
         view = self.canvas.time_range
         active = self.canvas.trace is not None
-        self.zoom_label.setText(f'{view.zoom_factor:.3g}×')
+        self.fit_selected.setEnabled(self._selected_event() is not None)
+        zoom = f'{view.zoom_factor:,.2f}'.rstrip('0').rstrip('.')
+        self.zoom_label.setText(zoom + '×')
         self.zoom_out.setEnabled(active and view.zoom_factor > 1.)
-        self.zoom_in.setEnabled(active and view.width_ms > max(1e-6, view.extent_ms / 100_000))
+        self.zoom_in.setEnabled(active and view.width_ms > view.minimum_ms)
         self.fit_button.setEnabled(active and view.zoom_factor > 1.)
 
     def _span_clicked(self, span_id):

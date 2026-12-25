@@ -4,7 +4,7 @@ Only spans in a single ExecutionTrace share an axis. Nested intervals may
 contain or overlap other intervals; lane allocation never serializes them.
 """
 from dataclasses import dataclass
-from math import ceil, floor, log10
+from math import ceil, floor, isfinite, log10
 
 from ..recognition.trace import ExecutionTrace, TraceSpan
 
@@ -96,7 +96,7 @@ class TimelineRange:
     @classmethod
     def fit(cls, duration_ms):
         # A zero-duration measured span is drawn as an instant on a 1 ns axis.
-        extent = max(float(duration_ms), 1e-6)
+        extent = max(float(duration_ms), 1e-6) if isfinite(duration_ms) else 1e-6
         return cls(extent, 0., extent)
 
     @property
@@ -113,11 +113,37 @@ class TimelineRange:
     def pan_to(self, start_ms):
         return self._with(start_ms, self.width_ms)
 
+    @property
+    def minimum_ms(self):
+        return max(1e-6, self.extent_ms / 100_000)
+
+    def fraction(self, time_ms):
+        return (time_ms - self.start_ms) / self.width_ms
+
+    def time_at(self, fraction):
+        return self.start_ms + fraction * self.width_ms
+
+    def pan_pixels(self, pixels, plot_width):
+        return self.pan_to(self.time_at(pixels / plot_width)) if plot_width > 0 else self
+
+    def fit_interval(self, start, end):
+        width = min(self.extent_ms, max(self.minimum_ms, 1.2 * (end - start)))
+        return self._with((start + end - width) / 2, width)
+
+    def resize_left(self, start):
+        end = self.end_ms
+        start = max(0., min(start, end - self.minimum_ms))
+        return TimelineRange(self.extent_ms, start, max(self.minimum_ms, end - start))
+
+    def resize_right(self, end):
+        width = max(self.minimum_ms, min(end, self.extent_ms) - self.start_ms)
+        return TimelineRange(self.extent_ms, self.start_ms, width)
+
     def zoom(self, factor, anchor=0.5):
-        if factor <= 0:
+        if factor <= 0 or not isfinite(factor):
             raise ValueError('Zoom factor must be positive')
         anchor = min(max(0., anchor), 1.)
-        minimum = max(1e-6, self.extent_ms / 100_000)
+        minimum = self.minimum_ms
         width = min(max(minimum, self.width_ms / factor), self.extent_ms)
         return self._with(self.start_ms + (self.width_ms - width) * anchor, width)
 
@@ -135,10 +161,31 @@ class TimelineRange:
 
 def ruler_ticks(view: TimelineRange, count=6):
     """Nice 1/2/5 time ticks with stable positions during horizontal scrolling."""
-    rough = max(1e-6, view.width_ms / max(1, count))
-    power = 10. ** floor(log10(rough))
-    step = next((factor * power for factor in (1, 2, 5, 10) if factor * power >= rough), 10 * power)
+    step = _tick_step(view, count)
     digits = max(0, min(6, -floor(log10(step) + 1e-10)))
     first = ceil(view.start_ms / step - 1e-10)
     last = floor(view.end_ms / step + 1e-10)
     return tuple((index * step, f'{index * step:.{digits}f}') for index in range(first, last + 1))
+
+
+def _tick_step(view, count):
+    rough = max(1e-6, view.width_ms / max(1, count))
+    power = 10. ** floor(log10(rough))
+    return next(factor * power for factor in (1, 2, 5, 10) if factor * power >= rough)
+
+
+def ruler_marks(view, width, font):
+    """Return absolute offsets, with empty labels for minor ticks."""
+    scale, unit = (1000, 'µs') if view.width_ms < 1 else (
+        (.001, 's') if view.width_ms >= 1000 else (1, 'ms'))
+    digits = min(6, max(0, -floor(log10(view.width_ms * scale / 6))))
+    sample = f'{view.end_ms * scale:.{digits}f} {unit}'
+    count = max(1, width // (font.horizontalAdvance(sample) + 12))
+    step = _tick_step(view, count)
+    decimals = max(0, -floor(log10(step * scale) + 1e-10))
+    divisions = 5 if width * step / view.width_ms >= 30 else 1
+    minor = step / divisions
+    for i in range(ceil(view.start_ms / minor), floor(view.end_ms / minor) + 1):
+        time = i * minor
+        label = f'{time * scale:.{decimals}f} {unit}' if i % divisions == 0 else ''
+        yield time, label
