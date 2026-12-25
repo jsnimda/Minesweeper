@@ -1,7 +1,7 @@
 """Board-level deduction and exact local or global probability analysis."""
 
 from contextlib import ExitStack, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from fractions import Fraction
 from typing import Callable, ContextManager
@@ -10,7 +10,7 @@ from .board import Board, Coordinate
 from .components import Component, build_components
 from .constraints import Constraint
 from .deduction import DeductionStatus, deduce_component
-from .model_counting import ModelCountStatus, count_models
+from .model_counting import ModelCounts, ModelCountStatus, count_models
 from .probability import global_probabilities, local_probabilities
 from .propagation import _deduce_with_known
 
@@ -58,6 +58,20 @@ class CountingStatistics:
     partition_index: int
     constraints: tuple[Constraint, ...]
     model_total: int | None
+    counts: ModelCounts | None = None
+    outside_weights: tuple[tuple[int, int], ...] | None = None
+
+
+@dataclass(frozen=True)
+class GlobalWeighting:
+    """Inputs at probability time and exact totals, including a computed zero."""
+    total_mines: int
+    confirmed_mines: int
+    deduced_mines: int
+    remaining_mines: int
+    unconstrained_count: int
+    normalization: int | None
+    unconstrained_numerator: int | None
 
 
 @dataclass(frozen=True)
@@ -78,6 +92,7 @@ class BoardAnalysis:
     # None means decomposition never ran. Deduction statistics cover a prefix
     # of this partition. Counting may skip indices after substituting proofs.
     partition: tuple[Component, ...] | None = None
+    global_weighting: GlobalWeighting | None = None
 
 
 def analyze_board(board: Board, node_budget: int | None = None,
@@ -110,6 +125,7 @@ def _analyze_board(board, node_budget, mode, trace):
     partition = build_components(board, scope=trace)
     stats: list[ComponentStatistics] = []
     counting: list[CountingStatistics] = []
+    global_weighting = None
 
     def finish(safe: set[Coordinate], mines: set[Coordinate], status: AnalysisStatus,
                consistency: Consistency, errors: tuple[str, ...] = (),
@@ -123,7 +139,8 @@ def _analyze_board(board, node_budget, mode, trace):
                              sum(s.nodes for s in stats) + sum(s.nodes for s in counting),
                              sum(s.search_calls for s in stats) + len(counting), tuple(stats),
                              mode, method, probabilities, tuple(counting),
-                             None if partition.propagation.contradictions else partition.components)
+                             None if partition.propagation.contradictions else partition.components,
+                             global_weighting)
 
     def contradiction(errors: tuple[str, ...]) -> BoardAnalysis:
         return finish(set(), set(), AnalysisStatus.CONTRADICTORY, Consistency.CONTRADICTORY, errors)
@@ -188,7 +205,7 @@ def _analyze_board(board, node_budget, mode, trace):
             counts.append(result)
             counting.append(CountingStatistics(
                 remaining, result.status, result.nodes, index - 1, reduced,
-                result.counts.total if result.counts is not None else None,
+                result.counts.total if result.counts is not None else None, result.counts,
             ))
             if result.status == ModelCountStatus.CONTRADICTORY:
                 return contradiction((f"contradictory component at {remaining[0]}",))
@@ -203,6 +220,14 @@ def _analyze_board(board, node_budget, mode, trace):
         with trace('Global probability calculation'):
             result = global_probabilities(counts, (v for v in partition.unconstrained
                                                    if v not in safe and v not in mines), remaining_mines)
+        global_weighting = GlobalWeighting(
+            board.total_mines, confirmed, len(mines), remaining_mines, result.unconstrained_count,
+            result.normalization, result.unconstrained_numerator,
+        )
+        if result.status == ModelCountStatus.COMPLETE:
+            # Both sequences follow the same counting calls, including skipped partition indices.
+            counting = [replace(stat, outside_weights=weights)
+                        for stat, weights in zip(counting, result.outside_weights, strict=True)]
         if result.status == ModelCountStatus.CONTRADICTORY:
             return contradiction(("no globally compatible mine arrangement",))
         if result.probabilities is not None:

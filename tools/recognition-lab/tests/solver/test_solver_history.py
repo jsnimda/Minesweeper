@@ -1,3 +1,5 @@
+import gc
+import weakref
 from dataclasses import FrozenInstanceError
 from fractions import Fraction
 
@@ -60,6 +62,18 @@ def test_solver_history_shares_original_evidence(setup):
     assert repo.payload(repo.store.output_artifacts(record.id)[0].id) is snapshot
     assert second.evidence is not snapshot
     assert second.evidence.cell is snapshot.cell
+    counts = snapshot.analysis.counting[0].counts
+    assert counts == second.analysis.counting[0].counts
+    assert counts is not second.analysis.counting[0].counts
+    with pytest.raises(FrozenInstanceError):
+        counts.by_mines = ()
+    retained = weakref.ref(counts)
+    del counts, snapshot, result
+    gc.collect()
+    assert retained() is not None
+    recorder.clear()
+    gc.collect()
+    assert retained() is None
 
 
 def test_solver_failure_records_outcome(setup, monkeypatch):
