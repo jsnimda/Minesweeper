@@ -241,7 +241,7 @@ def test_solver_and_gameplay_retain_numeric_only_for_compatible_display(app, gam
 
 
 @pytest.mark.parametrize('play', [False, True])
-def test_counter_survives_clear_but_not_recapture(app, game, play):
+def test_counter_survives_clear_and_recapture(app, game, play):
     from recognition_lab.recognition.results import Detection
     from tests.integration.test_gameplay_workflow import board
     from tests.support.cells import grids_result, publish, recognition
@@ -274,10 +274,12 @@ def test_counter_survives_clear_but_not_recapture(app, game, play):
         w.gameplay_controller.start_refresh()
     wait_for_gameplay(w)
     after = w.solver_controller.current_result.evidence
-    assert after.logical_board.total_mines is None and after.logical_board.cells[0][0] == -1
-    assert 'Recapture' in after.mine_count.reason
+    assert after.logical_board.total_mines == 1 and after.logical_board.cells[0][0] == -1
+    assert after.mine_count.carried and not before.mine_count.carried
     assert before.mine_count.total == 1
-    assert after.mine_count.numeric is None and after.mine_count.placed_flags is None
+    assert after.mine_count.numeric is value.evidence and after.mine_count.placed_flags == 0
+    assert after.mine_count.original_cell is before.cell
+    assert not selection.numeric_results
     repo = w.history_recorder.repository
     execution = repo.store.children(w.history_recorder.current_context.id)[-1]
     for role, expected in [('before', before), ('after', after)]:
@@ -285,6 +287,34 @@ def test_counter_survives_clear_but_not_recapture(app, game, play):
         assert w.history_viewer.solver.evidence is expected
         for key in ('total', 'counter', 'flags'):
             row = w.solver_dashboard.fields[key]
-            assert row.toolTip(1) == (expected.mine_count.reason or row.text(1))
+            assert row.text(1) == ('0' if key == 'flags' else '1')
+            assert ('recapture' in row.toolTip(1) or 'not a current-frame' in row.toolTip(1)) == expected.mine_count.carried
     w.history_panel.return_to_live()
-    assert w.solver_dashboard.fields['total'].toolTip(1) == after.mine_count.reason
+    assert 'carried across recapture' in w.solver_dashboard.fields['total'].toolTip(1)
+    w.clear_history()
+    w.gameplay_controller.start_refresh()
+    wait_for_gameplay(w)
+    assert w.solver_controller.current_result.evidence.mine_count == after.mine_count
+    controller = w.gameplay_controller
+    assert controller._mine_count is controller._solver_request is controller.result is None
+    w.solver_dashboard.use_global_mine_count.setChecked(False)
+    w.solver_controller.run()
+    deliver(app, w.operations)
+    for key in ('total', 'counter', 'flags'):
+        row = w.solver_dashboard.fields[key]
+        assert row.text(1) == 'Unavailable' and 'disabled' in row.toolTip(1)
+    w.solver_dashboard.use_global_mine_count.setChecked(True)
+    w.solver_controller.run()
+    deliver(app, w.operations)
+    assert w.solver_controller.current_result.evidence.mine_count == after.mine_count
+    assert 'carried across recapture' in w.solver_dashboard.fields['total'].toolTip(1)
+    import gc
+    import weakref
+
+    numeric_ref = weakref.ref(value.evidence)
+    cell_ref = weakref.ref(before.cell)
+    w.clear_history()
+    w.set_frame(None)
+    del before, after, expected, value, execution, repo
+    gc.collect()
+    assert numeric_ref() is cell_ref() is None

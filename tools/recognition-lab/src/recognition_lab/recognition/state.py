@@ -282,6 +282,14 @@ class RecognitionSelection:
                 return None
         return value
 
+    def is_restored_numeric(self, index, value):
+        return self._restored_numerics.get(index) is value
+
+    def numeric_model_current(self, evidence):
+        pipeline = self._pipeline
+        return (pipeline is not None and pipeline.numeric is not None
+                and pipeline.numeric_id == evidence.model_id)
+
     def set_numeric_result(self, index, value):
         self._restored_numerics.pop(index, None)
         self.numeric_results[index] = value

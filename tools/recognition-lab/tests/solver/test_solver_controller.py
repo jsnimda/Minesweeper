@@ -30,6 +30,9 @@ def setup(request):
         Detection('mine_counter', .9, (1, 10, 9, 12)),
     ])
     session = recognition_session(image)
+    if getattr(request, 'param', None) == 'refresh':
+        from tests.integration.test_geometry_recapture import frame
+        session.replace_frame(replace(frame(), image=image))
     if getattr(request, 'param', None) == 'mapped':
         from recognition_lab.recognition.results import DetectionResult
         result.reuse_detection(DetectionResult((Detection('timer', .9, (25, 0, 30, 5)), *result.detections),
@@ -540,3 +543,109 @@ def test_counter_resolves_original_to_local_detection(setup):
     assert numeric.original_detection_index == 7
     assert result.evidence.mine_count.numeric is numeric
     assert result.logical_board.total_mines == 2
+
+
+@pytest.mark.parametrize('setup', ['refresh'], indirect=True)
+@pytest.mark.parametrize('text,flags,total', [('84', 15, 99), ('10', 0, 10), ('101', 0, None)])
+def test_carried_count_without_prior_consumption(setup, text, flags, total):
+    from fractions import Fraction
+    from tests.integration.test_geometry_recapture import frame
+
+    def publish_flags(n):
+        prediction = SimpleNamespace(**vars(setup.values[0].board))
+        classes = np.full((10, 10), VISIBLE_CLASSES.index('hidden'))
+        classes[5, 5] = VISIBLE_CLASSES.index('seven')
+        classes.flat[:n] = VISIBLE_CLASSES.index('flag')
+        prediction.visible_predictions = classes
+        prediction.extraction_valid = np.ones_like(classes, dtype=bool)
+        prediction.rows = prediction.columns = 10
+        result = setup.session.result
+        return publish(setup.selection, recognition(setup.session.frame.image, result, result.grids[0], prediction))
+
+    original = publish_flags(flags)
+    numeric = counter(setup, text)
+    setup.settings[0] = SolverSettings(mode='probability', use_global_mine_count=False)
+    for n in (18, 20):
+        setup.session.refresh_frame(frame())
+        publish_flags(n)
+        assert not setup.selection.numeric_results
+        carried = setup.session.selected_mine_count()
+        assert carried.total == total
+        if total is not None:
+            assert carried.original_cell is original.evidence and carried.numeric is numeric
+            assert carried.placed_flags == flags
+        setup.controller.run()
+        disabled = complete(setup)
+        assert disabled.logical_board.total_mines is None
+        assert disabled.request.mine_count.numeric is disabled.evidence.mine_count.placed_flags is None
+        assert disabled.request.mine_count.original_cell is disabled.evidence.mine_count.original_cell is None
+        assert dict(disabled.analysis.probabilities)[0, 0] is None
+    setup.settings[0] = SolverSettings(mode='probability')
+    setup.controller.run()
+    result = complete(setup)
+    count = result.evidence.mine_count
+    assert result.logical_board.total_mines == count.total == total
+    if total is None:
+        assert count.numeric is None
+        return
+    assert count.carried and count.original_cell is original.evidence and count.numeric is numeric
+    assert count.placed_flags == flags and count.counter == int(text)
+    if total == 10:
+        probabilities = dict(result.analysis.probabilities)
+        assert probabilities[5, 4] == Fraction(7, 8)
+        assert probabilities[0, 0] == Fraction(3, 91)
+    setup.pipeline.numeric_id += 1
+    assert setup.controller.current_result is None
+
+
+@pytest.mark.parametrize('setup', ['refresh'], indirect=True)
+def test_refresh_preserves_only_selected_original_grid(setup):
+    from tests.integration.test_geometry_recapture import frame
+
+    counter(setup, '1')
+    second = counter(setup, '2', 5)
+    setup.selection.select(setup.selection.snapshot.geometry_id(1))
+    setup.session.refresh_frame(frame())
+    result = setup.session.result
+    assert result.geometry_indices == (1,) and result.detection_indices == (1,)
+    publish(setup.selection, recognition(setup.session.frame.image, result, result.grids[0], board(offset=10)))
+    count = setup.session.selected_mine_count()
+    assert count.numeric is second and count.original_cell is setup.values[1].evidence
+    assert count.total == 2
+    setup.session.replace_frame(frame())
+    assert setup.session.selected_mine_count() is None
+
+
+@pytest.mark.parametrize('setup', ['refresh'], indirect=True)
+@pytest.mark.parametrize('restored', [False, True])
+def test_carried_numeric_model_lifetime(setup, restored):
+    from tests.integration.test_geometry_recapture import frame
+
+    numeric = counter(setup, '2')
+    pipeline = setup.pipeline
+    model = pipeline.numeric
+    if restored:
+        setup.selection.restore(setup.result, {0: setup.values[0]}, setup.selection.numeric_results.copy(), 'completed')
+        setup.selection.select(setup.selection.snapshot.geometry_id(0))
+        pipeline.numeric = pipeline.numeric_id = None
+    original = setup.session.selected_mine_count()
+    assert original.restored is restored and original.numeric is numeric
+    setup.session.refresh_frame(frame())
+    result = setup.session.result
+    prediction = board()
+    prediction.extraction_valid[:] = True
+    prediction.visible_predictions[:] = VISIBLE_CLASSES.index('hidden')
+    publish(setup.selection, recognition(setup.session.frame.image, result, result.grids[0], prediction))
+    count = setup.session.selected_mine_count()
+    assert count.carried and count.numeric is numeric
+    setup.controller.run()
+    pipeline.numeric = pipeline.numeric_id = None
+    assert setup.session.selected_mine_count().total == (2 if restored else None)
+    pipeline.numeric, pipeline.numeric_id = object(), 5
+    assert setup.session.selected_mine_count().total == (2 if restored else None)
+    analysis = complete(setup)
+    assert setup.controller.current_result is (analysis if restored else None)
+    pipeline.numeric, pipeline.numeric_id = model, numeric.model_id
+    assert setup.session.selected_mine_count() == count
+    setup.controller.run()
+    assert complete(setup).evidence.mine_count == count

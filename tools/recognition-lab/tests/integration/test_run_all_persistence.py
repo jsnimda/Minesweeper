@@ -582,3 +582,25 @@ def test_startup_model_load_keeps_restored_evidence(window, monkeypatch, loaded)
     selection.select(selection.snapshot.detection_id(1))
     assert selected_numeric_result(restored.session, restored.pipeline) is numeric
     assert restored.close()
+
+
+def test_restored_original_mine_count(window):
+    frame, outcome = make_outcome()
+    result = outcome.result
+    result.grids.pop()
+    result.detections[2] = Detection('game_region', .9, (0, 0, 200, 200))
+    result.detections[1] = replace(result.detections[1], name='mine_counter')
+    numeric = outcome.numeric_results[1]
+    numeric = replace(numeric, detection=result.detections[1],
+                      inference=numeric_inference(numeric.crop_image, numeric.inference.input_image, '002'))
+    outcome = replace(outcome, cell_results={0: outcome.cell}, numeric_results={1: numeric})
+    window.set_frame(frame)
+    window.recognition_controller.publish_complete(outcome, frame.image, (1, 2, 3), 4, frame=frame)
+    restored = MainWindow()
+    selection = restored.session.selection
+    selection.select(selection.snapshot.geometry_id(0))
+    count = restored.session.selected_mine_count()
+    assert count.total == 2 + count.placed_flags
+    assert count.numeric is selection.numeric_results[1].evidence
+    assert count.original_cell is selection.cell_result.evidence
+    restored.close()

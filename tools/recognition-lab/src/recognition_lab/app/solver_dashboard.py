@@ -112,5 +112,16 @@ class SolverDashboard(QWidget):
             values[key] = str(value) if value is not None else 'Unavailable'
         for key, value in values.items():
             self.properties.set_value(self.fields[key], value)
+        if reason:
+            tips = dict.fromkeys(inputs, reason)
+        else:
+            origin = ('Established total carried across recapture' if count.carried
+                      else 'Derived from compatible original recognition')
+            suffix = ' This is not a current-frame observation.' if count.carried else ''
+            tips = {
+                'total': f'{origin}: {count.counter} + {count.placed_flags} = {count.total}.',
+                'counter': f'Original counter used in derivation: {count.counter}.' + suffix,
+                'flags': f'Original placed flags used in derivation: {count.placed_flags}.' + suffix,
+            }
         for key in inputs:
-            self.fields[key].setToolTip(1, reason or values[key])
+            self.fields[key].setToolTip(1, tips[key])

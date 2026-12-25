@@ -19,6 +19,7 @@ class GameplayExecutionRecorder:
         self.recorder = recorder
         self.log_event = log_event
         self._job = self._iteration = self._operation = None
+        self._reused = None
         self._batch = None
 
     def started(self, controller, decision, plan):
@@ -307,3 +308,4 @@ class GameplayExecutionRecorder:
         self._attempt(self._close, execution_id, error, cancelled)
         self._attempt(store.record_event, execution_id, 'gameplay_timing', detail=timing_summary)
         self._job = self._iteration = self._operation = None
+        self._reused = None

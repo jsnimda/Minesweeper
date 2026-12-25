@@ -1,5 +1,5 @@
 """Recognition data and coordinate transforms, independent of the GUI."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from cell_recognition.inference import BoardRecognitionResult
 
     from ..capture.frame import Frame
+    from .mine_count import GlobalMineCount
 
 
 @dataclass(frozen=True)
@@ -129,6 +130,7 @@ class RecognitionResult:
     geometry_evidence: GeometryEvidence | None = field(default=None, init=False, repr=False, compare=False)
     geometry_indices: tuple[int, ...] | None = field(default=None, init=False, repr=False, compare=False)
 
+    carried_mine_count: "GlobalMineCount | None" = field(default=None, init=False, repr=False, compare=False)
     carried_frame: "Frame | None" = field(default=None, init=False, repr=False, compare=False)
 
     def publish_geometry(self, source: "Frame", *, completed=False):
@@ -142,17 +144,21 @@ class RecognitionResult:
                 source, detection, self.grids, self.detection_indices, self.geometry_provenance)
         return self.geometry_evidence
 
-    def carry_geometry(self, previous, grid, source, display):
+    def carry_geometry(self, previous, grid, source, display, *, mine_count=None):
         evidence = previous.publish_geometry(source)
         index = next(i for i, value in enumerate(previous.grids) if value is grid)
         self.geometry_indices = (index if previous.geometry_indices is None else previous.geometry_indices[index],)
         self.grids = tuple(value.publish() for value in self.grids)
+        if (mine_count is not None and mine_count.total is not None
+                and mine_count.original_cell.geometry is evidence
+                and mine_count.original_cell.geometry_index == self.geometry_indices[0]):
+            self.carried_mine_count = replace(mine_count, carried=True)
         self.carried_frame = display
         self.geometry_evidence = evidence
         return self
 
     def _check_evidence_write(self, name):
-        if (name in ('grids', 'geometry_evidence', 'geometry_indices', 'geometry_provenance', 'carried_frame')
+        if (name in ('grids', 'geometry_evidence', 'geometry_indices', 'geometry_provenance', 'carried_frame', 'carried_mine_count')
                 and self.geometry_evidence is not None):
             raise AttributeError('Published geometry evidence is immutable')
         if (name in ('detections', 'detection_provenance', 'detection_result', 'detection_indices')

@@ -4,6 +4,7 @@ from dataclasses import replace
 from math import isfinite
 
 from ..capture.frame import Frame
+from .mine_count import established_count
 from .results import RecognitionResult
 from .state import RecognitionSelection
 
@@ -39,7 +40,13 @@ class RecognitionSession:
         self._frame = frame
         self.selection.replace(None)
 
-    def refresh_frame(self, frame: Frame, *, before_replace: Callable[[], None] | None = None):
+    def selected_mine_count(self):
+        cell = self.selection.cell_result
+        if cell is not None:
+            return established_count(self.selection, self.frame, cell)
+        return None
+
+    def refresh_frame(self, frame: Frame, *, mine_count=None, before_replace: Callable[[], None] | None = None):
         """Reuse the selected accepted geometry, assuming the board stayed stationary.
 
         Matching capture metadata cannot establish that the board has not moved.
@@ -50,12 +57,15 @@ class RecognitionSession:
         grid = selection.grid()
         old_result = selection.snapshot.result
         selected_cell = selection.selected_cell
+        count = mine_count or self.selected_mine_count()
         carried_grid = replace(grid, detection_index=0, timings={}, diagnostics={})
         result = RecognitionResult(
             detections=[old_result.detections[grid.detection_index]], grids=[carried_grid],
             detection_provenance=old_result.detection_provenance,
             geometry_provenance=old_result.geometry_provenance, carried_geometry=True
-        ).carry_geometry(old_result, grid, self._frame, frame).carry_detection(old_result, grid.detection_index)
+        )
+        result.carry_geometry(old_result, grid, self._frame, frame, mine_count=count)
+        result.carry_detection(old_result, grid.detection_index)
         self._generation += 1
         if before_replace is not None:
             before_replace()

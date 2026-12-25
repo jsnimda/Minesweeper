@@ -217,11 +217,14 @@ def test_batch_reveals_all_planned_safe_cells(app, game):
 def test_stale_scheduled_callback_does_not_capture_or_click(app, game, monkeypatch):
     pending = []
     monkeypatch.setattr(gameplay_controller.QTimer, 'singleShot', lambda delay, callback: pending.append(callback))
+    original = game.window.session.result
     game.window.gameplay_controller.start()
     game.window.solver_controller.revision += 1
     pending.pop(0)()
     assert not game.capture and not game.mouse.clicks and game.warnings
     assert not game.window.gameplay_controller.active
+    assert game.window.session.result is original and original.carried_mine_count is None
+    assert game.window.gameplay_controller._decision is game.window.gameplay_controller._mine_count is None
 
 
 def test_mouse_failure_invalidates_prior_analysis(app, game):
@@ -393,9 +396,12 @@ def test_final_capture_failure_restores_window_and_invalidates(app, game, monkey
     def fail(*args):
         raise RuntimeError('fake capture failure')
     monkeypatch.setattr(ui, 'capture_frame', fail)
+    original = window.session.result
     window.actions['play_next_step'].trigger()
     wait_for_gameplay(window)
     assert len(game.mouse.clicks) == 1 and game.warnings and window.isVisible()
+    assert window.session.result is original and original.carried_mine_count is None
+    assert window.gameplay_controller._mine_count is window.gameplay_controller.result is None
     assert window.session.selection.cell_result is None
     assert window.solver_controller.current_result is None
     assert game.mouse.moves == [((5, 6), {'duration': 0, '_pause': False})]

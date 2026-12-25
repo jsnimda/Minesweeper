@@ -101,6 +101,7 @@ class GameplayController:
         self._stage = None
         self._outcome = None
         self._error = None
+        self._mine_count = None
         self._invalidated = False
         self.mouse = None  # Optional injectable backend; production executor imports lazily.
 
@@ -203,6 +204,7 @@ class GameplayController:
         self._activation_timing = None
         self._waiting = None
         self._outcome = self._error = None
+        self._mine_count = None
         self._invalidated = False
         self.executor = executor
         self._decision = decision
@@ -359,6 +361,7 @@ class GameplayController:
 
     def _invalidate(self):
         if not self._invalidated:
+            self._mine_count = self.window.session.selected_mine_count()
             self._invalidated = True
             self.window.session.selection.clear_cells()
             self.cell_version = self.window.session.selection.cell_version(self.identity)
@@ -375,7 +378,7 @@ class GameplayController:
             raise ValueError('Refresh capture dimensions or mapping changed')
         w = self.window
         self._record_history('bind_reused', w.recognition_history, self.identity, self.generation, self.grid)
-        w.session.refresh_frame(frame, before_replace=w.overlay.hide)
+        w.session.refresh_frame(frame, mine_count=self._mine_count, before_replace=w.overlay.hide)
         self._record_history('accept_recapture', frame, w.recognition_history, w.session.result)
         w.session.selection._pending_inspected_cell = self.selected_cell
         self.frame, self.result = frame, w.session.result
@@ -443,6 +446,11 @@ class GameplayController:
                     f'{outcome}; {actions}{timing_summary}')
         if error and self.window.session.frame is self.frame and self.window.session.selection.geometry_id() == self.identity:
             self._invalidate()
+        self._mine_count = None
+        self._decision = None
+        self._solver_request = None
+        self._outcome = None
+        self.result = None
         w.capture_in_progress = False
         w.setEnabled(True)
         if self.panel_visible:
