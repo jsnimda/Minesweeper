@@ -415,7 +415,7 @@ def test_gameplay_history_tree_preserves_order_inspection_and_summary(app, game)
         assert dict(node.details)['Operation lifecycle'] == f'{operation.duration_ns / 1e6:.3f} ms'
     assert (execution.id, 'before') in panel.items and (execution.id, 'after') in panel.items
     assert 'After' in w.content_label.text()
-    assert w.solver_dashboard.fields['readiness'].text() == 'Historical · read-only'
+    assert w.solver_dashboard.fields['readiness'].text(1) == 'Historical · read-only'
     assert w.history_viewer.solver is not None
     properties = w.history_inspector.properties
     labels = {properties.topLevelItem(i).text(0) for i in range(properties.topLevelItemCount())}
@@ -718,7 +718,21 @@ def test_standalone_solver_history_timing_and_workload(app, game):
     deliver(app, window.operations)
     repo, execution, artifacts = record_for(game, context)
     panel = window.history_panel
+    window.show()
+    window.inspection_tabs.setCurrentWidget(window.solver_panel)
+    dashboard = window.solver_dashboard
+    tree = dashboard.properties
+    row = dashboard.fields['readiness']
+    tree.setCurrentItem(row)
+    tree.setFocus()
+    app.processEvents()
+    assert tree.hasFocus()
+    assert row.text(1) != 'Historical · read-only'
     assert panel.select_record(execution.id)
+    assert tree.hasFocus() and tree.selectedItems() == [row]
+    assert dashboard.fields['readiness'] is row
+    tree.actions()[0].trigger()
+    assert app.clipboard().text() == row.toolTip(1) == row.text(1) == 'Historical · read-only'
     performance = window.performance_panel
     timeline = window.diagnostics_panel.timeline
     root, = performance._roots

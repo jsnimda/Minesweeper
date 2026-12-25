@@ -1,8 +1,5 @@
 """Selection-dependent inspector pages and property copy actions."""
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtWidgets import (QApplication, QHeaderView, QLabel, QMenu, QPushButton,
-                               QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QTreeWidgetItem, QVBoxLayout, QWidget
 
 from ..diagnostics.numeric_diagnostics import NumericDiagnostics
 from ..recognition.game_association import associate_games
@@ -12,6 +9,7 @@ from .cell_inspector import CellInspector
 from .inspector import group_section, inspector_sections, property_report
 from .image_inspector import ImageInspector
 from .numeric_inspection import NumericPreviews, numeric_section, numeric_status_section
+from .property_tree import PropertyTree
 from .solver_inspection import solver_cell_details
 
 
@@ -58,21 +56,7 @@ class InspectorController:
         inspect_layout.setContentsMargins(0, 0, 0, 0)
         self.inspect_empty = QLabel('Select a recognition result to inspect it.')
         self.inspect_empty.setWordWrap(True)
-        self.inspect = QTreeWidget()
-        self.inspect.setColumnCount(2)
-        self.inspect.setHeaderLabels(['Property', 'Value'])
-        self.inspect.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
-        self.inspect.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
-        self.inspect.setColumnWidth(0, 190)
-        self.inspect.setColumnWidth(1, 230)
-        self.inspect.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self.inspect.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.inspect.customContextMenuRequested.connect(self.inspect_context_menu)
-        copy_value = QAction('Copy property value', self.inspect)
-        copy_value.setShortcut(QKeySequence(QKeySequence.StandardKey.Copy))
-        copy_value.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
-        copy_value.triggered.connect(self.copy_inspect_value)
-        self.inspect.addAction(copy_value)
+        self.inspect = PropertyTree()
         self.copy_report_button = QPushButton('Copy property report')
         self.copy_report_button.clicked.connect(self.copy_inspect_report)
         self.numeric_previews = NumericPreviews()
@@ -112,30 +96,12 @@ class InspectorController:
             font.setBold(True)
             heading.setFont(0, font)
             for prop in section.properties:
-                item = QTreeWidgetItem(heading, [prop.name, prop.value])
-                item.setData(1, Qt.ItemDataRole.UserRole, prop.value)
-                item.setToolTip(0, prop.name)
-                item.setToolTip(1, prop.value)
+                self.inspect.add_property(heading, prop.name, prop.value)
         self.inspect.expandAll()
         self.inspect.setVisible(bool(sections))
         self.inspect_empty.setVisible(not sections)
         self.copy_report_button.setEnabled(bool(sections))
 
-    def copy_inspect_value(self):
-        item = self.inspect.currentItem()
-        value = item.data(1, Qt.ItemDataRole.UserRole) if item is not None else None
-        if value is not None:
-            QApplication.clipboard().setText(value)
-
     def copy_inspect_report(self):
         if self.sections:
             QApplication.clipboard().setText(property_report(self.sections))
-
-    def inspect_context_menu(self, position):
-        item = self.inspect.itemAt(position)
-        if item is None or item.data(1, Qt.ItemDataRole.UserRole) is None:
-            return
-        self.inspect.setCurrentItem(item)
-        menu = QMenu(self.inspect)
-        menu.addAction('Copy property value', self.copy_inspect_value)
-        menu.exec(self.inspect.viewport().mapToGlobal(position))

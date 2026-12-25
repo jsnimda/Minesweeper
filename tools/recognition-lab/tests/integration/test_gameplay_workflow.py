@@ -689,10 +689,10 @@ def test_auto_flag_toggle_updates_preview_and_executed_batch(app, game):
     checkbox = window.solver_dashboard.auto_flag
     fields = window.solver_dashboard.fields
     assert checkbox.isChecked()
-    assert fields['next_step'].text() == '2 unflag · 1 flag · 1 reveal'
+    assert fields['next_step'].text(1) == '2 unflag · 1 flag · 1 reveal'
     revision, retained = window.solver_controller.revision, window.solver_controller.current_result
     checkbox.setChecked(False)
-    assert fields['next_step'].text() == '1 unflag · 0 flag · 1 reveal'
+    assert fields['next_step'].text(1) == '1 unflag · 0 flag · 1 reveal'
     assert '1 unflag, 0 flag, 1 reveal' in window.actions['play_next_step'].toolTip()
     assert window.solver_controller.current_result is retained and window.solver_controller.revision == revision
     def click(**kwargs):
@@ -721,7 +721,7 @@ def test_auto_flag_toggle_updates_readiness_for_mines_only(game):
     window.solver_dashboard.auto_flag.setChecked(False)
     assert not window.actions['play_next_step'].isEnabled()
     assert 'executable actions' in window.actions['play_next_step'].toolTip()
-    assert 'executable actions' in window.solver_dashboard.fields['readiness'].text()
+    assert 'executable actions' in window.solver_dashboard.fields['readiness'].text(1)
     assert window.solver_controller.current_result is not None
 
 

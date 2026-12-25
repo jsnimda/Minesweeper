@@ -3,6 +3,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QFormLayout, QLabel, QSizePolicy,
                                QToolButton, QVBoxLayout, QWidget)
 
+from ..inspection.property_tree import PropertyTree
 from ..wheel_safe import WheelSafeComboBox, WheelSafeSpinBox
 from ..gameplay import select_guess
 
@@ -11,10 +12,7 @@ class SolverDashboard(QWidget):
     def __init__(self, actions, solver):
         super().__init__()
         layout = QVBoxLayout(self)
-        summary = QFormLayout()
-        summary.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        summary.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        summary.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        self.properties = PropertyTree()
         self.fields = {}
         for key, label in (
             ('grid', 'Selected grid'), ('counts', 'Cells'), ('risk', 'Lowest known risk'),
@@ -22,18 +20,12 @@ class SolverDashboard(QWidget):
             ('next_step', 'Next step'), ('guess', 'Guess probability'), ('readiness', 'Gameplay readiness'),
             ('duration', 'Duration'), ('nodes', 'Nodes'), ('search_calls', 'Search calls'),
         ):
-            value = QLabel('—')
-            value.setWordWrap(True)
-            value.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-            value.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-            value.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-            self.fields[key] = value
-            summary.addRow(label, value)
+            self.fields[key] = self.properties.add_property(self.properties, label, '—')
         self.status = QLabel('No current solver analysis for the selected grid.')
         self.status.setWordWrap(True)
         self.status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         layout.addWidget(self.status)
-        layout.addLayout(summary)
+        layout.addWidget(self.properties, 1)
         for key in ('analyze_board', 'play_next_step', 'recapture_analyze'):
             button = QToolButton()
             button.setDefaultAction(actions[key])
@@ -84,7 +76,6 @@ class SolverDashboard(QWidget):
         self.settings_toggle.toggled.connect(lambda expanded: self.settings_toggle.setArrowType(
             Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow))
         layout.addWidget(self.settings_panel)
-        layout.addStretch()
 
     def update_summary(self, grid, result, status, errors, plan):
         values = {key: '—' for key in self.fields}
@@ -109,5 +100,8 @@ class SolverDashboard(QWidget):
                 values['guess'] = f'{float(plan.guess_probability) * 100:.2f}%'
         values['readiness'] = 'Ready' if not errors else 'Requires: ' + ', '.join(errors)
         self.status.setText(status if result is None else 'Current solver analysis')
+        self.update_values(values)
+
+    def update_values(self, values):
         for key, value in values.items():
-            self.fields[key].setText(value)
+            self.properties.set_value(self.fields[key], value)

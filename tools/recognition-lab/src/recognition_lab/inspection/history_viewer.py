@@ -199,7 +199,7 @@ class HistoryViewer:
             dashboard.status.setText('Historical solver result' if compatible else
                                      'Historical solver result · image provenance unavailable')
         else: dashboard.status.setText('Historical solver result unavailable')
-        for key, value in values.items(): dashboard.fields[key].setText(value)
+        dashboard.update_values(values)
 
     @property
     def inspecting_recognition(self):

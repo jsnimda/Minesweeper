@@ -97,7 +97,7 @@ def test_solver_gameplay_images_and_restore(app, game):
     QTest.keyClick(w.history_inspector.properties, Qt.Key.Key_Tab, Qt.KeyboardModifier.ControlModifier)
     assert w.canvas.source_image is not None
     assert w.history_viewer.prepared.grids[0].grid is cell.source_result.geometry_evidence.grids[0]
-    assert 'safe' in w.solver_dashboard.fields['counts'].text()
+    assert 'safe' in w.solver_dashboard.fields['counts'].text(1)
     assert len(w.history_timeline.panel.canvas.trace.spans) == 1
     assert panel.select_record(gameplay.id)
     assert panel.select_record((gameplay.id, 'before'))
@@ -791,7 +791,7 @@ def test_recorded_solver_overlay_uses_bound_grid_and_observation(app, window, tm
     prepared = viewer.solver
     assert prepared.detection_index == 1 and prepared.drawable
     assert select_guess(prepared.analysis, prepared.request.recognition.board) == (Fraction(1, 6), (0, 0))
-    assert window.solver_dashboard.fields['guess'].text() == '16.67%'
+    assert window.solver_dashboard.fields['guess'].text(1) == '16.67%'
     historical_transform = window.canvas.transform
     inspector = window.inspector_controller.cell_inspector
     history_image = window.canvas.source_image
@@ -904,7 +904,7 @@ def test_recorded_solver_overlay_uses_bound_grid_and_observation(app, window, tm
     else:
         assert viewer.selected_cell is None
     assert 'image provenance unavailable' in window.solver_dashboard.status.text()
-    assert '6 unresolved' in window.solver_dashboard.fields['counts'].text()
+    assert '6 unresolved' in window.solver_dashboard.fields['counts'].text(1)
 
 
 def test_selected_input_context_refreshes_observation_references_and_availability(window, tmp_path):

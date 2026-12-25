@@ -61,10 +61,18 @@ def test_solver_text_wraps_and_other_docks_remain_resizable(app, game):
     resize_dock(app, window, window.inspection_dock, 220)
     scroll = window.solver_panel
     assert scroll.horizontalScrollBar().maximum() == 0
-    narrow = dashboard.fields['readiness'].width()
+    narrow = dashboard.properties.width()
     resize_dock(app, window, window.inspection_dock, 650)
-    assert dashboard.fields['readiness'].width() > narrow
-    assert dashboard.fields['readiness'].wordWrap() and dashboard.status.wordWrap()
+    assert dashboard.properties.width() > narrow
+    tree = dashboard.properties
+    row = dashboard.fields['readiness']
+    assert row.toolTip(1) == row.text(1) == 'Requires: a long readiness explanation ' + 'y' * 500
+    assert dashboard.status.wordWrap()
+    tree.header().resizeSection(1, tree.fontMetrics().horizontalAdvance(row.text(1)) + 40)
+    app.processEvents()
+    assert tree.horizontalScrollBar().maximum() > 0
+    tree.horizontalScrollBar().setValue(tree.horizontalScrollBar().maximum())
+    assert tree.visualRect(tree.indexFromItem(row, 1)).right() <= tree.viewport().rect().right()
     assert scroll.horizontalScrollBar().maximum() == 0
     resize_dock(app, window, window.inspection_dock, 220)
     for index in range(window.inspection_tabs.count()):
@@ -90,10 +98,7 @@ def test_contextual_inspector_tabs_keep_dock_resizable(app, window):
 
 @pytest.mark.parametrize('width', [220, 650])
 @pytest.mark.parametrize('available', [True, False])
-def test_solver_summary_labels_have_visible_text_geometry(app, game, width, available):
-    from PySide6.QtGui import QImage
-    from PySide6.QtCore import QPoint
-
+def test_solver_summary_rows_have_visible_text_geometry(app, game, width, available):
     window = game.window
     window.show()
     window.inspection_tabs.setCurrentWidget(window.solver_panel)
@@ -103,23 +108,14 @@ def test_solver_summary_labels_have_visible_text_geometry(app, game, width, avai
     resize_dock(app, window, window.inspection_dock, width)
     dashboard = window.solver_dashboard
     scroll = window.solver_panel
-    for key, label in dashboard.fields.items():
-        scroll.ensureWidgetVisible(label)
-        app.processEvents()
-        assert label.text()
-        assert label.width() >= label.fontMetrics().horizontalAdvance('—'), key
-        required = label.fontMetrics().boundingRect(
-            0, 0, label.contentsRect().width(), 100_000,
-            int(Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignLeft), label.text())
-        assert label.contentsRect().height() >= required.height(), (key, label.size(), required)
-        assert not label.visibleRegion().isEmpty(), key
-        rendered = QImage(label.size(), QImage.Format.Format_ARGB32)
-        rendered.fill(Qt.GlobalColor.transparent)
-        label.render(rendered, QPoint())
-        colors = {rendered.pixel(x, y) for y in range(rendered.height()) for x in range(rendered.width())}
-        assert len(colors) > 1, key
-        assert label.alignment() & Qt.AlignmentFlag.AlignLeft
-        field_name = dashboard.layout().itemAt(1).layout().labelForField(label)
-        assert field_name is not None and field_name.alignment() & Qt.AlignmentFlag.AlignLeft
-    assert bool(dashboard.fields['counts'].text() != '—') == available
+    tree = dashboard.properties
+    scroll.ensureWidgetVisible(tree)
+    for key, row in dashboard.fields.items():
+        tree.scrollToItem(row)
+        assert tree.visualItemRect(row).intersects(tree.viewport().rect()), key
+        for column in (0, 1):
+            assert row.text(column) and row.toolTip(column) == row.text(column)
+        tree.horizontalScrollBar().setValue(tree.horizontalScrollBar().maximum())
+        assert tree.visualRect(tree.indexFromItem(row, 1)).intersects(tree.viewport().rect())
+    assert bool(dashboard.fields['counts'].text(1) != '—') == available
     assert scroll.horizontalScrollBar().maximum() == 0
