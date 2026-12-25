@@ -62,6 +62,18 @@ class ResultTreeController:
         """Return the selected tree identity, including logical groups."""
         return _identity(self.tree.currentItem())
 
+    def component_labels(self, identity):
+        """Use the selected component's displayed game and grid labels."""
+        item = self.tree.currentItem()
+        if _identity(item) != identity:
+            return ()
+        labels = []
+        while item is not None:
+            if _identity(item).kind in ('game', 'detection'):
+                labels.append(item.text(0))
+            item = item.parent()
+        return tuple(reversed(labels))
+
     def set_presentation(self, presentation):
         if self.presentation is None and presentation is not None:
             self._live_identity = self.current_identity()

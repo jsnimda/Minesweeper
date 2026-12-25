@@ -327,6 +327,24 @@ def test_multiple_games_and_nonzero_grid(app, game, monkeypatch):
     w.result_tree.setCurrentItem(items(w)['component', 0])
     assert historical.selected.index == 1
     assert historical.resolve(historical.selected) is w.solver_controller.result_for(owner).evidence
+    w.inspector_controller.analysis_button.click()
+    explanation = w.analysis_window
+    assert 'Game 2 · Grid · Detection index 1 (zero-based)' in explanation.header.toPlainText()
+    assert explanation.preview.board is second
+    explanation.navigation.setCurrentRow(2)
+    explanation.equation_table.selectRow(0)
+    explanation.preview.zoom_in()
+    transform = explanation.preview.viewer.transform
+    w.history_panel.return_to_live()
+    assert explanation.history
+    w.inspector_controller.analysis_button.click()
+    assert not explanation.history and 'Live · retained analysis' in explanation.header.toPlainText()
+    assert explanation.navigation.currentRow() == 2 and explanation.constraint is not None
+    assert explanation.preview.viewer.transform == transform
+    assert w.history_panel.select_record(execution.id)
+    w.result_tree.setCurrentItem(items(w)['component', 0])
+    w.inspector_controller.analysis_button.click()
+    assert explanation.history and explanation.preview.viewer.transform == transform
     w.history_panel.return_to_live()
     monkeypatch.setattr(w.pipeline, 'recognize_cells',
                         lambda image, result, grid: recognition(image, result, grid, second))
@@ -342,7 +360,15 @@ def test_multiple_games_and_nonzero_grid(app, game, monkeypatch):
     w.result_tree.setCurrentItem(items(w)['components', None])
     assert historical.selected.index == 0
     assert historical.resolve(historical.selected) is carried
+    w.result_tree.setCurrentItem(items(w)['component', 0])
+    w.inspector_controller.analysis_button.click()
+    assert explanation.data.evidence is carried and explanation.preview.board is second
+    assert 'Detection index 0 (zero-based) · Original detection index 1 (zero-based)' in explanation.header.toPlainText()
+    assert np.array_equal(np.asarray(explanation.preview.viewer.source_image)[..., :3], carried.cell.source.image)
     w.history_panel.return_to_live()
+    assert explanation.history
+    w.clear_history()
+    assert explanation.data is None
     selection.clear_cell_result(selection.geometry_id())
     w.refresh_selection()
     assert ('solver', None) not in items(w) and w.component_layers.overlay is None

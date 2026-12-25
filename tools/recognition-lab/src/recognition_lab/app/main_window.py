@@ -413,7 +413,55 @@ class MainWindow(QMainWindow):
             return identity
         return None
 
+    def _analysis_target(self):
+        history = getattr(self, 'history_viewer', None)
+        historical = history is not None and history.active
+        if historical:
+            if not history.inspecting_recognition:
+                return None
+            snapshot = history.presentation
+            identity = snapshot.selected
+        else:
+            selection = self.session.selection
+            snapshot, identity = selection.snapshot, selection.selected
+        if snapshot is None or identity is None or identity.kind != 'component':
+            return None
+        evidence = snapshot.resolve(identity)
+        partition = evidence.analysis.partition if evidence is not None else None
+        if not partition or type(identity.subindex) is not int or not 0 <= identity.subindex < len(partition):
+            return None
+        return snapshot, identity, evidence, historical
+
+    def open_mathematical_analysis(self):
+        target = self._analysis_target()
+        if target is None:
+            self.inspector_controller.analysis_button.hide()
+            return
+        from ..inspection.analysis_window import AnalysisWindow
+
+        snapshot, identity, evidence, historical = target
+        context = 'Live · retained analysis'
+        if historical:
+            history = self.history_viewer
+            owner = history._workflow(history.record)
+            role = history._result_role
+            context = f'History · {owner.name} · {owner.id}'
+            if role:
+                context += f' · {role.title()}'
+        detection = snapshot.detection_index(identity)
+        labels = self.result_tree_controller.component_labels(identity)
+        if labels:
+            context += ' · ' + ' · '.join(labels)
+        context += f' · Detection index {detection} (zero-based)'
+        original = getattr(evidence.cell, 'original_detection_index', detection)
+        if original != detection:
+            context += f' · Original detection index {original} (zero-based)'
+        if self.analysis_window is None:
+            self.analysis_window = AnalysisWindow(self)
+        self.analysis_window.open_component(evidence, identity.subindex, context, historical)
+
     def refresh_inspector_tabs(self, *, restore=None):
+        self.inspector_controller.analysis_button.setVisible(self._analysis_target() is not None)
         selection = self.session.selection
         history = getattr(self, 'history_viewer', None)
         frame = self.session.frame
@@ -523,6 +571,8 @@ class MainWindow(QMainWindow):
         self.inspector_controller = InspectorController(
             self._inspector_widgets.__setitem__, self.session, self.pipeline, self.solver_controller)
         self.inspector_controller.current_group = self._inspector_group
+        self.analysis_window = None
+        self.inspector_controller.analysis_button.clicked.connect(self.open_mathematical_analysis)
         self.history_inspector = HistoryInspector(self.history_recorder.repository)
         self._inspector_widgets.update(performance=self.performance_panel.inspector, history=self.history_inspector)
         for mode, label in (
@@ -2049,6 +2099,8 @@ class MainWindow(QMainWindow):
         """
         if self.operations.active or self.capture_in_progress or self.gameplay_controller.active:
             raise ValueError('Cannot clear history while a workflow is active or queued')
+        if self.analysis_window is not None and self.analysis_window.history:
+            self.analysis_window.close()
         self.history_recorder.clear()
         self.recognition_history.clear_associations()
         if hasattr(self, 'history_viewer'):
@@ -2299,6 +2351,8 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, 'Capture', 'Wait for the current capture to finish before closing.'); event.ignore(); return
         if self.operations.active or self.gameplay_controller.active:
             QMessageBox.information(self, 'Processing', 'Wait for the current job to finish before closing.'); event.ignore(); return
+        if self.analysis_window is not None:
+            self.analysis_window.close()
         self.close_mss()
         self.workspace_controller.save_workspace()
         QApplication.instance().removeEventFilter(self)

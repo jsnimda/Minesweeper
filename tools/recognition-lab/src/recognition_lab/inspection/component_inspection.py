@@ -1,6 +1,7 @@
 """Inspector rows for the original partition and its two search stages."""
 from itertools import islice
 
+from .analysis_math import exact
 from .component_names import variable_names
 from .inspector import _section
 
@@ -75,6 +76,6 @@ def solver_sections(identity, evidence):
         ('Status', _status(counting.status) if counting else 'Not searched'),
         ('Remaining variables', len(counting.variables) if counting else None),
         ('Constraints', len(counting.constraints) if counting else None),
-        ('Local satisfying assignments', counting.model_total if counting else None),
+        ('Local satisfying assignments', exact(counting.model_total) if counting else None),
         ('Search nodes', counting.nodes if counting else None),
     ])
