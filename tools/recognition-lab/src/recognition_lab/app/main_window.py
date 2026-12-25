@@ -51,6 +51,7 @@ from ..history.recognition import RecognitionExecutionRecorder
 from ..history.solver import SolverExecutionRecorder
 from ..solver_controller import SolverController
 from ..solver_evidence import SolverSettings
+from ..viewer.cell_labels import CellLabels
 from ..viewer.cell_visualization import (CONFIDENCE_LEGEND, STATE_LEGEND, draw_cell_outline,
                                          draw_cells)
 from ..viewer.content import CONTEXTUAL_MODES, ViewerContent
@@ -666,23 +667,24 @@ class MainWindow(QMainWindow):
         cell_form.addRow('Legend', self.cell_legend)
         self.cell_overlay.currentTextChanged.connect(lambda value: self.app_settings.setValue('layers/cell_mode', value))
         self.cell_opacity.valueChanged.connect(lambda value: self.app_settings.setValue('layers/cell_opacity', value))
-        self.cell_visible.toggled.connect(self.redraw)
+        self.cell_visible.toggled.connect(lambda: self.redraw(schedule_prediction=False))
         self.cell_overlay.currentIndexChanged.connect(self.redraw)
         self.cell_opacity.valueChanged.connect(self.redraw)
 
         solver_form = forms['Solver']
         self.solver_overlay = QCheckBox('Show visualization')
         self.solver_overlay.setChecked('solver' in _DEFAULT_VISIBLE_LAYERS)
-        self.solver_overlay.toggled.connect(self.redraw)
+        self.solver_overlay.toggled.connect(lambda: self.redraw(schedule_prediction=False))
         solver_form.addRow(self.solver_overlay)
         self.solver_probability_labels = QCheckBox('Show mine probability percentages')
-        self.solver_probability_labels.toggled.connect(self.redraw)
+        self.solver_probability_labels.toggled.connect(lambda: self.redraw(schedule_prediction=False))
         solver_form.addRow(self.solver_probability_labels)
         self.solver_overlay_legend = _LayerLegend()
         solver_form.addRow('Legend', self.solver_overlay_legend)
 
         self.component_layers = ComponentLayers(self.layer_groups['Constraint components'],
-                                                self.solver_overlay, self.app_settings, self.redraw)
+                                                self.solver_overlay, self.app_settings,
+                                                lambda: self.redraw(schedule_prediction=False))
         annotation_form = forms['Annotation appearance']
         self.annotation_opacity = WheelSafeSpinBox()
         self.annotation_overlap_opacity = WheelSafeSpinBox()
@@ -1704,18 +1706,18 @@ class MainWindow(QMainWindow):
         identity = selection.selected
         target_selected = identity is not None and identity.kind in ('detection', 'numeric')
         bounds = selection_region(selection.snapshot, identity, None if target_selected else layers)
-        def draw_cell_layer(canvas, magnification, *, fills, annotation_hits=None):
+        def draw_cell_layer(canvas, magnification, *, fills, annotation_hits=None, label_batch=None):
             if not cell_effective:
                 return
             for owner, recognition in cell_results:
                 self.draw_viewer_cells(canvas, recognition.board, cell_mode, cell_opacity, magnification,
-                                       fills=fills, annotation_hits=annotation_hits,
+                                       fills=fills, annotation_hits=annotation_hits, label_batch=label_batch,
                                        cell_identity=ResultId(owner.snapshot, 'cell', owner.index))
 
-        def draw_solver_layer(canvas, magnification, dpr, *, fills, annotation_hits=None):
+        def draw_solver_layer(canvas, magnification, dpr, *, fills, annotation_hits=None, label_batch=None):
             for value in solver_results:
                 draw_solver_overlay(canvas, value, magnification=magnification, dpr=dpr,
-                                    fills=fills, guess_outline=False, annotation_hits=annotation_hits,
+                                    fills=fills, guess_outline=False, annotation_hits=annotation_hits, label_batch=label_batch,
                                     labels=not fills and self.solver_probability_labels.isChecked())
 
         if self.viewer_content.kind == 'source':
@@ -1727,13 +1729,13 @@ class MainWindow(QMainWindow):
             overlap_opacity = self.annotation_overlap_opacity.value() / 100
 
             def visualize(canvas, magnification, dpr):
+                label_batch = CellLabels(magnification, dpr)
                 annotation_hits = []
                 draw_cell_layer(canvas, magnification, fills=True)
                 draw_solver_layer(canvas, magnification, dpr, fills=True)
                 if components:
                     paint, options = components
-                    paint(canvas, magnification, dpr, **options,
-                          probability_labels=bool(solver_results and self.solver_probability_labels.isChecked()))
+                    paint(canvas, magnification, dpr, **options, label_batch=label_batch)
                 if layers['detections']:
                     draw_inspection_detection_outlines(canvas, result, style, magnification, scope)
                 for value in solver_results:
@@ -1742,8 +1744,9 @@ class MainWindow(QMainWindow):
                      scope, boundary_overlay=boundary_overlay, snapshot=snapshot,
                      annotation_hits=annotation_hits, annotation_opacity=annotation_opacity,
                      overlap_opacity=overlap_opacity)
-                draw_cell_layer(canvas, magnification, fills=False, annotation_hits=annotation_hits)
-                draw_solver_layer(canvas, magnification, dpr, fills=False, annotation_hits=annotation_hits)
+                draw_cell_layer(canvas, magnification, fills=False, annotation_hits=annotation_hits, label_batch=label_batch)
+                draw_solver_layer(canvas, magnification, dpr, fills=False, annotation_hits=annotation_hits, label_batch=label_batch)
+                label_batch.draw(canvas)
                 draw_boundary_selection(canvas, boundary_overlay, style, magnification, dpr)
                 draw_selection(canvas, bounds, magnification, dpr, style.opacity)
                 draw_cell_outline(canvas, selected_bounds(cell_result.board if cell_result else None, cell_selection), magnification, dpr)

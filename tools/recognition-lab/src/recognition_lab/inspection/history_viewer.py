@@ -1,6 +1,7 @@
 """Read-only viewing of images and results explicitly associated with a record."""
 from PIL import Image
 from PySide6.QtCore import QSignalBlocker
+from ..viewer.cell_labels import CellLabels
 from ..viewer.viewport import reanchor_viewport
 from ..gameplay import select_guess
 from ..viewer.content import ViewerContent
@@ -432,6 +433,7 @@ class HistoryViewer:
             cell_bounds = selected_bounds(presentation.cell_boards[identity], self.inspected_cell)
 
         def visualize(canvas, magnification, dpr):
+            label_batch = CellLabels(magnification, dpr)
             if cell_visible:
                 for board in boards:
                     w.draw_viewer_cells(canvas, board, cell_mode, cell_opacity, magnification, fills=True)
@@ -439,20 +441,20 @@ class HistoryViewer:
                 draw_solver_overlay(canvas, solver, magnification=magnification, dpr=dpr, guess_outline=False)
             if components:
                 paint, options = components
-                paint(canvas, magnification, dpr, **options,
-                      probability_labels=solver_visible and probability_labels)
+                paint(canvas, magnification, dpr, **options, label_batch=label_batch)
             if solver_visible:
                 draw_solver_guess(canvas, solver, magnification, dpr)
             draw(canvas, result, layers, style, magnification, dpr, numeric_labels, image_size, scope,
                  annotation_opacity=annotation_opacity, overlap_opacity=overlap_opacity, restrict_grid_lines=True)
             if cell_visible:
                 for board in boards:
-                    w.draw_viewer_cells(canvas, board, cell_mode, cell_opacity, magnification, fills=False)
+                    w.draw_viewer_cells(canvas, board, cell_mode, cell_opacity, magnification, fills=False, label_batch=label_batch)
 
             if solver_visible and probability_labels:
                 draw_solver_overlay(canvas, solver, magnification=magnification, dpr=dpr,
-                                    fills=False, labels=True, guess_outline=False)
+                                    fills=False, labels=True, guess_outline=False, label_batch=label_batch)
 
+            label_batch.draw(canvas)
             draw_selection(canvas, bounds, magnification, dpr, style.opacity)
             draw_cell_outline(canvas, cell_bounds, magnification, dpr)
 

@@ -107,10 +107,10 @@ def test_overlay_fractional_cells_and_clipping():
     assert tuple(single.variables[0][0]) == (2.25, 1.5, 4.5, 3.25)
     assert tuple(single.clues[0]) == (4.5, 1.5, 8.25, 3.25)
 
-    def render(overlay, **options):
+    def render(overlay, *, background=skia.ColorWHITE, **options):
         surface = skia.Surface(240, 200)
         canvas = surface.getCanvas()
-        canvas.clear(skia.ColorWHITE)
+        canvas.clear(background)
         canvas.scale(20, 20)
         canvas.clipRect(skia.Rect.MakeLTRB(0, 0, 9, 10))
         overlay.draw(canvas, 20, 1, **dict(dict(variables=True, clues=True, names=False, opacity=.35), **options))
@@ -124,8 +124,11 @@ def test_overlay_fractional_cells_and_clipping():
     assert np.all(render(single, clues=False)[30, 120] == 255)
     transparent = render(single, opacity=0)
     assert np.all(transparent[45, 60] == 255) and np.any(transparent[30, 60] != 255)
-    assert not np.array_equal(transparent, render(single, opacity=0, names=True))
-    assert np.any(render(single, variables=False, clues=False, names=True) != 255)
+    dark = render(single, opacity=0, background=skia.ColorBLACK)
+    assert not np.array_equal(dark, render(single, opacity=0, names=True, background=skia.ColorBLACK))
+    names = render(single, variables=False, clues=False, names=True, background=skia.ColorBLACK)
+    assert np.any(names[:, :, :3] != 0)
+    assert np.all(names[:, 180:, :3] == 0)
     combined = render(single, names=True, probability_labels=True)
     assert np.array_equal(combined[:, :90], pixels[:, :90])
     surface = skia.Surface(240, 200)
@@ -207,7 +210,41 @@ def test_live_selection_and_preferences(app, game, monkeypatch):
     tree.setCurrentItem(row)
     tree.copy_inspect_value()
     assert app.clipboard().text() == row.toolTip(1) == '1'
+    prepared = layers.overlay
+    w.cell_visible.setChecked(True)
+    w.cell_overlay.setCurrentText('Predicted states')
+    w.solver_overlay.setChecked(True)
+    w.solver_probability_labels.setChecked(True)
+
+    def labels():
+        surface = skia.Surface(64, 64)
+        canvas = surface.getCanvas()
+        texts = []
+
+        class Recorder:
+            def __getattr__(self, key):
+                return getattr(canvas, key)
+
+            def drawString(self, text, *args):
+                texts.append(text)
+                canvas.drawString(text, *args)
+
+        w.canvas.visualization(Recorder(), 40, 1)
+        assert layers.overlay is prepared and selection.selected == identity
+        assert w.canvas.transform == viewport
+        return texts
+
+    combined = labels()
+    assert {'A', 'B', 'C'} <= set(combined)
+    assert any(text.endswith('%') for text in combined)
+    w.solver_probability_labels.setChecked(False)
+    assert sorted(labels()) == sorted(text for text in combined if not text.endswith('%'))
+    w.solver_probability_labels.setChecked(True)
+    assert labels() == combined
     layers.names.setChecked(False)
+    assert not {'A', 'B', 'C'}.intersection(labels())
+    w.solver_probability_labels.setChecked(False)
+    w.cell_visible.setChecked(False)
     layers.variables.setChecked(False)
     layers.clues.setChecked(False)
     layers.opacity.setValue(57)

@@ -7,8 +7,7 @@ from minesweeper.solver.analysis import AnalysisMethod, AnalysisStatus, Consiste
 from ..gameplay import select_guess
 from ..solver_probability import format_probability
 from ..inspection.cell_inspection import selected_bounds
-from .rendering import label_typeface
-from .selection import AnnotationHit
+from .cell_labels import CellLabels
 from ..recognition.state import ResultId
 
 
@@ -60,32 +59,11 @@ def probability_label(probability):
     return format_probability(probability, decimals=0)
 
 
-def _draw_label(canvas, rect, probability, magnification, dpr, *, measure_bounds=False):
-    if magnification <= 0 or min(rect.width(), rect.height()) * magnification < 30 * dpr:
-        return
-    text = probability_label(probability)
-    size = min(13 * dpr / magnification, rect.height() * .55)
-    font = skia.Font(label_typeface(), size)
-    ink = skia.Rect() if measure_bounds else None
-    width = font.measureText(text, bounds=ink) if measure_bounds else font.measureText(text)
-    if width + 4 * dpr / magnification > rect.width():
-        return
-    x = (rect.left() + rect.right() - width) / 2
-    baseline = (rect.top() + rect.bottom()) / 2 + size * .35
-    pad = 2 * dpr / magnification
-    background = skia.Rect.MakeLTRB(x - pad, baseline - size, x + width + pad, baseline + size * .25)
-    canvas.drawRect(background, skia.Paint(Color=0xb8000000, AntiAlias=True))
-    canvas.drawString(text, x, baseline, font, skia.Paint(Color=0xffffffff, AntiAlias=True))
-    if ink is not None:
-        ink.offset(x, baseline)
-        background.join(ink)
-        return tuple(background)
-
-
 def draw_solver_overlay(canvas, result, *, labels=False,
                            magnification=1, dpr=1, fills=True, guess_outline=True,
-                           annotation_hits=None):
+                           annotation_hits=None, label_batch=None):
     """Draw one eligible result according to its actual solving method."""
+    batch = label_batch or CellLabels(magnification, dpr)
     cell_identity = None
     if annotation_hits is not None:
         owner = result.request.identity
@@ -121,11 +99,13 @@ def draw_solver_overlay(canvas, result, *, labels=False,
             color = probability_color(probability) if probability_mode else probability
             canvas.drawRect(rect, skia.Paint(Color=color, AntiAlias=True))
         if probability_mode and labels:
-            label_bounds = _draw_label(canvas, rect, probability, magnification, dpr,
-                                       measure_bounds=cell_identity is not None)
-            if label_bounds is not None:
-                annotation_hits.append(AnnotationHit(label_bounds, cell_identity, cell))
+            if hasattr(canvas, 'quickReject') and canvas.quickReject(rect):
+                continue
+            hit = (annotation_hits, cell_identity, cell) if cell_identity is not None else None
+            batch.add(rect, 'probability', probability_label(probability), hit=hit, board_id=id(board))
 
+    if label_batch is None:
+        batch.draw(canvas)
     if guess_outline:
         _draw_guess_outline(canvas, analysis, board, magnification, dpr)
 

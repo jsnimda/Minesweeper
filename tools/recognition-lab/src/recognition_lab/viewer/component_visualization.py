@@ -5,6 +5,7 @@ import skia
 
 from ..inspection.cell_inspection import selected_bounds
 from ..inspection.component_names import variable_names
+from .cell_labels import CellLabels
 from .rendering import label_typeface
 
 PALETTE = (0xff388bfd, 0xffad64e8, 0xff00b6ba, 0xffea629c, 0xff83b52e, 0xffed8336)
@@ -15,8 +16,10 @@ CLUE_COLOR = 0xffffb000
 class ComponentOverlay:
     variables: tuple
     clues: tuple
+    board_id: int = 0
 
-    def draw(self, canvas, magnification, dpr, *, variables, clues, names, opacity, probability_labels=False):
+    def draw(self, canvas, magnification, dpr, *, variables, clues, names, opacity, probability_labels=False, label_batch=None):
+        batch = label_batch or CellLabels(magnification, dpr)
         scale = dpr / magnification
         if variables or names:
             for rect, color, name in self.variables:
@@ -27,8 +30,15 @@ class ComponentOverlay:
                     fill.setAlpha(round(255 * opacity))
                     canvas.drawRect(rect, fill)
                     _outline(canvas, rect, color, scale)
-                if names and name and min(rect.width(), rect.height()) >= 24 * scale:
-                    _label(canvas, rect, name, scale, probability_labels)
+                if names and name:
+                    if probability_labels and label_batch is None:
+                        # The mathematical preview still uses its original standalone rendering.
+                        if min(rect.width(), rect.height()) >= 24 * scale:
+                            _preview_label(canvas, rect, name, scale)
+                    else:
+                        batch.add(rect, 'name', name, board_id=self.board_id)
+        if label_batch is None:
+            batch.draw(canvas)
         if clues:
             for rect in self.clues:
                 if not canvas.quickReject(rect):
@@ -41,7 +51,7 @@ def _outline(canvas, rect, color, scale):
     canvas.drawRect(rect.makeInset(width / 2, width / 2), stroke)
 
 
-def _label(canvas, rect, name, scale, probability_labels):
+def _preview_label(canvas, rect, name, scale):
     size = 13 * scale
     font = skia.Font(label_typeface(), size)
     width = font.measureText(name)
@@ -49,7 +59,7 @@ def _label(canvas, rect, name, scale, probability_labels):
         return
     x = rect.centerX() - width / 2
     baseline = rect.centerY() + size * .35
-    if probability_labels and min(rect.width(), rect.height()) >= 30 * scale:
+    if min(rect.width(), rect.height()) >= 30 * scale:
         # Leave the center clear for the existing probability annotation.
         if rect.height() < 40 * scale:
             return
@@ -77,4 +87,4 @@ def prepare_components(evidence, index):
             bounds = selected_bounds(board, constraint.clue)
             if bounds is not None:
                 clues[constraint.clue] = skia.Rect.MakeLTRB(*bounds)
-    return ComponentOverlay(tuple(variables), tuple(clues.values()))
+    return ComponentOverlay(tuple(variables), tuple(clues.values()), id(board))

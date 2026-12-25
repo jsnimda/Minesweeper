@@ -3,8 +3,7 @@ import numpy as np
 import skia
 
 from cell_recognition.labels import VISIBLE_CLASSES
-from .rendering import label_typeface
-from .selection import AnnotationHit
+from .cell_labels import CellLabels, MIN_CELL_PIXELS
 
 # Keys are canonical names, not a second mapping of class IDs.
 STATE_LABELS = {'revealed_empty': 'E', 'one': '1', 'two': '2', 'three': '3',
@@ -22,19 +21,6 @@ def confidence_color(value):
 
 def _paint(color, opacity=1, **kwargs):
     return skia.Paint(Color=(round(255 * opacity) << 24) | (color & 0xffffff), AntiAlias=True, **kwargs)
-
-
-def _text(canvas, text, rect, color, opacity, size, *, measure_bounds=False):
-    font = skia.Font(label_typeface(), size)
-    ink = skia.Rect() if measure_bounds else None
-    width = font.measureText(text, bounds=ink) if measure_bounds else font.measureText(text)
-    x = (rect.left() + rect.right() - width) / 2
-    y = (rect.top() + rect.bottom()) / 2 + size * .36
-    canvas.drawString(text, x, y, font, _paint(color, opacity))
-    if ink is not None:
-        ink.offset(x, y)
-        if ink.intersect(rect):
-            return tuple(ink)
 
 
 def _invalid_mark(canvas, rect, opacity):
@@ -58,9 +44,10 @@ def visible_rectangles(board, viewport):
 
 
 def draw_cells(canvas, board, mode, opacity, magnification, viewport, *, fills=True, annotations=True,
-               annotation_hits=None, cell_identity=None):
+               annotation_hits=None, cell_identity=None, label_batch=None):
     if board is None or mode == 'None' or opacity <= 0:
         return
+    batch = label_batch or CellLabels(magnification, 1)
     confidence = board.confidence if mode == 'Confidence' else None
     for row, col, bounds in visible_rectangles(board, viewport):
         rect = skia.Rect.MakeLTRB(*bounds)
@@ -79,16 +66,15 @@ def draw_cells(canvas, board, mode, opacity, magnification, viewport, *, fills=T
         elif mode == 'Predicted states':
             if fills:
                 canvas.drawRect(rect, _paint(0xff202329, opacity))
-            if annotations and min(rect.width(), rect.height()) * magnification >= 12:
+            if annotations and min(rect.width(), rect.height()) * magnification >= MIN_CELL_PIXELS:
                 name = VISIBLE_CLASSES[int(board.visible_predictions[row, col])]
-                label = STATE_LABELS[name]
-                size = min(rect.height() * .62, rect.width() * (.42 if len(label) > 1 else .65), 20 / magnification)
-                ink = _text(canvas, label, rect, 0xffffffff, opacity, size,
-                            measure_bounds=annotation_hits is not None and cell_identity is not None
-                            and round(255 * opacity) > 0)
-                if ink is not None:
-                    annotation_hits.append(AnnotationHit(ink, cell_identity, (row, col)))
+                hit = None
+                if annotation_hits is not None and cell_identity is not None:
+                    hit = (annotation_hits, cell_identity, (row, col))
+                batch.add(rect, 'state', STATE_LABELS[name], opacity=opacity, hit=hit, board_id=id(board))
         canvas.restore()
+    if label_batch is None:
+        batch.draw(canvas)
 
 
 def draw_cell_outline(canvas, bounds, magnification, dpr):
