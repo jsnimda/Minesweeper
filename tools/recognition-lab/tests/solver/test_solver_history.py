@@ -40,6 +40,8 @@ def test_solver_history_shares_original_evidence(setup):
     assert repo.payload(trace.id) == result.execution_trace
     assert snapshot is result.evidence
     assert snapshot.analysis is result.analysis
+    assert snapshot.analysis.partition is result.analysis.partition
+    assert snapshot.analysis.counting[0].constraints is snapshot.analysis.partition[0].constraints
     assert snapshot.logical_board is board
     assert snapshot.settings is result.request.settings
     assert snapshot.cell is setup.values[0].evidence
@@ -54,6 +56,8 @@ def test_solver_history_shares_original_evidence(setup):
     second = complete(setup)
     assert second.analysis == snapshot.analysis
     assert second.analysis is not snapshot.analysis
+    assert second.analysis.partition is not snapshot.analysis.partition
+    assert repo.payload(repo.store.output_artifacts(record.id)[0].id) is snapshot
     assert second.evidence is not snapshot
     assert second.evidence.cell is snapshot.cell
 

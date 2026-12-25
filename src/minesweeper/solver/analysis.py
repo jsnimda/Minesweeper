@@ -46,6 +46,8 @@ class ComponentStatistics:
     status: DeductionStatus
     nodes: int
     search_calls: int
+    safe: tuple[Coordinate, ...] = ()
+    mines: tuple[Coordinate, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -53,6 +55,9 @@ class CountingStatistics:
     variables: tuple[Coordinate, ...]
     status: ModelCountStatus
     nodes: int
+    partition_index: int
+    constraints: tuple[Constraint, ...]
+    model_total: int | None
 
 
 @dataclass(frozen=True)
@@ -70,6 +75,9 @@ class BoardAnalysis:
     method: AnalysisMethod = AnalysisMethod.DEDUCTION
     probabilities: tuple[tuple[Coordinate, Fraction | None], ...] | None = None
     counting: tuple[CountingStatistics, ...] = ()
+    # None means decomposition never ran. Deduction statistics cover a prefix
+    # of this partition. Counting may skip indices after substituting proofs.
+    partition: tuple[Component, ...] | None = None
 
 
 def analyze_board(board: Board, node_budget: int | None = None,
@@ -114,7 +122,8 @@ def _analyze_board(board, node_budget, mode, trace):
                              consistency, errors,
                              sum(s.nodes for s in stats) + sum(s.nodes for s in counting),
                              sum(s.search_calls for s in stats) + len(counting), tuple(stats),
-                             mode, method, probabilities, tuple(counting))
+                             mode, method, probabilities, tuple(counting),
+                             None if partition.propagation.contradictions else partition.components)
 
     def contradiction(errors: tuple[str, ...]) -> BoardAnalysis:
         return finish(set(), set(), AnalysisStatus.CONTRADICTORY, Consistency.CONTRADICTORY, errors)
@@ -138,7 +147,8 @@ def _analyze_board(board, node_budget, mode, trace):
                 with trace(f'CSP component {index}'):
                     result = deduce_component(component, node_budget)
                 stats.append(ComponentStatistics(component.variables, result.status,
-                                                 result.nodes, result.search_calls))
+                                                 result.nodes, result.search_calls,
+                                                 result.safe, result.mines))
                 if result.status == DeductionStatus.CONTRADICTORY:
                     return contradiction((f"contradictory component at {component.variables[0]}",))
                 safe.update(result.safe)
@@ -164,16 +174,22 @@ def _analyze_board(board, node_budget, mode, trace):
             # Substitute deductions without regrouping or re-running CSP deduction.
             known = safe | mines
             remaining = tuple(v for v in component.variables if v not in known)
-            reduced = tuple(Constraint(c.clue, c.cells - known, c.mines - len(c.cells & mines))
-                            for c in component.constraints if c.cells - known)
             if not remaining:
                 continue
+            if len(remaining) == len(component.variables):
+                reduced = component.constraints
+            else:
+                reduced = tuple(Constraint(c.clue, c.cells - known, c.mines - len(c.cells & mines))
+                                for c in component.constraints if c.cells - known)
             if not counts:
                 count_scope.enter_context(trace('Model counting'))
             with trace(f'Model counting component {index}'):
                 result = count_models(Component(remaining, reduced), node_budget)
             counts.append(result)
-            counting.append(CountingStatistics(remaining, result.status, result.nodes))
+            counting.append(CountingStatistics(
+                remaining, result.status, result.nodes, index - 1, reduced,
+                result.counts.total if result.counts is not None else None,
+            ))
             if result.status == ModelCountStatus.CONTRADICTORY:
                 return contradiction((f"contradictory component at {remaining[0]}",))
 
