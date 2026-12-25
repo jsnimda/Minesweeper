@@ -107,3 +107,14 @@ def test_continuous_navigation_and_interval_edges():
     assert tiny.pan_pixels(.1, 1000).start_ms > tiny.start_ms
     assert tiny.pan_pixels(1e9, 100).end_ms == 100
     assert TimelineRange.fit(float('nan')) == TimelineRange.fit(-1)
+
+
+def test_measurement_bounds_and_instant():
+    from recognition_lab.diagnostics.timeline_layout import Measurement, format_offset
+
+    assert Measurement.between(120, -1, 100) == Measurement(0, 100)
+    assert Measurement(5, 10).translate(-20, 100) == Measurement(0, 5)
+    instant = Measurement.between(3, 3, 100)
+    assert instant.duration_ms == 0
+    assert instant.translate(200, 100) == Measurement(100, 100)
+    assert format_offset(.000001) == '1 ns'

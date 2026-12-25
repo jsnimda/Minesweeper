@@ -1,4 +1,4 @@
-def test_recorded_projection_preserves_nested_overlap_and_source_identity():
+def test_recorded_projection_preserves_nested_overlap_and_source_identity(app):
     from recognition_lab.execution import ExecutionStore, Lifecycle, OccurrenceTiming
     from recognition_lab.inspection.history_timeline import _presentation
 
@@ -39,3 +39,25 @@ def test_recorded_projection_preserves_nested_overlap_and_source_identity():
     assert (worker.id, worker.root.id) not in associations
     grouping = next(node for node in root.children if node.measurement == 'Grouping by source trace')
     assert grouping.duration_ms is None and grouping.children[0].share(grouping) is None
+
+
+    # A selection within the projected trace retains its measurement.
+    from recognition_lab.diagnostics.timeline_layout import Measurement
+    from recognition_lab.diagnostics.timeline_panel import TimelinePanel
+    from tests.support.qt import delete_widget
+
+    panel = TimelinePanel()
+    try:
+        panel.set_historical(True)
+        traces = (worker, other)
+        panel.set_traces(traces, {item.id: execution.readable_id for item in traces})
+        value = Measurement(0., other.root.duration_ms)
+        panel.canvas._set_measurement(value)
+        panel.select_span(*preferred[independent.id])
+        assert panel.canvas.measurement == value
+        panel.select_span(*preferred[parent.id])
+        assert panel.canvas.measurement is None
+        panel.select_span(*preferred[independent.id])
+        assert panel.canvas.measurement is None
+    finally:
+        delete_widget(panel)

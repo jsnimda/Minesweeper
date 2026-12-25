@@ -189,3 +189,34 @@ def ruler_marks(view, width, font):
         time = i * minor
         label = f'{time * scale:.{decimals}f} {unit}' if i % divisions == 0 else ''
         yield time, label
+
+
+@dataclass(frozen=True)
+class Measurement:
+    start_ms: float
+    end_ms: float
+
+    @classmethod
+    def between(cls, a, b, extent):
+        return cls(max(0., min(a, b, extent)), min(extent, max(a, b, 0.)))
+
+    @property
+    def duration_ms(self):
+        return self.end_ms - self.start_ms
+
+    def translate(self, delta, extent):
+        if delta <= -self.start_ms:
+            return Measurement(0., self.duration_ms)
+        if delta >= extent - self.end_ms:
+            return Measurement(extent - self.duration_ms, extent)
+        return Measurement(self.start_ms + delta, self.end_ms + delta)
+
+
+def format_offset(ms):
+    if 0 < ms < .001:
+        return f'{ms * 1e6:.3g} ns'
+    if 0 < ms < 1:
+        return f'{ms * 1000:.5g} µs'
+    if ms >= 1000:
+        return f'{ms / 1000:.9f}'.rstrip('0').rstrip('.') + ' s'
+    return f'{ms:.6f}'.rstrip('0').rstrip('.') + ' ms'

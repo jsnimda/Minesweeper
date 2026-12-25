@@ -11,6 +11,7 @@ from recognition_lab.app.main_window import MainWindow
 from recognition_lab.capture.frame import Frame
 from recognition_lab.diagnostics.performance_panel import PerformancePanel
 from recognition_lab.diagnostics.performance_tree import PerformanceNode, trace_node
+from recognition_lab.diagnostics.timeline_layout import Measurement
 from recognition_lab.diagnostics.timeline_panel import TimelinePanel
 from recognition_lab.recognition.trace import ExecutionTrace, TraceSpan
 from tests.integration.test_performance_panel import find
@@ -159,6 +160,10 @@ def test_navigation_events_and_overview(app):
         panel.show()
         app.processEvents()
         canvas = panel.canvas
+        panel.measure.trigger()
+        interval = Measurement(25, 25.000001)
+        canvas._set_measurement(interval)
+        app.processEvents()
         plot = canvas.viewport()
         point = QPointF(canvas._x(25), 10)
         gesture = QNativeGestureEvent(Qt.NativeGestureType.ZoomNativeGesture,
@@ -181,6 +186,7 @@ def test_navigation_events_and_overview(app):
         panel.select_span('run', 2)
         panel.fit_selected.click()
         assert canvas.time_range.width_ms == 48
+        assert canvas.measurement == interval
         overview = panel.overview
         left, right = overview._window()
         assert left == pytest.approx(overview._x(16))
@@ -207,6 +213,7 @@ def test_navigation_events_and_overview(app):
         assert panel.selected_identity == ('run', 2)
         panel.fit_button.click()
         canvas.verticalScrollBar().setValue(0)
+        panel.measure.trigger()
         QTest.mouseDClick(plot, button, pos=QPoint(round(canvas._x(40)), canvas.HEADER + 2 * canvas.ROW + 5))
         assert canvas.time_range.width_ms == 48
     finally:
@@ -414,3 +421,200 @@ def test_dense_overview_preserves_measured_gaps(navigation_panel):
         if row > 2:
             assert image.pixelColor(int(overview._x(50) * ratio), y) == background
     assert image.pixelColor(int(overview._x(15) * ratio), int(40 * ratio)) == background
+
+
+def test_measurement_gestures_and_lifecycle(app):
+    panel = TimelinePanel()
+    try:
+        panel.resize(820, 320)
+        panel.show()
+        panel.set_traces([trace('one', 'job')])
+        panel.measure.trigger()
+        app.processEvents()
+        canvas = panel.canvas
+        widget = canvas.viewport()
+        button = Qt.MouseButton.LeftButton
+
+        def point(t):
+            return QPoint(round(canvas._x(t)), canvas.HEADER + 12)
+
+        def drag(a, b):
+            QTest.mousePress(widget, button, pos=point(a))
+            QTest.mouseMove(widget, point(b))
+            QTest.mouseRelease(widget, button, pos=point(b))
+            app.processEvents()
+
+        panel.overview.grab()
+        cache = panel.overview._cache
+        drag(60, 20)
+        assert canvas.measurement == Measurement(20, 60)
+        panel.overview.grab()
+        assert panel.overview._cache is cache
+        drag(20, 10)
+        assert canvas.measurement == Measurement(10, 60)
+        drag(30, 90)
+        assert canvas.measurement == Measurement(50, 100)
+        panel.copy_measurement.trigger()
+        assert app.clipboard().text() == 'Start 50.0 ms · End 100.0 ms · Duration 50.0 ms'
+        panel.fit_measurement.trigger()
+        assert canvas.time_range.width_ms == 60
+        assert canvas.measurement == Measurement(50, 100)
+        panel.measure.trigger()
+        canvas.fit()
+        assert canvas.measurement == Measurement(50, 100)
+        panel.clear_measurement.trigger()
+        assert not panel.copy_measurement.isEnabled()
+        panel.measure.trigger()
+        drag(10, 80)
+        assert canvas.measurement == Measurement(10, 80)
+        QTest.mousePress(widget, button, pos=point(10))
+        QTest.mouseMove(widget, point(30))
+        QTest.keyClick(canvas, Qt.Key.Key_Escape)
+        assert canvas.measurement == Measurement(10, 80)
+        QTest.mouseRelease(widget, button, pos=point(30))
+        panel.set_traces([trace('two', 'next')])
+        assert canvas.measurement is None
+    finally:
+        delete_widget(panel)
+
+
+def test_measurement_snap_pixels_and_click(app):
+    panel = TimelinePanel()
+    try:
+        panel.resize(740, 300)
+        panel.show()
+        panel.set_traces([trace('one', 'job')])
+        panel.measure.trigger()
+        app.processEvents()
+        canvas = panel.canvas
+        selected = []
+        canvas.span_clicked.connect(selected.append)
+        click_span(canvas, 2)
+        assert selected == [2]
+        for factor in (1, 1000):
+            canvas.zoom(factor, .2)
+            for distance in (5, 7):
+                point = QPointF(canvas._x(20) + distance, canvas.HEADER + 5)
+                time, marker = canvas._snap(point, Qt.KeyboardModifier.NoModifier)
+                assert (time == 20) == (distance == 5)
+                assert canvas._snap(point, Qt.KeyboardModifier.AltModifier)[1] is None
+    finally:
+        delete_widget(panel)
+
+
+def test_measurement_narrow_and_lane_preferences(app):
+    panel = TimelinePanel()
+    try:
+        panel.resize(240, 280)
+        panel.show()
+        app.processEvents()
+        assert not panel.measure.isEnabled()
+        panel.set_traces([trace('one', 'job')])
+        panel.measure.trigger()
+        app.processEvents()
+        canvas = panel.canvas
+        panel.resize(160, 280)
+        app.processEvents()
+        x = (canvas._x(10) + canvas._x(20)) / 2
+        for row, expected in [(1, 10), (2, 20)]:
+            point = QPointF(x, canvas.HEADER + row * canvas.ROW + 5)
+            assert canvas._snap(point, Qt.KeyboardModifier.NoModifier)[0] == expected
+        canvas.set_max_depth(0)
+        assert canvas._snap(point, Qt.KeyboardModifier.NoModifier)[1] is None
+    finally:
+        delete_widget(panel)
+
+
+@pytest.fixture
+def measuring_panel(app):
+    panel = TimelinePanel()
+    panel.resize(800, 300)
+    panel.set_traces([trace('one', 'job')])
+    panel.measure.trigger()
+    panel.show()
+    app.processEvents()
+    try:
+        yield panel
+    finally:
+        delete_widget(panel)
+
+
+@pytest.mark.parametrize('width', [0., .000001])
+@pytest.mark.parametrize('part', ['left', 'body', 'right'])
+def test_tiny_measurement_grips(measuring_panel, app, width, part):
+    canvas = measuring_panel.canvas
+    initial = Measurement(50., 50. + width)
+    canvas._set_measurement(initial)
+    app.processEvents()
+    left, right = canvas._measurement_grips()
+    start = {'left': left, 'body': (left + right) / 2, 'right': right}[part]
+    point = QPoint(round(start), canvas.HEADER + 5)
+    target = QPoint(round(canvas._x(30 if part == 'left' else 60)), point.y())
+    widget = canvas.viewport()
+    QTest.mouseMove(widget, QPoint(5, 5))
+    QTest.mouseMove(widget, point)
+    expected = Qt.CursorShape.SizeAllCursor if part == 'body' else Qt.CursorShape.SizeHorCursor
+    assert widget.cursor().shape() == expected
+    QTest.mousePress(widget, Qt.MouseButton.LeftButton, pos=point)
+    QTest.mouseRelease(widget, Qt.MouseButton.LeftButton, pos=target)
+    if part == 'body':
+        assert canvas.measurement.start_ms > initial.start_ms
+        assert canvas.measurement.duration_ms == pytest.approx(width, abs=1e-12)
+    elif part == 'left':
+        assert canvas.measurement == Measurement(30, initial.end_ms)
+    else:
+        assert canvas.measurement == Measurement(50, 60)
+
+
+@pytest.mark.parametrize('change', ['zoom', 'resize'])
+def test_interrupt_measurement_translation(measuring_panel, app, change):
+    panel = measuring_panel
+    canvas = panel.canvas
+    canvas._set_measurement(Measurement(20, 60))
+    app.processEvents()
+    widget = canvas.viewport()
+    start = QPoint(round(canvas._x(40)), canvas.HEADER + 5)
+    QTest.mousePress(widget, Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(widget, start + QPoint(20, 0))
+    last = canvas.measurement
+    assert last.start_ms > 20
+    if change == 'zoom':
+        canvas.zoom(2)
+    else:
+        panel.resize(900, 300)
+    app.processEvents()
+    assert widget.cursor().shape() == Qt.CursorShape.ArrowCursor
+    QTest.mouseRelease(widget, Qt.MouseButton.LeftButton, pos=start + QPoint(60, 0))
+    assert canvas.measurement == last
+
+
+def test_measurement_clipboard_preserves_large_offsets(measuring_panel, app):
+    panel = measuring_panel
+    from dataclasses import replace
+
+    job = trace('long', 'job')
+    root = replace(job.root, end_ns=job.root.start_ns + 13_000_000_000_000)
+    panel.set_traces([replace(job, spans=(root, *job.spans[1:]))])
+    value = Measurement(12345678.123456, 12345678.123457)
+    panel.canvas._set_measurement(value)
+    panel.copy_measurement.trigger()
+    fields = app.clipboard().text().split(' · ')
+    assert [float(field.split()[1]) for field in fields] == [
+        value.start_ms, value.end_ms, value.duration_ms]
+
+
+def test_measurement_execution_identity_and_refresh(measuring_panel):
+    from dataclasses import replace
+
+    panel = measuring_panel
+    source = trace('one', 'job')
+    panel.set_traces([source], {'one': 'job'})
+    value = Measurement(10, 20)
+    panel.canvas._set_measurement(value)
+    panel.levels.setCurrentIndex(1)
+    assert panel.canvas.measurement == value
+    renamed = replace(source, spans=(replace(source.root, name='Updated'), *source.spans[1:]))
+    panel.set_traces([renamed], {'one': 'job'})
+    assert panel.canvas.measurement == value
+    panel.set_traces([renamed], {'one': 'Updated'})
+    assert panel.canvas.measurement is None

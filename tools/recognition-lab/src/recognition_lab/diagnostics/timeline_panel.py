@@ -1,4 +1,5 @@
 """Interactive host execution timeline for retained recognition jobs."""
+from bisect import bisect_left
 from math import ceil
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSignalBlocker, Qt, Signal
@@ -6,7 +7,7 @@ from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QApplication, QAbstractScrollArea, QComboBox, QLabel,
                                QSizePolicy, QToolBar, QToolButton, QToolTip, QVBoxLayout, QWidget)
 
-from .timeline_layout import TimelineRange, event_at, layout_trace, ruler_marks
+from .timeline_layout import Measurement, format_offset, TimelineRange, event_at, layout_trace, ruler_marks
 
 
 _HOST_NOTE = ('Measured host wall-clock intervals only. Nested spans are inclusive; overlapping host '
@@ -17,10 +18,34 @@ _HOST_NOTE = ('Measured host wall-clock intervals only. Nested spans are inclusi
 _DRAG_INTERRUPTS = (QEvent.Type.Hide, QEvent.Type.UngrabMouse, QEvent.Type.WindowDeactivate)
 
 
+def _grips(left, right, offset, bounds=None):
+    """Separate handles visually while keeping the actual endpoints fixed."""
+    center = (left + right) / 2
+    if bounds:
+        low, high = bounds
+        offset = min(offset, (high - low) / 2)
+        center = min(max(center, low + offset), high - offset)
+    return min(left, center - offset), max(right, center + offset)
+
+
+def _part(x, left, right):
+    radius = min(4, (right - left) / 3)
+    if abs(x - left) <= radius:
+        return 'left'
+    if abs(x - right) <= radius:
+        return 'right'
+    return 'body' if left <= x <= right else 'outside'
+
+
 class TimelineCanvas(QAbstractScrollArea):
     """Paint a fixed ruler/labels and scroll measured bars in logical Qt pixels."""
     span_clicked = Signal(int)
     view_changed = Signal()
+    measurement_changed = Signal()
+    measuring = False
+    measurement = None
+    _pending = None
+    _snapped = ()
     HEADER = 26
     ROW = 24
     PAN_STEPS = 1_000_000_000
@@ -45,15 +70,47 @@ class TimelineCanvas(QAbstractScrollArea):
 
     def _cancel_drag(self):
         self._drag = None
+        self._pending = None
+        self._snapped = ()
         self.viewport().unsetCursor()
+        self.viewport().update()
+
+    def set_measuring(self, enabled):
+        self._cancel_drag()
+        self.measuring = enabled
+
+    def clear_measurement(self):
+        self._cancel_drag()
+        self._set_measurement(None)
+
+    def _set_measurement(self, value):
+        self.measurement = value
+        self.viewport().update()
+        self.measurement_changed.emit()
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape and (self._pending or self.measurement):
+            if self._pending:
+                original = self._pending[1]
+                self._cancel_drag()
+                self._set_measurement(original)
+            else:
+                self.clear_measurement()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def set_trace(self, trace):
         self._cancel_drag()
         self._vertical_fraction = 0.
         QToolTip.hideText()
+        if trace is None or self.trace is None or trace.id != self.trace.id:
+            self.clear_measurement()
         self.trace = trace
         self.lanes = layout_trace(trace) if trace is not None else ()
         self.visible_lanes = self.lanes
+        self._boundaries = {id(lane): sorted({t for e in lane.events for t in (e.start_ms, e.end_ms)})
+                            for lane in self.lanes}
         self.events = {event.span.id: event for lane in self.lanes for event in lane.events}
         self.max_depth = None
         self.selected_span_id = None
@@ -64,6 +121,7 @@ class TimelineCanvas(QAbstractScrollArea):
         self.view_changed.emit()
 
     def set_max_depth(self, depth):
+        self._cancel_drag()
         self.max_depth = depth
         self.visible_lanes = tuple(lane for lane in self.lanes if depth is None or lane.depth <= depth)
         self._sync_scrollbars()
@@ -91,6 +149,8 @@ class TimelineCanvas(QAbstractScrollArea):
             self._syncing_scrollbars = False
 
     def resizeEvent(self, event):
+        if self._pending or not self._drag:
+            self._cancel_drag()
         super().resizeEvent(event)
         self._sync_scrollbars()
 
@@ -108,6 +168,8 @@ class TimelineCanvas(QAbstractScrollArea):
     def _set_range(self, view):
         if view == self.time_range:
             return
+        if self._pending or not self._drag:
+            self._cancel_drag()
         self.time_range = view
         self._sync_scrollbars()
         self.viewport().update()
@@ -213,6 +275,9 @@ class TimelineCanvas(QAbstractScrollArea):
             painter.drawLine(QPointF(x, self.HEADER), QPointF(x, height))
         painter.setClipRect(QRectF(left, self.HEADER, right - left, max(0, height - self.HEADER)),
                             Qt.ClipOperation.IntersectClip)
+        if self.measurement:
+            a, b = self._marks()
+            painter.fillRect(QRectF(a, self.HEADER, b - a, height), QColor(218, 139, 22, 42))
         for row in rows:
             lane = self.visible_lanes[row]
             y = self.HEADER + row * self.ROW - scroll + 3
@@ -248,6 +313,18 @@ class TimelineCanvas(QAbstractScrollArea):
                     painter.drawText(QRectF(tx0 + 4, y, tx1 - tx0 - 8, self.ROW - 6),
                                      Qt.AlignmentFlag.AlignVCenter,
                                      font.elidedText(text, Qt.TextElideMode.ElideRight, int(tx1 - tx0 - 8)))
+        if self.measurement:
+            for x in self._marks():
+                if left <= x <= right:
+                    color = QColor('#e39218')
+                    painter.setPen(QPen(color, 2 if x in self._snapped else 1))
+                    painter.drawLine(QPointF(x, self.HEADER), QPointF(x, height))
+            if self.measuring:
+                for x in self._measurement_grips():
+                    painter.fillRect(QRectF(x - 3, self.HEADER, 6, 10), QColor('#e39218'))
+            for x in self._snapped:
+                if left <= x <= right:
+                    painter.fillRect(QRectF(x - 5, self.HEADER, 10, 5), palette.text())
         painter.restore()
         painter.fillRect(QRectF(0, 0, width, self.HEADER), palette.window())
         painter.setPen(palette.text().color())
@@ -270,8 +347,84 @@ class TimelineCanvas(QAbstractScrollArea):
         painter.drawLine(QPointF(left, 0), QPointF(left, height))
         painter.drawLine(QPointF(0, self.HEADER), QPointF(width, self.HEADER))
 
+    def _marks(self):
+        return self._x(self.measurement.start_ms), self._x(self.measurement.end_ms)
+
+    def _measurement_grips(self):
+        a, b = self._marks()
+        left, right = self._axis()
+        bounds = (left, right) if left <= a <= b <= right else None
+        return _grips(a, b, 7, bounds)
+
+    def _measurement_part(self, point):
+        left, right = self._axis()
+        if not (self.measuring and self.trace and left <= point.x() <= right and point.y() >= self.HEADER):
+            return None
+        return _part(point.x(), *self._measurement_grips()) if self.measurement else 'outside'
+
+    def _measurement_cursor(self, part):
+        if part is None:
+            self.viewport().unsetCursor()
+        else:
+            self.viewport().setCursor(Qt.CursorShape.SizeAllCursor if part == 'body' else
+                                      Qt.CursorShape.CrossCursor if part == 'outside' else
+                                      Qt.CursorShape.SizeHorCursor)
+
+    def _snap(self, point, modifiers):
+        left, right = self._axis()
+        view = self.time_range
+        time = view.time_at((point.x() - left) / (right - left))
+        if modifiers & Qt.KeyboardModifier.AltModifier:
+            return time, None
+        scroll = self.verticalScrollBar().value()
+        row = int((point.y() - self.HEADER + scroll) // self.ROW)
+        candidates = [(0., False), (self.trace.root.duration_ms, False)]
+        last = ceil((scroll + self.viewport().height() - self.HEADER) / self.ROW)
+        for index in range(scroll // self.ROW, min(last, len(self.visible_lanes))):
+            times = self._boundaries[id(self.visible_lanes[index])]
+            pos = bisect_left(times, time)
+            candidates.extend((t, index == row) for t in times[max(0, pos - 1):pos + 1])
+        choices = [(round(abs(self._x(t) - point.x()), 8), not local, t) for t, local in candidates
+                   if left <= self._x(t) <= right and abs(self._x(t) - point.x()) <= 6]
+        if choices:
+            snapped = min(choices)[2]
+            return snapped, self._x(snapped)
+        return time, None
+
+    def _measure_move(self, event):
+        start, original, part, anchor, fixed_snap = self._pending
+        point = event.position()
+        if not self._drag and (point - start).manhattanLength() < QApplication.startDragDistance():
+            return
+        self._drag = True
+        extent = self.trace.root.duration_ms
+        if part == 'body':
+            delta = (point.x() - start.x()) * self.time_range.width_ms / (self._axis()[1] - self._axis()[0])
+            result = original.translate(delta, extent)
+        else:
+            time, moving_snap = self._snap(point, event.modifiers())
+            self._snapped = tuple(x for x in (fixed_snap, moving_snap) if x is not None)
+            result = Measurement.between(anchor, time, extent)
+        self._set_measurement(result)
+
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
+            point = event.position()
+            part = self._measurement_part(point)
+            if part:
+                self.setFocus()
+                QToolTip.hideText()
+                anchor = fixed_snap = None
+                if part == 'outside':
+                    anchor, fixed_snap = self._snap(point, event.modifiers())
+                elif part == 'left':
+                    anchor = self.measurement.end_ms
+                elif part == 'right':
+                    anchor = self.measurement.start_ms
+                self._pending = point, self.measurement, part, anchor, fixed_snap
+                self._measurement_cursor(part)
+                event.accept()
+                return
             value = self._hit(event.position())
             if value is not None:
                 self.span_clicked.emit(value.span.id)
@@ -287,7 +440,15 @@ class TimelineCanvas(QAbstractScrollArea):
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event):
-        if self._drag:
+        if self._pending and event.button() == Qt.MouseButton.LeftButton:
+            self._measure_move(event)
+            clicked = None if self._drag else self._hit(self._pending[0])
+            self._cancel_drag()
+            if clicked:
+                self.span_clicked.emit(clicked.span.id)
+            event.accept()
+            return
+        if self._drag and not self._pending:
             self._cancel_drag()
             event.accept()
             return
@@ -295,6 +456,8 @@ class TimelineCanvas(QAbstractScrollArea):
 
     def mouseDoubleClickEvent(self, event):
         value = self._hit(event.position())
+        if self.measuring:
+            return self.mousePressEvent(event)
         if value and event.button() == Qt.MouseButton.LeftButton:
             self.span_clicked.emit(value.span.id)
             self._set_range(self.time_range.fit_interval(value.start_ms, value.end_ms))
@@ -303,6 +466,10 @@ class TimelineCanvas(QAbstractScrollArea):
         super().mouseDoubleClickEvent(event)
 
     def mouseMoveEvent(self, event):
+        if self._pending:
+            self._measure_move(event)
+            event.accept()
+            return
         if self._drag:
             start, view = self._drag
             dx = start - event.position().x()
@@ -312,6 +479,8 @@ class TimelineCanvas(QAbstractScrollArea):
                 self._set_range(view.pan_pixels(dx, right - left))
             event.accept()
             return
+        part = self._measurement_part(event.position())
+        self._measurement_cursor(part)
         value = self._hit(event.position())
         if value is None:
             point = event.position()
@@ -337,6 +506,8 @@ class TimelineCanvas(QAbstractScrollArea):
         super().mouseMoveEvent(event)
 
     def leaveEvent(self, event):
+        if not self._drag and not self._pending:
+            self.viewport().unsetCursor()
         QToolTip.hideText()
         super().leaveEvent(event)
 
@@ -392,6 +563,7 @@ class TimelineOverview(QWidget):
         self._cache = None
         self._trace = canvas.trace
         self._drag = None
+        canvas.measurement_changed.connect(self.update)
         canvas.view_changed.connect(self._view_changed)
 
     def _view_changed(self):
@@ -447,7 +619,7 @@ class TimelineOverview(QWidget):
                                         height - int(height > 1)), color)
         painter.setPen(palette.text().color())
         font = painter.fontMetrics()
-        label = f'{self.canvas.trace.root.duration_ms:.6f}'.rstrip('0').rstrip('.') + ' ms'
+        label = format_offset(self.canvas.trace.root.duration_ms)
         left, width = self._axis()
         available = max(0, width - font.horizontalAdvance('0') - 6)
         label = font.elidedText(label, Qt.TextElideMode.ElideLeft, available)
@@ -456,7 +628,7 @@ class TimelineOverview(QWidget):
                              Qt.AlignmentFlag.AlignVCenter, '0')
             painter.drawText(QRectF(left, 42, width, 18), Qt.AlignmentFlag.AlignRight |
                              Qt.AlignmentFlag.AlignVCenter, label)
-        self.setToolTip(f'0 – {self.canvas.trace.root.duration_ms:.6f} ms')
+        self.setToolTip(f'0 – {format_offset(self.canvas.trace.root.duration_ms)}')
         painter.end()
         return image
 
@@ -484,22 +656,17 @@ class TimelineOverview(QWidget):
         for x in self._handles():
             half_width = min(2, self.width() / 12)
             painter.fillRect(QRectF(x - half_width, 13, 2 * half_width, 16), color)
+        measurement = self.canvas.measurement
+        if measurement:
+            a, b = self._x(measurement.start_ms), self._x(measurement.end_ms)
+            painter.fillRect(QRectF(a, 34, max(2, b - a), 5), QColor('#e39218'))
         painter.end()
 
     def _handles(self):
-        left, right = self._window()
-        center = (left + right) / 2
-        offset = min(7, self._axis()[0] * .7)
-        return min(left, center - offset), max(right, center + offset)
+        return _grips(*self._window(), min(7, self._axis()[0] * .7))
 
     def _part(self, x):
-        left, right = self._handles()
-        radius = min(4, (right - left) / 3)
-        if abs(x - left) <= radius:
-            return 'left'
-        if abs(x - right) <= radius:
-            return 'right'
-        return 'body' if left <= x <= right else 'outside'
+        return _part(x, *self._handles())
 
     def mousePressEvent(self, event):
         if not self.canvas.trace or event.button() != Qt.MouseButton.LeftButton:
@@ -576,12 +743,29 @@ class TimelinePanel(QWidget):
             controls.addWidget(control)
         self.note = QLabel('Host, not GPU'); self.note.setToolTip(_HOST_NOTE); controls.addWidget(self.note)
         self.canvas = TimelineCanvas(); self.canvas.setToolTip(_HOST_NOTE); layout.addWidget(self.canvas, 1)
+        self.measure = controls.addAction('Measure')
+        controls.insertAction(controls.actions()[0], self.measure)
+        self.measure.setCheckable(True)
+        self.measure.setToolTip('Drag to measure. Hold Option/Alt to bypass snapping.')
+        self.measure.toggled.connect(self.canvas.set_measuring)
+        self.clear_measurement = controls.addAction('Clear')
+        self.clear_measurement.triggered.connect(self.canvas.clear_measurement)
+        self.fit_measurement = controls.addAction('Fit range')
+        self.fit_measurement.triggered.connect(self._fit_measurement)
+        self.copy_measurement = controls.addAction('Copy')
+        self.copy_measurement.triggered.connect(self._copy_measurement)
+        self.readout = QLabel()
+        self.readout.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        layout.insertWidget(1, self.readout)
+        self.canvas.measurement_changed.connect(self._measurement_changed)
+        self._measurement_changed()
         self.overview = TimelineOverview(self.canvas)
         layout.addWidget(self.overview)
         self.overview_toggle.toggled.connect(self.overview.setVisible)
         self.fit_selected.clicked.connect(self._fit_selected)
         self._traces = ()
         self._trace_labels = ()
+        self._execution_ids = {}
         self._by_id = {}
         self.jobs.currentIndexChanged.connect(self._job_changed)
         self.levels.currentIndexChanged.connect(self._level_changed)
@@ -627,7 +811,7 @@ class TimelinePanel(QWidget):
 
     def set_traces(self, traces, execution_ids=None):
         traces = tuple(traces)
-        execution_ids = execution_ids or {}
+        execution_ids = {trace.id: (execution_ids or {}).get(trace.id) for trace in traces}
         labels = []
         for trace in traces:
             name = trace.root.name
@@ -637,9 +821,12 @@ class TimelinePanel(QWidget):
             suffix = '' if trace.root.status == 'bounds' else f' · {trace.root.duration_ms:.3f} ms'
             labels.append(f'{name}{suffix}')
         labels = tuple(labels)
-        if traces == self._traces and labels == self._trace_labels:
+        if traces == self._traces and labels == self._trace_labels and execution_ids == self._execution_ids:
             return
         old_trace = self.canvas.trace
+        if self._execution_ids.get(self.active_trace_id) != execution_ids.get(self.active_trace_id):
+            self.canvas.clear_measurement()
+        self._execution_ids = execution_ids
         self._traces = traces
         self._trace_labels = labels
         self._by_id = {trace.id: trace for trace in traces}
@@ -684,6 +871,26 @@ class TimelinePanel(QWidget):
     def _selected_event(self):
         return self.canvas.events.get(self.canvas.selected_span_id)
 
+    def _measurement_changed(self):
+        value = self.canvas.measurement
+        for action in (self.clear_measurement, self.fit_measurement, self.copy_measurement):
+            action.setEnabled(value is not None)
+        self.readout.setVisible(value is not None)
+        if value:
+            start, end, duration = map(format_offset, (value.start_ms, value.end_ms, value.duration_ms))
+            self.readout.setText(f'Δ {duration}   ·   {start} – {end}')
+            self.readout.setToolTip(f'Start {start} · End {end} · Duration {duration}')
+
+    def _copy_measurement(self):
+        value = self.canvas.measurement
+        # Python's shortest round-trip decimal preserves the stored millisecond offsets.
+        QApplication.clipboard().setText(
+            f'Start {value.start_ms!r} ms · End {value.end_ms!r} ms · Duration {value.duration_ms!r} ms')
+
+    def _fit_measurement(self):
+        value = self.canvas.measurement
+        self.canvas._set_range(self.canvas.time_range.fit_interval(value.start_ms, value.end_ms))
+
     def _fit_selected(self):
         event = self._selected_event()
         if event:
@@ -692,6 +899,7 @@ class TimelinePanel(QWidget):
     def _view_changed(self):
         view = self.canvas.time_range
         active = self.canvas.trace is not None
+        self.measure.setEnabled(active)
         self.fit_selected.setEnabled(self._selected_event() is not None)
         zoom = f'{view.zoom_factor:,.2f}'.rstrip('0').rstrip('.')
         self.zoom_label.setText(zoom + '×')
