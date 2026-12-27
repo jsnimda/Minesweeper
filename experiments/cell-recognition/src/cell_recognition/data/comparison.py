@@ -134,8 +134,8 @@ class SurfacePairSampler:
 class SurfaceComparisonDataset(Dataset[ComparisonSample]):
     """Set epoch between fully consumed loader iterations, including persistent workers."""
 
-    def __init__(self, dataset: BoardDataset, *, budget=64, weights=DEFAULT_WEIGHTS, seed=0):
-        self.boards = TorchBoardDataset(dataset, extraction_mode="adaptive")
+    def __init__(self, dataset: BoardDataset, *, budget=64, weights=DEFAULT_WEIGHTS, seed=0, extraction_method="hybrid"):
+        self.boards = TorchBoardDataset(dataset, extraction_mode="adaptive", extraction_method=extraction_method)
         self.sampler = SurfacePairSampler(budget, weights, seed)
         self._epoch = torch.zeros((), dtype=torch.long).share_memory_()
 
