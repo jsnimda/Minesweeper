@@ -273,3 +273,54 @@ def test_classic_shared_surface_and_foreground_constraints(mode, colorfulness):
         assert measurement.value >= policy.min_foreground_contrast
     scopes = color.build_color_scopes(mode=mode, colorfulness=colorfulness, policy=policy)
     assert scope_contains(scopes['surface'], result.colors['covered'][0])
+
+
+def test_named_appearance_mode_weights():
+    from synthetic_scenes.sampling.constants.appearance import style
+
+    assert style.SAFE_APPEARANCE_MODE_WEIGHTS == {"default": 50, "mixed": 50}
+    assert style.EXTENDED_APPEARANCE_MODE_WEIGHTS == {"default": 15, "mixed": 85}
+    assert style.APPEARANCE_MODE_WEIGHTS == style.EXTENDED_APPEARANCE_MODE_WEIGHTS
+    for weights in (style.SAFE_APPEARANCE_MODE_WEIGHTS, style.EXTENDED_APPEARANCE_MODE_WEIGHTS):
+        assert sum(weights.values()) == 100
+
+
+def test_shared_and_active_colorfulness():
+    ranges = {
+        "neutral": (0, 0.10),
+        "subtle": (0.10, 0.35),
+        "colorful": (0.35, 0.70),
+        "vibrant": (0.70, 0.95),
+    }
+    shared = defaults.SHARED_SURFACE_COLORFULNESS_DISTRIBUTION
+    assert shared == {name: {"weight": 25, "relative_chroma": bounds} for name, bounds in ranges.items()}
+    assert sum(item["weight"] for item in shared.values()) == 100
+    active = ColorPolicy().surface_colorfulness_distribution
+    assert [item["weight"] for item in active.values()] == [25, 35, 30, 10]
+    assert {name: item["relative_chroma"] for name, item in active.items()} == ranges
+
+
+def test_semantic_foreground_ranges():
+    full = (0, 1)
+    hue = (0, 360)
+    assert defaults.EXTENDED_FOREGROUND_RANGES == (full, (0, 0.25), hue)
+    assert defaults.SAFE_FOREGROUND_RANGES == {
+        "digit": defaults.EXTENDED_FOREGROUND_RANGES,
+        "flag_fill": ((0.35, 0.75), (0.12, 0.25), (350, 45)),
+        "flag_ink": (full, (0, 0.04), hue),
+        "mine_body": (full, (0, 0.04), hue),
+        "question_mark": (full, (0, 0.15), hue),
+        "exploded_fill": ((0.45, 0.85), (0.12, 0.25), (350, 75)),
+        "wrong_flag_cross": ((0.35, 0.80), (0.12, 0.25), (350, 40)),
+        "starting_marker": (full, (0, 0.15), hue),
+    }
+    for lightness, chroma, angles in defaults.SAFE_FOREGROUND_RANGES.values():
+        ColorPolicy(foreground_lightness_range=lightness, foreground_chroma_range=chroma, hue_range=angles)
+        assert angles == hue or angles[0] > angles[1]
+
+
+def test_named_foreground_contrast():
+    assert defaults.SAFE_MIN_FOREGROUND_CONTRAST == 3
+    assert defaults.SAFE_CHALLENGING_FOREGROUND_MIN_CONTRAST is None
+    assert defaults.EXTENDED_MIN_FOREGROUND_CONTRAST == defaults.MIN_FOREGROUND_CONTRAST == 2
+    assert defaults.EXTENDED_CHALLENGING_FOREGROUND_MIN_CONTRAST == defaults.CHALLENGING_FOREGROUND_MIN_CONTRAST == 1.5
