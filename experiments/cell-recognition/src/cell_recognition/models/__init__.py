@@ -1,6 +1,7 @@
 """Cell recognition models."""
 
 from .adaptive_encoder import AdaptiveCellEncoder
+from .adaptive_content import AdaptiveContentNet
 from .adaptive_surface_film import AdaptiveSurfaceFiLMNet
 from .adaptive_surface_proto import AdaptiveSurfaceProtoNet
 from .architecture import ModelSpec, create_model
@@ -14,5 +15,6 @@ from .surface_comparison import (
 )
 
 __all__ = ["BoardConditionedComparison", "DirectRGBComparison", "SharedSpatialComparison",
+           "AdaptiveContentNet",
            "AdaptiveCellEncoder", "AdaptiveSurfaceFiLMNet", "AdaptiveSurfaceProtoNet", "BoardContextNet", "CellEncoder", "DualHeadCellCNN", "DualHeadOutput", "IndependentCellCNN",
            "ModelSpec", "board_statistics", "create_model"]
