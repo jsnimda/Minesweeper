@@ -2,6 +2,7 @@
 
 import torch
 
+from .checkpoints import REFERENCE_EXTRACTOR
 from ._runs import _evaluate_run, _inspection, _read_run, _run_epochs
 from .content_training import (
     ARCHITECTURE, ContentConfig, evaluate_content, make_content_loader, train_content_epoch,
@@ -17,6 +18,7 @@ def read_content_checkpoint(path):
     state = torch.load(path, map_location="cpu", weights_only=True)
     if not isinstance(state, dict) or state.get("format") != FORMAT:
         raise ValueError("Expected a content checkpoint")
+    state["config"].setdefault("extraction_implementation", REFERENCE_EXTRACTOR)
     config = ContentConfig(**state["config"], _resolve_paths=False)
     if state["architecture"] != config.architecture or state["labels"] != label_contract():
         raise ValueError("Incompatible content architecture or labels")
@@ -43,6 +45,7 @@ def load_content_model(run_dir, checkpoint="best", device="auto"):
 def evaluate_content_run(run_dir, split="test", checkpoint="best", device="auto", *, dataset_root=None, progress=False):
     """Check train/val inventory and validate dataset images before evaluation."""
     state = _read_run(run_dir, checkpoint, read_content_checkpoint)
+    state["config"].setdefault("extraction_implementation", REFERENCE_EXTRACTOR)
     config = ContentConfig(**state["config"], _resolve_paths=False)
     return _evaluate_run(state, config, split, device, dataset_root, _load_model,
                          make_content_loader, evaluate_content, progress=progress)

@@ -119,7 +119,10 @@ def test_fixed_evaluation_and_metrics():
     model = BoardConditionedComparison()
     for param in model.parameters():
         param.data.zero_()
+    calls = []
+    model.pair_encoder.register_forward_hook(lambda m, inputs, out: calls.append(len(out)))
     result = evaluate_comparison(model, data, config(context_dropout=1))
+    assert calls == [6]
     assert result == evaluate_comparison(model, data, config())
     for metrics in (result["primary"], result["context_free"]):
         assert (metrics["tp"], metrics["fp"], metrics["tn"], metrics["fn"]) == (1, 2, 0, 0)

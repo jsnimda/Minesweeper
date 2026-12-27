@@ -9,6 +9,7 @@ import torch
 from torch.nn.functional import binary_cross_entropy_with_logits
 from torch.utils.data import DataLoader
 
+from .checkpoints import REFERENCE_EXTRACTOR, TORCH_EXTRACTOR
 from .data.comparison import (
     DEFAULT_WEIGHTS, PairCategory, SamplingDiagnostics, SurfaceComparisonDataset,
     SurfacePairSampler,
@@ -51,8 +52,11 @@ class ComparisonConfig:
     precision: str = "fp32"
     context_dropout: float = 0.30
     threshold: float = 0.5
+    extraction_implementation: str = TORCH_EXTRACTOR
 
     def __post_init__(self):
+        if self.extraction_implementation not in (REFERENCE_EXTRACTOR, TORCH_EXTRACTOR):
+            raise ValueError("Invalid extraction implementation")
         for name in ("dataset_root", "run_dir"):
             value = getattr(self, name)
             if not isinstance(value, (str, Path)) or not str(value).strip():
@@ -90,7 +94,7 @@ class ComparisonConfig:
 def make_comparison_loader(source, config, *, training=False):
     dataset = SurfaceComparisonDataset(
         source, budget=config.pair_budget, weights=config.weights, seed=config.pair_seed,
-        extraction_method=config.extraction_method,
+        extraction_method=config.extraction_method, native=config.extraction_implementation == TORCH_EXTRACTOR,
     )
     return DataLoader(
         dataset, batch_size=config.batch_size, shuffle=training, collate_fn=list,
@@ -99,8 +103,8 @@ def make_comparison_loader(source, config, *, training=False):
     )
 
 
-def _forward(model, sample, device, context, reverse_count=0):
-    board = sample.board
+def _forward(model, sample, device, context, reverse_count=0, *, both=False):
+    board = sample.prepare(device)
     images = board.images.to(device)
     indices = sample.pair_indices
     if reverse_count:
@@ -119,7 +123,11 @@ def _forward(model, sample, device, context, reverse_count=0):
             features = model.encode_board(
                 images, board.rows, board.columns, board.extraction_valid.to(device),
             )
-        return model.compare_encoded(maps[first], maps[second], features)
+        left, right = maps[first], maps[second]
+        if both:
+            pairs = model.encode_pairs(left, right)
+            return model.classify_pairs(pairs, features), model.classify_pairs(pairs)
+        return model.compare_encoded(left, right, features)
     return model.compare_encoded(maps[first], maps[second])
 
 
@@ -136,7 +144,13 @@ def _require_pairs(stats, split):
 
 
 def _resolution(batch):
-    return "/".join(sorted({resolution(sample.board.images) for sample in batch})) or "n/a"
+    def size(sample):
+        if sample.native is None:
+            return resolution(sample.board.images)
+        board = sample.native.boards[0]
+        return f"{board.output_height}×{board.output_width}"
+
+    return "/".join(sorted({size(sample) for sample in batch})) or "n/a"
 
 
 def train_comparison_epoch(model, loader, optimizer, config, epoch, *, description=None):
@@ -173,14 +187,15 @@ def train_comparison_epoch(model, loader, optimizer, config, epoch, *, descripti
                 continue
             count = sum(len(sample.targets) for sample in batch)
             loss = torch.stack(losses).sum()
-            if not torch.isfinite(loss):
+            value = loss.item()
+            if not isfinite(value):
                 raise FloatingPointError("Nonfinite comparison loss")
             optimizer.zero_grad(set_to_none=True)
             (loss / count).backward()
             _check_gradients(model)
             optimizer.step()
             updates += 1
-            total_loss += loss.item()
+            total_loss += value
             if update:
                 total_correct += torch.stack(correct).sum().item()
                 update(_resolution(batch), stats.actual, total_loss, total_correct)
@@ -265,11 +280,12 @@ def evaluate_comparison(model, loader, config, *, description=None):
                 n = len(sample.targets)
                 if not n:
                     continue
-                logits = _forward(model, sample, device, fallback is not None, min(n, 4))
-                primary.add(sample, logits.cpu(), config.threshold)
                 if fallback is not None:
+                    logits, free = _forward(model, sample, device, True, min(n, 4), both=True)
+                    fallback.add(sample, free.cpu(), config.threshold)
+                else:
                     logits = _forward(model, sample, device, False, min(n, 4))
-                    fallback.add(sample, logits.cpu(), config.threshold)
+                primary.add(sample, logits.cpu(), config.threshold)
             if update:
                 correct = primary.confusion[0] + primary.confusion[3]
                 update(_resolution(batch), stats.actual, primary.loss, correct, fallback)

@@ -2,6 +2,7 @@
 
 import torch
 
+from .checkpoints import REFERENCE_EXTRACTOR
 from ._runs import _evaluate_run, _inspection, _read_run, _run_epochs
 from .comparison_training import (
     ARCHITECTURES, ComparisonConfig, evaluate_comparison, make_comparison_loader,
@@ -17,6 +18,7 @@ def read_comparison_checkpoint(path):
     state = torch.load(path, map_location="cpu", weights_only=True)
     if not isinstance(state, dict) or state.get("format") != FORMAT:
         raise ValueError("Expected a surface comparison checkpoint")
+    state["config"].setdefault("extraction_implementation", REFERENCE_EXTRACTOR)
     config = ComparisonConfig(**state["config"])
     if state["architecture"] != config.architecture or state["labels"] != label_contract():
         raise ValueError("Incompatible comparison architecture or labels")

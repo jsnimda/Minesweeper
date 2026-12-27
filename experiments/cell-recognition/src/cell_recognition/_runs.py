@@ -2,6 +2,7 @@
 
 from dataclasses import asdict
 import json
+import sys
 from pathlib import Path
 from pickle import UnpicklingError
 from time import perf_counter
@@ -36,6 +37,9 @@ def _evaluate_run(state, config, split, device, dataset_root, load_model, make_l
     if split not in (config.validation_split, config.test_split):
         raise ValueError("Expected a validation or test split")
     root = Path(config.dataset_root if dataset_root is None else dataset_root).resolve()
+    if progress:
+        print(f"Checking dataset identity and images: {root} ({config.extraction_implementation})",
+              file=sys.stderr, flush=True)
     train = BoardDataset(root, config.train_split)
     validation = BoardDataset(root, config.validation_split)
     if _dataset_identity(train, validation) != state["dataset"]:
@@ -103,8 +107,12 @@ def _run_epochs(config, resume, format_id, reader, architectures, make_loader, t
                 evaluate, selection_metric, validation_loss, *, progress=None):
     path = Path(config.run_dir)
     device = select_device(config.device)
+    if progress is not None:
+        print(f"Device: {device}; opening dataset {config.dataset_root}", file=sys.stderr, flush=True)
     source = BoardDataset(config.dataset_root, config.train_split)
     validation = BoardDataset(config.dataset_root, config.validation_split)
+    if not len(source) or not len(validation):
+        raise ValueError("Configured training and validation splits must both contain boards")
     identity = _dataset_identity(source, validation)
     if not resume:
         path.mkdir(parents=True, exist_ok=False)
@@ -121,6 +129,11 @@ def _run_epochs(config, resume, format_id, reader, architectures, make_loader, t
             _recover_artifacts(path, state, reader)
             if config.epochs == state["completed_epochs"]:
                 return _inspection(_read_run(path, "last", reader))
+        if progress is not None:
+            print(f"Preparing loaders: {config.train_split} {len(source)} boards, "
+                  f"{config.validation_split} {len(validation)} boards; "
+                  f"{config.extraction_method} ({config.extraction_implementation})",
+                  file=sys.stderr, flush=True)
         train = make_loader(source, config, training=True)
         val = make_loader(validation, config)
         seed_training(config.seed)

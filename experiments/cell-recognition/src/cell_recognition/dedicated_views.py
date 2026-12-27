@@ -1,6 +1,7 @@
 """Bounded notebook diagnostics for dedicated models."""
 
 from collections import Counter
+from dataclasses import replace
 from html import escape
 from random import Random
 
@@ -12,6 +13,7 @@ from . import comparison_runs, content_runs, dedicated
 from .comparison_training import _forward, _sampling, make_comparison_loader
 from .content_training import make_content_loader
 from .data.comparison import PairCategory, SamplingDiagnostics
+from .data.native import NativeBoardSample, collate_native_boards, single_board_cells
 from .dataset import BoardDataset
 from .labels import CONTENT_CLASSES, VISIBLE_CLASSES
 from .notebook_reporting import html_table
@@ -108,7 +110,7 @@ def history(family, run_dir):
 
 
 def _image(board, index):
-    rgb = (board.images[index].permute(1, 2, 0) * 255).byte().numpy()
+    rgb = (board.images[index].permute(1, 2, 0) * 255).byte().cpu().numpy()
     return Image.fromarray(rgb).resize((80, 80), Image.Resampling.NEAREST)
 
 
@@ -134,14 +136,19 @@ def _source_board(root, board, cells):
     display(image)
 
 
-def _sample(config, root, split, limit, seed):
+def _sample(config, root, split, limit, seed, device="cpu"):
     source = BoardDataset(root, split)
     comparison = isinstance(config, dedicated.COMPARISON)
     loader = make_comparison_loader if comparison else make_content_loader
     dataset = loader(source, config).dataset
     rng = Random(seed)
     for index in rng.sample(range(len(source)), min(limit, len(source))):
-        yield dataset[index]
+        sample = dataset[index]
+        if comparison and sample.native is not None:
+            sample = replace(sample, board=sample.prepare(device), native=None)
+        elif isinstance(sample, NativeBoardSample):
+            sample = single_board_cells(collate_native_boards([sample]), device)
+        yield sample
 
 
 def verify(config, *, dataset_root=None, limit=8, seed=42):
@@ -151,7 +158,8 @@ def verify(config, *, dataset_root=None, limit=8, seed=42):
     manifest = sources[0].manifest
     print("Split inventory", root, manifest["dataset_name"], manifest["config_sha256"],
           {source.split: len(source) for source in sources})
-    print(f"Representative inspection only · adaptive {config.extraction_method} · sampled train boards (up to {limit}, seed {seed})")
+    print(f"Representative inspection only · adaptive {config.extraction_method} · "
+          f"{config.extraction_implementation} · sampled train boards (up to {limit}, seed {seed})")
     comparison = isinstance(config, dedicated.COMPARISON)
     stats = SamplingDiagnostics()
     sizes, content, states = Counter(), Counter(), Counter()
@@ -222,23 +230,28 @@ def evaluate(family, run_dir, split="test", checkpoint="best", device="auto", *,
     conditioned = config.architecture == dedicated.MODEL_C
     remaining = {True: 4, False: 4}
     root = dataset_root or config.dataset_root
-    for sample in _sample(config, root, split, limit, seed):
+    target_device = next(model.parameters()).device
+    for sample in _sample(config, root, split, limit, seed, target_device):
         if not any(remaining.values()):
             break
         board = sample.board if comparison else sample
-        target_device = next(model.parameters()).device
         if comparison:
             if not len(sample.targets):
                 continue
-            scores = _forward(model, sample, target_device, conditioned).sigmoid().cpu()
-            free = _forward(model, sample, target_device, False).sigmoid().cpu() if conditioned else None
+            if conditioned:
+                logits, fallback = _forward(model, sample, target_device, True, both=True)
+                free = fallback.sigmoid().cpu()
+            else:
+                logits = _forward(model, sample, target_device, False)
+                free = None
+            scores = logits.sigmoid().cpu()
             correct = (scores >= config.threshold) == sample.targets
             indices = range(len(scores))
         else:
             indices = board.extraction_valid.nonzero().flatten()
             if not len(indices):
                 continue
-            scores, predictions = model(board.images[indices].to(target_device)).softmax(1).cpu().max(1)
+            scores, predictions = model(board.images.to(target_device)[indices.to(target_device)]).softmax(1).cpu().max(1)
             correct = predictions == board.content[indices]
         for i in Random(seed).sample(range(len(indices)), len(indices)):
             if not any(remaining.values()):

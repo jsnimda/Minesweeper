@@ -109,7 +109,10 @@ class BoardConditionedComparison(SharedSpatialComparison):
     def compare_encoded(self, first: Tensor, second: Tensor,
                         board_features: Tensor | None = None) -> Tensor:
         """Use one shared board vector or one aligned vector per pair."""
-        pairs = self.encode_pairs(first, second)
+        return self.classify_pairs(self.encode_pairs(first, second), board_features)
+
+    def classify_pairs(self, pairs: Tensor, board_features: Tensor | None = None) -> Tensor:
+        """Apply the existing head to pooled pair features with optional context."""
         count = pairs.shape[0]
         if board_features is None:
             context = pairs.new_zeros(count, 33)

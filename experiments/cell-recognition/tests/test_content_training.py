@@ -13,6 +13,8 @@ from cell_recognition import content_runs, dataset
 from cell_recognition.checkpoints import read_checkpoint
 from cell_recognition.comparison_runs import read_comparison_checkpoint
 from cell_recognition.data import TorchBoardDataset
+from cell_recognition.data.native import prepare_native_batch
+from cell_recognition.checkpoints import REFERENCE_EXTRACTOR
 from cell_recognition.content_runs import (
     evaluate_content_run, inspect_content_run, load_content_model, read_content_checkpoint,
     run_content_experiment,
@@ -113,6 +115,8 @@ def test_sampling_and_extraction(experiment_config, monkeypatch):
     expected = list(fixed.batch_sampler)
     fixed.batch_sampler.set_epoch(3)
     assert list(fixed.batch_sampler) == expected
+    config = replace(config, extraction_implementation=REFERENCE_EXTRACTOR)
+    fixed = make_content_loader(source, config)
     original = dataset.loader.extract_cells
 
     def invalid(*args, **kwargs):
@@ -137,7 +141,7 @@ def test_mixed_resolution_loader(completed_dataset):
     _rewrite_resolution(root, "000001", body=18, path="scaled", requested=13.68)
     config = ContentConfig(root, root.parent / "run")
     loader = make_content_loader(dataset.BoardDataset(root, "train"), config)
-    assert [batch.images.shape[-1] for batch in loader] == [21, 14]
+    assert [prepare_native_batch(batch, "cpu").images.shape[-1] for batch in loader] == [21, 14]
     assert evaluate_content(AdaptiveContentNet(), loader, config)["cells"] == 111
 
 
@@ -208,3 +212,53 @@ def test_tied_best(experiment_config, monkeypatch):
     monkeypatch.setattr(content_runs, "evaluate_content", lambda *args: evaluate(*args) | {"loss": 1.0})
     assert run_content_experiment(config)["best_epoch"] == 1
     assert inspect_content_run(config.run_dir, "best")["completed_epochs"] == 1
+
+
+@pytest.mark.parametrize("method", ["hybrid", "fractional"])
+@pytest.mark.parametrize("invalid", ["none", "partial", "all"])
+def test_native_dedicated_validity(completed_dataset, method, invalid):
+    from cell_recognition.data.comparison import SurfaceComparisonDataset, SurfacePairSampler
+    from cell_recognition.data.native import NativeBoardDataset, collate_native_boards
+    from cell_recognition.models import BoardConditionedComparison
+    from cell_recognition.comparison_training import _forward
+
+    source = dataset.BoardDataset(completed_dataset[0], "train")
+    board = source[0]
+    edges = board.metadata.x_edges.copy()
+    if invalid == "partial":
+        edges[0] = -1
+    elif invalid == "all":
+        edges += board.image.shape[1]
+    boards = [replace(board, metadata=replace(board.metadata, x_edges=edges))]
+    options = dict(extraction_mode="adaptive", extraction_method=method, allow_invalid=True)
+    reference = TorchBoardDataset(boards, **options)[0]
+    native = NativeBoardDataset(boards, **options)[0]
+    if invalid != "none":
+        with pytest.raises(dataset.loader.InvalidBoardExtraction):
+            collate_native_boards([replace(native, allow_invalid=False)])
+    batch = collate_native_boards([native])
+    prepared = prepare_native_batch(batch, "cpu")
+    assert torch.equal(prepared.extraction_valid, reference.extraction_valid)
+    assert prepared.images.is_contiguous()
+    torch.testing.assert_close(prepared.images, reference.images, atol=1 / 255 + 1e-7, rtol=0)
+    assert torch.equal(prepared.images, prepare_native_batch(batch, "cpu").images)
+    sampler = SurfacePairSampler()
+    expected = sampler.sample(reference)
+    pairs = SurfaceComparisonDataset(boards, native=True, extraction_method=method)[0]
+    assert torch.equal(pairs.pair_indices, expected.pair_indices)
+    assert torch.equal(pairs.categories, expected.categories)
+    assert pairs.capacities == expected.capacities
+    assert torch.equal(pairs.prepare("cpu").images, prepared.images)
+    config = ContentConfig("data", "run", extraction_method=method)
+    if invalid == "all":
+        assert not len(pairs.targets)
+        with pytest.raises(ValueError, match="No supervised content"):
+            evaluate_content(AdaptiveContentNet(), Batches([batch]), config)
+        return
+    result = evaluate_content(AdaptiveContentNet(), Batches([batch]), config)
+    assert result["cells"] == int(reference.extraction_valid.sum())
+    model = BoardConditionedComparison().eval()
+    with torch.no_grad():
+        primary, free = _forward(model, pairs, "cpu", True, both=True)
+        assert torch.equal(primary, _forward(model, pairs, "cpu", True))
+        assert torch.equal(free, _forward(model, pairs, "cpu", False))

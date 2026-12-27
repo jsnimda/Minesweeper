@@ -12,7 +12,7 @@ from ..dataset.loader import BoardSample, InvalidBoardExtraction
 from ..extraction import ExtractionMethod
 from ..torch_extraction import extract_cells_torch
 from .batch import PackedBoardBatch
-from .board import TorchBoardDataset
+from .board import TorchBoardDataset, TorchBoardSample
 
 
 @dataclass(frozen=True)
@@ -21,6 +21,7 @@ class NativeBoardSample:
     output_height: int
     output_width: int
     extraction_method: ExtractionMethod = "fractional"
+    allow_invalid: bool = False
 
     @property
     def metadata(self):
@@ -33,7 +34,7 @@ class NativeBoardDataset(TorchBoardDataset):
     def __getitem__(self, index: int) -> NativeBoardSample:
         board = self.dataset[index]
         height, width = self.resolution_for_metadata(board.metadata)
-        return NativeBoardSample(board, height, width, self.extraction_method)
+        return NativeBoardSample(board, height, width, self.extraction_method, self.allow_invalid)
 
 
 @dataclass(frozen=True)
@@ -73,7 +74,7 @@ def collate_native_boards(boards: Sequence[NativeBoardSample]) -> NativeBoardBat
         vx = (m.x_edges[:-1] >= 0) & (m.x_edges[1:] <= width)
         vy = (m.y_edges[:-1] >= 0) & (m.y_edges[1:] <= height)
         valid = vy[:, None] & vx
-        if not valid.all():
+        if not sample.allow_invalid and not valid.all():
             raise InvalidBoardExtraction(m, valid.size, int(valid.size - np.count_nonzero(valid)))
         counts.append(rows * columns)
         shapes.append((rows, columns))
@@ -91,6 +92,16 @@ def collate_native_boards(boards: Sequence[NativeBoardSample]) -> NativeBoardBat
     packed['board_shapes'] = torch.tensor(shapes, dtype=torch.int64)
     packed['metadata'] = tuple(b.metadata for b in boards)
     return NativeBoardBatch(tuple(boards), PackedBoardBatch(**packed))
+
+
+def single_board_cells(batch: NativeBoardBatch, device=None) -> TorchBoardSample:
+    """Expose CPU labels for sampling, or materialize one board for diagnostics."""
+    board, = batch.boards
+    cells = batch.labels if device is None else prepare_native_batch(batch, device)
+    return TorchBoardSample(
+        cells.images, cells.visible, cells.surface, cells.content, cells.surface_valid,
+        cells.extraction_valid, cells.row_indices, cells.column_indices, board.metadata,
+    )
 
 
 def transfer_native_images(batch: NativeBoardBatch, device: torch.device | str) -> tuple[Tensor, ...]:

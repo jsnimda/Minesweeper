@@ -5,6 +5,7 @@ import pytest
 import torch
 
 from cell_recognition import cli, dedicated
+from cell_recognition.checkpoints import REFERENCE_EXTRACTOR, TORCH_EXTRACTOR
 from test_comparison_training import validated_config  # noqa: F401
 from test_experiment import experiment_config  # noqa: F401
 
@@ -91,6 +92,7 @@ def test_cpu_workflows(family, architecture, validated_config, tmp_path, capsys)
     saved = json.loads(capsys.readouterr().out)
     assert saved["architecture"] == architecture
     assert saved["config"]["scheduler"] == "cosine"
+    assert saved["config"]["extraction_implementation"] == TORCH_EXTRACTOR
     relocated = copytree(root, tmp_path / "relocated")
     cli.main([f"evaluate-{family}", *common, "--split", "val", "--device", "cpu",
               "--dataset-root", str(relocated)])
@@ -208,3 +210,23 @@ def test_progress_cleanup(monkeypatch, capsys):
     with pytest.raises(RuntimeError, match="forward failed"):
         evaluate_content(model, data, config, description="validation")
     assert capsys.readouterr().err.endswith("\n")
+
+
+@pytest.mark.parametrize("family", dedicated.ARCHITECTURES)
+def test_legacy_extraction(family, validated_config, tmp_path):
+    run = tmp_path / "legacy"
+    config = dedicated.configure(family, run, dataset_root=validated_config.dataset_root,
+                                 architecture=dedicated.ARCHITECTURES[family][0], device="cpu",
+                                 epochs=1, extraction_implementation=REFERENCE_EXTRACTOR)
+    dedicated.train(config)
+    for name in ("best.pt", "last.pt"):
+        path = run / name
+        state = torch.load(path, weights_only=True)
+        del state["config"]["extraction_implementation"]
+        torch.save(state, path)
+    resumed = dedicated.configure(family, run, resume=True, epochs=2)
+    assert resumed.extraction_implementation == REFERENCE_EXTRACTOR
+    assert dedicated.evaluate(family, run, "val", device="cpu")
+    dedicated.train(resumed, resume=True)
+    for checkpoint in ("best", "last"):
+        assert dedicated.inspect(family, run, checkpoint)["config"]["extraction_implementation"] == REFERENCE_EXTRACTOR

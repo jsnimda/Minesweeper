@@ -6,8 +6,10 @@ import math
 import torch
 from torch.nn.functional import cross_entropy
 
+from .checkpoints import REFERENCE_EXTRACTOR, TORCH_EXTRACTOR
 from .config import _validate_splits, _validate_training_limits, _validate_training_settings
 from .data import TorchBoardDataset, make_board_loader
+from .data.native import NativeBoardBatch, NativeBoardDataset, prepare_native_batch
 from .data.sampler import DEFAULT_CELL_BUDGET, DEFAULT_SEED
 from .labels import CONTENT_CLASSES, VISIBLE_CLASSES
 from ._progress import batches, resolution
@@ -42,8 +44,11 @@ class ContentConfig:
     validation_shuffle: bool = False
     device: str = "auto"
     _resolve_paths: InitVar[bool] = True
+    extraction_implementation: str = TORCH_EXTRACTOR
 
     def __post_init__(self, _resolve_paths):
+        if self.extraction_implementation not in (REFERENCE_EXTRACTOR, TORCH_EXTRACTOR):
+            raise ValueError("Invalid extraction implementation")
         if self.architecture != ARCHITECTURE:
             raise ValueError("Unknown content architecture")
         if self.test_split != "test" or self.validation_shuffle is not False:
@@ -58,8 +63,9 @@ class ContentConfig:
 
 
 def make_content_loader(source, config, *, training=False):
-    dataset = TorchBoardDataset(source, extraction_mode=config.extraction_mode,
-                                extraction_method=config.extraction_method, allow_invalid=True)
+    dataset_type = NativeBoardDataset if config.extraction_implementation == TORCH_EXTRACTOR else TorchBoardDataset
+    dataset = dataset_type(source, extraction_mode=config.extraction_mode,
+                           extraction_method=config.extraction_method, allow_invalid=True)
     return make_board_loader(dataset, cell_budget=config.cell_budget, workers=config.workers,
                              shuffle=training and config.train_shuffle, seed=config.sampling_seed)
 
@@ -100,11 +106,13 @@ def _epoch(model, loader, optimizer=None, description=None):
     model.train(training)
     device = next(model.parameters()).device
     count = len(CONTENT_CLASSES)
-    confusion = torch.zeros(count, count, dtype=torch.long)
-    states = torch.zeros(len(VISIBLE_CLASSES), 2, dtype=torch.long)
+    confusion = torch.zeros(count, count, dtype=torch.long, device=device)
+    states = torch.zeros(len(VISIBLE_CLASSES), 2, dtype=torch.long, device=device)
     loss_sum = excluded = updates = cells = 0
     with torch.set_grad_enabled(training), batches(loader, description, "cells") as update:
         for batch in loader:
+            if isinstance(batch, NativeBoardBatch):
+                batch = prepare_native_batch(batch, device)
             valid = batch.extraction_valid
             targets = batch.content[valid].to(device)
             size = targets.numel()
@@ -115,7 +123,11 @@ def _epoch(model, loader, optimizer=None, description=None):
                 continue
             if training:
                 optimizer.zero_grad(set_to_none=True)
-            logits = model(batch.images[valid].to(device))
+            images = batch.images.to(device)
+            if size != valid.numel():
+                indices = valid.nonzero().flatten().to(device)
+                images = images.index_select(0, indices)
+            logits = model(images)
             loss = cross_entropy(logits, targets)
             value = loss.item()
             if not math.isfinite(value):
@@ -127,18 +139,18 @@ def _epoch(model, loader, optimizer=None, description=None):
                 updates += 1
             loss_sum += value * size
             cells += size
-            predicted = logits.detach().argmax(dim=1).cpu()
-            truth = batch.content[valid]
-            confusion += torch.bincount(truth * count + predicted, minlength=count**2).view(count, count)
-            visible = batch.visible[valid]
-            states[:, 0] += torch.bincount(visible, minlength=len(VISIBLE_CLASSES))
-            states[:, 1] += torch.bincount(visible[truth == predicted], minlength=len(VISIBLE_CLASSES))
+            predicted = logits.detach().argmax(dim=1)
+            correct = (targets == predicted).long()
+            confusion.view(-1).scatter_add_(0, targets * count + predicted, torch.ones_like(targets))
+            visible = batch.visible[valid].to(device)
+            states[:, 0].scatter_add_(0, visible, torch.ones_like(visible))
+            states[:, 1].scatter_add_(0, visible, correct)
             if update:
                 update(resolution(batch.images), cells, loss_sum, int(confusion.trace()))
     if not cells:
         raise ValueError(f"No supervised content cells in split ({excluded} excluded)")
     return dict(loss=loss_sum / cells, cells=cells, excluded=excluded, updates=updates,
-                **_metrics(confusion, states))
+                **_metrics(confusion.cpu(), states.cpu()))
 
 
 def train_content_epoch(model, loader, optimizer, config, epoch, *, description=None):

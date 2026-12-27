@@ -1,7 +1,7 @@
 """Board-local surface comparisons with capacity-limited weighted sampling."""
 
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import IntEnum
 from fractions import Fraction
 from math import isqrt
@@ -13,6 +13,7 @@ from torch.utils.data import Dataset
 
 from ..dataset.loader import BoardDataset
 from ..labels import VISIBLE_CLASSES
+from .native import NativeBoardBatch, NativeBoardDataset, collate_native_boards, single_board_cells
 from .board import TorchBoardDataset, TorchBoardSample
 
 
@@ -42,6 +43,12 @@ class ComparisonSample:
     categories: Tensor
     capacities: tuple[int, ...]
     requested: int
+    native: NativeBoardBatch | None = None
+
+    def prepare(self, device):
+        if self.native is None:
+            return self.board
+        return single_board_cells(self.native, device)
 
 
 def _allocate(budget, weights, capacities, rng):
@@ -134,8 +141,11 @@ class SurfacePairSampler:
 class SurfaceComparisonDataset(Dataset[ComparisonSample]):
     """Set epoch between fully consumed loader iterations, including persistent workers."""
 
-    def __init__(self, dataset: BoardDataset, *, budget=64, weights=DEFAULT_WEIGHTS, seed=0, extraction_method="hybrid"):
-        self.boards = TorchBoardDataset(dataset, extraction_mode="adaptive", extraction_method=extraction_method)
+    def __init__(self, dataset: BoardDataset, *, budget=64, weights=DEFAULT_WEIGHTS, seed=0,
+                 extraction_method="hybrid", native=False):
+        dataset_type = NativeBoardDataset if native else TorchBoardDataset
+        self.boards = dataset_type(dataset, extraction_mode="adaptive", extraction_method=extraction_method,
+                                   allow_invalid=native)
         self.sampler = SurfacePairSampler(budget, weights, seed)
         self._epoch = torch.zeros((), dtype=torch.long).share_memory_()
 
@@ -148,7 +158,12 @@ class SurfaceComparisonDataset(Dataset[ComparisonSample]):
         return len(self.boards)
 
     def __getitem__(self, index):
-        return self.sampler.sample(self.boards[index], self._epoch.item())
+        board = self.boards[index]
+        if not isinstance(self.boards, NativeBoardDataset):
+            return self.sampler.sample(board, self._epoch.item())
+        native = collate_native_boards([board])
+        cells = single_board_cells(native)
+        return replace(self.sampler.sample(cells, self._epoch.item()), native=native)
 
 
 @dataclass
