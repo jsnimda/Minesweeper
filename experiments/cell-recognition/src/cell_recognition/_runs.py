@@ -98,7 +98,7 @@ def _save_epoch(path, state):
 
 
 def _run_epochs(config, resume, format_id, reader, architectures, make_loader, train_epoch,
-                evaluate, selection_metric, validation_loss):
+                evaluate, selection_metric, validation_loss, *, progress=None):
     path = Path(config.run_dir)
     device = select_device(config.device)
     source = BoardDataset(config.dataset_root, config.train_split)
@@ -161,4 +161,6 @@ def _run_epochs(config, resume, format_id, reader, architectures, make_loader, t
             if loss < state["best_loss"]:
                 state.update(best_epoch=epoch, best_loss=loss, best_weights=state["model_state"])
             _save_epoch(path, state)
+            if progress is not None:
+                progress(state["history"][-1])
         return _inspection(_read_run(path, "last", reader))

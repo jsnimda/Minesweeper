@@ -91,6 +91,9 @@ def build_parser():
     evaluate.add_argument("--seed", type=nonnegative, default=42)
     evaluate.add_argument("--cell-budget", type=positive)
     evaluate.add_argument("--workers", type=nonnegative)
+    from .dedicated import add_commands
+
+    add_commands(commands)
     return parser
 
 
@@ -211,6 +214,10 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
+        if hasattr(args, "family"):
+            from .dedicated import dispatch
+
+            return dispatch(args)
         return {"generate": run_generate, "validate": run_validate, "train": run_train,
                 "evaluate": run_evaluate}[args.command](args)
     except (ValueError, FileExistsError, FileNotFoundError) as exc:

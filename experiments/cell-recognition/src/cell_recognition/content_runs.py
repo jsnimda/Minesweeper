@@ -48,11 +48,11 @@ def evaluate_content_run(run_dir, split="test", checkpoint="best", device="auto"
                          make_content_loader, evaluate_content)
 
 
-def run_content_experiment(config, *, resume=False):
+def run_content_experiment(config, *, resume=False, progress=None):
     """Train through the requested epoch, resuming only from last.pt."""
     if not isinstance(config, ContentConfig):
         raise TypeError("Expected ContentConfig")
     return _run_epochs(config, resume, FORMAT, read_content_checkpoint,
                        {ARCHITECTURE: AdaptiveContentNet}, make_content_loader,
                        train_content_epoch, evaluate_content, "validation.loss",
-                       lambda result: result["loss"])
+                       lambda result: result["loss"], progress=progress)

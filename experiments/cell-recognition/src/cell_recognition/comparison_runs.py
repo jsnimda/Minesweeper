@@ -52,8 +52,8 @@ def evaluate_comparison_run(run_dir, split="test", checkpoint="best", device="au
                          _load_model, make_comparison_loader, evaluate_comparison)
 
 
-def run_comparison_experiment(config, *, resume=False):
+def run_comparison_experiment(config, *, resume=False, progress=None):
     """Train through config.epochs, extending an existing run only on explicit resume."""
     return _run_epochs(config, resume, FORMAT, read_comparison_checkpoint, ARCHITECTURES,
                        make_comparison_loader, train_comparison_epoch, evaluate_comparison,
-                       "validation.primary.loss", lambda result: result["primary"]["loss"])
+                       "validation.primary.loss", lambda result: result["primary"]["loss"], progress=progress)
