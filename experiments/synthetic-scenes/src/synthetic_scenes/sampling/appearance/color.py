@@ -12,6 +12,7 @@ from synthetic_scenes.color.palette import (
     Contrast,
     Diagnostics,
     Measurement,
+    SearchExhausted,
     generate_palette,
 )
 from synthetic_scenes.sampling.policies.appearance.color import ColorPolicy
@@ -27,10 +28,11 @@ class MixedColorPalette:
     colors: Mapping[str, tuple[tuple[int, int, int], ...]]
     measurements: tuple[Measurement, ...]
     diagnostics: Diagnostics
+    relaxed: bool = False
 
 
 def build_color_scopes(*, mode, colorfulness, policy: ColorPolicy):
-    """Construct the selected surface scope and shared foreground scope."""
+    """Construct the surface, shared foreground and configured role scopes."""
     if mode not in ("light", "dark") or mode not in policy.surface_lightness_ranges:
         raise ValueError(f"Unknown color mode: {mode}")
     if colorfulness not in policy.surface_colorfulness_distribution:
@@ -39,7 +41,7 @@ def build_color_scopes(*, mode, colorfulness, policy: ColorPolicy):
     relative = profile.get("relative_chroma")
     gamut_aware = relative is not None or policy.gamut_aware is True
     max_chroma = 0.4 if relative is not None else profile["max_chroma"][mode]
-    return {
+    scopes = {
         "surface": ColorScope(
             lightness=tuple(policy.surface_lightness_ranges[mode]),
             chroma=(0.0, max_chroma),
@@ -54,6 +56,10 @@ def build_color_scopes(*, mode, colorfulness, policy: ColorPolicy):
             hue=tuple(policy.hue_range),
         ),
     }
+    for role, (lightness, chroma, hue) in policy.foreground_ranges.items():
+        if role != "starting_marker":
+            scopes[role] = ColorScope(lightness=lightness, chroma=chroma, hue=hue, gamut_aware=gamut_aware)
+    return scopes
 
 
 def build_color_constraints(*, mode, policy: ColorPolicy, style=None):
@@ -114,14 +120,11 @@ def sample_color_palette(*, rng: Random, style, mode, policy: ColorPolicy, color
         "background": ColorRole("surface"),
         "covered": ColorRole("surface"),
         "revealed": ColorRole("surface"),
-        "digit": ColorRole("foreground", count=8),
-        "flag_fill": ColorRole("foreground"),
-        "flag_ink": ColorRole("foreground"),
-        "mine_body": ColorRole("foreground"),
-        "question_mark": ColorRole("foreground"),
-        "exploded_fill": ColorRole("foreground"),
-        "wrong_flag_cross": ColorRole("foreground"),
     }
+    foreground_roles = ("digit", "flag_fill", "flag_ink", "mine_body", "question_mark",
+                        "exploded_fill", "wrong_flag_cross")
+    for role in foreground_roles:
+        roles[role] = ColorRole(role if role in scopes else "foreground", count=8 if role == "digit" else 1)
     constraints = build_color_constraints(mode=mode, policy=policy, style=style)
     if style == "classic":
         # One solver variable supplies all three surface roles.
@@ -134,14 +137,22 @@ def sample_color_palette(*, rng: Random, style, mode, policy: ColorPolicy, color
         )
     else:
         solver_constraints = constraints
-    result = generate_palette(
-        seed=rng.getrandbits(64),
-        scopes=scopes,
-        roles=roles,
-        constraints=solver_constraints,
-        budget=policy.budget,
-        instrumentation=instrumentation,
-    )
+    options = dict(seed=rng.getrandbits(64), scopes=scopes, roles=roles,
+                   budget=policy.budget, instrumentation=instrumentation)
+    relaxed = False
+    try:
+        result = generate_palette(constraints=solver_constraints, **options)
+    except SearchExhausted:
+        minimum = policy.challenging_foreground_min_contrast
+        if minimum is None or minimum == policy.min_foreground_contrast:
+            raise
+        relaxed = True
+        relaxed_constraints = tuple(
+            replace(c, min_ratio=minimum)
+            if isinstance(c, Contrast) and c.first in foreground_roles else c
+            for c in solver_constraints
+        )
+        result = generate_palette(constraints=relaxed_constraints, **options)
     colors, measurements = result.colors, result.measurements
     if style == "classic":
         colors = MappingProxyType({**colors, "background": colors["covered"], "revealed": colors["covered"]})
@@ -158,4 +169,5 @@ def sample_color_palette(*, rng: Random, style, mode, policy: ColorPolicy, color
         colors=colors,
         measurements=measurements,
         diagnostics=result.diagnostics,
+        relaxed=relaxed,
     )

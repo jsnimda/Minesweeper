@@ -29,6 +29,30 @@ class ColorPolicy:
     # enables gamut-aware proposals for the new relative profiles.
     gamut_aware: bool | None = None
 
+    foreground_ranges: dict[str, tuple] = field(default_factory=dict)
+    challenging_foreground_min_contrast: float | None = None
+
+    @classmethod
+    def safe(cls):
+        return cls(
+            surface_colorfulness_distribution=color.SHARED_SURFACE_COLORFULNESS_DISTRIBUTION,
+            foreground_ranges=color.SAFE_FOREGROUND_RANGES,
+            min_foreground_contrast=color.SAFE_MIN_FOREGROUND_CONTRAST,
+            challenging_foreground_min_contrast=color.SAFE_CHALLENGING_FOREGROUND_MIN_CONTRAST,
+        )
+
+    @classmethod
+    def extended(cls):
+        lightness, chroma, hue = color.EXTENDED_FOREGROUND_RANGES
+        return cls(
+            surface_colorfulness_distribution=color.SHARED_SURFACE_COLORFULNESS_DISTRIBUTION,
+            foreground_lightness_range=lightness,
+            foreground_chroma_range=chroma,
+            hue_range=hue,
+            min_foreground_contrast=color.EXTENDED_MIN_FOREGROUND_CONTRAST,
+            challenging_foreground_min_contrast=color.EXTENDED_CHALLENGING_FOREGROUND_MIN_CONTRAST,
+        )
+
     def __post_init__(self):
         if self.gamut_aware is not None and type(self.gamut_aware) is not bool:
             raise ValueError("gamut_aware must be a boolean or None")
@@ -67,6 +91,21 @@ class ColorPolicy:
             value = getattr(self, name)
             if value is not None or name != "min_background_revealed_contrast":
                 _number(value, name, 1, 21)
+        if not isinstance(self.foreground_ranges, Mapping) or not self.foreground_ranges.keys() <= color.SAFE_FOREGROUND_RANGES.keys():
+            raise ValueError("Invalid foreground roles")
+        ranges = {}
+        for role, bounds in self.foreground_ranges.items():
+            if not isinstance(bounds, (tuple, list)) or len(bounds) != 3:
+                raise ValueError(f"Invalid foreground ranges: {role}")
+            ranges[role] = (
+                _range(bounds[0], role, 1),
+                _range(bounds[1], role, math.inf),
+                _range(bounds[2], role, 360, ordered=False),
+            )
+        object.__setattr__(self, "foreground_ranges", ranges)
+        if self.challenging_foreground_min_contrast is not None:
+            _number(self.challenging_foreground_min_contrast, "challenging_foreground_min_contrast",
+                    1, self.min_foreground_contrast)
         if self.min_digit_distance is not None:
             _number(self.min_digit_distance, "min_digit_distance", 0, math.inf)
         if self.budget is None:

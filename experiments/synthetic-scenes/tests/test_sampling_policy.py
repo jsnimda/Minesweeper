@@ -160,3 +160,16 @@ def test_replace_validates_and_copies_customizations():
         replace(original.color, min_foreground_contrast=22)
     with pytest.raises(ValueError):
         replace(original.style, board_style_weights={"unknown": 1})
+
+
+@pytest.mark.parametrize("appearance", [AppearancePolicy(), AppearancePolicy.safe(), AppearancePolicy.extended()])
+def test_color_policy_snapshot_compatibility(appearance):
+    policy = SamplingPolicy(appearance=appearance)
+    saved = json.loads(json.dumps(policy.to_dict()))
+    color = saved["appearance"]["color"]
+    if appearance == AppearancePolicy():
+        assert "foreground_ranges" not in color
+        assert "challenging_foreground_min_contrast" not in color
+    else:
+        assert color["challenging_foreground_min_contrast"] == appearance.color.challenging_foreground_min_contrast
+    assert SamplingPolicy.from_dict(saved) == policy

@@ -57,7 +57,7 @@ SHARED_SURFACE_COLORFULNESS_DISTRIBUTION = {
     for name, bounds in _RELATIVE_CHROMA_RANGES.items()
 }
 
-# Keep the active distribution until the named policies select the shared one.
+# Historical distribution for unnamed policies.
 SURFACE_COLORFULNESS_DISTRIBUTION = {
     "neutral": {"weight": 25, "relative_chroma": _RELATIVE_CHROMA_RANGES["neutral"]},
     "subtle": {"weight": 35, "relative_chroma": _RELATIVE_CHROMA_RANGES["subtle"]},

@@ -2,6 +2,7 @@
 from copy import deepcopy
 from dataclasses import asdict
 import json
+import hashlib
 from random import Random
 from types import SimpleNamespace
 
@@ -147,13 +148,33 @@ def test_named_appearance_ownership_and_serialization(factory):
     policy = factory()
     other = factory()
     default = AppearancePolicy()
-    for name in ("style", "surface", "color", "flag", "mine", "padding"):
+    safe = factory == AppearancePolicy.safe
+    assert policy.style.appearance_mode_weights == {"default": 50 if safe else 15, "mixed": 50 if safe else 85}
+    assert policy.color == (default.color.safe() if safe else default.color.extended())
+    assert policy.font == (default.font.safe() if safe else default.font.extended())
+    for name in ("surface", "flag", "mine", "padding"):
         assert getattr(policy, name) == getattr(default, name)
     assert AppearancePolicy(**json.loads(json.dumps(asdict(policy)))) == policy
     policy.style.board_style_weights.clear()
     policy.font.font_category_weights.clear()
     assert other == factory()
-    assert default == AppearancePolicy.extended()
+    assert default.font == AppearancePolicy.extended().font
+    assert default.style == AppearancePolicy.extended().style
+
+
+@pytest.mark.parametrize("seed,expected", [
+    (12, "a37ca9c8c33bc2510f915d840eda65a7d32caa8240b9c73b7acfc48731d536d9"),
+    (42, "db9d983e0da0438cb9ad150fc4b6cde7380c04172f5e74363f2e7d93e3c801aa"),
+    (77, "cb84e1d8919f3dd50fe0930db9df465062a6d3acc6df64c377fee962eddee529"),
+])
+def test_legacy_appearance_and_metadata(seed, expected):
+    policy = policy_for("classic", "mixed", font={"font_category_weights": {"sans_serif": 1}})
+    saved = json.loads(json.dumps(asdict(policy)))
+    del saved["color"]["foreground_ranges"]
+    del saved["color"]["challenging_foreground_min_contrast"]
+    for current in (policy, AppearancePolicy(**saved)):
+        result = sampler.sample_appearance(Random(seed), split="train", faces=faces_for("training"), policy=current)
+        assert hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest() == expected
 
 
 @pytest.mark.parametrize("style", STYLES)
