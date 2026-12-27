@@ -68,7 +68,8 @@ class BoardSample:
     metadata: BoardMetadata
 
     def extract(self, *, output_height: int = 32, output_width: int = 32,
-                extraction_method: ExtractionMethod = "fractional") -> "ExtractedBoard":
+                extraction_method: ExtractionMethod = "fractional",
+                allow_invalid: bool = False) -> "ExtractedBoard":
         """Sample the original image at the requested resolution every time."""
         metadata = self.metadata
         extraction = extract_cells(
@@ -76,7 +77,7 @@ class BoardSample:
             output_height=output_height, output_width=output_width,
             extraction_method=extraction_method,
         )
-        if not extraction.valid.all():
+        if not allow_invalid and not extraction.valid.all():
             invalid = int(extraction.valid.size - np.count_nonzero(extraction.valid))
             raise InvalidBoardExtraction(metadata, extraction.valid.size, invalid)
         return ExtractedBoard(extraction, metadata)

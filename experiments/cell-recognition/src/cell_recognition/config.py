@@ -127,51 +127,13 @@ class TrainingConfig:
             object.__setattr__(self, "selection_metric", ACCURACY_SELECTION_METRIC)
         if self.device is None:
             object.__setattr__(self, "device", "auto" if dual_architecture else "cpu")
-        for name, minimum in (("epochs", 1), ("workers", 0), ("cell_budget", 1), ("seed", 0),
-                              ("cosine_t_max", 1)):
-            value = getattr(self, name)
-            if type(value) is not int or value < minimum:
-                raise ValueError(f"{name} must be an integer >= {minimum}")
-        if self.seed >= 2**32:
-            raise ValueError("seed must be less than 2**32")
+        _validate_training_limits(self)
         if self.patience is not None and (type(self.patience) is not int or self.patience < 1):
             raise ValueError("patience must be None or a positive integer")
-        if (self.train_split, self.validation_split) != ("train", "val"):
-            raise ValueError("Training and checkpoint selection require the train and val splits")
+        _validate_splits(self)
         if self.selection_metric not in (ACCURACY_SELECTION_METRIC, selection):
             raise ValueError(f"selection_metric must be {ACCURACY_SELECTION_METRIC!r} or {selection!r}")
-        for name, expected in (("optimizer", "adamw"), ("precision", "fp32")):
-            if getattr(self, name) != expected:
-                raise ValueError(f"{name} must be {expected!r}")
-        for name in ("learning_rate", "weight_decay"):
-            value = getattr(self, name)
-            try:
-                valid = type(value) in (int, float) and math.isfinite(value) and value >= 0
-            except OverflowError:
-                valid = False
-            if not valid or (name == "learning_rate" and value == 0):
-                raise ValueError(f"Invalid {name}: {value!r}")
-        if self.scheduler not in ("none", "cosine"):
-            raise ValueError("scheduler must be 'none' or 'cosine'")
-        try:
-            valid_eta = (type(self.cosine_eta_min) in (int, float)
-                         and math.isfinite(self.cosine_eta_min) and self.cosine_eta_min >= 0)
-        except OverflowError:
-            valid_eta = False
-        if not valid_eta or (self.scheduler == "cosine" and self.cosine_eta_min > self.learning_rate):
-            raise ValueError("Invalid cosine_eta_min")
-        if any(type(value) is not bool for value in (self.train_shuffle, self.validation_shuffle)):
-            raise ValueError("Shuffle settings must be booleans")
-        if type(self.device) is not str or not re.fullmatch(r"auto|cpu|mps|cuda(?::[0-9]+)?", self.device):
-            raise ValueError("device must be auto, cpu, mps, cuda, or cuda:<index>")
-        for name in ("dataset_root", "run_dir"):
-            value = getattr(self, name)
-            if not isinstance(value, (str, Path)) or not str(value).strip():
-                raise ValueError(f"{name} must be a nonempty path")
-            if _resolve_paths:
-                object.__setattr__(self, name, str(Path(value).expanduser().resolve()))
-        if _resolve_paths and Path(self.run_dir).is_relative_to(self.dataset_root):
-            raise ValueError("run_dir must be outside the dataset directory")
+        _validate_training_settings(self, _resolve_paths)
 
     @property
     def model_spec(self) -> ModelSpec:
@@ -253,3 +215,53 @@ def load_config(path: str | Path) -> TrainingConfig:
         if isinstance(value, str) and value.strip():
             values[name] = path.parent / Path(value).expanduser()
     return TrainingConfig.from_dict(values)
+
+
+def _validate_training_limits(self):
+    for name, minimum in (("epochs", 1), ("workers", 0), ("cell_budget", 1), ("seed", 0),
+                          ("cosine_t_max", 1)):
+        value = getattr(self, name)
+        if type(value) is not int or value < minimum:
+            raise ValueError(f"{name} must be an integer >= {minimum}")
+    if self.seed >= 2**32:
+        raise ValueError("seed must be less than 2**32")
+
+
+def _validate_splits(self):
+    if (self.train_split, self.validation_split) != ("train", "val"):
+        raise ValueError("Training and checkpoint selection require the train and val splits")
+
+
+def _validate_training_settings(self, _resolve_paths):
+    for name, expected in (("optimizer", "adamw"), ("precision", "fp32")):
+        if getattr(self, name) != expected:
+            raise ValueError(f"{name} must be {expected!r}")
+    for name in ("learning_rate", "weight_decay"):
+        value = getattr(self, name)
+        try:
+            valid = type(value) in (int, float) and math.isfinite(value) and value >= 0
+        except OverflowError:
+            valid = False
+        if not valid or (name == "learning_rate" and value == 0):
+            raise ValueError(f"Invalid {name}: {value!r}")
+    if self.scheduler not in ("none", "cosine"):
+        raise ValueError("scheduler must be 'none' or 'cosine'")
+    try:
+        valid_eta = (type(self.cosine_eta_min) in (int, float)
+                     and math.isfinite(self.cosine_eta_min) and self.cosine_eta_min >= 0)
+    except OverflowError:
+        valid_eta = False
+    if not valid_eta or (self.scheduler == "cosine" and self.cosine_eta_min > self.learning_rate):
+        raise ValueError("Invalid cosine_eta_min")
+    if any(type(value) is not bool for value in (self.train_shuffle, self.validation_shuffle)):
+        raise ValueError("Shuffle settings must be booleans")
+    if type(self.device) is not str or not re.fullmatch(r"auto|cpu|mps|cuda(?::[0-9]+)?", self.device):
+        raise ValueError("device must be auto, cpu, mps, cuda, or cuda:<index>")
+    for name in ("dataset_root", "run_dir"):
+        value = getattr(self, name)
+        if not isinstance(value, (str, Path)) or not str(value).strip():
+            raise ValueError(f"{name} must be a nonempty path")
+        if _resolve_paths:
+            object.__setattr__(self, name, str(Path(value).expanduser().resolve()))
+    if _resolve_paths and Path(self.run_dir).is_relative_to(self.dataset_root):
+        raise ValueError("run_dir must be outside the dataset directory")

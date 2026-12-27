@@ -69,6 +69,7 @@ class TorchBoardDataset(Dataset[TorchBoardSample]):
         output_width: int | None = None,
         extraction_mode: Literal["fixed", "adaptive"] = "fixed",
         extraction_method: ExtractionMethod | None = None,
+        allow_invalid: bool = False,
     ) -> None:
         if extraction_mode not in ("fixed", "adaptive"):
             raise ValueError("extraction_mode must be 'fixed' or 'adaptive'")
@@ -85,6 +86,7 @@ class TorchBoardDataset(Dataset[TorchBoardSample]):
         if extraction_method is None:
             extraction_method = "hybrid" if extraction_mode == "adaptive" else "fractional"
         _check_method(extraction_method)
+        self.allow_invalid = allow_invalid
         self.extraction_method = extraction_method
         self.dataset = dataset
         self.extraction_mode = extraction_mode
@@ -108,7 +110,7 @@ class TorchBoardDataset(Dataset[TorchBoardSample]):
         board = self.dataset[index]
         height, width = self.resolution_for_metadata(board.metadata)
         flat = board.extract(output_height=height, output_width=width,
-                             extraction_method=self.extraction_method).flatten()
+                             extraction_method=self.extraction_method, allow_invalid=self.allow_invalid).flatten()
         return TorchBoardSample(
             images=rgb_cells_to_tensor(flat.images),
             visible=torch.from_numpy(flat.visible).to(torch.int64),
