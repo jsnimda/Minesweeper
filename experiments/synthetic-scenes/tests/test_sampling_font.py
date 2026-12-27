@@ -1,8 +1,10 @@
 """Font sampling uses the inventory and locally resolved or supplied faces."""
+from collections import Counter
 from random import Random
 
 import pytest
 
+from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
 from synthetic_scenes.sampling.appearance.font import sample_font
 from synthetic_scenes.sampling.constants.appearance.font import FONT_POOL_ELIGIBILITY, pool_families
 from synthetic_scenes.sampling.policies.appearance.font import FontPolicy
@@ -121,17 +123,79 @@ def test_local_resolution_uses_split_pool_and_is_deterministic(monkeypatch, spli
     assert all(item["font_family"] in faces_for(pool) for item in first)
 
 
-def test_production_draws_match_pre_expansion_baseline():
+@pytest.mark.parametrize("factory", [FontPolicy, FontPolicy.extended])
+def test_production_draws_match_pre_expansion_baseline(factory):
     import hashlib
-
-    from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
 
     faces = {name: (False, True) for groups in FONT_FAMILIES.values()
              for families in groups.values() for name in families}
     rng = Random(42)
-    policy = FontPolicy()
+    policy = factory()
     draws = [sample_font(rng, mode="mixed", split=split, faces=faces, policy=policy)
              for split in ("train", "val", "test") for _ in range(1000)]
     assert hashlib.sha256(repr(draws).encode()).hexdigest() == (
         "33d33914ecf764fb2710aeff118f0b24e3bbe32f2928c59704e8e339a7260ec8"
     )
+
+
+def test_named_font_configurations():
+    safe = FontPolicy.safe()
+    extended = FontPolicy.extended()
+    assert safe == FontPolicy(
+        font_category_weights={
+            "sans_serif": 40,
+            "serif": 15,
+            "monospace": 15,
+            "handwriting": 0,
+            "pixel": 0,
+            "display": 0,
+        },
+        font_bold_probability=0.50,
+        font_scale_range=(0.60, 0.80),
+        font_distortion_probability=0.0,
+        font_sx_range=(1.0, 1.0),
+        font_sy_range=(1.0, 1.0),
+        font_displacement_probability=0.0,
+        font_dx_range=(0.0, 0.0),
+        font_dy_range=(0.0, 0.0),
+    )
+    assert extended == FontPolicy() == FontPolicy(
+        font_category_weights={
+            "sans_serif": 40,
+            "serif": 15,
+            "monospace": 15,
+            "handwriting": 5,
+            "pixel": 20,
+            "display": 5,
+        },
+        font_bold_probability=0.50,
+        font_scale_range=(0.60, 0.80),
+        font_distortion_probability=0.50,
+        font_sx_range=(0.85, 1.15),
+        font_sy_range=(0.90, 1.10),
+        font_displacement_probability=0.50,
+        font_dx_range=(-0.05, 0.05),
+        font_dy_range=(-0.05, 0.05),
+    )
+    for policy, count in ((safe, 65), (extended, 101)):
+        assert list(policy.font_category_weights) == ["sans_serif", "serif", "monospace", "handwriting", "pixel", "display"]
+        assert sum(len(families) for category, groups in FONT_FAMILIES.items()
+                   if policy.font_category_weights[category] for families in groups.values()) == count
+
+
+@pytest.mark.parametrize("split,pool", [("train", "training"), ("val", "validation"), ("test", "test")])
+def test_safe_production_sampling(split, pool):
+    policy = FontPolicy.safe()
+    categories = {family: category for category in FONT_FAMILIES
+                  for family in faces_for(pool, category)}
+    assert set(categories.values()) == set(FONT_FAMILIES)
+    faces = {family: (False, True) for family in categories}
+    rng = Random(42)
+    counts = Counter()
+    for _ in range(3000):
+        draw = sample_font(rng, mode="mixed", split=split, faces=faces, policy=policy)
+        assert set(draw) == {"font_family", "bold", "font_scale"}
+        counts[categories[draw["font_family"]]] += 1
+    assert counts["handwriting"] == counts["pixel"] == counts["display"] == 0
+    for category, weight in policy.font_category_weights.items():
+        assert counts[category] / 3000 == pytest.approx(weight / 70, abs=0.03)

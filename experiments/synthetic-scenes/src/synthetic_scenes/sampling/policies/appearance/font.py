@@ -9,18 +9,46 @@ from synthetic_scenes.sampling.utils import validate_weights
 
 @dataclass(frozen=True)
 class FontPolicy:
-    font_category_weights: dict[str, float] = field(default_factory=lambda: dict(font.FONT_CATEGORY_WEIGHTS))
+    font_category_weights: dict[str, float] = field(default_factory=lambda: dict(font.EXTENDED_FONT_CATEGORY_WEIGHTS))
     font_bold_probability: float = font.FONT_BOLD_PROBABILITY
     font_scale_range: tuple[float, float] = font.FONT_SCALE_RANGE
-    font_distortion_probability: float = font.FONT_DISTORTION_PROBABILITY
-    font_sx_range: tuple[float, float] = font.FONT_SX_RANGE
-    font_sy_range: tuple[float, float] = font.FONT_SY_RANGE
-    font_displacement_probability: float = font.FONT_DISPLACEMENT_PROBABILITY
-    font_dx_range: tuple[float, float] = font.FONT_DX_RANGE
-    font_dy_range: tuple[float, float] = font.FONT_DY_RANGE
+    font_distortion_probability: float = font.EXTENDED_FONT_DISTORTION_PROBABILITY
+    font_sx_range: tuple[float, float] = font.EXTENDED_FONT_SX_RANGE
+    font_sy_range: tuple[float, float] = font.EXTENDED_FONT_SY_RANGE
+    font_displacement_probability: float = font.EXTENDED_FONT_DISPLACEMENT_PROBABILITY
+    font_dx_range: tuple[float, float] = font.EXTENDED_FONT_DX_RANGE
+    font_dy_range: tuple[float, float] = font.EXTENDED_FONT_DY_RANGE
+
+    @classmethod
+    def safe(cls):
+        return cls(
+            font_category_weights=font.SAFE_FONT_CATEGORY_WEIGHTS,
+            font_bold_probability=font.FONT_BOLD_PROBABILITY,
+            font_scale_range=font.FONT_SCALE_RANGE,
+            font_distortion_probability=font.SAFE_FONT_DISTORTION_PROBABILITY,
+            font_sx_range=font.SAFE_FONT_SX_RANGE,
+            font_sy_range=font.SAFE_FONT_SY_RANGE,
+            font_displacement_probability=font.SAFE_FONT_DISPLACEMENT_PROBABILITY,
+            font_dx_range=font.SAFE_FONT_DX_RANGE,
+            font_dy_range=font.SAFE_FONT_DY_RANGE,
+        )
+
+    @classmethod
+    def extended(cls):
+        return cls(
+            font_category_weights=font.EXTENDED_FONT_CATEGORY_WEIGHTS,
+            font_bold_probability=font.FONT_BOLD_PROBABILITY,
+            font_scale_range=font.FONT_SCALE_RANGE,
+            font_distortion_probability=font.EXTENDED_FONT_DISTORTION_PROBABILITY,
+            font_sx_range=font.EXTENDED_FONT_SX_RANGE,
+            font_sy_range=font.EXTENDED_FONT_SY_RANGE,
+            font_displacement_probability=font.EXTENDED_FONT_DISPLACEMENT_PROBABILITY,
+            font_dx_range=font.EXTENDED_FONT_DX_RANGE,
+            font_dy_range=font.EXTENDED_FONT_DY_RANGE,
+        )
 
     def __post_init__(self):
-        validate_weights(self.font_category_weights, set(font.FONT_CATEGORY_WEIGHTS), "font_category_weights")
+        validate_weights(self.font_category_weights, set(font.EXTENDED_FONT_CATEGORY_WEIGHTS), "font_category_weights")
         object.__setattr__(self, "font_category_weights", dict(self.font_category_weights))
         for name in ("font_bold_probability", "font_distortion_probability", "font_displacement_probability"):
             _number(getattr(self, name), name, 0, 1)

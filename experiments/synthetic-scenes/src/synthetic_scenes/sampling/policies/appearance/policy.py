@@ -22,6 +22,14 @@ class AppearancePolicy:
     mine: MinePolicy = field(default_factory=MinePolicy)
     padding: PaddingPolicy = field(default_factory=PaddingPolicy)
 
+    @classmethod
+    def safe(cls):
+        return cls(font=FontPolicy.safe())
+
+    @classmethod
+    def extended(cls):
+        return cls(font=FontPolicy.extended())
+
     def __post_init__(self):
         for name, cls in (("style", StylePolicy), ("surface", SurfacePolicy), ("color", ColorPolicy), ("font", FontPolicy),
                           ("flag", FlagPolicy), ("mine", MinePolicy), ("padding", PaddingPolicy)):

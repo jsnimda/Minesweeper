@@ -1,5 +1,6 @@
 """Integration contract for composed appearance sampling."""
 from copy import deepcopy
+from dataclasses import asdict
 import json
 from random import Random
 from types import SimpleNamespace
@@ -139,3 +140,31 @@ def test_classic_mixed_shared_surface_reaches_renderer(color_mode):
     assert surfaces['covered_face'] == surfaces['revealed_face'] == shared
     assert surfaces['covered_highlight'] != surfaces['covered_edge']
     assert surfaces['revealed_edge'] != shared
+
+
+@pytest.mark.parametrize("factory", [AppearancePolicy.safe, AppearancePolicy.extended])
+def test_named_appearance_ownership_and_serialization(factory):
+    policy = factory()
+    other = factory()
+    default = AppearancePolicy()
+    for name in ("style", "surface", "color", "flag", "mine", "padding"):
+        assert getattr(policy, name) == getattr(default, name)
+    assert AppearancePolicy(**json.loads(json.dumps(asdict(policy)))) == policy
+    policy.style.board_style_weights.clear()
+    policy.font.font_category_weights.clear()
+    assert other == factory()
+    assert default == AppearancePolicy.extended()
+
+
+@pytest.mark.parametrize("style", STYLES)
+@pytest.mark.parametrize("mode", ["default", "mixed"])
+def test_safe_resolved_typography(style, mode, palette_stub):
+    font = AppearancePolicy.safe().font
+    policy = policy_for(style, mode, font=font)
+    faces = {family: (False, True) for category, weight in font.font_category_weights.items() if weight
+             for pool in FONT_POOL_ELIGIBILITY["training"] for family in pool_families(pool, category)}
+    result = sampler.sample_appearance(Random(12), split="train", faces=faces, policy=policy)
+    resolved = GameAppearance.model_validate({**result["appearance"], "cell_size": 24, "zoom": 1.0})
+    assert resolved.font_family in faces
+    assert 0.60 <= resolved.font_scale <= 0.80
+    assert (resolved.font_sx, resolved.font_sy, resolved.font_dx, resolved.font_dy) == (1.0, 1.0, 0.0, 0.0)
