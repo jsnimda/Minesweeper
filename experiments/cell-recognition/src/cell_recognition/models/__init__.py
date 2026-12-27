@@ -9,5 +9,10 @@ from .independent import IndependentCellCNN
 from .dual_head import DualHeadCellCNN, DualHeadOutput
 from .board_context import BoardContextNet, board_statistics
 
-__all__ = ["AdaptiveCellEncoder", "AdaptiveSurfaceFiLMNet", "AdaptiveSurfaceProtoNet", "BoardContextNet", "CellEncoder", "DualHeadCellCNN", "DualHeadOutput", "IndependentCellCNN",
+from .surface_comparison import (
+    BoardConditionedComparison, DirectRGBComparison, SharedSpatialComparison,
+)
+
+__all__ = ["BoardConditionedComparison", "DirectRGBComparison", "SharedSpatialComparison",
+           "AdaptiveCellEncoder", "AdaptiveSurfaceFiLMNet", "AdaptiveSurfaceProtoNet", "BoardContextNet", "CellEncoder", "DualHeadCellCNN", "DualHeadOutput", "IndependentCellCNN",
            "ModelSpec", "board_statistics", "create_model"]
