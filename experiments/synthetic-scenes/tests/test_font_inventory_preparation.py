@@ -5,20 +5,30 @@ from synthetic_scenes.assets.fonts import google
 
 
 def test_inventory_counts_uniqueness_and_split_categories():
+    from synthetic_scenes.sampling.constants.appearance.font import FONT_POOLS, pool_families
+
     inventory = google.FONT_FAMILIES
-    families = {pool: [name for group in categories.values() for name in group]
-                for pool, categories in inventory.items()}
-    assert {pool: len(names) for pool, names in families.items()} == {
+    assert {key: sum(map(len, groups.values())) for key, groups in inventory.items()} == {
+        'sans_serif': 35, 'serif': 16, 'monospace': 14, 'pixel': 14, 'display': 12, 'handwriting': 10,
+    }
+    names = [name for groups in inventory.values() for families in groups.values() for name in families]
+    assert len(names) == len(set(names)) == len(google.inventory_paths()) == 101
+    assert inventory['handwriting']['marker']['Permanent Marker'] == 'apache/permanentmarker'
+    assert inventory['monospace']['conventional']['Ubuntu Mono'] == 'ufl/ubuntumono'
+    assert {pool: len(names) for pool, names in FONT_POOLS.items()} == {
         'shared': 12, 'training': 18, 'validation': 7, 'test': 7,
     }
-    assert len({name for names in families.values() for name in names}) == 44
-    assert len(google.inventory_paths()) == 44
-    assert set(families['training']).isdisjoint(families['validation'] + families['test'])
+    production = [name for pool in FONT_POOLS.values() for name in pool]
+    assert len(set(production)) == 44
+    assert len(set(names) - set(production)) == 57
+    assert pool_families('validation', 'sans_serif') == ('Quicksand', 'Rubik')
+    assert pool_families('test', 'pixel') == ('Jersey 10',)
 
 
 def test_inventory_fingerprint_ignores_order_and_assignment():
     inventory = {'shared': {'serif': {'A': 'ofl/a', 'B': 'ofl/b'}}}
-    rearranged = {'test': {'pixel': {'B': 'ofl/b'}}, 'training': {'sans_serif': {'A': 'ofl/a'}}}
+    rearranged = {'pixel': {None: {'B': 'ofl/b'}}, 'sans_serif': {'rounded': {'A': 'ofl/a'}}}
+    assert google.inventory_paths(rearranged) == ['ofl/a', 'ofl/b']
     assert google.inventory_fingerprint(inventory) == google.inventory_fingerprint(rearranged)
     assert google.inventory_fingerprint(inventory) == google.inventory_fingerprint(
         {'test': {'pixel': {'B': 'ofl/b', 'A': 'ofl/a', 'duplicate': 'ofl/a'}}})
@@ -34,8 +44,7 @@ def test_inventory_fingerprint_ignores_order_and_assignment():
 def preparation(monkeypatch, tmp_path):
     source, destination = tmp_path / 'source', tmp_path / 'fonts'
     inventory = {
-        'shared': {},
-        'training': {'sans_serif': {'A': 'ofl/a', 'B': 'ofl/b'}},
+        'sans_serif': {None: {'A': 'ofl/a', 'B': 'ofl/b'}},
     }
     monkeypatch.setattr(google, 'FONT_FAMILIES', inventory)
     monkeypatch.setattr(google, 'SOURCE', source)

@@ -148,11 +148,10 @@ def test_classic_sampling_determinism_and_contrast():
 
 @pytest.mark.parametrize("split,pool", [("train", "training"), ("val", "validation"), ("test", "test")])
 def test_numeric_font_uses_existing_eligible_faces(split, pool):
-    from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
-    from synthetic_scenes.sampling.constants.appearance.font import FONT_POOL_ELIGIBILITY
+    from synthetic_scenes.sampling.constants.appearance.font import FONT_POOL_ELIGIBILITY, FONT_POOLS
 
     faces = {name: (False,) for key in FONT_POOL_ELIGIBILITY[pool]
-             for families in FONT_FAMILIES[key].values() for name in families}
+             for name in FONT_POOLS[key]}
     policy = SamplingPolicy(game_ui=GameUIPolicy(numeric_mixed_probability=1))
     for seed in range(50):
         raw = sample_numeric_appearance(game_seed=seed, style="microsoft", split=split, faces=faces, policy=policy)

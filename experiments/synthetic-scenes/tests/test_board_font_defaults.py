@@ -2,7 +2,7 @@
 
 import pytest
 
-from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
+from synthetic_scenes.sampling.constants.appearance.font import pool_families
 from synthetic_scenes.minesweeper.defaults import FONT_DEFAULTS
 from synthetic_scenes.minesweeper.font_defaults import resolve_font_defaults
 from synthetic_scenes.schema import GameAppearance
@@ -23,7 +23,7 @@ EXPECTED = {
 def test_style_defaults_match_schema_and_shared_inventory(style):
     family, bold = EXPECTED[style]
     assert FONT_DEFAULTS[style] == {'font_family': family, 'bold': bold, 'font_scale': .72}
-    assert family in FONT_FAMILIES['shared']['sans_serif']
+    assert family in pool_families('shared', 'sans_serif')
     appearance = GameAppearance(style=style)
     assert (appearance.font_family, appearance.bold, appearance.font_scale) == (family, bold, .72)
     assert (appearance.font_sx, appearance.font_sy, appearance.font_dx, appearance.font_dy) == (1., 1., 0., 0.)

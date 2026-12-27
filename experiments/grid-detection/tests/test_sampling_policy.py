@@ -5,6 +5,7 @@ import pytest
 
 from grid_detection.dataset import generator, sampler
 from grid_detection.dataset.sampling_config import DetectionSamplingConfig
+from synthetic_scenes.sampling.constants.appearance.font import pool_families
 from synthetic_scenes.sampling.policy import SamplingPolicy
 from synthetic_scenes.sampling.policies.board import BoardPolicy
 
@@ -72,7 +73,6 @@ def test_board_split_preparation_handles_negative_only():
 
 def test_parent_font_preparation_respects_split_eligibility(monkeypatch, tmp_path):
     from synthetic_scenes.assets.fonts import google
-    from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
     from synthetic_scenes.minesweeper import fonts
     from synthetic_scenes.sampling.policies.appearance.policy import AppearancePolicy
     from synthetic_scenes.sampling.policies.appearance.style import StylePolicy
@@ -83,7 +83,7 @@ def test_parent_font_preparation_respects_split_eligibility(monkeypatch, tmp_pat
     appearance = AppearancePolicy(style=StylePolicy(appearance_mode_weights={'mixed': 1}),
                                   font=FontPolicy(font_category_weights={'sans_serif': 1}))
     prepared = generator.prepare_fonts(DetectionSamplingConfig(policy=SamplingPolicy(appearance=appearance)), ['val'])
-    assert set(prepared['supported_bold']) == set(FONT_FAMILIES['validation']['sans_serif'])
+    assert set(prepared['supported_bold']) == set(pool_families('validation', 'sans_serif'))
     assert prepared['split_pools']['val'] == ('validation',)
 
 

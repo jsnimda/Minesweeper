@@ -40,11 +40,10 @@ def prepare_assets(config):
 def prepare_fonts(config, splits, *, desktop=False):
     """Prepare the eligible font faces before workers start."""
     from synthetic_scenes.assets.fonts import google
-    from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
     from synthetic_scenes.desktop_rendering.fonts import DESKTOP_FONT_FAMILIES
     from synthetic_scenes.minesweeper.fonts import local_font_path, local_typeface_for
     from synthetic_scenes.minesweeper.font_defaults import resolve_font_defaults
-    from synthetic_scenes.sampling.constants.appearance.font import FONT_POOL_ELIGIBILITY
+    from synthetic_scenes.sampling.constants.appearance.font import FONT_POOL_ELIGIBILITY, pool_families
 
     appearance = config.policy.appearance
     names = set()
@@ -53,7 +52,7 @@ def prepare_fonts(config, splits, *, desktop=False):
             for pool in FONT_POOL_ELIGIBILITY[{'train': 'training', 'val': 'validation', 'test': 'test'}[split]]:
                 for category, weight in appearance.font.font_category_weights.items():
                     if weight:
-                        names.update(FONT_FAMILIES[pool].get(category, {}))
+                        names.update(pool_families(pool, category))
     style_defaults = {}
     if splits and appearance.style.appearance_mode_weights.get('default', 0):
         style_defaults = {style: resolve_font_defaults(style) for style, weight in

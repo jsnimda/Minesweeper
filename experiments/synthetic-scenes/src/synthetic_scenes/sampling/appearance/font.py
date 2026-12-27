@@ -1,6 +1,5 @@
 """Sample font overrides using local face availability."""
-from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
-from synthetic_scenes.sampling.constants.appearance.font import FONT_POOL_ELIGIBILITY
+from synthetic_scenes.sampling.constants.appearance.font import FONT_POOL_ELIGIBILITY, pool_families
 from synthetic_scenes.sampling.policies.appearance.font import FontPolicy
 from synthetic_scenes.sampling.utils import choose
 
@@ -39,7 +38,7 @@ def sample_font_face(rng, *, split, faces=None, policy: FontPolicy):
         raise ValueError(f"Unknown split: {split}")
     category = choose(rng, policy.font_category_weights)
     families = tuple(name for pool in FONT_POOL_ELIGIBILITY[_SPLITS[split]]
-                     for name in FONT_FAMILIES[pool].get(category, {}))
+                     for name in pool_families(pool, category))
     if not families:
         raise ValueError(f"No eligible {category} fonts for {split}")
     family = rng.choice(families)

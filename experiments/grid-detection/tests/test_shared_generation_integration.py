@@ -1,7 +1,7 @@
 """Shared policies and split-specific faces reach detection workers."""
 import random
 import pytest
-from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
+from synthetic_scenes.sampling.constants.appearance.font import FONT_POOLS, pool_families
 from synthetic_scenes.generation import worker_pool
 from synthetic_scenes.sampling.scene import sample_game_content
 from synthetic_scenes.sampling.policy import SamplingPolicy
@@ -23,8 +23,7 @@ def test_spawned_workers_receive_policy_and_split_fonts(style):
     policy = SamplingPolicy(appearance=AppearancePolicy(
         style=StylePolicy(appearance_mode_weights={'mixed': 1}, board_style_weights={style: 1}),
         font=FontPolicy(font_category_weights={'sans_serif': 1})))
-    faces = {family: (False, True) for pool in FONT_FAMILIES.values()
-             for families in pool.values() for family in families}
+    faces = {family: (False, True) for pool in FONT_POOLS.values() for family in pool}
     tasks = [{'split': split, 'index': i} for i, split in enumerate(('val', 'test'))]
     def collect(workers):
         with worker_pool(workers, _sample, policy=policy, faces=faces) as run:
@@ -35,5 +34,5 @@ def test_spawned_workers_receive_policy_and_split_fonts(style):
     for split, game in sequential:
         appearance = game['content']['appearance']
         assert appearance['style'] == style
-        assert appearance['font_family'] in FONT_FAMILIES['validation' if split == 'val' else 'test']['sans_serif']
+        assert appearance['font_family'] in pool_families('validation' if split == 'val' else 'test', 'sans_serif')
         assert appearance['bold'] in faces[appearance['font_family']]

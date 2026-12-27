@@ -6,9 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
 from synthetic_scenes.sampling.appearance import appearance as sampler
-from synthetic_scenes.sampling.constants.appearance.font import FONT_POOL_ELIGIBILITY
+from synthetic_scenes.sampling.constants.appearance.font import FONT_POOL_ELIGIBILITY, pool_families
 from synthetic_scenes.sampling.policies.appearance.policy import AppearancePolicy
 from synthetic_scenes.schema import GameAppearance
 
@@ -25,7 +24,7 @@ def policy_for(style, mode, **kwargs):
 
 def faces_for(pool):
     return {family: (False, True) for group in FONT_POOL_ELIGIBILITY[pool]
-            for family in FONT_FAMILIES[group].get("sans_serif", {})}
+            for family in pool_families(group, "sans_serif")}
 
 
 @pytest.fixture

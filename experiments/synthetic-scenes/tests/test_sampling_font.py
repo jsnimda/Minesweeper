@@ -3,15 +3,14 @@ from random import Random
 
 import pytest
 
-from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
 from synthetic_scenes.sampling.appearance.font import sample_font
-from synthetic_scenes.sampling.constants.appearance.font import FONT_POOL_ELIGIBILITY
+from synthetic_scenes.sampling.constants.appearance.font import FONT_POOL_ELIGIBILITY, pool_families
 from synthetic_scenes.sampling.policies.appearance.font import FontPolicy
 
 
 def faces_for(split, category="sans_serif", weights=(False, True)):
     return {family: weights for pool in FONT_POOL_ELIGIBILITY[split]
-            for family in FONT_FAMILIES[pool].get(category, {})}
+            for family in pool_families(pool, category)}
 
 
 def test_default_mode_delegates_to_renderer():
@@ -120,3 +119,19 @@ def test_local_resolution_uses_split_pool_and_is_deterministic(monkeypatch, spli
     first = draw()
     assert first == draw()
     assert all(item["font_family"] in faces_for(pool) for item in first)
+
+
+def test_production_draws_match_pre_expansion_baseline():
+    import hashlib
+
+    from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
+
+    faces = {name: (False, True) for groups in FONT_FAMILIES.values()
+             for families in groups.values() for name in families}
+    rng = Random(42)
+    policy = FontPolicy()
+    draws = [sample_font(rng, mode="mixed", split=split, faces=faces, policy=policy)
+             for split in ("train", "val", "test") for _ in range(1000)]
+    assert hashlib.sha256(repr(draws).encode()).hexdigest() == (
+        "33d33914ecf764fb2710aeff118f0b24e3bbe32f2928c59704e8e339a7260ec8"
+    )

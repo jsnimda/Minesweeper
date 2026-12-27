@@ -1,3 +1,6 @@
+from synthetic_scenes.assets.fonts.google import FONT_FAMILIES
+
+
 # Font categories and eligible pools by split; families are selected uniformly.
 
 FONT_CATEGORY_WEIGHTS = {
@@ -14,6 +17,51 @@ FONT_POOL_ELIGIBILITY = {
     "validation": ("validation",),
     "test": ("test",),
 }
+
+FONT_POOLS = {
+    "shared": (
+        "Arimo", "Roboto", "Inter", "Open Sans", "Noto Sans", "Nunito", "Source Sans 3", "Carlito",
+        "Tinos", "Caladea",
+        "Cousine", "JetBrains Mono",
+    ),
+    "training": (
+        "Lato", "Poppins", "Oswald",
+        "EB Garamond", "Roboto Slab", "Noto Serif", "Bodoni Moda",
+        "Space Mono", "IBM Plex Mono", "Inconsolata",
+        "Comic Neue", "Kalam",
+        "Press Start 2P", "VT323", "Pixelify Sans", "Silkscreen", "Tiny5",
+        "Audiowide",
+    ),
+    "validation": (
+        "Quicksand", "Rubik",
+        "Bitter",
+        "Ubuntu Mono",
+        "Caveat",
+        "DotGothic16",
+        "Chakra Petch",
+    ),
+    "test": (
+        "Comfortaa", "Ubuntu",
+        "Playfair Display",
+        "Source Code Pro",
+        "Patrick Hand",
+        "Jersey 10",
+        "Orbitron",
+    ),
+}
+
+_FAMILY_CATEGORIES = {
+    name: category
+    for category, subcategories in FONT_FAMILIES.items()
+    for families in subcategories.values()
+    for name in families
+}
+
+
+def pool_families(pool, category):
+    """Filter in production order, independent of research grouping order."""
+    return tuple(name for name in FONT_POOLS[pool] if _FAMILY_CATEGORIES[name] == category)
+
 
 FONT_BOLD_PROBABILITY = 0.50
 

@@ -17,107 +17,173 @@ FONT_EXTENSIONS = {".ttf", ".otf"}
 
 
 FONT_FAMILIES = {
-    "shared": {
-        "sans_serif": {
+    "sans_serif": {
+        "neo_grotesque": {
             "Arimo": "ofl/arimo",
             "Roboto": "ofl/roboto",
             "Inter": "ofl/inter",
-            "Open Sans": "ofl/opensans",
             "Noto Sans": "ofl/notosans",
-            "Nunito": "ofl/nunito",
+            "Libre Franklin": "ofl/librefranklin",
+            "Public Sans": "ofl/publicsans",
+            "Archivo": "ofl/archivo",
+            "Barlow": "ofl/barlow",
+        },
+        "humanist": {
+            "Open Sans": "ofl/opensans",
             "Source Sans 3": "ofl/sourcesans3",
             "Carlito": "ofl/carlito",
-        },
-        "serif": {
-            "Tinos": "ofl/tinos",
-            "Caladea": "ofl/caladea",
-        },
-        "monospace": {
-            "Cousine": "ofl/cousine",
-            "JetBrains Mono": "ofl/jetbrainsmono",
-        },
-    },
-    "training": {
-        "sans_serif": {
             "Lato": "ofl/lato",
+            "Ubuntu": "ufl/ubuntu",
+            "Fira Sans": "ofl/firasans",
+            "PT Sans": "ofl/ptsans",
+            "Cabin": "ofl/cabin",
+            "Asap": "ofl/asap",
+        },
+        "geometric": {
             "Poppins": "ofl/poppins",
-            "Oswald": "ofl/oswald",
-        },
-        "serif": {
-            "EB Garamond": "ofl/ebgaramond",
-            "Roboto Slab": "apache/robotoslab",
-            "Noto Serif": "ofl/notoserif",
-            "Bodoni Moda": "ofl/bodonimoda",
-        },
-        "monospace": {
-            "Space Mono": "ofl/spacemono",
-            "IBM Plex Mono": "ofl/ibmplexmono",
-            "Inconsolata": "ofl/inconsolata",
-        },
-        "handwriting": {
-            "Comic Neue": "ofl/comicneue",
-            "Kalam": "ofl/kalam",
-        },
-        "pixel": {
-            "Press Start 2P": "ofl/pressstart2p",
-            "VT323": "ofl/vt323",
-            "Pixelify Sans": "ofl/pixelifysans",
-            "Silkscreen": "ofl/silkscreen",
-            "Tiny5": "ofl/tiny5",
-        },
-        "display": {
-            "Audiowide": "ofl/audiowide",
-        },
-    },
-    "validation": {
-        "sans_serif": {
-            "Quicksand": "ofl/quicksand",
+            "Montserrat": "ofl/montserrat",
+            "Outfit": "ofl/outfit",
+            "Jost": "ofl/jost",
+            "Manrope": "ofl/manrope",
+            "Urbanist": "ofl/urbanist",
             "Rubik": "ofl/rubik",
         },
-        "serif": {
-            "Bitter": "ofl/bitter",
-        },
-        "monospace": {
-            "Ubuntu Mono": "ufl/ubuntumono",
-        },
-        "handwriting": {
-            "Caveat": "ofl/caveat",
-        },
-        "pixel": {
-            "DotGothic16": "ofl/dotgothic16",
-        },
-        "display": {
-            "Chakra Petch": "ofl/chakrapetch",
-        },
-    },
-    "test": {
-        "sans_serif": {
+        "rounded": {
+            "Nunito": "ofl/nunito",
+            "Quicksand": "ofl/quicksand",
             "Comfortaa": "ofl/comfortaa",
-            "Ubuntu": "ufl/ubuntu",
+            "Varela Round": "ofl/varelaround",
+            "Fredoka": "ofl/fredoka",
+            "Dosis": "ofl/dosis",
         },
-        "serif": {
+        "condensed": {
+            "Oswald": "ofl/oswald",
+            "Roboto Condensed": "ofl/robotocondensed",
+            "Barlow Condensed": "ofl/barlowcondensed",
+            "Fira Sans Condensed": "ofl/firasanscondensed",
+            "Archivo Narrow": "ofl/archivonarrow",
+        }
+    },
+    "serif": {
+        "old_style": {
+            "EB Garamond": "ofl/ebgaramond",
+            "Crimson Text": "ofl/crimsontext",
+            "Alegreya": "ofl/alegreya",
+            "Lora": "ofl/lora",
+        },
+        "transitional": {
+            "Tinos": "ofl/tinos",
+            "Caladea": "ofl/caladea",
+            "Noto Serif": "ofl/notoserif",
+            "Libre Baskerville": "ofl/librebaskerville",
+            "PT Serif": "ofl/ptserif",
+            "Merriweather": "ofl/merriweather",
+        },
+        "high_contrast": {
+            "Bodoni Moda": "ofl/bodonimoda",
             "Playfair Display": "ofl/playfairdisplay",
         },
-        "monospace": {
-            "Source Code Pro": "ofl/sourcecodepro",
-        },
-        "handwriting": {
-            "Patrick Hand": "ofl/patrickhand",
-        },
-        "pixel": {
-            "Jersey 10": "ofl/jersey10",
-        },
-        "display": {
-            "Orbitron": "ofl/orbitron",
-        },
+        "slab_serif": {
+            "Roboto Slab": "apache/robotoslab",
+            "Bitter": "ofl/bitter",
+            "Arvo": "ofl/arvo",
+            "Zilla Slab": "ofl/zillaslab",
+        }
     },
+    "monospace": {
+        "conventional": {
+            "Cousine": "ofl/cousine",
+            "JetBrains Mono": "ofl/jetbrainsmono",
+            "IBM Plex Mono": "ofl/ibmplexmono",
+            "Inconsolata": "ofl/inconsolata",
+            "Ubuntu Mono": "ufl/ubuntumono",
+            "Source Code Pro": "ofl/sourcecodepro",
+            "Roboto Mono": "ofl/robotomono",
+            "Fira Mono": "ofl/firamono",
+            "Fira Code": "ofl/firacode",
+            "Noto Sans Mono": "ofl/notosansmono",
+        },
+        "stylized": {
+            "Space Mono": "ofl/spacemono",
+            "DM Mono": "ofl/dmmono",
+            "Anonymous Pro": "ofl/anonymouspro",
+            "Red Hat Mono": "ofl/redhatmono",
+        }
+    },
+    "pixel": {
+        "conventional": {
+            "Pixelify Sans": "ofl/pixelifysans",
+            "VT323": "ofl/vt323",
+            "DotGothic16": "ofl/dotgothic16",
+        },
+        "arcade": {
+            "Press Start 2P": "ofl/pressstart2p",
+            "Silkscreen": "ofl/silkscreen",
+            "Tiny5": "ofl/tiny5",
+            "Micro 5": "ofl/micro5",
+        },
+        "stylized": {
+            "Jersey 10": "ofl/jersey10",
+            "Jersey 15": "ofl/jersey15",
+            "Jersey 20": "ofl/jersey20",
+            "Jersey 25": "ofl/jersey25",
+            "Jacquard 12": "ofl/jacquard12",
+        },
+        "dot_matrix": {
+            "Doto": "ofl/doto",
+            "Handjet": "ofl/handjet",
+        }
+    },
+    "display": {
+        "headline": {
+            "Anton": "ofl/anton",
+            "Bebas Neue": "ofl/bebasneue",
+            "Teko": "ofl/teko",
+            "Russo One": "ofl/russoone",
+        },
+        "futuristic": {
+            "Audiowide": "ofl/audiowide",
+            "Chakra Petch": "ofl/chakrapetch",
+            "Orbitron": "ofl/orbitron",
+            "Rajdhani": "ofl/rajdhani",
+            "Exo 2": "ofl/exo2",
+            "Oxanium": "ofl/oxanium",
+        },
+        "decorative": {
+            "Bungee": "ofl/bungee",
+            "Black Ops One": "ofl/blackopsone",
+        }
+    },
+    "handwriting": {
+        "printed": {
+            "Comic Neue": "ofl/comicneue",
+            "Patrick Hand": "ofl/patrickhand",
+            "Patrick Hand SC": "ofl/patrickhandsc",
+            "Architects Daughter": "ofl/architectsdaughter",
+            "Playpen Sans": "ofl/playpensans",
+        },
+        "informal": {
+            "Kalam": "ofl/kalam",
+            "Caveat": "ofl/caveat",
+            "Indie Flower": "ofl/indieflower",
+            "Shadows Into Light": "ofl/shadowsintolight",
+        },
+        "marker": {
+            "Permanent Marker": "apache/permanentmarker",
+        }
+    }
 }
 
+
 def inventory_paths(inventory=None):
-    """Return sorted unique upstream directories, independent of pool placement."""
+    """Return sorted unique upstream directories, independent of classification."""
     inventory = FONT_FAMILIES if inventory is None else inventory
-    return sorted({path for categories in inventory.values()
-                   for families in categories.values() for path in families.values()})
+    return sorted({
+        path
+        for subcategories in inventory.values()
+        for families in subcategories.values()
+        for path in families.values()
+    })
 
 
 def inventory_fingerprint(inventory=None):
